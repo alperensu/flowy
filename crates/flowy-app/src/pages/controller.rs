@@ -854,7 +854,16 @@ impl PagesCtl {
             }
             s.set_tab_counts(vec_model(c));
             self.lists.insert("search", all.tracks);
-            s.set_tracks(vec_model(rows));
+            // Var olan modele ekle: liste baştan kurulmaz, kaydırma konumu korunur.
+            let model = s.get_tracks();
+            match model.as_any().downcast_ref::<VecModel<TrackRow>>() {
+                Some(vm) if vm.row_count() == before => {
+                    for r in rows.into_iter().skip(before) {
+                        vm.push(r);
+                    }
+                }
+                _ => s.set_tracks(vec_model(rows)),
+            }
         }
         s.set_more_status(if grew && pages < SEARCH_MORE_PAGES {
             1
