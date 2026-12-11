@@ -17,7 +17,7 @@ pub const DEFAULT_STRENGTH: f32 = 1.0;
 /// at strength 1.0.
 const MAX_SHIFT: f32 = 5.0;
 /// Strength is clamped to this range.
-const MAX_STRENGTH: f32 = 2.0;
+const MAX_STRENGTH: f32 = 1.0;
 
 /// True if the normalized `title` equals the normalized `query` (and is
 /// non-empty).
@@ -70,7 +70,7 @@ pub fn personalize_search(results: &mut SearchResults, profile: &TasteProfile, s
 ///
 /// Each item moves up by at most four positions (strictly fewer than 5 at
 /// strength 1.0), so a clearly more relevant result is never overtaken by
-/// taste alone. `strength` is clamped to `0.0..=2.0`; `0` is a no-op.
+/// taste alone. `strength` is clamped to `0.0..=1.0`; `0` is a no-op.
 pub fn personalize_search_for_query(
     results: &mut SearchResults,
     profile: &TasteProfile,
@@ -98,7 +98,7 @@ pub fn personalize_search_for_query(
                 .album
                 .as_ref()
                 .map_or(0.0, |a| profile.album_affinity(&a.id));
-            best_artist(profile, &t.artists) + album * 0.5
+            best_artist(profile, &t.artists) + album
         },
         shift,
         pin,
@@ -110,7 +110,7 @@ pub fn personalize_search_for_query(
         .is_some_and(|a| is_exact_title_match(query, &a.title));
     rerank(
         &mut results.albums,
-        |a| best_artist(profile, &a.artists) + profile.album_affinity(&a.id) * 0.5,
+        |a| best_artist(profile, &a.artists) + profile.album_affinity(&a.id),
         shift,
         pin,
     );
@@ -245,7 +245,7 @@ mod tests {
         let p = profile_for("fav");
         let mut r = results(6, 3);
         r.tracks[0].title = "Hello".into();
-        personalize_search_for_query(&mut r, &p, 2.0, "  hello! ");
+        personalize_search_for_query(&mut r, &p, 1.0, "  hello! ");
         assert_eq!(r.tracks[0].id, "0");
         assert!(is_exact_title_match("Hello", "hello"));
         assert!(!is_exact_title_match("", ""));

@@ -29,15 +29,54 @@ const CACHE_TTL_MS: i64 = 10 * 60 * 1000;
 const MAX_PLAYS_READ: i64 = 10_000;
 const MS_PER_DAY: f64 = 86_400_000.0;
 
-/// Normalizes a name or title for matching: lowercase alphanumerics separated
-/// by single spaces.
+fn is_combining_mark(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+/// Folds one char for matching; `None` drops it (combining marks).
+fn fold_char(c: char) -> Option<char> {
+    if is_combining_mark(c) {
+        return None;
+    }
+    Some(match c {
+        // Turkish letters fold to their ASCII base so "İstanbul" == "istanbul".
+        'İ' | 'ı' | 'I' => 'i',
+        'ş' | 'Ş' => 's',
+        'ğ' | 'Ğ' => 'g',
+        'ç' | 'Ç' => 'c',
+        'ö' | 'Ö' => 'o',
+        'ü' | 'Ü' => 'u',
+        c => {
+            return c
+                .to_lowercase()
+                .next()
+                .filter(|_| c.to_lowercase().count() == 1);
+        }
+    })
+}
+
+/// Normalizes a name or title for matching: case/diacritic-folded
+/// alphanumerics separated by single spaces. Shared by taste lookups and
+/// exact-title detection.
 pub fn normalize_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars().flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with(' ') && !out.is_empty() {
-            out.push(' ');
+    for c in s.chars() {
+        // Multi-char lowercase expansions (other than the Turkish ones above)
+        // are folded by hand.
+        let folded: Vec<char> = match fold_char(c) {
+            Some(f) => vec![f],
+            None if is_combining_mark(c) => continue,
+            None => c.to_lowercase().collect(),
+        };
+        for f in folded {
+            if is_combining_mark(f) {
+                continue;
+            }
+            if f.is_alphanumeric() {
+                out.push(f);
+            } else if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
         }
     }
     while out.ends_with(' ') {
@@ -67,18 +106,20 @@ impl TasteProfile {
             .filter(|i| !i.is_empty())
             .and_then(|i| self.artists.get(&format!("id:{i}")))
             .copied();
-        by_id
+        let v = by_id
             .or_else(|| {
                 self.artists
                     .get(&format!("name:{}", normalize_name(name)))
                     .copied()
             })
-            .unwrap_or(0.0)
+            .unwrap_or(0.0);
+        if v.is_finite() { v } else { 0.0 }
     }
 
     /// Affinity for an album id.
     pub fn album_affinity(&self, album_id: &str) -> f32 {
-        self.albums.get(album_id).copied().unwrap_or(0.0)
+        let v = self.albums.get(album_id).copied().unwrap_or(0.0);
+        if v.is_finite() { v } else { 0.0 }
     }
 
     /// Number of distinct artists in the profile.
@@ -93,11 +134,15 @@ impl TasteProfile {
 #[derive(Default)]
 pub(crate) struct TasteCache {
     slot: Option<(i64, TasteProfile)>,
+    /// Bumped on every invalidation; a computation only stores its result if
+    /// the generation did not change while it ran.
+    generation: u64,
 }
 
 impl TasteCache {
     pub(crate) fn invalidate(&mut self) {
         self.slot = None;
+        self.generation = self.generation.wrapping_add(1);
     }
 }
 
@@ -171,42 +216,65 @@ impl Store {
     /// On a database error returns an empty profile (personalization is
     /// best-effort and must never break search).
     pub fn taste_profile(&self, now_ms: i64) -> TasteProfile {
-        {
+        self.taste_profile_with(now_ms, || {})
+    }
+
+    /// `between` runs after the computation and before the result is stored
+    /// (test hook for interleavings).
+    fn taste_profile_with(&self, now_ms: i64, between: impl FnOnce()) -> TasteProfile {
+        let generation = {
             let cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((at, p)) = &cache.slot
-                && (now_ms - at).abs() < CACHE_TTL_MS
+                && now_ms.saturating_sub(*at).abs() < CACHE_TTL_MS
             {
                 return p.clone();
             }
-        }
-        let profile = self.compute_taste(now_ms).unwrap_or_default();
+            cache.generation
+        };
+        let computed = self.compute_taste(now_ms);
+        between();
+        let Ok(profile) = computed else {
+            // Do not cache a failure (e.g. a transient busy database).
+            return TasteProfile::default();
+        };
         let mut cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
-        cache.slot = Some((now_ms, profile.clone()));
+        if cache.generation == generation {
+            cache.slot = Some((now_ms, profile.clone()));
+        }
         profile
     }
 
     fn compute_taste(&self, now_ms: i64) -> anyhow::Result<TasteProfile> {
-        let conn = self.conn();
-        let mut acc = Acc::default();
-        {
+        // Copy the rows out so the connection lock is not held while parsing.
+        let (plays, likes) = {
+            let conn = self.conn();
             let mut stmt =
                 conn.prepare("SELECT json, at FROM plays ORDER BY at DESC, seq DESC LIMIT ?1")?;
-            let rows = stmt.query_map(params![MAX_PLAYS_READ], |r| {
-                Ok((track_from_json(r.get(0)?)?, r.get::<_, i64>(1)?))
-            })?;
-            for row in rows {
-                let (t, at) = row?;
-                acc.add(&t, decay(now_ms - at.saturating_mul(1000)));
+            let plays = stmt
+                .query_map(params![MAX_PLAYS_READ], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare("SELECT json, liked_at FROM liked")?;
+            let likes = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            (plays, likes)
+        };
+        let mut acc = Acc::default();
+        for (json, at) in plays {
+            if let Ok(t) = track_from_json(json) {
+                acc.add(&t, decay(now_ms.saturating_sub(at.saturating_mul(1000))));
             }
         }
-        {
-            let mut stmt = conn.prepare("SELECT json, liked_at FROM liked")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((track_from_json(r.get(0)?)?, r.get::<_, i64>(1)?))
-            })?;
-            for row in rows {
-                let (t, at) = row?;
-                acc.add(&t, like_weight(now_ms - at.saturating_mul(1000)));
+        // Likes are explicit library actions: they count even if made during a
+        // private session (only automatic play history is suppressed there).
+        for (json, at) in likes {
+            if let Ok(t) = track_from_json(json) {
+                acc.add(
+                    &t,
+                    like_weight(now_ms.saturating_sub(at.saturating_mul(1000))),
+                );
             }
         }
         Ok(acc.finish())
@@ -336,6 +404,22 @@ mod tests {
     #[test]
     fn normalizes_names() {
         assert_eq!(normalize_name("  Sezen  Aksu!! "), "sezen aksu");
-        assert_eq!(normalize_name("İ-Test"), normalize_name("i̇ test"));
+        assert_eq!(normalize_name("İstanbul"), normalize_name("istanbul"));
+        assert_eq!(normalize_name("ISPARTA ılık"), "isparta ilik");
+        assert_eq!(normalize_name("Şağlık çöp ÜÖ"), "saglik cop uo");
+        assert_eq!(normalize_name("Mo\u{308}tley"), normalize_name("Motley"));
+    }
+
+    #[test]
+    fn invalidation_during_compute_is_not_cached() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_play(&track("1", (None, "Old"), None), NOW_MS / 1000)
+            .unwrap();
+        // A like lands between compute and store: the stale result must not stick.
+        let stale = s.taste_profile_with(NOW_MS, || {
+            s.like(&track("2", (None, "Fresh"), None)).unwrap();
+        });
+        assert_eq!(stale.artist_affinity(None, "Fresh"), 0.0);
+        assert!(s.taste_profile(NOW_MS).artist_affinity(None, "Fresh") > 0.0);
     }
 }
