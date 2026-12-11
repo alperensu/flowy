@@ -32,6 +32,10 @@ const MAX_FUTURE_MS: i64 = 86_400_000;
 const EXPORT_PAGE: i64 = 2_000;
 /// Rows per import transaction.
 const IMPORT_BATCH: usize = 5_000;
+/// Events read per import at most; the rest is skipped (`truncated`).
+const MAX_IMPORT_EVENTS: u64 = 2_000_000;
+/// Rows kept in `listen_artist_first`; the oldest first listens go first.
+const MAX_ARTIST_FIRST: i64 = 200_000;
 /// `utc_offset_min` value meaning "unknown"; the importer's fallback applies.
 pub const UNKNOWN_OFFSET: i32 = i32::MIN;
 /// Artists stored per event.
@@ -325,20 +329,42 @@ pub(crate) fn csv_text_cell(s: &str) -> String {
     }
 }
 
-/// Records the artists of a counted listen in `listen_artist_first`.
+/// Records the artists of a counted listen in `listen_artist_first` (an
+/// existing key only moves earlier, so repeated imports never add rows).
+/// Returns how many new keys were added.
 fn note_first_listen(
     tx: &rusqlite::Transaction<'_>,
     provider: &str,
     artists_json: &str,
     at_ms: i64,
-) -> rusqlite::Result<()> {
-    let mut stmt = tx.prepare_cached(
-        "INSERT INTO listen_artist_first (key, first_counted_at) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE
-         SET first_counted_at = MIN(first_counted_at, excluded.first_counted_at)",
+) -> rusqlite::Result<usize> {
+    let mut insert = tx.prepare_cached(
+        "INSERT OR IGNORE INTO listen_artist_first (key, first_counted_at) VALUES (?1, ?2)",
     )?;
+    let mut earlier = tx.prepare_cached(
+        "UPDATE listen_artist_first SET first_counted_at = ?2
+         WHERE key = ?1 AND first_counted_at > ?2",
+    )?;
+    let mut added = 0;
     for (key, _, _) in crate::stats::credit_keys(provider, artists_json) {
-        stmt.execute(params![key, at_ms])?;
+        if insert.execute(params![key, at_ms])? == 1 {
+            added += 1;
+        } else {
+            earlier.execute(params![key, at_ms])?;
+        }
+    }
+    Ok(added)
+}
+
+/// Keeps at most `cap` artist rows, dropping the oldest first listens.
+fn cap_artist_first(tx: &rusqlite::Transaction<'_>, cap: i64) -> rusqlite::Result<()> {
+    let n: i64 = tx.query_row("SELECT COUNT(*) FROM listen_artist_first", [], |r| r.get(0))?;
+    if n > cap {
+        tx.execute(
+            "DELETE FROM listen_artist_first WHERE key IN (SELECT key FROM listen_artist_first
+             ORDER BY first_counted_at, key LIMIT ?1)",
+            params![n - cap],
+        )?;
     }
     Ok(())
 }
@@ -394,8 +420,13 @@ fn prepare(ev: &ListenEvent, now_ms: i64, offset_fallback: i32) -> Option<Prepar
 }
 
 /// Inserts unless the same (provider, track, start) exists. Returns whether a
-/// row was added. Counted listens always update `listen_artist_first`.
-fn insert_prepared(tx: &rusqlite::Transaction<'_>, p: &Prepared) -> rusqlite::Result<bool> {
+/// row was added. Counted listens always update `listen_artist_first`; new
+/// artist keys are added to `new_artists`.
+fn insert_prepared(
+    tx: &rusqlite::Transaction<'_>,
+    p: &Prepared,
+    new_artists: &mut usize,
+) -> rusqlite::Result<bool> {
     let n = tx
         .prepare_cached(
             "INSERT OR IGNORE INTO listen_events (provider, track_id, title, artists_json,
@@ -418,7 +449,7 @@ fn insert_prepared(tx: &rusqlite::Transaction<'_>, p: &Prepared) -> rusqlite::Re
             p.counted,
         ])?;
     if p.counted {
-        note_first_listen(tx, &p.provider, &p.artists_json, p.started_at)?;
+        *new_artists += note_first_listen(tx, &p.provider, &p.artists_json, p.started_at)?;
     }
     Ok(n == 1)
 }
@@ -460,6 +491,26 @@ pub struct ImportStats {
     pub ignored: u64,
     /// Stopped by the cancel flag; batches before it stay imported.
     pub cancelled: bool,
+    /// The input had more events than one import accepts; the rest was skipped.
+    pub truncated: bool,
+    /// User-visible note (Turkish), e.g. when truncated.
+    pub note: Option<String>,
+}
+
+/// Per-import bounds (constants in production, small in tests).
+struct ImportLimits {
+    max_events: u64,
+    max_rows: i64,
+    max_artists: i64,
+}
+
+/// "2 milyon", "1 500" style count for user-visible notes.
+fn count_label(n: u64) -> String {
+    if n >= 1_000_000 && n.is_multiple_of(1_000_000) {
+        format!("{} milyon", n / 1_000_000)
+    } else {
+        n.to_string()
+    }
 }
 
 /// Exported row shape (JSON export).
@@ -497,8 +548,12 @@ impl Store {
         }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let added = insert_prepared(&tx, &p)?;
+        let mut new_artists = 0;
+        let added = insert_prepared(&tx, &p, &mut new_artists)?;
         prune(&tx, cutoff, MAX_EVENTS)?;
+        if new_artists > 0 {
+            cap_artist_first(&tx, MAX_ARTIST_FIRST)?;
+        }
         tx.commit()?;
         Ok(added)
     }
@@ -513,8 +568,32 @@ impl Store {
         &self,
         events: I,
         offset_fallback: i32,
+        progress: impl FnMut(&ImportStats),
+        cancel: &AtomicBool,
+    ) -> anyhow::Result<ImportStats>
+    where
+        I: IntoIterator<Item = ListenEvent>,
+    {
+        self.import_with_limits(
+            events,
+            offset_fallback,
+            progress,
+            cancel,
+            ImportLimits {
+                max_events: MAX_IMPORT_EVENTS,
+                max_rows: MAX_EVENTS,
+                max_artists: MAX_ARTIST_FIRST,
+            },
+        )
+    }
+
+    fn import_with_limits<I>(
+        &self,
+        events: I,
+        offset_fallback: i32,
         mut progress: impl FnMut(&ImportStats),
         cancel: &AtomicBool,
+        limits: ImportLimits,
     ) -> anyhow::Result<ImportStats>
     where
         I: IntoIterator<Item = ListenEvent>,
@@ -531,9 +610,19 @@ impl Store {
                 stats.cancelled = true;
                 break;
             }
-            let batch: Vec<ListenEvent> = it.by_ref().take(IMPORT_BATCH).collect();
+            if stats.read >= limits.max_events {
+                stats.truncated = true;
+                stats.note = Some(format!(
+                    "Çok fazla kayıt; ilk {} içe aktarıldı.",
+                    count_label(limits.max_events)
+                ));
+                break;
+            }
+            let room = (limits.max_events - stats.read).min(IMPORT_BATCH as u64) as usize;
+            let batch: Vec<ListenEvent> = it.by_ref().take(room).collect();
             let mut conn = self.conn();
             let tx = conn.transaction()?;
+            let mut new_artists = 0;
             for ev in &batch {
                 stats.read += 1;
                 let Some(p) = prepare(ev, now_ms, offset_fallback) else {
@@ -543,30 +632,40 @@ impl Store {
                 if p.started_at < cutoff {
                     // Not stored, but old artists must not look new later.
                     if p.counted {
-                        note_first_listen(&tx, &p.provider, &p.artists_json, p.started_at)?;
+                        new_artists +=
+                            note_first_listen(&tx, &p.provider, &p.artists_json, p.started_at)?;
                     }
                     stats.too_old += 1;
-                } else if insert_prepared(&tx, &p)? {
+                } else if insert_prepared(&tx, &p, &mut new_artists)? {
                     stats.inserted += 1;
                 } else {
                     stats.duplicates += 1;
                 }
             }
+            prune(&tx, cutoff, limits.max_rows)?;
+            if new_artists > 0 {
+                cap_artist_first(&tx, limits.max_artists)?;
+            }
             tx.commit()?;
             drop(conn);
             progress(&stats);
         }
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        prune(&tx, cutoff, MAX_EVENTS)?;
-        tx.commit()?;
         Ok(stats)
     }
 
     /// Deletes every listen event (statistics reset).
+    /// Freed pages are zeroed and the WAL is truncated so the history does not
+    /// linger on disk.
     pub fn clear_listen_events(&self) -> anyhow::Result<()> {
-        self.conn()
-            .execute_batch("DELETE FROM listen_events; DELETE FROM listen_artist_first;")?;
+        let conn = self.conn();
+        let secure: i64 = conn.pragma_query_value(None, "secure_delete", |r| r.get(0))?;
+        conn.pragma_update(None, "secure_delete", true)?;
+        let res = conn.execute_batch("DELETE FROM listen_events; DELETE FROM listen_artist_first;");
+        conn.pragma_update(None, "secure_delete", secure)?;
+        res?;
+        // Best effort: no-ops for in-memory or non-WAL / non-incremental databases.
+        let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         Ok(())
     }
 
@@ -717,7 +816,7 @@ mod tests {
         // Inserted newest first (like an import of old history after live data).
         for (t, at) in [("d", 4), ("c", 3), ("b", 2), ("a", 1)] {
             let p = prepare(&ev(t, at * 86_400_000 + 1), i64::MAX / 2, 0).unwrap();
-            insert_prepared(&tx, &p).unwrap();
+            insert_prepared(&tx, &p, &mut 0).unwrap();
         }
         prune(&tx, 0, 2).unwrap();
         let left: Vec<String> = tx
@@ -728,6 +827,113 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(left, ["c", "d"]);
+    }
+
+    fn artist_ev(track: &str, artist: &str, at: i64) -> ListenEvent {
+        let mut e = ev(track, at);
+        e.artists = vec![ListenArtist {
+            id: None,
+            name: artist.into(),
+        }];
+        e
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    #[test]
+    fn import_stops_at_the_per_import_limit_and_prunes_per_batch() {
+        let store = Store::open_in_memory().unwrap();
+        let now = store.now_ms_store();
+        let events = (0..30i64).map(|i| artist_ev(&format!("t{i}"), "A", now - DAY + i * 60_000));
+        let limits = ImportLimits {
+            max_events: 12,
+            max_rows: 5,
+            max_artists: 100,
+        };
+        let mut seen_rows = Vec::new();
+        let st = store
+            .import_with_limits(
+                events,
+                0,
+                |_| seen_rows.push(store_rows(&store)),
+                &AtomicBool::new(false),
+                limits,
+            )
+            .unwrap();
+        assert!(st.truncated);
+        assert_eq!(st.read, 12);
+        assert_eq!(
+            st.note.as_deref(),
+            Some("Çok fazla kayıt; ilk 12 içe aktarıldı.")
+        );
+        // The row cap held after every committed batch.
+        assert!(seen_rows.iter().all(|&n| n <= 5), "{seen_rows:?}");
+        assert_eq!(count_label(2_000_000), "2 milyon");
+    }
+
+    fn store_rows(s: &Store) -> i64 {
+        s.conn()
+            .query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn artist_rows(s: &Store) -> i64 {
+        s.conn()
+            .query_row("SELECT COUNT(*) FROM listen_artist_first", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn artist_first_is_capped_and_repeat_imports_do_not_grow_it() {
+        let store = Store::open_in_memory().unwrap();
+        let now = store.now_ms_store();
+        let old = now - 6 * 365 * DAY; // beyond retention: only artists are noted
+        let events: Vec<ListenEvent> = (0..10i64)
+            .map(|i| artist_ev(&format!("t{i}"), &format!("Sanatçı {i}"), old + i * DAY))
+            .collect();
+        let limits = || ImportLimits {
+            max_events: 1_000,
+            max_rows: 1_000,
+            max_artists: 6,
+        };
+        let cancel = AtomicBool::new(false);
+        let st = store
+            .import_with_limits(events.clone(), 0, |_| {}, &cancel, limits())
+            .unwrap();
+        assert_eq!(st.too_old, 10);
+        assert_eq!(artist_rows(&store), 6);
+        // The oldest first listens were dropped.
+        let oldest: i64 = store
+            .conn()
+            .query_row(
+                "SELECT MIN(first_counted_at) FROM listen_artist_first",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(oldest, old + 4 * DAY);
+        // Importing known artists again adds nothing.
+        let known: Vec<ListenEvent> = events[4..].to_vec();
+        for _ in 0..3 {
+            store
+                .import_with_limits(known.clone(), 0, |_| {}, &cancel, limits())
+                .unwrap();
+        }
+        assert_eq!(artist_rows(&store), 6);
+    }
+
+    #[test]
+    fn clear_wipes_events_and_artists() {
+        let store = Store::open_in_memory().unwrap();
+        let now = store.now_ms_store();
+        assert!(store.record_listen(artist_ev("a", "A", now - DAY)).unwrap());
+        store.clear_listen_events().unwrap();
+        assert_eq!((store_rows(&store), artist_rows(&store)), (0, 0));
+        let secure: i64 = store
+            .conn()
+            .pragma_query_value(None, "secure_delete", |r| r.get(0))
+            .unwrap();
+        assert_eq!(secure, 0, "secure_delete restored");
     }
 
     #[test]

@@ -84,12 +84,14 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Local day number of a UTC instant.
 fn local_day(ms: i64, utc_offset_min: i32) -> i64 {
-    (ms + utc_offset_min as i64 * 60_000).div_euclid(MS_PER_DAY)
+    ms.saturating_add(utc_offset_min as i64 * 60_000)
+        .div_euclid(MS_PER_DAY)
 }
 
 /// UTC instant of local midnight starting `day`.
 fn day_start_ms(day: i64, utc_offset_min: i32) -> i64 {
-    day * MS_PER_DAY - utc_offset_min as i64 * 60_000
+    day.saturating_mul(MS_PER_DAY)
+        .saturating_sub(utc_offset_min as i64 * 60_000)
 }
 
 /// Monday = 0 ... Sunday = 6 (1970-01-01 was a Thursday).
@@ -267,7 +269,7 @@ impl StatsRange {
 
     /// The whole local calendar year (compared with the previous year).
     pub fn year(year: i32, utc_offset_min: i32) -> StatsRange {
-        let y = year as i64;
+        let y = (year as i64).clamp(-1_000_000, 1_000_000);
         StatsRange::new(
             day_start_ms(days_from_civil(y, 1, 1), utc_offset_min),
             day_start_ms(days_from_civil(y + 1, 1, 1), utc_offset_min),
@@ -1420,6 +1422,24 @@ mod tests {
         assert_eq!(weekday_of_day(0), 3); // Thursday
         // 2026-12-14 is a Monday.
         assert_eq!(weekday_of_day(days_from_civil(2026, 12, 14)), 0);
+    }
+
+    #[test]
+    fn extreme_inputs_do_not_overflow() {
+        for y in [i32::MIN, -1, 0, i32::MAX] {
+            let r = StatsRange::year(y, 840);
+            assert!(r.end_ms >= r.start_ms);
+            let _ = r.previous();
+        }
+        for now in [i64::MIN, -1, 0, i64::MAX] {
+            for p in [
+                StatsPreset::ThisWeek,
+                StatsPreset::ThisYear,
+                StatsPreset::AllTime,
+            ] {
+                let _ = StatsRange::preset(p, now, -840).previous();
+            }
+        }
     }
 
     #[test]
