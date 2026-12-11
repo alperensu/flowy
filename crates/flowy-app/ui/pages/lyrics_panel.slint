@@ -100,6 +100,8 @@ export component LyricsPanel inherits Rectangle {
     }
 
     if !root.follow && NowState.lyrics-kind == 1: PillButton {
+        // Kendi metin genişliğinde kalsın (yoksa üst öğe genişliğine yayılır).
+        width: self.min-width;
         x: (root.width - self.width) / 2;
         y: root.height - 28px - self.height - Theme.sp-16;
         text: "Çalan satıra dön";

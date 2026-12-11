@@ -35,7 +35,7 @@ use super::{
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
-use crate::meta::Meta;
+use crate::meta::{Meta, guarded};
 use crate::{
     AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
     MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
@@ -149,6 +149,10 @@ pub struct PagesCtl {
     palette_timer: slint::Timer,
     home_loaded: Option<std::time::Instant>,
     home_loading: bool,
+    /// Son başarılı ana sayfa yanıtı: önbellek tazeyken "Son çalınanlar" yeniden kurulurken kullanılır.
+    home_remote: Vec<flowy_plugin_api::HomeShelf>,
+    /// Gösterilen "Son çalınanlar" rafının şarkı anahtarları (değişmediyse model yenilenmez).
+    home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
     detail_source: Option<QueueSource>,
@@ -230,7 +234,18 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
 
-/// Bugünün tarihi (gün, ay, yıl), UTC. Liste adı için yeterli.
+/// Bugünün yerel tarihi (gün, ay, yıl): "Beğenilenler (12.12.2026)" adı için.
+#[cfg(windows)]
+fn today() -> (u32, u32, i32) {
+    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    // SAFETY: GetLocalTime yalnız verilen SYSTEMTIME yapısını doldurur; işaretçi geçerli bir
+    // yerel değişkeni gösterir.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    (u32::from(t.wDay), u32::from(t.wMonth), i32::from(t.wYear))
+}
+
+/// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
+#[cfg(not(windows))]
 fn today() -> (u32, u32, i32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -275,6 +290,8 @@ impl PagesCtl {
             palette_timer: slint::Timer::default(),
             home_loaded: None,
             home_loading: false,
+            home_remote: Vec::new(),
+            home_recent_keys: Vec::new(),
             detail_cache: VecDeque::new(),
             detail_art_url: String::new(),
             detail_source: None,
@@ -465,7 +482,21 @@ impl PagesCtl {
 
     fn load_home(&mut self, force: bool) {
         let fresh = self.home_loaded.is_some_and(|t| t.elapsed() < HOME_TTL);
-        if (fresh && !force) || self.home_loading {
+        if self.home_loading {
+            return;
+        }
+        if fresh && !force {
+            // Öneriler taze; yalnız yerel "Son çalınanlar" değişmiş olabilir.
+            self.store(|st| {
+                let recent = dedup_recent(
+                    st.recent_plays(60)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(t, _)| t)
+                        .collect(),
+                );
+                post_pages(move |p| p.home_recent_refresh(recent));
+            });
             return;
         }
         let Some(meta) = self.meta.clone() else {
@@ -489,10 +520,20 @@ impl PagesCtl {
                     .collect(),
             );
             meta.clone().spawn(async move {
-                let remote = meta.yt.home().await;
+                let yt = meta.yt.clone();
+                let remote = guarded(async move { yt.home().await }).await;
                 post_pages(move |p| p.home_loaded(recent, remote));
             });
         });
+    }
+
+    fn home_recent_refresh(&mut self, recent: Vec<Track>) {
+        let keys: Vec<String> = recent.iter().map(track_key).collect();
+        if self.home_loading || self.home_loaded.is_none() || keys == self.home_recent_keys {
+            return;
+        }
+        let remote = self.home_remote.clone();
+        self.render_home(recent, Ok(remote), false);
     }
 
     fn home_loaded(
@@ -501,6 +542,18 @@ impl PagesCtl {
         remote: flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::HomeShelf>>,
     ) {
         self.home_loading = false;
+        self.render_home(recent, remote, true);
+    }
+
+    /// Rafları kurar. `from_network` yalnız ağdan yeni yanıt geldiğinde doğrudur; yerel
+    /// "Son çalınanlar" tazelemesi önbellekteki yanıtı yeniden kullanır, TTL'yi uzatmaz.
+    fn render_home(
+        &mut self,
+        recent: Vec<Track>,
+        remote: flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::HomeShelf>>,
+        from_network: bool,
+    ) {
+        self.home_recent_keys = recent.iter().map(track_key).collect();
         let Some(ui) = self.ui() else { return };
         let h = ui.global::<HomeState>();
         let (remote, failed) = match remote {
@@ -552,8 +605,9 @@ impl PagesCtl {
         }
         if failed {
             toast("Öneriler yüklenemedi; yalnız son çalınanlar gösteriliyor");
-        } else {
+        } else if from_network {
             self.home_loaded = Some(std::time::Instant::now());
+            self.home_remote = remote;
         }
         h.set_shelves(shelves_model(shelves));
         h.set_status(1);
@@ -577,12 +631,15 @@ impl PagesCtl {
     fn search_edited(&mut self, text: SharedString) {
         self.suggest_gen += 1;
         let Some(key) = debounce_key(&text) else {
-            // Boş sorguda istek yok.
+            // Boş sorguda istek yok; sonuçlar kapanır, son aramalar görünür.
             self.search_timer.stop();
+            self.search_gen += 1;
             if let Some(ui) = self.ui() {
-                ui.global::<SearchState>()
-                    .set_suggestions(vec_model(Vec::new()));
+                let s = ui.global::<SearchState>();
+                s.set_suggestions(vec_model(Vec::new()));
+                s.set_status(0);
             }
+            self.load_recent_searches();
             return;
         };
         let seq = self.suggest_gen;
@@ -600,7 +657,8 @@ impl PagesCtl {
             return;
         };
         meta.clone().spawn(async move {
-            let res = meta.yt.search_suggestions(&key).await;
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.search_suggestions(&key).await }).await;
             post_pages(move |p| {
                 if seq != p.suggest_gen {
                     return;
@@ -643,7 +701,8 @@ impl PagesCtl {
         self.search_gen += 1;
         let seq = self.search_gen;
         meta.clone().spawn(async move {
-            let res = meta.yt.search(&q).await;
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.search(&q).await }).await;
             post_pages(move |p| p.search_done(seq, res));
         });
     }
@@ -716,7 +775,8 @@ impl PagesCtl {
             return;
         };
         meta.clone().spawn(async move {
-            let res = meta.yt.search(&key).await;
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.search(&key).await }).await;
             post_pages(move |p| {
                 if seq != p.palette_gen {
                     return;
@@ -976,11 +1036,15 @@ impl PagesCtl {
         let id = id.to_string();
         meta.clone().spawn(async move {
             // Görünüm modeli (slint türleri, Send değil) UI iş parçacığında kurulur.
-            let res: Result<RawDetail, String> = match page {
-                Page::Album => meta.yt.album(&id).await.map(RawDetail::Album),
-                Page::Artist => meta.yt.artist(&id).await.map(RawDetail::Artist),
-                _ => meta.yt.playlist(&id).await.map(RawDetail::Playlist),
-            }
+            let (yt, key) = (meta.yt.clone(), id.clone());
+            let res: Result<RawDetail, String> = guarded(async move {
+                match page {
+                    Page::Album => yt.album(&key).await.map(RawDetail::Album),
+                    Page::Artist => yt.artist(&key).await.map(RawDetail::Artist),
+                    _ => yt.playlist(&key).await.map(RawDetail::Playlist),
+                }
+            })
+            .await
             .map_err(|e| e.to_string());
             post_pages(move |p| match res {
                 Ok(raw) => {

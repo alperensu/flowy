@@ -8,6 +8,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
 use flowy_ytmusic::YtMusic;
 
 #[derive(Clone)]
@@ -41,5 +42,50 @@ impl Meta {
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         self.handle.spawn(fut);
+    }
+}
+
+/// Sağlayıcı çağrısını ayrı görevde çalıştırır. Çağrı içinde bir panik olursa (ör.
+/// rustypipe ağ yokken `unwrap` ile düşer) görev sessizce ölür ve sonucu bekleyen sayfa
+/// sonsuza dek "yükleniyor"da kalırdı; burada bu durum sıradan bir ağ hatasına çevrilir.
+/// Meta çalışma zamanındaki bir görevin içinden çağrılmalıdır.
+pub async fn guarded<T: Send + 'static>(
+    fut: impl Future<Output = ProviderResult<T>> + Send + 'static,
+) -> ProviderResult<T> {
+    match tokio::spawn(fut).await {
+        Ok(r) => r,
+        Err(e) => Err(ProviderError::new(
+            ErrorKind::Network,
+            if e.is_panic() {
+                "sağlayıcı isteği beklenmedik biçimde durdu"
+            } else {
+                "sağlayıcı isteği iptal edildi"
+            },
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("çalışma zamanı")
+    }
+
+    #[test]
+    fn guarded_turns_panic_into_network_error() {
+        let r: ProviderResult<u8> = rt().block_on(guarded(async { panic!("rustypipe unwrap") }));
+        let e = r.expect_err("panik hataya dönmeli");
+        assert_eq!(e.kind, ErrorKind::Network);
+    }
+
+    #[test]
+    fn guarded_passes_results_through() {
+        let r = rt().block_on(guarded(async { Ok::<u8, ProviderError>(7) }));
+        assert_eq!(r, Ok(7));
     }
 }

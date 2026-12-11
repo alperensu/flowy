@@ -98,6 +98,12 @@ export component Dialog inherits Rectangle {
     }
 
     FocusScope {
+        // Metin kutusu yoksa (silme onayı) Enter/Esc için odak burada olmalı.
+        init => {
+            if !DialogState.input {
+                self.focus();
+            }
+        }
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
                 DialogState.cancel();

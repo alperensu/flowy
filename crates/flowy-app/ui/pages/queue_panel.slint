@@ -89,8 +89,10 @@ component QueueRow inherits Rectangle {
                             }
                         }
                         moved => {
+                            // Tutamaç sürüklenen satırla birlikte kayar: fare konumu satıra
+                            // göredir, bu yüzden fark birikimli eklenir (aksi hâlde yarıya yakınsar).
                             if self.pressed && root.dragging {
-                                root.drag-dy = self.mouse-y - self.pressed-y;
+                                root.drag-dy += self.mouse-y - self.pressed-y;
                             }
                         }
                     }
