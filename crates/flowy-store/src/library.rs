@@ -66,13 +66,13 @@ pub(crate) fn track_from_json(json: String) -> rusqlite::Result<Track> {
 }
 
 impl Store {
-    // --- Beğenilenler ---
+    // --- Liked ---
 
     pub fn like(&self, track: &Track) -> anyhow::Result<()> {
         let json = serde_json::to_string(track)?;
         let now = self.now();
         let conn = self.conn();
-        // Zaten beğenilmişse yerinde bırak (sıra değişmesin).
+        // Already liked: leave in place so the order does not change.
         conn.execute(
             "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
             params![track.provider, track.id, json, now],
@@ -107,7 +107,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    // --- Listeler ---
+    // --- Playlists ---
 
     pub fn create_playlist(&self, name: &str, folder: Option<i64>) -> anyhow::Result<i64> {
         let now = self.now();
@@ -188,10 +188,17 @@ impl Store {
         if n == 0 {
             bail!("pozisyon bulunamadı: {position}");
         }
+        // Two steps (negate, then shift back) so the primary key never collides
+        // regardless of the order SQLite visits the rows in.
         tx.execute(
-            "UPDATE playlist_tracks SET position = position - 1
+            "UPDATE playlist_tracks SET position = -position
              WHERE playlist_id = ?1 AND position > ?2",
             params![id, position],
+        )?;
+        tx.execute(
+            "UPDATE playlist_tracks SET position = -position - 1
+             WHERE playlist_id = ?1 AND position < 0",
+            params![id],
         )?;
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
@@ -241,7 +248,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    // --- Klasörler ---
+    // --- Folders ---
 
     pub fn create_folder(&self, name: &str, parent: Option<i64>) -> anyhow::Result<i64> {
         let conn = self.conn();
@@ -279,7 +286,7 @@ impl Store {
         Ok(())
     }
 
-    // --- Sabitleme ---
+    // --- Pins ---
 
     pub fn set_pinned(&self, kind: PinKind, key: &str, pinned: bool) -> anyhow::Result<()> {
         let mut conn = self.conn();

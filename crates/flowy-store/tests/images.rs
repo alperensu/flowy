@@ -13,15 +13,23 @@ fn png(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
     out.into_inner()
 }
 
-/// `/a`, `/b`, `/big` yollarını sunar; istek sayısını sayar.
+/// Serves `/a`, `/b`, `/big` etc. and counts requests.
 fn serve() -> (String, Arc<AtomicUsize>) {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let port = server.server_addr().to_ip().unwrap().port();
     let hits = Arc::new(AtomicUsize::new(0));
     let h = hits.clone();
     thread::spawn(move || {
         for req in server.incoming_requests() {
             h.fetch_add(1, Ordering::SeqCst);
+            if req.url() == "/redir" {
+                let loc = format!("Location: http://localhost:{port}/a");
+                let resp = tiny_http::Response::empty(302)
+                    .with_header(loc.parse::<tiny_http::Header>().unwrap());
+                let _ = req.respond(resp);
+                continue;
+            }
             let body = match req.url() {
                 "/a" => png(40, 40, [200, 10, 10, 255]),
                 "/b" => png(40, 40, [10, 200, 10, 255]),
@@ -47,10 +55,10 @@ fn fetch_resizes_and_caches_on_disk() {
     let img = c.get_or_fetch(&format!("{base}/a"), 16).unwrap();
     assert_eq!((img.width(), img.height()), (16, 16));
     assert_eq!(hits.load(Ordering::SeqCst), 1);
-    // ikinci çağrı bellekten
+    // second call is served from memory
     c.get_or_fetch(&format!("{base}/a"), 16).unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), 1);
-    // yeni örnek: diskten, ağa çıkmaz
+    // new instance: served from disk, no network
     let c2 = ImageCache::new(dir.path().to_path_buf(), 32 << 20);
     c2.get_or_fetch(&format!("{base}/a"), 16).unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -70,11 +78,11 @@ fn lru_eviction() {
     let (a, b) = (format!("{base}/a"), format!("{base}/b"));
     let ia = c.get_or_fetch(&a, 16).unwrap();
     c.get_or_fetch(&b, 16).unwrap();
-    // a, b ile sığar; üçüncü (farklı boyut) en eskiyi (a) düşürür.
+    // a and b fit together; a third (different size) evicts the oldest (a).
     c.get_or_fetch(&b, 8).unwrap();
     c.get_or_fetch(&b, 8).unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), 3);
-    // a bellekten düşmüş olmalı: yeni Arc, ağ yok.
+    // a must have been evicted from memory: new Arc, no network.
     let again = c.get_or_fetch(&a, 16).unwrap();
     assert!(!Arc::ptr_eq(&ia, &again));
     assert_eq!(*ia, *again);
@@ -100,7 +108,7 @@ fn blurred_background_is_640_dark_and_cached_separately() {
     let c = ImageCache::new(dir.path().to_path_buf(), 64 << 20);
     let url = format!("{base}/a");
     let bg = c.blurred_background(&url).unwrap();
-    // kaynak 40x40 küçük: büyütülmez, ama düz renk bulanıklıkta korunur ve %35 kararır.
+    // 40x40 source is not upscaled; a flat color survives the blur and is 35% darker.
     let px = bg.get_pixel(bg.width() / 2, bg.height() / 2);
     assert_eq!(px[3], 255);
     assert!(
@@ -110,7 +118,7 @@ fn blurred_background_is_640_dark_and_cached_separately() {
     let n = hits.load(Ordering::SeqCst);
     c.blurred_background(&url).unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), n);
-    // ayrı anahtar: normal görsel de ayrı dosya
+    // separate key: the normal image is a separate file
     c.get_or_fetch(&url, 16).unwrap();
     let names: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -127,4 +135,28 @@ fn blurred_background_downscales_to_640() {
     let c = ImageCache::new(dir.path().to_path_buf(), 64 << 20);
     let bg = c.blurred_background(&format!("{base}/wide")).unwrap();
     assert_eq!((bg.width(), bg.height()), (640, 320));
+}
+
+#[test]
+fn allowlist_rejects_other_hosts_without_network() {
+    let (base, hits) = serve();
+    let dir = tempfile::tempdir().unwrap();
+    let c = ImageCache::new(dir.path().to_path_buf(), 1 << 20)
+        .with_allowed_hosts(vec!["ytimg.com".into()]);
+    assert!(c.get_or_fetch(&format!("{base}/a"), 16).is_err());
+    assert!(c.get_or_fetch("https://evilytimg.com/a.png", 16).is_err());
+    assert!(c.blurred_background(&format!("{base}/a")).is_err());
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn allowlist_blocks_redirect_to_other_host() {
+    let (base, _) = serve();
+    let dir = tempfile::tempdir().unwrap();
+    let c = ImageCache::new(dir.path().to_path_buf(), 1 << 20)
+        .with_allowed_hosts(vec!["127.0.0.1".into()]);
+    assert!(c.get_or_fetch(&format!("{base}/redir"), 16).is_err());
+    // without an allowlist the same redirect is followed
+    let c2 = ImageCache::new(dir.path().join("2"), 1 << 20);
+    assert!(c2.get_or_fetch(&format!("{base}/redir"), 16).is_ok());
 }

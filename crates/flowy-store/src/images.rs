@@ -1,11 +1,12 @@
-//! Görsel önbelleği: bellekte bayt sınırlı LRU, diskte webp.
+//! Image cache: byte-bounded in-memory LRU plus webp files on disk.
 //!
-//! `get_or_fetch` ağ ve disk G/Ç'si yapar; arayüz iş parçacığından değil,
-//! arka plan iş parçacığından çağrılmalıdır.
+//! `get_or_fetch` does network and disk I/O; call it from a background
+//! thread, never the UI thread.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -17,9 +18,9 @@ const MAX_DOWNLOAD_BYTES: u64 = 10 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKGROUND_PX: u32 = 640;
 const BLUR_SIGMA: f32 = 40.0;
-/// Karartma: parlaklık bu çarpanla ölçeklenir (%35 koyulaştırma).
+/// Darkening: brightness is scaled by this factor (35% darker).
 const DARKEN_FACTOR: f32 = 0.65;
-/// Kod çözme sınırı (bozuk/devasa görsellere karşı).
+/// Decode limit (guards against corrupt or huge images).
 const MAX_DIMENSION: u32 = 16_384;
 
 struct Lru {
@@ -64,8 +65,11 @@ impl Lru {
     }
 }
 
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 pub struct ImageCache {
     dir: PathBuf,
+    allowed_hosts: Vec<String>,
     mem: Mutex<Lru>,
     client: OnceLock<reqwest::blocking::Client>,
 }
@@ -74,6 +78,7 @@ impl ImageCache {
     pub fn new(dir: PathBuf, mem_limit_bytes: usize) -> ImageCache {
         ImageCache {
             dir,
+            allowed_hosts: Vec::new(),
             mem: Mutex::new(Lru {
                 map: HashMap::new(),
                 order: VecDeque::new(),
@@ -82,6 +87,14 @@ impl ImageCache {
             }),
             client: OnceLock::new(),
         }
+    }
+
+    /// Restricts fetching to hosts equal to, or subdomains of, one of `hosts`
+    /// (e.g. `ytimg.com`). Applies to the initial URL and to every redirect.
+    /// Without an allowlist any http(s) host is accepted.
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> ImageCache {
+        self.allowed_hosts = hosts.into_iter().map(|h| h.to_ascii_lowercase()).collect();
+        self
     }
 
     fn file_stem(url: &str, suffix: &str) -> String {
@@ -101,10 +114,10 @@ impl ImageCache {
             .put(key.to_string(), img.clone());
     }
 
-    /// Önce bellek, sonra disk (`sha256(url)_size.webp`), sonra ağ.
-    /// Görsel `size_px` kenarına sığacak şekilde küçültülür (büyütülmez).
+    /// Memory first, then disk (`sha256(url)_size.webp`), then network.
+    /// The image is downscaled to fit `size_px` (never upscaled).
     pub fn get_or_fetch(&self, url: &str, size_px: u32) -> anyhow::Result<Arc<RgbaImage>> {
-        check_url(url)?;
+        check_url(url, &self.allowed_hosts)?;
         let stem = Self::file_stem(url, &size_px.to_string());
         if let Some(img) = self.mem_get(&stem) {
             return Ok(img);
@@ -123,12 +136,12 @@ impl ImageCache {
         Ok(img)
     }
 
-    /// 640 px'e küçültülür, sigma 40 bulanıklaştırılır, %35 karartılır.
-    /// Sonuç ayrı anahtarla (`..._bg`) önbelleğe alınır.
+    /// Downscaled to 640 px, blurred with sigma 40, darkened by 35%.
+    /// The result is cached under a separate key (`..._bg`).
     ///
-    /// Bulanıklaştırma, Gauss'a yakın 3 geçişli kutu bulanıklığıdır.
+    /// The blur is a 3-pass box blur approximating a Gaussian.
     pub fn blurred_background(&self, url: &str) -> anyhow::Result<Arc<RgbaImage>> {
-        check_url(url)?;
+        check_url(url, &self.allowed_hosts)?;
         let stem = Self::file_stem(url, "bg");
         if let Some(img) = self.mem_get(&stem) {
             return Ok(img);
@@ -150,7 +163,22 @@ impl ImageCache {
         if let Some(c) = self.client.get() {
             return Ok(c);
         }
-        let c = reqwest::blocking::Client::builder()
+        let mut builder = reqwest::blocking::Client::builder();
+        if !self.allowed_hosts.is_empty() {
+            let hosts = self.allowed_hosts.clone();
+            builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                let allowed = attempt
+                    .url()
+                    .host_str()
+                    .is_some_and(|h| host_allowed(h, &hosts));
+                if allowed && attempt.previous().len() < 5 {
+                    attempt.follow()
+                } else {
+                    attempt.error("redirect to a disallowed host")
+                }
+            }));
+        }
+        let c = builder
             .timeout(FETCH_TIMEOUT)
             .connect_timeout(FETCH_TIMEOUT)
             .user_agent("Flowy")
@@ -183,12 +211,19 @@ impl ImageCache {
         Ok(buf)
     }
 
-    /// Disk yazımı en iyi çabayla yapılır; başarısızlık görseli engellemez.
+    /// Disk writes are best effort; a failure never blocks the image.
     fn store_disk(&self, path: &std::path::Path, img: &RgbaImage) {
         if std::fs::create_dir_all(&self.dir).is_err() {
             return;
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        // Unique per call so concurrent fetches of the same URL never share a file.
+        let unique = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!(
+            "tmp{}-{}-{:?}",
+            std::process::id(),
+            unique,
+            std::thread::current().id()
+        ));
         let ok = img.save_with_format(&tmp, image::ImageFormat::WebP).is_ok();
         if ok {
             if std::fs::rename(&tmp, path).is_err() {
@@ -200,13 +235,26 @@ impl ImageCache {
     }
 }
 
-fn check_url(url: &str) -> anyhow::Result<()> {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        Ok(())
-    } else {
-        bail!("yalnızca http(s) adresleri desteklenir")
+fn host_allowed(host: &str, allowed: &[String]) -> bool {
+    let host = host.to_ascii_lowercase();
+    allowed
+        .iter()
+        .any(|a| host == *a || host.ends_with(&format!(".{a}")))
+}
+
+fn check_url(url: &str, allowed_hosts: &[String]) -> anyhow::Result<()> {
+    let parsed = reqwest::Url::parse(url).context("geçersiz görsel adresi")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("yalnızca http(s) adresleri desteklenir");
     }
+    if !allowed_hosts.is_empty()
+        && !parsed
+            .host_str()
+            .is_some_and(|h| host_allowed(h, allowed_hosts))
+    {
+        bail!("bu görsel sunucusuna izin verilmiyor");
+    }
+    Ok(())
 }
 
 fn load_disk(path: &std::path::Path) -> Option<RgbaImage> {
@@ -214,7 +262,7 @@ fn load_disk(path: &std::path::Path) -> Option<RgbaImage> {
     match decode(&bytes) {
         Ok(img) => Some(img.to_rgba8()),
         Err(_) => {
-            // Bozuk önbellek dosyası: sil, yeniden indirilsin.
+            // Corrupt cache file: delete it so it gets downloaded again.
             let _ = std::fs::remove_file(path);
             None
         }
@@ -243,9 +291,9 @@ fn fit_within(img: DynamicImage, size_px: u32) -> RgbaImage {
     }
 }
 
-// --- Bulanıklaştırma ---
+// --- Blur ---
 
-/// Gauss'a yakınsayan, `n` geçişli kutu bulanıklığı için kutu genişlikleri.
+/// Box widths for an `n`-pass box blur approximating a Gaussian.
 fn box_sizes(sigma: f32, n: usize) -> Vec<usize> {
     let nf = n as f32;
     let ideal = (12.0 * sigma * sigma / nf + 1.0).sqrt();
@@ -261,7 +309,7 @@ fn box_sizes(sigma: f32, n: usize) -> Vec<usize> {
     (0..n).map(|i| if i < m { wl } else { wu }).collect()
 }
 
-/// Tek eksende kayan toplamla kutu bulanıklığı (kenarlar sabitlenir).
+/// Single-axis box blur with a sliding sum (edges are clamped).
 fn box_blur_axis(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
     let (lines, len, line_stride, step) = if horizontal {
         (h, w, w * 4, 4)

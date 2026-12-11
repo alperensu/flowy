@@ -11,7 +11,7 @@ fn like_unlike_and_order() {
     let s = Store::open_in_memory().unwrap();
     s.like(&track("a")).unwrap();
     s.like(&track("b")).unwrap();
-    s.like(&track("a")).unwrap(); // tekrar: yerinde kalır
+    s.like(&track("a")).unwrap(); // liking again keeps the position
     assert!(s.is_liked("ytmusic", "a").unwrap());
     let ids: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
     assert_eq!(ids, ["b", "a"]);
@@ -106,11 +106,36 @@ fn pin_limit_is_four() {
     s.set_pinned(PinKind::Liked, "liked", true).unwrap();
     s.set_pinned(PinKind::Album, "al", true).unwrap();
     s.set_pinned(PinKind::Artist, "ar", true).unwrap();
-    s.set_pinned(PinKind::Artist, "ar", true).unwrap(); // yinelenen sayılmaz
+    s.set_pinned(PinKind::Artist, "ar", true).unwrap(); // duplicate does not count
     assert!(s.set_pinned(PinKind::Artist, "ar2", true).is_err());
     assert_eq!(s.pinned().unwrap().len(), 4);
     assert!(s.playlists().unwrap()[0].pinned);
     s.set_pinned(PinKind::Artist, "ar", false).unwrap();
     s.set_pinned(PinKind::Artist, "ar2", true).unwrap();
     assert_eq!(s.pinned().unwrap().len(), 4);
+}
+
+#[test]
+fn remove_first_of_many_keeps_order() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("p", None).unwrap();
+    let tracks: Vec<_> = ["a", "b", "c", "d", "e"].iter().map(|i| track(i)).collect();
+    s.add_to_playlist(id, &tracks).unwrap();
+    s.remove_from_playlist(id, 0).unwrap();
+    let ids: Vec<_> = s
+        .playlist_tracks(id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, ["b", "c", "d", "e"]);
+    s.remove_from_playlist(id, 3).unwrap();
+    s.remove_from_playlist(id, 0).unwrap();
+    let ids: Vec<_> = s
+        .playlist_tracks(id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, ["c", "d"]);
 }

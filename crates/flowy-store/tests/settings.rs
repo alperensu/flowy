@@ -18,7 +18,7 @@ fn settings_roundtrip() {
     };
     s.set("eq", &eq).unwrap();
     assert_eq!(s.get::<Eq>("eq"), Some(eq));
-    assert_eq!(s.get::<String>("vol"), None); // tür uyuşmazlığı
+    assert_eq!(s.get::<String>("vol"), None); // type mismatch
 }
 
 #[test]
@@ -31,4 +31,15 @@ fn file_store_persists_and_migrates() {
     }
     let s = Store::open(&path).unwrap();
     assert_eq!(s.get::<String>("k").as_deref(), Some("v"));
+}
+
+#[test]
+fn newer_database_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flowy.db");
+    drop(Store::open(&path).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 999).unwrap();
+    drop(conn);
+    assert!(Store::open(&path).is_err());
 }

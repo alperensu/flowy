@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-/// Her girdi bir sürüm; `PRAGMA user_version` uygulanan sayıyı tutar.
+/// Each entry is one version; `PRAGMA user_version` holds the applied count.
 const MIGRATIONS: &[&str] = &["
     CREATE TABLE liked (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +61,9 @@ const MIGRATIONS: &[&str] = &["
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > MIGRATIONS.len() {
+        anyhow::bail!("veritabanı daha yeni bir Flowy sürümüne ait");
+    }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;

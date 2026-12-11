@@ -32,7 +32,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// `since_unix` ve sonrasında çalınanların `provider:id` kümesi.
+    /// Set of `provider:id` keys played at or after `since_unix`.
     pub fn played_since(&self, since_unix: i64) -> anyhow::Result<HashSet<String>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT DISTINCT provider, id FROM plays WHERE at >= ?1")?;

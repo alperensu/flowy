@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use crate::Store;
 
 impl Store {
-    /// Anahtar yoksa veya değer çözülemezse `None`.
+    /// `None` if the key is missing or the value cannot be decoded.
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         let json: String = self
             .conn()

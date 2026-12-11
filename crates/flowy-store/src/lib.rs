@@ -1,4 +1,4 @@
-//! Yerel veri deposu (SQLite) ve görsel önbelleği.
+//! Local data store (SQLite) and image cache.
 
 mod cache;
 mod history;
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::Context;
 use rusqlite::Connection;
 
-/// Saat kaynağı (unix saniye); testlerde enjekte edilir.
+/// Clock source (unix seconds); injected in tests.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 #[derive(Clone)]
@@ -58,7 +58,7 @@ impl Store {
         })
     }
 
-    /// Saati değiştirir (TTL ve zaman damgaları için).
+    /// Replaces the clock (used for TTLs and timestamps).
     pub fn with_clock(mut self, clock: Clock) -> Store {
         self.clock = clock;
         self
@@ -69,7 +69,7 @@ impl Store {
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
-        // Zehirlenmiş kilit: bağlantı yine de kullanılabilir.
+        // Poisoned lock: the connection is still usable.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

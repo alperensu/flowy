@@ -3,7 +3,7 @@ use rusqlite::{OptionalExtension, params};
 use crate::Store;
 
 impl Store {
-    /// TTL'si dolmuşsa `None`.
+    /// Returns `None` once the TTL has expired.
     pub fn cache_get(&self, key: &str) -> Option<String> {
         let now = self.now();
         self.conn()
@@ -19,7 +19,7 @@ impl Store {
     pub fn cache_put(&self, key: &str, value: &str, ttl_secs: i64) -> anyhow::Result<()> {
         let now = self.now();
         let conn = self.conn();
-        // Süresi dolanları fırsat buldukça temizle.
+        // Opportunistically purge expired entries.
         conn.execute(
             "DELETE FROM response_cache WHERE expires_at <= ?1",
             params![now],
