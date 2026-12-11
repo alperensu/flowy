@@ -8,7 +8,9 @@
 //!
 //! Why the releases API instead of a `latest.json` asset: GitHub filters out
 //! drafts and prereleases server-side, the response carries an ETag (a `304`
-//! does not count against the 60 req/h unauthenticated limit) and per-asset
+//! skips the body; GitHub only exempts 304s from the rate limit for
+//! authenticated calls, so the schedule itself keeps us far below the 60 req/h
+//! unauthenticated limit: startup + every 6 h) and per-asset
 //! size + SHA-256 digests, and no extra file has to be maintained per release.
 //! Authenticity never relies on that metadata: only the signature counts.
 

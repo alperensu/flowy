@@ -102,7 +102,7 @@ pub fn cleanup_stale_downloads(data_dir: &Path) {
 }
 
 #[cfg(windows)]
-fn spawn(path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
+pub(crate) fn spawn(path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
     use std::process::Command;
     const ERROR_ELEVATION_REQUIRED: i32 = 740;
 
@@ -150,6 +150,6 @@ fn shell_execute_runas(path: &Path, dir: &Path, params: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn spawn(_path: &Path, _dir: &Path, _args: &[&str]) -> Result<()> {
+pub(crate) fn spawn(_path: &Path, _dir: &Path, _args: &[&str]) -> Result<()> {
     Err(crate::error::UpdateError::Unsupported)
 }

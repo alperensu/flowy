@@ -219,7 +219,7 @@ impl Updater {
 }
 
 /// Reopens the downloaded file read-only, denying other writers and deletion.
-fn open_locked(path: &Path) -> Result<File> {
+pub(crate) fn open_locked(path: &Path) -> Result<File> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]

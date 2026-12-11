@@ -593,3 +593,18 @@ fn installer_args_match_cargo_packager() {
     assert_eq!(installer_args(InstallerUi::Passive, true), ["/P", "/R"]);
     assert_eq!(installer_args(InstallerUi::Silent, false), ["/S"]);
 }
+
+#[cfg(windows)]
+#[test]
+fn locked_installer_can_still_be_launched() {
+    // The verification lock (read handle, FILE_SHARE_READ only) must not stop
+    // CreateProcess from mapping the image, yet must keep blocking writers.
+    let tmp = tempfile::tempdir().unwrap();
+    let exe = tmp.path().join("probe.exe");
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    std::fs::copy(Path::new(&system_root).join(r"System32\cmd.exe"), &exe).unwrap();
+    let lock = crate::verify::open_locked(&exe).unwrap();
+    crate::install::spawn(&exe, tmp.path(), &["/c", "exit", "0"]).expect("spawn while locked");
+    assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err());
+    drop(lock);
+}

@@ -20,6 +20,9 @@ if (-not $PublicKeyPath) {
 if (Test-Path -LiteralPath $SecretKeyPath) {
     throw "Gizli anahtar zaten var: $SecretKeyPath. Mevcut anahtar korunuyor; yeni anahtar arkadaşların kurulumlarındaki güncellemeleri bozar."
 }
+if ((Test-Path -LiteralPath $PublicKeyPath) -and -not ((Get-Content -LiteralPath $PublicKeyPath -Raw) -match 'PLACEHOLDER')) {
+    throw "Açık anahtar zaten gerçek bir anahtar: $PublicKeyPath. Değiştirmek kurulu tüm sürümlerin güncellemesini bozar; bilerek yapılacaksa önce dosyayı elle kaldırın."
+}
 $full = [System.IO.Path]::GetFullPath($SecretKeyPath)
 if ($full.StartsWith($repo, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Gizli anahtar depo içine yazılamaz: $full"
