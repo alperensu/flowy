@@ -1,0 +1,220 @@
+//! Self-update for Flowy on Windows.
+//!
+//! Flow: [`Updater::check`] asks the GitHub releases API for the newest stable
+//! release, [`Updater::download`] fetches the NSIS installer and its detached
+//! minisign signature, verifies both against the public key compiled into the
+//! binary, and returns a [`VerifiedInstaller`] that stays locked until it is
+//! launched (now, or when the app exits).
+//!
+//! Why the releases API instead of a `latest.json` asset: GitHub filters out
+//! drafts and prereleases server-side, the response carries an ETag (a `304`
+//! does not count against the 60 req/h unauthenticated limit) and per-asset
+//! size + SHA-256 digests, and no extra file has to be maintained per release.
+//! Authenticity never relies on that metadata: only the signature counts.
+
+#![deny(missing_docs)]
+
+mod error;
+mod install;
+mod net;
+pub mod policy;
+mod release;
+mod verify;
+
+#[cfg(test)]
+mod tests;
+
+use std::borrow::Cow;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, ETAG, IF_NONE_MATCH};
+use serde::{Deserialize, Serialize};
+
+pub use error::{Result, UpdateError};
+pub use install::{
+    InstallerUi, NSIS_PASSIVE_ARG, NSIS_RESTART_ARG, NSIS_SILENT_ARG, VerifiedInstaller,
+    cleanup_stale_downloads, installer_args,
+};
+pub use net::{ALLOWED_HOSTS, LATEST_RELEASE_API};
+pub use policy::{InstallMode, UpdatePolicy};
+pub use release::{
+    CheckOutcome, INSTALLER_NAME_PATTERN, ReleaseAsset, SIGNATURE_SUFFIX, UpdateInfo,
+    installer_asset_name,
+};
+pub use semver::Version;
+pub use verify::{DownloadProgress, MAX_INSTALLER_BYTES, MAX_SIGNATURE_BYTES};
+
+use net::{Endpoints, build_client, map_reqwest};
+use release::{GithubRelease, evaluate};
+
+/// Minisign public key compiled into the app. The committed file is a
+/// placeholder until the release key is generated with
+/// `scripts/release/gen-update-key.ps1`; with the placeholder every download
+/// fails with [`UpdateError::KeyNotConfigured`].
+pub const EMBEDDED_PUBLIC_KEY: &str = include_str!("../keys/flowy-update.pub");
+
+const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_METADATA_BYTES: u64 = 1024 * 1024;
+
+/// `true` when a real (parsable, non-placeholder) update key is embedded.
+/// The UI can hide update controls when this is `false`.
+pub fn signing_key_configured() -> bool {
+    verify::parse_public_key(EMBEDDED_PUBLIC_KEY).is_ok()
+}
+
+/// ETag + last release body, so a `304 Not Modified` can be answered locally.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReleaseCache {
+    etag: String,
+    release: GithubRelease,
+}
+
+/// Update client. Cheap to share behind an `Arc`; all methods are blocking,
+/// call them from a worker thread, never from the UI thread.
+pub struct Updater {
+    current: Version,
+    data_dir: PathBuf,
+    endpoints: Endpoints,
+    client: reqwest::blocking::Client,
+    public_key: Cow<'static, str>,
+    cache: Mutex<Option<ReleaseCache>>,
+}
+
+impl Updater {
+    /// `current_version` is the running app's `env!("CARGO_PKG_VERSION")`;
+    /// `data_dir` is the app data directory (downloads go to `data_dir/updates`).
+    pub fn new(current_version: &str, data_dir: impl Into<PathBuf>) -> Result<Self> {
+        Self::with_config(
+            current_version,
+            data_dir.into(),
+            Endpoints::github(),
+            Cow::Borrowed(EMBEDDED_PUBLIC_KEY),
+        )
+    }
+
+    pub(crate) fn with_config(
+        current_version: &str,
+        data_dir: PathBuf,
+        endpoints: Endpoints,
+        public_key: Cow<'static, str>,
+    ) -> Result<Self> {
+        let current = Version::parse(current_version.trim()).map_err(|_| {
+            UpdateError::InvalidMetadata(format!("geçersiz uygulama sürümü: {current_version}"))
+        })?;
+        let client = build_client(&endpoints)?;
+        Ok(Self {
+            current,
+            data_dir,
+            endpoints,
+            client,
+            public_key,
+            cache: Mutex::new(None),
+        })
+    }
+
+    /// Version this updater compares against.
+    pub fn current_version(&self) -> &Version {
+        &self.current
+    }
+
+    /// Serialized ETag + last release, for [`policy::SETTING_CACHE`].
+    /// `None` until a check has succeeded.
+    pub fn cache_snapshot(&self) -> Option<String> {
+        let guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+        guard.as_ref().and_then(|c| serde_json::to_string(c).ok())
+    }
+
+    /// Restores a snapshot from [`Updater::cache_snapshot`]. Invalid input is
+    /// ignored (returns `false`) and simply costs one full request.
+    pub fn restore_cache(&self, snapshot: &str) -> bool {
+        match serde_json::from_str::<ReleaseCache>(snapshot) {
+            Ok(c) => {
+                *self.cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(c);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Asks GitHub for the latest stable release (one API request, conditional
+    /// on the cached ETag). Drafts, prereleases and pre-release tags are ignored.
+    pub fn check(&self) -> Result<CheckOutcome> {
+        let url = self.endpoints.parse_checked(&self.endpoints.api_url)?;
+        let cached_etag = self
+            .cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map(|c| c.etag.clone());
+        let mut req = self
+            .client
+            .get(url)
+            .timeout(METADATA_TIMEOUT)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(etag) = &cached_etag {
+            req = req.header(IF_NONE_MATCH, etag);
+        }
+        let resp = req.send().map_err(map_reqwest)?;
+        let status = resp.status();
+
+        if status == StatusCode::NOT_MODIFIED {
+            let guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+            return match guard.as_ref() {
+                Some(c) => evaluate(&c.release, &self.current),
+                None => Err(UpdateError::InvalidMetadata(
+                    "önbellek olmadan 304 yanıtı".to_owned(),
+                )),
+            };
+        }
+        if status == StatusCode::NOT_FOUND {
+            // No stable release published yet.
+            return Ok(CheckOutcome::UpToDate { latest: None });
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS
+            || (status == StatusCode::FORBIDDEN && is_rate_limited(resp.headers()))
+        {
+            let reset_unix = resp
+                .headers()
+                .get("x-ratelimit-reset")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse().ok());
+            return Err(UpdateError::RateLimited { reset_unix });
+        }
+        if !status.is_success() {
+            return Err(UpdateError::HttpStatus(status.as_u16()));
+        }
+
+        let etag = resp
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let mut body = Vec::new();
+        resp.take(MAX_METADATA_BYTES + 1)
+            .read_to_end(&mut body)
+            .map_err(|e| UpdateError::Network(e.to_string()))?;
+        if body.len() as u64 > MAX_METADATA_BYTES {
+            return Err(UpdateError::TooLarge {
+                limit: MAX_METADATA_BYTES,
+            });
+        }
+        let release: GithubRelease = serde_json::from_slice(&body)
+            .map_err(|e| UpdateError::InvalidMetadata(e.to_string()))?;
+        let outcome = evaluate(&release, &self.current)?;
+        *self.cache.lock().unwrap_or_else(|p| p.into_inner()) =
+            etag.map(|etag| ReleaseCache { etag, release });
+        Ok(outcome)
+    }
+}
+
+fn is_rate_limited(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|v| v.as_bytes() == b"0")
+        || headers.contains_key("retry-after")
+}
