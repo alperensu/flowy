@@ -5,6 +5,7 @@
 //! Separate from `plays` (the capped recent-history list), which is unchanged.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use flowy_plugin_api::Track;
 use rusqlite::params;
@@ -17,12 +18,22 @@ pub const STATS_ENABLED_KEY: &str = "stats.enabled";
 
 /// Events shorter than this are ignored.
 pub const MIN_LISTEN_MS: u64 = 5_000;
-/// A listen "counts" (Spotify convention) at or above this, or when completed.
+/// A listen "counts" (Spotify convention) at or above this, or when completed
+/// after hearing at least half of the track.
 pub const COUNTED_LISTEN_MS: u64 = 30_000;
 /// Retention: events older than this are pruned on insert.
 pub const RETENTION_MS: i64 = 5 * 36_525 * 86_400_000 / 100; // 5 years (365.25 days each)
-/// Hard row cap, a safety net on top of the time-based retention.
+/// Hard row cap, a safety net on top of the time-based retention (oldest
+/// `started_at` go first).
 const MAX_EVENTS: i64 = 1_000_000;
+/// Events starting later than this past "now" are rejected (wrong clock).
+const MAX_FUTURE_MS: i64 = 86_400_000;
+/// Rows per export page; the store lock is released between pages.
+const EXPORT_PAGE: i64 = 2_000;
+/// Rows per import transaction.
+const IMPORT_BATCH: usize = 5_000;
+/// `utc_offset_min` value meaning "unknown"; the importer's fallback applies.
+pub const UNKNOWN_OFFSET: i32 = i32::MIN;
 /// Artists stored per event.
 pub(crate) const MAX_ARTISTS: usize = 10;
 /// Text fields (ids, names, titles) are truncated to this many chars.
@@ -32,8 +43,9 @@ const MAX_LISTENED_MS: u64 = 86_400_000;
 /// Real-world UTC offsets lie within +-14 h.
 const MAX_OFFSET_MIN: i32 = 14 * 60;
 
-/// SQL predicate for a counted listen.
-pub(crate) const COUNTED_SQL: &str = "(listened_ms >= 30000 OR ended_reason = 'completed')";
+/// SQL predicate for a counted listen (the flag is computed by
+/// [`ListenEvent::counts`] on insert).
+pub(crate) const COUNTED_SQL: &str = "(counted = 1)";
 
 /// Why a listened track instance ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -127,9 +139,14 @@ impl ListenEvent {
         }
     }
 
-    /// Counted per the Spotify convention (>= 30 s or completed).
+    /// Counted per the Spotify convention: >= 30 s, or completed after hearing
+    /// at least half of the track (seeking to the end does not count).
     pub fn counts(&self) -> bool {
-        self.listened_ms >= COUNTED_LISTEN_MS || self.ended_reason == EndedReason::Completed
+        self.listened_ms >= COUNTED_LISTEN_MS
+            || (self.ended_reason == EndedReason::Completed
+                && self
+                    .duration_ms
+                    .is_none_or(|d| d == 0 || self.listened_ms.saturating_mul(2) >= d))
     }
 }
 
@@ -326,6 +343,125 @@ fn note_first_listen(
     Ok(())
 }
 
+/// A validated, capped event ready for insertion.
+struct Prepared {
+    provider: String,
+    track_id: String,
+    title: String,
+    artists_json: String,
+    album_id: Option<String>,
+    album_name: Option<String>,
+    duration_ms: Option<i64>,
+    listened_ms: i64,
+    started_at: i64,
+    reason: &'static str,
+    offset: i32,
+    counted: bool,
+}
+
+/// Validates and caps an event; `None` when it must be ignored (too short,
+/// missing ids, implausible time). Retention is checked by the caller.
+fn prepare(ev: &ListenEvent, now_ms: i64, offset_fallback: i32) -> Option<Prepared> {
+    if ev.listened_ms < MIN_LISTEN_MS
+        || ev.started_at_ms < 86_400_000
+        || ev.started_at_ms > now_ms.saturating_add(MAX_FUTURE_MS)
+        || ev.provider.trim().is_empty()
+        || ev.track_id.trim().is_empty()
+    {
+        return None;
+    }
+    let mut capped = ev.clone();
+    capped.listened_ms = ev.listened_ms.min(MAX_LISTENED_MS);
+    let offset = if ev.utc_offset_min == UNKNOWN_OFFSET {
+        offset_fallback
+    } else {
+        ev.utc_offset_min
+    };
+    Some(Prepared {
+        provider: cap_text(&ev.provider),
+        track_id: cap_text(&ev.track_id),
+        title: cap_text(&ev.title),
+        artists_json: artists_to_json(&ev.artists),
+        album_id: cap_opt(&ev.album_id),
+        album_name: cap_opt(&ev.album_name),
+        duration_ms: ev.duration_ms.map(|d| d.min(i64::MAX as u64) as i64),
+        listened_ms: capped.listened_ms as i64,
+        started_at: ev.started_at_ms,
+        reason: ev.ended_reason.as_str(),
+        offset: offset.clamp(-MAX_OFFSET_MIN, MAX_OFFSET_MIN),
+        counted: capped.counts(),
+    })
+}
+
+/// Inserts unless the same (provider, track, start) exists. Returns whether a
+/// row was added. Counted listens always update `listen_artist_first`.
+fn insert_prepared(tx: &rusqlite::Transaction<'_>, p: &Prepared) -> rusqlite::Result<bool> {
+    let n = tx
+        .prepare_cached(
+            "INSERT OR IGNORE INTO listen_events (provider, track_id, title, artists_json,
+                album_id, album_name, duration_ms, listened_ms, started_at, ended_reason,
+                utc_offset_min, counted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?
+        .execute(params![
+            p.provider,
+            p.track_id,
+            p.title,
+            p.artists_json,
+            p.album_id,
+            p.album_name,
+            p.duration_ms,
+            p.listened_ms,
+            p.started_at,
+            p.reason,
+            p.offset,
+            p.counted,
+        ])?;
+    if p.counted {
+        note_first_listen(tx, &p.provider, &p.artists_json, p.started_at)?;
+    }
+    Ok(n == 1)
+}
+
+/// Retention: drops events older than `cutoff`, then the oldest-started rows
+/// beyond `cap`. The id-span check keeps the common case O(log n).
+fn prune(tx: &rusqlite::Transaction<'_>, cutoff: i64, cap: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM listen_events WHERE started_at < ?1",
+        params![cutoff],
+    )?;
+    let span: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(id) - MIN(id) + 1, 0) FROM listen_events",
+        [],
+        |r| r.get(0),
+    )?;
+    if span > cap {
+        tx.execute(
+            "DELETE FROM listen_events WHERE id IN (SELECT id FROM listen_events
+             ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?1)",
+            params![cap],
+        )?;
+    }
+    Ok(())
+}
+
+/// Result of [`Store::import_listen_events`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ImportStats {
+    /// Events read from the input.
+    pub read: u64,
+    /// New rows stored.
+    pub inserted: u64,
+    /// Already present (same provider, track and start): not stored again.
+    pub duplicates: u64,
+    /// Older than the 5-year retention: not stored (artists still remembered).
+    pub too_old: u64,
+    /// Invalid or shorter than 5 s.
+    pub ignored: u64,
+    /// Stopped by the cancel flag; batches before it stay imported.
+    pub cancelled: bool,
+}
+
 /// Exported row shape (JSON export).
 #[derive(Serialize)]
 struct ExportRow {
@@ -340,58 +476,91 @@ impl Store {
         self.get::<bool>(STATS_ENABLED_KEY).unwrap_or(true)
     }
 
+    fn now_ms_store(&self) -> i64 {
+        self.now().saturating_mul(1000)
+    }
+
     /// Records one listened track instance. Returns `Ok(false)` when the event
-    /// was ignored (statistics off, shorter than 5 s, or invalid).
+    /// was ignored (statistics off, shorter than 5 s, invalid, older than the
+    /// retention, in the future or already recorded).
     pub fn record_listen(&self, ev: ListenEvent) -> anyhow::Result<bool> {
-        if !self.stats_enabled()
-            || ev.listened_ms < MIN_LISTEN_MS
-            || ev.started_at_ms < 86_400_000
-            || ev.provider.is_empty()
-            || ev.track_id.is_empty()
-        {
+        if !self.stats_enabled() {
             return Ok(false);
         }
-        let now_ms = self.now().saturating_mul(1000);
+        let now_ms = self.now_ms_store();
+        let Some(p) = prepare(&ev, now_ms, local_utc_offset_min()) else {
+            return Ok(false);
+        };
         let cutoff = now_ms.saturating_sub(RETENTION_MS);
-        if ev.started_at_ms < cutoff {
+        if p.started_at < cutoff {
             return Ok(false);
         }
-        let provider = cap_text(&ev.provider);
-        let artists_json = artists_to_json(&ev.artists);
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO listen_events (provider, track_id, title, artists_json, album_id,
-                album_name, duration_ms, listened_ms, started_at, ended_reason, utc_offset_min)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                provider,
-                cap_text(&ev.track_id),
-                cap_text(&ev.title),
-                artists_json,
-                cap_opt(&ev.album_id),
-                cap_opt(&ev.album_name),
-                ev.duration_ms.map(|d| d.min(i64::MAX as u64) as i64),
-                ev.listened_ms.min(MAX_LISTENED_MS) as i64,
-                ev.started_at_ms,
-                ev.ended_reason.as_str(),
-                ev.utc_offset_min.clamp(-MAX_OFFSET_MIN, MAX_OFFSET_MIN),
-            ],
-        )?;
-        if ev.counts() {
-            note_first_listen(&tx, &provider, &artists_json, ev.started_at_ms)?;
-        }
-        // Retention: index range delete, a no-op on most inserts.
-        tx.execute(
-            "DELETE FROM listen_events WHERE started_at < ?1",
-            params![cutoff],
-        )?;
-        tx.execute(
-            "DELETE FROM listen_events WHERE id <= (SELECT MAX(id) FROM listen_events) - ?1",
-            params![MAX_EVENTS],
-        )?;
+        let added = insert_prepared(&tx, &p)?;
+        prune(&tx, cutoff, MAX_EVENTS)?;
         tx.commit()?;
-        Ok(true)
+        Ok(added)
+    }
+
+    /// Bulk import (e.g. a Spotify history export) with the same validation and
+    /// caps as [`Store::record_listen`]. Re-importing the same data adds nothing.
+    /// Events with `utc_offset_min == UNKNOWN_OFFSET` get `offset_fallback`.
+    /// Runs one transaction per 5 000 events, releasing the store lock between
+    /// them; `progress` is called after each, and `cancel` is checked before
+    /// each. Refused while statistics are disabled.
+    pub fn import_listen_events<I>(
+        &self,
+        events: I,
+        offset_fallback: i32,
+        mut progress: impl FnMut(&ImportStats),
+        cancel: &AtomicBool,
+    ) -> anyhow::Result<ImportStats>
+    where
+        I: IntoIterator<Item = ListenEvent>,
+    {
+        if !self.stats_enabled() {
+            anyhow::bail!("İstatistikler kapalı; içe aktarmak için aç");
+        }
+        let now_ms = self.now_ms_store();
+        let cutoff = now_ms.saturating_sub(RETENTION_MS);
+        let mut stats = ImportStats::default();
+        let mut it = events.into_iter().peekable();
+        while it.peek().is_some() {
+            if cancel.load(Ordering::Relaxed) {
+                stats.cancelled = true;
+                break;
+            }
+            let batch: Vec<ListenEvent> = it.by_ref().take(IMPORT_BATCH).collect();
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            for ev in &batch {
+                stats.read += 1;
+                let Some(p) = prepare(ev, now_ms, offset_fallback) else {
+                    stats.ignored += 1;
+                    continue;
+                };
+                if p.started_at < cutoff {
+                    // Not stored, but old artists must not look new later.
+                    if p.counted {
+                        note_first_listen(&tx, &p.provider, &p.artists_json, p.started_at)?;
+                    }
+                    stats.too_old += 1;
+                } else if insert_prepared(&tx, &p)? {
+                    stats.inserted += 1;
+                } else {
+                    stats.duplicates += 1;
+                }
+            }
+            tx.commit()?;
+            drop(conn);
+            progress(&stats);
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        prune(&tx, cutoff, MAX_EVENTS)?;
+        tx.commit()?;
+        Ok(stats)
     }
 
     /// Deletes every listen event (statistics reset).
@@ -409,37 +578,56 @@ impl Store {
         Ok(n as u64)
     }
 
-    /// All events, oldest first (with row ids).
+    /// One export page after the `(started_at, id)` cursor.
+    fn event_page(&self, after: (i64, i64)) -> anyhow::Result<Vec<(i64, ListenEvent)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, provider, track_id, title, artists_json, album_id, album_name,
+                    duration_ms, listened_ms, started_at, ended_reason, utc_offset_min
+             FROM listen_events
+             WHERE started_at > ?1 OR (started_at = ?1 AND id > ?2)
+             ORDER BY started_at, id LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![after.0, after.1, EXPORT_PAGE], |r| {
+            Ok((
+                r.get(0)?,
+                ListenEvent {
+                    provider: r.get(1)?,
+                    track_id: r.get(2)?,
+                    title: r.get(3)?,
+                    artists: artists_from_json(&r.get::<_, String>(4)?),
+                    album_id: r.get(5)?,
+                    album_name: r.get(6)?,
+                    duration_ms: r.get::<_, Option<i64>>(7)?.map(|d| d.max(0) as u64),
+                    listened_ms: r.get::<_, i64>(8)?.max(0) as u64,
+                    started_at_ms: r.get(9)?,
+                    ended_reason: EndedReason::parse(&r.get::<_, String>(10)?),
+                    utc_offset_min: r.get(11)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// All events, oldest first (with row ids), read page by page so the store
+    /// lock is never held while `f` writes.
     fn for_each_event(
         &self,
         mut f: impl FnMut(i64, ListenEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<usize> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, provider, track_id, title, artists_json, album_id, album_name,
-                    duration_ms, listened_ms, started_at, ended_reason, utc_offset_min
-             FROM listen_events ORDER BY started_at, id",
-        )?;
-        let mut rows = stmt.query([])?;
+        let mut after = (i64::MIN, i64::MIN);
         let mut n = 0;
-        while let Some(r) = rows.next()? {
-            let ev = ListenEvent {
-                provider: r.get(1)?,
-                track_id: r.get(2)?,
-                title: r.get(3)?,
-                artists: artists_from_json(&r.get::<_, String>(4)?),
-                album_id: r.get(5)?,
-                album_name: r.get(6)?,
-                duration_ms: r.get::<_, Option<i64>>(7)?.map(|d| d.max(0) as u64),
-                listened_ms: r.get::<_, i64>(8)?.max(0) as u64,
-                started_at_ms: r.get(9)?,
-                ended_reason: EndedReason::parse(&r.get::<_, String>(10)?),
-                utc_offset_min: r.get(11)?,
+        loop {
+            let page = self.event_page(after)?;
+            let Some((id, ev)) = page.last() else {
+                return Ok(n);
             };
-            f(r.get(0)?, ev)?;
-            n += 1;
+            after = (ev.started_at_ms, *id);
+            for (id, ev) in page {
+                f(id, ev)?;
+                n += 1;
+            }
         }
-        Ok(n)
     }
 
     /// Writes all listen events as CSV (header + one row per event). Text
@@ -499,39 +687,61 @@ impl Store {
         w.flush()?;
         Ok(n)
     }
+}
 
-    /// Bulk insert without checks or pruning (benchmarks and tests).
-    #[doc(hidden)]
-    pub fn insert_listen_events_unchecked(&self, events: &[ListenEvent]) -> anyhow::Result<()> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO listen_events (provider, track_id, title, artists_json, album_id,
-                    album_name, duration_ms, listened_ms, started_at, ended_reason, utc_offset_min)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )?;
-            for ev in events {
-                let artists_json = artists_to_json(&ev.artists);
-                if ev.counts() {
-                    note_first_listen(&tx, &ev.provider, &artists_json, ev.started_at_ms)?;
-                }
-                stmt.execute(params![
-                    ev.provider,
-                    ev.track_id,
-                    ev.title,
-                    artists_json,
-                    ev.album_id,
-                    ev.album_name,
-                    ev.duration_ms.map(|d| d as i64),
-                    ev.listened_ms as i64,
-                    ev.started_at_ms,
-                    ev.ended_reason.as_str(),
-                    ev.utc_offset_min,
-                ])?;
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(track: &str, at: i64) -> ListenEvent {
+        ListenEvent {
+            provider: "p".into(),
+            track_id: track.into(),
+            title: "t".into(),
+            artists: vec![],
+            album_id: None,
+            album_name: None,
+            duration_ms: Some(200_000),
+            listened_ms: 60_000,
+            started_at_ms: at,
+            ended_reason: EndedReason::Completed,
+            utc_offset_min: 0,
         }
-        tx.commit()?;
-        Ok(())
+    }
+
+    #[test]
+    fn cap_prunes_oldest_started_not_oldest_inserted() {
+        let store = Store::open_in_memory().unwrap();
+        let mut conn = store.conn();
+        let tx = conn.transaction().unwrap();
+        // Inserted newest first (like an import of old history after live data).
+        for (t, at) in [("d", 4), ("c", 3), ("b", 2), ("a", 1)] {
+            let p = prepare(&ev(t, at * 86_400_000 + 1), i64::MAX / 2, 0).unwrap();
+            insert_prepared(&tx, &p).unwrap();
+        }
+        prune(&tx, 0, 2).unwrap();
+        let left: Vec<String> = tx
+            .prepare("SELECT track_id FROM listen_events ORDER BY started_at")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, ["c", "d"]);
+    }
+
+    #[test]
+    fn completed_needs_half_the_track() {
+        let mut e = ev("a", 1);
+        e.listened_ms = 10_000;
+        assert!(!e.counts(), "seeked to the end of a long track");
+        e.duration_ms = Some(20_000);
+        assert!(e.counts());
+        e.duration_ms = None;
+        assert!(e.counts());
+        e.ended_reason = EndedReason::Skipped;
+        assert!(!e.counts());
+        e.listened_ms = 30_000;
+        assert!(e.counts());
     }
 }

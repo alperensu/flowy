@@ -53,8 +53,12 @@ fn rig() -> Rig {
 
 impl Rig {
     fn play(&self, ids: &[&str]) {
+        self.play_tracks(ids.iter().map(|i| track(i)).collect());
+    }
+
+    fn play_tracks(&self, tracks: Vec<flowy_plugin_api::Track>) {
         self.handle.send(AppCommand::PlayContext {
-            tracks: ids.iter().map(|i| track(i)).collect(),
+            tracks,
             start: 0,
             source: QueueSource::Search,
         });
@@ -134,7 +138,9 @@ fn next_records_a_skip_with_the_listened_time() {
 #[test]
 fn paused_and_buffering_time_is_excluded_and_natural_end_completes() {
     let r = rig();
-    r.play(&["a"]);
+    let mut a = track("a");
+    a.duration_ms = Some(40_000);
+    r.play_tracks(vec![a]);
     r.state(PlaybackState::Playing);
     r.advance(20_000);
     r.state(PlaybackState::Paused);
@@ -151,9 +157,52 @@ fn paused_and_buffering_time_is_excluded_and_natural_end_completes() {
     );
     let st = r.stats();
     assert_eq!(st.total_listened_ms, 25_000);
-    // Completed counts even under 30 s.
+    // Completed counts under 30 s once half of the track was heard.
     assert_eq!((st.counted_plays, st.skipped), (1, 0));
     assert_eq!(st.top_tracks[0].track_id, "a");
+}
+
+#[test]
+fn seeking_to_the_end_does_not_count_a_play() {
+    let r = rig();
+    r.play(&["a"]); // 100 s track
+    r.state(PlaybackState::Playing);
+    r.handle.send(AppCommand::Seek(94_000));
+    r.sink
+        .wait_for("seek", |c| matches!(c, PlayerCommand::Seek(94_000)));
+    r.advance(6_000);
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "stopped",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
+    );
+    let st = r.stats();
+    assert_eq!((st.total_events, st.counted_plays), (1, 0));
+}
+
+#[test]
+fn listen_starts_when_first_heard_not_when_selected() {
+    let r = rig();
+    r.play(&["a", "b"]); // current, but not yet audible
+    std::thread::sleep(Duration::from_millis(300));
+    let heard_from = flowy_store::unix_now_ms();
+    r.state(PlaybackState::Playing);
+    r.advance(40_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    let mut csv = Vec::new();
+    r.store.export_listen_events_csv(&mut csv).unwrap();
+    let csv = String::from_utf8(csv).unwrap();
+    let started: i64 = csv
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .nth(9)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(started >= heard_from, "{started} < {heard_from}");
 }
 
 #[test]

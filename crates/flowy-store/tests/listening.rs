@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Instant;
 
 use flowy_store::{
@@ -57,6 +57,7 @@ struct E {
     at: i64,
     reason: EndedReason,
     off: i32,
+    dur: Option<u64>,
 }
 
 fn e(track: &str, artist: &str, listened: u64, at: i64) -> E {
@@ -68,6 +69,7 @@ fn e(track: &str, artist: &str, listened: u64, at: i64) -> E {
         at,
         reason: EndedReason::Completed,
         off: 180,
+        dur: Some(200_000),
     }
 }
 
@@ -78,6 +80,10 @@ impl E {
     }
     fn off(mut self, o: i32) -> E {
         self.off = o;
+        self
+    }
+    fn dur(mut self, d: Option<u64>) -> E {
+        self.dur = d;
         self
     }
     fn album(mut self, a: &str) -> E {
@@ -96,7 +102,7 @@ impl E {
                 .collect(),
             album_name: self.album.as_ref().map(|a| format!("Albüm {a}")),
             album_id: self.album,
-            duration_ms: Some(200_000),
+            duration_ms: self.dur,
             listened_ms: self.listened,
             started_at_ms: self.at,
             ended_reason: self.reason,
@@ -118,17 +124,26 @@ fn counting_rules_skip_rate_and_min_length() {
     assert!(!rec(&s, e("a", "A", 4_999, t)), "under 5 s is ignored");
     assert!(rec(&s, e("a", "A", 10_000, t).reason(EndedReason::Skipped)));
     assert!(rec(&s, e("b", "A", 40_000, t).reason(EndedReason::Skipped)));
-    assert!(rec(&s, e("c", "A", 10_000, t))); // completed short track counts
+    // Completed counts only after half of the track (no seek-to-end plays).
+    assert!(rec(&s, e("c", "A", 10_000, t).dur(Some(20_000))));
+    assert!(rec(&s, e("f", "A", 10_000, t))); // 10 s of 200 s: not counted
+    // Implausible clocks: more than a day in the future is rejected.
+    assert!(!rec(&s, e("g", "A", 60_000, NOW() + 2 * DAY)));
     assert!(rec(&s, e("d", "A", 20_000, t).reason(EndedReason::Stopped)));
     assert!(rec(&s, e("e", "A", 29_999, t).reason(EndedReason::Error)));
-    assert_eq!(s.listen_event_count().unwrap(), 5);
+    assert_eq!(s.listen_event_count().unwrap(), 6);
+    // The same (track, start) again is not stored twice.
+    assert!(!rec(
+        &s,
+        e("b", "A", 40_000, t).reason(EndedReason::Skipped)
+    ));
 
     let st = s.listening_stats(StatsRange::all_time(NOW(), 180)).unwrap();
-    assert_eq!(st.total_events, 5);
-    assert_eq!(st.counted_plays, 2); // b (>= 30 s) and c (completed)
+    assert_eq!(st.total_events, 6);
+    assert_eq!(st.counted_plays, 2); // b (>= 30 s) and c (completed, half heard)
     assert_eq!(st.skipped, 1); // only a; b was skipped after it counted
-    assert!((st.skip_rate - 0.2).abs() < 1e-9);
-    assert_eq!(st.total_listened_ms, 109_999);
+    assert!((st.skip_rate - 1.0 / 6.0).abs() < 1e-9);
+    assert_eq!(st.total_listened_ms, 119_999);
     assert_eq!(st.distinct_tracks, 2);
     assert_eq!(st.comparison, None, "all time has nothing to compare with");
 }
@@ -224,9 +239,195 @@ fn preset_ranges_use_local_calendar_and_monday_weeks() {
         (local(2026, 1, 1, 0, 0, off), local(2027, 1, 1, 0, 0, off))
     );
     assert_eq!(StatsRange::all_time(now, off).start_ms, 0);
-    let p = w.previous().unwrap();
-    assert_eq!(p.end_ms, w.start_ms);
-    assert_eq!(p.end_ms - p.start_ms, w.end_ms - w.start_ms);
+    // Rolling ranges compare with the equal span right before.
+    let l7 = StatsRange::last_7_days(now, off);
+    let p = l7.previous().unwrap();
+    assert_eq!(p.end_ms, l7.start_ms);
+    assert_eq!(p.end_ms - p.start_ms, l7.end_ms - l7.start_ms);
+}
+
+#[test]
+fn calendar_ranges_compare_with_the_same_span_of_the_previous_period() {
+    let off = 180;
+    // Wednesday 2026-12-09 12:00: Mon..Wed noon vs last Mon..Wed noon.
+    let now = local(2026, 12, 9, 12, 0, off);
+    let p = StatsRange::this_week(now, off).previous().unwrap();
+    assert_eq!(p.start_ms, local(2026, 11, 30, 0, 0, off));
+    assert_eq!(p.end_ms, now + 1 - 7 * DAY);
+    // 15 March noon vs 1..15 February noon.
+    let now = local(2027, 3, 15, 12, 0, off);
+    let p = StatsRange::this_month(now, off).previous().unwrap();
+    assert_eq!(p.start_ms, local(2027, 2, 1, 0, 0, off));
+    assert_eq!(p.end_ms, local(2027, 2, 15, 12, 0, off) + 1);
+    // 31 March: February is shorter, so its whole month (clamped).
+    let now = local(2027, 3, 31, 12, 0, off);
+    let p = StatsRange::this_month(now, off).previous().unwrap();
+    assert_eq!(
+        (p.start_ms, p.end_ms),
+        (local(2027, 2, 1, 0, 0, off), local(2027, 3, 1, 0, 0, off))
+    );
+    // January compares with December of the previous year.
+    let now = local(2027, 1, 10, 8, 0, off);
+    let p = StatsRange::this_month(now, off).previous().unwrap();
+    assert_eq!(p.start_ms, local(2026, 12, 1, 0, 0, off));
+    // This year vs the same span of last year; a full year vs the previous year.
+    let now = local(2026, 6, 1, 0, 0, off);
+    let p = StatsRange::this_year(now, off).previous().unwrap();
+    assert_eq!(p.start_ms, local(2025, 1, 1, 0, 0, off));
+    assert_eq!(p.end_ms, local(2025, 6, 1, 0, 0, off) + 1);
+    let p = StatsRange::year(2025, off).previous().unwrap();
+    assert_eq!(
+        (p.start_ms, p.end_ms),
+        (local(2024, 1, 1, 0, 0, off), local(2025, 1, 1, 0, 0, off))
+    );
+}
+
+fn import(s: &Store, events: Vec<ListenEvent>) -> flowy_store::ImportStats {
+    s.import_listen_events(events, 180, |_| {}, &AtomicBool::new(false))
+        .unwrap()
+}
+
+#[test]
+fn import_dedupes_caps_and_remembers_old_artists() {
+    let now = NOW();
+    let (s, _) = store_at(now);
+    let mut long = e("long", "Uzun", 3 * MIN, utc(2026, 3, 1, 10, 0)).build();
+    long.title = "x".repeat(500);
+    long.listened_ms = 10 * 86_400_000; // clamped to a day
+    let mut unknown = e("tz", "Saat", 3 * MIN, utc(2026, 3, 2, 21, 30)).build();
+    unknown.utc_offset_min = flowy_store::UNKNOWN_OFFSET;
+    let batch = vec![
+        long,
+        unknown,
+        e("old", "Eskimiş", 3 * MIN, now - 6 * 365 * DAY).build(),
+        e("short", "Kısa", 2_000, utc(2026, 3, 3, 10, 0)).build(),
+    ];
+    let st = import(&s, batch.clone());
+    assert_eq!(
+        (st.read, st.inserted, st.too_old, st.ignored, st.duplicates),
+        (4, 2, 1, 1, 0)
+    );
+    // Re-import adds nothing and stats do not double.
+    let again = import(&s, batch);
+    assert_eq!((again.inserted, again.duplicates), (0, 2));
+    assert_eq!(s.listen_event_count().unwrap(), 2);
+
+    let all = s.listening_stats(StatsRange::all_time(now, 180)).unwrap();
+    let t = all
+        .top_tracks
+        .iter()
+        .find(|t| t.track_id == "long")
+        .unwrap();
+    assert_eq!(t.title.chars().count(), 200);
+    assert_eq!(t.listened_ms, 86_400_000);
+    // Unknown offset got the fallback (+180): 21:30 UTC is Tuesday 00:30 local.
+    assert_eq!(all.heatmap_minutes[1][0], 3);
+
+    // The artist from the dropped (too old) listen is not "new" this year.
+    rec(&s, e("old2", "Eskimiş", 3 * MIN, utc(2026, 12, 1, 10, 0)));
+    let y = s.listening_stats(StatsRange::this_year(now, 180)).unwrap();
+    assert!(y.new_artists.iter().all(|a| a.name != "Eskimiş"));
+    assert!(y.new_artists.iter().any(|a| a.name == "Uzun"));
+}
+
+#[test]
+fn import_is_refused_when_stats_are_off_and_can_be_cancelled() {
+    let (s, _) = store_at(NOW());
+    s.set(STATS_ENABLED_KEY, &false).unwrap();
+    let err = s
+        .import_listen_events(Vec::new(), 180, |_| {}, &AtomicBool::new(false))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "İstatistikler kapalı; içe aktarmak için aç"
+    );
+    s.set(STATS_ENABLED_KEY, &true).unwrap();
+
+    let events: Vec<ListenEvent> = (0..12_000i64)
+        .map(|i| {
+            e(
+                &format!("t{i}"),
+                "A",
+                MIN,
+                utc(2026, 5, 1, 0, 0) + i * 60_000,
+            )
+            .build()
+        })
+        .collect();
+    let cancel = AtomicBool::new(false);
+    let mut calls = 0;
+    let st = s
+        .import_listen_events(
+            events,
+            180,
+            |p| {
+                calls += 1;
+                assert_eq!(p.read, 5_000);
+                cancel.store(true, Ordering::SeqCst);
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(calls, 1);
+    assert!(st.cancelled);
+    assert_eq!(st.inserted, 5_000);
+    assert_eq!(s.listen_event_count().unwrap(), 5_000);
+}
+
+/// A writer that uses the store while it is being written to.
+struct ReentrantWriter<'a> {
+    store: &'a Store,
+    out: Vec<u8>,
+    calls: usize,
+}
+
+impl std::io::Write for ReentrantWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.calls.is_multiple_of(1000) {
+            // Deadlocks if the export holds the store lock while writing.
+            self.store.listen_event_count().unwrap();
+        }
+        self.calls += 1;
+        self.out.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn export_pages_without_holding_the_store_lock() {
+    let (s, _) = store_at(NOW());
+    let events: Vec<ListenEvent> = (0..4_500i64)
+        .rev()
+        .map(|i| {
+            e(
+                &format!("t{i}"),
+                "A",
+                MIN,
+                utc(2026, 5, 1, 0, 0) + (i / 2) * 60_000,
+            )
+            .build()
+        })
+        .collect();
+    import(&s, events);
+    let mut w = ReentrantWriter {
+        store: &s,
+        out: Vec::new(),
+        calls: 0,
+    };
+    assert_eq!(s.export_listen_events_csv(&mut w).unwrap(), 4_500);
+    let csv = String::from_utf8(w.out).unwrap();
+    let starts: Vec<i64> = csv
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').nth(9).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(starts.len(), 4_500);
+    assert!(starts.windows(2).all(|p| p[0] <= p[1]), "chronological");
+    let mut json = Vec::new();
+    assert_eq!(s.export_listen_events_json(&mut json).unwrap(), 4_500);
 }
 
 #[test]
@@ -584,11 +785,11 @@ fn year_summary_months_and_boundaries() {
 #[test]
 fn retention_prunes_events_older_than_five_years() {
     let now = NOW();
-    let (s, _) = store_at(now);
     let six_years = 6 * 365 * DAY;
-    // Directly inserted old row (e.g. from before a long gap).
-    s.insert_listen_events_unchecked(&[e("old", "A", 3 * MIN, now - six_years).build()])
-        .unwrap();
+    // Recorded while it was recent; years pass.
+    let (s, clock) = store_at(now - six_years + DAY);
+    assert!(rec(&s, e("old", "A", 3 * MIN, now - six_years)));
+    clock.store(now / 1000, Ordering::SeqCst);
     rec(&s, e("keep", "A", 3 * MIN, now - 4 * 365 * DAY));
     assert_eq!(
         s.listen_event_count().unwrap(),
@@ -670,7 +871,12 @@ fn fifty_thousand_events_stay_fast() {
             ev.album(&format!("al{}", i % 500)).build()
         })
         .collect();
-    s.insert_listen_events_unchecked(&events).unwrap();
+    let t = Instant::now();
+    let imported = s
+        .import_listen_events(events, 180, |_| {}, &AtomicBool::new(false))
+        .unwrap();
+    eprintln!("50k import: {:?}", t.elapsed());
+    assert_eq!(imported.inserted, 50_000);
 
     let t0 = Instant::now();
     let st = s.listening_stats(StatsRange::this_year(now, 180)).unwrap();

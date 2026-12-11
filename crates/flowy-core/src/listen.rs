@@ -58,11 +58,14 @@ impl ListenAccumulator {
 /// One listened track instance, from becoming current until it ends.
 pub(crate) struct ListenSession {
     pub track: Track,
+    /// Re-stamped when the instance first becomes audible.
     pub started_at_ms: i64,
     pub utc_offset_min: i32,
     pub acc: ListenAccumulator,
     /// Private mode was on at some point during this instance.
     pub private: bool,
+    /// Has been audible at least once (`started_at_ms` is final).
+    pub audible: bool,
 }
 
 impl ListenSession {
@@ -132,6 +135,7 @@ mod tests {
             utc_offset_min: 0,
             acc: ListenAccumulator::default(),
             private: false,
+            audible: false,
         };
         s.acc.set_running(true, 0);
         assert_eq!(s.listened_ms(1_000_000, Some(100_000)), 260_000);

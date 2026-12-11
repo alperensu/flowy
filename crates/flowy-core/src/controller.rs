@@ -598,6 +598,7 @@ impl Controller {
             utc_offset_min: flowy_store::local_utc_offset_min(),
             acc: ListenAccumulator::default(),
             private: self.private_session,
+            audible: false,
         });
         self.track_gen += 1;
         self.load_gen += 1;
@@ -812,6 +813,13 @@ impl Controller {
         let running = self.state == PlaybackState::Playing && !self.buffering && self.engine_ready;
         let now = (self.clock)();
         if let Some(s) = &mut self.listen {
+            if running && !s.audible {
+                // The listen starts when it is first heard, not when the track became
+                // current (it may sit paused for hours, e.g. after an end-of-track timer).
+                s.audible = true;
+                s.started_at_ms = flowy_store::unix_now_ms();
+                s.utc_offset_min = flowy_store::local_utc_offset_min();
+            }
             s.acc.set_running(running, now);
         }
     }

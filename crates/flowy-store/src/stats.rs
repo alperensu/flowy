@@ -7,7 +7,8 @@
 //! - Each event is bucketed (hour, weekday, day, month) by the UTC offset
 //!   stored with it, i.e. the user's local time when they listened.
 //! - "Minutes" are actual listened time of every stored event (>= 5 s),
-//!   counted or not. "Plays" are counted listens (>= 30 s or completed).
+//!   counted or not. "Plays" are counted listens (>= 30 s, or completed after
+//!   hearing at least half of the track).
 //! - Artist identity: `id:<provider>:<artist id>` when the credit has an id,
 //!   else `name:<normalized name>`. Every credited artist of a track gets the
 //!   full listen, so artist shares can add up to more than 100 %.
@@ -180,42 +181,64 @@ pub enum StatsPreset {
     AllTime,
 }
 
+/// How [`StatsRange::previous`] picks the comparison range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum RangeAlign {
+    /// The equal-length span right before.
+    Rolling,
+    /// The same elapsed span from the previous Monday.
+    Week,
+    /// The same elapsed span from the 1st of the previous month (clamped to
+    /// that month's end).
+    Month,
+    /// The same elapsed span from January 1st of the previous year (clamped).
+    Year,
+}
+
 /// `[start_ms, end_ms)` in unix ms, plus the offset used for range-level
-/// calendar maths (today, streak reference day).
+/// calendar maths (today, streak reference day, calendar comparison).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct StatsRange {
     pub start_ms: i64,
     pub end_ms: i64,
     pub utc_offset_min: i32,
+    pub align: RangeAlign,
 }
 
 impl StatsRange {
+    /// A custom range; compared with the equal-length span right before it.
     pub fn new(start_ms: i64, end_ms: i64, utc_offset_min: i32) -> StatsRange {
         StatsRange {
             start_ms: start_ms.max(0),
             end_ms: end_ms.max(start_ms.max(0)),
             utc_offset_min,
+            align: RangeAlign::Rolling,
         }
+    }
+
+    fn aligned(mut self, align: RangeAlign) -> StatsRange {
+        self.align = align;
+        self
     }
 
     pub fn preset(p: StatsPreset, now_ms: i64, utc_offset_min: i32) -> StatsRange {
         let today = local_day(now_ms, utc_offset_min);
         let end = now_ms.saturating_add(1);
-        let start_day = match p {
-            StatsPreset::ThisWeek => today - weekday_of_day(today) as i64,
+        let (start_day, align) = match p {
+            StatsPreset::ThisWeek => (today - weekday_of_day(today) as i64, RangeAlign::Week),
             StatsPreset::ThisMonth => {
                 let (y, m, _) = civil_from_days(today);
-                days_from_civil(y, m, 1)
+                (days_from_civil(y, m, 1), RangeAlign::Month)
             }
             StatsPreset::ThisYear => {
                 let (y, _, _) = civil_from_days(today);
-                days_from_civil(y, 1, 1)
+                (days_from_civil(y, 1, 1), RangeAlign::Year)
             }
-            StatsPreset::Last7Days => today - 6,
-            StatsPreset::Last30Days => today - 29,
+            StatsPreset::Last7Days => (today - 6, RangeAlign::Rolling),
+            StatsPreset::Last30Days => (today - 29, RangeAlign::Rolling),
             StatsPreset::AllTime => return StatsRange::new(0, end, utc_offset_min),
         };
-        StatsRange::new(day_start_ms(start_day, utc_offset_min), end, utc_offset_min)
+        StatsRange::new(day_start_ms(start_day, utc_offset_min), end, utc_offset_min).aligned(align)
     }
 
     pub fn this_week(now_ms: i64, utc_offset_min: i32) -> StatsRange {
@@ -242,7 +265,7 @@ impl StatsRange {
         Self::preset(StatsPreset::AllTime, now_ms, utc_offset_min)
     }
 
-    /// The whole local calendar year.
+    /// The whole local calendar year (compared with the previous year).
     pub fn year(year: i32, utc_offset_min: i32) -> StatsRange {
         let y = year as i64;
         StatsRange::new(
@@ -250,26 +273,50 @@ impl StatsRange {
             day_start_ms(days_from_civil(y + 1, 1, 1), utc_offset_min),
             utc_offset_min,
         )
+        .aligned(RangeAlign::Year)
     }
 
-    /// The equal-length range right before this one; `None` for unbounded
-    /// ("all time") or empty ranges.
+    /// The comparison range (see [`RangeAlign`]); `None` for unbounded ("all
+    /// time") or empty ranges.
     pub fn previous(&self) -> Option<StatsRange> {
         if self.start_ms <= 0 {
             return None;
         }
-        let len = self.end_ms.checked_sub(self.start_ms)?;
-        if len <= 0 {
-            return None;
-        }
-        let start = self.start_ms.checked_sub(len)?;
+        let len = self.end_ms.checked_sub(self.start_ms).filter(|l| *l > 0)?;
+        let off = self.utc_offset_min;
+        let start_day = local_day(self.start_ms, off);
+        let (y, m, _) = civil_from_days(start_day);
+        // (previous period start, this period's end).
+        let (start, period_end) = match self.align {
+            RangeAlign::Rolling => (self.start_ms.checked_sub(len)?, i64::MAX),
+            RangeAlign::Week => (self.start_ms.checked_sub(7 * MS_PER_DAY)?, i64::MAX),
+            RangeAlign::Month => {
+                let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+                let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+                (
+                    day_start_ms(days_from_civil(py, pm, 1), off),
+                    day_start_ms(days_from_civil(ny, nm, 1), off),
+                )
+            }
+            RangeAlign::Year => (
+                day_start_ms(days_from_civil(y - 1, 1, 1), off),
+                day_start_ms(days_from_civil(y + 1, 1, 1), off),
+            ),
+        };
         if start < 0 {
             return None;
         }
+        // A whole month/year compares with the whole previous one.
+        let end = if self.end_ms >= period_end {
+            self.start_ms
+        } else {
+            start.checked_add(len)?.min(self.start_ms)
+        };
         Some(StatsRange {
             start_ms: start,
-            end_ms: self.start_ms,
-            utc_offset_min: self.utc_offset_min,
+            end_ms: end,
+            utc_offset_min: off,
+            align: self.align,
         })
     }
 }
@@ -787,7 +834,7 @@ fn compute(
     {
         let mut stmt = conn.prepare(&format!(
             "SELECT provider, track_id, artists_json, album_id, listened_ms, started_at,
-                    utc_offset_min, ended_reason
+                    utc_offset_min, ended_reason, counted
              FROM listen_events {hint} WHERE started_at >= ?1 AND started_at < ?2"
         ))?;
         let mut rows = stmt.query(params![r.start_ms, r.end_ms])?;
@@ -797,7 +844,7 @@ fn compute(
             let started: i64 = row.get(5)?;
             let off: i64 = row.get(6)?;
             let reason = text(row, 7)?;
-            let counted = ms >= COUNTED_LISTEN_MS || reason == "completed";
+            let counted = row.get::<_, i64>(8)? != 0;
             let skipped = reason == "skipped" && ms < COUNTED_LISTEN_MS;
             let local_ms = started + off * 60_000;
             let month = year.map(|y| month_slot(local_ms.div_euclid(MS_PER_DAY), y));

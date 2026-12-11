@@ -89,6 +89,22 @@ const MIGRATIONS: &[&str] = &[
     ) WITHOUT ROWID;
     CREATE INDEX listen_artist_first_at ON listen_artist_first(first_counted_at);
     ",
+    // 2: stored `counted` flag (completed needs half the track), one row per
+    // (provider, track, start) so re-imports do not double count.
+    "
+    ALTER TABLE listen_events ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
+    UPDATE listen_events SET counted = (listened_ms >= 30000 OR (ended_reason = 'completed'
+        AND (duration_ms IS NULL OR duration_ms <= 0 OR listened_ms * 2 >= duration_ms)));
+    DELETE FROM listen_events WHERE id NOT IN
+        (SELECT MIN(id) FROM listen_events GROUP BY provider, track_id, started_at);
+    DROP INDEX listen_events_track;
+    DROP INDEX listen_events_started_at;
+    CREATE UNIQUE INDEX listen_events_identity
+        ON listen_events(provider, track_id, started_at);
+    -- Covering index: range totals and day lists never touch the table.
+    CREATE INDEX listen_events_started_at
+        ON listen_events(started_at, listened_ms, counted, ended_reason, utc_offset_min);
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -103,4 +119,39 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_2_backfills_counted_and_dedupes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..2] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        let ins = "INSERT INTO listen_events (provider, track_id, title, artists_json,
+            duration_ms, listened_ms, started_at, ended_reason, utc_offset_min)
+            VALUES ('p', ?1, 't', '[]', ?2, ?3, ?4, ?5, 0)";
+        for (id, dur, ms, at, reason) in [
+            ("a", 200_000, 40_000, 1, "skipped"),
+            ("a", 200_000, 40_000, 1, "skipped"),   // duplicate
+            ("b", 200_000, 10_000, 2, "completed"), // seek-to-end: not counted
+            ("c", 15_000, 10_000, 3, "completed"),
+        ] {
+            conn.execute(ins, rusqlite::params![id, dur, ms, at, reason])
+                .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        let rows: Vec<(String, i64)> = conn
+            .prepare("SELECT track_id, counted FROM listen_events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [("a".into(), 1), ("b".into(), 0), ("c".into(), 1)]);
+    }
 }
