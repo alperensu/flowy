@@ -103,34 +103,76 @@ pub const MAX_NOTES_BYTES: usize = 8 * 1024;
 pub const RELEASE_PAGE_PREFIX: &str = "https://github.com/alperensu/flowy/releases/";
 const LINK_REMOVED: &str = "[bağlantı kaldırıldı]";
 
+/// Schemes that must never survive into UI text, with or without `//`.
+const SCHEMES: &[&str] = &[
+    "http:",
+    "https:",
+    "javascript:",
+    "file:",
+    "data:",
+    "vbscript:",
+    "mailto:",
+    "ftp:",
+];
+
+/// `true` if a whitespace-free token looks like a link: any `scheme://`, a
+/// dangerous scheme, `www.`, or a bare domain such as `evil.example/x`.
+fn looks_like_link(token: &str) -> bool {
+    let core = token.trim_matches(|c: char| !c.is_alphanumeric());
+    let lower = token.to_lowercase();
+    if lower.contains("://") || lower.contains("www.") {
+        return true;
+    }
+    let inner = lower.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if SCHEMES
+        .iter()
+        .any(|s| inner.starts_with(s) || lower.contains(&format!("({s}")))
+    {
+        return true;
+    }
+    // Bare domain: host part before any '/', '?', '#' or ':'.
+    let host = core
+        .split(['/', '?', '#', ':', '(', ')', '[', ']'])
+        .find(|part| part.contains('.'))
+        .unwrap_or("");
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.len() >= 2
+        && labels
+            .iter()
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-'))
+        && labels
+            .last()
+            .is_some_and(|tld| tld.chars().count() >= 2 && tld.chars().all(char::is_alphabetic))
+}
+
+/// Replaces every link-like token; whitespace is preserved.
+pub(crate) fn scrub_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let token = piece.trim_end_matches(char::is_whitespace);
+        if !token.is_empty() && looks_like_link(token) {
+            out.push_str(LINK_REMOVED);
+            out.push_str(&piece[token.len()..]);
+        } else {
+            out.push_str(piece);
+        }
+    }
+    out
+}
+
 /// Turns untrusted release notes into capped plain text without links.
 pub(crate) fn sanitize_notes(raw: &str) -> String {
     let text = raw.replace("\r\n", "\n");
-    let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len().min(MAX_NOTES_BYTES));
-    let mut pos = 0;
-    while pos < text.len() {
-        let next = ["https://", "http://", "www."]
-            .iter()
-            .filter_map(|p| lower[pos..].find(p))
-            .min();
-        let Some(rel) = next else {
-            out.push_str(&text[pos..]);
-            break;
-        };
-        let start = pos + rel;
-        out.push_str(&text[pos..start]);
-        let end = text[start..]
-            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '<' | '"' | '\''))
-            .map_or(text.len(), |e| start + e);
-        out.push_str(LINK_REMOVED);
-        pos = end;
-    }
-    let cleaned: String = out
+    let cleaned: String = scrub_links(&text)
         .chars()
         .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
         .collect();
     cap_bytes(cleaned.trim(), MAX_NOTES_BYTES)
+}
+
+/// Single-line, link-free, capped text (titles).
+pub(crate) fn sanitize_line(raw: &str) -> String {
+    short(scrub_links(&short(raw)).trim())
 }
 
 fn cap_bytes(s: &str, max: usize) -> String {
@@ -226,7 +268,7 @@ pub(crate) fn evaluate(release: &GithubRelease, current: &Version) -> Result<Che
         signature,
         version,
         tag: short(&release.tag_name),
-        title: release.name.as_deref().map(short),
+        title: release.name.as_deref().map(sanitize_line),
         notes: sanitize_notes(release.body.as_deref().unwrap_or_default()),
         html_url: release_page(release.html_url.as_deref()),
         published_at: release.published_at.as_deref().map(short),
@@ -260,6 +302,26 @@ mod tests {
         assert!(out.contains("İmza hatası mı?") && out.contains('\n'));
         let long = "ş".repeat(MAX_NOTES_BYTES);
         assert!(sanitize_notes(&long).len() <= MAX_NOTES_BYTES + '…'.len_utf8());
+        for bad in [
+            "evil.example/x",
+            "git.io",
+            "(EVIL.COM)",
+            "javascript:alert(1)",
+            "file:///C:/x.exe",
+            "data:text/html,x",
+            "[tıkla](javascript:x)",
+            "şüpheli.com.tr",
+        ] {
+            let out = sanitize_notes(&format!("bak {bad} şimdi"));
+            assert_eq!(out, format!("bak {LINK_REMOVED} şimdi"), "{bad}");
+        }
+        for keep in ["sürüm 0.2.0", "hız: 2x", "Teşekkürler.", "a.b"] {
+            assert_eq!(sanitize_notes(keep), keep);
+        }
+        assert_eq!(
+            sanitize_line("Flowy 0.2 evil.com"),
+            format!("Flowy 0.2 {LINK_REMOVED}")
+        );
     }
 
     #[test]

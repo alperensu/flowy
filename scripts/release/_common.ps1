@@ -75,8 +75,33 @@ function Invoke-FlowySign([string]$Exe, [string[]]$ArgList, [SecureString]$Passw
     }
 }
 
+function ConvertFrom-KeyLine([string]$Line) {
+    # Minisign public key: 2 bytes algorithm, 8 bytes key id, 32 bytes key.
+    try { $bytes = [Convert]::FromBase64String($Line.Trim()) } catch { return $null }
+    if ($bytes.Length -ne 42) { return $null }
+    return ,$bytes
+}
+
+function Get-PublicKeyBytes([string]$Text) {
+    $lines = @($Text -split "\r?\n" | Where-Object { $_.Trim() -ne '' })
+    if ($lines.Count -ge 2) { return ConvertFrom-KeyLine $lines[1] }
+    if ($lines.Count -eq 1) { return ConvertFrom-KeyLine $lines[0] }
+    return $null
+}
+
+function Test-SameBytes([byte[]]$A, [byte[]]$B, [int]$From, [int]$To) {
+    for ($i = $From; $i -lt $To; $i++) { if ($A[$i] -ne $B[$i]) { return $false } }
+    return $true
+}
+
 function Test-RevokedKey([string]$Text) {
-    foreach ($k in $script:RevokedKeys) { if ($Text.Contains($k)) { return $true } }
+    # Compares the decoded key id and key bytes, never the text.
+    $key = Get-PublicKeyBytes $Text
+    if ($null -eq $key) { throw 'Açık anahtar çözümlenemedi.' }
+    foreach ($line in $script:RevokedKeys) {
+        $rev = ConvertFrom-KeyLine $line
+        if ((Test-SameBytes $key $rev 2 10) -or (Test-SameBytes $key $rev 10 42)) { return $true }
+    }
     return $false
 }
 

@@ -31,6 +31,21 @@ if ((Test-Path -LiteralPath $PublicKeyPath) -and -not ((Get-Content -LiteralPath
 
 $full = [System.IO.Path]::GetFullPath($SecretKeyPath)
 $keyDir = Split-Path -Parent $full
+# icacls replaces the folder ACL, so only touch a dedicated key folder: it must
+# be named .flowy-release, must not be a drive root or the profile root, and
+# may hold nothing but key files/backups if it already exists.
+$dedicatedName = '.flowy-release'
+if ((Split-Path -Leaf $keyDir) -ne $dedicatedName) {
+    throw "Gizli anahtar ayrı bir '$dedicatedName' klasöründe olmalı (ör. %USERPROFILE%\$dedicatedName\flowy-update.key): $keyDir"
+}
+$profileRoot = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
+if ((-not (Split-Path -Parent $keyDir)) -or ($keyDir.TrimEnd('\') -ieq $profileRoot) -or ($keyDir -match '^[A-Za-z]:\\?$')) {
+    throw "Anahtar klasörü sürücü kökü ya da kullanıcı profili kökü olamaz: $keyDir"
+}
+if (Test-Path -LiteralPath $keyDir) {
+    $foreign = Get-ChildItem -LiteralPath $keyDir -Force | Where-Object { $_.PSIsContainer -or ($_.Name -notmatch '\.key(\.\d+\.bak)?$') }
+    if ($foreign) { throw "Anahtar klasöründe anahtar dışı öğeler var; izinleri değiştirilmeyecek: $keyDir" }
+}
 $repoPrefix = $repo.TrimEnd('\') + '\'
 if ($full.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Gizli anahtar depo içine yazılamaz: $full"
