@@ -338,6 +338,15 @@ export component SettingsPage inherits Rectangle {
             Section {
                 title: "Hakkında";
                 Row {
+                    // Hakkında satırında marka işareti (vurgu rengi).
+                    Image {
+                        source: @image-url("../brand/flowy-mark-mono.svg");
+                        width: 40px;
+                        height: 40px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent;
+                        accessible-role: none;
+                    }
                     label: "Flowy " + SettingsState.version;
                     hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                 }

@@ -46,7 +46,8 @@ export component HomePage inherits Rectangle {
 
         if HomeState.status == 2 || HomeState.status == 3: EmptyState {
             vertical-stretch: 1;
-            icon: HomeState.status == 2 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/music.svg");
+            icon: HomeState.status == 2 ? @image-url("../icons/wifi-off.svg") : @image-url("../brand/flowy-mark-small.svg");
+            brand: HomeState.status != 2;
             title: HomeState.status == 2 ? "Bağlanılamadı" : "Henüz öneri yok";
             body: HomeState.message;
             action: "Yeniden dene";

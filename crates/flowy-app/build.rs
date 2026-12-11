@@ -4,4 +4,14 @@ fn main() {
         slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()),
     )
     .expect("Slint arayüzü derlenemedi");
+
+    // Windows: exe simgesi (Gezgin, görev çubuğu, Alt+Tab). Kaynak: assets/brand/icon/flowy.ico.
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let ico = "../../assets/brand/icon/flowy.ico";
+        println!("cargo:rerun-if-changed={ico}");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon(ico);
+        res.compile().expect("Windows simge kaynağı derlenemedi");
+    }
 }

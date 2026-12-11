@@ -104,7 +104,8 @@ export component SearchPage inherits Rectangle {
             }
             if SearchState.recent.length == 0: EmptyState {
                 vertical-stretch: 1;
-                icon: @image-url("../icons/search.svg");
+                icon: @image-url("../brand/flowy-mark-small.svg");
+                brand: true;
                 title: "Ne dinlemek istersin?";
                 body: "Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.";
             }

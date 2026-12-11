@@ -8,7 +8,8 @@ export component NowPlayingPage inherits Rectangle {
     property <length> cover: min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
 
     if !AppState.now.has-track: EmptyState {
-        icon: @image-url("../icons/disc-3.svg");
+        icon: @image-url("../brand/flowy-mark-small.svg");
+        brand: true;
         title: "Şu an bir şey çalmıyor";
         body: "Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.";
     }

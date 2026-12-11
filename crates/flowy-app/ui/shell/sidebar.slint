@@ -114,28 +114,42 @@ export component Sidebar inherits GlassPanel {
         padding: Theme.sp-12;
         spacing: Theme.sp-4;
 
-        // Marka
+        // Marka: geniş kenar çubuğunda işaret + kelime kilidi (vurgu + metin rengi),
+        // dar rayda yalnız küçük boyut işareti. Kilit iki katmanlı SVG: aynı viewBox,
+        // böylece docs/design/brand.md'deki oran ve boşluk korunur.
         Rectangle {
             height: 44px;
-            mark := Rectangle {
-                x: root.compact ? (parent.width - self.width) / 2 : 12px;
-                animate x { duration: Theme.anim-med; easing: Motion.ease; }
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
-                background: Theme.accent;
-                animate background { duration: Theme.anim-slow; easing: Motion.ease; }
-            }
-            Text {
-                x: 30px;
-                text: "flowy";
-                font-family: Theme.font-display;
-                font-size: Theme.fs-20;
-                font-weight: 600;
-                letter-spacing: -0.3px;
-                color: Theme.text;
-                vertical-alignment: center;
+            accessible-role: text;
+            accessible-label: "Flowy";
+            Rectangle {
+                x: 12px;
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: self.height * 1661 / 523;
                 opacity: root.compact ? 0 : 1;
+                animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+                Image {
+                    source: @image-url("../brand/flowy-lockup-mark.svg");
+                    width: 100%;
+                    height: 100%;
+                    colorize: Theme.accent;
+                    animate colorize { duration: Theme.anim-slow; easing: Motion.ease; }
+                }
+                Image {
+                    source: @image-url("../brand/flowy-lockup-word.svg");
+                    width: 100%;
+                    height: 100%;
+                    colorize: Theme.text;
+                }
+            }
+            Image {
+                source: @image-url("../brand/flowy-mark-small.svg");
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 28px;
+                height: 28px;
+                colorize: Theme.accent;
+                opacity: root.compact ? 1 : 0;
                 animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
             }
         }

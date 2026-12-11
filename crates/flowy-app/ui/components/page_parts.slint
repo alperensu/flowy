@@ -122,6 +122,8 @@ export component EmptyState inherits VerticalLayout {
     in property <string> title;
     in property <string> body;
     in property <string> action;
+    // Marka işaretini taşıyan karşılama durumları: simge vurgu rengine boyanır.
+    in property <bool> brand: false;
     callback act;
 
     alignment: center;
@@ -137,9 +139,9 @@ export component EmptyState inherits VerticalLayout {
             background: #ffffff0d;
             Image {
                 source: root.icon;
-                width: 24px;
-                height: 24px;
-                colorize: Theme.text-2;
+                width: root.brand ? 28px : 24px;
+                height: root.brand ? 28px : 24px;
+                colorize: root.brand ? Theme.accent : Theme.text-2;
             }
         }
     }
