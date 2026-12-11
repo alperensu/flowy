@@ -283,3 +283,34 @@ async fn import_cookie_rejects_unusable_input_before_any_network_or_storage() {
     }
     assert_eq!(yt.capabilities(), AccountCaps::default());
 }
+
+#[test]
+fn deobf_retry_lock_is_never_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("c.json");
+    // Eski sürümün yazdığı kilit: başlangıçta okunurken atılır ve dosyadan da silinir.
+    std::fs::write(
+        &file,
+        json!({"deobf": {
+            "last_update": "2026-01-01T00:00:00Z",
+            "retry_at": "2099-01-01T00:00:00Z",
+            "failed_version": "0.11.4",
+            "data": {"sts": "1"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let st = KeyringStorage::new(&file, mock_entry());
+    let merged: Value = serde_json::from_str(&st.read().unwrap()).unwrap();
+    assert!(merged["deobf"].get("retry_at").is_none());
+    assert!(merged["deobf"].get("failed_version").is_none());
+    assert_eq!(merged["deobf"]["data"]["sts"], "1");
+    let on_disk = std::fs::read_to_string(&file).unwrap();
+    assert!(!on_disk.contains("retry_at") && !on_disk.contains("failed_version"));
+    // Yazımda da diske gitmez.
+    st.write(
+        &json!({"deobf": {"retry_at": "2099-01-01T00:00:00Z", "failed_version": "x"}}).to_string(),
+    );
+    let on_disk = std::fs::read_to_string(&file).unwrap();
+    assert!(!on_disk.contains("retry_at") && !on_disk.contains("failed_version"));
+}

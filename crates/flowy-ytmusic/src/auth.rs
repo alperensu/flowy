@@ -458,6 +458,18 @@ struct Inner {
 #[derive(Clone)]
 pub struct KeyringStorage(Arc<Inner>);
 
+/// rustypipe'ın deobf "yeniden deneme kilidini" (`retry_at`, `failed_version`) atar: tek bir
+/// çevrimdışı başarısızlık 24 saat boyunca diske yazılı kalmasın; kilit yalnız bellekte
+/// (bu süreç ve bu istemci örneği boyunca) geçerli olur. Bir şey silindiyse `true`.
+fn strip_retry_lock(disk: &mut Map<String, Value>) -> bool {
+    let Some(Value::Object(deobf)) = disk.get_mut("deobf") else {
+        return false;
+    };
+    let a = deobf.remove("retry_at").is_some();
+    let b = deobf.remove("failed_version").is_some();
+    a || b
+}
+
 fn pick(map: &mut Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
     let mut out = Map::new();
     for k in keys {
@@ -521,7 +533,8 @@ impl CacheStorage for KeyringStorage {
         };
         let secrets = pick(&mut map, &SECRET_KEYS);
         // Yalnızca izin listesi diske gider; bilinmeyen kalan alanlar atılır.
-        let disk = pick(&mut map, &DISK_KEYS);
+        let mut disk = pick(&mut map, &DISK_KEYS);
+        strip_retry_lock(&mut disk);
         let st = &self.0.secrets;
         let mut g = st.lock();
         if self.0.closed.load(Ordering::SeqCst) {
@@ -564,7 +577,8 @@ impl CacheStorage for KeyringStorage {
         // Dosyadaki her şey (eski düz metin gizli alanlar dahil) izin listesine indirilir
         // ve dosya bu halde yeniden yazılır; göç yok, yalnız silme.
         let mut disk = pick(&mut map, &DISK_KEYS);
-        if had_file && before != disk.len() {
+        let stripped = strip_retry_lock(&mut disk);
+        if had_file && (before != disk.len() || stripped) {
             self.write_file(&disk);
         }
         let secrets = self.0.secrets.refresh();
@@ -645,6 +659,7 @@ impl YtMusic {
     /// doğrulanmıştır; arayüz tarayıcıda açıp `user_code`'u gösterir, ardından
     /// [`YtMusic::finish_login`] çağrılır. Zaten OAuth oturumu varsa hata verir.
     pub async fn begin_login(&self) -> ProviderResult<DeviceCode> {
+        let _auth = self.auth_lock.lock().await;
         if self.capabilities().authenticated_playback {
             return Err(ProviderError::new(
                 ErrorKind::Auth,
@@ -688,6 +703,9 @@ impl YtMusic {
             }),
         )
         .await;
+        // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
+        // onaylayabilir; kilit bu sürede tutulmaz). Sonrası kilit altında.
+        let _auth = self.auth_lock.lock().await;
         if let Err(e) = res {
             if e.kind != ErrorKind::Network {
                 // Süre doldu / reddedildi: kod bir daha kullanılamaz.
@@ -731,6 +749,8 @@ impl YtMusic {
     /// atılır) ve yalnızca işletim sistemi anahtar deposuna yazılır.
     pub async fn import_cookie(&self, text: &str) -> ProviderResult<()> {
         let header = filter_cookies(text)?;
+        // Kilit tutulurken istemci yenilenmez: çerez canlı istemciye ve onun deposuna yazılır.
+        let _auth = self.auth_lock.lock().await;
         let rp = self.rp_handle();
         self.secrets.reset_last_save();
         with_timeout(
@@ -773,6 +793,7 @@ impl YtMusic {
     /// deposu silinemezse `Err` döner ve gizli veri süreç boyunca bastırılır. Uygulama
     /// ayrıca `Store::cache_clear()` çağırmalıdır.
     pub async fn logout(&self) -> ProviderResult<()> {
+        let _auth = self.auth_lock.lock().await;
         self.pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())

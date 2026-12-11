@@ -9,6 +9,8 @@ use rustypipe::client::{RustyPipe, RustyPipeQuery};
 use rustypipe::param::{Country, Language};
 
 const MAX_QUERY_CHARS: usize = 200;
+/// Saklanan ziyaretçi verisi bu süreden eskiyse yenilenir.
+pub(crate) const VISITOR_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// Default region: Türkiye.
 pub const DEFAULT_REGION: &str = "TR";
@@ -51,7 +53,11 @@ pub struct YtMusic {
     pub(crate) storage: Mutex<KeyringStorage>,
     pub(crate) session_expired: AtomicBool,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
-    visitor: Mutex<Option<String>>,
+    /// Ziyaretçi verisi ve alındığı an.
+    visitor: Mutex<Option<(String, std::time::Instant)>>,
+    /// Oturum işlemleri (giriş, çerez, çıkış) ve istemci yenilemesi bu kilitle sıralanır;
+    /// yenileme kilidi alamazsa atlanır (sonraki panikte yeniden denenir).
+    pub(crate) auth_lock: tokio::sync::Mutex<()>,
     pub(crate) nodes: Arc<NodeMemory>,
     locale: (Country, Language),
     /// Son panik sonrası yenileme anı (hız sınırı için).
@@ -120,6 +126,7 @@ impl YtMusic {
             session_expired: AtomicBool::new(false),
             pending_login: Mutex::new(None),
             visitor: Mutex::new(None),
+            auth_lock: tokio::sync::Mutex::new(()),
             nodes: Arc::new(NodeMemory::new()),
             locale,
             last_rebuild: Mutex::new(None),
@@ -128,12 +135,24 @@ impl YtMusic {
     }
 
     /// Bilinen ziyaretçi verisi (Task 3 akış çözümü için). İlk başarılı istekten
-    /// önce `None` olabilir.
+    /// önce ve [`VISITOR_MAX_AGE`]'den eskiyse `None`.
     pub fn visitor_data(&self) -> Option<String> {
+        self.visitor_at(std::time::Instant::now())
+    }
+
+    pub(crate) fn visitor_at(&self, now: std::time::Instant) -> Option<String> {
         self.visitor
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .as_ref()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < VISITOR_MAX_AGE)
+            .map(|(v, _)| v.clone())
+    }
+
+    /// Ziyaretçi verisini saklar (`None`: unutur; sonraki istek yeniden alır).
+    pub(crate) fn set_visitor(&self, v: Option<String>) {
+        *self.visitor.lock().unwrap_or_else(|e| e.into_inner()) =
+            v.map(|v| (v, std::time::Instant::now()));
     }
 
     /// Active region (used by home charts).
@@ -163,7 +182,7 @@ impl YtMusic {
 
     /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.
     pub(crate) fn clear_session_state(&self) {
-        *self.visitor.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.set_visitor(None);
         self.nodes.clear();
     }
 
@@ -179,7 +198,7 @@ impl YtMusic {
             .guard(async { q.get_visitor_data(false).await.map_err(|e| map_error(&e)) })
             .await;
         if let Ok(vd) = got {
-            *self.visitor.lock().unwrap_or_else(|e| e.into_inner()) = Some(vd);
+            self.set_visitor(Some(vd));
         }
     }
 }

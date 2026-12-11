@@ -245,6 +245,43 @@ fn tv_audio(streams: &[rustypipe::model::AudioStream]) -> ProviderResult<Vec<Aud
     Ok(v.into_iter().map(|(_, s)| s).collect())
 }
 
+/// Saklanan ziyaretçi verisiyle ilk deneme başarısız olunca taze kimlikle yeniden denenir mi?
+/// Hız sınırı ve zaman aşımında hayır (sunucuyu yormamak, süreyi aşmamak için).
+fn retry_with_fresh_visitor(e: &ProviderError) -> bool {
+    !matches!(e.kind, ErrorKind::RateLimited | ErrorKind::Timeout)
+}
+
+/// Önce saklanan kimlikle (`cached`), başarısız olursa (HTTP hatası dahil) yeni kazınan
+/// kimlikle bir kez daha dener. Sonuç ve, yeni kimlik başarılı olduysa, o kimlik döner.
+async fn resolve_with_visitor<P, PF, S, SF>(
+    cached: Option<String>,
+    mut player: P,
+    scrape: S,
+) -> (ProviderResult<Vec<AudioStream>>, Option<String>)
+where
+    P: FnMut(String) -> PF,
+    PF: std::future::Future<Output = ProviderResult<Vec<AudioStream>>>,
+    S: FnOnce() -> SF,
+    SF: std::future::Future<Output = ProviderResult<String>>,
+{
+    let first_err = match cached {
+        Some(v) => match player(v).await {
+            Ok(s) => return (Ok(s), None),
+            Err(e) if !retry_with_fresh_visitor(&e) => return (Err(e), None),
+            Err(e) => Some(e),
+        },
+        None => None,
+    };
+    let fresh = match scrape().await {
+        Ok(v) => v,
+        Err(e) => return (Err(first_err.unwrap_or(e)), None),
+    };
+    match player(fresh.clone()).await {
+        Ok(s) => (Ok(s), Some(fresh)),
+        Err(e) => (Err(e), None),
+    }
+}
+
 impl YtMusic {
     /// Aygıt kodu oturumuyla TV istemcisinden kimlikli akış (yaş kısıtlı içerik).
     async fn resolve_tv(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
@@ -269,20 +306,23 @@ impl YtMusic {
         if self.visitor_data().is_none() {
             self.remember_visitor().await;
         }
-        let mut vd = self.visitor_data();
-        let mut last = ProviderError::new(ErrorKind::Unavailable, "çözülemedi");
-        for attempt in 0..2 {
-            let visitor = match vd.take() {
-                Some(v) if attempt == 0 => v,
-                _ => clients::scrape_visitor_data(&http).await?,
-            };
-            let json = clients::fetch_player(&http, video_id, &visitor).await?;
-            match parse_player_response(&json) {
-                Ok(s) => return Ok(s),
-                Err(e) => last = e,
-            }
+        let (res, fresh) = resolve_with_visitor(
+            self.visitor_data(),
+            |v| {
+                let http = &http;
+                async move {
+                    let json = clients::fetch_player(http, video_id, &v).await?;
+                    parse_player_response(&json)
+                }
+            },
+            || clients::scrape_visitor_data(&http),
+        )
+        .await;
+        if let Some(v) = fresh {
+            // Eski kimlik reddedildi, yenisi çalıştı: sonraki çözümler yenisini kullanır.
+            self.set_visitor(Some(v));
         }
-        Err(last)
+        res
     }
 
     /// Paylaşılan düğüm hafızası; ses katmanı URL'leri bununla yeniden yazar.
@@ -348,6 +388,85 @@ mod tv_tests {
     }
 
     const U: &str = "https://rr1.googlevideo.com/videoplayback?expire=1&x=1";
+
+    fn ok_stream() -> ProviderResult<Vec<AudioStream>> {
+        Ok(vec![AudioStream {
+            codec: AudioCodec::Aac,
+            bitrate: 1,
+            content_length: None,
+            expires_at: None,
+            loudness_db: None,
+            headers: vec![],
+            url: U.into(),
+        }])
+    }
+
+    fn block<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn stale_visitor_http_error_retries_with_fresh_id_and_keeps_it() {
+        let mut seen = vec![];
+        let (r, fresh) = block(resolve_with_visitor(
+            Some("eski".into()),
+            |v: String| {
+                seen.push(v.clone());
+                async move {
+                    if v == "eski" {
+                        Err(ProviderError::new(ErrorKind::Network, "player HTTP 403"))
+                    } else {
+                        ok_stream()
+                    }
+                }
+            },
+            || async { Ok("yeni".to_string()) },
+        ));
+        assert!(r.is_ok());
+        assert_eq!(fresh.as_deref(), Some("yeni"));
+        assert_eq!(seen, ["eski", "yeni"]);
+    }
+
+    #[test]
+    fn cached_visitor_success_and_no_retry_on_rate_limit() {
+        let (r, fresh) = block(resolve_with_visitor(
+            Some("v".into()),
+            |_| async { ok_stream() },
+            || async { panic!("kazınmamalı") },
+        ));
+        assert!(r.is_ok() && fresh.is_none());
+        for kind in [ErrorKind::RateLimited, ErrorKind::Timeout] {
+            let (r, fresh) = block(resolve_with_visitor(
+                Some("v".into()),
+                |_| async move { Err(ProviderError::new(kind, "x")) },
+                || async { panic!("kazınmamalı") },
+            ));
+            assert_eq!(r.unwrap_err().kind, kind);
+            assert!(fresh.is_none());
+        }
+    }
+
+    #[test]
+    fn scrape_failure_returns_first_error() {
+        let (r, fresh) = block(resolve_with_visitor(
+            Some("v".into()),
+            |_| async { Err(ProviderError::new(ErrorKind::Unavailable, "UNPLAYABLE: x")) },
+            || async { Err(ProviderError::new(ErrorKind::Network, "ağ yok")) },
+        ));
+        assert_eq!(r.unwrap_err().kind, ErrorKind::Unavailable);
+        assert!(fresh.is_none());
+        // Saklanan kimlik yoksa doğrudan kazınır.
+        let (r, fresh) = block(resolve_with_visitor(
+            None,
+            |_| async { ok_stream() },
+            || async { Ok("k".to_string()) },
+        ));
+        assert!(r.is_ok());
+        assert_eq!(fresh.as_deref(), Some("k"));
+    }
 
     #[test]
     fn needs_login_matches_exact_statuses_only() {

@@ -15,7 +15,7 @@ use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
 use crate::YtMusic;
 
 /// Yakalanan bir panik yerine dönen hata metni.
-pub const PANIC_MESSAGE: &str = "YouTube istemcisi beklenmedik bir hata verdi";
+pub const PANIC_MESSAGE: &str = "YouTube istemcisi beklenmedik bir hata verdi; tekrar deneniyor";
 /// İki istemci yenilemesi arasındaki en kısa süre.
 pub(crate) const REBUILD_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -61,8 +61,10 @@ impl YtMusic {
         }
     }
 
-    /// Bir panikten sonra rustypipe örneğini yeniler (hız sınırlı). Giriş beklenirken
-    /// yenilenmez: eski depo kapanır ve beklenen belirteç yazımı kaybolurdu.
+    /// Bir panikten sonra rustypipe örneğini yeniler (hız sınırlı). Giriş beklenirken veya
+    /// bir oturum işlemi (`auth_lock`) sürerken yenilenmez: eski depo kapanır ve süren
+    /// yazım kaybolurdu; o durumda bir sonraki panikte yeniden denenir. Yeni örnek oturumu
+    /// (çerez/OAuth) anahtar deposundan okur; ziyaretçi verisi yeniden alınır.
     pub(crate) fn on_panic(&self, now: Instant) {
         let mut last = self.last_rebuild.lock().unwrap_or_else(|e| e.into_inner());
         if !rebuild_due(*last, now) {
@@ -76,9 +78,13 @@ impl YtMusic {
         if login_pending {
             return;
         }
+        let Ok(_auth) = self.auth_lock.try_lock() else {
+            return;
+        };
         *last = Some(now);
         drop(last);
         if self.replace_rustypipe().is_ok() {
+            self.set_visitor(None);
             self.rebuilds.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -150,6 +156,46 @@ mod tests {
         // Başarılı sonuçlar dokunulmadan geçer.
         assert_eq!(rt.block_on(yt.guard(async { Ok::<u8, _>(3) })), Ok(3));
         assert_eq!(yt.client_rebuilds(), 2);
+    }
+
+    #[test]
+    fn rebuild_waits_for_auth_op_and_keeps_session_from_keyring() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(
+            r#"{"oauth_token":{"access_token":"a","refresh_token":"r","expires_at":"2030-01-01T00:00:00Z"}}"#,
+        )
+        .unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        let tv = rustypipe::client::ClientType::Tv;
+        assert!(yt.query().auth_enabled(tv));
+        yt.set_visitor(Some("vd".into()));
+        // Bir oturum işlemi (ör. import_cookie) sürerken: yenileme atlanır, sayaç ve hız
+        // sınırı ilerlemez (sonraki panikte yeniden denenir).
+        let held = yt.auth_lock.try_lock().unwrap();
+        yt.on_panic(Instant::now());
+        assert_eq!(yt.client_rebuilds(), 0);
+        assert!(yt.last_rebuild.lock().unwrap().is_none());
+        drop(held);
+        yt.on_panic(Instant::now());
+        assert_eq!(yt.client_rebuilds(), 1);
+        // Yeni istemci oturumu anahtar deposundan aldı; ziyaretçi verisi yeniden alınacak.
+        assert!(yt.query().auth_enabled(tv));
+        assert!(yt.capabilities().authenticated_playback);
+        assert_eq!(yt.visitor_data(), None);
+    }
+
+    #[test]
+    fn visitor_data_expires_after_max_age() {
+        let (_dir, yt) = yt();
+        yt.set_visitor(Some("vd".into()));
+        let now = Instant::now();
+        assert_eq!(yt.visitor_at(now).as_deref(), Some("vd"));
+        assert_eq!(
+            yt.visitor_at(now + crate::client::VISITOR_MAX_AGE + Duration::from_secs(1)),
+            None
+        );
     }
 
     #[test]
