@@ -1,0 +1,20 @@
+[package]
+name = "flowy-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flowy-plugin-api = { path = "../flowy-plugin-api" }
+flowy-ytmusic = { path = "../flowy-ytmusic" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+url.workspace = true
+
+[dev-dependencies]
+keyring.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -1,0 +1,119 @@
+use flowy_plugin_api::Track;
+use serde::{Deserialize, Serialize};
+
+/// Where an import comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceKind {
+    SpotifyPlaylist,
+    SpotifyAlbum,
+    YouTubePlaylist,
+}
+
+/// Result of [`crate::Importer::inspect`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportSource {
+    pub kind: SourceKind,
+    pub title: String,
+    pub owner: Option<String>,
+    /// Total tracks in the source when known (may exceed what can be imported).
+    pub track_count: Option<u32>,
+}
+
+/// Track metadata as read from the source service.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceTrack {
+    pub title: String,
+    pub artists: Vec<String>,
+    /// Not available from the Spotify playlist embed; set for albums.
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    /// Not exposed by the anonymous Spotify pages; kept for future sources.
+    pub isrc: Option<String>,
+}
+
+/// How a source track resolved to YouTube Music.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum MatchOutcome {
+    /// Confident match; `confidence` is in `0.0..=1.0`.
+    Matched {
+        track: Track,
+        confidence: f32,
+    },
+    /// Plausible but not certain; the UI may let the user choose.
+    Uncertain {
+        best: Track,
+        confidence: f32,
+        alternatives: Vec<Track>,
+    },
+    NotFound,
+}
+
+impl MatchOutcome {
+    /// The track to persist by default (matched or best uncertain guess).
+    pub fn track(&self) -> Option<&Track> {
+        match self {
+            MatchOutcome::Matched { track, .. } => Some(track),
+            MatchOutcome::Uncertain { best, .. } => Some(best),
+            MatchOutcome::NotFound => None,
+        }
+    }
+}
+
+/// One entry of an import, in source order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportItem {
+    pub source: SourceTrack,
+    pub outcome: MatchOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportResult {
+    pub title: String,
+    pub kind: SourceKind,
+    pub items: Vec<ImportItem>,
+    /// True when the source has more tracks than were fetched.
+    pub truncated: bool,
+    /// Total tracks in the source when known.
+    pub source_total: Option<u32>,
+}
+
+impl ImportResult {
+    /// Turkish summary line for the UI, e.g. "ilk 100 şarkı aktarıldı (toplam 150)".
+    pub fn summary(&self) -> String {
+        let n = self.items.len();
+        let matched = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, MatchOutcome::Matched { .. }))
+            .count();
+        let uncertain = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, MatchOutcome::Uncertain { .. }))
+            .count();
+        let head = match (self.truncated, self.source_total) {
+            (true, Some(t)) => format!("ilk {n} şarkı aktarıldı (toplam {t})"),
+            (true, None) => format!("ilk {n} şarkı aktarıldı"),
+            (false, _) => format!("{n} şarkı aktarıldı"),
+        };
+        format!(
+            "{head}; {matched} eşleşti, {uncertain} belirsiz, {} bulunamadı",
+            n - matched - uncertain
+        )
+    }
+}
+
+/// Progress events sent while importing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ImportProgress {
+    /// Reading the source list.
+    Fetching,
+    /// Source list read; `total` tracks will be processed.
+    Listed { title: String, total: usize },
+    /// One more track finished (`index` is its source position).
+    Track {
+        index: usize,
+        done: usize,
+        total: usize,
+    },
+}

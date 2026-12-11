@@ -1525,6 +1525,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-import"
+version = "0.1.0"
+dependencies = [
+ "flowy-plugin-api",
+ "flowy-ytmusic",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "flowy-lrclib"
 version = "0.1.0"
 dependencies = [

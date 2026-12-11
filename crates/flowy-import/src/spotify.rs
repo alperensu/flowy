@@ -1,0 +1,262 @@
+//! Anonymous Spotify reading via the public embed page.
+//!
+//! `https://open.spotify.com/embed/{playlist|album}/<id>` server-renders a
+//! `__NEXT_DATA__` JSON block with the entity name and up to 100 tracks (title, artist
+//! names, duration). No account, token or client secret is used; only the entity fields
+//! below are deserialised (the page's session fields are never read). For playlists
+//! with exactly 100 embed tracks, the regular playlist page is read once for its
+//! `music:song_count` meta tag to learn the real total.
+
+use reqwest::Client;
+use serde::Deserialize;
+
+use crate::error::ImportError;
+use crate::http::{SPOTIFY_HOST, get_text};
+use crate::types::SourceTrack;
+
+/// The embed page lists at most this many tracks.
+pub const EMBED_TRACK_LIMIT: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpotifyKind {
+    Playlist,
+    Album,
+}
+
+impl SpotifyKind {
+    fn path(self) -> &'static str {
+        match self {
+            SpotifyKind::Playlist => "playlist",
+            SpotifyKind::Album => "album",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpotifyList {
+    pub title: String,
+    /// Playlist owner name or album artist line.
+    pub owner: Option<String>,
+    pub tracks: Vec<SourceTrack>,
+}
+
+#[derive(Deserialize)]
+struct NextData {
+    props: Props,
+}
+
+#[derive(Deserialize)]
+struct Props {
+    #[serde(rename = "pageProps")]
+    page_props: PageProps,
+}
+
+#[derive(Deserialize)]
+struct PageProps {
+    #[serde(default)]
+    status: Option<u16>,
+    #[serde(default)]
+    state: Option<State>,
+}
+
+#[derive(Deserialize)]
+struct State {
+    data: Data,
+}
+
+#[derive(Deserialize)]
+struct Data {
+    entity: Entity,
+}
+
+#[derive(Deserialize)]
+struct Entity {
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    subtitle: Option<String>,
+    #[serde(rename = "trackList", default)]
+    track_list: Vec<EmbedTrack>,
+}
+
+#[derive(Deserialize)]
+struct EmbedTrack {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    subtitle: Option<String>,
+    #[serde(default)]
+    duration: Option<u64>,
+    #[serde(rename = "entityType", default)]
+    entity_type: Option<String>,
+}
+
+const NEXT_DATA_OPEN: &str = r#"<script id="__NEXT_DATA__" type="application/json">"#;
+
+fn extract_next_data(html: &str) -> Option<&str> {
+    let start = html.find(NEXT_DATA_OPEN)? + NEXT_DATA_OPEN.len();
+    let len = html[start..].find("</script>")?;
+    Some(&html[start..start + len])
+}
+
+/// Embed pages join artists with a comma followed by a no-break space.
+fn split_artists(s: &str) -> Vec<String> {
+    s.split(",\u{a0}")
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Parses an embed page. `Ok(None)` when the page reports the entity as missing.
+pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>, ImportError> {
+    let json = extract_next_data(html)
+        .ok_or_else(|| ImportError::Parse("Spotify sayfa biçimi değişmiş olabilir".into()))?;
+    let data: NextData = serde_json::from_str(json)
+        .map_err(|_| ImportError::Parse("Spotify sayfa verisi çözümlenemedi".into()))?;
+    let pp = data.props.page_props;
+    if pp.status == Some(404) {
+        return Ok(None);
+    }
+    let Some(state) = pp.state else {
+        return Err(ImportError::Parse(
+            "Spotify sayfasında liste verisi yok".into(),
+        ));
+    };
+    let e = state.data.entity;
+    if let Some(k) = &e.kind
+        && k != kind.path()
+    {
+        return Err(ImportError::Parse(
+            "Spotify beklenmeyen içerik türü döndürdü".into(),
+        ));
+    }
+    let title = e
+        .name
+        .or(e.title)
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Spotify listesi".into());
+    let owner = e
+        .subtitle
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let album = (kind == SpotifyKind::Album).then(|| title.clone());
+    let tracks = e
+        .track_list
+        .into_iter()
+        .filter(|t| t.entity_type.as_deref().is_none_or(|k| k == "track"))
+        .filter_map(|t| {
+            let title = t.title?.trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            Some(SourceTrack {
+                title,
+                artists: t.subtitle.as_deref().map(split_artists).unwrap_or_default(),
+                album: album.clone(),
+                duration_ms: t.duration.filter(|d| *d > 0),
+                isrc: None,
+            })
+        })
+        .collect();
+    Ok(Some(SpotifyList {
+        title,
+        owner,
+        tracks,
+    }))
+}
+
+/// Reads `<meta name="music:song_count" content="N"/>` from a playlist page.
+pub fn parse_song_count(html: &str) -> Option<u32> {
+    const KEY: &str = r#"name="music:song_count" content=""#;
+    let start = html.find(KEY)? + KEY.len();
+    let len = html[start..].find('"')?;
+    html[start..start + len].parse().ok()
+}
+
+pub async fn fetch_list(
+    client: &Client,
+    kind: SpotifyKind,
+    id: &str,
+) -> Result<SpotifyList, ImportError> {
+    let url = format!("https://{SPOTIFY_HOST}/embed/{}/{id}", kind.path());
+    let html = get_text(client, &url).await?.ok_or(ImportError::NotFound)?;
+    parse_embed(&html, kind)?.ok_or(ImportError::NotFound)
+}
+
+/// Best-effort total track count for a playlist; `None` on any failure.
+pub async fn fetch_playlist_total(client: &Client, id: &str) -> Option<u32> {
+    let url = format!("https://{SPOTIFY_HOST}/playlist/{id}");
+    let html = get_text(client, &url).await.ok()??;
+    parse_song_count(&html)
+}
+
+/// Total (if known) and whether the fetched list is incomplete.
+pub fn truncation(fetched: usize, total: Option<u32>) -> (Option<u32>, bool) {
+    match total {
+        Some(t) if (t as usize) >= fetched => (Some(t), (t as usize) > fetched),
+        // Unknown or inconsistent total: a full embed page means there may be more.
+        _ => (None, fetched >= EMBED_TRACK_LIMIT),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_data_extraction() {
+        let html = r#"<p>x</p><script id="__NEXT_DATA__" type="application/json">{"a":1}</script>"#;
+        assert_eq!(extract_next_data(html), Some(r#"{"a":1}"#));
+        assert_eq!(extract_next_data("<html></html>"), None);
+    }
+
+    #[test]
+    fn artists_split_on_nbsp_comma() {
+        assert_eq!(
+            split_artists("Don Toliver,\u{a0}Tame Impala,\u{a0}FKA twigs"),
+            vec!["Don Toliver", "Tame Impala", "FKA twigs"]
+        );
+        // A plain comma inside one artist name is kept.
+        assert_eq!(
+            split_artists("Tyler, The Creator"),
+            vec!["Tyler, The Creator"]
+        );
+    }
+
+    #[test]
+    fn song_count_meta() {
+        let html = r#"<meta name="music:song_count" content="150"/><meta name="x" content="1"/>"#;
+        assert_eq!(parse_song_count(html), Some(150));
+        assert_eq!(parse_song_count("<meta/>"), None);
+        assert_eq!(
+            parse_song_count(r#"<meta name="music:song_count" content="abc"/>"#),
+            None
+        );
+    }
+
+    #[test]
+    fn truncation_rules() {
+        assert_eq!(truncation(100, Some(150)), (Some(150), true));
+        assert_eq!(truncation(50, Some(50)), (Some(50), false));
+        assert_eq!(truncation(100, None), (None, true));
+        assert_eq!(truncation(42, None), (None, false));
+        // Inconsistent page data falls back to the embed heuristic.
+        assert_eq!(truncation(100, Some(10)), (None, true));
+    }
+
+    #[test]
+    fn wrong_kind_is_parse_error() {
+        let html = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"album","name":"A","trackList":[]}}}}}}</script>"#;
+        assert!(matches!(
+            parse_embed(html, SpotifyKind::Playlist),
+            Err(ImportError::Parse(_))
+        ));
+        assert!(parse_embed(html, SpotifyKind::Album).unwrap().is_some());
+    }
+}
