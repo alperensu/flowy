@@ -156,6 +156,16 @@ export component AppWindow inherits Window {
 
         // Geri düğmesi (geri yığını boş değilse): ok simgesi sayfa içeriğinin sol kenarıyla
         // (başlık hizası) aynı çizgide, başlığın üstünde; 32 px dokunma alanı.
+        // Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
+        Rectangle {
+            x: back.x;
+            y: back.y;
+            width: back.width;
+            height: back.height;
+            border-radius: back.height / 2;
+            background: #15161bd9;
+            opacity: back.opacity;
+        }
         back := IconButton {
             x: root.content-x + Theme.sp-32 - 6px;
             y: root.inset + 6px;
