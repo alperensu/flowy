@@ -145,6 +145,8 @@ export global Pages {
     in-out property <string> playing-key;
     // Satır/kart görünür oldu: küçük resim iste (url, piksel).
     callback want-art(string, int);
+    // Kuyruk çekmecesi ve palet satırları: sayfa değişince iptal edilmeyen istek.
+    callback want-art-sticky(string, int);
     // Liste satırını çal (liste kimliği, dizin).
     callback play-row(string, int);
     // Satırdaki kalp: beğen / beğeniyi kaldır.

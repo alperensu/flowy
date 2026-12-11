@@ -43,7 +43,7 @@ use crate::{
 };
 
 /// UI tarafı küçük resim önbelleği sınırı (bayt). Asıl önbellek `ImageCache`te (bellek+disk).
-const ART_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const ART_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// Uzak detay sayfaları (albüm/sanatçı/liste) bellekte tutulur: geri dönüş anında.
 const DETAIL_CACHE: usize = 6;
 /// Ana sayfa bu süreden eskiyse sayfaya dönüldüğünde yenilenir.
@@ -100,8 +100,14 @@ struct ArtCache {
 }
 
 impl ArtCache {
-    fn get(&self, k: &(String, u32)) -> Option<Image> {
-        self.map.get(k).cloned()
+    /// LRU: okunan öğe en yeni olur.
+    fn get(&mut self, k: &(String, u32)) -> Option<Image> {
+        let img = self.map.get(k).cloned()?;
+        if let Some(pos) = self.order.iter().position(|o| o == k) {
+            let key = self.order.remove(pos)?;
+            self.order.push_back(key);
+        }
+        Some(img)
     }
 
     fn put(&mut self, k: (String, u32), img: Image) {
@@ -136,7 +142,8 @@ pub struct PagesCtl {
     thumbs: Option<ThumbLoader>,
     art: ArtCache,
     pending: HashSet<(String, u32)>,
-    art_batch: Vec<(String, u32)>,
+    /// Bekleyen kapak istekleri; `bool` = kalıcı (kuyruk/palet satırı, sayfa değişince atlanmaz).
+    art_batch: Vec<((String, u32), bool)>,
     art_timer_armed: bool,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
@@ -232,6 +239,35 @@ fn fill<T: Clone + 'static>(
         {
             set(&mut r, img.clone());
             m.set_row_data(i, r);
+        }
+    }
+}
+
+/// Modeldeki tüm kapakları bırakır (sayfa kapanınca). Satırlar yeniden kurulunca
+/// `want-art` ile ArtCache'ten ya da diskten geri gelir.
+fn strip<T: Clone + 'static>(m: &ModelRc<T>, has: impl Fn(&T) -> bool, clear: impl Fn(&mut T)) {
+    for i in 0..m.row_count() {
+        if let Some(mut r) = m.row_data(i)
+            && has(&r)
+        {
+            clear(&mut r);
+            m.set_row_data(i, r);
+        }
+    }
+}
+
+fn strip_tracks(m: &ModelRc<TrackRow>) {
+    strip(m, |r| r.art.size().width > 0, |r| r.art = Image::default());
+}
+
+fn strip_cards(m: &ModelRc<CardItem>) {
+    strip(m, |r| r.art.size().width > 0, |r| r.art = Image::default());
+}
+
+fn strip_shelves(m: &ModelRc<Shelf>) {
+    for i in 0..m.row_count() {
+        if let Some(s) = m.row_data(i) {
+            strip_cards(&s.items);
         }
     }
 }
@@ -416,11 +452,11 @@ impl PagesCtl {
 
     // --- Küçük resimler ---
 
-    fn want_art(&mut self, url: SharedString, px: i32) {
+    fn want_art(&mut self, url: SharedString, px: i32, sticky: bool) {
         if url.is_empty() || px <= 0 {
             return;
         }
-        self.art_batch.push((url.to_string(), px as u32));
+        self.art_batch.push(((url.to_string(), px as u32), sticky));
         // Satır kurulurken model değiştirilmesin: bir sonraki turda topluca işlenir.
         if !self.art_timer_armed {
             self.art_timer_armed = true;
@@ -430,13 +466,17 @@ impl PagesCtl {
 
     fn flush_art(&mut self) {
         self.art_timer_armed = false;
-        for k in std::mem::take(&mut self.art_batch) {
+        for (k, sticky) in std::mem::take(&mut self.art_batch) {
             if let Some(img) = self.art.get(&k) {
                 self.apply_art(&k.0, k.1, &img, None);
             } else if self.pending.insert(k.clone())
                 && let Some(t) = &self.thumbs
             {
-                t.request(&k.0, k.1);
+                if sticky {
+                    t.request_sticky(&k.0, k.1);
+                } else {
+                    t.request(&k.0, k.1);
+                }
             }
         }
     }
@@ -503,6 +543,31 @@ impl PagesCtl {
         );
     }
 
+    /// Kapanan sayfanın modellerindeki kapakları bırakır: modeller globaldir ve sayfa
+    /// bileşeni yok edilse de içlerindeki görüntüler bellekte kalırdı.
+    fn strip_page_art(&self, page: Page) {
+        let Some(ui) = self.ui() else { return };
+        match page {
+            Page::Home => strip_shelves(&ui.global::<HomeState>().get_shelves()),
+            Page::Search => {
+                let s = ui.global::<SearchState>();
+                strip_tracks(&s.get_tracks());
+                strip_cards(&s.get_artists());
+                strip_cards(&s.get_albums());
+                strip_cards(&s.get_playlists());
+            }
+            Page::Library => strip_cards(&ui.global::<LibraryState>().get_items()),
+            Page::Album | Page::Artist | Page::Playlist => {
+                let d = ui.global::<DetailState>();
+                strip_tracks(&d.get_tracks());
+                strip_shelves(&d.get_shelves());
+                d.set_art(Image::default());
+                d.set_has_art(false);
+            }
+            _ => {}
+        }
+    }
+
     // --- Yönlendirme ---
 
     /// `AppState.page/route-id` değişti: sayfanın verisini yükler.
@@ -511,8 +576,9 @@ impl PagesCtl {
         let s = ui.global::<AppState>();
         let route = (s.get_page(), s.get_route_id().to_string());
         let same = route == self.route;
-        self.route = route.clone();
+        let prev = std::mem::replace(&mut self.route, route.clone());
         if !same {
+            self.strip_page_art(prev.0);
             self.route_gen += 1;
             if let Some(t) = &self.thumbs {
                 t.bump();
@@ -1859,9 +1925,10 @@ impl PagesCtl {
 
     fn request_now_art(&mut self) {
         let Some(t) = &self.now_track else { return };
-        let Some(url) = t.best_thumbnail(LARGE_ART_PX).map(|x| x.url.clone()) else {
+        let url = super::large_art_url(&t.thumbnails);
+        if url.is_empty() {
             return;
-        };
+        }
         if url == self.now_art_url
             && self
                 .ui()
@@ -2093,7 +2160,8 @@ fn restart_app() {
 
 fn wire(ui: &AppWindow) {
     let pg = ui.global::<crate::Pages>();
-    pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px)));
+    pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px, false)));
+    pg.on_want_art_sticky(|url, px| with_pages(|p| p.want_art(url, px, true)));
     pg.on_play_row(|list, i| {
         with_pages(|p| {
             if let Ok(i) = usize::try_from(i) {

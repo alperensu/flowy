@@ -22,13 +22,45 @@ use crate::{CardItem, MenuEntry, Page, PaletteItem, TrackRow};
 /// Liste satırı küçük resmi (36 px satır, yüksek DPI için iki katı).
 pub const ROW_ART_PX: u32 = 72;
 /// Kart kapağı (152 px kart görseli).
-pub const CARD_ART_PX: u32 = 192;
+pub const CARD_ART_PX: u32 = 160;
 /// Büyük kapak (Şimdi Çalıyor, detay başlığı).
 pub const LARGE_ART_PX: u32 = 480;
 
 fn thumb_url(thumbs: &[Thumbnail], px: u32) -> SharedString {
     best_thumbnail(thumbs, px)
         .map(|t| SharedString::from(t.url.as_str()))
+        .unwrap_or_default()
+}
+
+/// Google görsel sunucusu (`lh3/yt3.googleusercontent.com`, `ggpht`) adresindeki
+/// `=wN-hN` boyut ekini `px` ile değiştirir: sunucu istenen boyutta üretir, küçük bir
+/// kaynağı büyütüp bulanıklaştırmak gerekmez. Diğer adresler aynen döner.
+pub fn sized_thumb(url: &str, px: u32) -> String {
+    let google = url.contains("googleusercontent.com") || url.contains("ggpht.com");
+    let Some(eq) = url.rfind('=') else {
+        return url.to_string();
+    };
+    let tail = &url[eq + 1..];
+    let mut parts = tail.splitn(3, '-');
+    let (Some(w), Some(h)) = (parts.next(), parts.next()) else {
+        return url.to_string();
+    };
+    let num = |s: &str, c: char| {
+        s.strip_prefix(c)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if !google || !num(w, 'w') || !num(h, 'h') {
+        return url.to_string();
+    }
+    let rest = parts.next().map(|r| format!("-{r}")).unwrap_or_default();
+    format!("{}=w{px}-h{px}{rest}", &url[..eq])
+}
+
+/// Büyük kapak (detay başlığı, Şimdi Çalıyor) adresi: en uygun küçük resim, boyutu
+/// `LARGE_ART_PX`'e ayarlanmış.
+pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
+    best_thumbnail(thumbs, LARGE_ART_PX)
+        .map(|t| sized_thumb(&t.url, LARGE_ART_PX))
         .unwrap_or_default()
 }
 

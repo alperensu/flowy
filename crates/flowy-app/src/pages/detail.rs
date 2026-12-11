@@ -1,9 +1,9 @@
 //! Sanatçı, albüm ve çalma listesi sayfalarının görünüm modelleri.
 
-use flowy_plugin_api::{Album, Artist, Playlist, Track, best_thumbnail};
+use flowy_plugin_api::{Album, Artist, Playlist, Track};
 
 use super::home::ShelfVm;
-use super::{LARGE_ART_PX, album_card, artist_card};
+use super::{album_card, artist_card, large_art_url};
 
 /// Sanatçı sayfasında gösterilen popüler şarkı sayısı.
 pub const ARTIST_TOP: usize = 10;
@@ -69,9 +69,7 @@ pub fn album_vm(a: &Album) -> DetailVm {
             count_text(a.tracks.len()),
             total_duration(&a.tracks),
         ]),
-        art_url: best_thumbnail(&s.thumbnails, LARGE_ART_PX)
-            .map(|t| t.url.clone())
-            .unwrap_or_default(),
+        art_url: large_art_url(&s.thumbnails),
         tracks: a.tracks.clone(),
         shelves: vec![],
         artist_id: s
@@ -103,9 +101,7 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
         title: a.summary.name.clone(),
         subtitle: String::new(),
         meta: String::new(),
-        art_url: best_thumbnail(&a.summary.thumbnails, LARGE_ART_PX)
-            .map(|t| t.url.clone())
-            .unwrap_or_default(),
+        art_url: large_art_url(&a.summary.thumbnails),
         tracks: a.top_tracks.iter().take(ARTIST_TOP).cloned().collect(),
         shelves,
         artist_id: a.summary.id.clone(),
@@ -119,9 +115,7 @@ pub fn playlist_vm(p: &Playlist) -> DetailVm {
         title: s.title.clone(),
         subtitle: s.owner.clone().unwrap_or_default(),
         meta: join_meta(&[count_text(p.tracks.len()), total_duration(&p.tracks)]),
-        art_url: best_thumbnail(&s.thumbnails, LARGE_ART_PX)
-            .map(|t| t.url.clone())
-            .unwrap_or_default(),
+        art_url: large_art_url(&s.thumbnails),
         tracks: p.tracks.clone(),
         shelves: vec![],
         artist_id: String::new(),
@@ -132,8 +126,7 @@ pub fn playlist_vm(p: &Playlist) -> DetailVm {
 pub fn local_vm(eyebrow: &str, title: &str, tracks: Vec<Track>) -> DetailVm {
     let art_url = tracks
         .first()
-        .and_then(|t| t.best_thumbnail(LARGE_ART_PX))
-        .map(|t| t.url.clone())
+        .map(|t| large_art_url(&t.thumbnails))
         .unwrap_or_default();
     DetailVm {
         eyebrow: eyebrow.into(),

@@ -13,8 +13,9 @@ use slint::{Rgba8Pixel, SharedPixelBuffer};
 /// Kapak yokken kullanılan vurgu (kehribar `#E6B980`).
 pub const DEFAULT_ACCENT: (u8, u8, u8) = (0xE6, 0xB9, 0x80);
 
-/// Bellek önbelleği sınırı (kapaklar + zeminler).
-const MEM_LIMIT: usize = 24 * 1024 * 1024;
+/// Bellek önbelleği sınırı (kapaklar + zeminler, çözülmüş). Arayüz kendi ArtCache'ini
+/// tuttuğu için burada yalnız kısa bir tampon gerekir; disk önbelleği yeniden çözmeyi ucuz tutar.
+const MEM_LIMIT: usize = 1024 * 1024;
 /// Çalar çubuğundaki kapak 56 px; yüksek DPI için iki katı.
 pub const COVER_PX: u32 = 128;
 
@@ -253,6 +254,15 @@ impl ThumbLoader {
             url: url.to_string(),
             px,
             generation: self.generation.load(Ordering::Relaxed),
+        });
+    }
+
+    /// Sayfadan bağımsız satırlar (kuyruk çekmecesi, palet): sayfa değişince atlanmaz.
+    pub fn request_sticky(&self, url: &str, px: u32) {
+        let _ = self.tx.send(ThumbJob {
+            url: url.to_string(),
+            px,
+            generation: u64::MAX,
         });
     }
 

@@ -214,25 +214,25 @@ global Shimmer {
     out property <float> t: mod(animation-tick() / 1400ms, 1.0);
 }
 
-// Kapağı tembel yüklenen kart: görünür olunca küçük resmini ister.
+// Kapağı tembel yüklenen kart: görünür alana (+ bir ekran tampon) girince küçük resmini ister.
 export component ArtCard inherits Card {
     in property <CardItem> item;
+    // Kaydırma kabı söyler: kart görünür alanın en çok bir ekran ötesinde mi?
+    in property <bool> near: true;
     cover: root.item.art;
     title: root.item.title;
     subtitle: root.item.subtitle;
     round-cover: root.item.round;
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
-    init => {
-        if root.item.art-url != "" && root.item.art.width == 0 {
-            Pages.want-art(root.item.art-url, 192);
+    function ask() {
+        if root.near && root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 160);
         }
     }
-    changed item => {
-        if root.item.art-url != "" && root.item.art.width == 0 {
-            Pages.want-art(root.item.art-url, 192);
-        }
-    }
+    init => { root.ask(); }
+    changed item => { root.ask(); }
+    changed near => { root.ask(); }
     clicked => { Pages.open-card(root.item); }
     context(x, y) => { Pages.card-menu(root.item, x, y); }
 }
@@ -246,15 +246,17 @@ export component ShelfView inherits VerticalLayout {
     SectionTitle {
         text: root.title;
     }
-    Flickable {
+    shelf := Flickable {
         height: 220px;
         content-width: max(self.width, root.items.length * 176px);
         interactive: true;
         HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            for it in root.items: ArtCard {
+            for it[i] in root.items: ArtCard {
                 item: it;
+                near: i * 176px + shelf.content-x < 2 * shelf.width
+                    && (i + 1) * 176px + shelf.content-x > 0 - shelf.width;
             }
         }
     }
@@ -272,6 +274,8 @@ export component CardGrid inherits Flickable {
         x: mod(i, root.cols) * root.cell-w;
         y: floor(i / root.cols) * root.cell-h;
         item: it;
+        near: self.y + root.content-y < 2 * root.height
+            && self.y + root.cell-h + root.content-y > 0 - root.height;
     }
 }
 

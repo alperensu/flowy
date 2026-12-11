@@ -20,7 +20,7 @@ component PaletteRow inherits Rectangle {
 
     init => {
         if root.item.art-url != "" && root.item.art.width == 0 {
-            Pages.want-art(root.item.art-url, 72);
+            Pages.want-art-sticky(root.item.art-url, 72);
         }
     }
 

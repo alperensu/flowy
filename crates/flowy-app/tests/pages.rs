@@ -301,6 +301,26 @@ fn palette_items_and_selection() {
 }
 
 #[test]
+fn sized_thumb_rewrites_google_sizes_only() {
+    use flowy_app::pages::sized_thumb;
+    assert_eq!(
+        sized_thumb(
+            "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+            480
+        ),
+        "https://lh3.googleusercontent.com/abc=w480-h480-l90-rj"
+    );
+    assert_eq!(
+        sized_thumb("https://yt3.ggpht.com/x=w60-h60", 480),
+        "https://yt3.ggpht.com/x=w480-h480"
+    );
+    let yt = "https://i.ytimg.com/vi/id/hqdefault.jpg?sqp=a=b";
+    assert_eq!(sized_thumb(yt, 480), yt);
+    let odd = "https://lh3.googleusercontent.com/abc=s120";
+    assert_eq!(sized_thumb(odd, 480), odd);
+}
+
+#[test]
 fn palette_shows_up_to_eight_tracks() {
     let mut r = results();
     r.tracks = (0..12).map(|i| track(&format!("t{i}"), "Şarkı")).collect();
