@@ -249,6 +249,11 @@ impl Queue {
         Some(track)
     }
 
+    /// Number of user-added tracks at the front of [`Queue::upcoming`].
+    pub fn manual_len(&self) -> usize {
+        self.manual.len()
+    }
+
     /// Manual tracks first, then the rest of the context in play order.
     pub fn upcoming(&self) -> Vec<Track> {
         self.manual

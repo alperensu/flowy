@@ -408,9 +408,9 @@ fn radio_replaces_the_context_starting_with_the_seed() {
     );
     let e = r.wait_event(
         "queue",
-        |e| matches!(e, CoreEvent::QueueChanged(q) if q.len() == 2),
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == 2),
     );
-    if let CoreEvent::QueueChanged(q) = e {
+    if let CoreEvent::QueueChanged { tracks: q, .. } = e {
         assert_eq!(q[0].id, "seed-r1");
     }
 }
@@ -770,4 +770,28 @@ fn controller_new_runtime_supports_async_io() {
         "load via real IO",
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url == "https://io/a.m4a"),
     );
+}
+
+#[test]
+fn queue_changed_reports_the_manual_count() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let manual = |r: &Rig, want: usize, len: usize| {
+        r.wait_event("queue", |e| {
+            matches!(e, CoreEvent::QueueChanged { tracks, manual }
+                if *manual == want && tracks.len() == len)
+        });
+    };
+    r.handle.send(AppCommand::AddLast(track("m2")));
+    manual(&r, 1, 3);
+    r.handle.send(AppCommand::AddNext(track("m1")));
+    manual(&r, 2, 4);
+    r.handle.send(AppCommand::SetShuffle(true));
+    manual(&r, 2, 4);
+    r.handle.send(AppCommand::RemoveUpcoming(0));
+    manual(&r, 1, 3);
+    r.handle.send(AppCommand::ClearUpcoming);
+    manual(&r, 0, 0);
 }

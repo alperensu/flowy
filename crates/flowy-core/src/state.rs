@@ -52,8 +52,12 @@ pub enum CoreEvent {
         ms: u64,
         duration_ms: Option<u64>,
     },
-    /// The upcoming tracks, in play order.
-    QueueChanged(Vec<Track>),
+    /// The upcoming tracks in play order. The first `manual` entries are user-added
+    /// (play next / add to queue); the rest come from the playing context.
+    QueueChanged {
+        tracks: Vec<Track>,
+        manual: usize,
+    },
     Lyrics(Option<Lyrics>),
     LikedChanged {
         key: String,

@@ -325,7 +325,10 @@ impl Controller {
     }
 
     fn emit_queue(&self) {
-        self.emit(CoreEvent::QueueChanged(self.queue.upcoming()));
+        self.emit(CoreEvent::QueueChanged {
+            tracks: self.queue.upcoming(),
+            manual: self.queue.manual_len(),
+        });
     }
 
     // ---- commands -------------------------------------------------------------------------
