@@ -27,7 +27,9 @@ impl YtMusic {
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
     ) -> ProviderResult<T> {
         with_timeout(PAGE_TIMEOUT, async {
-            let r = f.await.map_err(|e| map_error(&e));
+            let r = self
+                .guard(async { f.await.map_err(|e| map_error(&e)) })
+                .await;
             self.remember_visitor().await;
             r
         })

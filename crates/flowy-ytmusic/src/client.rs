@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::auth::{CACHE_FILE, KeyringStorage, SecretStore};
+use crate::mapping::map_error;
 use crate::nodes::NodeMemory;
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
 use rustypipe::param::{Country, Language};
@@ -53,6 +54,10 @@ pub struct YtMusic {
     visitor: Mutex<Option<String>>,
     pub(crate) nodes: Arc<NodeMemory>,
     locale: (Country, Language),
+    /// Son panik sonrası yenileme anı (hız sınırı için).
+    pub(crate) last_rebuild: Mutex<Option<std::time::Instant>>,
+    /// Panik sonrası yapılan yenileme sayısı.
+    pub(crate) rebuilds: AtomicU64,
 }
 
 fn build_rustypipe(
@@ -117,13 +122,18 @@ impl YtMusic {
             visitor: Mutex::new(None),
             nodes: Arc::new(NodeMemory::new()),
             locale,
+            last_rebuild: Mutex::new(None),
+            rebuilds: AtomicU64::new(0),
         }))
     }
 
     /// Bilinen ziyaretçi verisi (Task 3 akış çözümü için). İlk başarılı istekten
     /// önce `None` olabilir.
     pub fn visitor_data(&self) -> Option<String> {
-        self.visitor.lock().ok().and_then(|v| v.clone())
+        self.visitor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Active region (used by home charts).
@@ -153,21 +163,23 @@ impl YtMusic {
 
     /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.
     pub(crate) fn clear_session_state(&self) {
-        if let Ok(mut v) = self.visitor.lock() {
-            *v = None;
-        }
+        *self.visitor.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.nodes.clear();
     }
 
     /// Ziyaretçi verisini (rustypipe önbelleğinden) alıp saklar; hatalar yok sayılır.
+    /// rustypipe ağ yokken burada paniğe düşer (`visitor_data.rs` `unwrap`); panik
+    /// yakalanır, istemci yenilenir ve çağıran kendi ağ hatasını görür.
     pub(crate) async fn remember_visitor(&self) {
         if self.visitor_data().is_some() {
             return;
         }
-        if let Ok(vd) = self.query().get_visitor_data(false).await
-            && let Ok(mut slot) = self.visitor.lock()
-        {
-            *slot = Some(vd);
+        let q = self.query();
+        let got = self
+            .guard(async { q.get_visitor_data(false).await.map_err(|e| map_error(&e)) })
+            .await;
+        if let Ok(vd) = got {
+            *self.visitor.lock().unwrap_or_else(|e| e.into_inner()) = Some(vd);
         }
     }
 }

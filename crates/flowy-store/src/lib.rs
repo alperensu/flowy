@@ -9,6 +9,7 @@ mod schema;
 mod settings;
 mod stats;
 mod taste;
+mod worker;
 
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
@@ -22,6 +23,7 @@ pub use stats::{
     TrackStat, YearSummary, month_name_tr, weekday_name_tr,
 };
 pub use taste::{TasteProfile, normalize_name};
+pub use worker::{JobError, JobResult, StoreWorker};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

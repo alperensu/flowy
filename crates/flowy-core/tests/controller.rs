@@ -795,3 +795,123 @@ fn queue_changed_reports_the_manual_count() {
     r.handle.send(AppCommand::ClearUpcoming);
     manual(&r, 0, 0);
 }
+
+fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let store = Store::open_in_memory().unwrap();
+    let (handle, events) = Controller::new_with_sink(
+        Arc::new(PanickingMeta),
+        audio.clone(),
+        Arc::new(PanickingLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+    );
+    Rig {
+        handle,
+        events,
+        player,
+        sink,
+        audio,
+        store,
+    }
+}
+
+#[test]
+fn provider_panic_skips_to_the_next_track_with_one_toast() {
+    let audio = FakeAudio::new();
+    audio.panic_on("a");
+    // Lyrics panic too: the controller must survive and keep playing.
+    let r = panicking_rig(audio);
+    r.play(&["a", "b"]);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert_eq!(r.sink.loads(), ["https://fake/b.m4a"]);
+    assert_eq!(r.audio.calls_for("a"), 1);
+    // Exactly one toast for the panicking track.
+    std::thread::sleep(Duration::from_millis(100));
+    let toasts: Vec<String> = r
+        .events
+        .try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Toast(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(toasts, ["Bu şarkı çalınamadı, sıradakine geçiliyor"]);
+    // The controller is still alive: a new context loads normally.
+    r.play(&["c"]);
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("c.m4a")),
+    );
+}
+
+#[test]
+fn repeated_provider_panics_stop_at_the_skip_limit() {
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        audio.panic_on(id);
+    }
+    let r = rig_with(audio);
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(&["a", "b", "c", "d", "e", "f"]);
+    r.wait_event(
+        "give up",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Çalınabilir şarkı bulunamadı"),
+    );
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
+fn preload_panic_keeps_the_current_track() {
+    let audio = FakeAudio::new();
+    audio.panic_on("b");
+    let r = rig_with(audio);
+    r.play(&["a", "b"]);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
+    );
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 5000 })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.audio.calls_for("b") == 0 {
+        assert!(Instant::now() < end, "preload not requested");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Preload { .. } | PlayerCommand::Stop))
+    );
+    // Track end then loads b normally (and its resolve panics -> skip, not a hang).
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "toast",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Bu şarkı çalınamadı, sıradakine geçiliyor"),
+    );
+}
+
+#[test]
+fn radio_panic_toasts_and_controller_survives() {
+    let r = panicking_rig(FakeAudio::new());
+    r.handle.send(AppCommand::StartRadio(track("seed")));
+    r.wait_event(
+        "radio toast",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Radyo başlatılamadı"),
+    );
+    r.play(&["x"]);
+    r.sink.wait_for(
+        "load x",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("x.m4a")),
+    );
+}

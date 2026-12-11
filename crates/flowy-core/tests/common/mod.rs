@@ -101,6 +101,8 @@ pub struct FakeAudio {
     pub results: Mutex<HashMap<String, ProviderResult<Vec<AudioStream>>>>,
     pub calls: Mutex<Vec<String>>,
     pub delays: Mutex<HashMap<String, Duration>>,
+    /// Track ids whose resolve panics (like rustypipe's offline `unwrap`).
+    pub panics: Mutex<Vec<String>>,
 }
 
 impl FakeAudio {
@@ -110,6 +112,7 @@ impl FakeAudio {
             results: Mutex::new(HashMap::new()),
             calls: Mutex::new(vec![]),
             delays: Mutex::new(HashMap::new()),
+            panics: Mutex::new(vec![]),
         })
     }
 
@@ -118,6 +121,10 @@ impl FakeAudio {
             .lock()
             .unwrap()
             .insert(id.into(), Err(ProviderError::new(kind, "fake")));
+    }
+
+    pub fn panic_on(&self, id: &str) {
+        self.panics.lock().unwrap().push(id.into());
     }
 
     pub fn delay(&self, id: &str, d: Duration) {
@@ -146,6 +153,11 @@ impl AudioProvider for FakeAudio {
         if let Some(d) = delay {
             tokio::time::sleep(d).await;
         }
+        // No lock is held when panicking, so other calls keep working.
+        let panics = self.panics.lock().unwrap().contains(&t.id);
+        if panics {
+            panic!("fake provider panic for {}", t.id);
+        }
         if let Some(r) = self.results.lock().unwrap().get(&t.id) {
             return r.clone();
         }
@@ -157,6 +169,50 @@ impl AudioProvider for FakeAudio {
 }
 
 pub struct FakeMeta;
+
+/// Metadata provider whose radio always panics.
+pub struct PanickingMeta;
+
+#[async_trait]
+impl MetadataProvider for PanickingMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, _: &str) -> ProviderResult<Vec<Track>> {
+        panic!("fake radio panic")
+    }
+}
+
+/// Lyrics provider that always panics.
+pub struct PanickingLyrics;
+
+#[async_trait]
+impl LyricsProvider for PanickingLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn lyrics(&self, _: &Track) -> ProviderResult<Option<Lyrics>> {
+        panic!("fake lyrics panic")
+    }
+}
 
 #[async_trait]
 impl MetadataProvider for FakeMeta {

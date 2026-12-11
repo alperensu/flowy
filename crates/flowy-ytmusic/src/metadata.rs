@@ -94,9 +94,10 @@ impl YtMusic {
     ) -> ProviderResult<Vec<Track>> {
         let mut r = self.run(first).await?;
         for _ in 0..extra {
-            let more = with_timeout(TIMEOUT, async {
-                r.items.extend(qr).await.map_err(|e| map_error(&e))
-            })
+            let more = with_timeout(
+                TIMEOUT,
+                self.guard(async { r.items.extend(qr).await.map_err(|e| map_error(&e)) }),
+            )
             .await;
             if !matches!(more, Ok(true)) {
                 break;
@@ -110,7 +111,9 @@ impl YtMusic {
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
     ) -> ProviderResult<T> {
         with_timeout(TIMEOUT, async {
-            let r = f.await.map_err(|e| map_error(&e));
+            let r = self
+                .guard(async { f.await.map_err(|e| map_error(&e)) })
+                .await;
             self.remember_visitor().await;
             r
         })
@@ -219,12 +222,15 @@ impl MetadataProvider for YtMusic {
         let q = self.query();
         let mut p = self.run(q.music_playlist(id)).await?;
         // Sonraki sayfalar en iyi çabayla; hata ilk sayfayı bozmaz.
-        let _ = with_timeout(TIMEOUT, async {
-            p.tracks
-                .extend_limit(&q, PLAYLIST_TRACK_LIMIT)
-                .await
-                .map_err(|e| map_error(&e))
-        })
+        let _ = with_timeout(
+            TIMEOUT,
+            self.guard(async {
+                p.tracks
+                    .extend_limit(&q, PLAYLIST_TRACK_LIMIT)
+                    .await
+                    .map_err(|e| map_error(&e))
+            }),
+        )
         .await;
         Ok(map_music_playlist(&p, &p.tracks.items))
     }

@@ -249,14 +249,17 @@ impl YtMusic {
     /// Aygıt kodu oturumuyla TV istemcisinden kimlikli akış (yaş kısıtlı içerik).
     async fn resolve_tv(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
         let q = self.query().authenticated();
-        let p = q
-            .player_from_client(video_id, rustypipe::client::ClientType::Tv)
-            .await
-            .map_err(|e| {
-                let mut pe = crate::mapping::map_error(&e);
-                pe.message = "kimlikli oynatma başarısız".into();
-                pe
-            })?;
+        let p = self
+            .guard(async {
+                q.player_from_client(video_id, rustypipe::client::ClientType::Tv)
+                    .await
+                    .map_err(|e| {
+                        let mut pe = crate::mapping::map_error(&e);
+                        pe.message = "kimlikli oynatma başarısız".into();
+                        pe
+                    })
+            })
+            .await?;
         tv_audio(&p.audio_streams)
     }
 

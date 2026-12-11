@@ -1,6 +1,7 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::{AudioHandle, PlaybackState, PlayerCommand, PlayerEvent};
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
-    ProviderResult, Track, with_timeout,
+    ProviderError, ProviderResult, Track, with_timeout,
 };
 use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -38,6 +39,29 @@ const EXPIRY_BACKOFF: [Duration; 3] = [
 ];
 /// The expiry counter resets after this much successful playback.
 const EXPIRY_RESET_MS: u64 = 30_000;
+
+/// Error text for a provider call that panicked (see [`guarded`]).
+pub const PROVIDER_PANIC_MESSAGE: &str = "Sağlayıcı beklenmedik bir hata verdi";
+
+/// Runs a provider call in its own task. A panic inside the provider (rustypipe `unwrap`s
+/// when offline) would otherwise kill the spawned task silently and the controller would
+/// never hear back (track left paused with no duration); here it becomes an error.
+async fn guarded<T: Send + 'static>(
+    fut: impl Future<Output = ProviderResult<T>> + Send + 'static,
+) -> ProviderResult<T> {
+    match tokio::spawn(fut).await {
+        Ok(r) => r,
+        Err(e) if e.is_panic() => Err(ProviderError::new(ErrorKind::Other, PROVIDER_PANIC_MESSAGE)),
+        Err(_) => Err(ProviderError::new(
+            ErrorKind::Other,
+            "sağlayıcı isteği iptal edildi",
+        )),
+    }
+}
+
+fn is_panic(e: &ProviderError) -> bool {
+    e.kind == ErrorKind::Other && e.message == PROVIDER_PANIC_MESSAGE
+}
 
 /// Where the controller sends audio commands; implemented for the real engine handle and by fakes in tests.
 pub trait AudioSink: Send + Sync {
@@ -487,7 +511,9 @@ impl Controller {
         let meta = self.meta.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
-            let result = with_timeout(RADIO_TIMEOUT, meta.radio(&seed.id)).await;
+            let id = seed.id.clone();
+            let result =
+                guarded(async move { with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await }).await;
             let _ = tx.send(Internal::Radio {
                 epoch,
                 seed,
@@ -605,7 +631,11 @@ impl Controller {
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
         tokio::spawn(async move {
-            let result = with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&track)).await;
+            let result =
+                guarded(
+                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&track)).await },
+                )
+                .await;
             let _ = tx.send(Internal::Resolved {
                 epoch,
                 start_ms,
@@ -620,10 +650,11 @@ impl Controller {
         let tx = self.internal_tx.clone();
         let epoch = self.track_gen;
         tokio::spawn(async move {
-            let lyrics = with_timeout(LYRICS_TIMEOUT, p.lyrics(&track))
-                .await
-                .ok()
-                .flatten();
+            let lyrics =
+                guarded(async move { with_timeout(LYRICS_TIMEOUT, p.lyrics(&track)).await })
+                    .await
+                    .ok()
+                    .flatten();
             let _ = tx.send(Internal::Lyrics { epoch, lyrics });
         });
     }
@@ -640,7 +671,11 @@ impl Controller {
         let epoch = self.preload_epoch;
         let key = track_key(&next);
         tokio::spawn(async move {
-            let result = with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await;
+            let result =
+                guarded(
+                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await },
+                )
+                .await;
             let _ = tx.send(Internal::Preload { epoch, key, result });
         });
     }
@@ -881,7 +916,12 @@ impl Controller {
                         }
                         None => self.on_unplayable(),
                     },
-                    Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable) => {
+                    // A provider panic is treated like an unplayable track: skip (capped by
+                    // MAX_SKIPS) instead of leaving the track paused with no duration.
+                    Err(e)
+                        if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable)
+                            || is_panic(&e) =>
+                    {
                         self.on_unplayable()
                     }
                     Err(_) => {

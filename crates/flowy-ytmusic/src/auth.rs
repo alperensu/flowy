@@ -652,9 +652,10 @@ impl YtMusic {
             ));
         }
         let rp = self.rp_handle();
-        let code = with_timeout(CODE_TIMEOUT, async {
-            rp.user_auth_get_code().await.map_err(|e| login_err(&e))
-        })
+        let code = with_timeout(
+            CODE_TIMEOUT,
+            self.guard(async { rp.user_auth_get_code().await.map_err(|e| login_err(&e)) }),
+        )
         .await?;
         let verification_url = validate_verification_url(&code.verification_url)?;
         let out = DeviceCode {
@@ -678,11 +679,14 @@ impl YtMusic {
         let rp = self.rp_handle();
         self.secrets.reset_last_save();
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
-        let res = with_timeout(wait, async {
-            rp.user_auth_wait_for_login(&code)
-                .await
-                .map_err(|e| login_err(&e))
-        })
+        let res = with_timeout(
+            wait,
+            self.guard(async {
+                rp.user_auth_wait_for_login(&code)
+                    .await
+                    .map_err(|e| login_err(&e))
+            }),
+        )
         .await;
         if let Err(e) = res {
             if e.kind != ErrorKind::Network {
@@ -702,7 +706,11 @@ impl YtMusic {
         let stored =
             self.secrets.last_save() == SAVE_OK && self.secrets.refresh().contains_key(OAUTH_KEY);
         if !stored {
-            let _ = tokio::time::timeout(REVOKE_TIMEOUT, rp.user_auth_logout()).await;
+            let _ = tokio::time::timeout(
+                REVOKE_TIMEOUT,
+                self.guard(async { rp.user_auth_logout().await.map_err(|e| login_err(&e)) }),
+            )
+            .await;
             // Bellekteki belirteç ve olası gecikmiş yazmalar atılır; çerez korunur.
             self.storage
                 .lock()
@@ -725,11 +733,14 @@ impl YtMusic {
         let header = filter_cookies(text)?;
         let rp = self.rp_handle();
         self.secrets.reset_last_save();
-        with_timeout(COOKIE_TIMEOUT, async {
-            rp.user_auth_set_cookie(header)
-                .await
-                .map_err(|e| login_err(&e))
-        })
+        with_timeout(
+            COOKIE_TIMEOUT,
+            self.guard(async {
+                rp.user_auth_set_cookie(header)
+                    .await
+                    .map_err(|e| login_err(&e))
+            }),
+        )
         .await?;
         let last = self.secrets.last_save();
         let stored = if last == SAVE_OK && !self.secrets.refresh().contains_key(COOKIE_KEY) {
@@ -738,7 +749,13 @@ impl YtMusic {
             last
         };
         if stored != SAVE_OK {
-            let _ = rp.user_auth_remove_cookie().await;
+            let _ = self
+                .guard(async {
+                    rp.user_auth_remove_cookie()
+                        .await
+                        .map_err(|e| login_err(&e))
+                })
+                .await;
             self.secrets.refresh();
             return Err(if stored == SAVE_TOO_LARGE {
                 ProviderError::new(ErrorKind::Other, "çerezler anahtar deposuna sığmadı")
@@ -762,7 +779,11 @@ impl YtMusic {
             .take();
         let old = self.rp_handle();
         // Sunucuda iptal en iyi çabayla; başarısızlık yerel çıkışı engellemez.
-        let _ = tokio::time::timeout(REVOKE_TIMEOUT, old.user_auth_logout()).await;
+        let _ = tokio::time::timeout(
+            REVOKE_TIMEOUT,
+            self.guard(async { old.user_auth_logout().await.map_err(|e| login_err(&e)) }),
+        )
+        .await;
         let deleted = self
             .storage
             .lock()
@@ -793,11 +814,14 @@ impl YtMusic {
             return Err(no_library());
         }
         let q = self.query().authenticated();
-        let r = with_timeout(LIBRARY_TIMEOUT, async {
-            let mut p = q.music_liked_tracks().await.map_err(|e| library_err(&e))?;
-            let _ = p.tracks.extend_limit(&q, LIBRARY_LIMIT).await;
-            Ok(map_music_playlist(&p, &p.tracks.items))
-        })
+        let r = with_timeout(
+            LIBRARY_TIMEOUT,
+            self.guard(async {
+                let mut p = q.music_liked_tracks().await.map_err(|e| library_err(&e))?;
+                let _ = p.tracks.extend_limit(&q, LIBRARY_LIMIT).await;
+                Ok(map_music_playlist(&p, &p.tracks.items))
+            }),
+        )
         .await;
         if let Err(e) = &r {
             self.mark_library_err(e);
@@ -811,14 +835,17 @@ impl YtMusic {
             return Err(no_library());
         }
         let q = self.query().authenticated();
-        let r = with_timeout(LIBRARY_TIMEOUT, async {
-            let mut p = q
-                .music_saved_playlists()
-                .await
-                .map_err(|e| library_err(&e))?;
-            let _ = p.extend_limit(&q, LIBRARY_LIMIT).await;
-            Ok(p.items.iter().map(map_playlist_item).collect())
-        })
+        let r = with_timeout(
+            LIBRARY_TIMEOUT,
+            self.guard(async {
+                let mut p = q
+                    .music_saved_playlists()
+                    .await
+                    .map_err(|e| library_err(&e))?;
+                let _ = p.extend_limit(&q, LIBRARY_LIMIT).await;
+                Ok(p.items.iter().map(map_playlist_item).collect())
+            }),
+        )
         .await;
         if let Err(e) = &r {
             self.mark_library_err(e);

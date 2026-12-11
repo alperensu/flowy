@@ -10,7 +10,7 @@ mod shuffle;
 mod sleep;
 mod state;
 
-pub use controller::{AudioSink, Controller, ControllerHandle};
+pub use controller::{AudioSink, Controller, ControllerHandle, PROVIDER_PANIC_MESSAGE};
 pub use listen::ListenClock;
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,

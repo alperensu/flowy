@@ -65,8 +65,9 @@ impl NodeMemory {
         let to = self
             .map
             .lock()
-            .ok()
-            .and_then(|m| m.get(&url[hs..he]).cloned());
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&url[hs..he])
+            .cloned();
         match to {
             Some(to) => format!("{}{to}{}", &url[..hs], &url[he..]),
             None => url.to_string(),
@@ -75,9 +76,7 @@ impl NodeMemory {
 
     /// Öğrenilmiş düğüm eşlemelerini siler (hesap değişiminde).
     pub fn clear(&self) {
-        if let Ok(mut m) = self.map.lock() {
-            m.clear();
-        }
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn remember(&self, from_host: &str, to_host: &str) {
@@ -85,12 +84,11 @@ impl NodeMemory {
         if from_host == to_host || !ok(from_host) || !ok(to_host) {
             return;
         }
-        if let Ok(mut m) = self.map.lock() {
-            if m.len() >= MAX_ENTRIES && !m.contains_key(from_host) {
-                m.clear();
-            }
-            m.insert(from_host.to_string(), to_host.to_string());
+        let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= MAX_ENTRIES && !m.contains_key(from_host) {
+            m.clear();
         }
+        m.insert(from_host.to_string(), to_host.to_string());
     }
 }
 
