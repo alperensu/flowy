@@ -181,9 +181,18 @@ const BAD_MARKERS: &[&[&str]] = &[
 fn canon_marker_tokens(tokens: &[String]) -> Vec<String> {
     tokens
         .iter()
-        .map(|t| match t.as_str() {
+        .enumerate()
+        .map(|(i, t)| match t.as_str() {
             "lyric" => "lyrics".to_string(),
             "hours" => "hour".to_string(),
+            // "<n> hour(s)" -> "1 hour"
+            n if n.chars().all(|c| c.is_ascii_digit())
+                && tokens
+                    .get(i + 1)
+                    .is_some_and(|x| x == "hour" || x == "hours") =>
+            {
+                "1".to_string()
+            }
             _ => t.clone(),
         })
         .collect()
@@ -271,8 +280,21 @@ fn relevance(q_tokens: &[String], t: &Track, is_song: bool) -> f64 {
         .collect();
     let mut hay = t_tokens.clone();
     hay.extend(artists.iter().flatten().cloned());
-    let hit = q_set.iter().filter(|q| hay.contains(*q)).count();
-    let mut score = 10.0 * hit as f64 / q_set.len() as f64;
+    // Exact token = 1.0; a query token of 3+ chars that is a prefix of a title/artist token
+    // (partial typing, Turkish suffixes) = 0.8. Never a mid-word substring.
+    let hit: f64 = q_set
+        .iter()
+        .map(|q| {
+            if hay.contains(*q) {
+                1.0
+            } else if q.chars().count() >= 3 && hay.iter().any(|h| h.starts_with(q.as_str())) {
+                0.8
+            } else {
+                0.0
+            }
+        })
+        .sum();
+    let mut score = 10.0 * hit / q_set.len() as f64;
 
     if !title.is_empty() && char_len(&title) >= 3 {
         let artist_title = artists.first().map(|a| [a.clone(), title.clone()].concat());

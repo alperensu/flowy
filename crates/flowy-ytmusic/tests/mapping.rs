@@ -416,3 +416,60 @@ fn ranking_ties_follow_youtube_order() {
     let ids: Vec<_> = r.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["a", "b", "c"]);
 }
+
+#[test]
+fn ranking_prefix_token_match_but_not_substring() {
+    // Partial word: "gidiyor" hits "Gidiyorum".
+    let r = merge_ranked(
+        "gidiyor",
+        vec![],
+        vec![
+            mk("x", "Baska Sarki", "Kanal"),
+            mk("g", "Gidiyorum", "Sezen Aksu"),
+        ],
+    );
+    assert_eq!(pos(&r, "g"), 0);
+    // Exact token beats a prefix-only hit.
+    let r = merge_ranked(
+        "gidiyor",
+        vec![],
+        vec![mk("p", "Gidiyorum", "A"), mk("e", "Gidiyor", "B")],
+    );
+    assert_eq!(pos(&r, "e"), 0);
+    // Type-ahead on the last token of a multi-word query.
+    let r = merge_ranked(
+        "sezen aksu gidiy",
+        vec![],
+        vec![
+            mk("x", "Sezen Aksu Baska", "Kanal"),
+            mk("g", "Gidiyorum", "Sezen Aksu"),
+        ],
+    );
+    assert_eq!(pos(&r, "g"), 0);
+    // Not a substring: "love" must not hit "glove".
+    let r = merge_ranked(
+        "love",
+        vec![],
+        vec![mk("g", "Glove", "K1"), mk("l", "Lovely Day", "K2")],
+    );
+    assert_eq!(pos(&r, "l"), 0);
+}
+
+#[test]
+fn ranking_n_hours_marker() {
+    for title in ["Belki 10 Hours", "Belki 3 hour"] {
+        let r = merge_ranked(
+            "Belki",
+            vec![],
+            vec![mk("a", title, "X"), mk("b", "Belki", "Y")],
+        );
+        assert_eq!(pos(&r, "b"), 0, "{title}");
+    }
+    // Asked for it: no penalty.
+    let r = merge_ranked(
+        "Belki 10 hours",
+        vec![],
+        vec![mk("b", "Belki", "Y"), mk("a", "Belki 10 Hours", "X")],
+    );
+    assert_eq!(pos(&r, "a"), 0);
+}
