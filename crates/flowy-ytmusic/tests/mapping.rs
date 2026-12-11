@@ -133,3 +133,59 @@ fn suggestion_terms_fallback_to_item_names() {
         vec!["a".to_string(), "b".to_string()]
     );
 }
+
+fn mk(id: &str, title: &str, artist: &str) -> flowy_plugin_api::Track {
+    let t: TrackItem = serde_json::from_value(json!({
+        "id": id, "name": title, "duration": 100, "cover": [],
+        "artists": [{"id": null, "name": artist}], "artist_id": null,
+        "album": null, "view_count": null, "track_type": "track",
+        "track_nr": null, "by_va": false
+    }))
+    .unwrap();
+    map_track(&t)
+}
+
+#[test]
+fn merge_tracks_songs_first_dedup_by_id_and_title_artist() {
+    let songs = vec![
+        mk("s1", "Gidiyorum", "Sezen Aksu"),
+        mk("s2", "Sorma", "Sezen Aksu"),
+    ];
+    let videos = vec![
+        mk("s1", "baska", "x"),                  // aynı kimlik
+        mk("v1", "GİDİYORUM!", "sezen aksu"),    // şarkı sürümüyle aynı başlık+sanatçı
+        mk("v2", "Gidiyorum (Cover)", "Birisi"), // farklı: kalır
+        mk("v3", "Gidiyorum (Cover)", "Birisi"), // videolar arası tekrar
+        mk("v4", "Canlı", "Sezen Aksu"),
+    ];
+    let ids: Vec<_> = merge_tracks(songs, videos)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, ["s1", "s2", "v2", "v4"]);
+}
+
+#[test]
+fn merge_tracks_empty_sides() {
+    assert!(merge_tracks(vec![], vec![]).is_empty());
+    let only_videos = merge_tracks(vec![], vec![mk("v1", "A", "B"), mk("v2", "A", "B")]);
+    assert_eq!(only_videos.len(), 1);
+    let no_artist = {
+        let mut t = mk("v3", "A", "B");
+        t.artists.clear();
+        t
+    };
+    // Sanatçısız videolar başlıkla elenmez, yalnız kimlikle.
+    assert_eq!(
+        merge_tracks(
+            vec![],
+            vec![no_artist.clone(), {
+                let mut t = no_artist;
+                t.id = "v4".into();
+                t
+            }]
+        )
+        .len(),
+        2
+    );
+}

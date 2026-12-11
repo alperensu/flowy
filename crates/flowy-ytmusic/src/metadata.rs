@@ -6,7 +6,6 @@ use flowy_plugin_api::{
     Album, Artist, ErrorKind, HomeShelf, MediaItem, MetadataProvider, Playlist, ProviderError,
     ProviderResult, SearchResults, Track, with_timeout,
 };
-use rustypipe::param::Country;
 
 use crate::mapping::*;
 use crate::{PROVIDER_ID, YtMusic, normalize_query};
@@ -60,6 +59,40 @@ impl YtMusic {
         }
     }
 
+    /// Şarkı + video sonuçlarının ek sayfaları: ilk sayfaya ek olarak her kategoriden
+    /// en fazla `extra_pages` sayfa daha çeker ve [`merge_tracks`] ile birleştirir.
+    /// Bir kategori başarısız olursa diğeri yine döner; ikisi de başarısızsa hata.
+    pub async fn search_tracks_more(
+        &self,
+        q: &str,
+        extra_pages: usize,
+    ) -> ProviderResult<Vec<Track>> {
+        let Some(q) = normalize_query(q) else {
+            return Ok(vec![]);
+        };
+        let qr = self.query();
+        let songs = async {
+            let mut r = qr.music_search_tracks(&q).await?;
+            r.items.extend_pages(&qr, extra_pages).await?;
+            Ok(r.items.items)
+        };
+        let videos = async {
+            let mut r = qr.music_search_videos(&q).await?;
+            r.items.extend_pages(&qr, extra_pages).await?;
+            Ok(r.items.items)
+        };
+        let (songs, videos) = tokio::join!(self.run(songs), self.run(videos));
+        match (songs, videos) {
+            (Err(e), Err(_)) => Err(e),
+            (s, v) => Ok(merge_tracks(
+                s.map(|i| i.iter().map(map_track).collect())
+                    .unwrap_or_default(),
+                v.map(|i| i.iter().map(map_track).collect())
+                    .unwrap_or_default(),
+            )),
+        }
+    }
+
     async fn run<T>(
         &self,
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
@@ -86,8 +119,9 @@ impl MetadataProvider for YtMusic {
         // Karışık arama sonuçları şarkı/albüm/sanatçı dengesiz geldiği için türe göre
         // ayrı filtreli aramalar paralel yapılır; biri başarısız olursa diğerleri korunur.
         let qr = self.query();
-        let (tracks, albums, artists, playlists) = tokio::join!(
+        let (tracks, videos, albums, artists, playlists) = tokio::join!(
             self.run(qr.music_search_tracks(&q)),
+            self.run(qr.music_search_videos(&q)),
             self.run(qr.music_search_albums(&q)),
             self.run(qr.music_search_artists(&q)),
             self.run(qr.music_search_playlists(&q, false)),
@@ -95,13 +129,25 @@ impl MetadataProvider for YtMusic {
         let mut out = map_search(&[]);
         let mut first_err = None;
         let mut any_ok = false;
+        // Resmî "Şarkılar" kategorisi önce; yalnızca "Videolar"da bulunan kayıtlar
+        // (cover, canlı, remiks, sanatçı yüklemesi) ardından eklenir.
+        let mut songs = vec![];
+        let mut vids = vec![];
         match tracks {
             Ok(r) => {
                 any_ok = true;
-                out.tracks = r.items.items.iter().map(map_track).collect();
+                songs = r.items.items.iter().map(map_track).collect();
             }
             Err(e) => first_err = Some(e),
         }
+        match videos {
+            Ok(r) => {
+                any_ok = true;
+                vids = r.items.items.iter().map(map_track).collect();
+            }
+            Err(e) => first_err = first_err.or(Some(e)),
+        }
+        out.tracks = merge_tracks(songs, vids);
         match albums {
             Ok(r) => {
                 any_ok = true;
@@ -174,7 +220,7 @@ impl MetadataProvider for YtMusic {
         let q = self.query();
         let (new, charts) = tokio::join!(
             self.run(q.music_new_albums()),
-            self.run(q.music_charts(Some(Country::Tr)))
+            self.run(q.music_charts(Some(self.country())))
         );
         let mut shelves = vec![];
         let mut first_err = None;

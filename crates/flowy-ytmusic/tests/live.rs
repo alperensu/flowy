@@ -123,3 +123,118 @@ async fn resolve_streams_range_beyond_2mib_is_206() {
     println!("durum: {}", resp.status());
     assert_eq!(resp.status().as_u16(), 206);
 }
+
+/// Kapsam probu: Şarkılar / Videolar / karışık arama sayıları, bölge ve dil ile/siz.
+#[tokio::test]
+#[ignore]
+async fn search_coverage_probe() {
+    use rustypipe::client::RustyPipe;
+    use rustypipe::param::{Country, Language};
+    let dir = std::env::temp_dir().join("flowy-ytmusic-probe");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rp = RustyPipe::builder()
+        .storage_dir(&dir)
+        .no_botguard()
+        .no_reporter()
+        .build()
+        .unwrap();
+    let queries = [
+        "Sezen Aksu Gidiyorum",
+        "Ezhel Geceler",
+        "Dedublüman Belki",
+        "Manuş Baba Dönersen Islık Çal",
+        "Model Değmesin Ellerimiz",
+    ];
+    for (label, tr) in [("varsayılan(US/en)", false), ("TR/tr", true)] {
+        for q in queries {
+            let mut qr = rp.query();
+            if tr {
+                qr = qr.country(Country::Tr).lang(Language::Tr);
+            }
+            let (s, v, m) = tokio::join!(
+                qr.music_search_tracks(q),
+                qr.music_search_videos(q),
+                qr.music_search_main(q)
+            );
+            let n = |r: Result<usize, String>| {
+                r.map_or_else(|e| format!("HATA({e})"), |n| n.to_string())
+            };
+            println!(
+                "[{label}] {q:?}: şarkı={} video={} karışık={}",
+                n(s.as_ref()
+                    .map(|r| r.items.items.len())
+                    .map_err(|e| e.to_string())),
+                n(v.as_ref()
+                    .map(|r| r.items.items.len())
+                    .map_err(|e| e.to_string())),
+                n(m.map(|r| r.items.items.len()).map_err(|e| e.to_string())),
+            );
+            if let Ok(s) = &s {
+                let top: Vec<_> = s
+                    .items
+                    .items
+                    .iter()
+                    .take(3)
+                    .map(|t| t.name.as_str())
+                    .collect();
+                println!("    şarkı ilk3: {top:?}");
+            }
+            if let Ok(v) = v {
+                let top: Vec<_> = v
+                    .items
+                    .items
+                    .iter()
+                    .take(3)
+                    .map(|t| t.name.as_str())
+                    .collect();
+                println!("    video ilk3: {top:?}");
+            }
+        }
+    }
+}
+
+/// Yalnızca "Videolar"da olan kayıtlar birleşik aramada görünür ve çözümleyici onları
+/// çalınabilir akışa çevirir (AAC/itag 140 beklenir).
+#[tokio::test]
+#[ignore]
+async fn video_results_are_merged_and_playable() {
+    use flowy_plugin_api::{AudioProvider, MetadataProvider};
+    let yt = client();
+    let r = yt.search("Dedublüman Belki").await.unwrap();
+    let songs = yt.search_tracks_more("Dedublüman Belki", 0).await.unwrap();
+    println!(
+        "birleşik={} (search) / {} (search_tracks_more)",
+        r.tracks.len(),
+        songs.len()
+    );
+    assert!(r.tracks.len() > 20, "video sonuçları eklenmedi");
+    let mut ids = std::collections::HashSet::new();
+    assert!(
+        r.tracks.iter().all(|t| ids.insert(t.id.clone())),
+        "yinelenen kimlik"
+    );
+    let more = yt.search_tracks_more("Dedublüman Belki", 1).await.unwrap();
+    println!("2. sayfa ile={}", more.len());
+    assert!(more.len() > songs.len());
+    // Son sonuçlar video kaynaklıdır; birkaçını çözümle.
+    let mut ok = 0;
+    for t in r.tracks.iter().rev().take(3) {
+        match yt.resolve_streams(t).await {
+            Ok(s) => {
+                println!(
+                    "{}: {} akış, codec={:?}",
+                    t.title,
+                    s.len(),
+                    s.iter()
+                        .map(|x| format!("{:?}", x.codec))
+                        .collect::<Vec<_>>()
+                );
+                if !s.is_empty() {
+                    ok += 1;
+                }
+            }
+            Err(e) => println!("{}: çözümlenemedi {:?}", t.title, e.kind),
+        }
+    }
+    assert!(ok >= 1, "hiçbir video çalınabilir akışa çözülmedi");
+}

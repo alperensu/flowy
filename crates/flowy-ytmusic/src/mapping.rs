@@ -49,6 +49,42 @@ pub fn map_track(t: &TrackItem) -> Track {
     }
 }
 
+/// Karşılaştırma anahtarı: küçük harf, yalnız harf/rakam (Türkçe `İ`/`I` dahil).
+fn norm_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .filter(|c| *c != '\u{307}')
+        .collect()
+}
+
+fn title_artist_key(t: &Track) -> Option<String> {
+    let artist = t.artists.first()?;
+    let (title, artist) = (norm_key(&t.title), norm_key(&artist.name));
+    (!title.is_empty() && !artist.is_empty()).then(|| format!("{title}|{artist}"))
+}
+
+/// Şarkı sonuçlarının ardına video sonuçlarını ekler. Aynı video kimliği ya da şarkı
+/// sürümüyle aynı (başlık + ilk sanatçı) olan videolar atılır; sıra korunur.
+pub fn merge_tracks(songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
+    let mut ids: std::collections::HashSet<String> = songs.iter().map(|t| t.id.clone()).collect();
+    let mut keys: std::collections::HashSet<String> =
+        songs.iter().filter_map(title_artist_key).collect();
+    let mut out = songs;
+    for v in videos {
+        if !ids.insert(v.id.clone()) {
+            continue;
+        }
+        if let Some(k) = title_artist_key(&v)
+            && !keys.insert(k)
+        {
+            continue;
+        }
+        out.push(v);
+    }
+    out
+}
+
 pub fn map_album_item(a: &AlbumItem) -> AlbumSummary {
     AlbumSummary {
         provider: PROVIDER_ID.into(),
