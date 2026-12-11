@@ -74,6 +74,7 @@ fn retryable(e: &ProviderError) -> bool {
             | ErrorKind::Timeout
             | ErrorKind::Unavailable
             | ErrorKind::Other
+            | ErrorKind::Internal
     )
 }
 
@@ -110,6 +111,10 @@ fn failed(e: &ProviderError) -> MatchOutcome {
         ErrorKind::RateLimited => "YouTube Music çok fazla istek bildirdi".to_string(),
         ErrorKind::Timeout => "arama zaman aşımına uğradı".to_string(),
         ErrorKind::Network => "YouTube Music'e ulaşılamadı".to_string(),
+        // İstemci içinde yakalanan hata (çoğunlukla bağlantı yokken): ağ hatası gibi.
+        ErrorKind::Internal => {
+            "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene.".to_string()
+        }
         _ => cap_text(&format!("arama başarısız: {}", e.message)),
     };
     MatchOutcome::Failed { reason }
@@ -747,6 +752,29 @@ mod tests {
             NO_WAIT,
         ));
         assert_eq!(out, MatchOutcome::NotFound);
+    }
+
+    #[test]
+    fn internal_error_is_retried_and_reported_like_network() {
+        let internal = || ProviderError::new(ErrorKind::Internal, "panik");
+        // Bir kez yeniden denenir, ikinci deneme tutarsa eşleşir.
+        let f = fake(
+            vec![Err(internal()), Ok(vec![t("b", "Şımarık", "Tarkan", 236)])],
+            vec![Ok(vec![])],
+        );
+        let out = rt().block_on(match_track(&f, &src("Şımarık", "Tarkan", 236), NO_WAIT));
+        assert!(matches!(out, MatchOutcome::Matched { .. }), "{out:?}");
+        assert_eq!(f.song_calls.load(Ordering::SeqCst), 2);
+        // İki kez başarısızsa Failed, anlaşılır gerekçeyle (iç mesaj gösterilmez).
+        let f = fake(vec![Err(internal()), Err(internal())], vec![Ok(vec![])]);
+        let out = rt().block_on(match_track(&f, &src("Şımarık", "Tarkan", 236), NO_WAIT));
+        assert_eq!(
+            out,
+            MatchOutcome::Failed {
+                reason: "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene.".into()
+            }
+        );
+        assert_eq!(f.song_calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
