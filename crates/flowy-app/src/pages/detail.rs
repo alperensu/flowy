@@ -80,6 +80,55 @@ pub fn album_vm(a: &Album) -> DetailVm {
     }
 }
 
+/// Karşılaştırma için başlık: sanatçı öneki ("Sezen Aksu - "), parantez/köşeli ayraç
+/// ekleri ("(Official Audio)", "[Lyrics]") atılır, küçük harfe çevrilir.
+fn title_key(title: &str, artist: &str) -> String {
+    let mut t = title.trim();
+    let lower_artist = artist.to_lowercase();
+    if let Some((head, rest)) = t.split_once(" - ")
+        && head.trim().to_lowercase() == lower_artist
+    {
+        t = rest;
+    }
+    let cut = t.find(['(', '[']).unwrap_or(t.len());
+    t[..cut].trim().to_lowercase()
+}
+
+/// Kullanıcı yüklemesi söz videosu işareti (albümsüz kayıtlarda aranır).
+fn is_lyric_upload(title: &str) -> bool {
+    let t = title.to_lowercase();
+    ["lyrics", "lyric video", "sözleri", "karaoke"]
+        .iter()
+        .any(|m| t.contains(m))
+}
+
+/// Sanatçının popüler şarkıları: aynı başlık bir kez (albümlü kayıt yeğlenir), albümsüz söz
+/// videoları çıkarılır, albümsüz diğer kayıtlar sona alınır; en çok `n` şarkı.
+pub fn popular_tracks(tracks: &[Track], artist: &str, n: usize) -> Vec<Track> {
+    let mut picked: Vec<(String, Track)> = Vec::new();
+    for t in tracks {
+        if t.album.is_none() && is_lyric_upload(&t.title) {
+            continue;
+        }
+        let key = title_key(&t.title, artist);
+        match picked.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, kept)) => {
+                if kept.album.is_none() && t.album.is_some() {
+                    *kept = t.clone();
+                }
+            }
+            None => picked.push((key, t.clone())),
+        }
+    }
+    let (mut with_album, without): (Vec<_>, Vec<_>) = picked
+        .into_iter()
+        .map(|(_, t)| t)
+        .partition(|t| t.album.is_some());
+    with_album.extend(without);
+    with_album.truncate(n);
+    with_album
+}
+
 pub fn artist_vm(a: &Artist) -> DetailVm {
     let mut shelves = Vec::new();
     let mut push = |title: &str, items: Vec<crate::CardItem>| {
@@ -102,7 +151,7 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
         subtitle: String::new(),
         meta: String::new(),
         art_url: large_art_url(&a.summary.thumbnails),
-        tracks: a.top_tracks.iter().take(ARTIST_TOP).cloned().collect(),
+        tracks: popular_tracks(&a.top_tracks, &a.summary.name, ARTIST_TOP),
         shelves,
         artist_id: a.summary.id.clone(),
     }

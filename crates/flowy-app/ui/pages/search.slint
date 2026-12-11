@@ -3,7 +3,7 @@ import { Theme, Motion } from "../theme.slint";
 import { SearchState, Pages } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
-import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TextField, SectionTitle } from "../components/page_parts.slint";
+import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle } from "../components/page_parts.slint";
 
 component SuggestionRow inherits Rectangle {
     in property <string> text;
@@ -146,6 +146,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 icon: @image-url("../brand/flowy-mark-small.svg");
                 brand: true;
+                top: true;
                 title: "Ne dinlemek istersin?";
                 body: "Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.";
             }
@@ -208,12 +209,16 @@ export component SearchPage inherits Rectangle {
                     }
                 }
                 for t[i] in SearchState.tracks: VerticalLayout {
+                    if i == 0: TableHeader {
+                        show-album: !root.narrow && SearchState.has-album;
+                    }
+                    if i == 0: Rectangle { height: Theme.sp-8; }
                     TrackTableRow {
                         track: t;
                         list: "search";
                         index: i;
                         count: SearchState.tracks.length;
-                        show-album: !root.narrow;
+                        show-album: !root.narrow && SearchState.has-album;
                     }
                     if i == SearchState.tracks.length - 1 && SearchState.more-status != 0: HorizontalLayout {
                         alignment: center;

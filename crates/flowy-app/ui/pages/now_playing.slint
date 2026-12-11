@@ -15,9 +15,12 @@ export component NowPlayingPage inherits Rectangle {
         body: "Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.";
     }
 
+    // Kapak + sözler yatayda ortalı bir blok: geniş pencerede söz sütunu sağa yayılıp
+    // boşluk bırakmasın diye en çok 600 px.
     if AppState.now.has-track: HorizontalLayout {
         padding: Theme.sp-32;
-        spacing: Theme.sp-32;
+        spacing: 48px;
+        alignment: center;
 
         VerticalLayout {
             width: root.cover;
@@ -99,6 +102,9 @@ export component NowPlayingPage inherits Rectangle {
 
         LyricsPanel {
             horizontal-stretch: 1;
+            // Ortalı yerleşimde tercih edilen genişlik verilmezse sütun daralıp kaybolur.
+            preferred-width: 600px;
+            max-width: 600px;
         }
     }
 }

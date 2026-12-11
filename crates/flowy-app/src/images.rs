@@ -279,13 +279,14 @@ fn run_thumbs(
     on_done: &(dyn Fn(ThumbResult) + Send + Sync),
 ) {
     while let Ok(job) = rx.recv() {
-        let stale = job.px != LARGE_PX && job.generation < generation.load(Ordering::Relaxed);
+        // Büyük kapaklar (detay, Şimdi Çalıyor) sayfa değişince iptal edilmez.
+        let stale = job.px < LARGE_PX && job.generation < generation.load(Ordering::Relaxed);
         let (buffer, accent) = if stale {
             (None, None)
         } else {
             match cache.get_or_fetch(&job.url, job.px) {
                 Ok(img) => {
-                    let accent = (job.px == LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
+                    let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
                     (Some(to_buffer(&img)), accent)
                 }
                 Err(e) => {

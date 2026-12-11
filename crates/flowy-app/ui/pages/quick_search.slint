@@ -61,14 +61,16 @@ component PaletteRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        Text {
-            text: root.item.kind;
-            font-size: Theme.fs-12;
-            color: Theme.text-3;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            horizontal-stretch: 0;
-        }
+    }
+    // Seçili satır: solda 2 px vurgu çizgisi (cam üstünde arka plan tek başına zayıf kalır).
+    Rectangle {
+        x: 0;
+        width: 2px;
+        height: root.height - 16px;
+        border-radius: 1px;
+        background: Theme.accent;
+        opacity: root.selected ? 1 : 0;
+        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -145,11 +147,25 @@ export component QuickSearch inherits Rectangle {
                 list := ListView {
                     vertical-stretch: PaletteState.status == 2 ? 1 : 0;
                     visible: PaletteState.status == 2;
-                    for it[i] in PaletteState.items: PaletteRow {
-                        item: it;
-                        selected: i == PaletteState.selected;
-                        clicked => { PaletteState.activate(i); }
-                        hovered => { PaletteState.selected = i; }
+                    for it[i] in PaletteState.items: VerticalLayout {
+                        // Tür değişince küçük grup başlığı ("Şarkılar", "Sanatçılar"…).
+                        if i == 0 || PaletteState.items[i - 1].kind != it.kind: HorizontalLayout {
+                            padding-left: Theme.sp-8;
+                            Text {
+                            height: 28px;
+                            text: it.kind == "Şarkı" ? "Şarkılar" : it.kind == "Sanatçı" ? "Sanatçılar" : it.kind == "Albüm" ? "Albümler" : it.kind == "Liste" ? "Listeler" : it.kind;
+                            font-size: Theme.fs-12;
+                            font-weight: 600;
+                            color: Theme.text-3;
+                            vertical-alignment: bottom;
+                            }
+                        }
+                        PaletteRow {
+                            item: it;
+                            selected: i == PaletteState.selected;
+                            clicked => { PaletteState.activate(i); }
+                            hovered => { PaletteState.selected = i; }
+                        }
                     }
                 }
             }

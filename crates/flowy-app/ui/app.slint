@@ -154,10 +154,11 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Geri düğmesi (geri yığını boş değilse)
+        // Geri düğmesi (geri yığını boş değilse): ok simgesi sayfa içeriğinin sol kenarıyla
+        // (başlık hizası) aynı çizgide, başlığın üstünde; 32 px dokunma alanı.
         back := IconButton {
-            x: root.content-x - 4px;
-            y: root.inset - 4px;
+            x: root.content-x + Theme.sp-32 - 6px;
+            y: root.inset + 6px;
             icon: @image-url("icons/chevron-left.svg");
             icon-size: 20px;
             label: "Geri";

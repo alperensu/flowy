@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page } from "../state.slint";
-import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton } from "../components/page_parts.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
@@ -139,14 +139,9 @@ export component TrackListPage inherits Rectangle {
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
 
-    if DetailState.status == 0: VerticalLayout {
-        padding: Theme.sp-32;
-        alignment: start;
-        Text {
-            text: "Yükleniyor…";
-            font-size: Theme.fs-13;
-            color: Theme.text-2;
-        }
+    if DetailState.status == 0: DetailSkeleton {
+        round: false;
+        compact: root.compact;
     }
 
     if DetailState.status == 2: EmptyState {

@@ -44,11 +44,11 @@ export component LibraryPage inherits Rectangle {
                         accessible-label: "Yeni klasör";
                         clicked => { LibraryState.new-folder(); }
                     }
-                    ActionButton {
+                    // Beğeni yokken gizli: devre dışı ve gerekçesiz bir düğme göstermeyiz.
+                    if LibraryState.liked-count > 0: ActionButton {
                         icon: @image-url("../icons/list-plus.svg");
                         text: root.narrow ? "" : "Beğenilenlerden liste yap";
                         accessible-label: "Beğenilenlerden liste yap";
-                        enabled: LibraryState.liked-count > 0;
                         clicked => { LibraryState.from-liked(); }
                     }
                 }
@@ -58,6 +58,11 @@ export component LibraryPage inherits Rectangle {
         if !LibraryState.in-folder: HorizontalLayout {
             spacing: Theme.sp-8;
             padding-right: Theme.sp-16;
+            Chip {
+                text: "Tümü";
+                selected: LibraryState.filter == 0;
+                clicked => { LibraryState.set-filter(0); }
+            }
             Chip {
                 text: "Listeler";
                 selected: LibraryState.filter == 1;

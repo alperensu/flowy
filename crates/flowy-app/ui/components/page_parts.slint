@@ -136,9 +136,12 @@ export component EmptyState inherits VerticalLayout {
     in property <string> action;
     // Marka işaretini taşıyan karşılama durumları: simge vurgu rengine boyanır.
     in property <bool> brand: false;
+    // Üstte dur (karşılama durumları: alanın üst üçte birinde, giriş kutusuna yakın).
+    in property <bool> top: false;
     callback act;
 
-    alignment: center;
+    alignment: root.top ? start : center;
+    padding-top: root.top ? 96px : Theme.sp-32;
     spacing: Theme.sp-12;
     padding: Theme.sp-32;
 
@@ -221,6 +224,62 @@ export component SkeletonCard inherits Rectangle {
     }
 }
 
+// Parıltılı yer tutucu çubuk.
+component SkeletonBar inherits Rectangle {
+    border-radius: Math.min(self.height / 2, 8px);
+    background: #ffffff0d;
+    clip: true;
+    Rectangle {
+        x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
+        width: parent.width * 0.6;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff0f 50%, #ffffff00 100%);
+    }
+}
+
+// Detay sayfası yüklenirken: başlık (kapak + satırlar) ve 6 şarkı satırı iskeleti.
+export component DetailSkeleton inherits VerticalLayout {
+    in property <bool> round: false;
+    in property <bool> compact: false;
+    property <length> art: root.compact ? 120px : 200px;
+    padding: Theme.sp-32;
+    padding-top: Theme.sp-24;
+    spacing: Theme.sp-24;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Yükleniyor";
+
+    HorizontalLayout {
+        spacing: Theme.sp-24;
+        alignment: start;
+        SkeletonBar {
+            width: root.art;
+            height: root.art;
+            border-radius: root.round ? root.art / 2 : Theme.r-cover-l;
+        }
+        VerticalLayout {
+            alignment: end;
+            spacing: Theme.sp-12;
+            SkeletonBar { width: 80px; height: 12px; }
+            SkeletonBar { width: 320px; height: 32px; }
+            SkeletonBar { width: 180px; height: 14px; }
+        }
+    }
+    VerticalLayout {
+        spacing: 16px;
+        for i in 6: HorizontalLayout {
+            height: 36px;
+            spacing: Theme.sp-12;
+            SkeletonBar { width: 36px; height: 36px; border-radius: 6px; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                SkeletonBar { width: 260px - mod(i, 3) * 40px; height: 10px; }
+                SkeletonBar { width: 140px - mod(i, 2) * 30px; height: 10px; }
+            }
+        }
+    }
+}
+
 // Ortak parıltı zamanlaması (tüm iskelet kartlar aynı fazda).
 global Shimmer {
     out property <float> t: mod(animation-tick() / 1400ms, 1.0);
@@ -258,17 +317,79 @@ export component ShelfView inherits VerticalLayout {
     SectionTitle {
         text: root.title;
     }
-    shelf := Flickable {
+    frame := Rectangle {
         height: 220px;
-        content-width: max(self.width, root.items.length * 176px);
-        interactive: true;
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            for it[i] in root.items: ArtCard {
-                item: it;
-                near: i * 176px + shelf.content-x < 2 * shelf.width
-                    && (i + 1) * 176px + shelf.content-x > 0 - shelf.width;
+        property <bool> more-right: shelf.content-x > shelf.width - shelf.content-width + 1px;
+        property <bool> more-left: shelf.content-x < -1px;
+        // Bir sayfa kaydırma: görünür kart sayısı kadar (en az bir kart).
+        property <length> page: max(176px, floor(shelf.width / 176px) * 176px);
+
+        shelf := Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: max(self.width, root.items.length * 176px);
+            interactive: true;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for it[i] in root.items: ArtCard {
+                    item: it;
+                    near: i * 176px + shelf.content-x < 2 * shelf.width
+                        && (i + 1) * 176px + shelf.content-x > 0 - shelf.width;
+                }
+            }
+        }
+
+        // Kenar solmaları: rafın devam ettiğini gösterir.
+        if frame.more-right: Rectangle {
+            x: parent.width - self.width;
+            width: 56px;
+            height: 100%;
+            background: @linear-gradient(90deg, #00000000 0%, #0c0d1199 100%);
+        }
+        if frame.more-left: Rectangle {
+            x: 0;
+            width: 32px;
+            height: 100%;
+            background: @linear-gradient(90deg, #0c0d1180 0%, #00000000 100%);
+        }
+
+        // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
+        if frame.more-left: Rectangle {
+            x: 4px;
+            y: 76px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: #202127e6;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            IconButton {
+                icon: @image-url("../icons/chevron-left.svg");
+                icon-size: 18px;
+                label: "Rafı sola kaydır";
+                clicked => {
+                    shelf.scroll-to({ x: max(0px, -shelf.content-x - frame.page), y: 0px }, ScrollBehavior.smooth);
+                }
+            }
+        }
+        if frame.more-right: Rectangle {
+            x: parent.width - self.width - 4px;
+            y: 76px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: #202127e6;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            IconButton {
+                icon: @image-url("../icons/chevron-left.svg");
+                icon-size: 18px;
+                transform-rotation: 180deg;
+                label: "Rafı sağa kaydır";
+                clicked => {
+                    shelf.scroll-to({ x: min(shelf.content-width - shelf.width, -shelf.content-x + frame.page), y: 0px }, ScrollBehavior.smooth);
+                }
             }
         }
     }
@@ -327,6 +448,7 @@ export component TableHeader inherits Rectangle {
         if root.show-album: Rectangle {
             horizontal-stretch: 3;
             min-width: 0px;
+            max-width: 320px;
             preferred-width: 0px;
             Text {
                 width: 100%;
@@ -500,6 +622,7 @@ export component TrackTableRow inherits Rectangle {
         if root.show-album: Rectangle {
             horizontal-stretch: 3;
             min-width: 0px;
+            max-width: 320px;
             preferred-width: 0px;
             Text {
                 width: 100%;

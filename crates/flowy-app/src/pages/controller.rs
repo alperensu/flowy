@@ -30,8 +30,8 @@ use super::settings::{
 };
 use super::{
     FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
-    PaletteTarget, PlaylistRoute, active_line, card_route, lyric_text, menu_effect, menu_entries,
-    move_selection, palette_items, track_row,
+    NOW_ART_PX, PaletteTarget, PlaylistRoute, active_line, card_route, lyric_text, menu_effect,
+    menu_entries, move_selection, palette_items, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -178,6 +178,8 @@ pub struct PagesCtl {
     now_track: Option<Track>,
     now_key: String,
     now_art_url: String,
+    /// Yüksek çözünürlüklü Şimdi Çalıyor kapağı alınamazsa denenecek adres.
+    now_art_fallback: Option<String>,
     lyrics: LyricsTracker,
     lyric_lines: Vec<LyricsLine>,
     lyric_index: i32,
@@ -393,6 +395,7 @@ impl PagesCtl {
             now_track: None,
             now_key: String::new(),
             now_art_url: String::new(),
+            now_art_fallback: None,
             lyrics: LyricsTracker::default(),
             lyric_lines: Vec::new(),
             lyric_index: -1,
@@ -498,6 +501,30 @@ impl PagesCtl {
     pub fn on_thumb(&mut self, res: crate::images::ThumbResult) {
         let k = (res.url, res.px);
         self.pending.remove(&k);
+        if k.1 == NOW_ART_PX {
+            // Tek büyük görsel: ArtCache'e girmez (küçük resimleri taşırmasın).
+            if k.0 != self.now_art_url {
+                return;
+            }
+            match res.buffer {
+                Some(buf) => {
+                    if let Some(ui) = self.ui() {
+                        let n = ui.global::<NowState>();
+                        n.set_art(Image::from_rgba8(buf));
+                        n.set_has_art(true);
+                    }
+                }
+                None => {
+                    if let Some(next) = self.now_art_fallback.take() {
+                        self.now_art_url = next.clone();
+                        if let Some(th) = &self.thumbs {
+                            th.request(&next, NOW_ART_PX);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let Some(buf) = res.buffer else { return };
         let img = Image::from_rgba8(buf);
         self.art.put(k.clone(), img.clone());
@@ -514,11 +541,6 @@ impl PagesCtl {
                 if let Some(a) = accent {
                     d.set_tint(rgb(a));
                 }
-            }
-            if url == self.now_art_url {
-                let n = ui.global::<NowState>();
-                n.set_art(img.clone());
-                n.set_has_art(true);
             }
             return;
         }
@@ -887,6 +909,7 @@ impl PagesCtl {
                 s.set_status(if tabs.is_empty() { 3 } else { 2 });
                 self.search_more_pages = 0;
                 s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
+                s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
                 s.set_tracks(vec_model(tabs.tracks));
                 s.set_artists(vec_model(tabs.artists));
                 s.set_albums(vec_model(tabs.albums));
@@ -975,6 +998,9 @@ impl PagesCtl {
                 *first = all.tracks.len() as i32;
             }
             s.set_tab_counts(vec_model(c));
+            if rows.iter().any(|t| !t.album.is_empty()) {
+                s.set_has_album(true);
+            }
             self.lists.insert("search", all.tracks);
             // Var olan modele ekle: liste baştan kurulmaz, kaydırma konumu korunur.
             let model = s.get_tracks();
@@ -1990,27 +2016,21 @@ impl PagesCtl {
 
     fn request_now_art(&mut self) {
         let Some(t) = &self.now_track else { return };
-        let url = super::large_art_url(&t.thumbnails);
+        let (url, fallback) = super::now_art_urls(&t.thumbnails);
         if url.is_empty() {
             return;
         }
-        if url == self.now_art_url
-            && self
-                .ui()
-                .is_some_and(|ui| ui.global::<NowState>().get_has_art())
-        {
+        let shown = self
+            .ui()
+            .is_some_and(|ui| ui.global::<NowState>().get_has_art());
+        // Aynı şarkının kapağı zaten görünüyor (yüksek çözünürlüklü ya da yedek adresten).
+        if shown && (url == self.now_art_url || fallback.as_deref() == Some(&self.now_art_url)) {
             return;
         }
         self.now_art_url = url.clone();
-        let k = (url, LARGE_ART_PX);
-        if let Some(img) = self.art.get(&k) {
-            if let Some(ui) = self.ui() {
-                let n = ui.global::<NowState>();
-                n.set_art(img);
-                n.set_has_art(true);
-            }
-        } else if let Some(th) = &self.thumbs {
-            th.request(&k.0, k.1);
+        self.now_art_fallback = fallback;
+        if let Some(th) = &self.thumbs {
+            th.request(&url, NOW_ART_PX);
         }
     }
 

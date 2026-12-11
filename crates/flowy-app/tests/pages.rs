@@ -176,6 +176,30 @@ fn context_menu_has_seven_actions() {
 }
 
 #[test]
+fn artist_popular_dedupes_and_drops_lyric_uploads() {
+    use flowy_app::pages::detail::popular_tracks;
+    let no_album = |id: &str, title: &str| Track {
+        album: None,
+        ..track(id, title)
+    };
+    let list = vec![
+        no_album("1", "Sezen Aksu - Zalim (Lyrics | Şarkı Sözleri)"),
+        no_album("2", "Sezen Aksu - Her Şeyi Yak (Official Video)"),
+        track("3", "Her Şeyi Yak"),
+        track("4", "Son Bakış"),
+        no_album("5", "Sezen Aksu - Son Bakış (Official Audio)"),
+        no_album("6", "Sezen Aksu - Gidiyorum (Canlı)"),
+        track("7", "Firuze"),
+    ];
+    let ids: Vec<String> = popular_tracks(&list, "Sezen Aksu", 10)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, ["3", "4", "7", "6"]);
+    assert_eq!(popular_tracks(&list, "Sezen Aksu", 2).len(), 2);
+}
+
+#[test]
 fn context_menu_groups_and_marks_destructive() {
     let items = menu_entries(&track("a", "x"), false, true);
     let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
@@ -334,6 +358,30 @@ fn sized_thumb_rewrites_google_sizes_only() {
     assert_eq!(sized_thumb(yt, 480), yt);
     let odd = "https://lh3.googleusercontent.com/abc=s120";
     assert_eq!(sized_thumb(odd, 480), odd);
+}
+
+#[test]
+fn now_art_prefers_high_resolution() {
+    use flowy_app::pages::now_art_urls;
+    use flowy_plugin_api::Thumbnail;
+    let t = |url: &str, w: u32| Thumbnail {
+        url: url.into(),
+        width: w,
+        height: w,
+    };
+    let (hi, fb) = now_art_urls(&[t("https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=x", 480)]);
+    assert_eq!(hi, "https://i.ytimg.com/vi/abc/maxresdefault.jpg");
+    assert_eq!(
+        fb.as_deref(),
+        Some("https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=x")
+    );
+    let (g, fb) = now_art_urls(&[t(
+        "https://lh3.googleusercontent.com/a=w544-h544-l90-rj",
+        544,
+    )]);
+    assert_eq!(g, "https://lh3.googleusercontent.com/a=w800-h800-l90-rj");
+    assert!(fb.is_none());
+    assert_eq!(now_art_urls(&[]).0, "");
 }
 
 #[test]

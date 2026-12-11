@@ -1,6 +1,6 @@
 import { Theme, Motion } from "../theme.slint";
 import { DetailState } from "../state.slint";
-import { EmptyState, TrackTableRow, ShelfView, SectionTitle } from "../components/page_parts.slint";
+import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton } from "../components/page_parts.slint";
 import { DetailHeader } from "album.slint";
 
 // Sanatçı: kapaktan türetilen renkte başlık, popüler şarkılar, albümler, single'lar, benzer
@@ -9,14 +9,9 @@ export component ArtistPage inherits Rectangle {
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
 
-    if DetailState.status == 0: VerticalLayout {
-        padding: Theme.sp-32;
-        alignment: start;
-        Text {
-            text: "Yükleniyor…";
-            font-size: Theme.fs-13;
-            color: Theme.text-2;
-        }
+    if DetailState.status == 0: DetailSkeleton {
+        round: true;
+        compact: root.compact;
     }
 
     if DetailState.status == 2: EmptyState {
@@ -56,6 +51,10 @@ export component ArtistPage inherits Rectangle {
                 text: "Popüler şarkılar";
             }
             if DetailState.tracks.length > 0: VerticalLayout {
+                TableHeader {
+                    show-album: !root.narrow;
+                }
+                Rectangle { height: Theme.sp-8; }
                 for t[i] in DetailState.tracks: TrackTableRow {
                     track: t;
                     list: "detail";

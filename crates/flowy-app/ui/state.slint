@@ -199,6 +199,8 @@ export global SearchState {
     in-out property <int> tab;
     in-out property <[int]> tab-counts: [0, 0, 0, 0];
     in-out property <[TrackRow]> tracks;
+    // Şarkılardan en az birinin albümü var: albüm sütunu gösterilir (yalnız video sonuçlarında boş sütun olmasın).
+    in-out property <bool> has-album;
     in-out property <[CardItem]> artists;
     in-out property <[CardItem]> albums;
     in-out property <[CardItem]> playlists;

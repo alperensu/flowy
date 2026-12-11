@@ -56,6 +56,31 @@ pub fn sized_thumb(url: &str, px: u32) -> String {
     format!("{}=w{px}-h{px}{rest}", &url[..eq])
 }
 
+/// Şimdi Çalıyor kapağı (en çok 400 px gösterilir; yüksek DPI için 2 kat).
+pub const NOW_ART_PX: u32 = 800;
+
+/// Şimdi Çalıyor kapağı için adresler: önce yüksek çözünürlüklü aday, alınamazsa
+/// kullanılacak yedek. Google görselleri istenen boyutta üretilir; YouTube video
+/// küçük resimlerinde `maxresdefault` denenir (her videoda yoktur), yedek en iyi küçük resim.
+pub fn now_art_urls(thumbs: &[Thumbnail]) -> (String, Option<String>) {
+    let Some(best) = best_thumbnail(thumbs, NOW_ART_PX) else {
+        return (String::new(), None);
+    };
+    let url = best.url.as_str();
+    if url.contains("i.ytimg.com/vi/") {
+        let base = url.split('?').next().unwrap_or(url);
+        if let Some(slash) = base.rfind('/') {
+            let file = &base[slash + 1..];
+            if file != "maxresdefault.jpg" && file.ends_with(".jpg") {
+                let hi = format!("{}/maxresdefault.jpg", &base[..slash]);
+                return (hi, Some(url.to_string()));
+            }
+        }
+        return (url.to_string(), None);
+    }
+    (sized_thumb(url, NOW_ART_PX), None)
+}
+
 /// Büyük kapak (detay başlığı, Şimdi Çalıyor) adresi: en uygun küçük resim, boyutu
 /// `LARGE_ART_PX`'e ayarlanmış.
 pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
