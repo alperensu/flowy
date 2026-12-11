@@ -20,14 +20,23 @@
 //!    up to [`INSTALLER_WAIT_LIMIT`] for the installer and reads its exit code.
 //! 4. On failure it classifies the outcome in `state.json`:
 //!    - transient (app slow to exit, installer non-zero exit such as "app is
-//!      running", installer timeout): kept and retried at the next start, up
-//!      to [`crate::MAX_TRANSIENT_RETRIES`] times;
+//!      running"): kept and retried at the next start, up to
+//!      [`crate::MAX_TRANSIENT_RETRIES`] times;
 //!    - permanent (bad signature, elevation required, version not newer):
 //!      installer deleted, version backed off for [`crate::FAILED_INSTALL_BACKOFF`].
 //!
-//!    With `--restart` (install now) it relaunches the installed app, provided
-//!    the app had exited. Without it (install on exit) the user chose to quit,
-//!    so the app is not reopened.
+//!    If the installer is still running at [`INSTALLER_WAIT_LIMIT`] the helper
+//!    exits quietly: no retry is counted and the app is not reopened. The
+//!    recorded attempt stays "in progress" and the next start reconciles it by
+//!    version (see [`crate::INSTALL_GRACE`]).
+//! 5. The app is reopened by the helper itself, never by NSIS `/R`. With
+//!    `--restart` (install now): after a successful install, or after a
+//!    failure once the app had exited. Without it (install on exit) the user
+//!    chose to quit, so the app is not reopened. The exe to reopen is
+//!    `state.app_exe`, trusted only if its bytes equal the helper's own exe
+//!    (the hash-checked copy of it) before the installer runs; after an
+//!    install its file version, when readable, must be at least the installed
+//!    version.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -53,8 +62,6 @@ pub const HELPER_EXE_NAME: &str = "flowy-guncelleyici.exe";
 pub const NSIS_PASSIVE_ARG: &str = "/P";
 /// NSIS standard silent mode (no UI at all).
 pub const NSIS_SILENT_ARG: &str = "/S";
-/// cargo-packager NSIS template: relaunch the app after installing.
-pub const NSIS_RESTART_ARG: &str = "/R";
 
 /// Helper flag: path of the verified installer.
 pub const APPLY_UPDATE_ARG: &str = "--apply-update";
@@ -70,6 +77,10 @@ pub const RESTART_ARG: &str = "--restart";
 pub const EXIT_DEADLINE: Duration = Duration::from_secs(30);
 /// How long the helper waits for the installer to finish.
 pub const INSTALLER_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+// A helper that gives up waiting leaves the attempt "in progress"; the next
+// start must not call it failed while the installer may still be running.
+const _: () = assert!(crate::state::INSTALL_GRACE.as_secs() > 2 * INSTALLER_WAIT_LIMIT.as_secs());
 
 /// Installer UI level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,16 +108,13 @@ impl InstallerUi {
     }
 }
 
-/// Command-line arguments for the NSIS installer.
-pub fn installer_args(ui: InstallerUi, restart_app: bool) -> Vec<&'static str> {
-    let mut args = vec![match ui {
+/// Command-line arguments for the NSIS installer. There is deliberately no
+/// `/R`: the helper reopens the app itself after checking the result.
+pub fn installer_args(ui: InstallerUi) -> Vec<&'static str> {
+    vec![match ui {
         InstallerUi::Passive => NSIS_PASSIVE_ARG,
         InstallerUi::Silent => NSIS_SILENT_ARG,
-    }];
-    if restart_app {
-        args.push(NSIS_RESTART_ARG);
-    }
-    args
+    }]
 }
 
 /// A downloaded installer whose signature (and SHA-256, when published) was
@@ -354,8 +362,12 @@ pub(crate) trait ProcessOps {
     fn start_installer(&mut self, path: &Path, dir: &Path, args: &[&str]) -> Result<()>;
     /// Exit code of the started installer, `None` if still running at `limit`.
     fn wait_installer(&mut self, limit: Duration) -> Option<i32>;
-    /// Starts the installed app again after a failed install.
+    /// Starts the installed app again.
     fn relaunch_app(&mut self, exe: &Path);
+    /// Path of the running helper (the hash-checked copy of the app exe).
+    fn helper_exe(&self) -> Option<PathBuf>;
+    /// File version (major.minor.patch) of `exe`, `None` if not readable.
+    fn file_version(&self, exe: &Path) -> Option<Version>;
 }
 
 #[derive(Default)]
@@ -390,6 +402,99 @@ impl ProcessOps for RealOps {
     fn relaunch_app(&mut self, exe: &Path) {
         let _ = spawn_helper(exe, &[]);
     }
+
+    fn helper_exe(&self) -> Option<PathBuf> {
+        std::env::current_exe().ok()
+    }
+
+    fn file_version(&self, exe: &Path) -> Option<Version> {
+        file_version(exe)
+    }
+}
+
+/// Reads the fixed file version of a PE file. `None` when it has no version
+/// resource or the version is 0.0.0.
+#[cfg(windows)]
+pub(crate) fn file_version(exe: &Path) -> Option<Version> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    const MAX_VERSION_INFO: u32 = 1024 * 1024;
+    let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut handle = 0u32;
+    // SAFETY: `wide` is NUL-terminated and outlives the call.
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle) };
+    if size == 0 || size > MAX_VERSION_INFO {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    // SAFETY: `data` is exactly `size` bytes long.
+    let ok = unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, data.as_mut_ptr().cast()) };
+    if ok == 0 {
+        return None;
+    }
+    let root = [u16::from(b'\\'), 0];
+    let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut len = 0u32;
+    // SAFETY: `data` holds a version block filled in above; `root` is
+    // NUL-terminated. The returned pointer points into `data`.
+    let ok = unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut ptr, &mut len) };
+    let start = data.as_ptr() as usize;
+    let end = start + data.len();
+    let need = std::mem::size_of::<VS_FIXEDFILEINFO>();
+    if ok == 0
+        || ptr.is_null()
+        || (len as usize) < need
+        || (ptr as usize) < start
+        || (ptr as usize).saturating_add(need) > end
+    {
+        return None;
+    }
+    // SAFETY: bounds checked against `data` above; unaligned read.
+    let info = unsafe { ptr.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
+    if info.dwSignature != 0xFEEF_04BD {
+        return None;
+    }
+    let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
+    let version = Version::new(
+        u64::from(ms >> 16),
+        u64::from(ms & 0xffff),
+        u64::from(ls >> 16),
+    );
+    (version != Version::new(0, 0, 0)).then_some(version)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn file_version(_exe: &Path) -> Option<Version> {
+    None
+}
+
+/// `state.app_exe`, if it is an existing `.exe` whose bytes equal the
+/// helper's own exe. The helper is a hash-checked copy of the app that
+/// started it, so this ties the exe to reopen to that app.
+fn trusted_app_exe(updates: &Path, ops: &impl ProcessOps) -> Option<PathBuf> {
+    let exe = PathBuf::from(UpdateState::load(updates).app_exe?);
+    let plausible = exe.is_absolute()
+        && exe
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+        && exe.is_file();
+    if !plausible {
+        return None;
+    }
+    let own = ops.helper_exe()?;
+    let app = digest(File::open(&exe).ok()?).ok()?;
+    let helper = digest(File::open(own).ok()?).ok()?;
+    (app == helper).then_some(exe)
+}
+
+/// What a helper run that did not fail ended with.
+enum Applied {
+    /// The installer exited with code 0.
+    Installed(Version),
+    /// The installer was still running at [`INSTALLER_WAIT_LIMIT`].
+    StillRunning,
 }
 
 /// Call first thing in `main`, before any UI. If the process was started as
@@ -471,7 +576,7 @@ pub(crate) fn run_apply<S: AsRef<str>>(
 
     // Lock before the app's lock disappears, then wait for the app to exit.
     let lock = open_locked(&path)?;
-    let mut app_exited = false;
+    let mut app_exe = None;
     let result = apply_steps(
         req,
         &current,
@@ -481,28 +586,37 @@ pub(crate) fn run_apply<S: AsRef<str>>(
         keys,
         &lock,
         ops,
-        &mut app_exited,
+        &mut app_exe,
     );
     drop(lock);
-    let Err((kind, error)) = result else {
-        return Ok(());
-    };
-    let mut state = UpdateState::load(&updates);
-    if let Some(version) = &pending_version {
-        state.record_failure(version, kind, now_unix(), &updates);
-        let _ = state.save(&updates);
+    match result {
+        Ok(Applied::Installed(version)) => {
+            if req.restart
+                && let Some(exe) = app_exe.filter(|e| e.is_file())
+                && ops.file_version(&exe).is_none_or(|v| v >= version)
+            {
+                ops.relaunch_app(&exe);
+            }
+            Ok(())
+        }
+        // Installer still busy: leave the attempt "in progress", count
+        // nothing and do not start a second copy of the app next to it.
+        Ok(Applied::StillRunning) => Ok(()),
+        Err((kind, error)) => {
+            let mut state = UpdateState::load(&updates);
+            if let Some(version) = &pending_version {
+                state.record_failure(version, kind, now_unix(), &updates);
+                let _ = state.save(&updates);
+            }
+            // `app_exe` is only set once the app has exited.
+            if req.restart
+                && let Some(exe) = app_exe.filter(|e| e.is_file())
+            {
+                ops.relaunch_app(&exe);
+            }
+            Err(error)
+        }
     }
-    if req.restart
-        && app_exited
-        && let Some(exe) = state.app_exe.as_deref().map(Path::new).filter(|e| {
-            e.is_absolute()
-                && e.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"))
-                && e.is_file()
-        })
-    {
-        ops.relaunch_app(exe);
-    }
-    Err(error)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -515,8 +629,8 @@ fn apply_steps<S: AsRef<str>>(
     keys: &[S],
     lock: &File,
     ops: &mut impl ProcessOps,
-    app_exited: &mut bool,
-) -> std::result::Result<(), (FailureKind, UpdateError)> {
+    app_exe: &mut Option<PathBuf>,
+) -> std::result::Result<Applied, (FailureKind, UpdateError)> {
     use FailureKind::{Permanent, Transient};
     if !ops.wait_for_exit(req.wait_pid, EXIT_DEADLINE) {
         return Err((
@@ -524,7 +638,8 @@ fn apply_steps<S: AsRef<str>>(
             UpdateError::Launch("uygulama zamanında kapanmadı".to_owned()),
         ));
     }
-    *app_exited = true;
+    // Bind the exe to reopen before the installer replaces it.
+    *app_exe = trusted_app_exe(updates, ops);
     let (version, _sha) = verify_on_disk(lock, path, keys).map_err(|e| (Permanent, e))?;
     if version <= *current {
         return Err((
@@ -532,7 +647,7 @@ fn apply_steps<S: AsRef<str>>(
             UpdateError::InvalidMetadata("kurulum dosyası daha yeni bir sürüm değil".to_owned()),
         ));
     }
-    let args = installer_args(req.ui, req.restart);
+    let args = installer_args(req.ui);
     ops.start_installer(path, run_dir, &args)
         .map_err(|e| match e {
             UpdateError::ElevationRequired => (Permanent, e),
@@ -546,15 +661,12 @@ fn apply_steps<S: AsRef<str>>(
     });
     let _ = state.save(updates);
     match ops.wait_installer(INSTALLER_WAIT_LIMIT) {
-        Some(0) => Ok(()),
+        Some(0) => Ok(Applied::Installed(version)),
         Some(code) => Err((
             Transient,
             UpdateError::Launch(format!("kurulum {code} koduyla bitti")),
         )),
-        None => Err((
-            Transient,
-            UpdateError::Launch("kurulum zamanında bitmedi".to_owned()),
-        )),
+        None => Ok(Applied::StillRunning),
     }
 }
 

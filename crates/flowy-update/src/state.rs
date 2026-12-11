@@ -19,7 +19,7 @@ const MAX_STATE_BYTES: u64 = 64 * 1024;
 
 /// After launching an install, the same version is neither offered nor
 /// launched again for this long (the installer may still be running).
-pub const INSTALL_GRACE: Duration = Duration::from_secs(10 * 60);
+pub const INSTALL_GRACE: Duration = Duration::from_secs(30 * 60);
 /// A version that was launched but did not apply is not offered again for
 /// this long.
 pub const FAILED_INSTALL_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
@@ -306,9 +306,9 @@ mod tests {
         };
         // Within grace: deferred, nothing changes.
         assert!(!st.reconcile(&v("0.1.0"), 1000 + 60, tmp.path()));
-        assert_eq!(st.deferred_until(&v("0.2.0"), 1060), Some(1000 + 600));
+        assert_eq!(st.deferred_until(&v("0.2.0"), 1060), Some(1000 + 1800));
         // Grace elapsed, still old: failed, backed off 24 h.
-        assert!(st.reconcile(&v("0.1.0"), 1000 + 601, tmp.path()));
+        assert!(st.reconcile(&v("0.1.0"), 1000 + 1801, tmp.path()));
         assert_eq!(st.failed, Some(attempt));
         assert_eq!(st.deferred_until(&v("0.2.0"), 2000), Some(1000 + 24 * 3600));
         assert_eq!(st.deferred_until(&v("0.2.0"), 1000 + 24 * 3600), None);

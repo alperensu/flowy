@@ -630,8 +630,9 @@ fn placeholder_key_refuses_before_download() {
 #[test]
 fn installer_args_match_cargo_packager() {
     use crate::{InstallerUi, installer_args};
-    assert_eq!(installer_args(InstallerUi::Passive, true), ["/P", "/R"]);
-    assert_eq!(installer_args(InstallerUi::Silent, false), ["/S"]);
+    // No `/R`: the helper reopens the app itself.
+    assert_eq!(installer_args(InstallerUi::Passive), ["/P"]);
+    assert_eq!(installer_args(InstallerUi::Silent), ["/S"]);
 }
 
 #[cfg(windows)]
@@ -979,6 +980,8 @@ struct FakeOps {
     relaunched: Vec<PathBuf>,
     attempt_seen_at_start: Option<bool>,
     updates: PathBuf,
+    helper_exe: Option<PathBuf>,
+    app_version: Option<semver::Version>,
 }
 
 impl crate::install::ProcessOps for FakeOps {
@@ -1004,6 +1007,12 @@ impl crate::install::ProcessOps for FakeOps {
     fn relaunch_app(&mut self, exe: &Path) {
         self.relaunched.push(exe.to_path_buf());
     }
+    fn helper_exe(&self) -> Option<PathBuf> {
+        self.helper_exe.clone()
+    }
+    fn file_version(&self, _exe: &Path) -> Option<semver::Version> {
+        self.app_version.clone()
+    }
 }
 
 fn ops(tmp: &Path, app_exits: bool, exit_code: Option<i32>) -> FakeOps {
@@ -1011,6 +1020,8 @@ fn ops(tmp: &Path, app_exits: bool, exit_code: Option<i32>) -> FakeOps {
         app_exits,
         exit_code,
         updates: tmp.join("updates"),
+        // The helper is a copy of the app: same bytes as `set_app_exe`.
+        helper_exe: Some(std::env::current_exe().unwrap()),
         ..Default::default()
     }
 }
@@ -1071,8 +1082,18 @@ fn transient_failures_keep_installer_then_escalate() {
     assert!(apply(tmp.path(), &path, true, &mut o).is_err());
     assert!(o.started.is_empty() && o.relaunched.is_empty());
     assert_eq!(state_of(tmp.path()).transient.unwrap().count, 2);
-    // Installer timeout, third transient: escalates to permanent.
+    // Installer still running at the limit: quiet exit, nothing counted,
+    // app not reopened next to the running installer.
     let mut o = ops(tmp.path(), true, None);
+    apply(tmp.path(), &path, true, &mut o).expect("quiet exit");
+    assert_eq!(o.started.len(), 1);
+    assert!(o.relaunched.is_empty());
+    let st = state_of(tmp.path());
+    assert_eq!(st.transient.as_ref().unwrap().count, 2);
+    assert_eq!(st.attempt.as_ref().unwrap().version, "0.2.0");
+    assert!(st.failed.is_none() && path.exists());
+    // Third transient (non-zero exit): escalates to permanent.
+    let mut o = ops(tmp.path(), true, Some(2));
     assert!(apply(tmp.path(), &path, false, &mut o).is_err());
     assert!(
         o.relaunched.is_empty(),
@@ -1116,6 +1137,74 @@ fn permanent_failures_delete_and_back_off() {
     assert!(state_of(tmp.path()).failed.is_some());
     assert!(!path.exists());
     assert_eq!(o.relaunched, [exe]);
+}
+
+#[test]
+fn helper_reopens_app_after_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    let exe = set_app_exe(tmp.path());
+    // Version not readable: reopened.
+    let mut o = ops(tmp.path(), true, Some(0));
+    apply(tmp.path(), &path, true, &mut o).expect("installed");
+    assert_eq!(o.started[0].1, "/S", "no NSIS /R");
+    assert_eq!(o.relaunched, std::slice::from_ref(&exe));
+    // Installed exe reports the target (or a newer) version: reopened.
+    let mut o = ops(tmp.path(), true, Some(0));
+    o.app_version = Some(semver::Version::new(0, 2, 0));
+    apply(tmp.path(), &path, true, &mut o).expect("installed");
+    assert_eq!(o.relaunched, std::slice::from_ref(&exe));
+    // Still the old version: the install did not land, not reopened.
+    let mut o = ops(tmp.path(), true, Some(0));
+    o.app_version = Some(semver::Version::new(0, 1, 0));
+    apply(tmp.path(), &path, true, &mut o).expect("installed");
+    assert!(o.relaunched.is_empty());
+    // Install on exit: never reopened.
+    let mut o = ops(tmp.path(), true, Some(0));
+    apply(tmp.path(), &path, false, &mut o).expect("installed");
+    assert!(o.relaunched.is_empty());
+}
+
+#[test]
+fn helper_reopens_only_the_app_it_was_copied_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    // state.app_exe points at some other exe (tampered state file).
+    let other = tmp.path().join("other.exe");
+    std::fs::write(&other, b"MZ other").unwrap();
+    let updates = tmp.path().join("updates");
+    let mut st = crate::state::UpdateState::load(&updates);
+    st.app_exe = other.to_str().map(str::to_owned);
+    st.save(&updates).unwrap();
+    let mut o = ops(tmp.path(), true, Some(0));
+    apply(tmp.path(), &path, true, &mut o).expect("installed");
+    assert!(o.relaunched.is_empty(), "success path");
+    let mut o = ops(tmp.path(), true, Some(1));
+    assert!(apply(tmp.path(), &path, true, &mut o).is_err());
+    assert!(o.relaunched.is_empty(), "failure path");
+    // Same bytes as the helper but no helper path known: not trusted either.
+    set_app_exe(tmp.path());
+    let mut o = ops(tmp.path(), true, Some(0));
+    o.helper_exe = None;
+    apply(tmp.path(), &path, true, &mut o).expect("installed");
+    assert!(o.relaunched.is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn reads_pe_file_version() {
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    let notepad = Path::new(&root).join("System32").join("notepad.exe");
+    assert!(crate::install::file_version(&notepad).is_some());
+    let tmp = tempfile::tempdir().unwrap();
+    let junk = tmp.path().join("junk.exe");
+    std::fs::write(&junk, b"MZ not a pe").unwrap();
+    assert!(crate::install::file_version(&junk).is_none());
+    assert!(crate::install::file_version(&tmp.path().join("missing.exe")).is_none());
 }
 
 #[test]
