@@ -32,3 +32,19 @@ fn searches_dedupe_and_cap() {
     s.clear_searches().unwrap();
     assert!(s.recent_searches().unwrap().is_empty());
 }
+
+#[test]
+fn history_retention_and_clear() {
+    let s = Store::open_in_memory().unwrap();
+    for i in 0..10_005 {
+        s.record_play(&track(&format!("t{i}")), i).unwrap();
+    }
+    let all = s.recent_plays(usize::MAX).unwrap();
+    assert_eq!(all.len(), 10_000);
+    assert_eq!(all[0].0.id, "t10004");
+    assert_eq!(all[9_999].0.id, "t5");
+    s.clear_history().unwrap();
+    assert!(s.recent_plays(10).unwrap().is_empty());
+    s.record_play(&track("x"), 1).unwrap();
+    assert_eq!(s.recent_plays(10).unwrap().len(), 1);
+}

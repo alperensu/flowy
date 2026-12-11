@@ -32,3 +32,34 @@ impl Store {
         Ok(())
     }
 }
+
+impl Store {
+    /// Deletes every cached response. The app must call this on logout and on
+    /// account switch so one account's responses never reach another.
+    pub fn cache_clear(&self) -> anyhow::Result<()> {
+        self.conn().execute("DELETE FROM response_cache", [])?;
+        Ok(())
+    }
+
+    /// Like [`Store::cache_get`], with the key namespaced by an account scope.
+    pub fn cache_get_scoped(&self, scope: &str, key: &str) -> Option<String> {
+        self.cache_get(&scoped_key(scope, key))
+    }
+
+    /// Like [`Store::cache_put`], with the key namespaced by an account scope.
+    /// Keys and values must never contain tokens, cookies or auth headers.
+    pub fn cache_put_scoped(
+        &self,
+        scope: &str,
+        key: &str,
+        value: &str,
+        ttl_secs: i64,
+    ) -> anyhow::Result<()> {
+        self.cache_put(&scoped_key(scope, key), value, ttl_secs)
+    }
+}
+
+/// The unit separator cannot be confused with normal key text.
+fn scoped_key(scope: &str, key: &str) -> String {
+    format!("{scope}\u{1f}{key}")
+}

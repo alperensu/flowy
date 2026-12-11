@@ -4,11 +4,11 @@
 //! thread, never the UI thread.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::Read;
-use std::path::PathBuf;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
@@ -21,7 +21,22 @@ const BLUR_SIGMA: f32 = 40.0;
 /// Darkening: brightness is scaled by this factor (35% darker).
 const DARKEN_FACTOR: f32 = 0.65;
 /// Decode limit (guards against corrupt or huge images).
-const MAX_DIMENSION: u32 = 16_384;
+const MAX_DIMENSION: u32 = 4096;
+/// Decoder allocation budget.
+const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
+/// Maximum number of images decoded at the same time.
+const MAX_CONCURRENT_DECODES: usize = 3;
+/// How long a failed URL is remembered and not retried.
+const NEGATIVE_TTL: Duration = Duration::from_secs(5 * 60);
+const NEGATIVE_MAX_ENTRIES: usize = 1024;
+/// Default disk budget for cached images.
+const DEFAULT_DISK_LIMIT: u64 = 300 * 1024 * 1024;
+/// Leftover temp files older than this are removed by `prune_disk`.
+const STALE_TMP_AGE: Duration = Duration::from_secs(3600);
+/// `prune_disk` runs automatically after this many disk writes.
+const PRUNE_EVERY_WRITES: u64 = 64;
+/// Hosts allowed by default (YouTube Music thumbnail CDNs).
+pub const DEFAULT_ALLOWED_HOSTS: [&str; 3] = ["ytimg.com", "googleusercontent.com", "ggpht.com"];
 
 struct Lru {
     map: HashMap<String, Arc<RgbaImage>>,
@@ -67,9 +82,43 @@ impl Lru {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Counting semaphore limiting concurrent decodes.
+struct DecodeGate {
+    free: Mutex<usize>,
+    cv: Condvar,
+}
+
+struct GatePermit<'a>(&'a DecodeGate);
+
+impl DecodeGate {
+    fn acquire(&self) -> GatePermit<'_> {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            free = self.cv.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        GatePermit(self)
+    }
+}
+
+impl Drop for GatePermit<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.cv.notify_one();
+    }
+}
+
+/// Secure by default: https only, and only the CDN hosts in
+/// [`DEFAULT_ALLOWED_HOSTS`]. Loosen explicitly with `with_allowed_hosts` and
+/// `allow_insecure_http`.
 pub struct ImageCache {
     dir: PathBuf,
     allowed_hosts: Vec<String>,
+    allow_http: bool,
+    disk_limit: u64,
+    writes: AtomicU64,
+    gate: DecodeGate,
+    failed: Mutex<HashMap<String, Instant>>,
     mem: Mutex<Lru>,
     client: OnceLock<reqwest::blocking::Client>,
 }
@@ -78,7 +127,18 @@ impl ImageCache {
     pub fn new(dir: PathBuf, mem_limit_bytes: usize) -> ImageCache {
         ImageCache {
             dir,
-            allowed_hosts: Vec::new(),
+            allowed_hosts: DEFAULT_ALLOWED_HOSTS
+                .iter()
+                .map(|h| h.to_string())
+                .collect(),
+            allow_http: false,
+            disk_limit: DEFAULT_DISK_LIMIT,
+            writes: AtomicU64::new(0),
+            gate: DecodeGate {
+                free: Mutex::new(MAX_CONCURRENT_DECODES),
+                cv: Condvar::new(),
+            },
+            failed: Mutex::new(HashMap::new()),
             mem: Mutex::new(Lru {
                 map: HashMap::new(),
                 order: VecDeque::new(),
@@ -87,14 +147,136 @@ impl ImageCache {
             }),
             client: OnceLock::new(),
         }
+        .started()
     }
 
-    /// Restricts fetching to hosts equal to, or subdomains of, one of `hosts`
-    /// (e.g. `ytimg.com`). Applies to the initial URL and to every redirect.
-    /// Without an allowlist any http(s) host is accepted.
-    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> ImageCache {
-        self.allowed_hosts = hosts.into_iter().map(|h| h.to_ascii_lowercase()).collect();
+    /// Startup housekeeping (best effort).
+    fn started(self) -> ImageCache {
+        let _ = self.prune_disk();
         self
+    }
+
+    /// Sets the disk budget in bytes (default 300 MiB).
+    pub fn with_disk_limit(mut self, bytes: u64) -> ImageCache {
+        self.disk_limit = bytes;
+        self
+    }
+
+    /// Allows plain `http://` URLs (and redirects to them). Off by default;
+    /// meant for tests against a local server.
+    pub fn allow_insecure_http(mut self, allow: bool) -> ImageCache {
+        self.allow_http = allow;
+        self
+    }
+
+    /// Removes stale `*.tmp*` files, then evicts the least recently used
+    /// (oldest mtime) cached images until the directory fits the disk budget.
+    /// Called on construction and periodically after writes; a missing
+    /// directory is not an error.
+    pub fn prune_disk(&self) -> anyhow::Result<()> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let now = SystemTime::now();
+        let mut files = Vec::new();
+        let mut total: u64 = 0;
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.contains(".tmp") {
+                let age = now.duration_since(modified).unwrap_or_default();
+                if age > STALE_TMP_AGE {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            } else if name.ends_with(".webp") {
+                total += meta.len();
+                files.push((modified, meta.len(), entry.path()));
+            }
+        }
+        if total > self.disk_limit {
+            files.sort_by_key(|(modified, _, _)| *modified);
+            for (_, len, path) in files {
+                if total <= self.disk_limit {
+                    break;
+                }
+                if std::fs::remove_file(&path).is_ok() {
+                    total -= len;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the host allowlist: a URL host must equal, or be a subdomain
+    /// of, one of `hosts` (e.g. `ytimg.com`). Applies to the initial URL and to
+    /// every redirect. Entries are trimmed, lowercased and stripped of a
+    /// leading dot; empty entries are dropped. An empty list denies everything.
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> ImageCache {
+        self.allowed_hosts = hosts
+            .into_iter()
+            .map(|h| h.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        self
+    }
+
+    fn check(&self, url: &str) -> anyhow::Result<()> {
+        check_url(url, &self.allowed_hosts, self.allow_http)
+    }
+
+    fn recently_failed(&self, url: &str) -> bool {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        match failed.get(url) {
+            Some(at) if at.elapsed() < NEGATIVE_TTL => true,
+            Some(_) => {
+                failed.remove(url);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn remember_failure(&self, url: &str) {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        if failed.len() >= NEGATIVE_MAX_ENTRIES {
+            failed.retain(|_, at| at.elapsed() < NEGATIVE_TTL);
+            if failed.len() >= NEGATIVE_MAX_ENTRIES {
+                failed.clear();
+            }
+        }
+        failed.insert(url.to_string(), Instant::now());
+    }
+
+    /// Downloads, decodes (behind the concurrency gate) and downscales.
+    fn fetch_decoded(&self, url: &str, size_px: u32) -> anyhow::Result<RgbaImage> {
+        let bytes = self.download(url)?;
+        let _permit = self.gate.acquire();
+        Ok(fit_within(decode(&bytes)?, size_px))
+    }
+
+    fn load_disk(&self, path: &Path) -> Option<RgbaImage> {
+        let bytes = std::fs::read(path).ok()?;
+        let _permit = self.gate.acquire();
+        match decode(&bytes) {
+            Ok(img) => {
+                // Mark as recently used for LRU eviction (best effort).
+                if let Ok(f) = std::fs::File::options().write(true).open(path) {
+                    let _ = f.set_modified(SystemTime::now());
+                }
+                Some(img.to_rgba8())
+            }
+            Err(_) => {
+                // Corrupt cache file: delete it so it gets downloaded again.
+                let _ = std::fs::remove_file(path);
+                None
+            }
+        }
     }
 
     fn file_stem(url: &str, suffix: &str) -> String {
@@ -117,20 +299,27 @@ impl ImageCache {
     /// Memory first, then disk (`sha256(url)_size.webp`), then network.
     /// The image is downscaled to fit `size_px` (never upscaled).
     pub fn get_or_fetch(&self, url: &str, size_px: u32) -> anyhow::Result<Arc<RgbaImage>> {
-        check_url(url, &self.allowed_hosts)?;
+        self.check(url)?;
         let stem = Self::file_stem(url, &size_px.to_string());
         if let Some(img) = self.mem_get(&stem) {
             return Ok(img);
         }
         let path = self.dir.join(format!("{stem}.webp"));
-        if let Some(img) = load_disk(&path) {
+        if let Some(img) = self.load_disk(&path) {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
             return Ok(img);
         }
-        let bytes = self.download(url)?;
-        let decoded = decode(&bytes)?;
-        let img = Arc::new(fit_within(decoded, size_px));
+        if self.recently_failed(url) {
+            bail!("görsel yakın zamanda alınamadı, daha sonra tekrar denenecek");
+        }
+        let img = match self.fetch_decoded(url, size_px) {
+            Ok(img) => Arc::new(img),
+            Err(e) => {
+                self.remember_failure(url);
+                return Err(e);
+            }
+        };
         self.store_disk(&path, &img);
         self.mem_put(&stem, &img);
         Ok(img)
@@ -141,13 +330,13 @@ impl ImageCache {
     ///
     /// The blur is a 3-pass box blur approximating a Gaussian.
     pub fn blurred_background(&self, url: &str) -> anyhow::Result<Arc<RgbaImage>> {
-        check_url(url, &self.allowed_hosts)?;
+        self.check(url)?;
         let stem = Self::file_stem(url, "bg");
         if let Some(img) = self.mem_get(&stem) {
             return Ok(img);
         }
         let path = self.dir.join(format!("{stem}.webp"));
-        if let Some(img) = load_disk(&path) {
+        if let Some(img) = self.load_disk(&path) {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
             return Ok(img);
@@ -164,20 +353,18 @@ impl ImageCache {
             return Ok(c);
         }
         let mut builder = reqwest::blocking::Client::builder();
-        if !self.allowed_hosts.is_empty() {
-            let hosts = self.allowed_hosts.clone();
-            builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                let allowed = attempt
-                    .url()
-                    .host_str()
-                    .is_some_and(|h| host_allowed(h, &hosts));
-                if allowed && attempt.previous().len() < 5 {
-                    attempt.follow()
-                } else {
-                    attempt.error("redirect to a disallowed host")
-                }
-            }));
-        }
+        let hosts = self.allowed_hosts.clone();
+        let allow_http = self.allow_http;
+        builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            let url = attempt.url();
+            let scheme_ok = url.scheme() == "https" || (allow_http && url.scheme() == "http");
+            let host_ok = url.host_str().is_some_and(|h| host_allowed(h, &hosts));
+            if scheme_ok && host_ok && attempt.previous().len() < 3 {
+                attempt.follow()
+            } else {
+                attempt.error("redirect to a disallowed scheme or host")
+            }
+        }));
         let c = builder
             .timeout(FETCH_TIMEOUT)
             .connect_timeout(FETCH_TIMEOUT)
@@ -224,10 +411,23 @@ impl ImageCache {
             unique,
             std::thread::current().id()
         ));
-        let ok = img.save_with_format(&tmp, image::ImageFormat::WebP).is_ok();
-        if ok {
-            if std::fs::rename(&tmp, path).is_err() {
-                let _ = std::fs::remove_file(&tmp);
+        // `create_new` refuses to follow or reuse a pre-planted file or link.
+        let written = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .ok()
+            .and_then(|f| {
+                let mut w = std::io::BufWriter::new(f);
+                img.write_to(&mut w, image::ImageFormat::WebP).ok()?;
+                w.flush().ok()
+            })
+            .is_some();
+        if written && std::fs::rename(&tmp, path).is_ok() {
+            if self.writes.fetch_add(1, Ordering::Relaxed) % PRUNE_EVERY_WRITES
+                == PRUNE_EVERY_WRITES - 1
+            {
+                let _ = self.prune_disk();
             }
         } else {
             let _ = std::fs::remove_file(&tmp);
@@ -242,31 +442,20 @@ fn host_allowed(host: &str, allowed: &[String]) -> bool {
         .any(|a| host == *a || host.ends_with(&format!(".{a}")))
 }
 
-fn check_url(url: &str, allowed_hosts: &[String]) -> anyhow::Result<()> {
+fn check_url(url: &str, allowed_hosts: &[String], allow_http: bool) -> anyhow::Result<()> {
     let parsed = reqwest::Url::parse(url).context("geçersiz görsel adresi")?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        bail!("yalnızca http(s) adresleri desteklenir");
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_http => {}
+        _ => bail!("yalnızca https adresleri desteklenir"),
     }
-    if !allowed_hosts.is_empty()
-        && !parsed
-            .host_str()
-            .is_some_and(|h| host_allowed(h, allowed_hosts))
+    if !parsed
+        .host_str()
+        .is_some_and(|h| host_allowed(h, allowed_hosts))
     {
         bail!("bu görsel sunucusuna izin verilmiyor");
     }
     Ok(())
-}
-
-fn load_disk(path: &std::path::Path) -> Option<RgbaImage> {
-    let bytes = std::fs::read(path).ok()?;
-    match decode(&bytes) {
-        Ok(img) => Some(img.to_rgba8()),
-        Err(_) => {
-            // Corrupt cache file: delete it so it gets downloaded again.
-            let _ = std::fs::remove_file(path);
-            None
-        }
-    }
 }
 
 fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
@@ -276,9 +465,13 @@ fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
-    limits.max_alloc = Some(512 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
-    reader.decode().context("görsel çözülemedi")
+    let img = reader.decode().context("görsel çözülemedi")?;
+    if img.width() == 0 || img.height() == 0 {
+        bail!("görsel boş");
+    }
+    Ok(img)
 }
 
 fn fit_within(img: DynamicImage, size_px: u32) -> RgbaImage {
@@ -339,6 +532,9 @@ fn box_blur_axis(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horiz
 
 pub(crate) fn blur_and_darken(src: &RgbaImage, sigma: f32, darken: f32) -> RgbaImage {
     let (w, h) = (src.width() as usize, src.height() as usize);
+    if w == 0 || h == 0 {
+        return src.clone();
+    }
     let mut a = src.as_raw().clone();
     let mut b = vec![0u8; a.len()];
     for size in box_sizes(sigma, 3) {

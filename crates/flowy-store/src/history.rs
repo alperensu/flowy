@@ -7,10 +7,16 @@ use crate::Store;
 use crate::library::track_from_json;
 
 const MAX_SEARCHES: i64 = 20;
+/// Retention: only the most recent plays are kept.
+const MAX_PLAYS: i64 = 10_000;
+/// Upper bound for `recent_plays`.
+const MAX_RECENT_LIMIT: usize = 10_000;
 
 impl Store {
     pub fn record_play(&self, track: &Track, at_unix: i64) -> anyhow::Result<()> {
-        self.conn().execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO plays (provider, id, json, at) VALUES (?1, ?2, ?3, ?4)",
             params![
                 track.provider,
@@ -19,6 +25,18 @@ impl Store {
                 at_unix
             ],
         )?;
+        // Retention: trim the oldest rows beyond the cap.
+        tx.execute(
+            "DELETE FROM plays WHERE seq <= (SELECT MAX(seq) FROM plays) - ?1",
+            params![MAX_PLAYS],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes the whole play history.
+    pub fn clear_history(&self) -> anyhow::Result<()> {
+        self.conn().execute("DELETE FROM plays", [])?;
         Ok(())
     }
 
@@ -26,7 +44,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt =
             conn.prepare("SELECT json, at FROM plays ORDER BY at DESC, seq DESC LIMIT ?1")?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
+        let rows = stmt.query_map(params![limit.min(MAX_RECENT_LIMIT) as i64], |r| {
             Ok((track_from_json(r.get(0)?)?, r.get::<_, i64>(1)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
