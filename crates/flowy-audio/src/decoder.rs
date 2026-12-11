@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -57,13 +58,32 @@ pub struct DurationHints {
     pub estimate_ms: Option<u64>,
 }
 
+/// Untrusted durations above this (24 h) are ignored.
+const MAX_DURATION_MS: u64 = 24 * 60 * 60 * 1000;
+/// Accepted stream formats; anything else is unplayable (guards the resampler allocation).
+const SAMPLE_RATE_RANGE: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+const CHANNEL_RANGE: std::ops::RangeInclusive<usize> = 1..=8;
+
+fn check_format(rate: u32, channels: usize) -> Result<(), DecodeError> {
+    if SAMPLE_RATE_RANGE.contains(&rate) && CHANNEL_RANGE.contains(&channels) {
+        Ok(())
+    } else {
+        Err(DecodeError::Other(format!(
+            "unsupported audio format: {rate} Hz, {channels} channels"
+        )))
+    }
+}
+
 impl DurationHints {
     fn resolve(&self, probed: Option<u64>) -> Option<u64> {
-        if let Some(s) = self.sidx_ms {
+        let sane = |d: Option<u64>| d.filter(|&d| d <= MAX_DURATION_MS);
+        let (sidx_ms, estimate_ms, probed) =
+            (sane(self.sidx_ms), sane(self.estimate_ms), sane(probed));
+        if let Some(s) = sidx_ms {
             return Some(s);
         }
-        match (probed, self.estimate_ms) {
-            (Some(p), Some(e)) if p * 10 < e * 7 => Some(e),
+        match (probed, estimate_ms) {
+            (Some(p), Some(e)) if p.saturating_mul(10) < e.saturating_mul(7) => Some(e),
             (Some(p), _) => Some(p),
             (None, e) => e,
         }
@@ -212,11 +232,16 @@ impl TrackDecoder {
             .map(|c| c.count())
             .unwrap_or(2)
             .max(1);
+        check_format(sample_rate, channels)?;
         let probed = track
             .duration
             .and_then(|d| time_base.and_then(|tb| tb.calc_duration(d)))
             .map(|t| t.as_millis().max(0) as u64)
-            .or_else(|| track.num_frames.map(|n| n * 1000 / sample_rate as u64));
+            .or_else(|| {
+                track
+                    .num_frames
+                    .map(|n| n.saturating_mul(1000) / sample_rate as u64)
+            });
         let duration_ms = hints.resolve(probed);
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
@@ -271,6 +296,7 @@ impl TrackDecoder {
             };
             let spec = buf.spec();
             let (rate, ch) = (spec.rate(), spec.channels().count().max(1));
+            check_format(rate, ch)?;
             out.clear();
             buf.copy_to_vec_interleaved(out);
             if self.skip_frames > 0 {
@@ -301,7 +327,10 @@ impl TrackDecoder {
             .seek(SeekMode::Accurate, to)
             .map_err(|e| self.map_err(e))?;
         self.decoder.reset();
-        let diff = seeked.required_ts.get() - seeked.actual_ts.get();
+        let diff = seeked
+            .required_ts
+            .get()
+            .saturating_sub(seeked.actual_ts.get());
         self.skip_frames = match (self.time_base, diff > 0) {
             (Some(tb), true) => tb
                 .calc_time(Timestamp::new(diff))
@@ -542,6 +571,10 @@ struct Pipe {
     cap: AtomicUsize,
 }
 
+fn panic_error() -> DecodeError {
+    DecodeError::Other("decoder panic".into())
+}
+
 fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
     let mut out: Vec<f32> = Vec::new();
     loop {
@@ -552,7 +585,8 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
             }
             if let Some(req) = g.seek.take() {
                 drop(g);
-                let res = d.seek(req.ms, req.fmt);
+                let res = catch_unwind(AssertUnwindSafe(|| d.seek(req.ms, req.fmt)))
+                    .unwrap_or_else(|_| Err(panic_error()));
                 g = pipe.st.lock().unwrap();
                 if g.seek.is_none()
                     && let Err(e) = res
@@ -570,7 +604,8 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
         }
         drop(g);
         out.clear();
-        let res = d.step(&mut out);
+        let res = catch_unwind(AssertUnwindSafe(|| d.step(&mut out)))
+            .unwrap_or_else(|_| Err(panic_error()));
         let mut g = pipe.st.lock().unwrap();
         if g.seek.is_some() || g.stop {
             continue; // stale data from before a seek
@@ -613,11 +648,29 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
+        // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
+        catch_unwind(AssertUnwindSafe(|| {
+            Self::open_inner(
+                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize,
+            )
+        }))
+        .unwrap_or_else(|_| Err(panic_error()))
+    }
+
+    fn open_inner(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        dev_rate: u32,
+        dev_ch: usize,
+        start_ms: u64,
+        normalize: bool,
+    ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
         // `sidx` box, or estimate it from size and bitrate.
         let estimate_ms = match (stream.content_length, stream.bitrate) {
-            (Some(len), br) if br > 0 => Some(len * 8 * 1000 / br as u64),
+            (Some(len), br) if br > 0 => Some(len.saturating_mul(8000) / br as u64),
             _ => None,
         };
         let mut reader = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
@@ -705,7 +758,8 @@ impl TrackSource {
 
     /// Playback position of the next frame to be read.
     pub fn position_ms(&self) -> u64 {
-        self.base_ms + self.frames_out * 1000 / self.dev_rate as u64
+        self.base_ms
+            .saturating_add(self.frames_out.saturating_mul(1000) / self.dev_rate as u64)
     }
 
     /// Requests a seek; returns immediately. Failures surface later through `take_failure`.
@@ -773,8 +827,11 @@ impl FrameSource for TrackSource {
     }
 
     fn remaining_frames(&self) -> Option<u64> {
-        self.duration_ms
-            .map(|d| d.saturating_sub(self.position_ms()) * self.dev_rate as u64 / 1000)
+        self.duration_ms.map(|d| {
+            d.saturating_sub(self.position_ms())
+                .saturating_mul(self.dev_rate as u64)
+                / 1000
+        })
     }
 
     fn take_failure(&mut self) -> Option<SourceFailure> {
@@ -787,5 +844,43 @@ impl FrameSource for TrackSource {
                 SourceFailure::Other(format!("{m} (at {} ms)", self.position_ms()))
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_bounds() {
+        assert!(check_format(44_100, 2).is_ok());
+        assert!(check_format(8_000, 1).is_ok());
+        assert!(check_format(192_000, 8).is_ok());
+        assert!(check_format(7_999, 2).is_err());
+        assert!(check_format(16_777_213, 2).is_err());
+        assert!(check_format(48_000, 0).is_err());
+        assert!(check_format(48_000, 9).is_err());
+    }
+
+    #[test]
+    fn absurd_durations_are_ignored_and_never_overflow() {
+        let h = DurationHints {
+            sidx_ms: Some(u64::MAX),
+            estimate_ms: Some(u64::MAX),
+        };
+        assert_eq!(h.resolve(Some(180_000)), Some(180_000));
+        assert_eq!(h.resolve(None), None);
+        let h = DurationHints {
+            sidx_ms: None,
+            estimate_ms: Some(MAX_DURATION_MS),
+        };
+        assert_eq!(h.resolve(Some(u64::MAX)), Some(MAX_DURATION_MS));
+    }
+
+    #[test]
+    fn a_panic_is_turned_into_a_decode_error() {
+        let r: Result<(), DecodeError> = catch_unwind(AssertUnwindSafe(|| panic!("boom")))
+            .unwrap_or_else(|_| Err(panic_error()));
+        assert!(matches!(r, Err(DecodeError::Other(m)) if m == "decoder panic"));
     }
 }

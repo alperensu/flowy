@@ -16,6 +16,12 @@ pub const CHUNK: u64 = 1024 * 1024;
 pub const READAHEAD: u64 = 2;
 const MAX_REDIRECTS: usize = 5;
 const MAX_FAILOVERS: usize = 4;
+/// Largest stream we accept (a 10-minute 256 kbps AAC track is ~20 MB).
+pub const MAX_STREAM_LEN: u64 = 1 << 30;
+/// Largest whole body kept in memory when a server ignores the Range header (status 200).
+pub const MAX_FULL_BODY: u64 = 64 * 1024 * 1024;
+/// Upper bound on how long one `ensure` waits for a chunk before failing.
+const DEFAULT_WAIT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RangeError {
@@ -42,6 +48,40 @@ pub fn is_expired(e: &io::Error) -> bool {
         e.get_ref().and_then(|s| s.downcast_ref::<RangeError>()),
         Some(RangeError::Expired)
     )
+}
+
+/// Reads at most `limit` bytes of `r`; errors if the source holds more.
+fn read_capped(r: &mut impl Read, limit: u64) -> Result<Vec<u8>, RangeError> {
+    let mut buf = Vec::new();
+    r.take(limit.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| RangeError::Network(e.to_string()))?;
+    if buf.len() as u64 > limit {
+        return Err(RangeError::Protocol(format!(
+            "response body exceeds {limit} bytes"
+        )));
+    }
+    Ok(buf)
+}
+
+/// `bytes S-E/T` -> (S, T). `T` is `None` for `*`.
+fn parse_content_range(v: &str) -> Option<(u64, Option<u64>)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let start = range.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, total.trim().parse().ok()))
+}
+
+/// https only; plain http is tolerated solely for loopback (local test servers).
+fn scheme_ok(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    match u.scheme() {
+        "https" => true,
+        "http" => matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        _ => false,
+    }
 }
 
 /// Blocking HTTP client suited for `RangeReader`: short connect timeout (so node failover is quick)
@@ -107,11 +147,12 @@ impl Shared {
     }
 
     fn is_trusted(&self, url: &str) -> bool {
-        host_of(url).is_some_and(|h| {
-            h == "googlevideo.com"
-                || h.ends_with(".googlevideo.com")
-                || self.trusted.lock().unwrap().contains(&h)
-        })
+        scheme_ok(url)
+            && host_of(url).is_some_and(|h| {
+                h == "googlevideo.com"
+                    || h.ends_with(".googlevideo.com")
+                    || self.trusted.lock().unwrap().contains(&h)
+            })
     }
 
     fn send(
@@ -121,6 +162,9 @@ impl Shared {
     ) -> Result<(reqwest::blocking::Response, String), SendError> {
         let mut url = url.to_string();
         let mut hops = 0;
+        if !scheme_ok(&url) {
+            return Err(SendError::Untrusted(url));
+        }
         loop {
             let mut req = self.client.get(&url).header("Range", range);
             // Stream headers (user agent, cookies, ...) only go to trusted hosts.
@@ -140,7 +184,7 @@ impl Shared {
                     .and_then(|loc| reqwest::Url::parse(&url).ok()?.join(loc).ok());
                 if let Some(next) = next {
                     let next = next.to_string();
-                    if !self.is_trusted(&next) {
+                    if !scheme_ok(&next) || !self.is_trusted(&next) {
                         return Err(SendError::Untrusted(next));
                     }
                     url = next;
@@ -225,22 +269,34 @@ impl Shared {
         }
         *self.url.lock().unwrap() = final_url;
 
-        let content_range = resp
+        let cr = resp
             .headers()
             .get("content-range")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit('/').next())
-            .and_then(|t| t.trim().parse::<u64>().ok());
+            .and_then(parse_content_range);
+        let content_range = cr.and_then(|(_, t)| t);
         if status == 416 {
             return Ok(Fetched {
                 data: Vec::new(),
                 total: content_range,
             });
         }
-        let body = resp
-            .bytes()
-            .map_err(|e| RangeError::Network(e.to_string()))?;
+        let mut resp = resp;
         if status == 206 {
+            if let Some((cr_start, _)) = cr
+                && cr_start != start
+            {
+                return Err(RangeError::Protocol(format!(
+                    "content-range starts at {cr_start}, requested {start}"
+                )));
+            }
+            let requested = end_inclusive - start + 1;
+            if resp.content_length().is_some_and(|l| l > requested) {
+                return Err(RangeError::Protocol(
+                    "range body larger than requested".into(),
+                ));
+            }
+            let body = read_capped(&mut resp, requested)?;
             if let Some(total) = content_range {
                 let expected = (end_inclusive + 1).min(total).saturating_sub(start);
                 if (body.len() as u64) < expected {
@@ -251,12 +307,15 @@ impl Shared {
                 }
             }
             Ok(Fetched {
-                data: body.to_vec(),
+                data: body,
                 total: content_range,
             })
         } else {
             // The server ignored the Range header and sent the whole body: keep it, download once.
-            let full = Arc::new(body.to_vec());
+            if resp.content_length().is_some_and(|l| l > MAX_FULL_BODY) {
+                return Err(RangeError::Protocol("full body too large".into()));
+            }
+            let full = Arc::new(read_capped(&mut resp, MAX_FULL_BODY)?);
             let s = (start as usize).min(full.len());
             let e = (end_inclusive as usize + 1).min(full.len());
             let out = Fetched {
@@ -279,6 +338,7 @@ pub struct RangeReader {
     inflight: HashSet<u64>,
     tx: Sender<ChunkResult>,
     rx: Mutex<Receiver<ChunkResult>>,
+    wait: Duration,
 }
 
 impl RangeReader {
@@ -301,6 +361,9 @@ impl RangeReader {
         let (tx, rx) = unbounded();
         let mut ready = HashMap::new();
         let len = match stream.content_length {
+            Some(n) if n > MAX_STREAM_LEN => {
+                return Err(RangeError::Protocol("stream too large".into()).into());
+            }
             Some(n) => n,
             None => {
                 // Unknown size: the first Range response tells us the total length.
@@ -308,6 +371,9 @@ impl RangeReader {
                 let total = f.total.ok_or_else(|| {
                     io::Error::from(RangeError::Protocol("unknown content length".into()))
                 })?;
+                if total > MAX_STREAM_LEN {
+                    return Err(RangeError::Protocol("stream too large".into()).into());
+                }
                 ready.insert(0, f.data);
                 total
             }
@@ -320,7 +386,14 @@ impl RangeReader {
             inflight: HashSet::new(),
             tx,
             rx: Mutex::new(rx),
+            wait: DEFAULT_WAIT,
         })
+    }
+
+    /// Overall bound on how long a read waits for one chunk (tests shorten it).
+    #[doc(hidden)]
+    pub fn set_wait_timeout(&mut self, d: Duration) {
+        self.wait = d;
     }
 
     /// Flag set once the server answered 403/410. Demuxers may swallow the I/O error, so callers
@@ -351,16 +424,23 @@ impl RangeReader {
     }
 
     fn ensure(&mut self, idx: u64) -> io::Result<()> {
+        let deadline = std::time::Instant::now() + self.wait;
         while !self.ready.contains_key(&idx) {
             if !self.inflight.contains(&idx) {
                 self.spawn_fetch(idx);
             }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             let (i, r) = self
                 .rx
                 .lock()
                 .unwrap()
-                .recv()
-                .map_err(|_| io::Error::other("range worker channel closed"))?;
+                .recv_timeout(remaining)
+                .map_err(|e| match e {
+                    crossbeam_channel::RecvTimeoutError::Timeout => {
+                        io::Error::new(io::ErrorKind::TimedOut, "range request timed out")
+                    }
+                    _ => io::Error::other("range worker channel closed"),
+                })?;
             self.inflight.remove(&i);
             match r {
                 Ok(data) => {

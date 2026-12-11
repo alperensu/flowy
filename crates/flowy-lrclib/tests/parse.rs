@@ -44,3 +44,31 @@ fn empty_text_lines_are_kept_as_gaps() {
     assert_eq!(l.len(), 3);
     assert_eq!(l[1].text, "");
 }
+
+#[test]
+fn hostile_tag_flood_is_bounded_and_fast() {
+    let started = std::time::Instant::now();
+    let line = format!("{}{}", "[0:0]".repeat(100_000), "x".repeat(500_000));
+    let l = parse_lrc(&line);
+    assert!(l.len() <= 64, "stamps per line capped, got {}", l.len());
+    assert!(l.iter().all(|x| x.text.chars().count() <= 1_000));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn total_lines_are_capped() {
+    let many: String = (0..20_000)
+        .map(|i| format!("[00:{:02}.00]a\n", i % 60))
+        .collect();
+    let started = std::time::Instant::now();
+    let l = parse_lrc(&many);
+    assert_eq!(l.len(), 5_000);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn long_text_is_truncated_on_char_boundary() {
+    let l = parse_lrc(&format!("[00:01.00]{}", "ş".repeat(5_000)));
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].text.chars().count(), 1_000);
+}

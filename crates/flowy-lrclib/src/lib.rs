@@ -158,17 +158,27 @@ impl LyricsProvider for LrcLib {
     }
 }
 
+/// Hard limits against hostile (crowd-published) lyrics.
+const MAX_STAMPS_PER_LINE: usize = 64;
+const MAX_LINES: usize = 5_000;
+const MAX_LINE_CHARS: usize = 1_000;
+
 /// Parses LRC text (`[mm:ss.xx]` tags, several per line allowed) into time-sorted lines.
 /// Metadata tags such as `[ar:...]` are ignored.
 pub fn parse_lrc(s: &str) -> Vec<LyricsLine> {
     let mut out = Vec::new();
-    for raw in s.lines() {
+    'lines: for raw in s.lines() {
         let mut rest = raw.trim_start_matches('\u{feff}').trim();
         let mut stamps = Vec::new();
         while let Some(stripped) = rest.strip_prefix('[') {
             let Some(end) = stripped.find(']') else { break };
             match parse_timestamp(&stripped[..end]) {
-                Some(ms) => stamps.push(ms),
+                Some(ms) => {
+                    // Extra tags beyond the cap are consumed but ignored.
+                    if stamps.len() < MAX_STAMPS_PER_LINE {
+                        stamps.push(ms);
+                    }
+                }
                 // Metadata tag or garbage: stop collecting stamps.
                 None => {
                     if stamps.is_empty() {
@@ -179,8 +189,14 @@ pub fn parse_lrc(s: &str) -> Vec<LyricsLine> {
             }
             rest = stripped[end + 1..].trim_start();
         }
-        let text = rest.trim_end().to_string();
+        if stamps.is_empty() {
+            continue;
+        }
+        let text: String = rest.trim_end().chars().take(MAX_LINE_CHARS).collect();
         for ms in stamps {
+            if out.len() >= MAX_LINES {
+                break 'lines;
+            }
             out.push(LyricsLine {
                 start_ms: ms,
                 text: text.clone(),
