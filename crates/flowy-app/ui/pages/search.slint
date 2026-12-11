@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { SearchState } from "../state.slint";
-import { IconButton } from "../components/buttons.slint";
+import { IconButton, PillButton } from "../components/buttons.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TextField, SectionTitle } from "../components/page_parts.slint";
 
 component SuggestionRow inherits Rectangle {
@@ -161,11 +161,36 @@ export component SearchPage inherits Rectangle {
 
             if SearchState.tab == 0 && SearchState.tracks.length > 0: ListView {
                 vertical-stretch: 1;
-                for t[i] in SearchState.tracks: TrackTableRow {
-                    track: t;
-                    list: "search";
-                    index: i;
-                    show-album: !root.narrow;
+                for t[i] in SearchState.tracks: VerticalLayout {
+                    TrackTableRow {
+                        track: t;
+                        list: "search";
+                        index: i;
+                        show-album: !root.narrow;
+                    }
+                    if i == SearchState.tracks.length - 1 && SearchState.more-status != 0: HorizontalLayout {
+                        alignment: center;
+                        padding-top: Theme.sp-16;
+                        padding-bottom: Theme.sp-24;
+                        spacing: Theme.sp-12;
+                        if SearchState.more-status == 2: Text {
+                            text: "Daha fazla şarkı aranıyor…";
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                        if SearchState.more-status == 3: Text {
+                            text: "Daha fazla sonuç alınamadı.";
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                        if SearchState.more-status == 1 || SearchState.more-status == 3: PillButton {
+                            width: self.min-width;
+                            text: SearchState.more-status == 3 ? "Yeniden dene" : "Daha fazla göster";
+                            clicked => { SearchState.more(); }
+                        }
+                    }
                 }
             }
             if SearchState.tab == 1 && SearchState.artists.length > 0: CardGrid {

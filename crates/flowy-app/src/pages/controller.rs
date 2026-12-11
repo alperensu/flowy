@@ -143,6 +143,8 @@ pub struct PagesCtl {
     route: (Page, String),
     route_gen: u64,
     search_gen: u64,
+    /// "Daha fazla göster" ile alınan ek sayfa sayısı (son aramaya ait).
+    search_more_pages: usize,
     suggest_gen: u64,
     palette_gen: u64,
     search_timer: slint::Timer,
@@ -244,6 +246,37 @@ fn today() -> (u32, u32, i32) {
     (u32::from(t.wDay), u32::from(t.wMonth), i32::from(t.wYear))
 }
 
+/// Arama "Daha fazla göster" için istenebilecek en çok ek sayfa (sağlayıcı da 3 ile sınırlar).
+const SEARCH_MORE_PAGES: usize = 3;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Başarılı arama sonucunu depo iş parçacığında dinleme geçmişine göre kişiselleştirir
+/// (ayar kapalıysa dokunmaz), sonra `done` çağrılır. UI iş parçacığı beklemez.
+fn personalized(
+    store_tx: &Sender<StoreJob>,
+    query: String,
+    res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
+    done: impl FnOnce(flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>)
+    + Send
+    + 'static,
+) {
+    match res {
+        Ok(mut r) => {
+            let _ = store_tx.send(Box::new(move |st: &Store| {
+                flowy_core::personalize_with_store(st, &mut r, &query, now_ms());
+                done(Ok(r));
+            }));
+        }
+        Err(e) => done(Err(e)),
+    }
+}
+
 /// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
 #[cfg(not(windows))]
 fn today() -> (u32, u32, i32) {
@@ -284,6 +317,7 @@ impl PagesCtl {
             route: (Page::Home, String::new()),
             route_gen: 0,
             search_gen: 0,
+            search_more_pages: 0,
             suggest_gen: 0,
             palette_gen: 0,
             search_timer: slint::Timer::default(),
@@ -686,6 +720,7 @@ impl PagesCtl {
         s.set_text(q.as_str().into());
         s.set_suggestions(vec_model(Vec::new()));
         s.set_status(1);
+        s.set_more_status(0);
         s.set_result_query(q.as_str().into());
         let Some(meta) = self.meta.clone() else {
             s.set_status(4);
@@ -700,10 +735,14 @@ impl PagesCtl {
         self.load_recent_searches();
         self.search_gen += 1;
         let seq = self.search_gen;
+        let tx = self.store_tx.clone();
         meta.clone().spawn(async move {
             let yt = meta.yt.clone();
-            let res = guarded(async move { yt.search(&q).await }).await;
-            post_pages(move |p| p.search_done(seq, res));
+            let q2 = q.clone();
+            let res = guarded(async move { yt.search(&q2).await }).await;
+            personalized(&tx, q, res, move |res| {
+                post_pages(move |p| p.search_done(seq, res));
+            });
         });
     }
 
@@ -724,6 +763,8 @@ impl PagesCtl {
                 s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
                 s.set_tab(tabs.first_tab());
                 s.set_status(if tabs.is_empty() { 3 } else { 2 });
+                self.search_more_pages = 0;
+                s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
                 s.set_tracks(vec_model(tabs.tracks));
                 s.set_artists(vec_model(tabs.artists));
                 s.set_albums(vec_model(tabs.albums));
@@ -734,6 +775,92 @@ impl PagesCtl {
                 s.set_status(4);
             }
         }
+    }
+
+    /// Şarkılar sekmesi: ek sayfaları ister. Var olan sıra korunur, yeni şarkılar sona eklenir.
+    fn search_more(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        if s.get_status() != 2 || s.get_more_status() == 2 {
+            return;
+        }
+        let pages = self.search_more_pages + 1;
+        if pages > SEARCH_MORE_PAGES {
+            s.set_more_status(0);
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            s.set_more_status(3);
+            return;
+        };
+        let q = s.get_result_query().to_string();
+        s.set_more_status(2);
+        let seq = self.search_gen;
+        let tx = self.store_tx.clone();
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let q2 = q.clone();
+            let res = guarded(async move { yt.search_tracks_more(&q2, pages).await })
+                .await
+                .map(|tracks| flowy_plugin_api::SearchResults {
+                    tracks,
+                    albums: vec![],
+                    artists: vec![],
+                    playlists: vec![],
+                });
+            personalized(&tx, q, res, move |res| {
+                post_pages(move |p| p.search_more_done(seq, pages, res));
+            });
+        });
+    }
+
+    fn search_more_done(
+        &mut self,
+        seq: u64,
+        pages: usize,
+        res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
+    ) {
+        if seq != self.search_gen {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        let r = match res {
+            Ok(r) => r,
+            Err(e) => {
+                warn(format!("ek arama sonuçları alınamadı: {e}"));
+                s.set_more_status(3);
+                return;
+            }
+        };
+        self.search_more_pages = pages;
+        let mut tracks = self.lists.get("search").cloned().unwrap_or_default();
+        let before = tracks.len();
+        let mut seen: HashSet<String> = tracks.iter().map(track_key).collect();
+        tracks.extend(r.tracks.into_iter().filter(|t| seen.insert(track_key(t))));
+        let grew = tracks.len() > before;
+        if grew {
+            let all = flowy_plugin_api::SearchResults {
+                tracks,
+                albums: vec![],
+                artists: vec![],
+                playlists: vec![],
+            };
+            let rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            let counts = s.get_tab_counts();
+            let mut c: Vec<i32> = counts.iter().collect();
+            if let Some(first) = c.first_mut() {
+                *first = all.tracks.len() as i32;
+            }
+            s.set_tab_counts(vec_model(c));
+            self.lists.insert("search", all.tracks);
+            s.set_tracks(vec_model(rows));
+        }
+        s.set_more_status(if grew && pages < SEARCH_MORE_PAGES {
+            1
+        } else {
+            0
+        });
     }
 
     // --- Hızlı arama paleti ---
@@ -774,29 +901,33 @@ impl PagesCtl {
         let Some(meta) = self.meta.clone() else {
             return;
         };
+        let tx = self.store_tx.clone();
         meta.clone().spawn(async move {
             let yt = meta.yt.clone();
-            let res = guarded(async move { yt.search(&key).await }).await;
-            post_pages(move |p| {
-                if seq != p.palette_gen {
-                    return;
-                }
-                let Some(ui) = p.ui() else { return };
-                let ps = ui.global::<PaletteState>();
-                match res {
-                    Ok(r) => {
-                        let items = palette_items(&r);
-                        ps.set_status(if items.is_empty() { 3 } else { 2 });
-                        ps.set_selected(if items.is_empty() { -1 } else { 0 });
-                        let (rows, targets): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-                        p.palette_targets = targets;
-                        ps.set_items(vec_model(rows));
+            let q2 = key.clone();
+            let res = guarded(async move { yt.search(&q2).await }).await;
+            personalized(&tx, key, res, move |res| {
+                post_pages(move |p| {
+                    if seq != p.palette_gen {
+                        return;
                     }
-                    Err(e) => {
-                        warn(format!("hızlı arama başarısız: {e}"));
-                        ps.set_status(4);
+                    let Some(ui) = p.ui() else { return };
+                    let ps = ui.global::<PaletteState>();
+                    match res {
+                        Ok(r) => {
+                            let items = palette_items(&r);
+                            ps.set_status(if items.is_empty() { 3 } else { 2 });
+                            ps.set_selected(if items.is_empty() { -1 } else { 0 });
+                            let (rows, targets): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+                            p.palette_targets = targets;
+                            ps.set_items(vec_model(rows));
+                        }
+                        Err(e) => {
+                            warn(format!("hızlı arama başarısız: {e}"));
+                            ps.set_status(4);
+                        }
                     }
-                }
+                })
             });
         });
     }
@@ -1794,6 +1925,9 @@ impl PagesCtl {
         self.store(move |st| {
             let crossfade: u32 = st.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = st.get(NORMALIZE_KEY).unwrap_or(false);
+            let personalize: bool = st
+                .get(flowy_core::SEARCH_PERSONALIZE_KEY)
+                .unwrap_or(flowy_core::SEARCH_PERSONALIZE_DEFAULT);
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let backdrop: String = st.get(keys::BACKDROP).unwrap_or_default();
@@ -1804,6 +1938,7 @@ impl PagesCtl {
                 s.set_crossfade((crossfade / 1000) as f32);
                 s.set_crossfade_text(crossfade_label(crossfade).into());
                 s.set_normalize(normalize);
+                s.set_search_personalize(personalize);
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
                 s.set_backdrop(backdrop_index(&backdrop));
@@ -1936,6 +2071,7 @@ fn wire(ui: &AppWindow) {
     let s = ui.global::<SearchState>();
     s.on_edited(|t| with_pages(|p| p.search_edited(t)));
     s.on_submit(|t| with_pages(|p| p.search_submit(t)));
+    s.on_more(|| with_pages(|p| p.search_more()));
     s.on_clear_recent(|| {
         with_pages(|p| {
             p.store(|st| {
@@ -2137,6 +2273,14 @@ fn wire(ui: &AppWindow) {
             } else {
                 "Gizli oturum kapandı"
             });
+        })
+    });
+    st.on_set_search_personalize(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_search_personalize(on);
+            }
+            p.persist(flowy_core::SEARCH_PERSONALIZE_KEY, on);
         })
     });
     st.on_set_sleep(|i| {

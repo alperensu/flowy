@@ -412,10 +412,13 @@ pub enum PaletteTarget {
     Open(Page, String),
 }
 
-/// Arama sonuçlarından palet listesi: en çok 5 şarkı, 3 sanatçı, 3 albüm, 3 liste.
+/// Paletteki en çok şarkı sayısı.
+pub const PALETTE_TRACKS: usize = 8;
+
+/// Arama sonuçlarından palet listesi: en çok 8 şarkı, 3 sanatçı, 3 albüm, 3 liste.
 pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, PaletteTarget)> {
     let mut out = Vec::new();
-    for t in r.tracks.iter().take(5) {
+    for t in r.tracks.iter().take(PALETTE_TRACKS) {
         out.push((
             PaletteItem {
                 kind: "Şarkı".into(),

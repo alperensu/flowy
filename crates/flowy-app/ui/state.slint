@@ -177,6 +177,9 @@ export global SearchState {
     in-out property <[CardItem]> artists;
     in-out property <[CardItem]> albums;
     in-out property <[CardItem]> playlists;
+    // Şarkılar sekmesinin sonundaki "Daha fazla göster": 0 yok, 1 hazır, 2 yükleniyor, 3 hata.
+    in-out property <int> more-status: 0;
+    callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
     callback edited(string);
@@ -292,6 +295,7 @@ export global SettingsState {
     in-out property <bool> gl-failed;
     in-out property <bool> restart-needed;
     in-out property <bool> private-session;
+    in-out property <bool> search-personalize: true;
     in-out property <int> sleep: 0;
     in-out property <string> cache-text: "Hesaplanıyor…";
     in-out property <string> version;
@@ -304,6 +308,7 @@ export global SettingsState {
     callback reset-gl();
     callback restart();
     callback set-private(bool);
+    callback set-search-personalize(bool);
     callback set-sleep(int);
     callback clear-cache();
     callback clear-history();

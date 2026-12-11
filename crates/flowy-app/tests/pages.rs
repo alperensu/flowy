@@ -301,6 +301,17 @@ fn palette_items_and_selection() {
 }
 
 #[test]
+fn palette_shows_up_to_eight_tracks() {
+    let mut r = results();
+    r.tracks = (0..12).map(|i| track(&format!("t{i}"), "Şarkı")).collect();
+    let songs = palette_items(&r)
+        .iter()
+        .filter(|(it, _)| it.kind == "Şarkı")
+        .count();
+    assert_eq!(songs, 8);
+}
+
+#[test]
 fn playlist_routes() {
     assert_eq!(PlaylistRoute::parse("liked"), Some(PlaylistRoute::Liked));
     assert_eq!(
