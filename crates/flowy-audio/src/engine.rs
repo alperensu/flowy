@@ -62,7 +62,10 @@ pub enum PlayerEvent {
         at_ms: u64,
     },
     DeviceChanged,
+    /// Playback of the current track failed; the engine is stopped.
     Error(String),
+    /// The preloaded (next) stream failed to open or decode; the current track is unaffected.
+    PreloadFailed(String),
 }
 
 #[derive(Clone)]
@@ -428,12 +431,11 @@ impl Engine {
                 }
             }
             Err(DecodeError::Expired) if is_current => self.expired(self.load_start_ms),
-            Err(e) => {
+            Err(e) if is_current => {
                 self.emit(PlayerEvent::Error(e.to_string()));
-                if is_current {
-                    self.set_state(PlaybackState::Stopped);
-                }
+                self.set_state(PlaybackState::Stopped);
             }
+            Err(e) => self.emit(PlayerEvent::PreloadFailed(e.to_string())),
         }
     }
 

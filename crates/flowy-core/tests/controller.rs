@@ -22,6 +22,7 @@ struct Rig {
 fn rig_with(audio: Arc<FakeAudio>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
     let store = Store::open_in_memory().unwrap();
     let (handle, events) = Controller::new_with_sink(
         Arc::new(FakeMeta),
@@ -523,21 +524,30 @@ fn unplayable_track_under_repeat_one_moves_on() {
 }
 
 #[test]
-fn stale_stream_expired_from_the_previous_track_is_ignored() {
-    let audio = FakeAudio::new();
-    audio.delay("b", Duration::from_millis(300));
-    let r = rig_with(audio);
+fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
+    let r = rig();
     r.play(&["a", "b"]);
     r.sink
         .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    // From here on the fake engine does not answer; we script the event order ourselves.
+    r.sink.set_auto_ack(None);
     r.handle.send(AppCommand::Next);
-    r.player
-        .send(PlayerEvent::StreamExpired { at_ms: 61_000 })
-        .unwrap();
     r.sink.wait_for(
         "load b",
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
     );
+    // Emitted by the engine before it processed the Load of b: belongs to track a.
+    r.player
+        .send(PlayerEvent::StreamExpired { at_ms: 61_000 })
+        .unwrap();
+    r.player.send(PlayerEvent::Buffering(true)).unwrap();
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 0,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("pos", |e| matches!(e, CoreEvent::Position { ms: 0, .. }));
     assert!(!r.sink.snapshot().iter().any(|c| matches!(
         c,
         PlayerCommand::Load {
@@ -546,6 +556,62 @@ fn stale_stream_expired_from_the_previous_track_is_ignored() {
         }
     )));
     assert_eq!(r.audio.calls_for("b"), 1);
+}
+
+#[test]
+fn preload_failure_does_not_skip_the_current_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
+    r.player
+        .send(PlayerEvent::PreloadFailed("bad".into()))
+        .unwrap();
+    // The same ordered channel guarantees the failure was handled before TrackEnded.
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert!(
+        !r.events
+            .try_iter()
+            .any(|e| matches!(e, CoreEvent::Toast(_)))
+    );
+}
+
+#[test]
+fn old_track_positions_do_not_reset_the_skip_cap() {
+    let audio = FakeAudio::new();
+    for id in ["u1", "u2", "u3", "u4", "u5", "u6"] {
+        audio.fail(id, ErrorKind::Unavailable);
+    }
+    let r = rig_with(audio);
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(&["u1", "u2", "u3", "u4", "u5", "u6"]);
+    // The old track keeps reporting positions while every new one fails to resolve.
+    for ms in 0..200u64 {
+        r.player
+            .send(PlayerEvent::Position {
+                ms: ms * 100,
+                duration_ms: Some(100_000),
+            })
+            .unwrap();
+    }
+    r.wait_event(
+        "give up",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Çalınabilir şarkı bulunamadı"),
+    );
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
 }
 
 #[test]
@@ -623,6 +689,10 @@ fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     r.handle
         .send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    // Commands and player events use separate channels: wait until the timer is applied.
+    r.wait_event("timer", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
+    });
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));

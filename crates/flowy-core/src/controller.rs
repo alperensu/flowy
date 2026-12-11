@@ -108,8 +108,9 @@ pub struct Controller {
     preload_epoch: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
-    /// A stream resolution for the current track is in flight.
-    resolving: bool,
+    /// True once the engine confirmed our latest Load (its `Buffering(true)`). Until then,
+    /// playback events still belong to the previous track and are ignored.
+    engine_ready: bool,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
 }
@@ -221,7 +222,7 @@ impl Controller {
             skips: 0,
             preload_epoch: 0,
             radio_epoch: 0,
-            resolving: false,
+            engine_ready: false,
             last_active: PlaybackState::Playing,
         };
         (
@@ -507,13 +508,13 @@ impl Controller {
         self.emit_queue();
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
+        self.engine_ready = !load;
         if load {
             self.spawn_resolve(track, 0, true);
         }
     }
 
     fn spawn_resolve(&mut self, track: Track, start_ms: u64, autoplay: bool) {
-        self.resolving = true;
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
@@ -586,6 +587,18 @@ impl Controller {
     // ---- engine events --------------------------------------------------------------------
 
     fn on_player(&mut self, ev: PlayerEvent) {
+        if !self.engine_ready
+            && matches!(
+                ev,
+                PlayerEvent::Position { .. }
+                    | PlayerEvent::NearEnd { .. }
+                    | PlayerEvent::TrackEnded
+                    | PlayerEvent::StreamExpired { .. }
+                    | PlayerEvent::Error(_)
+            )
+        {
+            return;
+        }
         match ev {
             PlayerEvent::State(s) => {
                 self.state = s;
@@ -606,13 +619,9 @@ impl Controller {
                 let Some(track) = self.queue.current().cloned() else {
                     return;
                 };
-                // An expiry that arrives while a new track is still being resolved belongs to
-                // the previous track.
-                if self.resolving {
-                    return;
-                }
                 self.load_gen += 1;
                 self.preload_epoch += 1;
+                self.engine_ready = false;
                 self.preload_key = None;
                 self.near_end_seen = false;
                 self.last_pos = at_ms;
@@ -622,11 +631,17 @@ impl Controller {
             }
             PlayerEvent::Error(_) => {
                 // The engine stopped on this track; skip it like an unplayable one.
-                if self.queue.current().is_some() && !self.resolving {
+                if self.queue.current().is_some() {
                     self.on_unplayable();
                 }
             }
-            PlayerEvent::Buffering(_) | PlayerEvent::DeviceChanged => {}
+            PlayerEvent::Buffering(true) => self.engine_ready = true,
+            PlayerEvent::PreloadFailed(_) => {
+                // The engine's next slot is empty; the current track is fine. TrackEnded loads
+                // the next track normally.
+                self.preload_key = None;
+            }
+            PlayerEvent::Buffering(false) | PlayerEvent::DeviceChanged => {}
         }
     }
 
@@ -710,7 +725,6 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
-                self.resolving = false;
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
@@ -729,6 +743,7 @@ impl Controller {
                         // Do not leave the previous track playing under the new title; the new
                         // track stays selected so Play retries.
                         self.sink.send(PlayerCommand::Stop);
+                        self.engine_ready = false;
                         self.state = PlaybackState::Stopped;
                         self.emit_now_playing();
                         self.toast("Şarkı yüklenemedi, bağlantını kontrol et");
