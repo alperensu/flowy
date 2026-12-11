@@ -328,7 +328,7 @@ fn relevance(q_tokens: &[String], t: &Track, is_song: bool) -> f64 {
     let t_canon = canon_marker_tokens(&t_tokens);
     let cover_zone = canon_marker_tokens(&cover_zone_tokens(&t.title));
     let penalized = BAD_MARKERS.iter().any(|m| {
-        let hay = if m == &["cover"] {
+        let hay = if m == &["cover"] || m == &["1", "hour"] {
             &cover_zone
         } else {
             &t_canon
