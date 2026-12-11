@@ -29,6 +29,32 @@ function Invoke-Native([string]$What, [scriptblock]$Block) {
     if ($LASTEXITCODE -ne 0) { throw "$What başarısız (çıkış kodu $LASTEXITCODE)." }
 }
 
+function New-PortableZip([string]$SourceDir, [string]$ZipPath) {
+    # Explicit entry names with '/': ZipFile.CreateFromDirectory on .NET
+    # Framework (PS 5.1) writes '\' separators, which other unzippers misread.
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $root = Split-Path -Leaf $SourceDir
+    $stream = [System.IO.File]::Open($ZipPath, [System.IO.FileMode]::CreateNew)
+    try {
+        $archive = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            Get-ChildItem -LiteralPath $SourceDir -File | Sort-Object Name | ForEach-Object {
+                $entry = "$root/$($_.Name)"
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal)
+            }
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
+    $bad = @(Get-ZipEntryNames $ZipPath | Where-Object { $_ -match '\\' })
+    if ($bad.Count -gt 0) { throw "Zip girdilerinde ters eğik çizgi var: $($bad -join ', ')" }
+}
+
+function Get-ZipEntryNames([string]$ZipPath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try { return @($z.Entries | ForEach-Object { $_.FullName }) } finally { $z.Dispose() }
+}
+
 function Find-CrtDir {
     $roots = @("${env:ProgramFiles}\Microsoft Visual Studio", "${env:ProgramFiles(x86)}\Microsoft Visual Studio")
     $found = foreach ($root in $roots) {
@@ -128,8 +154,7 @@ New-Item -ItemType Directory -Force -Path $portDir | Out-Null
 Get-ChildItem -LiteralPath $stage -File | Copy-Item -Destination $portDir
 New-Item -ItemType File -Path (Join-Path $portDir 'flowy-portable') | Out-Null
 $zip = Join-Path $dist $zipName
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($portDir, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+New-PortableZip -SourceDir $portDir -ZipPath $zip
 
 # 5. İmza
 & (Join-Path $PSScriptRoot 'sign-update.ps1') -Installer $setup
