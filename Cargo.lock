@@ -592,6 +592,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "crossbeam-channel",
+ "flowy-audio",
+ "flowy-plugin-api",
+ "flowy-store",
+ "rand 0.9.5",
+ "tokio",
+]
+
+[[package]]
+name = "flowy-lrclib"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flowy-plugin-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "flowy-plugin-api"
 version = "0.1.0"
 dependencies = [

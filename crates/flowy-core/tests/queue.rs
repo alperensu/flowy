@@ -1,0 +1,124 @@
+mod common;
+
+use std::collections::HashSet;
+
+use common::track;
+use flowy_core::{Queue, QueueSource, RepeatMode};
+
+fn ids(ts: &[flowy_plugin_api::Track]) -> Vec<String> {
+    ts.iter().map(|t| t.id.clone()).collect()
+}
+
+fn ctx(q: &mut Queue, n: usize, start: usize) {
+    let tracks = (0..n).map(|i| track(&format!("t{i}"))).collect();
+    q.set_context(tracks, start, QueueSource::Search);
+}
+
+#[test]
+fn context_plays_in_order_and_manual_tracks_come_first() {
+    let mut q = Queue::new();
+    ctx(&mut q, 4, 1);
+    assert_eq!(q.current().unwrap().id, "t1");
+    q.add_last(track("m2"));
+    q.add_next(track("m1"));
+    assert_eq!(ids(&q.upcoming()), ["m1", "m2", "t2", "t3"]);
+    let order: Vec<String> = std::iter::from_fn(|| q.next()).map(|t| t.id).collect();
+    assert_eq!(order, ["m1", "m2", "t2", "t3"]);
+    assert_eq!(q.next(), None);
+    assert_eq!(q.current().unwrap().id, "t3");
+}
+
+#[test]
+fn repeat_one_returns_the_same_track() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.set_repeat(RepeatMode::One);
+    assert_eq!(q.next().unwrap().id, "t0");
+    assert_eq!(q.next().unwrap().id, "t0");
+    assert_eq!(q.peek_next().unwrap().id, "t0");
+}
+
+#[test]
+fn repeat_all_wraps_and_off_ends() {
+    let mut q = Queue::new();
+    ctx(&mut q, 2, 0);
+    assert_eq!(q.next().unwrap().id, "t1");
+    assert_eq!(q.next(), None);
+    q.set_repeat(RepeatMode::All);
+    assert_eq!(q.next().unwrap().id, "t0");
+    assert_eq!(q.next().unwrap().id, "t1");
+}
+
+#[test]
+fn prev_goes_back_and_next_returns_forward() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.next();
+    q.next();
+    assert_eq!(q.prev().unwrap().id, "t1");
+    assert_eq!(q.next().unwrap().id, "t2");
+    assert_eq!(q.prev().unwrap().id, "t1");
+    assert_eq!(q.prev().unwrap().id, "t0");
+    assert_eq!(q.prev(), None);
+    assert_eq!(q.current().unwrap().id, "t0");
+}
+
+#[test]
+fn prev_over_a_manual_track_keeps_it_queued() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.add_next(track("m"));
+    assert_eq!(q.next().unwrap().id, "m");
+    assert_eq!(q.next().unwrap().id, "t1");
+    assert_eq!(q.prev().unwrap().id, "m");
+    assert_eq!(q.next().unwrap().id, "t1");
+    assert_eq!(q.prev().unwrap().id, "m");
+    assert_eq!(q.prev().unwrap().id, "t0");
+    assert_eq!(q.next().unwrap().id, "m");
+}
+
+#[test]
+fn remove_move_and_clear_upcoming() {
+    let mut q = Queue::new();
+    ctx(&mut q, 5, 0);
+    q.add_last(track("m"));
+    assert_eq!(ids(&q.upcoming()), ["m", "t1", "t2", "t3", "t4"]);
+    q.remove_upcoming(2);
+    assert_eq!(ids(&q.upcoming()), ["m", "t1", "t3", "t4"]);
+    q.move_upcoming(3, 1);
+    assert_eq!(ids(&q.upcoming()), ["m", "t4", "t1", "t3"]);
+    // Context track moved into the manual section, manual one into the context section.
+    q.move_upcoming(0, 3);
+    assert_eq!(ids(&q.upcoming()), ["t4", "t1", "t3", "m"]);
+    q.clear_upcoming();
+    assert!(q.upcoming().is_empty());
+    assert_eq!(q.next(), None);
+}
+
+#[test]
+fn shuffle_keeps_current_first_and_is_reversible() {
+    let mut q = Queue::with_seed(7);
+    ctx(&mut q, 10, 3);
+    q.set_shuffle(true, &HashSet::new());
+    assert_eq!(q.current().unwrap().id, "t3");
+    let mut seen: Vec<String> = ids(&q.upcoming());
+    assert_eq!(seen.len(), 9);
+    seen.sort();
+    assert!(!seen.contains(&"t3".to_string()));
+    q.set_shuffle(false, &HashSet::new());
+    assert_eq!(ids(&q.upcoming()), ["t4", "t5", "t6", "t7", "t8", "t9"]);
+}
+
+#[test]
+fn shuffle_pushes_recent_tracks_to_the_end() {
+    let recent: HashSet<String> = ["fake:t1", "fake:t2"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 6, 0);
+    q.set_shuffle(true, &recent);
+    let up = ids(&q.upcoming());
+    let tail: HashSet<&str> = up[up.len() - 2..].iter().map(|s| s.as_str()).collect();
+    assert_eq!(tail, ["t1", "t2"].into_iter().collect());
+}

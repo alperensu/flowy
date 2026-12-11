@@ -1,0 +1,714 @@
+//! The playback controller: turns UI commands and audio engine events into queue moves,
+//! stream resolution, history records and `CoreEvent`s.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crossbeam_channel::{Receiver, Sender};
+use flowy_audio::{AudioHandle, PlaybackState, PlayerCommand, PlayerEvent};
+use flowy_plugin_api::{
+    AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
+    ProviderResult, Track, with_timeout,
+};
+use flowy_store::Store;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use crate::queue::{Queue, QueueSource, track_key};
+use crate::sleep::{SleepState, SleepTimer};
+use crate::state::{AppCommand, CoreEvent, NowPlaying};
+
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
+const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
+const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
+/// "Prev" restarts the current track when it is past this position.
+const PREV_RESTART_MS: u64 = 3000;
+/// History counts after this much listening, or half of the track.
+const HISTORY_MS: u64 = 30_000;
+/// Position jumps bigger than this (seeks) do not count as listening.
+const MAX_LISTEN_STEP_MS: u64 = 3000;
+/// Stop skipping unplayable tracks after this many in a row.
+const MAX_SKIPS: u32 = 5;
+
+/// Where the controller sends audio commands; implemented for the real engine handle and by fakes in tests.
+pub trait AudioSink: Send + Sync {
+    fn send(&self, cmd: PlayerCommand);
+}
+
+impl AudioSink for AudioHandle {
+    fn send(&self, cmd: PlayerCommand) {
+        AudioHandle::send(self, cmd)
+    }
+}
+
+#[derive(Clone)]
+pub struct ControllerHandle {
+    tx: UnboundedSender<AppCommand>,
+}
+
+impl ControllerHandle {
+    pub fn send(&self, cmd: AppCommand) {
+        let _ = self.tx.send(cmd);
+    }
+}
+
+enum Internal {
+    Resolved {
+        epoch: u64,
+        start_ms: u64,
+        autoplay: bool,
+        result: ProviderResult<Vec<AudioStream>>,
+    },
+    Preload {
+        epoch: u64,
+        key: String,
+        result: ProviderResult<Vec<AudioStream>>,
+    },
+    Lyrics {
+        epoch: u64,
+        lyrics: Option<Lyrics>,
+    },
+    Radio {
+        seed: Track,
+        result: ProviderResult<Vec<Track>>,
+    },
+}
+
+pub struct Controller {
+    queue: Queue,
+    sink: Arc<dyn AudioSink>,
+    meta: Arc<dyn MetadataProvider>,
+    audio_src: Arc<dyn AudioProvider>,
+    lyrics: Arc<dyn LyricsProvider>,
+    store: Store,
+    events: Sender<CoreEvent>,
+    internal_tx: UnboundedSender<Internal>,
+
+    state: PlaybackState,
+    volume: f32,
+    private_session: bool,
+    liked: bool,
+    sleep: SleepState,
+
+    /// Bumped for every new current track (guards lyrics and preloads).
+    track_gen: u64,
+    /// Bumped for every Load (guards stream resolution).
+    load_gen: u64,
+    position_ms: u64,
+    duration_ms: Option<u64>,
+    last_pos: u64,
+    listened_ms: u64,
+    recorded: bool,
+    near_end_seen: bool,
+    /// Key of the track whose stream sits in the engine's preload slot.
+    preload_key: Option<String>,
+    skips: u32,
+}
+
+struct Wiring {
+    core: Controller,
+    cmd_rx: UnboundedReceiver<AppCommand>,
+    player_rx: UnboundedReceiver<PlayerEvent>,
+    internal_rx: UnboundedReceiver<Internal>,
+}
+
+impl Controller {
+    #[allow(clippy::new_ret_no_self)]
+    /// Starts the controller on its own thread (with its own small tokio runtime).
+    pub fn new(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        audio: AudioHandle,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        Self::new_with_sink(meta, audio_src, lyrics, Arc::new(audio), events, store)
+    }
+
+    /// Like [`Controller::new`] with any audio sink.
+    pub fn new_with_sink(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store);
+        std::thread::Builder::new()
+            .name("flowy-core".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .expect("tokio runtime");
+                rt.block_on(w.run());
+            })
+            .expect("spawn core thread");
+        (handle, rx)
+    }
+
+    /// Starts the controller as a task on the current tokio runtime.
+    pub fn spawn(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store);
+        tokio::spawn(w.run());
+        (handle, rx)
+    }
+
+    fn wire(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+    ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
+        let (cmd_tx, cmd_rx) = unbounded_channel();
+        let (player_tx, player_rx) = unbounded_channel();
+        let (internal_tx, internal_rx) = unbounded_channel();
+        let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
+        // Bridge the blocking engine channel into the async loop.
+        std::thread::Builder::new()
+            .name("flowy-core-events".into())
+            .spawn(move || {
+                while let Ok(ev) = events.recv() {
+                    if player_tx.send(ev).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn event bridge");
+        let core = Controller {
+            queue: Queue::new(),
+            sink,
+            meta,
+            audio_src,
+            lyrics,
+            store,
+            events: ev_tx,
+            internal_tx,
+            state: PlaybackState::Stopped,
+            volume: 1.0,
+            private_session: false,
+            liked: false,
+            sleep: SleepState::Off,
+            track_gen: 0,
+            load_gen: 0,
+            position_ms: 0,
+            duration_ms: None,
+            last_pos: 0,
+            listened_ms: 0,
+            recorded: false,
+            near_end_seen: false,
+            preload_key: None,
+            skips: 0,
+        };
+        (
+            Wiring {
+                core,
+                cmd_rx,
+                player_rx,
+                internal_rx,
+            },
+            ControllerHandle { tx: cmd_tx },
+            ev_rx,
+        )
+    }
+}
+
+impl Wiring {
+    async fn run(self) {
+        let Wiring {
+            mut core,
+            mut cmd_rx,
+            mut player_rx,
+            mut internal_rx,
+        } = self;
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let deadline = core.sleep.deadline();
+            tokio::select! {
+                cmd = cmd_rx.recv() => match cmd {
+                    Some(c) => core.on_command(c),
+                    None => break,
+                },
+                Some(ev) = player_rx.recv() => core.on_player(ev),
+                Some(i) = internal_rx.recv() => core.on_internal(i),
+                _ = async {
+                    match deadline {
+                        Some(d) => tokio::time::sleep_until(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if deadline.is_some() => core.on_sleep_fired(),
+                _ = tick.tick(), if deadline.is_some() => {
+                    core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
+                }
+            }
+        }
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The engine decodes AAC only; resolve results come sorted AAC-first.
+fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
+    streams.into_iter().find(|s| s.codec == AudioCodec::Aac)
+}
+
+impl Controller {
+    fn emit(&self, ev: CoreEvent) {
+        let _ = self.events.send(ev);
+    }
+
+    fn toast(&self, msg: &str) {
+        self.emit(CoreEvent::Toast(msg.to_string()));
+    }
+
+    fn emit_now_playing(&self) {
+        self.emit(CoreEvent::NowPlaying(NowPlaying {
+            track: self.queue.current().cloned(),
+            state: self.state,
+            repeat: self.queue.repeat(),
+            shuffle: self.queue.shuffle(),
+            volume: self.volume,
+            liked: self.liked,
+            private_session: self.private_session,
+        }));
+    }
+
+    fn emit_queue(&self) {
+        self.emit(CoreEvent::QueueChanged(self.queue.upcoming()));
+    }
+
+    // ---- commands -------------------------------------------------------------------------
+
+    fn on_command(&mut self, cmd: AppCommand) {
+        match cmd {
+            AppCommand::PlayContext {
+                tracks,
+                start,
+                source,
+            } => {
+                if start >= tracks.len() {
+                    return;
+                }
+                self.queue.set_context(tracks, start, source);
+                self.skips = 0;
+                self.enter_current(true);
+            }
+            AppCommand::PlayTrack(t) => {
+                self.queue.set_context(vec![t], 0, QueueSource::Single);
+                self.skips = 0;
+                self.enter_current(true);
+            }
+            AppCommand::AddNext(t) => {
+                self.queue.add_next(t);
+                self.queue_mutated();
+            }
+            AppCommand::AddLast(t) => {
+                self.queue.add_last(t);
+                self.queue_mutated();
+            }
+            AppCommand::Next => {
+                self.skips = 0;
+                self.advance();
+            }
+            AppCommand::Prev => {
+                if self.position_ms > PREV_RESTART_MS {
+                    self.sink.send(PlayerCommand::Seek(0));
+                } else if self.queue.prev().is_some() {
+                    self.skips = 0;
+                    self.enter_current(true);
+                } else {
+                    self.sink.send(PlayerCommand::Seek(0));
+                }
+            }
+            AppCommand::TogglePlay => match self.state {
+                PlaybackState::Playing => self.sink.send(PlayerCommand::Pause),
+                PlaybackState::Paused => self.sink.send(PlayerCommand::Play),
+                PlaybackState::Stopped => {
+                    if self.queue.current().is_some() {
+                        self.enter_current(true);
+                    }
+                }
+            },
+            AppCommand::Seek(ms) => self.sink.send(PlayerCommand::Seek(ms)),
+            AppCommand::SetVolume(v) => {
+                self.volume = v.clamp(0.0, 1.0);
+                self.sink.send(PlayerCommand::SetVolume(self.volume));
+                self.emit_now_playing();
+            }
+            AppCommand::SetRepeat(r) => {
+                self.queue.set_repeat(r);
+                self.emit_now_playing();
+                self.queue_mutated();
+            }
+            AppCommand::SetShuffle(on) => {
+                let recent = self
+                    .store
+                    .played_since(now_unix() - RECENT_WINDOW_SECS)
+                    .unwrap_or_default();
+                self.queue.set_shuffle(on, &recent);
+                self.emit_now_playing();
+                self.queue_mutated();
+            }
+            AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
+            AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
+            AppCommand::StartRadio(seed) => self.start_radio(seed),
+            AppCommand::ToggleLike(t) => self.toggle_like(t),
+            AppCommand::SetPrivateSession(on) => {
+                self.private_session = on;
+                self.emit_now_playing();
+            }
+            AppCommand::SetSleepTimer(t) => self.set_sleep(t),
+            AppCommand::RemoveUpcoming(i) => {
+                self.queue.remove_upcoming(i);
+                self.queue_mutated();
+            }
+            AppCommand::MoveUpcoming(from, to) => {
+                self.queue.move_upcoming(from, to);
+                self.queue_mutated();
+            }
+            AppCommand::ClearUpcoming => {
+                self.queue.clear_upcoming();
+                self.queue_mutated();
+            }
+        }
+    }
+
+    fn start_radio(&self, seed: Track) {
+        let meta = self.meta.clone();
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let result = with_timeout(RADIO_TIMEOUT, meta.radio(&seed.id)).await;
+            let _ = tx.send(Internal::Radio { seed, result });
+        });
+    }
+
+    fn toggle_like(&mut self, t: Track) {
+        let liked = match self.store.is_liked(&t.provider, &t.id) {
+            Ok(l) => l,
+            Err(_) => {
+                self.toast("Beğeni durumu okunamadı");
+                return;
+            }
+        };
+        let res = if liked {
+            self.store.unlike(&t.provider, &t.id)
+        } else {
+            self.store.like(&t)
+        };
+        if res.is_err() {
+            self.toast("Beğeni kaydedilemedi");
+            return;
+        }
+        let key = track_key(&t);
+        let now = !liked;
+        if self.queue.current().map(track_key).as_deref() == Some(key.as_str()) {
+            self.liked = now;
+            self.emit_now_playing();
+        }
+        self.emit(CoreEvent::LikedChanged { key, liked: now });
+    }
+
+    fn set_sleep(&mut self, t: Option<SleepTimer>) {
+        self.sleep = SleepState::from_timer(t);
+        match self.sleep {
+            SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
+            SleepState::At(_) => self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms())),
+            SleepState::EndOfTrack => {
+                let left = self
+                    .duration_ms
+                    .map(|d| d.saturating_sub(self.position_ms))
+                    .unwrap_or(0);
+                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+            }
+        }
+    }
+
+    fn on_sleep_fired(&mut self) {
+        self.sleep = SleepState::Off;
+        self.sink.send(PlayerCommand::Pause);
+        self.emit(CoreEvent::SleepTimerChanged(None));
+    }
+
+    // ---- track flow -----------------------------------------------------------------------
+
+    /// Moves to the next queue track and loads it (stops at the end of the queue).
+    fn advance(&mut self) {
+        match self.queue.next() {
+            Some(_) => self.enter_current(true),
+            None => {
+                self.sink.send(PlayerCommand::Stop);
+                self.state = PlaybackState::Stopped;
+                self.emit_now_playing();
+            }
+        }
+    }
+
+    /// The queue's current track just became the playing one: reset per-track state, announce
+    /// it, fetch lyrics, and (if `load`) resolve and load its stream.
+    fn enter_current(&mut self, load: bool) {
+        let Some(track) = self.queue.current().cloned() else {
+            return;
+        };
+        self.track_gen += 1;
+        self.load_gen += 1;
+        self.position_ms = 0;
+        self.last_pos = 0;
+        self.listened_ms = 0;
+        self.recorded = false;
+        self.duration_ms = track.duration_ms;
+        self.near_end_seen = false;
+        self.preload_key = None;
+        self.liked = self
+            .store
+            .is_liked(&track.provider, &track.id)
+            .unwrap_or(false);
+        self.emit_now_playing();
+        self.emit_queue();
+        self.emit(CoreEvent::Lyrics(None));
+        self.spawn_lyrics(track.clone());
+        if load {
+            self.spawn_resolve(track, 0);
+        }
+    }
+
+    fn spawn_resolve(&self, track: Track, start_ms: u64) {
+        let src = self.audio_src.clone();
+        let tx = self.internal_tx.clone();
+        let epoch = self.load_gen;
+        tokio::spawn(async move {
+            let result = with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&track)).await;
+            let _ = tx.send(Internal::Resolved {
+                epoch,
+                start_ms,
+                autoplay: true,
+                result,
+            });
+        });
+    }
+
+    fn spawn_lyrics(&self, track: Track) {
+        let p = self.lyrics.clone();
+        let tx = self.internal_tx.clone();
+        let epoch = self.track_gen;
+        tokio::spawn(async move {
+            let lyrics = with_timeout(LYRICS_TIMEOUT, p.lyrics(&track))
+                .await
+                .ok()
+                .flatten();
+            let _ = tx.send(Internal::Lyrics { epoch, lyrics });
+        });
+    }
+
+    fn request_preload(&self) {
+        if self.sleep == SleepState::EndOfTrack {
+            return;
+        }
+        let Some(next) = self.queue.peek_next() else {
+            return;
+        };
+        let src = self.audio_src.clone();
+        let tx = self.internal_tx.clone();
+        let epoch = self.track_gen;
+        let key = track_key(&next);
+        tokio::spawn(async move {
+            let result = with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await;
+            let _ = tx.send(Internal::Preload { epoch, key, result });
+        });
+    }
+
+    /// The upcoming list changed: tell the UI and fix the engine's preload slot if needed.
+    fn queue_mutated(&mut self) {
+        self.emit_queue();
+        let want = self.queue.peek_next().map(|t| track_key(&t));
+        if self.preload_key != want {
+            self.preload_key = None;
+            if self.near_end_seen {
+                self.request_preload();
+            }
+        }
+    }
+
+    fn on_unplayable(&mut self) {
+        self.skips += 1;
+        if self.skips >= MAX_SKIPS {
+            self.toast("Çalınabilir şarkı bulunamadı");
+            self.sink.send(PlayerCommand::Stop);
+            self.state = PlaybackState::Stopped;
+            self.emit_now_playing();
+            return;
+        }
+        self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor");
+        self.advance();
+    }
+
+    // ---- engine events --------------------------------------------------------------------
+
+    fn on_player(&mut self, ev: PlayerEvent) {
+        match ev {
+            PlayerEvent::State(s) => {
+                self.state = s;
+                self.emit_now_playing();
+            }
+            PlayerEvent::Position { ms, duration_ms } => self.on_position(ms, duration_ms),
+            PlayerEvent::NearEnd { .. } => {
+                self.near_end_seen = true;
+                if self.preload_key.is_none() {
+                    self.request_preload();
+                }
+            }
+            PlayerEvent::TrackEnded => self.on_track_ended(),
+            PlayerEvent::StreamExpired { at_ms } => {
+                let Some(track) = self.queue.current().cloned() else {
+                    return;
+                };
+                self.load_gen += 1;
+                self.preload_key = None;
+                self.near_end_seen = false;
+                self.last_pos = at_ms;
+                self.position_ms = at_ms;
+                self.spawn_resolve(track, at_ms);
+            }
+            PlayerEvent::Error(_) => self.toast("Oynatma sırasında bir hata oluştu"),
+            PlayerEvent::Buffering(_) | PlayerEvent::DeviceChanged => {}
+        }
+    }
+
+    fn on_position(&mut self, ms: u64, duration_ms: Option<u64>) {
+        if ms >= self.last_pos && ms - self.last_pos <= MAX_LISTEN_STEP_MS {
+            self.listened_ms += ms - self.last_pos;
+        }
+        self.last_pos = ms;
+        self.position_ms = ms;
+        if duration_ms.is_some() {
+            self.duration_ms = duration_ms;
+        }
+        self.maybe_record();
+        self.emit(CoreEvent::Position {
+            ms,
+            duration_ms: self.duration_ms,
+        });
+    }
+
+    fn maybe_record(&mut self) {
+        if self.recorded || self.private_session {
+            return;
+        }
+        let half = self
+            .duration_ms
+            .is_some_and(|d| d > 0 && self.listened_ms * 2 >= d);
+        if self.listened_ms >= HISTORY_MS || half {
+            if let Some(t) = self.queue.current() {
+                let _ = self.store.record_play(t, now_unix());
+            }
+            self.recorded = true;
+        }
+    }
+
+    fn on_track_ended(&mut self) {
+        if self.sleep == SleepState::EndOfTrack {
+            self.sleep = SleepState::Off;
+            self.sink.send(PlayerCommand::Pause);
+            self.emit(CoreEvent::SleepTimerChanged(None));
+            // The next track becomes current but is not loaded; Play loads it.
+            if self.queue.next().is_some() {
+                self.enter_current(false);
+                self.state = PlaybackState::Stopped;
+                self.emit_now_playing();
+            }
+            return;
+        }
+        let Some(next) = self.queue.peek_next() else {
+            // End of the queue: the engine stops by itself.
+            self.state = PlaybackState::Stopped;
+            self.emit_now_playing();
+            return;
+        };
+        let preloaded = self.preload_key.as_deref() == Some(track_key(&next).as_str());
+        self.queue.next();
+        // A preloaded track is already playing in the engine (gapless); otherwise load it.
+        self.enter_current(!preloaded);
+    }
+
+    // ---- async results --------------------------------------------------------------------
+
+    fn on_internal(&mut self, i: Internal) {
+        match i {
+            Internal::Resolved {
+                epoch,
+                start_ms,
+                autoplay,
+                result,
+            } => {
+                if epoch != self.load_gen {
+                    return;
+                }
+                match result {
+                    Ok(streams) => match pick_stream(streams) {
+                        Some(stream) => {
+                            self.skips = 0;
+                            self.sink.send(PlayerCommand::Load {
+                                stream,
+                                start_ms,
+                                autoplay,
+                            });
+                        }
+                        None => self.on_unplayable(),
+                    },
+                    Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable) => {
+                        self.on_unplayable()
+                    }
+                    Err(_) => self.toast("Şarkı yüklenemedi, bağlantını kontrol et"),
+                }
+            }
+            Internal::Preload { epoch, key, result } => {
+                if epoch != self.track_gen
+                    || self.queue.peek_next().map(|t| track_key(&t)).as_deref()
+                        != Some(key.as_str())
+                {
+                    return;
+                }
+                if let Ok(streams) = result
+                    && let Some(stream) = pick_stream(streams)
+                {
+                    self.sink.send(PlayerCommand::Preload { stream });
+                    self.preload_key = Some(key);
+                }
+            }
+            Internal::Lyrics { epoch, lyrics } => {
+                if epoch == self.track_gen {
+                    self.emit(CoreEvent::Lyrics(lyrics));
+                }
+            }
+            Internal::Radio { seed, result } => match result {
+                Ok(mut tracks) if !tracks.is_empty() => {
+                    let seed_key = track_key(&seed);
+                    tracks.retain(|t| track_key(t) != seed_key);
+                    tracks.insert(0, seed);
+                    self.on_command(AppCommand::PlayContext {
+                        tracks,
+                        start: 0,
+                        source: QueueSource::Radio,
+                    });
+                }
+                _ => self.toast("Radyo başlatılamadı"),
+            },
+        }
+    }
+}

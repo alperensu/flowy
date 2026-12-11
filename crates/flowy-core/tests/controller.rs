@@ -1,0 +1,428 @@
+mod common;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::*;
+use crossbeam_channel::{Receiver, Sender};
+use flowy_audio::{PlaybackState, PlayerCommand, PlayerEvent};
+use flowy_core::{AppCommand, Controller, ControllerHandle, CoreEvent, QueueSource, SleepTimer};
+use flowy_plugin_api::ErrorKind;
+use flowy_store::Store;
+
+struct Rig {
+    handle: ControllerHandle,
+    events: Receiver<CoreEvent>,
+    player: Sender<PlayerEvent>,
+    sink: Arc<RecordingSink>,
+    audio: Arc<FakeAudio>,
+    store: Store,
+}
+
+fn rig_with(audio: Arc<FakeAudio>) -> Rig {
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    let store = Store::open_in_memory().unwrap();
+    let (handle, events) = Controller::new_with_sink(
+        Arc::new(FakeMeta),
+        audio.clone(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+    );
+    Rig {
+        handle,
+        events,
+        player,
+        sink,
+        audio,
+        store,
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(FakeAudio::new())
+}
+
+impl Rig {
+    fn play(&self, ids: &[&str]) {
+        self.handle.send(AppCommand::PlayContext {
+            tracks: ids.iter().map(|i| track(i)).collect(),
+            start: 0,
+            source: QueueSource::Search,
+        });
+    }
+
+    fn wait_event(&self, what: &str, pred: impl Fn(&CoreEvent) -> bool) -> CoreEvent {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(e) if pred(&e) => return e,
+                Ok(_) => {}
+                Err(_) => panic!("timed out waiting for {what}"),
+            }
+        }
+    }
+
+    fn positions(&self, upto_ms: u64) {
+        let mut ms = 0;
+        while ms <= upto_ms {
+            self.player
+                .send(PlayerEvent::Position {
+                    ms,
+                    duration_ms: Some(100_000),
+                })
+                .unwrap();
+            ms += 1000;
+        }
+    }
+}
+
+#[test]
+fn play_context_loads_the_aac_stream_of_the_first_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    let load = r
+        .sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    match load {
+        PlayerCommand::Load {
+            stream,
+            start_ms,
+            autoplay,
+        } => {
+            assert_eq!(stream.url, "https://fake/a.m4a");
+            assert_eq!(start_ms, 0);
+            assert!(autoplay);
+        }
+        _ => unreachable!(),
+    }
+    r.wait_event("lyrics", |e| matches!(e, CoreEvent::Lyrics(Some(_))));
+}
+
+#[test]
+fn near_end_preloads_the_next_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 15_000,
+        })
+        .unwrap();
+    let c = r
+        .sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
+    match c {
+        PlayerCommand::Preload { stream } => assert_eq!(stream.url, "https://fake/b.m4a"),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn track_ended_after_preload_does_not_reload() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    let e = r.wait_event(
+        "now playing b",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+    drop(e);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
+}
+
+#[test]
+fn track_ended_without_preload_loads_the_next_track() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+}
+
+#[test]
+fn stream_expired_resolves_again_and_resumes_at_position() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::StreamExpired { at_ms: 61_000 })
+        .unwrap();
+    let c = r.sink.wait_for("reload", |c| {
+        matches!(
+            c,
+            PlayerCommand::Load {
+                start_ms: 61_000,
+                ..
+            }
+        )
+    });
+    match c {
+        PlayerCommand::Load {
+            autoplay, stream, ..
+        } => {
+            assert!(autoplay);
+            assert_eq!(stream.url, "https://fake/a.m4a");
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(r.audio.calls_for("a"), 2);
+}
+
+#[test]
+fn unplayable_track_toasts_and_moves_on() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Unavailable);
+    let r = rig_with(audio);
+    r.play(&["a", "b"]);
+    r.wait_event(
+        "toast",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Bu şarkı çalınamadı, sıradakine geçiliyor"),
+    );
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert_eq!(r.sink.loads(), ["https://fake/b.m4a"]);
+}
+
+#[test]
+fn skipping_gives_up_after_repeated_failures() {
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        audio.fail(id, ErrorKind::NotFound);
+    }
+    let r = rig_with(audio);
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(&["a", "b", "c", "d", "e", "f"]);
+    r.wait_event(
+        "give up",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Çalınabilir şarkı bulunamadı"),
+    );
+    r.sink
+        .wait_for("stop", |c| matches!(c, PlayerCommand::Stop));
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
+fn network_error_does_not_skip() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Network);
+    let r = rig_with(audio);
+    r.play(&["a", "b"]);
+    r.wait_event("toast", |e| matches!(e, CoreEvent::Toast(_)));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
+fn history_is_recorded_after_30_seconds() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.positions(31_000);
+    r.wait_event("last position", |e| {
+        matches!(e, CoreEvent::Position { ms: 31_000, .. })
+    });
+    let played = r.store.played_since(0).unwrap();
+    assert!(played.contains("fake:a"), "{played:?}");
+}
+
+#[test]
+fn history_is_recorded_after_half_of_a_short_track() {
+    let r = rig();
+    r.handle.send(AppCommand::PlayTrack({
+        let mut t = track("short");
+        t.duration_ms = Some(20_000);
+        t
+    }));
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let mut ms = 0;
+    while ms <= 10_000 {
+        r.player
+            .send(PlayerEvent::Position {
+                ms,
+                duration_ms: Some(20_000),
+            })
+            .unwrap();
+        ms += 1000;
+    }
+    r.wait_event("pos", |e| {
+        matches!(e, CoreEvent::Position { ms: 10_000, .. })
+    });
+    assert!(r.store.played_since(0).unwrap().contains("fake:short"));
+}
+
+#[test]
+fn private_session_records_nothing() {
+    let r = rig();
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.positions(60_000);
+    r.wait_event("last position", |e| {
+        matches!(e, CoreEvent::Position { ms: 60_000, .. })
+    });
+    assert!(r.store.played_since(0).unwrap().is_empty());
+}
+
+#[test]
+fn seeking_does_not_count_as_listening() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    for ms in [0, 1000, 50_000, 51_000] {
+        r.player
+            .send(PlayerEvent::Position {
+                ms,
+                duration_ms: Some(1_000_000),
+            })
+            .unwrap();
+    }
+    r.wait_event("pos", |e| {
+        matches!(e, CoreEvent::Position { ms: 51_000, .. })
+    });
+    assert!(r.store.played_since(0).unwrap().is_empty());
+}
+
+#[test]
+fn end_of_track_sleep_timer_pauses_and_does_not_load_next() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle
+        .send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    r.wait_event("timer set", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
+    });
+    // No preload while an end-of-track timer is armed.
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        })
+        .unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink
+        .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
+    r.wait_event("timer cleared", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(None))
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Preload { .. }))
+    );
+}
+
+#[test]
+fn prev_restarts_after_three_seconds_else_goes_back() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 5_000,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("pos", |e| {
+        matches!(e, CoreEvent::Position { ms: 5_000, .. })
+    });
+    r.handle.send(AppCommand::Prev);
+    r.sink
+        .wait_for("seek 0", |c| matches!(c, PlayerCommand::Seek(0)));
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 1_000,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("pos", |e| {
+        matches!(e, CoreEvent::Position { ms: 1_000, .. })
+    });
+    r.handle.send(AppCommand::Prev);
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.sink.loads().len() < 3 {
+        assert!(Instant::now() < end, "no reload of a");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(r.sink.loads()[2], "https://fake/a.m4a");
+}
+
+#[test]
+fn toggle_like_updates_store_and_emits() {
+    let r = rig();
+    r.handle.send(AppCommand::ToggleLike(track("a")));
+    r.wait_event(
+        "liked",
+        |e| matches!(e, CoreEvent::LikedChanged { key, liked: true } if key == "fake:a"),
+    );
+    assert!(r.store.is_liked("fake", "a").unwrap());
+    r.handle.send(AppCommand::ToggleLike(track("a")));
+    r.wait_event("unliked", |e| {
+        matches!(e, CoreEvent::LikedChanged { liked: false, .. })
+    });
+    assert!(!r.store.is_liked("fake", "a").unwrap());
+}
+
+#[test]
+fn radio_replaces_the_context_starting_with_the_seed() {
+    let r = rig();
+    r.handle.send(AppCommand::StartRadio(track("seed")));
+    r.sink.wait_for(
+        "load seed",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("seed.m4a")),
+    );
+    let e = r.wait_event(
+        "queue",
+        |e| matches!(e, CoreEvent::QueueChanged(q) if q.len() == 2),
+    );
+    if let CoreEvent::QueueChanged(q) = e {
+        assert_eq!(q[0].id, "seed-r1");
+    }
+}
+
+#[test]
+fn state_events_reach_now_playing() {
+    let r = rig();
+    r.play(&["a"]);
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+}

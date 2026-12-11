@@ -1,0 +1,67 @@
+//! Command and event types spoken between the UI and the core.
+
+use flowy_audio::PlaybackState;
+use flowy_plugin_api::{Lyrics, Track};
+
+use crate::queue::{QueueSource, RepeatMode};
+use crate::sleep::SleepTimer;
+
+#[derive(Debug, Clone)]
+pub enum AppCommand {
+    PlayContext {
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+    },
+    PlayTrack(Track),
+    AddNext(Track),
+    AddLast(Track),
+    Next,
+    Prev,
+    TogglePlay,
+    Seek(u64),
+    SetVolume(f32),
+    SetRepeat(RepeatMode),
+    SetShuffle(bool),
+    SetCrossfadeMs(u32),
+    SetNormalize(bool),
+    StartRadio(Track),
+    ToggleLike(Track),
+    SetPrivateSession(bool),
+    SetSleepTimer(Option<SleepTimer>),
+    RemoveUpcoming(usize),
+    MoveUpcoming(usize, usize),
+    ClearUpcoming,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlaying {
+    pub track: Option<Track>,
+    pub state: PlaybackState,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    pub volume: f32,
+    pub liked: bool,
+    pub private_session: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CoreEvent {
+    NowPlaying(NowPlaying),
+    Position {
+        ms: u64,
+        duration_ms: Option<u64>,
+    },
+    /// The upcoming tracks, in play order.
+    QueueChanged(Vec<Track>),
+    Lyrics(Option<Lyrics>),
+    LikedChanged {
+        key: String,
+        liked: bool,
+    },
+    /// User-visible message (Turkish).
+    Toast(String),
+    /// Remaining milliseconds, or `None` when no timer is set. For `EndOfTrack`, the remaining
+    /// time of the current track at the moment the timer was set (0 if unknown).
+    SleepTimerChanged(Option<u64>),
+}

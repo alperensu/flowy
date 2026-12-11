@@ -1,0 +1,181 @@
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use flowy_audio::PlayerCommand;
+use flowy_core::AudioSink;
+use flowy_plugin_api::*;
+
+pub fn track(id: &str) -> Track {
+    track_by(id, "Artist")
+}
+
+pub fn track_by(id: &str, artist: &str) -> Track {
+    Track {
+        provider: "fake".into(),
+        id: id.into(),
+        title: format!("Title {id}"),
+        artists: vec![ArtistRef {
+            id: None,
+            name: artist.into(),
+        }],
+        album: None,
+        duration_ms: Some(100_000),
+        thumbnails: vec![],
+        explicit: false,
+    }
+}
+
+pub fn stream(url: &str, codec: AudioCodec) -> AudioStream {
+    AudioStream {
+        url: url.into(),
+        codec,
+        bitrate: 128_000,
+        content_length: None,
+        expires_at: None,
+        loudness_db: None,
+        headers: vec![],
+    }
+}
+
+#[derive(Default)]
+pub struct RecordingSink {
+    pub cmds: Mutex<Vec<PlayerCommand>>,
+}
+
+impl AudioSink for RecordingSink {
+    fn send(&self, cmd: PlayerCommand) {
+        self.cmds.lock().unwrap().push(cmd);
+    }
+}
+
+impl RecordingSink {
+    pub fn snapshot(&self) -> Vec<PlayerCommand> {
+        self.cmds.lock().unwrap().clone()
+    }
+
+    /// Stream URLs of all `Load` commands so far.
+    pub fn loads(&self) -> Vec<String> {
+        self.snapshot()
+            .into_iter()
+            .filter_map(|c| match c {
+                PlayerCommand::Load { stream, .. } => Some(stream.url),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Polls (real time) until some command satisfies `pred`.
+    pub fn wait_for(&self, what: &str, pred: impl Fn(&PlayerCommand) -> bool) -> PlayerCommand {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(c) = self.snapshot().into_iter().find(|c| pred(c)) {
+                return c;
+            }
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}: {:?}",
+                self.snapshot()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+pub struct FakeAudio {
+    pub results: Mutex<HashMap<String, ProviderResult<Vec<AudioStream>>>>,
+    pub calls: Mutex<Vec<String>>,
+}
+
+impl FakeAudio {
+    /// Every track resolves to one AAC stream `https://fake/<id>.m4a` unless overridden.
+    pub fn new() -> Arc<FakeAudio> {
+        Arc::new(FakeAudio {
+            results: Mutex::new(HashMap::new()),
+            calls: Mutex::new(vec![]),
+        })
+    }
+
+    pub fn fail(&self, id: &str, kind: ErrorKind) {
+        self.results
+            .lock()
+            .unwrap()
+            .insert(id.into(), Err(ProviderError::new(kind, "fake")));
+    }
+
+    pub fn calls_for(&self, id: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == id)
+            .count()
+    }
+}
+
+#[async_trait]
+impl AudioProvider for FakeAudio {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    async fn resolve_streams(&self, t: &Track) -> ProviderResult<Vec<AudioStream>> {
+        self.calls.lock().unwrap().push(t.id.clone());
+        if let Some(r) = self.results.lock().unwrap().get(&t.id) {
+            return r.clone();
+        }
+        Ok(vec![
+            stream(&format!("https://fake/{}.m4a", t.id), AudioCodec::Aac),
+            stream(&format!("https://fake/{}.webm", t.id), AudioCodec::Opus),
+        ])
+    }
+}
+
+pub struct FakeMeta;
+
+#[async_trait]
+impl MetadataProvider for FakeMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, _: &str) -> ProviderResult<SearchResults> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn search_suggestions(&self, _: &str) -> ProviderResult<Vec<String>> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn album(&self, _: &str) -> ProviderResult<Album> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn artist(&self, _: &str) -> ProviderResult<Artist> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn playlist(&self, _: &str) -> ProviderResult<Playlist> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        Err(ProviderError::new(ErrorKind::Other, "unused"))
+    }
+    async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        Ok(vec![
+            track(seed),
+            track(&format!("{seed}-r1")),
+            track(&format!("{seed}-r2")),
+        ])
+    }
+}
+
+pub struct FakeLyrics;
+
+#[async_trait]
+impl LyricsProvider for FakeLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn lyrics(&self, _: &Track) -> ProviderResult<Option<Lyrics>> {
+        Ok(Some(Lyrics::Plain("la".into())))
+    }
+}
