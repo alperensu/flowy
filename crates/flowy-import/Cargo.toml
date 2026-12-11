@@ -10,9 +10,12 @@ flowy-ytmusic = { path = "../flowy-ytmusic" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 url.workspace = true
+# Deflate only (no bzip2/zstd/aes/time): the export ZIP is user-supplied and untrusted.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 keyring.workspace = true

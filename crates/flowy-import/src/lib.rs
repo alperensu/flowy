@@ -10,6 +10,7 @@ pub mod http;
 pub mod link;
 pub mod matching;
 pub mod spotify;
+pub mod spotify_export;
 mod types;
 
 use std::collections::HashMap;
