@@ -38,9 +38,9 @@ Bu referanslar bu oturumda canlı olarak açılıp ekran görüntüsüyle incele
 
 ## 5. Boşluk ve biçim
 
-- Boşluk ölçeği: **4 / 8 / 12 / 16 / 24 / 32**. Başka değer yok.
+- Boşluk ölçeği: **4 / 8 / 12 / 16 / 24 / 32**. Tek istisna: başlık ile alt satır arasındaki 2 px metin aralığı.
 - Pencere içi kenar boşluğu (yüzen paneller): 12.
-- Köşe yarıçapı: panel 16, kart 12, kapak 8 (küçük) / 12 (büyük), düğme tam yuvarlak.
+- Köşe yarıçapı: panel 16, kart 12, gezinme/liste satırı 8–10, kapak 8 (küçük) / 12 (büyük), düğme tam yuvarlak.
 - Kenar çubuğu 232 px; pencere genişliği 1100 px altında 68 px ikon rayına daralır (240 ms).
 - Çalar çubuğu 80 px yükseklik, tam genişlikte yüzen panel. 1000 px altında ses kaydırıcısı gizlenir, yalnız ses ikonu kalır.
 
@@ -57,7 +57,7 @@ Bu referanslar bu oturumda canlı olarak açılıp ekran görüntüsüyle incele
 - Süreler: `anim-fast` 160 ms (üzerine gelme, basma), `anim-med` 240 ms (sayfa geçişi, panel daralma), `anim-slow` 350 ms (kapak/vurgu geçişi). Zemin 400 ms.
 - Eğri: `cubic-bezier(0.2, 0.8, 0.2, 1)` her yerde.
 - Sayfa geçişi: yeni sayfa 24 px aşağıdan yukarı kayarak + solarak gelir (240 ms); eski sayfa yerinde 160 ms'de söner.
-- Basma: düğmeler 0.94 ölçeğe iner; kartlar üzerine gelince 1.03.
+- Basma: ikon ve oynat düğmeleri 0.92, metinli düğmeler 0.96 ölçeğe iner; oynat düğmesi üzerine gelince 1.04, kart kapağı 1.03.
 - Aktif gezinme göstergesi (3 px vurgu çubuğu) etkin öğede 0→16 px büyüyerek belirir.
 - Toast alttan 16 px kayarak gelir, 3 sn kalır.
 
@@ -69,6 +69,6 @@ Lucide 0.560.0 (`lucide-static`), çizgi kalınlığı 1.75'e indirildi (sakin g
 
 1. 1440×900 ve 900×700'de hiçbir metin taşmıyor, kesilen metin üç nokta ile bitiyor.
 2. Vurgu rengi koyu zeminde okunuyor, yeşile kaymıyor.
-3. Ekranda aynı anda en fazla iki blur alanı (kenar çubuğu, çalar çubuğu) + açıksa toast.
+3. Ekranda aynı anda en fazla üç blur alanı: kenar çubuğu, çalar çubuğu ve açıksa kuyruk çekmecesi (toast opak, blur yok).
 4. Türkçe karakterler doğru.
 5. Yasak klişelerden hiçbiri yok.

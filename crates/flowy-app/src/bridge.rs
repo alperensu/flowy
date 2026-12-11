@@ -377,11 +377,16 @@ impl Shell {
         let Some(loader) = &self.images else { return };
         // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
         self.state(|s| s.set_has_cover(false));
-        if let Some(th) = t.best_thumbnail(crate::images::COVER_PX) {
-            loader.request(key, &th.url, ImageKind::Cover);
-        }
-        if let Some(th) = t.best_thumbnail(400) {
-            loader.request(key, &th.url, ImageKind::Background);
+        match (
+            t.best_thumbnail(crate::images::COVER_PX),
+            t.best_thumbnail(400),
+        ) {
+            (Some(cover), Some(bg)) => {
+                loader.request(key, &cover.url, ImageKind::Cover);
+                loader.request(key, &bg.url, ImageKind::Background);
+            }
+            // Kapaksız şarkı: önceki şarkının vurgusu ve zemini kalmasın.
+            _ => self.clear_images(),
         }
     }
 
@@ -403,7 +408,17 @@ impl Shell {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let s = ui.global::<AppState>();
-        let Some(buf) = res.buffer else { return };
+        let Some(buf) = res.buffer else {
+            // Alınamadı: önceki şarkının vurgusu/zemini yerine varsayılanlar.
+            match res.kind {
+                ImageKind::Cover => ui.global::<Theme>().set_accent(rgb(DEFAULT_ACCENT)),
+                ImageKind::Background => {
+                    self.bg_has_image = false;
+                    s.set_has_bg(false);
+                }
+            }
+            return;
+        };
         let img = Image::from_rgba8(buf);
         match res.kind {
             ImageKind::Cover => {
