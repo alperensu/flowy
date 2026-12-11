@@ -1,0 +1,190 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Motion } from "../theme.slint";
+import { SearchState } from "../state.slint";
+import { IconButton } from "../components/buttons.slint";
+import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TextField, SectionTitle } from "../components/page_parts.slint";
+
+component SuggestionRow inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback clicked;
+    height: 40px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        x: 12px;
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: Theme.text-3;
+    }
+    Text {
+        x: 40px;
+        width: root.width - 52px;
+        text: root.text;
+        font-size: Theme.fs-13;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Ara: yazarken öneriler (250 ms gecikmeli), Enter ile sonuçlar, son aramalar.
+export component SearchPage inherits Rectangle {
+    property <bool> narrow: root.width < 720px;
+    property <bool> typing: field.has-focus && SearchState.suggestions.length > 0;
+
+    init => { field.focus-input(); }
+    // Rust odak ister (sayfa açılınca).
+    property <int> focus-seq: SearchState.focus-seq;
+    changed focus-seq => { field.focus-input(); }
+
+    VerticalLayout {
+        padding-left: Theme.sp-32;
+        padding-right: Theme.sp-16;
+        padding-top: Theme.sp-32;
+        spacing: Theme.sp-16;
+
+        PageTitle {
+            text: "Ara";
+        }
+
+        HorizontalLayout {
+            padding-right: Theme.sp-16;
+            field := TextField {
+                max-width: 640px;
+                icon: @image-url("../icons/search.svg");
+                placeholder: "Şarkı, sanatçı, albüm ya da liste ara";
+                text <=> SearchState.text;
+                edited(t) => { SearchState.edited(t); }
+                accepted(t) => { SearchState.submit(t); }
+            }
+        }
+
+        // Öneriler (yazarken)
+        if root.typing: VerticalLayout {
+            spacing: 2px;
+            for s in SearchState.suggestions: SuggestionRow {
+                text: s;
+                icon: @image-url("../icons/search.svg");
+                clicked => { SearchState.submit(s); }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        // Son aramalar (henüz arama yapılmadıysa ve kutu boşsa)
+        if !root.typing && SearchState.status == 0: VerticalLayout {
+            spacing: Theme.sp-8;
+            vertical-stretch: 1;
+            if SearchState.recent.length > 0: HorizontalLayout {
+                SectionTitle {
+                    text: "Son aramalar";
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Chip {
+                    text: "Temizle";
+                    clicked => { SearchState.clear-recent(); }
+                }
+            }
+            if SearchState.recent.length > 0: ListView {
+                vertical-stretch: 1;
+                for r in SearchState.recent: SuggestionRow {
+                    text: r;
+                    icon: @image-url("../icons/history.svg");
+                    clicked => { SearchState.submit(r); }
+                }
+            }
+            if SearchState.recent.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../icons/search.svg");
+                title: "Ne dinlemek istersin?";
+                body: "Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.";
+            }
+        }
+
+        if !root.typing && SearchState.status == 1: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: start;
+            padding-top: Theme.sp-16;
+            Text {
+                text: "Aranıyor…";
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+            }
+        }
+
+        if !root.typing && (SearchState.status == 3 || SearchState.status == 4): EmptyState {
+            vertical-stretch: 1;
+            icon: SearchState.status == 4 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/search-x.svg");
+            title: SearchState.status == 4 ? "Arama yapılamadı" : "Sonuç bulunamadı";
+            body: SearchState.status == 4 ? "Bağlantını kontrol edip yeniden dene." : "Farklı bir yazım ya da daha kısa bir sorgu dene.";
+            action: SearchState.status == 4 ? "Yeniden dene" : "";
+            act => { SearchState.submit(SearchState.result-query); }
+        }
+
+        if !root.typing && SearchState.status == 2: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.sp-12;
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                Chip {
+                    text: "Şarkılar " + SearchState.tab-counts[0];
+                    selected: SearchState.tab == 0;
+                    clicked => { SearchState.tab = 0; }
+                }
+                Chip {
+                    text: "Sanatçılar " + SearchState.tab-counts[1];
+                    selected: SearchState.tab == 1;
+                    clicked => { SearchState.tab = 1; }
+                }
+                Chip {
+                    text: "Albümler " + SearchState.tab-counts[2];
+                    selected: SearchState.tab == 2;
+                    clicked => { SearchState.tab = 2; }
+                }
+                Chip {
+                    text: "Listeler " + SearchState.tab-counts[3];
+                    selected: SearchState.tab == 3;
+                    clicked => { SearchState.tab = 3; }
+                }
+            }
+
+            if SearchState.tab == 0 && SearchState.tracks.length > 0: ListView {
+                vertical-stretch: 1;
+                for t[i] in SearchState.tracks: TrackTableRow {
+                    track: t;
+                    list: "search";
+                    index: i;
+                    show-album: !root.narrow;
+                }
+            }
+            if SearchState.tab == 1 && SearchState.artists.length > 0: CardGrid {
+                vertical-stretch: 1;
+                items: SearchState.artists;
+            }
+            if SearchState.tab == 2 && SearchState.albums.length > 0: CardGrid {
+                vertical-stretch: 1;
+                items: SearchState.albums;
+            }
+            if SearchState.tab == 3 && SearchState.playlists.length > 0: CardGrid {
+                vertical-stretch: 1;
+                items: SearchState.playlists;
+            }
+            if SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../icons/search-x.svg");
+                title: "Bu sekmede sonuç yok";
+                body: "Diğer sekmelere göz at.";
+            }
+        }
+    }
+}

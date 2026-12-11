@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_store::ImageCache;
@@ -175,15 +176,37 @@ pub struct ImageLoader {
 
 impl ImageLoader {
     /// `ImageCache` iş parçacığında kurulur (başlangıçtaki disk temizliği UI'yi bekletmez).
-    pub fn spawn(dir: PathBuf, on_done: impl Fn(ImageResult) + Send + 'static) -> ImageLoader {
+    /// Aynı önbelleği paylaşan küçük resim yükleyicisi de döner.
+    pub fn spawn(
+        dir: PathBuf,
+        on_done: impl Fn(ImageResult) + Send + 'static,
+        on_thumb: impl Fn(ThumbResult) + Send + Sync + 'static,
+    ) -> (ImageLoader, ThumbLoader) {
         let (tx, rx) = unbounded::<Job>();
+        let (ttx, trx) = unbounded::<ThumbJob>();
+        let generation = Arc::new(AtomicU64::new(0));
+        let tgen = generation.clone();
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
                 let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT));
+                let on_thumb = Arc::new(on_thumb);
+                for i in 0..THUMB_WORKERS {
+                    let (cache, trx, tgen, on_thumb) =
+                        (cache.clone(), trx.clone(), tgen.clone(), on_thumb.clone());
+                    let _ = std::thread::Builder::new()
+                        .name(format!("flowy-thumbs-{i}"))
+                        .spawn(move || run_thumbs(&cache, &trx, &tgen, &*on_thumb));
+                }
                 run(&cache, &rx, &on_done);
             });
-        ImageLoader { tx }
+        (
+            ImageLoader { tx },
+            ThumbLoader {
+                tx: ttx,
+                generation,
+            },
+        )
     }
 
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {
@@ -191,6 +214,81 @@ impl ImageLoader {
             key: key.to_string(),
             url: url.to_string(),
             kind,
+        });
+    }
+}
+
+/// Liste/kart küçük resimleri için paralel iş parçacığı sayısı (biri yavaşsa diğerleri sürer).
+const THUMB_WORKERS: usize = 3;
+
+struct ThumbJob {
+    url: String,
+    px: u32,
+    generation: u64,
+}
+
+/// Küçük resim sonucu. `buffer` yoksa alınamadı ya da istek eskidiği için atlandı.
+pub struct ThumbResult {
+    pub url: String,
+    pub px: u32,
+    pub buffer: Option<SharedPixelBuffer<Rgba8Pixel>>,
+    /// Yalnız büyük görsellerde (başlık rengi) hesaplanır.
+    pub accent: Option<(u8, u8, u8)>,
+}
+
+/// Bu boyuttaki istekler sayfa değişince atlanmaz ve vurgu rengi hesaplanır.
+pub const LARGE_PX: u32 = 480;
+
+/// Küçük resim yükleyici: istekler birleştirilmez, sayfa değişince (`bump`) eski sayfanın
+/// henüz başlamamış istekleri atlanır.
+#[derive(Clone)]
+pub struct ThumbLoader {
+    tx: Sender<ThumbJob>,
+    generation: Arc<AtomicU64>,
+}
+
+impl ThumbLoader {
+    pub fn request(&self, url: &str, px: u32) {
+        let _ = self.tx.send(ThumbJob {
+            url: url.to_string(),
+            px,
+            generation: self.generation.load(Ordering::Relaxed),
+        });
+    }
+
+    /// Sayfa değişti: kuyruktaki eski istekler atlanır.
+    pub fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn run_thumbs(
+    cache: &ImageCache,
+    rx: &Receiver<ThumbJob>,
+    generation: &AtomicU64,
+    on_done: &(dyn Fn(ThumbResult) + Send + Sync),
+) {
+    while let Ok(job) = rx.recv() {
+        let stale = job.px != LARGE_PX && job.generation < generation.load(Ordering::Relaxed);
+        let (buffer, accent) = if stale {
+            (None, None)
+        } else {
+            match cache.get_or_fetch(&job.url, job.px) {
+                Ok(img) => {
+                    let accent = (job.px == LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
+                    (Some(to_buffer(&img)), accent)
+                }
+                Err(e) => {
+                    crate::warn(format!("küçük resim alınamadı: {e:#}"));
+                    (None, None)
+                }
+            }
+        };
+        on_done(ThumbResult {
+            url: job.url,
+            px: job.px,
+            buffer,
+            accent,
         });
     }
 }

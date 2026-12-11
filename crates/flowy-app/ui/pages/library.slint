@@ -1,0 +1,112 @@
+import { Theme } from "../theme.slint";
+import { LibraryState } from "../state.slint";
+import { PageTitle, Chip, EmptyState, CardGrid, ActionButton } from "../components/page_parts.slint";
+
+// Kütüphane: beğenilenler, listeler, klasörler, sabitlenenler; filtre çipleri ve sıralama.
+export component LibraryPage inherits Rectangle {
+    property <bool> narrow: root.width < 760px;
+
+    VerticalLayout {
+        padding-left: Theme.sp-32;
+        padding-right: Theme.sp-16;
+        padding-top: Theme.sp-32;
+        spacing: Theme.sp-16;
+
+        HorizontalLayout {
+            spacing: Theme.sp-12;
+            padding-right: Theme.sp-16;
+            PageTitle {
+                text: LibraryState.in-folder ? LibraryState.folder-name : "Kütüphane";
+                sub: LibraryState.in-folder ? "Klasör" : "";
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if LibraryState.in-folder: VerticalLayout {
+                alignment: center;
+                ActionButton {
+                    icon: @image-url("../icons/chevron-left.svg");
+                    text: "Kütüphaneye dön";
+                    clicked => { LibraryState.close-folder(); }
+                }
+            }
+            if !LibraryState.in-folder: VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    ActionButton {
+                        icon: @image-url("../icons/plus.svg");
+                        text: root.narrow ? "" : "Yeni liste";
+                        accessible-label: "Yeni liste";
+                        clicked => { LibraryState.new-playlist(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/folder-plus.svg");
+                        text: root.narrow ? "" : "Yeni klasör";
+                        accessible-label: "Yeni klasör";
+                        clicked => { LibraryState.new-folder(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/list-plus.svg");
+                        text: root.narrow ? "" : "Beğenilenlerden liste yap";
+                        accessible-label: "Beğenilenlerden liste yap";
+                        enabled: LibraryState.liked-count > 0;
+                        clicked => { LibraryState.from-liked(); }
+                    }
+                }
+            }
+        }
+
+        if !LibraryState.in-folder: HorizontalLayout {
+            spacing: Theme.sp-8;
+            padding-right: Theme.sp-16;
+            Chip {
+                text: "Listeler";
+                selected: LibraryState.filter == 1;
+                clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
+            }
+            Chip {
+                text: "Sanatçılar";
+                selected: LibraryState.filter == 2;
+                clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
+            }
+            Chip {
+                text: "Albümler";
+                selected: LibraryState.filter == 3;
+                clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "Sırala";
+                font-size: Theme.fs-12;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            Chip {
+                text: "Son";
+                selected: LibraryState.sort == 0;
+                clicked => { LibraryState.set-sort(0); }
+            }
+            Chip {
+                text: "Alfabetik";
+                selected: LibraryState.sort == 1;
+                clicked => { LibraryState.set-sort(1); }
+            }
+            Chip {
+                text: "Oluşturulma";
+                selected: LibraryState.sort == 2;
+                clicked => { LibraryState.set-sort(2); }
+            }
+        }
+
+        if LibraryState.status == 1: CardGrid {
+            vertical-stretch: 1;
+            items: LibraryState.items;
+        }
+        if LibraryState.status == 3: EmptyState {
+            vertical-stretch: 1;
+            icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
+            title: LibraryState.in-folder ? "Bu klasör boş" : LibraryState.filter == 2 ? "Henüz sanatçı yok" : "Henüz albüm yok";
+            body: LibraryState.in-folder ? "Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin." : "Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.";
+        }
+        if LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
+    }
+}

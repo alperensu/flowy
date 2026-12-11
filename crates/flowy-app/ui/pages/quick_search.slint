@@ -1,0 +1,158 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Motion } from "../theme.slint";
+import { PaletteState, Pages, PaletteItem } from "../state.slint";
+import { GlassPanel } from "../components/glass.slint";
+import { TextField } from "../components/page_parts.slint";
+
+component PaletteRow inherits Rectangle {
+    in property <PaletteItem> item;
+    in property <bool> selected;
+    callback clicked;
+    callback hovered;
+    height: 48px;
+    border-radius: 10px;
+    background: root.selected ? Theme.pressed : transparent;
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: list-item;
+    accessible-label: root.item.kind + ": " + root.item.title;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    init => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: root.item.kind == "Sanatçı" ? 18px : 6px;
+            clip: true;
+            background: #ffffff0d;
+            Image {
+                source: root.item.art;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-size: Theme.fs-13;
+                font-weight: root.selected ? 600 : 400;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if root.item.subtitle != "": Text {
+                text: root.item.subtitle;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.item.kind;
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 0;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+        moved => { root.hovered(); }
+    }
+}
+
+// Hızlı arama paleti (Ctrl+K): ortada cam modal; ok tuşları ile seç, Enter ile çal/aç, Esc kapat.
+export component QuickSearch inherits Rectangle {
+    // Arka plan karartma; dışarı tıklayınca kapanır.
+    background: #00000066;
+    TouchArea {
+        clicked => { PaletteState.close(); }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                PaletteState.close();
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                PaletteState.move(1);
+                list.ensure-row-visible(max(0, PaletteState.selected), ScrollBehavior.smooth);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                PaletteState.move(-1);
+                list.ensure-row-visible(max(0, PaletteState.selected), ScrollBehavior.smooth);
+                return accept;
+            }
+            if e.text == Key.Return {
+                PaletteState.activate(PaletteState.selected);
+                return accept;
+            }
+            reject
+        }
+
+        panel := GlassPanel {
+            elevated: true;
+            width: min(640px, root.width - 64px);
+            height: min(480px, root.height - 120px);
+            x: (root.width - self.width) / 2;
+            y: max(40px, root.height * 0.14);
+
+            // Panelin içindeki tıklamalar karartmaya geçmesin.
+            TouchArea { }
+
+            VerticalLayout {
+                padding: Theme.sp-12;
+                spacing: Theme.sp-8;
+
+                field := TextField {
+                    icon: @image-url("../icons/search.svg");
+                    placeholder: "Hızlı ara: şarkı, sanatçı, albüm";
+                    text <=> PaletteState.text;
+                    edited(t) => { PaletteState.edited(t); }
+                    init => { self.focus-input(); }
+                }
+
+                if PaletteState.status != 2: VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: PaletteState.status == 0 ? "Yazmaya başla. ↑ ↓ ile seç, Enter ile çal ya da aç, Esc ile kapat." : PaletteState.status == 1 ? "Aranıyor…" : PaletteState.status == 3 ? "Sonuç bulunamadı" : "Arama yapılamadı. Bağlantını kontrol et.";
+                        font-size: Theme.fs-13;
+                        color: Theme.text-2;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                list := ListView {
+                    vertical-stretch: PaletteState.status == 2 ? 1 : 0;
+                    visible: PaletteState.status == 2;
+                    for it[i] in PaletteState.items: PaletteRow {
+                        item: it;
+                        selected: i == PaletteState.selected;
+                        clicked => { PaletteState.activate(i); }
+                        hovered => { PaletteState.selected = i; }
+                    }
+                }
+            }
+        }
+    }
+}

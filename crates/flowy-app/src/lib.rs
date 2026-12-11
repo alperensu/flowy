@@ -5,6 +5,8 @@ slint::include_modules!();
 pub mod backend;
 pub mod bridge;
 pub mod images;
+pub mod meta;
+pub mod pages;
 pub mod window;
 
 /// Ayar anahtarları (`Store::get`/`set`).
@@ -20,6 +22,9 @@ pub mod keys {
     /// `bool`: OpenGL bu makinede başlatılamadı; software çizim kalıcı olarak kullanılır.
     pub const GL_FAILED: &str = "ui.gl_failed";
 }
+
+/// `Store` iş parçacığında sırayla çalışan iş.
+pub type StoreJob = Box<dyn FnOnce(&flowy_store::Store) + Send>;
 
 /// Uyarı kaydı (stderr). Kullanıcıya gösterilmez; sunucu metni yalnız burada görünür.
 pub fn warn(msg: impl std::fmt::Display) {

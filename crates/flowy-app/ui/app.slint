@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "theme.slint";
-import { AppState, Page, NowPlayingView, SidebarItem, QueueItem } from "state.slint";
+import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState } from "state.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
 import { Card } from "components/cards.slint";
@@ -7,12 +7,22 @@ import { ListRow } from "components/list.slint";
 import { Slider } from "components/slider.slint";
 import { Toast } from "components/toast.slint";
 import { Background } from "shell/background.slint";
-import { Router, PageSlot, PagePlaceholder } from "shell/router.slint";
+import { Router, PageSlot } from "shell/router.slint";
+import { HomePage } from "pages/home.slint";
+import { SearchPage } from "pages/search.slint";
+import { LibraryPage } from "pages/library.slint";
+import { ArtistPage } from "pages/artist.slint";
+import { AlbumPage } from "pages/album.slint";
+import { PlaylistPage } from "pages/playlist.slint";
+import { NowPlayingPage } from "pages/now_playing.slint";
+import { SettingsPage } from "pages/settings.slint";
+import { QuickSearch } from "pages/quick_search.slint";
+import { ContextMenu, Dialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 
-export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem }
+export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState }
 
 export component AppWindow inherits Window {
     title: "Flowy";
@@ -34,102 +44,176 @@ export component AppWindow inherits Window {
     property <length> top-h: root.height - root.bar-h - 3 * root.inset;
     property <length> content-x: root.inset + root.side-w + root.inset;
 
-    // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
-    Background {
+    // Klavye kısayolları: Ctrl+K hızlı arama, Esc menüyü kapatır. Odak bir metin kutusundayken
+    // de çalışır (yakalama aşaması).
+    forward-focus: shortcuts;
+    shortcuts := FocusScope {
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
-        a: AppState.bg-a;
-        b: AppState.bg-b;
-        show-b: AppState.bg-show-b;
-        has-image: AppState.has-bg;
-    }
+        capture-key-pressed(e) => {
+            // Ctrl basılıyken metin bazı sistemlerde denetim karakteri (U+000B) gelir.
+            if e.modifiers.control && (e.text == "k" || e.text == "K" || e.text == "\u{b}") {
+                if PaletteState.open {
+                    PaletteState.close();
+                } else {
+                    PaletteState.show();
+                }
+                return accept;
+            }
+            if e.text == Key.Escape && MenuState.open {
+                MenuState.close();
+                return accept;
+            }
+            reject
+        }
+    
+        // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
+        Background {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            a: AppState.bg-a;
+            b: AppState.bg-b;
+            show-b: AppState.bg-show-b;
+            has-image: AppState.has-bg;
+        }
 
-    router := Router {
-        x: root.content-x;
-        y: root.inset;
-        width: root.width - root.content-x - root.inset;
-        height: root.top-h;
-        page: AppState.page;
+        router := Router {
+            x: root.content-x;
+            y: root.inset;
+            width: root.width - root.content-x - root.inset;
+            height: root.top-h;
+            page: AppState.page;
 
-        PageSlot {
-            active: router.page == Page.home;
-            PagePlaceholder { title: "Ana sayfa"; }
-        }
-        PageSlot {
-            active: router.page == Page.search;
-            PagePlaceholder { title: "Ara"; }
-        }
-        PageSlot {
-            active: router.page == Page.library;
-            PagePlaceholder { title: "Kütüphane"; }
-        }
-        PageSlot {
-            active: router.page == Page.artist;
-            PagePlaceholder { title: "Sanatçı"; }
-        }
-        PageSlot {
-            active: router.page == Page.album;
-            PagePlaceholder { title: "Albüm"; }
-        }
-        PageSlot {
-            active: router.page == Page.playlist;
-            PagePlaceholder { title: "Çalma listesi"; }
-        }
-        PageSlot {
-            active: router.page == Page.now-playing;
-            PagePlaceholder { title: "Şimdi çalıyor"; }
-        }
-        PageSlot {
-            active: router.page == Page.settings;
-            PagePlaceholder { title: "Ayarlar"; }
-        }
-    }
+            // Sayfa yalnız görünürken var: gizli sayfaların bileşenleri, dokuları ve
+            // küçük resimleri bellekte tutulmaz (geçiş bitince yok edilir).
 
-    // Geri düğmesi (geri yığını boş değilse)
-    back := IconButton {
-        x: root.content-x - 4px;
-        y: root.inset - 4px;
-        icon: @image-url("icons/chevron-left.svg");
-        icon-size: 20px;
-        label: "Geri";
-        opacity: AppState.can-go-back ? 1 : 0;
-        enabled: AppState.can-go-back;
-        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
-        clicked => { AppState.go-back(); }
-    }
+            slot-home := PageSlot {
+                active: router.page == Page.home;
+                if slot-home.visible: HomePage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-search := PageSlot {
+                active: router.page == Page.search;
+                if slot-search.visible: SearchPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-library := PageSlot {
+                active: router.page == Page.library;
+                if slot-library.visible: LibraryPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-artist := PageSlot {
+                active: router.page == Page.artist;
+                if slot-artist.visible: ArtistPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-album := PageSlot {
+                active: router.page == Page.album;
+                if slot-album.visible: AlbumPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-playlist := PageSlot {
+                active: router.page == Page.playlist;
+                if slot-playlist.visible: PlaylistPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-now := PageSlot {
+                active: router.page == Page.now-playing;
+                if slot-now.visible: NowPlayingPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-settings := PageSlot {
+                active: router.page == Page.settings;
+                if slot-settings.visible: SettingsPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+        }
 
-    Sidebar {
-        x: root.inset;
-        y: root.inset;
-        width: root.side-w;
-        height: root.top-h;
-        compact: root.compact;
-    }
+        // Geri düğmesi (geri yığını boş değilse)
+        back := IconButton {
+            x: root.content-x - 4px;
+            y: root.inset - 4px;
+            icon: @image-url("icons/chevron-left.svg");
+            icon-size: 20px;
+            label: "Geri";
+            opacity: AppState.can-go-back ? 1 : 0;
+            enabled: AppState.can-go-back;
+            animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+            clicked => { AppState.go-back(); }
+        }
 
-    QueueDrawer {
-        property <length> w: min(340px, root.width * 0.36);
-        x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
-        y: root.inset;
-        width: self.w;
-        height: root.top-h;
-        opacity: AppState.queue-open ? 1 : 0;
-        visible: self.opacity > 0.001;
-        animate x, opacity { duration: Theme.anim-med; easing: Motion.ease; }
-    }
+        Sidebar {
+            x: root.inset;
+            y: root.inset;
+            width: root.side-w;
+            height: root.top-h;
+            compact: root.compact;
+        }
 
-    PlayerBar {
-        x: root.inset;
-        y: root.height - root.bar-h - root.inset;
-        width: root.width - 2 * root.inset;
-        narrow: root.narrow;
-    }
+        QueueDrawer {
+            property <length> w: min(340px, root.width * 0.36);
+            x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
+            y: root.inset;
+            width: self.w;
+            height: root.top-h;
+            opacity: AppState.queue-open ? 1 : 0;
+            visible: self.opacity > 0.001;
+            animate x, opacity { duration: Theme.anim-med; easing: Motion.ease; }
+        }
 
-    Toast {
-        x: (root.width - self.width) / 2;
-        y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
-        text: AppState.toast-text;
-        shown: AppState.toast-shown;
+        PlayerBar {
+            x: root.inset;
+            y: root.height - root.bar-h - root.inset;
+            width: root.width - 2 * root.inset;
+            narrow: root.narrow;
+        }
+
+        if MenuState.open: ContextMenu {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        if DialogState.open: Dialog {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        if PaletteState.open: QuickSearch {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        Toast {
+            x: (root.width - self.width) / 2;
+            y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
+            text: AppState.toast-text;
+            shown: AppState.toast-shown;
+        }
     }
 }

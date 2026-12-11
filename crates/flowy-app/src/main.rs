@@ -8,17 +8,21 @@ use crossbeam_channel::{Sender, unbounded};
 use flowy_app::backend::{self, FALLBACK_TOAST, SOFTWARE_FALLBACK_FLAG};
 use flowy_app::bridge::{self, Shell, post, with_shell};
 use flowy_app::images::ImageLoader;
+use flowy_app::meta::Meta;
+use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
+use flowy_app::pages::settings::{CROSSFADE_KEY, NORMALIZE_KEY};
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
-use flowy_app::{AppState, AppWindow, DataDirs, Settings, data_dirs, keys, warn};
+use flowy_app::{
+    AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
+    warn,
+};
 use flowy_audio::{AudioEngine, EngineConfig};
 use flowy_core::{AppCommand, Controller, ControllerHandle, QueueSource};
 use flowy_lrclib::LrcLib;
 use flowy_plugin_api::MetadataProvider;
 use flowy_store::Store;
 use flowy_ytmusic::YtMusic;
-use slint::ComponentHandle;
-
-type StoreJob = Box<dyn FnOnce(&Store) + Send>;
+use slint::{ComponentHandle, SharedString};
 
 fn resolve_dirs() -> DataDirs {
     let env = |v: &str| {
@@ -82,6 +86,19 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                     return;
                 }
             };
+            // Sayfalar sağlayıcıyı ses aygıtından bağımsız kullanır.
+            let meta = match Meta::start(yt.clone()) {
+                Ok(m) => m,
+                Err(e) => {
+                    warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
+                    post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
+                    return;
+                }
+            };
+            {
+                let meta = meta.clone();
+                post_pages(move |p| p.set_meta(meta));
+            }
             let config = EngineConfig {
                 rewriter: yt.url_rewriter(),
                 position_interval_ms: 100,
@@ -95,14 +112,17 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                     return;
                 }
             };
+            let store_for_core = store.clone();
             let (handle, events) = Controller::new(
                 yt.clone(),
                 yt.clone(),
                 Arc::new(LrcLib::new()),
                 audio,
                 player_events,
-                store,
+                store_for_core,
             );
+            let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
+            let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             let demo = demo_query();
             // Demo (ölçüm/ekran görüntüsü) her zaman kısık seste çalar.
             handle.send(AppCommand::SetVolume(if demo.is_some() {
@@ -110,7 +130,11 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             } else {
                 volume
             }));
+            handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
+            handle.send(AppCommand::SetNormalize(normalize));
             {
+                let h2 = handle.clone();
+                post_pages(move |p| p.set_handle(h2));
                 let handle = handle.clone();
                 post(move |sh| {
                     sh.handle = Some(handle);
@@ -121,9 +145,8 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             }
             if let Some(q) = demo {
                 let handle = handle.clone();
-                let _ = std::thread::Builder::new()
-                    .name("flowy-demo".into())
-                    .spawn(move || demo_play(yt, handle, &q));
+                let yt = yt.clone();
+                meta.spawn(async move { demo_play(yt, handle, &q).await });
             }
             // Olay pompası: her olay UI iş parçacığında uygulanır.
             while let Ok(ev) = events.recv() {
@@ -142,35 +165,20 @@ fn sh_ui() -> Option<AppWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
-/// Demo araması. Çalışma zamanı süreç boyunca bu iş parçacığında açık kalır: `YtMusic`in
-/// HTTP bağlantı havuzu bu çalışma zamanında açılan bağlantıları da tutar; çalışma zamanı
-/// bırakılırsa denetleyicinin sonraki istekleri ölü bağlantılara düşebilir.
-fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
-    let rt = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
+/// Demo araması (ölçüm/ekran görüntüsü): sayfaların kalıcı ağ çalışma zamanında çalışır.
+async fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
+    match yt.search(q).await {
+        Ok(res) if !res.tracks.is_empty() => handle.send(AppCommand::PlayContext {
+            tracks: res.tracks,
+            start: 0,
+            source: QueueSource::Search,
+        }),
+        Ok(_) => post(|sh| sh.show_toast("Demo araması sonuç vermedi")),
         Err(e) => {
-            warn(format!("demo çalışma zamanı kurulamadı: {e}"));
-            return;
+            warn(format!("demo araması başarısız: {e}"));
+            post(|sh| sh.show_toast("Demo araması başarısız"));
         }
-    };
-    rt.block_on(async move {
-        match yt.search(q).await {
-            Ok(res) if !res.tracks.is_empty() => handle.send(AppCommand::PlayContext {
-                tracks: res.tracks,
-                start: 0,
-                source: QueueSource::Search,
-            }),
-            Ok(_) => post(|sh| sh.show_toast("Demo araması sonuç vermedi")),
-            Err(e) => {
-                warn(format!("demo araması başarısız: {e}"));
-                post(|sh| sh.show_toast("Demo araması başarısız"));
-            }
-        }
-        std::future::pending::<()>().await
-    });
+    }
 }
 
 fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
@@ -194,8 +202,87 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     s.on_toggle_shuffle(|| with_shell(|sh| sh.toggle_shuffle()));
     s.on_cycle_repeat(|| with_shell(|sh| sh.cycle_repeat()));
     s.on_toggle_like(|| with_shell(|sh| sh.toggle_like()));
-    s.on_navigate(|page, id| with_shell(|sh| sh.navigate(page, &id)));
-    s.on_go_back(|| with_shell(|sh| sh.go_back()));
+    s.on_navigate(|page, id| {
+        with_shell(|sh| sh.navigate(page, &id));
+        with_pages(|p| p.route_changed());
+    });
+    s.on_go_back(|| {
+        with_shell(|sh| sh.go_back());
+        with_pages(|p| p.route_changed());
+    });
+    s.on_queue_move(|from, to| {
+        if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
+            with_shell(|sh| sh.send(AppCommand::MoveUpcoming(f, t)));
+        }
+    });
+    s.on_queue_remove(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.send(AppCommand::RemoveUpcoming(i)));
+        }
+    });
+    s.on_queue_clear(|| with_shell(|sh| sh.send(AppCommand::ClearUpcoming)));
+}
+
+/// `--demo-route` ile verilen arama sorgusunun gönderilmeden önce beklediği süre.
+const DEMO_QUERY_DELAY: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// `--demo-route <sayfa>[:kimlik]` (ekran görüntüsü için gizli bayrak): açılışta o sayfaya
+/// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar.
+fn apply_demo_route(ui: &AppWindow) {
+    use flowy_app::Page;
+    let args: Vec<String> = std::env::args().collect();
+    let Some(spec) = args
+        .iter()
+        .position(|a| a == "--demo-route")
+        .and_then(|i| args.get(i + 1).cloned())
+    else {
+        return;
+    };
+    let (name, id) = spec.split_once(':').unwrap_or((spec.as_str(), ""));
+    let page = match name {
+        "home" => Page::Home,
+        "search" => Page::Search,
+        "library" => Page::Library,
+        "artist" => Page::Artist,
+        "album" => Page::Album,
+        "playlist" => Page::Playlist,
+        "now" => Page::NowPlaying,
+        "settings" => Page::Settings,
+        "queue" => {
+            ui.global::<AppState>().set_queue_open(true);
+            return;
+        }
+        "palette" => {
+            ui.global::<PaletteState>().invoke_show();
+            if !id.is_empty() {
+                let (weak, q) = (ui.as_weak(), SharedString::from(id));
+                slint::Timer::single_shot(DEMO_QUERY_DELAY, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let p = ui.global::<PaletteState>();
+                        p.set_text(q.clone());
+                        p.invoke_edited(q);
+                    }
+                });
+            }
+            return;
+        }
+        _ => return,
+    };
+    if page == Page::Search && !id.is_empty() {
+        with_shell(|sh| sh.navigate(page, ""));
+        with_pages(|p| p.route_changed());
+        // Ağ istemcisi arka planda hazırlanır; sorguyu biraz sonra gönder.
+        let (weak, q) = (ui.as_weak(), SharedString::from(id));
+        slint::Timer::single_shot(DEMO_QUERY_DELAY, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<SearchState>().invoke_submit(q);
+            }
+        });
+        return;
+    }
+    let id = id.to_string();
+    with_shell(|sh| sh.navigate(page, &id));
+    with_pages(|p| p.route_changed());
 }
 
 /// OpenGL ile açılamadıysa kendini yazılım çizimiyle yeniden başlatır.
@@ -273,11 +360,18 @@ fn main() {
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
-    let loader = ImageLoader::spawn(dirs.images.clone(), |res| post(move |sh| sh.on_image(res)));
+    let (loader, thumbs) = ImageLoader::spawn(
+        dirs.images.clone(),
+        |res| post(move |sh| sh.on_image(res)),
+        |res| post_pages(move |p| p.on_thumb(res)),
+    );
     with_shell(|sh| sh.set_images(loader));
 
     let store_tx = spawn_store_worker(store.clone());
     wire_callbacks(&ui, &store_tx);
+    PagesCtl::install(&ui, store_tx.clone(), dirs.images.clone());
+    with_pages(|p| p.set_thumbs(thumbs));
+    apply_demo_route(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
         let (pinned, lists) = bridge::load_sidebar(st);
         post(move |sh| sh.set_sidebar(pinned, lists));

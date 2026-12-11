@@ -83,7 +83,7 @@ component LibraryRow inherits Rectangle {
         x: 12px;
         width: 16px;
         height: 16px;
-        source: root.item.kind == "liked" ? @image-url("../icons/heart.svg") : @image-url("../icons/list-music.svg");
+        source: root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
         colorize: root.item.kind == "liked" ? Theme.accent : Theme.text-3;
     }
 
@@ -105,6 +105,7 @@ component LibraryRow inherits Rectangle {
 }
 
 // Cam kenar çubuğu: Ana sayfa, Ara, Kütüphane + sabitlenenler + listeler.
+// Rotalar: beğenilenler `playlist/liked`, yerel liste `playlist/local:N`.
 // Dar pencerede (compact) 68 px ikon rayına daralır.
 export component Sidebar inherits GlassPanel {
     in property <bool> compact;
@@ -175,10 +176,12 @@ export component Sidebar inherits GlassPanel {
             }
             for item in AppState.pinned: LibraryRow {
                 item: item;
-                active: (AppState.page == Page.playlist && AppState.route-id == item.id) || (AppState.page == Page.library && AppState.route-id == "liked" && item.kind == "liked");
+                active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked") && AppState.page == Page.playlist));
                 clicked => {
-                    if item.kind == "liked" {
-                        AppState.navigate(Page.library, "liked");
+                    if item.kind == "album" {
+                        AppState.navigate(Page.album, item.id);
+                    } else if item.kind == "artist" {
+                        AppState.navigate(Page.artist, item.id);
                     } else {
                         AppState.navigate(Page.playlist, item.id);
                     }

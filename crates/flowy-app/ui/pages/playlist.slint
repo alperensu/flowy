@@ -1,0 +1,8 @@
+import { TrackListPage } from "album.slint";
+
+// Çalma listesi (uzak, yerel ya da beğenilenler). Yerel listede yeniden adlandır / sil ve
+// sağ tık menüsünde "Listeden çıkar" vardır.
+export component PlaylistPage inherits TrackListPage {
+    empty-title: "Bu listede şarkı yok";
+    empty-body: "Bir şarkıya sağ tıklayıp “Listeye ekle” ile buraya ekleyebilirsin.";
+}

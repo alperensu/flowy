@@ -23,6 +23,7 @@ flowy-store = { path = "../flowy-store" }
 flowy-ytmusic = { path = "../flowy-ytmusic" }
 image.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 slint.workspace = true
 tokio.workspace = true
 window-vibrancy.workspace = true

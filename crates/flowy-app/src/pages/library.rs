@@ -1,0 +1,316 @@
+//! Kütüphane: beğenilenler, yerel listeler, klasörler, sabitlenenler.
+//!
+//! Store'da kayıtlı albüm/sanatçı yok: "Sanatçılar" ve "Albümler" filtreleri sabitlenen
+//! albüm/sanatçılarla beğenilen şarkılardan türetilen sanatçı ve albümleri gösterir.
+
+use std::collections::{HashMap, HashSet};
+
+use flowy_plugin_api::{Track, best_thumbnail};
+use flowy_store::{Folder, LibrarySort, LocalPlaylist, PinKind};
+use serde::{Deserialize, Serialize};
+use slint::Image;
+
+use super::{CARD_ART_PX, LIKED_ROUTE};
+use crate::CardItem;
+
+/// Filtre çipleri. `None` = hepsi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryFilter {
+    All,
+    Lists,
+    Artists,
+    Albums,
+}
+
+impl LibraryFilter {
+    /// Arayüz kodu: 0 hepsi, 1 listeler, 2 sanatçılar, 3 albümler.
+    pub fn from_index(i: i32) -> LibraryFilter {
+        match i {
+            1 => LibraryFilter::Lists,
+            2 => LibraryFilter::Artists,
+            3 => LibraryFilter::Albums,
+            _ => LibraryFilter::All,
+        }
+    }
+}
+
+/// Sıralama: 0 Son, 1 Alfabetik, 2 Oluşturulma.
+pub fn sort_from_index(i: i32) -> LibrarySort {
+    match i {
+        1 => LibrarySort::Alphabetical,
+        2 => LibrarySort::Created,
+        _ => LibrarySort::Recent,
+    }
+}
+
+/// Sabitlenen albüm/sanatçının adı ve görseli (sabitlerken önbelleğe yazılır; sağlayıcıya
+/// yeniden gitmeden gösterilir).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinMeta {
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: String,
+}
+
+/// Önbellek kapsamı ve anahtarı.
+pub const PIN_META_SCOPE: &str = "pin-meta";
+pub fn pin_meta_key(kind: PinKind, id: &str) -> String {
+    let k = match kind {
+        PinKind::Album => "album",
+        PinKind::Artist => "artist",
+        PinKind::Playlist => "playlist",
+        PinKind::Liked => "liked",
+    };
+    format!("{k}:{id}")
+}
+
+pub struct LibraryInput<'a> {
+    pub liked: &'a [Track],
+    pub playlists: &'a [LocalPlaylist],
+    pub folders: &'a [Folder],
+    pub pins: &'a [(PinKind, String)],
+    pub pin_meta: &'a HashMap<String, PinMeta>,
+    pub filter: LibraryFilter,
+    pub sort: LibrarySort,
+    /// Açık klasör (yalnız o klasörün listeleri).
+    pub folder: Option<i64>,
+}
+
+fn card(
+    kind: &str,
+    id: String,
+    title: String,
+    subtitle: String,
+    round: bool,
+    art: String,
+) -> CardItem {
+    CardItem {
+        kind: kind.into(),
+        id: id.into(),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        round,
+        art: Image::default(),
+        art_url: art.into(),
+    }
+}
+
+fn is_pinned(pins: &[(PinKind, String)], kind: PinKind, id: &str) -> bool {
+    pins.iter().any(|(k, i)| *k == kind && i == id)
+}
+
+pub fn liked_card(count: usize) -> CardItem {
+    card(
+        "liked",
+        LIKED_ROUTE.into(),
+        "Beğenilen şarkılar".into(),
+        format!("{count} şarkı"),
+        false,
+        String::new(),
+    )
+}
+
+pub fn local_card(p: &LocalPlaylist, pinned: bool) -> CardItem {
+    let sub = if pinned {
+        format!("Sabitlendi · {} şarkı", p.track_count)
+    } else {
+        format!("{} şarkı", p.track_count)
+    };
+    card(
+        "local",
+        p.id.to_string(),
+        p.name.clone(),
+        sub,
+        false,
+        String::new(),
+    )
+}
+
+fn folder_card(f: &Folder, n: usize) -> CardItem {
+    card(
+        "folder",
+        f.id.to_string(),
+        f.name.clone(),
+        format!("Klasör · {n} liste"),
+        false,
+        String::new(),
+    )
+}
+
+const TR_ALPHABET: &str = "abcçdefgğhıijklmnoöprsştuüvyz";
+
+/// Türkçe alfabe sırasıyla, büyük/küçük harf duyarsız sıralama anahtarı
+/// (ç ı ğ ö ş ü doğru yerde; diğer karakterler kod noktasıyla alfabeden sonra).
+pub fn sort_key(s: &str) -> Vec<u32> {
+    s.chars()
+        .flat_map(|c| match c {
+            'I' => vec!['ı'],
+            'İ' => vec!['i'],
+            c => c.to_lowercase().collect(),
+        })
+        .map(|c| match TR_ALPHABET.chars().position(|a| a == c) {
+            Some(i) => 1000 + i as u32,
+            // Rakamlar ve boşluk harflerden önce.
+            None if c.is_ascii_digit() || c.is_whitespace() => c as u32,
+            None => 2000 + c as u32,
+        })
+        .collect()
+}
+
+fn derived_artists(liked: &[Track]) -> Vec<(String, String)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for t in liked {
+        for a in &t.artists {
+            if let Some(id) = &a.id
+                && seen.insert(id.clone())
+            {
+                out.push((id.clone(), a.name.clone()));
+            }
+        }
+    }
+    out
+}
+
+fn derived_albums(liked: &[Track]) -> Vec<(String, String, String, String)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for t in liked {
+        if let Some(al) = &t.album
+            && seen.insert(al.id.clone())
+        {
+            let art = best_thumbnail(&t.thumbnails, CARD_ART_PX)
+                .map(|x| x.url.clone())
+                .unwrap_or_default();
+            out.push((al.id.clone(), al.name.clone(), t.artist_line(), art));
+        }
+    }
+    out
+}
+
+fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
+    inp.pins
+        .iter()
+        .filter(|(k, _)| *k == kind)
+        .map(|(k, id)| {
+            let meta = inp.pin_meta.get(&pin_meta_key(*k, id));
+            let (kind_s, round) = if kind == PinKind::Artist {
+                ("artist", true)
+            } else {
+                ("album", false)
+            };
+            card(
+                kind_s,
+                id.clone(),
+                meta.map(|m| m.title.clone()).unwrap_or_else(|| id.clone()),
+                meta.map(|m| format!("Sabitlendi · {}", m.subtitle))
+                    .unwrap_or_else(|| "Sabitlendi".into()),
+                round,
+                meta.map(|m| m.art_url.clone()).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn sort_cards(v: &mut [CardItem], sort: LibrarySort) {
+    if sort == LibrarySort::Alphabetical {
+        v.sort_by_key(|c| sort_key(&c.title));
+    }
+}
+
+/// Kütüphane ızgarası.
+pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
+    if let Some(fid) = inp.folder {
+        return inp
+            .playlists
+            .iter()
+            .filter(|p| p.folder == Some(fid))
+            .map(|p| local_card(p, is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string())))
+            .collect();
+    }
+    let lists = || {
+        let mut v = vec![liked_card(inp.liked.len())];
+        let mut folders: Vec<CardItem> = inp
+            .folders
+            .iter()
+            .map(|f| {
+                folder_card(
+                    f,
+                    inp.playlists
+                        .iter()
+                        .filter(|p| p.folder == Some(f.id))
+                        .count(),
+                )
+            })
+            .collect();
+        sort_cards(&mut folders, inp.sort);
+        v.extend(folders);
+        // Listeler Store'da sıralanmış gelir; klasördekiler klasörün içinde.
+        v.extend(
+            inp.playlists
+                .iter()
+                .filter(|p| p.folder.is_none())
+                .map(|p| local_card(p, is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()))),
+        );
+        v
+    };
+    let artists = || {
+        let mut v = pinned_cards(inp, PinKind::Artist);
+        let pinned: HashSet<String> = v.iter().map(|c| c.id.to_string()).collect();
+        let mut rest: Vec<CardItem> = derived_artists(inp.liked)
+            .into_iter()
+            .filter(|(id, _)| !pinned.contains(id))
+            .map(|(id, name)| {
+                card(
+                    "artist",
+                    id,
+                    name,
+                    "Beğendiğin şarkılardan".into(),
+                    true,
+                    String::new(),
+                )
+            })
+            .collect();
+        sort_cards(&mut rest, inp.sort);
+        v.extend(rest);
+        v
+    };
+    let albums = || {
+        let mut v = pinned_cards(inp, PinKind::Album);
+        let pinned: HashSet<String> = v.iter().map(|c| c.id.to_string()).collect();
+        let mut rest: Vec<CardItem> = derived_albums(inp.liked)
+            .into_iter()
+            .filter(|(id, ..)| !pinned.contains(id))
+            .map(|(id, name, artist, art)| card("album", id, name, artist, false, art))
+            .collect();
+        sort_cards(&mut rest, inp.sort);
+        v.extend(rest);
+        v
+    };
+    match inp.filter {
+        LibraryFilter::Lists => lists(),
+        LibraryFilter::Artists => artists(),
+        LibraryFilter::Albums => albums(),
+        LibraryFilter::All => {
+            let mut v = lists();
+            v.extend(pinned_cards(inp, PinKind::Artist));
+            v.extend(pinned_cards(inp, PinKind::Album));
+            v
+        }
+    }
+}
+
+/// "Beğenilenlerden liste yap" için ad: "Beğenilenler (11.12.2026)".
+pub fn liked_playlist_name(day: u32, month: u32, year: i32) -> String {
+    format!("Beğenilenler ({day:02}.{month:02}.{year})")
+}
+
+/// Yeni liste/klasör adı: kırpılır, boşsa `None`, 100 karakterde kesilir.
+pub fn clean_name(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.chars().take(100).collect())
+    }
+}

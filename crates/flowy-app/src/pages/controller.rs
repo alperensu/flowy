@@ -1,0 +1,2107 @@
+//! UI iş parçacığındaki sayfa durumu: veri yükleme (ağ/disk başka iş parçacığında), sonuçların
+//! nesil numarasıyla süzülmesi, tembel küçük resimler, bağlam menüsü, iletişim kutuları ve
+//! sözler.
+//!
+//! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
+//! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use crossbeam_channel::Sender;
+use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
+use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
+use flowy_store::{PinKind, Store};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+
+use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
+use super::home::{ShelfVm, dedup_recent, home_shelves};
+use super::library::{
+    LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
+    liked_playlist_name, pin_meta_key, sort_from_index,
+};
+use super::search::{DEBOUNCE, debounce_key, search_tabs};
+use super::settings::{
+    CROSSFADE_KEY, NORMALIZE_KEY, backdrop_index, backdrop_value, clear_dir, crossfade_label,
+    crossfade_ms, dir_size, format_bytes, sleep_option,
+};
+use super::{
+    FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
+    PaletteTarget, PlaylistRoute, active_line, card_route, lyric_text, menu_effect, menu_entries,
+    move_selection, palette_items, track_row,
+};
+use crate::bridge::{post, with_shell};
+use crate::images::ThumbLoader;
+use crate::meta::Meta;
+use crate::{
+    AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
+    MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
+    Shelf, StoreJob, TrackRow, keys, warn,
+};
+
+/// UI tarafı küçük resim önbelleği sınırı (bayt). Asıl önbellek `ImageCache`te (bellek+disk).
+const ART_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Uzak detay sayfaları (albüm/sanatçı/liste) bellekte tutulur: geri dönüş anında.
+const DETAIL_CACHE: usize = 6;
+/// Ana sayfa bu süreden eskiyse sayfaya dönüldüğünde yenilenir.
+const HOME_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// Kart menüsü eylemleri (şarkı eylemleri `MenuAction`).
+const CARD_PIN: i32 = 100;
+const CARD_RENAME: i32 = 101;
+const CARD_MOVE: i32 = 102;
+const CARD_DELETE: i32 = 103;
+/// Liste seçici: 200 + dizin; 199 yeni liste.
+const PICK_NEW: i32 = 199;
+const PICK_BASE: i32 = 200;
+/// Klasör seçici: 300 + dizin; 299 klasörden çıkar.
+const FOLDER_NONE: i32 = 299;
+const FOLDER_BASE: i32 = 300;
+
+#[derive(Clone)]
+enum MenuCtx {
+    Track {
+        track: Track,
+        list: String,
+        index: usize,
+    },
+    Card(CardItem),
+    PickPlaylist {
+        tracks: Vec<Track>,
+        lists: Vec<(i64, String)>,
+    },
+    PickFolder {
+        playlist: i64,
+        folders: Vec<(i64, String)>,
+    },
+}
+
+enum RawDetail {
+    Album(flowy_plugin_api::Album),
+    Artist(flowy_plugin_api::Artist),
+    Playlist(flowy_plugin_api::Playlist),
+}
+
+enum DialogCtx {
+    NewPlaylist { add: Vec<Track> },
+    NewFolder,
+    Rename(i64),
+    Delete(i64),
+}
+
+#[derive(Default)]
+struct ArtCache {
+    map: HashMap<(String, u32), Image>,
+    order: VecDeque<(String, u32)>,
+    bytes: usize,
+}
+
+impl ArtCache {
+    fn get(&self, k: &(String, u32)) -> Option<Image> {
+        self.map.get(k).cloned()
+    }
+
+    fn put(&mut self, k: (String, u32), img: Image) {
+        let size = img.size();
+        let b = (size.width * size.height * 4) as usize;
+        if self.map.insert(k.clone(), img).is_none() {
+            self.order.push_back(k);
+            self.bytes += b;
+        }
+        while self.bytes > ART_CACHE_BYTES {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(img) = self.map.remove(&old) {
+                let s = img.size();
+                self.bytes = self.bytes.saturating_sub((s.width * s.height * 4) as usize);
+            }
+        }
+    }
+}
+
+pub struct PagesCtl {
+    ui: slint::Weak<AppWindow>,
+    meta: Option<Meta>,
+    handle: Option<ControllerHandle>,
+    store_tx: Sender<StoreJob>,
+    images_dir: PathBuf,
+    thumbs: Option<ThumbLoader>,
+    art: ArtCache,
+    pending: HashSet<(String, u32)>,
+    art_batch: Vec<(String, u32)>,
+    art_timer_armed: bool,
+    /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
+    lists: HashMap<&'static str, Vec<Track>>,
+    /// Kart kimliği → (raf şarkıları, dizin): ana sayfadaki şarkı kartları çalınır.
+    card_tracks: HashMap<String, (Vec<Track>, usize)>,
+    palette_targets: Vec<PaletteTarget>,
+    liked: HashSet<String>,
+    route: (Page, String),
+    route_gen: u64,
+    search_gen: u64,
+    suggest_gen: u64,
+    palette_gen: u64,
+    search_timer: slint::Timer,
+    palette_timer: slint::Timer,
+    home_loaded: Option<std::time::Instant>,
+    home_loading: bool,
+    detail_cache: VecDeque<((Page, String), DetailVm)>,
+    detail_art_url: String,
+    detail_source: Option<QueueSource>,
+    detail_pin: Option<(PinKind, String, PinMeta)>,
+    /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
+    detail_waiting: bool,
+    menu: Option<MenuCtx>,
+    dialog: Option<DialogCtx>,
+    lib_folder: Option<i64>,
+    now_track: Option<Track>,
+    now_key: String,
+    now_art_url: String,
+    lyrics: LyricsTracker,
+    lyric_lines: Vec<LyricsLine>,
+    lyric_index: i32,
+}
+
+thread_local! {
+    static PAGES: RefCell<Option<Rc<RefCell<PagesCtl>>>> = const { RefCell::new(None) };
+}
+
+/// UI iş parçacığında sayfa durumuna erişim.
+pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
+    let p = PAGES.with(|p| p.borrow().clone());
+    if let Some(p) = p
+        && let Ok(mut p) = p.try_borrow_mut()
+    {
+        f(&mut p);
+    }
+}
+
+/// Başka iş parçacığından sayfa durumuna iş gönderir.
+pub fn post_pages(f: impl FnOnce(&mut PagesCtl) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_pages(f));
+}
+
+fn toast(msg: &'static str) {
+    post(move |sh| sh.show_toast(msg));
+}
+
+fn toast_owned(msg: String) {
+    post(move |sh| sh.show_toast(&msg));
+}
+
+fn vec_model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+fn shelves_model(v: Vec<ShelfVm>) -> ModelRc<Shelf> {
+    vec_model(
+        v.into_iter()
+            .map(|s| Shelf {
+                title: s.title.into(),
+                items: vec_model(s.items),
+            })
+            .collect(),
+    )
+}
+
+/// Modeldeki URL'si eşleşen satırlara görüntüyü yazar.
+fn fill<T: Clone + 'static>(
+    m: &ModelRc<T>,
+    url: &str,
+    img: &Image,
+    get: impl Fn(&T) -> &SharedString,
+    set: impl Fn(&mut T, Image),
+) {
+    for i in 0..m.row_count() {
+        if let Some(mut r) = m.row_data(i)
+            && get(&r).as_str() == url
+        {
+            set(&mut r, img.clone());
+            m.set_row_data(i, r);
+        }
+    }
+}
+
+fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// Bugünün tarihi (gün, ay, yıl), UTC. Liste adı için yeterli.
+fn today() -> (u32, u32, i32) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // Howard Hinnant'ın civil_from_days algoritması.
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400 + i64::from(m <= 2)) as i32;
+    (d, m, y)
+}
+
+impl PagesCtl {
+    pub fn install(ui: &AppWindow, store_tx: Sender<StoreJob>, images_dir: PathBuf) {
+        let ctl = PagesCtl {
+            ui: ui.as_weak(),
+            meta: None,
+            handle: None,
+            store_tx,
+            images_dir,
+            thumbs: None,
+            art: ArtCache::default(),
+            pending: HashSet::new(),
+            art_batch: Vec::new(),
+            art_timer_armed: false,
+            lists: HashMap::new(),
+            card_tracks: HashMap::new(),
+            palette_targets: Vec::new(),
+            liked: HashSet::new(),
+            route: (Page::Home, String::new()),
+            route_gen: 0,
+            search_gen: 0,
+            suggest_gen: 0,
+            palette_gen: 0,
+            search_timer: slint::Timer::default(),
+            palette_timer: slint::Timer::default(),
+            home_loaded: None,
+            home_loading: false,
+            detail_cache: VecDeque::new(),
+            detail_art_url: String::new(),
+            detail_source: None,
+            detail_pin: None,
+            detail_waiting: false,
+            menu: None,
+            dialog: None,
+            lib_folder: None,
+            now_track: None,
+            now_key: String::new(),
+            now_art_url: String::new(),
+            lyrics: LyricsTracker::default(),
+            lyric_lines: Vec::new(),
+            lyric_index: -1,
+        };
+        PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
+        wire(ui);
+        with_pages(|p| {
+            p.load_liked();
+            p.load_settings();
+            p.route_changed();
+        });
+    }
+
+    fn ui(&self) -> Option<AppWindow> {
+        self.ui.upgrade()
+    }
+
+    fn store(&self, job: impl FnOnce(&Store) + Send + 'static) {
+        let _ = self.store_tx.send(Box::new(job));
+    }
+
+    fn send(&self, cmd: AppCommand) {
+        match &self.handle {
+            Some(h) => h.send(cmd),
+            None => toast("Oynatıcı henüz hazır değil"),
+        }
+    }
+
+    pub fn set_meta(&mut self, meta: Meta) {
+        self.meta = Some(meta);
+        // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
+        self.route_changed();
+    }
+
+    pub fn set_handle(&mut self, h: ControllerHandle) {
+        self.handle = Some(h);
+    }
+
+    pub fn set_thumbs(&mut self, t: ThumbLoader) {
+        self.thumbs = Some(t);
+    }
+
+    // --- Küçük resimler ---
+
+    fn want_art(&mut self, url: SharedString, px: i32) {
+        if url.is_empty() || px <= 0 {
+            return;
+        }
+        self.art_batch.push((url.to_string(), px as u32));
+        // Satır kurulurken model değiştirilmesin: bir sonraki turda topluca işlenir.
+        if !self.art_timer_armed {
+            self.art_timer_armed = true;
+            slint::Timer::single_shot(Duration::ZERO, || with_pages(|p| p.flush_art()));
+        }
+    }
+
+    fn flush_art(&mut self) {
+        self.art_timer_armed = false;
+        for k in std::mem::take(&mut self.art_batch) {
+            if let Some(img) = self.art.get(&k) {
+                self.apply_art(&k.0, k.1, &img, None);
+            } else if self.pending.insert(k.clone())
+                && let Some(t) = &self.thumbs
+            {
+                t.request(&k.0, k.1);
+            }
+        }
+    }
+
+    pub fn on_thumb(&mut self, res: crate::images::ThumbResult) {
+        let k = (res.url, res.px);
+        self.pending.remove(&k);
+        let Some(buf) = res.buffer else { return };
+        let img = Image::from_rgba8(buf);
+        self.art.put(k.clone(), img.clone());
+        self.apply_art(&k.0, k.1, &img, res.accent);
+    }
+
+    fn apply_art(&mut self, url: &str, px: u32, img: &Image, accent: Option<(u8, u8, u8)>) {
+        let Some(ui) = self.ui() else { return };
+        if px == LARGE_ART_PX {
+            if url == self.detail_art_url {
+                let d = ui.global::<DetailState>();
+                d.set_art(img.clone());
+                d.set_has_art(true);
+                if let Some(a) = accent {
+                    d.set_tint(rgb(a));
+                }
+            }
+            if url == self.now_art_url {
+                let n = ui.global::<NowState>();
+                n.set_art(img.clone());
+                n.set_has_art(true);
+            }
+            return;
+        }
+        let tr = |m: ModelRc<TrackRow>| fill(&m, url, img, |r| &r.art_url, |r, i| r.art = i);
+        let cards = |m: ModelRc<CardItem>| fill(&m, url, img, |r| &r.art_url, |r, i| r.art = i);
+        let shelves = |m: ModelRc<Shelf>| {
+            for i in 0..m.row_count() {
+                if let Some(s) = m.row_data(i) {
+                    cards(s.items);
+                }
+            }
+        };
+        let s = ui.global::<SearchState>();
+        tr(s.get_tracks());
+        cards(s.get_artists());
+        cards(s.get_albums());
+        cards(s.get_playlists());
+        let d = ui.global::<DetailState>();
+        tr(d.get_tracks());
+        shelves(d.get_shelves());
+        shelves(ui.global::<HomeState>().get_shelves());
+        cards(ui.global::<LibraryState>().get_items());
+        fill(
+            &ui.global::<PaletteState>().get_items(),
+            url,
+            img,
+            |r: &PaletteItem| &r.art_url,
+            |r, i| r.art = i,
+        );
+        fill(
+            &ui.global::<AppState>().get_queue(),
+            url,
+            img,
+            |r: &crate::QueueItem| &r.art_url,
+            |r, i| r.art = i,
+        );
+    }
+
+    // --- Yönlendirme ---
+
+    /// `AppState.page/route-id` değişti: sayfanın verisini yükler.
+    pub fn route_changed(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<AppState>();
+        let route = (s.get_page(), s.get_route_id().to_string());
+        let same = route == self.route;
+        self.route = route.clone();
+        if !same {
+            self.route_gen += 1;
+            if let Some(t) = &self.thumbs {
+                t.bump();
+            }
+            self.pending.clear();
+            self.close_menu();
+        }
+        match route.0 {
+            Page::Home => self.load_home(false),
+            Page::Search => {
+                if !same {
+                    let s = ui.global::<SearchState>();
+                    s.set_focus_seq(s.get_focus_seq() + 1);
+                }
+                self.load_recent_searches();
+            }
+            Page::Library => self.load_library(route.1.as_str()),
+            Page::Album | Page::Artist | Page::Playlist => {
+                if !same || self.detail_waiting || ui.global::<DetailState>().get_status() == 2 {
+                    self.load_detail(route.0, &route.1);
+                }
+            }
+            Page::NowPlaying => self.request_now_art(),
+            Page::Settings => self.refresh_cache_size(),
+        }
+    }
+
+    fn navigate(&mut self, page: Page, id: &str) {
+        let (page, id) = (page, id.to_string());
+        // Shell ayrı RefCell'de; bu çağrı yalnız arayüz geri çağrılarından gelir.
+        with_shell(|sh| sh.navigate(page, &id));
+        self.route_changed();
+    }
+
+    // --- Ana sayfa ---
+
+    fn load_home(&mut self, force: bool) {
+        let fresh = self.home_loaded.is_some_and(|t| t.elapsed() < HOME_TTL);
+        if (fresh && !force) || self.home_loading {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            if let Some(ui) = self.ui() {
+                ui.global::<HomeState>().set_status(0);
+            }
+            return;
+        };
+        self.home_loading = true;
+        if let Some(ui) = self.ui()
+            && ui.global::<HomeState>().get_shelves().row_count() == 0
+        {
+            ui.global::<HomeState>().set_status(0);
+        }
+        self.store(move |st| {
+            let recent = dedup_recent(
+                st.recent_plays(60)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(t, _)| t)
+                    .collect(),
+            );
+            meta.clone().spawn(async move {
+                let remote = meta.yt.home().await;
+                post_pages(move |p| p.home_loaded(recent, remote));
+            });
+        });
+    }
+
+    fn home_loaded(
+        &mut self,
+        recent: Vec<Track>,
+        remote: flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::HomeShelf>>,
+    ) {
+        self.home_loading = false;
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        let (remote, failed) = match remote {
+            Ok(r) => (r, false),
+            Err(e) => {
+                warn(format!("ana sayfa alınamadı: {e}"));
+                (Vec::new(), true)
+            }
+        };
+        let shelves = home_shelves(&recent, &remote);
+        // Şarkı kartları: rafın şarkı listesi ve dizini.
+        self.card_tracks.clear();
+        let recent_n = recent.len().min(super::home::SHELF_LIMIT);
+        let mut shelf_tracks: Vec<Vec<Track>> = Vec::new();
+        if !recent.is_empty() {
+            shelf_tracks.push(recent.into_iter().take(recent_n).collect());
+        }
+        for s in &remote {
+            let ts: Vec<Track> = s
+                .items
+                .iter()
+                .take(super::home::SHELF_LIMIT)
+                .filter_map(|m| match m {
+                    flowy_plugin_api::MediaItem::Track(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .collect();
+            shelf_tracks.push(ts);
+        }
+        for ts in shelf_tracks {
+            for (i, t) in ts.iter().enumerate() {
+                self.card_tracks
+                    .entry(track_key(t))
+                    .or_insert_with(|| (ts.clone(), i));
+            }
+        }
+        if shelves.is_empty() {
+            h.set_status(if failed { 2 } else { 3 });
+            h.set_message(
+                if failed {
+                    "Ana sayfa yüklenemedi. İnternet bağlantını kontrol edip yeniden dene."
+                } else {
+                    "Şu an gösterilecek öneri yok."
+                }
+                .into(),
+            );
+            h.set_shelves(vec_model(Vec::new()));
+            return;
+        }
+        if failed {
+            toast("Öneriler yüklenemedi; yalnız son çalınanlar gösteriliyor");
+        } else {
+            self.home_loaded = Some(std::time::Instant::now());
+        }
+        h.set_shelves(shelves_model(shelves));
+        h.set_status(1);
+    }
+
+    // --- Arama ---
+
+    fn load_recent_searches(&self) {
+        self.store(|st| {
+            let recent = st.recent_searches().unwrap_or_default();
+            post_pages(move |p| {
+                if let Some(ui) = p.ui() {
+                    ui.global::<SearchState>().set_recent(vec_model(
+                        recent.into_iter().map(SharedString::from).collect(),
+                    ));
+                }
+            });
+        });
+    }
+
+    fn search_edited(&mut self, text: SharedString) {
+        self.suggest_gen += 1;
+        let Some(key) = debounce_key(&text) else {
+            // Boş sorguda istek yok.
+            self.search_timer.stop();
+            if let Some(ui) = self.ui() {
+                ui.global::<SearchState>()
+                    .set_suggestions(vec_model(Vec::new()));
+            }
+            return;
+        };
+        let seq = self.suggest_gen;
+        self.search_timer
+            .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
+                with_pages(|p| p.fetch_suggestions(seq, key.clone()))
+            });
+    }
+
+    fn fetch_suggestions(&mut self, seq: u64, key: String) {
+        if seq != self.suggest_gen {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        meta.clone().spawn(async move {
+            let res = meta.yt.search_suggestions(&key).await;
+            post_pages(move |p| {
+                if seq != p.suggest_gen {
+                    return;
+                }
+                let Some(ui) = p.ui() else { return };
+                let list = match res {
+                    Ok(v) => v.into_iter().take(8).map(SharedString::from).collect(),
+                    Err(e) => {
+                        warn(format!("öneriler alınamadı: {e}"));
+                        Vec::new()
+                    }
+                };
+                ui.global::<SearchState>().set_suggestions(vec_model(list));
+            });
+        });
+    }
+
+    fn search_submit(&mut self, text: SharedString) {
+        let Some(q) = debounce_key(&text) else { return };
+        let Some(ui) = self.ui() else { return };
+        // Bekleyen öneriler geçersiz.
+        self.suggest_gen += 1;
+        self.search_timer.stop();
+        let s = ui.global::<SearchState>();
+        s.set_text(q.as_str().into());
+        s.set_suggestions(vec_model(Vec::new()));
+        s.set_status(1);
+        s.set_result_query(q.as_str().into());
+        let Some(meta) = self.meta.clone() else {
+            s.set_status(4);
+            return;
+        };
+        let q2 = q.clone();
+        self.store(move |st| {
+            if let Err(e) = st.add_search(&q2) {
+                warn(format!("arama geçmişi yazılamadı: {e:#}"));
+            }
+        });
+        self.load_recent_searches();
+        self.search_gen += 1;
+        let seq = self.search_gen;
+        meta.clone().spawn(async move {
+            let res = meta.yt.search(&q).await;
+            post_pages(move |p| p.search_done(seq, res));
+        });
+    }
+
+    fn search_done(
+        &mut self,
+        seq: u64,
+        res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
+    ) {
+        if seq != self.search_gen {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        match res {
+            Ok(r) => {
+                let tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+                self.lists.insert("search", r.tracks);
+                s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
+                s.set_tab(tabs.first_tab());
+                s.set_status(if tabs.is_empty() { 3 } else { 2 });
+                s.set_tracks(vec_model(tabs.tracks));
+                s.set_artists(vec_model(tabs.artists));
+                s.set_albums(vec_model(tabs.albums));
+                s.set_playlists(vec_model(tabs.playlists));
+            }
+            Err(e) => {
+                warn(format!("arama başarısız: {e}"));
+                s.set_status(4);
+            }
+        }
+    }
+
+    // --- Hızlı arama paleti ---
+
+    fn palette_show(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let p = ui.global::<PaletteState>();
+        // En fazla üç bulanık alan: palet açıkken kuyruk çekmecesi kapanır.
+        ui.global::<AppState>().set_queue_open(false);
+        self.close_menu();
+        p.set_open(true);
+    }
+
+    fn palette_edited(&mut self, text: SharedString) {
+        self.palette_gen += 1;
+        let Some(ui) = self.ui() else { return };
+        let ps = ui.global::<PaletteState>();
+        let Some(key) = debounce_key(&text) else {
+            self.palette_timer.stop();
+            ps.set_status(0);
+            ps.set_items(vec_model(Vec::new()));
+            ps.set_selected(-1);
+            self.palette_targets.clear();
+            return;
+        };
+        ps.set_status(1);
+        let seq = self.palette_gen;
+        self.palette_timer
+            .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
+                with_pages(|p| p.palette_fetch(seq, key.clone()))
+            });
+    }
+
+    fn palette_fetch(&mut self, seq: u64, key: String) {
+        if seq != self.palette_gen {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        meta.clone().spawn(async move {
+            let res = meta.yt.search(&key).await;
+            post_pages(move |p| {
+                if seq != p.palette_gen {
+                    return;
+                }
+                let Some(ui) = p.ui() else { return };
+                let ps = ui.global::<PaletteState>();
+                match res {
+                    Ok(r) => {
+                        let items = palette_items(&r);
+                        ps.set_status(if items.is_empty() { 3 } else { 2 });
+                        ps.set_selected(if items.is_empty() { -1 } else { 0 });
+                        let (rows, targets): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+                        p.palette_targets = targets;
+                        ps.set_items(vec_model(rows));
+                    }
+                    Err(e) => {
+                        warn(format!("hızlı arama başarısız: {e}"));
+                        ps.set_status(4);
+                    }
+                }
+            });
+        });
+    }
+
+    fn palette_move(&mut self, delta: i32) {
+        let Some(ui) = self.ui() else { return };
+        let ps = ui.global::<PaletteState>();
+        ps.set_selected(move_selection(
+            ps.get_selected(),
+            delta,
+            self.palette_targets.len(),
+        ));
+    }
+
+    fn palette_activate(&mut self, i: i32) {
+        let Some(target) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.palette_targets.get(i).cloned())
+        else {
+            return;
+        };
+        self.palette_close();
+        match target {
+            PaletteTarget::Play(t) => self.send(AppCommand::PlayTrack(t)),
+            PaletteTarget::Open(page, id) => self.navigate(page, &id),
+        }
+    }
+
+    fn palette_close(&mut self) {
+        self.palette_gen += 1;
+        self.palette_timer.stop();
+        if let Some(ui) = self.ui() {
+            let ps = ui.global::<PaletteState>();
+            ps.set_open(false);
+            ps.set_text(SharedString::new());
+            ps.set_items(vec_model(Vec::new()));
+            ps.set_status(0);
+            ps.set_selected(-1);
+        }
+        self.palette_targets.clear();
+    }
+
+    // --- Kütüphane ---
+
+    fn load_library(&mut self, route_id: &str) {
+        self.lib_folder = route_id
+            .strip_prefix(FOLDER_PREFIX)
+            .and_then(|n| n.parse().ok());
+        let Some(ui) = self.ui() else { return };
+        let l = ui.global::<LibraryState>();
+        let filter = LibraryFilter::from_index(l.get_filter());
+        let sort = sort_from_index(l.get_sort());
+        let folder = self.lib_folder;
+        let seq = self.route_gen;
+        if l.get_items().row_count() == 0 {
+            l.set_status(0);
+        }
+        self.store(move |st| {
+            let liked = st.liked().unwrap_or_default();
+            let playlists = st.playlists_sorted(sort).unwrap_or_default();
+            let folders = st.folders().unwrap_or_default();
+            let pins = st.pinned().unwrap_or_default();
+            let mut pin_meta = HashMap::new();
+            for (k, id) in &pins {
+                let key = pin_meta_key(*k, id);
+                if let Some(m) = st
+                    .cache_get_scoped(PIN_META_SCOPE, &key)
+                    .and_then(|j| serde_json::from_str::<PinMeta>(&j).ok())
+                {
+                    pin_meta.insert(key, m);
+                }
+            }
+            let folder_name =
+                folder.and_then(|f| folders.iter().find(|x| x.id == f).map(|x| x.name.clone()));
+            post_pages(move |p| {
+                if seq != p.route_gen {
+                    return;
+                }
+                let Some(ui) = p.ui() else { return };
+                let cards = library_cards(&LibraryInput {
+                    liked: &liked,
+                    playlists: &playlists,
+                    folders: &folders,
+                    pins: &pins,
+                    pin_meta: &pin_meta,
+                    filter,
+                    sort,
+                    folder,
+                });
+                let l = ui.global::<LibraryState>();
+                l.set_in_folder(folder.is_some());
+                l.set_folder_name(folder_name.unwrap_or_default().into());
+                l.set_liked_count(liked.len() as i32);
+                l.set_status(if cards.is_empty() { 3 } else { 1 });
+                l.set_items(vec_model(cards));
+            });
+        });
+    }
+
+    fn reload_library_and_sidebar(&mut self) {
+        if self.route.0 == Page::Library {
+            let id = self.route.1.clone();
+            self.load_library(&id);
+        }
+        self.store(|st| {
+            let (pinned, lists) = crate::bridge::load_sidebar(st);
+            post(move |sh| sh.set_sidebar(pinned, lists));
+        });
+    }
+
+    fn new_playlist_dialog(&mut self, add: Vec<Track>) {
+        self.open_dialog(
+            DialogCtx::NewPlaylist { add },
+            "Yeni çalma listesi",
+            "",
+            true,
+            "",
+            "Oluştur",
+            false,
+        );
+    }
+
+    fn playlist_from_liked(&mut self) {
+        let (d, m, y) = today();
+        let name = liked_playlist_name(d, m, y);
+        self.store(move |st| {
+            let liked = match st.liked() {
+                Ok(l) => l,
+                Err(e) => {
+                    warn(format!("beğenilenler okunamadı: {e:#}"));
+                    toast("Beğenilenler okunamadı");
+                    return;
+                }
+            };
+            if liked.is_empty() {
+                toast("Henüz beğendiğin şarkı yok");
+                return;
+            }
+            let res = st
+                .create_playlist(&name, None)
+                .and_then(|id| st.add_to_playlist(id, &liked).map(|_| id));
+            match res {
+                Ok(_) => {
+                    toast_owned(format!("“{name}” oluşturuldu"));
+                    post_pages(|p| p.reload_library_and_sidebar());
+                }
+                Err(e) => {
+                    warn(format!("liste oluşturulamadı: {e:#}"));
+                    toast("Liste oluşturulamadı");
+                }
+            }
+        });
+    }
+
+    // --- Detay (albüm, sanatçı, liste) ---
+
+    fn cached_detail(&self, key: &(Page, String)) -> Option<DetailVm> {
+        self.detail_cache
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    fn load_detail(&mut self, page: Page, id: &str) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let kind = match page {
+            Page::Album => "album",
+            Page::Artist => "artist",
+            _ => "playlist",
+        };
+        d.set_kind(kind.into());
+        d.set_has_art(false);
+        d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
+        d.set_local(false);
+        d.set_can_pin(false);
+        d.set_pinned(false);
+        self.detail_pin = None;
+        self.detail_art_url.clear();
+        let key = (page, id.to_string());
+        let seq = self.route_gen;
+        if let Some(vm) = self.cached_detail(&key) {
+            self.show_detail(page, id, vm);
+            return;
+        }
+        d.set_status(0);
+        d.set_title(SharedString::new());
+        d.set_tracks(vec_model(Vec::new()));
+        d.set_shelves(vec_model(Vec::new()));
+        if page == Page::Playlist {
+            match PlaylistRoute::parse(id) {
+                Some(PlaylistRoute::Liked) => {
+                    self.store(move |st| {
+                        let res = st.liked();
+                        post_pages(move |p| match res {
+                            Ok(t) => p.detail_loaded(
+                                seq,
+                                page,
+                                local_vm("Çalma listesi", "Beğenilen şarkılar", t),
+                            ),
+                            Err(e) => p.detail_failed(seq, &format!("{e:#}")),
+                        });
+                    });
+                    return;
+                }
+                Some(PlaylistRoute::Local(n)) => {
+                    self.store(move |st| {
+                        let name = st
+                            .playlists()
+                            .ok()
+                            .and_then(|v| v.into_iter().find(|p| p.id == n))
+                            .map(|p| p.name);
+                        let res = st.playlist_tracks(n);
+                        post_pages(move |p| match (name, res) {
+                            (Some(name), Ok(t)) => {
+                                p.detail_loaded(seq, page, local_vm("Çalma listen", &name, t))
+                            }
+                            (None, _) => p.detail_failed(seq, "Bu liste artık yok."),
+                            (_, Err(e)) => p.detail_failed(seq, &format!("{e:#}")),
+                        });
+                    });
+                    return;
+                }
+                Some(PlaylistRoute::Remote(_)) => {}
+                None => {
+                    self.detail_failed(seq, "Geçersiz liste");
+                    return;
+                }
+            }
+        }
+        let Some(meta) = self.meta.clone() else {
+            // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
+            self.detail_waiting = true;
+            return;
+        };
+        self.detail_waiting = false;
+        let id = id.to_string();
+        meta.clone().spawn(async move {
+            // Görünüm modeli (slint türleri, Send değil) UI iş parçacığında kurulur.
+            let res: Result<RawDetail, String> = match page {
+                Page::Album => meta.yt.album(&id).await.map(RawDetail::Album),
+                Page::Artist => meta.yt.artist(&id).await.map(RawDetail::Artist),
+                _ => meta.yt.playlist(&id).await.map(RawDetail::Playlist),
+            }
+            .map_err(|e| e.to_string());
+            post_pages(move |p| match res {
+                Ok(raw) => {
+                    let vm = match &raw {
+                        RawDetail::Album(a) => album_vm(a),
+                        RawDetail::Artist(a) => artist_vm(a),
+                        RawDetail::Playlist(x) => playlist_vm(x),
+                    };
+                    p.detail_cache.retain(|(k, _)| *k != (page, id.clone()));
+                    p.detail_cache.push_back(((page, id.clone()), vm.clone()));
+                    if p.detail_cache.len() > DETAIL_CACHE {
+                        p.detail_cache.pop_front();
+                    }
+                    p.detail_loaded(seq, page, vm);
+                }
+                Err(e) => p.detail_failed(seq, &e),
+            });
+        });
+    }
+
+    fn detail_failed(&mut self, seq: u64, err: &str) {
+        if seq != self.route_gen {
+            return;
+        }
+        warn(format!("sayfa yüklenemedi: {err}"));
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        d.set_status(2);
+        d.set_message("Bu sayfa yüklenemedi. Bağlantını kontrol edip yeniden dene.".into());
+    }
+
+    fn detail_loaded(&mut self, seq: u64, page: Page, vm: DetailVm) {
+        if seq != self.route_gen || self.route.0 != page {
+            return;
+        }
+        let id = self.route.1.clone();
+        self.show_detail(page, &id, vm);
+    }
+
+    fn show_detail(&mut self, page: Page, id: &str, vm: DetailVm) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let route = PlaylistRoute::parse(id);
+        let local = matches!(route, Some(PlaylistRoute::Local(_))) && page == Page::Playlist;
+        let rows: Vec<TrackRow> = vm
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
+            .collect();
+        self.detail_source = Some(match page {
+            Page::Album => QueueSource::Album(id.to_string()),
+            Page::Artist => QueueSource::Artist(id.to_string()),
+            _ => route
+                .as_ref()
+                .map(PlaylistRoute::source)
+                .unwrap_or(QueueSource::Playlist(id.to_string())),
+        });
+        // Sabitleme: albüm, sanatçı, yerel liste, beğenilenler (uzak listeler sabitlenmez).
+        let pin_kind = match (page, &route) {
+            (Page::Album, _) => Some((PinKind::Album, id.to_string())),
+            (Page::Artist, _) => Some((PinKind::Artist, id.to_string())),
+            (Page::Playlist, Some(PlaylistRoute::Local(n))) => {
+                Some((PinKind::Playlist, n.to_string()))
+            }
+            (Page::Playlist, Some(PlaylistRoute::Liked)) => Some((PinKind::Liked, String::new())),
+            _ => None,
+        };
+        self.detail_pin = pin_kind.map(|(k, key)| {
+            (
+                k,
+                key,
+                PinMeta {
+                    title: vm.title.clone(),
+                    subtitle: if vm.subtitle.is_empty() {
+                        vm.eyebrow.clone()
+                    } else {
+                        vm.subtitle.clone()
+                    },
+                    art_url: vm
+                        .tracks
+                        .first()
+                        .and_then(|t| t.best_thumbnail(super::CARD_ART_PX))
+                        .map(|t| t.url.clone())
+                        .filter(|_| page != Page::Artist)
+                        .unwrap_or_default(),
+                },
+            )
+        });
+        if let Some((k, key, _)) = &self.detail_pin {
+            let (k, key, seq) = (*k, key.clone(), self.route_gen);
+            self.store(move |st| {
+                let pinned = st
+                    .pinned()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(pk, pkey)| *pk == k && *pkey == key);
+                post_pages(move |p| {
+                    if seq == p.route_gen
+                        && let Some(ui) = p.ui()
+                    {
+                        ui.global::<DetailState>().set_pinned(pinned);
+                    }
+                });
+            });
+        }
+        d.set_can_pin(self.detail_pin.is_some());
+        d.set_local(local);
+        d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
+        d.set_eyebrow(vm.eyebrow.into());
+        d.set_title(vm.title.into());
+        d.set_subtitle(vm.subtitle.into());
+        d.set_meta(vm.meta.into());
+        d.set_artist_id(vm.artist_id.into());
+        d.set_tracks(vec_model(rows));
+        d.set_shelves(shelves_model(vm.shelves));
+        d.set_status(1);
+        self.lists.insert("detail", vm.tracks);
+        self.detail_art_url = vm.art_url.clone();
+        if !vm.art_url.is_empty() {
+            let k = (vm.art_url, LARGE_ART_PX);
+            if let Some(img) = self.art.get(&k) {
+                d.set_art(img);
+                d.set_has_art(true);
+            } else if let Some(t) = &self.thumbs {
+                t.request(&k.0, k.1);
+            }
+        }
+    }
+
+    fn play_list(&mut self, list: &str, index: usize, shuffle: Option<bool>) {
+        let Some(tracks) = self.lists.get(list).cloned() else {
+            return;
+        };
+        if tracks.is_empty() || index >= tracks.len() {
+            return;
+        }
+        let source = match list {
+            "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
+            _ => QueueSource::Search,
+        };
+        if let Some(on) = shuffle {
+            self.send(AppCommand::SetShuffle(on));
+        }
+        self.send(AppCommand::PlayContext {
+            tracks,
+            start: index,
+            source,
+        });
+    }
+
+    fn toggle_pin(&mut self) {
+        let Some((kind, key, meta)) = self.detail_pin.clone() else {
+            return;
+        };
+        let Some(ui) = self.ui() else { return };
+        let want = !ui.global::<DetailState>().get_pinned();
+        let seq = self.route_gen;
+        self.store(move |st| {
+            match st.set_pinned(kind, &key, want) {
+                Ok(()) => {
+                    if want
+                        && matches!(kind, PinKind::Album | PinKind::Artist)
+                        && let Ok(j) = serde_json::to_string(&meta)
+                    {
+                        // ~100 yıl: önbellek temizlenene kadar kalır.
+                        let _ = st.cache_put_scoped(
+                            PIN_META_SCOPE,
+                            &pin_meta_key(kind, &key),
+                            &j,
+                            3_153_600_000,
+                        );
+                    }
+                    post_pages(move |p| {
+                        if seq == p.route_gen
+                            && let Some(ui) = p.ui()
+                        {
+                            ui.global::<DetailState>().set_pinned(want);
+                        }
+                        p.reload_library_and_sidebar();
+                    });
+                    toast(if want {
+                        "Sabitlendi"
+                    } else {
+                        "Sabitleme kaldırıldı"
+                    });
+                }
+                Err(e) => {
+                    warn(format!("sabitlenemedi: {e:#}"));
+                    toast("En fazla 4 öğe sabitlenebilir");
+                }
+            }
+        });
+    }
+
+    fn local_playlist_id(&self) -> Option<i64> {
+        match (self.route.0, PlaylistRoute::parse(&self.route.1)) {
+            (Page::Playlist, Some(PlaylistRoute::Local(n))) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn reload_detail(&mut self) {
+        if matches!(self.route.0, Page::Album | Page::Artist | Page::Playlist) {
+            let (page, id) = self.route.clone();
+            self.load_detail(page, &id);
+        }
+    }
+
+    // --- Bağlam menüsü ---
+
+    fn open_menu(&mut self, ctx: MenuCtx, title: String, entries: Vec<MenuEntry>, x: f32, y: f32) {
+        let Some(ui) = self.ui() else { return };
+        let m = ui.global::<MenuState>();
+        m.set_title(title.into());
+        m.set_entries(vec_model(entries));
+        m.set_x(x);
+        m.set_y(y);
+        m.set_open(true);
+        self.menu = Some(ctx);
+    }
+
+    fn close_menu(&mut self) {
+        self.menu = None;
+        if let Some(ui) = self.ui() {
+            ui.global::<MenuState>().set_open(false);
+        }
+    }
+
+    fn row_menu(&mut self, list: SharedString, index: i32, x: f32, y: f32) {
+        let Ok(i) = usize::try_from(index) else {
+            return;
+        };
+        let Some(track) = self
+            .lists
+            .get(list.as_str())
+            .and_then(|v| v.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        let liked = self.liked.contains(&track_key(&track));
+        let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
+        let entries = menu_entries(&track, liked, in_local);
+        let title = track.title.clone();
+        self.open_menu(
+            MenuCtx::Track {
+                track,
+                list: list.to_string(),
+                index: i,
+            },
+            title,
+            entries,
+            x,
+            y,
+        );
+    }
+
+    fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
+        let e = |label: &str, action: i32| MenuEntry {
+            label: label.into(),
+            action,
+            enabled: true,
+        };
+        let entries = match card.kind.as_str() {
+            "local" => {
+                let pinned = card.subtitle.starts_with("Sabitlendi");
+                vec![
+                    e(
+                        if pinned {
+                            "Sabitlemeyi kaldır"
+                        } else {
+                            "Sabitle"
+                        },
+                        CARD_PIN,
+                    ),
+                    e("Yeniden adlandır", CARD_RENAME),
+                    e("Klasöre taşı", CARD_MOVE),
+                    e("Sil", CARD_DELETE),
+                ]
+            }
+            "album" | "artist" if card.subtitle.starts_with("Sabitlendi") => {
+                vec![e("Sabitlemeyi kaldır", CARD_PIN)]
+            }
+            _ => return,
+        };
+        let title = card.title.to_string();
+        self.open_menu(MenuCtx::Card(card), title, entries, x, y);
+    }
+
+    fn menu_activate(&mut self, action: i32) {
+        let Some(ctx) = self.menu.clone() else { return };
+        let (x, y) = self
+            .ui()
+            .map(|ui| {
+                let m = ui.global::<MenuState>();
+                (m.get_x(), m.get_y())
+            })
+            .unwrap_or_default();
+        self.close_menu();
+        match ctx {
+            MenuCtx::Track { track, list, index } => {
+                let Some(a) = MenuAction::from_index(action) else {
+                    return;
+                };
+                match menu_effect(a, &track) {
+                    Some(MenuEffect::Command(cmd)) => {
+                        let msg = match &cmd {
+                            AppCommand::AddLast(_) => Some("Sıraya eklendi"),
+                            AppCommand::AddNext(_) => Some("Sıradaki şarkı olarak eklendi"),
+                            AppCommand::StartRadio(_) => Some("Radyo hazırlanıyor"),
+                            _ => None,
+                        };
+                        self.send(cmd);
+                        if let Some(m) = msg {
+                            toast(m);
+                        }
+                    }
+                    Some(MenuEffect::Navigate(page, id)) => self.navigate(page, &id),
+                    Some(MenuEffect::PickPlaylist) => self.pick_playlist(vec![track], x, y),
+                    Some(MenuEffect::RemoveFromPlaylist) => {
+                        if list == "detail"
+                            && let Some(pid) = self.local_playlist_id()
+                        {
+                            self.store(move |st| match st.remove_from_playlist(pid, index) {
+                                Ok(()) => post_pages(|p| {
+                                    p.reload_detail();
+                                    p.reload_library_and_sidebar();
+                                }),
+                                Err(e) => {
+                                    warn(format!("listeden çıkarılamadı: {e:#}"));
+                                    toast("Şarkı listeden çıkarılamadı");
+                                }
+                            });
+                        }
+                    }
+                    None => {}
+                }
+            }
+            MenuCtx::PickPlaylist { tracks, lists } => {
+                if action == PICK_NEW {
+                    self.new_playlist_dialog(tracks);
+                } else if let Some((id, name)) = usize::try_from(action - PICK_BASE)
+                    .ok()
+                    .and_then(|i| lists.get(i).cloned())
+                {
+                    self.store(move |st| match st.add_to_playlist(id, &tracks) {
+                        Ok(()) => {
+                            toast_owned(format!("“{name}” listesine eklendi"));
+                            post_pages(|p| p.reload_library_and_sidebar());
+                        }
+                        Err(e) => {
+                            warn(format!("listeye eklenemedi: {e:#}"));
+                            toast("Listeye eklenemedi");
+                        }
+                    });
+                }
+            }
+            MenuCtx::PickFolder { playlist, folders } => {
+                let target = if action == FOLDER_NONE {
+                    Some(None)
+                } else {
+                    usize::try_from(action - FOLDER_BASE)
+                        .ok()
+                        .and_then(|i| folders.get(i))
+                        .map(|(id, _)| Some(*id))
+                };
+                if let Some(folder) = target {
+                    self.store(move |st| match st.move_playlist(playlist, folder) {
+                        Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
+                        Err(e) => {
+                            warn(format!("liste taşınamadı: {e:#}"));
+                            toast("Liste taşınamadı");
+                        }
+                    });
+                }
+            }
+            MenuCtx::Card(card) => self.card_action(card, action, x, y),
+        }
+    }
+
+    fn pick_playlist(&mut self, tracks: Vec<Track>, x: f32, y: f32) {
+        self.store(move |st| {
+            let lists: Vec<(i64, String)> = st
+                .playlists_sorted(flowy_store::LibrarySort::Recent)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| (p.id, p.name))
+                .collect();
+            post_pages(move |p| {
+                let mut entries = vec![MenuEntry {
+                    label: "Yeni çalma listesi…".into(),
+                    action: PICK_NEW,
+                    enabled: true,
+                }];
+                entries.extend(lists.iter().enumerate().map(|(i, (_, n))| MenuEntry {
+                    label: n.as_str().into(),
+                    action: PICK_BASE + i as i32,
+                    enabled: true,
+                }));
+                p.open_menu(
+                    MenuCtx::PickPlaylist { tracks, lists },
+                    "Listeye ekle".into(),
+                    entries,
+                    x,
+                    y,
+                );
+            });
+        });
+    }
+
+    fn card_action(&mut self, card: CardItem, action: i32, x: f32, y: f32) {
+        let id = card.id.to_string();
+        let local_id: Option<i64> = (card.kind.as_str() == "local")
+            .then(|| id.parse().ok())
+            .flatten();
+        match action {
+            CARD_PIN => {
+                let kind = match card.kind.as_str() {
+                    "local" => PinKind::Playlist,
+                    "album" => PinKind::Album,
+                    "artist" => PinKind::Artist,
+                    _ => return,
+                };
+                let want = !card.subtitle.starts_with("Sabitlendi");
+                self.store(move |st| match st.set_pinned(kind, &id, want) {
+                    Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
+                    Err(e) => {
+                        warn(format!("sabitlenemedi: {e:#}"));
+                        toast("En fazla 4 öğe sabitlenebilir");
+                    }
+                });
+            }
+            CARD_RENAME => {
+                if let Some(n) = local_id {
+                    let title = card.title.to_string();
+                    self.open_dialog(
+                        DialogCtx::Rename(n),
+                        "Listeyi yeniden adlandır",
+                        "",
+                        true,
+                        &title,
+                        "Kaydet",
+                        false,
+                    );
+                }
+            }
+            CARD_MOVE => {
+                if let Some(n) = local_id {
+                    self.store(move |st| {
+                        let folders: Vec<(i64, String)> = st
+                            .folders()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|f| (f.id, f.name))
+                            .collect();
+                        post_pages(move |p| {
+                            if folders.is_empty() {
+                                toast("Önce Kütüphane'den bir klasör oluştur");
+                                return;
+                            }
+                            let mut entries = vec![MenuEntry {
+                                label: "Klasör dışına".into(),
+                                action: FOLDER_NONE,
+                                enabled: true,
+                            }];
+                            entries.extend(folders.iter().enumerate().map(|(i, (_, name))| {
+                                MenuEntry {
+                                    label: name.as_str().into(),
+                                    action: FOLDER_BASE + i as i32,
+                                    enabled: true,
+                                }
+                            }));
+                            p.open_menu(
+                                MenuCtx::PickFolder {
+                                    playlist: n,
+                                    folders,
+                                },
+                                "Klasöre taşı".into(),
+                                entries,
+                                x,
+                                y,
+                            );
+                        });
+                    });
+                }
+            }
+            CARD_DELETE => {
+                if let Some(n) = local_id {
+                    let body = format!("“{}” kalıcı olarak silinecek.", card.title);
+                    self.open_dialog(
+                        DialogCtx::Delete(n),
+                        "Liste silinsin mi?",
+                        &body,
+                        false,
+                        "",
+                        "Sil",
+                        true,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --- İletişim kutusu ---
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_dialog(
+        &mut self,
+        ctx: DialogCtx,
+        title: &str,
+        body: &str,
+        input: bool,
+        text: &str,
+        confirm: &str,
+        destructive: bool,
+    ) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DialogState>();
+        d.set_title(title.into());
+        d.set_body(body.into());
+        d.set_input(input);
+        d.set_text(text.into());
+        d.set_confirm_label(confirm.into());
+        d.set_destructive(destructive);
+        d.set_open(true);
+        self.dialog = Some(ctx);
+    }
+
+    fn dialog_close(&mut self) {
+        self.dialog = None;
+        if let Some(ui) = self.ui() {
+            ui.global::<DialogState>().set_open(false);
+        }
+    }
+
+    fn dialog_confirm(&mut self, text: SharedString) {
+        let Some(ctx) = self.dialog.take() else {
+            return;
+        };
+        let name = clean_name(&text);
+        let needs_name = !matches!(ctx, DialogCtx::Delete(_));
+        if needs_name && name.is_none() {
+            // Boş ad: kutu açık kalır.
+            self.dialog = Some(ctx);
+            return;
+        }
+        self.dialog_close();
+        let name = name.unwrap_or_default();
+        let deleted_current =
+            matches!(ctx, DialogCtx::Delete(n) if self.local_playlist_id() == Some(n));
+        self.store(move |st| {
+            let res = match ctx {
+                DialogCtx::NewPlaylist { add } => st.create_playlist(&name, None).and_then(|id| {
+                    if add.is_empty() {
+                        Ok(())
+                    } else {
+                        st.add_to_playlist(id, &add)
+                    }
+                }),
+                DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
+                DialogCtx::Rename(n) => st.rename_playlist(n, &name),
+                DialogCtx::Delete(n) => st.delete_playlist(n),
+            };
+            match res {
+                Ok(()) => post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    if deleted_current {
+                        with_shell(|sh| sh.go_back());
+                        p.route_changed();
+                    } else {
+                        p.reload_detail();
+                    }
+                }),
+                Err(e) => {
+                    warn(format!("kütüphane işlemi başarısız: {e:#}"));
+                    toast("İşlem tamamlanamadı");
+                }
+            }
+        });
+    }
+
+    // --- Beğeniler ---
+
+    fn load_liked(&self) {
+        self.store(|st| {
+            let keys: HashSet<String> = st
+                .liked()
+                .unwrap_or_default()
+                .iter()
+                .map(track_key)
+                .collect();
+            post_pages(move |p| p.liked = keys);
+        });
+    }
+
+    fn set_liked_rows(&self, key: &str, liked: bool) {
+        let Some(ui) = self.ui() else { return };
+        let upd = |m: ModelRc<TrackRow>| {
+            for i in 0..m.row_count() {
+                if let Some(mut r) = m.row_data(i)
+                    && r.key.as_str() == key
+                    && r.liked != liked
+                {
+                    r.liked = liked;
+                    m.set_row_data(i, r);
+                }
+            }
+        };
+        upd(ui.global::<SearchState>().get_tracks());
+        upd(ui.global::<DetailState>().get_tracks());
+    }
+
+    // --- Şimdi Çalıyor ---
+
+    fn request_now_art(&mut self) {
+        let Some(t) = &self.now_track else { return };
+        let Some(url) = t.best_thumbnail(LARGE_ART_PX).map(|x| x.url.clone()) else {
+            return;
+        };
+        if url == self.now_art_url
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<NowState>().get_has_art())
+        {
+            return;
+        }
+        self.now_art_url = url.clone();
+        let k = (url, LARGE_ART_PX);
+        if let Some(img) = self.art.get(&k) {
+            if let Some(ui) = self.ui() {
+                let n = ui.global::<NowState>();
+                n.set_art(img);
+                n.set_has_art(true);
+            }
+        } else if let Some(th) = &self.thumbs {
+            th.request(&k.0, k.1);
+        }
+    }
+
+    fn apply_lyrics(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        let view = self.lyrics.view().clone();
+        n.set_lyrics_kind(view.kind());
+        n.set_message(view.message().into());
+        self.lyric_index = -1;
+        n.set_current(-1);
+        match view {
+            LyricsView::Synced(lines) => {
+                n.set_lines(vec_model(lines.iter().map(lyric_text).collect()));
+                n.set_line_times(vec_model(
+                    lines
+                        .iter()
+                        .map(|l| l.start_ms.min(i32::MAX as u64) as i32)
+                        .collect(),
+                ));
+                n.set_plain(SharedString::new());
+                self.lyric_lines = lines;
+            }
+            LyricsView::Plain(s) => {
+                n.set_lines(vec_model(Vec::new()));
+                n.set_plain(s.into());
+                self.lyric_lines.clear();
+            }
+            _ => {
+                n.set_lines(vec_model(Vec::new()));
+                n.set_plain(SharedString::new());
+                self.lyric_lines.clear();
+            }
+        }
+    }
+
+    /// Çekirdek olayı (Shell uyguladıktan sonra). `with_shell` çağrılmaz.
+    pub fn on_core_event(&mut self, ev: &CoreEvent) {
+        match ev {
+            CoreEvent::NowPlaying(np) => {
+                let key = np.track.as_ref().map(track_key).unwrap_or_default();
+                if let Some(ui) = self.ui() {
+                    ui.global::<SettingsState>()
+                        .set_private_session(np.private_session);
+                    ui.global::<crate::Pages>()
+                        .set_playing_key(key.as_str().into());
+                }
+                if key != self.now_key {
+                    self.now_key = key;
+                    self.now_track = np.track.clone();
+                    if np.track.is_some() {
+                        self.lyrics.track_changed();
+                    } else {
+                        self.lyrics.cleared();
+                    }
+                    self.apply_lyrics();
+                    if let Some(ui) = self.ui() {
+                        let n = ui.global::<NowState>();
+                        n.set_has_art(false);
+                        let al = np.track.as_ref().and_then(|t| t.album.clone());
+                        n.set_album(al.as_ref().map(|a| a.name.as_str()).unwrap_or("").into());
+                        n.set_album_id(al.as_ref().map(|a| a.id.as_str()).unwrap_or("").into());
+                    }
+                    self.now_art_url.clear();
+                    if self.route.0 == Page::NowPlaying {
+                        self.request_now_art();
+                    }
+                }
+            }
+            CoreEvent::Lyrics(l) => {
+                self.lyrics.on_event(l.clone());
+                self.apply_lyrics();
+            }
+            CoreEvent::Position { ms, .. } => {
+                if self.lyric_lines.is_empty() {
+                    return;
+                }
+                let i = active_line(&self.lyric_lines, *ms);
+                if i != self.lyric_index {
+                    self.lyric_index = i;
+                    if let Some(ui) = self.ui() {
+                        ui.global::<NowState>().set_current(i);
+                    }
+                }
+            }
+            CoreEvent::LikedChanged { key, liked } => {
+                if *liked {
+                    self.liked.insert(key.clone());
+                } else {
+                    self.liked.remove(key);
+                }
+                self.set_liked_rows(key, *liked);
+                if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
+                    self.reload_detail();
+                }
+                if self.route.0 == Page::Library {
+                    let id = self.route.1.clone();
+                    self.load_library(&id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --- Ayarlar ---
+
+    fn load_settings(&self) {
+        let dir = self.images_dir.clone();
+        self.store(move |st| {
+            let crossfade: u32 = st.get(CROSSFADE_KEY).unwrap_or(0);
+            let normalize: bool = st.get(NORMALIZE_KEY).unwrap_or(false);
+            let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
+            let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
+            let backdrop: String = st.get(keys::BACKDROP).unwrap_or_default();
+            let size = dir_size(&dir);
+            post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                let s = ui.global::<SettingsState>();
+                s.set_crossfade((crossfade / 1000) as f32);
+                s.set_crossfade_text(crossfade_label(crossfade).into());
+                s.set_normalize(normalize);
+                s.set_light_mode(light);
+                s.set_gl_failed(gl_failed);
+                s.set_backdrop(backdrop_index(&backdrop));
+                s.set_cache_text(format_bytes(size).into());
+                s.set_version(env!("CARGO_PKG_VERSION").into());
+            });
+        });
+    }
+
+    fn refresh_cache_size(&self) {
+        let dir = self.images_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("flowy-cache-size".into())
+            .spawn(move || {
+                let size = dir_size(&dir);
+                post_pages(move |p| {
+                    if let Some(ui) = p.ui() {
+                        ui.global::<SettingsState>()
+                            .set_cache_text(format_bytes(size).into());
+                    }
+                });
+            });
+    }
+
+    fn persist<T: serde::Serialize + Send + 'static>(&self, key: &'static str, v: T) {
+        self.store(move |st| {
+            if let Err(e) = st.set(key, &v) {
+                warn(format!("ayar kaydedilemedi ({key}): {e:#}"));
+            }
+        });
+    }
+
+    fn restart_needed(&self) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_restart_needed(true);
+        }
+    }
+
+    fn clear_cache(&self) {
+        let dir = self.images_dir.clone();
+        self.store(move |st| {
+            if let Err(e) = st.cache_clear() {
+                warn(format!("önbellek temizlenemedi: {e:#}"));
+            }
+            let freed = clear_dir(&dir);
+            let size = dir_size(&dir);
+            toast_owned(format!("Önbellek temizlendi ({})", format_bytes(freed)));
+            post_pages(move |p| {
+                if let Some(ui) = p.ui() {
+                    ui.global::<SettingsState>()
+                        .set_cache_text(format_bytes(size).into());
+                }
+            });
+        });
+    }
+}
+
+/// Uygulamayı aynı bağımsız değişkenlerle yeniden başlatır (`--software-fallback` ve
+/// `--demo-play` hariç) ve bu süreci kapatır.
+fn restart_app() {
+    let Ok(exe) = std::env::current_exe() else {
+        toast("Yeniden başlatılamadı");
+        return;
+    };
+    let mut args = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        if a == crate::backend::SOFTWARE_FALLBACK_FLAG {
+            continue;
+        }
+        if a == "--demo-play" || a == "--demo-route" {
+            it.next();
+            continue;
+        }
+        args.push(a);
+    }
+    match std::process::Command::new(exe).args(args).spawn() {
+        Ok(_) => {
+            let _ = slint::quit_event_loop();
+        }
+        Err(e) => {
+            warn(format!("yeniden başlatılamadı: {e}"));
+            toast("Yeniden başlatılamadı");
+        }
+    }
+}
+
+fn wire(ui: &AppWindow) {
+    let pg = ui.global::<crate::Pages>();
+    pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px)));
+    pg.on_play_row(|list, i| {
+        with_pages(|p| {
+            if let Ok(i) = usize::try_from(i) {
+                p.play_list(list.as_str(), i, None)
+            }
+        })
+    });
+    pg.on_row_like(|list, i| {
+        with_pages(|p| {
+            if let Some(t) = usize::try_from(i)
+                .ok()
+                .and_then(|i| p.lists.get(list.as_str()).and_then(|v| v.get(i)))
+                .cloned()
+            {
+                p.send(AppCommand::ToggleLike(t));
+            }
+        })
+    });
+    pg.on_row_menu(|list, i, x, y| with_pages(|p| p.row_menu(list, i, x, y)));
+    pg.on_open_card(|card| {
+        with_pages(|p| {
+            if card.kind.as_str() == "track" {
+                if let Some((tracks, i)) = p.card_tracks.get(card.id.as_str()).cloned() {
+                    p.send(AppCommand::PlayContext {
+                        tracks,
+                        start: i,
+                        source: QueueSource::Single,
+                    });
+                }
+            } else if let Some((page, id)) = card_route(&card.kind, &card.id) {
+                p.navigate(page, &id);
+            }
+        })
+    });
+    pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
+
+    ui.global::<HomeState>()
+        .on_retry(|| with_pages(|p| p.load_home(true)));
+
+    let s = ui.global::<SearchState>();
+    s.on_edited(|t| with_pages(|p| p.search_edited(t)));
+    s.on_submit(|t| with_pages(|p| p.search_submit(t)));
+    s.on_clear_recent(|| {
+        with_pages(|p| {
+            p.store(|st| {
+                if let Err(e) = st.clear_searches() {
+                    warn(format!("arama geçmişi silinemedi: {e:#}"));
+                }
+            });
+            if let Some(ui) = p.ui() {
+                ui.global::<SearchState>().set_recent(vec_model(Vec::new()));
+            }
+        })
+    });
+
+    let ps = ui.global::<PaletteState>();
+    ps.on_show(|| with_pages(|p| p.palette_show()));
+    ps.on_edited(|t| with_pages(|p| p.palette_edited(t)));
+    ps.on_activate(|i| with_pages(|p| p.palette_activate(i)));
+    ps.on_move(|d| with_pages(|p| p.palette_move(d)));
+    ps.on_close(|| with_pages(|p| p.palette_close()));
+
+    let l = ui.global::<LibraryState>();
+    l.on_set_filter(|i| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<LibraryState>().set_filter(i);
+            }
+            let id = p.route.1.clone();
+            p.load_library(&id);
+        })
+    });
+    l.on_set_sort(|i| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<LibraryState>().set_sort(i);
+            }
+            let id = p.route.1.clone();
+            p.load_library(&id);
+        })
+    });
+    l.on_new_playlist(|| with_pages(|p| p.new_playlist_dialog(Vec::new())));
+    l.on_new_folder(|| {
+        with_pages(|p| {
+            p.open_dialog(
+                DialogCtx::NewFolder,
+                "Yeni klasör",
+                "",
+                true,
+                "",
+                "Oluştur",
+                false,
+            )
+        })
+    });
+    l.on_from_liked(|| with_pages(|p| p.playlist_from_liked()));
+    l.on_close_folder(|| with_pages(|p| p.navigate(Page::Library, "")));
+
+    let d = ui.global::<DetailState>();
+    d.on_play_all(|| with_pages(|p| p.play_list("detail", 0, Some(false))));
+    d.on_shuffle_all(|| {
+        with_pages(|p| {
+            let n = p.lists.get("detail").map(|v| v.len()).unwrap_or(0);
+            if n > 0 {
+                // Karıştırma açıkken çekirdek başlangıç şarkısından sonrasını karıştırır;
+                // ilk şarkı da rastgele seçilir.
+                let start = (std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as usize)
+                    .unwrap_or(0))
+                    % n;
+                p.play_list("detail", start, Some(true));
+            }
+        })
+    });
+    d.on_radio(|| {
+        with_pages(|p| {
+            if let Some(t) = p.lists.get("detail").and_then(|v| v.first()).cloned() {
+                p.send(AppCommand::StartRadio(t));
+                toast("Sanatçı radyosu hazırlanıyor");
+            }
+        })
+    });
+    d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
+    d.on_retry(|| with_pages(|p| p.reload_detail()));
+    d.on_rename(|| {
+        with_pages(|p| {
+            if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
+                let title = ui.global::<DetailState>().get_title().to_string();
+                p.open_dialog(
+                    DialogCtx::Rename(n),
+                    "Listeyi yeniden adlandır",
+                    "",
+                    true,
+                    &title,
+                    "Kaydet",
+                    false,
+                );
+            }
+        })
+    });
+    d.on_delete_list(|| {
+        with_pages(|p| {
+            if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
+                let body = format!(
+                    "“{}” kalıcı olarak silinecek.",
+                    ui.global::<DetailState>().get_title()
+                );
+                p.open_dialog(
+                    DialogCtx::Delete(n),
+                    "Liste silinsin mi?",
+                    &body,
+                    false,
+                    "",
+                    "Sil",
+                    true,
+                );
+            }
+        })
+    });
+
+    let m = ui.global::<MenuState>();
+    m.on_activate(|a| with_pages(|p| p.menu_activate(a)));
+    m.on_close(|| with_pages(|p| p.close_menu()));
+
+    let dl = ui.global::<DialogState>();
+    dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
+    dl.on_cancel(|| with_pages(|p| p.dialog_close()));
+
+    let st = ui.global::<SettingsState>();
+    st.on_crossfade_moved(|v| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let s = ui.global::<SettingsState>();
+                s.set_crossfade_text(crossfade_label(crossfade_ms(v)).into());
+            }
+        })
+    });
+    st.on_crossfade_released(|v| {
+        with_pages(|p| {
+            let ms = crossfade_ms(v);
+            if let Some(ui) = p.ui() {
+                let s = ui.global::<SettingsState>();
+                s.set_crossfade((ms / 1000) as f32);
+                s.set_crossfade_text(crossfade_label(ms).into());
+            }
+            p.send(AppCommand::SetCrossfadeMs(ms));
+            p.persist(CROSSFADE_KEY, ms);
+        })
+    });
+    st.on_set_normalize(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_normalize(on);
+            }
+            p.send(AppCommand::SetNormalize(on));
+            p.persist(NORMALIZE_KEY, on);
+        })
+    });
+    st.on_set_transparency(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<Settings>().set_transparency(on);
+            }
+            p.persist(keys::TRANSPARENCY, on);
+        })
+    });
+    st.on_set_backdrop(|i| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_backdrop(i);
+            }
+            p.persist(keys::BACKDROP, backdrop_value(i).to_string());
+            p.restart_needed();
+        })
+    });
+    st.on_set_light_mode(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_light_mode(on);
+            }
+            p.persist(keys::LIGHT_MODE, on);
+            p.restart_needed();
+        })
+    });
+    st.on_reset_gl(|| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_gl_failed(false);
+            }
+            p.persist(keys::GL_FAILED, false);
+            p.restart_needed();
+        })
+    });
+    st.on_restart(restart_app);
+    st.on_set_private(|on| {
+        with_pages(|p| {
+            p.send(AppCommand::SetPrivateSession(on));
+            toast(if on {
+                "Gizli oturum açık: dinlediklerin geçmişe yazılmaz"
+            } else {
+                "Gizli oturum kapandı"
+            });
+        })
+    });
+    st.on_set_sleep(|i| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_sleep(i);
+            }
+            p.send(AppCommand::SetSleepTimer(sleep_option(i)));
+        })
+    });
+    st.on_clear_cache(|| with_pages(|p| p.clear_cache()));
+    st.on_clear_history(|| {
+        with_pages(|p| {
+            p.store(|st| match st.clear_history() {
+                Ok(()) => {
+                    toast("Dinleme geçmişi temizlendi");
+                    // "Son çalınanlar" rafı bir sonraki ziyarette yenilensin.
+                    post_pages(|p| p.home_loaded = None);
+                }
+                Err(e) => {
+                    warn(format!("geçmiş temizlenemedi: {e:#}"));
+                    toast("Dinleme geçmişi temizlenemedi");
+                }
+            });
+        })
+    });
+}
+
+/// `LOCAL_PREFIX` kenar çubuğu ile paylaşılır.
+pub fn local_route(id: i64) -> String {
+    format!("{LOCAL_PREFIX}{id}")
+}

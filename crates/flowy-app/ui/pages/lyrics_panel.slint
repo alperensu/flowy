@@ -1,0 +1,121 @@
+import { Theme, Motion } from "../theme.slint";
+import { NowState, AppState } from "../state.slint";
+import { PillButton } from "../components/buttons.slint";
+
+// Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
+// "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
+export component LyricsPanel inherits Rectangle {
+    property <bool> follow: true;
+    property <length> current-y;
+    property <int> current: NowState.current;
+
+    function recenter(smooth: bool) {
+        fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth ? ScrollBehavior.smooth : ScrollBehavior.instant);
+    }
+
+    changed current => {
+        if NowState.current < 0 {
+            root.current-y = 0px;
+            if root.follow {
+                root.recenter(true);
+            }
+        }
+    }
+
+    // Yeni şarkı: takip yeniden açılır, başa dönülür.
+    property <string> track: AppState.now.track-key;
+    changed track => {
+        root.follow = true;
+        fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+    }
+
+    if NowState.lyrics-kind == 0 || NowState.lyrics-kind == 3: VerticalLayout {
+        alignment: center;
+        spacing: Theme.sp-8;
+        Text {
+            text: NowState.message;
+            font-family: Theme.font-display;
+            font-size: Theme.fs-20;
+            font-weight: 600;
+            color: NowState.lyrics-kind == 0 ? Theme.text-2 : Theme.text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if NowState.lyrics-kind == 3 && AppState.now.has-track: Text {
+            text: "Sözler LRCLib'den aranır; bu şarkı için kayıt yok.";
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    fl := Flickable {
+        visible: NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2;
+        y: 0;
+        height: root.height - 28px;
+        content-height: col.preferred-height;
+        flicked => { root.follow = false; }
+
+        col := VerticalLayout {
+            padding-top: fl.height * 0.3;
+            padding-bottom: fl.height * 0.5;
+            spacing: Theme.sp-16;
+
+            if NowState.lyrics-kind == 2: Text {
+                text: NowState.plain;
+                font-size: Theme.fs-15;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+
+            for line[i] in NowState.lines: Text {
+                property <bool> on: i == NowState.current;
+                property <bool> past: i < NowState.current;
+                text: line;
+                font-family: Theme.font-display;
+                font-size: Theme.fs-28;
+                font-weight: 600;
+                letter-spacing: -0.3px;
+                wrap: word-wrap;
+                color: self.on ? Theme.text : (self.past ? Theme.text-3 : #f2f1ee52);
+                animate color { duration: Theme.anim-slow; easing: Motion.ease; }
+                changed on => {
+                    if self.on {
+                        root.current-y = self.y;
+                        if root.follow {
+                            root.recenter(true);
+                        }
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.follow = true;
+                        AppState.seek(NowState.line-times[i]);
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.follow && NowState.lyrics-kind == 1: PillButton {
+        x: (root.width - self.width) / 2;
+        y: root.height - 28px - self.height - Theme.sp-16;
+        text: "Çalan satıra dön";
+        primary: true;
+        clicked => {
+            root.follow = true;
+            root.recenter(true);
+        }
+    }
+
+    Text {
+        y: root.height - self.height;
+        width: root.width;
+        text: NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2 ? "Sözler: LRCLib" : "";
+        font-size: Theme.fs-12;
+        color: Theme.text-3;
+        horizontal-alignment: left;
+    }
+}

@@ -1,0 +1,67 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { HomeState } from "../state.slint";
+import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle } from "../components/page_parts.slint";
+
+// Ana sayfa: raflar (dikeyde sanal liste, her raf yatay kaydırmalı).
+export component HomePage inherits Rectangle {
+    VerticalLayout {
+        padding-left: Theme.sp-32;
+        padding-right: Theme.sp-16;
+        padding-top: Theme.sp-32;
+        spacing: Theme.sp-24;
+
+        PageTitle {
+            text: "Ana sayfa";
+        }
+
+        // Yükleniyor: iskelet raflar.
+        if HomeState.status == 0: VerticalLayout {
+            spacing: Theme.sp-24;
+            vertical-stretch: 1;
+            for s in 2: VerticalLayout {
+                spacing: Theme.sp-8;
+                Rectangle {
+                    height: 26px;
+                    Rectangle {
+                        x: 0;
+                        width: 180px;
+                        height: 14px;
+                        border-radius: 7px;
+                        background: #ffffff0d;
+                    }
+                }
+                Rectangle {
+                    height: 220px;
+                    clip: true;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for c in 8: SkeletonCard { }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        if HomeState.status == 2 || HomeState.status == 3: EmptyState {
+            vertical-stretch: 1;
+            icon: HomeState.status == 2 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/music.svg");
+            title: HomeState.status == 2 ? "Bağlanılamadı" : "Henüz öneri yok";
+            body: HomeState.message;
+            action: "Yeniden dene";
+            act => { HomeState.retry(); }
+        }
+
+        if HomeState.status == 1: ListView {
+            vertical-stretch: 1;
+            for shelf in HomeState.shelves: VerticalLayout {
+                padding-bottom: Theme.sp-24;
+                ShelfView {
+                    title: shelf.title;
+                    items: shelf.items;
+                }
+            }
+        }
+    }
+}

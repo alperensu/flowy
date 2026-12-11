@@ -1,0 +1,170 @@
+import { Theme, Motion } from "../theme.slint";
+import { MenuState, DialogState } from "../state.slint";
+import { PillButton } from "buttons.slint";
+import { TextField } from "page_parts.slint";
+
+component MenuItemRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 34px;
+    border-radius: 8px;
+    background: root.enabled && ta.has-hover ? Theme.pressed : transparent;
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 12px;
+        width: root.width - 24px;
+        text: root.text;
+        font-size: Theme.fs-13;
+        color: root.enabled ? Theme.text : Theme.text-3;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Bağlam menüsü: imlecin olduğu yerde açılır, pencereden taşmaz. Opak (toast gibi), blur yok.
+export component ContextMenu inherits Rectangle {
+    // Dışarı tıklayınca (sağ tık dahil) kapanır.
+    TouchArea {
+        clicked => { MenuState.close(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                MenuState.close();
+            }
+        }
+        scroll-event(e) => {
+            MenuState.close();
+            accept
+        }
+    }
+
+    property <length> w: 232px;
+    property <length> h: list.preferred-height;
+    pop := Rectangle {
+        x: min(MenuState.x, root.width - root.w - 8px);
+        y: MenuState.y + root.h + 8px > root.height ? max(8px, MenuState.y - root.h) : MenuState.y;
+        width: root.w;
+        height: root.h;
+        border-radius: 12px;
+        background: #202127f5;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000080;
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+
+        TouchArea { }
+
+        list := VerticalLayout {
+            padding: 6px;
+            spacing: 0px;
+            if MenuState.title != "": Text {
+                height: 30px;
+                text: MenuState.title;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+                x: 12px;
+                width: parent.width - 24px;
+            }
+            for e in MenuState.entries: MenuItemRow {
+                text: e.label;
+                enabled: e.enabled;
+                clicked => { MenuState.activate(e.action); }
+            }
+        }
+    }
+}
+
+// Onay / ad girişi iletişim kutusu. Enter onaylar, Esc vazgeçer.
+export component Dialog inherits Rectangle {
+    background: #00000080;
+    TouchArea {
+        clicked => { DialogState.cancel(); }
+    }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                DialogState.cancel();
+                return accept;
+            }
+            if e.text == Key.Return {
+                DialogState.confirm(DialogState.text);
+                return accept;
+            }
+            reject
+        }
+
+        box := Rectangle {
+            width: min(420px, root.width - 64px);
+            height: col.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-radius: Theme.r-panel;
+            background: #1c1d23fa;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #00000099;
+
+            TouchArea { }
+
+            col := VerticalLayout {
+                padding: Theme.sp-24;
+                spacing: Theme.sp-16;
+                Text {
+                    text: DialogState.title;
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if DialogState.body != "": Text {
+                    text: DialogState.body;
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                if DialogState.input: TextField {
+                    placeholder: "Ad";
+                    text <=> DialogState.text;
+                    accepted(t) => { DialogState.confirm(t); }
+                    init => {
+                        self.focus-input();
+                        self.select-all();
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: end;
+                    PillButton {
+                        text: "Vazgeç";
+                        clicked => { DialogState.cancel(); }
+                    }
+                    PillButton {
+                        text: DialogState.confirm-label;
+                        primary: true;
+                        clicked => { DialogState.confirm(DialogState.text); }
+                    }
+                }
+            }
+        }
+    }
+}

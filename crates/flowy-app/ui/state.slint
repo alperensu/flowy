@@ -29,6 +29,56 @@ export struct SidebarItem {
 export struct QueueItem {
     title: string,
     artist: string,
+    art: image,
+    art-url: string,
+}
+
+// Şarkı satırı (tablolar, arama sonuçları, kuyruk). `art` tembel yüklenir: satır görünür
+// olunca `Pages.want-art(art-url, 72)` ister, Rust aynı URL'li satırlara görüntüyü yazar.
+export struct TrackRow {
+    key: string,
+    number: string,
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    explicit: bool,
+    liked: bool,
+    art: image,
+    art-url: string,
+}
+
+// Kart (raflar, ızgaralar). kind: "album" | "artist" | "playlist" | "track" | "local" |
+// "liked" | "folder".
+export struct CardItem {
+    kind: string,
+    id: string,
+    title: string,
+    subtitle: string,
+    round: bool,
+    art: image,
+    art-url: string,
+}
+
+export struct Shelf {
+    title: string,
+    items: [CardItem],
+}
+
+// Bağlam menüsü öğesi. `action` Rust'taki `MenuAction` sırası.
+export struct MenuEntry {
+    label: string,
+    action: int,
+    enabled: bool,
+}
+
+// Hızlı arama paleti satırı.
+export struct PaletteItem {
+    kind: string,
+    title: string,
+    subtitle: string,
+    art: image,
+    art-url: string,
 }
 
 export global AppState {
@@ -55,6 +105,8 @@ export global AppState {
     in-out property <[SidebarItem]> pinned;
     in-out property <[SidebarItem]> playlists;
     in-out property <[QueueItem]> queue;
+    // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
+    in-out property <int> queue-manual;
     in-out property <bool> queue-open;
 
     // Uyku zamanlayıcısı
@@ -80,4 +132,179 @@ export global AppState {
     callback toggle-like();
     callback navigate(Page, string);
     callback go-back();
+    callback queue-move(int, int);
+    callback queue-remove(int);
+    callback queue-clear();
+}
+
+// --- Sayfalar (Task 8). Rust (pages/controller.rs) yazar. ---
+
+// Yükleme durumu kodları: 0 yükleniyor, 1 hazır, 2 hata, 3 boş.
+export global Pages {
+    // Çalan şarkının anahtarı (satır vurgusu).
+    in-out property <string> playing-key;
+    // Satır/kart görünür oldu: küçük resim iste (url, piksel).
+    callback want-art(string, int);
+    // Liste satırını çal (liste kimliği, dizin).
+    callback play-row(string, int);
+    // Satırdaki kalp: beğen / beğeniyi kaldır.
+    callback row-like(string, int);
+    // Satır sağ tık menüsü (liste, dizin, pencere x, y).
+    callback row-menu(string, int, length, length);
+    // Kart aç (gezin ya da çal).
+    callback open-card(CardItem);
+    // Kart sağ tık menüsü.
+    callback card-menu(CardItem, length, length);
+}
+
+export global HomeState {
+    in-out property <[Shelf]> shelves;
+    in-out property <int> status: 0;
+    in-out property <string> message;
+    callback retry();
+}
+
+export global SearchState {
+    in-out property <string> text;
+    in-out property <[string]> suggestions;
+    in-out property <[string]> recent;
+    // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
+    in-out property <int> status: 0;
+    in-out property <string> result-query;
+    in-out property <int> tab;
+    in-out property <[int]> tab-counts: [0, 0, 0, 0];
+    in-out property <[TrackRow]> tracks;
+    in-out property <[CardItem]> artists;
+    in-out property <[CardItem]> albums;
+    in-out property <[CardItem]> playlists;
+    // Rust arama kutusuna odak ister (sayfa açılınca).
+    in-out property <int> focus-seq;
+    callback edited(string);
+    callback submit(string);
+    callback clear-recent();
+}
+
+export global PaletteState {
+    in-out property <bool> open;
+    in-out property <string> text;
+    in-out property <[PaletteItem]> items;
+    in-out property <int> selected: -1;
+    // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
+    in-out property <int> status: 0;
+    callback show();
+    callback edited(string);
+    callback activate(int);
+    callback move(int);
+    callback close();
+}
+
+export global LibraryState {
+    // 0 hepsi, 1 listeler, 2 sanatçılar, 3 albümler
+    in-out property <int> filter: 0;
+    // 0 son, 1 alfabetik, 2 oluşturulma
+    in-out property <int> sort: 0;
+    in-out property <[CardItem]> items;
+    in-out property <int> status: 0;
+    in-out property <string> folder-name;
+    in-out property <bool> in-folder;
+    in-out property <int> liked-count;
+    callback set-filter(int);
+    callback set-sort(int);
+    callback new-playlist();
+    callback new-folder();
+    callback from-liked();
+    callback close-folder();
+}
+
+export global DetailState {
+    // "album" | "artist" | "playlist"
+    in-out property <string> kind;
+    in-out property <int> status: 0;
+    in-out property <string> message;
+    in-out property <string> eyebrow;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <string> meta;
+    in-out property <string> artist-id;
+    in-out property <image> art;
+    in-out property <bool> has-art;
+    in-out property <color> tint: #00000000;
+    in-out property <[TrackRow]> tracks;
+    in-out property <[Shelf]> shelves;
+    in-out property <bool> can-pin;
+    in-out property <bool> pinned;
+    // Yerel liste: yeniden adlandır / sil / listeden çıkar.
+    in-out property <bool> local;
+    in-out property <bool> can-radio;
+    callback play-all();
+    callback shuffle-all();
+    callback radio();
+    callback toggle-pin();
+    callback retry();
+    callback rename();
+    callback delete-list();
+}
+
+export global NowState {
+    // 0 yükleniyor, 1 senkron, 2 düz, 3 bulunamadı
+    in-out property <int> lyrics-kind: 3;
+    in-out property <string> message;
+    in-out property <[string]> lines;
+    // Satır başlangıçları (ms): satıra tıklayınca oraya atlanır.
+    in-out property <[int]> line-times;
+    in-out property <int> current: -1;
+    in-out property <string> plain;
+    in-out property <image> art;
+    in-out property <bool> has-art;
+    in-out property <string> album;
+    in-out property <string> album-id;
+}
+
+export global MenuState {
+    in-out property <bool> open;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <string> title;
+    in-out property <[MenuEntry]> entries;
+    callback activate(int);
+    callback close();
+}
+
+export global DialogState {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> body;
+    // Metin girişi var mı (yoksa onay kutusu).
+    in-out property <bool> input;
+    in-out property <string> text;
+    in-out property <string> confirm-label: "Tamam";
+    in-out property <bool> destructive;
+    callback confirm(string);
+    callback cancel();
+}
+
+export global SettingsState {
+    in-out property <float> crossfade: 0;
+    in-out property <string> crossfade-text: "Kapalı";
+    in-out property <bool> normalize;
+    in-out property <bool> light-mode;
+    in-out property <int> backdrop: 0;
+    in-out property <bool> gl-failed;
+    in-out property <bool> restart-needed;
+    in-out property <bool> private-session;
+    in-out property <int> sleep: 0;
+    in-out property <string> cache-text: "Hesaplanıyor…";
+    in-out property <string> version;
+    callback crossfade-moved(float);
+    callback crossfade-released(float);
+    callback set-normalize(bool);
+    callback set-transparency(bool);
+    callback set-backdrop(int);
+    callback set-light-mode(bool);
+    callback reset-gl();
+    callback restart();
+    callback set-private(bool);
+    callback set-sleep(int);
+    callback clear-cache();
+    callback clear-history();
 }

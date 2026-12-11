@@ -35,23 +35,3 @@ export component Router inherits Rectangle {
 
     @children
 }
-
-// Task 8'e kadar sayfaların yer tutucusu: yalnız sayfa başlığı.
-export component PagePlaceholder inherits Rectangle {
-    in property <string> title;
-
-    VerticalLayout {
-        padding-left: Theme.sp-32;
-        padding-top: Theme.sp-32;
-        alignment: start;
-        Text {
-            text: root.title;
-            font-family: Theme.font-display;
-            font-size: Theme.fs-40;
-            font-weight: 600;
-            letter-spacing: -0.6px;
-            color: Theme.text;
-            accessible-role: AccessibleRole.text;
-        }
-    }
-}

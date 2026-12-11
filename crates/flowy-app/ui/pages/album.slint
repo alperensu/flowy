@@ -1,0 +1,197 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Motion } from "../theme.slint";
+import { DetailState, Pages, AppState, Page } from "../state.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton } from "../components/page_parts.slint";
+
+// Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
+export component DetailHeader inherits Rectangle {
+    in property <bool> compact;
+    property <length> art: root.compact ? 140px : 192px;
+    height: root.art + 2 * Theme.sp-24;
+
+    HorizontalLayout {
+        padding-top: Theme.sp-24;
+        padding-bottom: Theme.sp-24;
+        spacing: Theme.sp-24;
+
+        Rectangle {
+            width: root.art;
+            height: root.art;
+            border-radius: DetailState.kind == "artist" ? root.art / 2 : Theme.r-cover-l;
+            clip: true;
+            background: #ffffff0d;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000060;
+            if !DetailState.has-art: Image {
+                source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.title == "Beğenilen şarkılar" ? @image-url("../icons/heart.svg") : @image-url("../icons/list-music.svg");
+                width: 40%;
+                height: 40%;
+                colorize: Theme.text-3;
+            }
+            Image {
+                source: DetailState.art;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+                opacity: DetailState.has-art ? 1 : 0;
+                animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
+            }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            spacing: 2px;
+            Text {
+                text: DetailState.eyebrow;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            Text {
+                text: DetailState.title;
+                font-family: Theme.font-display;
+                font-size: root.compact ? Theme.fs-28 : Theme.fs-40;
+                font-weight: 600;
+                letter-spacing: -0.6px;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if DetailState.subtitle != "": HorizontalLayout {
+                alignment: start;
+                Text {
+                    text: DetailState.subtitle;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: sub-ta.has-hover && DetailState.artist-id != "" && DetailState.kind == "album" ? Theme.text : Theme.text-2;
+                    overflow: elide;
+                    sub-ta := TouchArea {
+                        enabled: DetailState.artist-id != "" && DetailState.kind == "album";
+                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                    }
+                }
+            }
+            if DetailState.meta != "": Text {
+                text: DetailState.meta;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+            Rectangle { height: Theme.sp-12; }
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                ActionButton {
+                    icon: @image-url("../icons/play-fill.svg");
+                    text: "Çal";
+                    primary: true;
+                    enabled: DetailState.tracks.length > 0;
+                    clicked => { DetailState.play-all(); }
+                }
+                ActionButton {
+                    icon: @image-url("../icons/shuffle.svg");
+                    text: root.compact ? "" : "Karıştır";
+                    accessible-label: "Karıştırarak çal";
+                    enabled: DetailState.tracks.length > 1;
+                    clicked => { DetailState.shuffle-all(); }
+                }
+                if DetailState.can-radio: ActionButton {
+                    icon: @image-url("../icons/radio.svg");
+                    text: root.compact ? "" : "Sanatçı radyosu";
+                    accessible-label: "Sanatçı radyosu";
+                    clicked => { DetailState.radio(); }
+                }
+                if DetailState.can-pin: ActionButton {
+                    icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
+                    text: "";
+                    active: DetailState.pinned;
+                    accessible-label: DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle";
+                    clicked => { DetailState.toggle-pin(); }
+                }
+                if DetailState.local: ActionButton {
+                    icon: @image-url("../icons/pencil.svg");
+                    text: "";
+                    accessible-label: "Yeniden adlandır";
+                    clicked => { DetailState.rename(); }
+                }
+                if DetailState.local: ActionButton {
+                    icon: @image-url("../icons/trash-2.svg");
+                    text: "";
+                    accessible-label: "Listeyi sil";
+                    clicked => { DetailState.delete-list(); }
+                }
+            }
+        }
+    }
+}
+
+// Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
+export component TrackListPage inherits Rectangle {
+    in property <string> empty-title: "Bu listede şarkı yok";
+    in property <string> empty-body;
+    property <bool> narrow: root.width < 760px;
+    property <bool> compact: root.height < 600px || root.width < 700px;
+
+    if DetailState.status == 0: VerticalLayout {
+        padding: Theme.sp-32;
+        alignment: start;
+        Text {
+            text: "Yükleniyor…";
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+        }
+    }
+
+    if DetailState.status == 2: EmptyState {
+        icon: @image-url("../icons/wifi-off.svg");
+        title: "Yüklenemedi";
+        body: DetailState.message;
+        action: "Yeniden dene";
+        act => { DetailState.retry(); }
+    }
+
+    if DetailState.status == 1 && DetailState.tracks.length == 0: VerticalLayout {
+        padding-left: Theme.sp-32;
+        padding-right: Theme.sp-32;
+        padding-top: Theme.sp-16;
+        DetailHeader {
+            compact: root.compact;
+        }
+        EmptyState {
+            vertical-stretch: 1;
+            icon: @image-url("../icons/music.svg");
+            title: root.empty-title;
+            body: root.empty-body;
+        }
+    }
+
+    if DetailState.status == 1 && DetailState.tracks.length > 0: ListView {
+        x: Theme.sp-16;
+        width: root.width - Theme.sp-16;
+        for t[i] in DetailState.tracks: VerticalLayout {
+            padding-left: Theme.sp-16;
+            padding-right: Theme.sp-16;
+            if i == 0: DetailHeader {
+                compact: root.compact;
+            }
+            if i == 0: TableHeader {
+                show-album: !root.narrow && DetailState.kind != "album";
+                show-art: DetailState.kind != "album";
+            }
+            if i == 0: Rectangle { height: Theme.sp-8; }
+            TrackTableRow {
+                track: t;
+                list: "detail";
+                index: i;
+                show-album: !root.narrow && DetailState.kind != "album";
+                show-art: DetailState.kind != "album";
+            }
+            if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
+        }
+    }
+}
+
+export component AlbumPage inherits TrackListPage {
+    empty-title: "Bu albümde şarkı yok";
+}

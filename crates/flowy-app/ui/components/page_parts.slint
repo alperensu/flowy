@@ -1,0 +1,575 @@
+import { Theme, Motion } from "../theme.slint";
+import { Pages, CardItem, Shelf, TrackRow } from "../state.slint";
+import { Card } from "cards.slint";
+import { IconButton, PillButton } from "buttons.slint";
+
+// Sayfa başlığı (40 px) ve isteğe bağlı alt satır.
+export component PageTitle inherits VerticalLayout {
+    in property <string> text;
+    in property <string> sub;
+    spacing: 2px;
+    Text {
+        text: root.text;
+        font-family: Theme.font-display;
+        font-size: Theme.fs-40;
+        font-weight: 600;
+        letter-spacing: -0.6px;
+        color: Theme.text;
+        overflow: elide;
+        accessible-role: AccessibleRole.text;
+    }
+    if root.sub != "": Text {
+        text: root.sub;
+        font-size: Theme.fs-13;
+        color: Theme.text-2;
+        overflow: elide;
+    }
+}
+
+export component SectionTitle inherits Text {
+    font-family: Theme.font-display;
+    font-size: Theme.fs-20;
+    font-weight: 600;
+    color: Theme.text;
+    overflow: elide;
+}
+
+// Simgeli metin düğmesi (sayfa eylemleri). `primary`: açık dolgu (Çal).
+export component ActionButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 36px;
+    min-width: row.preferred-width;
+    border-radius: 18px;
+    background: !root.enabled ? #ffffff08 : root.primary ? (ta.has-hover ? #ffffff : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : #ffffff0a));
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.glass-border;
+    opacity: root.enabled ? 1 : 0.5;
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    transform-scale: ta.pressed && root.enabled ? 0.96 : 1.0;
+    animate transform-scale { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    row := HorizontalLayout {
+        padding-left: root.text == "" ? 9px : Theme.sp-16;
+        padding-right: root.text == "" ? 9px : Theme.sp-16;
+        spacing: Theme.sp-8;
+        alignment: center;
+        Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.primary ? Theme.bg : (root.active ? Theme.accent : Theme.text);
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: root.primary ? Theme.bg : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Filtre/sekme çipi.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+
+    height: 32px;
+    min-width: label.preferred-width + 28px;
+    border-radius: 16px;
+    background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : #ffffff0f);
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    label := Text {
+        text: root.text;
+        font-size: Theme.fs-13;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? Theme.bg : Theme.text;
+        animate color { duration: Theme.anim-fast; easing: Motion.ease; }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Boş / hata durumu: ikon, başlık, açıklama, isteğe bağlı düğme.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> body;
+    in property <string> action;
+    callback act;
+
+    alignment: center;
+    spacing: Theme.sp-12;
+    padding: Theme.sp-32;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            background: #ffffff0d;
+            Image {
+                source: root.icon;
+                width: 24px;
+                height: 24px;
+                colorize: Theme.text-2;
+            }
+        }
+    }
+    Text {
+        text: root.title;
+        font-family: Theme.font-display;
+        font-size: Theme.fs-20;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.body != "": Text {
+        text: root.body;
+        font-size: Theme.fs-13;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.action != "": HorizontalLayout {
+        alignment: center;
+        padding-top: Theme.sp-4;
+        PillButton {
+            text: root.action;
+            clicked => { root.act(); }
+        }
+    }
+}
+
+// İskelet kart: yüklenirken yumuşak parıltı. Yalnız yüklenirken var (`if`), boşta CPU yemez.
+export component SkeletonCard inherits Rectangle {
+    width: 168px;
+    height: self.width + 52px;
+    property <float> phase;
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: root.width - 16px;
+        height: self.width;
+        border-radius: Theme.r-cover-s;
+        background: #ffffff0d;
+        clip: true;
+        Rectangle {
+            x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
+            width: parent.width * 0.6;
+            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff0f 50%, #ffffff00 100%);
+        }
+    }
+    Rectangle {
+        x: 8px;
+        y: root.width + 2px;
+        width: (root.width - 16px) * 0.8;
+        height: 10px;
+        border-radius: 5px;
+        background: #ffffff0d;
+    }
+    Rectangle {
+        x: 8px;
+        y: root.width + 20px;
+        width: (root.width - 16px) * 0.5;
+        height: 10px;
+        border-radius: 5px;
+        background: #ffffff08;
+    }
+}
+
+// Ortak parıltı zamanlaması (tüm iskelet kartlar aynı fazda).
+global Shimmer {
+    out property <float> t: mod(animation-tick() / 1400ms, 1.0);
+}
+
+// Kapağı tembel yüklenen kart: görünür olunca küçük resmini ister.
+export component ArtCard inherits Card {
+    in property <CardItem> item;
+    cover: root.item.art;
+    title: root.item.title;
+    subtitle: root.item.subtitle;
+    round-cover: root.item.round;
+    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+
+    init => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 192);
+        }
+    }
+    changed item => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 192);
+        }
+    }
+    clicked => { Pages.open-card(root.item); }
+    context(x, y) => { Pages.card-menu(root.item, x, y); }
+}
+
+// Yatay kaydırmalı raf: başlık + kartlar.
+export component ShelfView inherits VerticalLayout {
+    in property <string> title;
+    in property <[CardItem]> items;
+    spacing: Theme.sp-8;
+
+    SectionTitle {
+        text: root.title;
+    }
+    Flickable {
+        height: 220px;
+        content-width: max(self.width, root.items.length * 176px);
+        interactive: true;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for it in root.items: ArtCard {
+                item: it;
+            }
+        }
+    }
+}
+
+// Kart ızgarası (yüzlerce öğeye kadar; kütüphane ve arama sekmeleri).
+export component CardGrid inherits Flickable {
+    in property <[CardItem]> items;
+    property <length> cell-w: 176px;
+    property <length> cell-h: 228px;
+    property <int> cols: max(1, floor((self.width + 8px) / root.cell-w));
+    content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
+
+    for it[i] in root.items: ArtCard {
+        x: mod(i, root.cols) * root.cell-w;
+        y: floor(i / root.cols) * root.cell-h;
+        item: it;
+    }
+}
+
+// Şarkı tablosu başlığı.
+export component TableHeader inherits Rectangle {
+    in property <bool> show-album: true;
+    in property <bool> show-number: true;
+    in property <bool> show-art: true;
+    height: 32px;
+
+    HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        Text {
+            width: 28px;
+            text: root.show-number ? "#" : "";
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.show-art: Rectangle { width: 36px; }
+        Rectangle {
+            horizontal-stretch: 4;
+            min-width: 0px;
+            preferred-width: 0px;
+            Text {
+                width: 100%;
+                horizontal-alignment: left;
+                text: "Başlık";
+                font-size: Theme.fs-12;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        if root.show-album: Rectangle {
+            horizontal-stretch: 3;
+            min-width: 0px;
+            preferred-width: 0px;
+            Text {
+                width: 100%;
+                horizontal-alignment: left;
+                text: "Albüm";
+                font-size: Theme.fs-12;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { width: 32px; }
+        Rectangle {
+            width: 44px;
+            Image {
+                x: parent.width - self.width;
+                source: @image-url("../icons/clock-3.svg");
+                width: 14px;
+                height: 14px;
+                colorize: Theme.text-3;
+            }
+        }
+        Rectangle { width: 32px; }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: #ffffff14;
+    }
+}
+
+// Şarkı satırı: no / kapak, başlık + sanatçı, albüm, beğeni, süre, menü.
+// Çift tık çalar, sağ tık veya "…" bağlam menüsünü açar.
+export component TrackTableRow inherits Rectangle {
+    in property <TrackRow> track;
+    in property <string> list;
+    in property <int> index;
+    in property <bool> show-album: true;
+    in property <bool> show-art: true;
+    property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
+    // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
+    property <bool> hot: ta.has-hover;
+
+    height: 52px;
+    border-radius: Theme.r-cover-s + 2px;
+    background: ta.pressed ? Theme.pressed : (root.hot ? Theme.hover : transparent);
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    accessible-role: list-item;
+    accessible-label: root.track.title + ", " + root.track.artist;
+    accessible-action-default => { Pages.play-row(root.list, root.index); }
+
+    init => {
+        if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
+            Pages.want-art(root.track.art-url, 72);
+        }
+    }
+    changed track => {
+        if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
+            Pages.want-art(root.track.art-url, 72);
+        }
+    }
+
+    ta := TouchArea {
+        double-clicked => { Pages.play-row(root.list, root.index); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+
+        // Numara; üzerine gelince oynat düğmesi; çalan satırda ses dalgası.
+        Rectangle {
+            width: 28px;
+            if !root.hot && !root.playing: Text {
+                text: root.track.number;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.playing && !root.hot: Image {
+                source: @image-url("../icons/audio-lines.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Theme.accent;
+            }
+            if root.hot: IconButton {
+                width: 28px;
+                height: 28px;
+                icon: @image-url("../icons/play-fill.svg");
+                icon-size: 14px;
+                label: "Çal";
+                clicked => { Pages.play-row(root.list, root.index); }
+            }
+        }
+
+        if root.show-art: Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 6px;
+            clip: true;
+            background: #ffffff0d;
+            Image {
+                source: root.track.art;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+                opacity: self.source.width > 0 ? 1 : 0;
+                animate opacity { duration: Theme.anim-med; easing: Motion.ease; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 4;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: Theme.sp-4;
+                Text {
+                    text: root.track.title;
+                    font-size: Theme.fs-13;
+                    font-weight: root.playing ? 600 : 400;
+                    color: root.playing ? Theme.accent : Theme.text;
+                    overflow: elide;
+                }
+                if root.track.explicit: Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3px;
+                    background: #ffffff26;
+                    horizontal-stretch: 0;
+                    Text {
+                        text: "E";
+                        font-size: 10px;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                    }
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Açık içerik";
+                }
+            }
+            Text {
+                text: root.track.artist;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+
+        // Metin kendi genişliğine büzülmesin diye sütun bir kutu: metin sola yaslı kalır.
+        if root.show-album: Rectangle {
+            horizontal-stretch: 3;
+            min-width: 0px;
+            preferred-width: 0px;
+            Text {
+                width: 100%;
+                text: root.track.album;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            width: 32px;
+            if root.track.liked || root.hot: IconButton {
+                icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                icon-size: 16px;
+                active: root.track.liked;
+                label: root.track.liked ? "Beğeniyi kaldır" : "Beğen";
+                clicked => { Pages.row-like(root.list, root.index); }
+            }
+        }
+
+        Text {
+            width: 44px;
+            text: root.track.duration;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            width: 32px;
+            IconButton {
+                icon: @image-url("../icons/ellipsis.svg");
+                icon-size: 16px;
+                label: "Diğer seçenekler";
+                opacity: root.hot ? 1 : 0;
+                clicked => {
+                    Pages.row-menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height);
+                }
+            }
+        }
+    }
+    }
+}
+
+// Metin girişi: hap biçiminde, solda ikon. Arama kutusu ve iletişim kutuları.
+export component TextField inherits Rectangle {
+    in property <image> icon;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    public function focus-input() {
+        input.focus();
+    }
+    public function select-all() {
+        input.select-all();
+    }
+
+    height: 44px;
+    border-radius: 22px;
+    background: input.has-focus ? #ffffff1a : #ffffff10;
+    border-width: 1px;
+    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+    animate background, border-color { duration: Theme.anim-fast; easing: Motion.ease; }
+
+    if root.icon.width > 0: Image {
+        x: 16px;
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: Theme.text-2;
+    }
+
+    Text {
+        x: input.x;
+        text: root.placeholder;
+        font-size: Theme.fs-15;
+        color: Theme.text-3;
+        visible: input.text == "";
+        vertical-alignment: center;
+    }
+
+    input := TextInput {
+        x: root.icon.width > 0 ? 44px : 18px;
+        width: root.width - self.x - 18px;
+        height: 100%;
+        font-size: Theme.fs-15;
+        color: Theme.text;
+        selection-background-color: #e6b98066;
+        selection-foreground-color: Theme.text;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-role: AccessibleRole.text-input;
+        accessible-label: root.placeholder;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+}

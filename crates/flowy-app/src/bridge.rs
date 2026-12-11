@@ -385,6 +385,8 @@ impl Shell {
     // --- Çekirdek olayları ---
 
     pub fn apply(&mut self, ev: CoreEvent) {
+        // Sayfalar (sözler, beğeni, çalan satır) ayrı durumda; Shell'e geri çağırmaz.
+        crate::pages::controller::with_pages(|p| p.on_core_event(&ev));
         match ev {
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
             CoreEvent::Position { ms, duration_ms } => {
@@ -414,15 +416,21 @@ impl Shell {
                     }
                 });
             }
-            CoreEvent::QueueChanged(tracks) => {
+            CoreEvent::QueueChanged { tracks, manual } => {
                 let items: Vec<QueueItem> = tracks
                     .iter()
                     .map(|t| QueueItem {
                         title: t.title.clone().into(),
                         artist: t.artist_line().into(),
+                        art: Image::default(),
+                        art_url: crate::pages::row_art_url(t),
                     })
                     .collect();
-                self.state(|s| s.set_queue(ModelRc::new(VecModel::from(items))));
+                let manual = manual.min(items.len());
+                self.state(|s| {
+                    s.set_queue(ModelRc::new(VecModel::from(items)));
+                    s.set_queue_manual(manual as i32);
+                });
             }
             CoreEvent::LikedChanged { key, liked } => {
                 self.state(|s| {
@@ -435,7 +443,7 @@ impl Shell {
             }
             CoreEvent::Toast(msg) => self.show_toast(&msg),
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
-            // Sözler Task 8'de (Şimdi Çalıyor sayfası) gösterilir.
+            // Sözler sayfalar tarafında (pages::controller).
             CoreEvent::Lyrics(_) => {}
         }
     }
@@ -600,6 +608,7 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
 
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+    use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
     let playlists = store.playlists().unwrap_or_else(|e| {
         crate::warn(format!("çalma listeleri okunamadı: {e:#}"));
@@ -615,7 +624,7 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<Sideba
         .filter_map(|(kind, key)| match kind {
             PinKind::Liked => Some(SidebarItem {
                 kind: "liked".into(),
-                id: "liked".into(),
+                id: crate::pages::LIKED_ROUTE.into(),
                 title: "Beğenilen şarkılar".into(),
                 subtitle: SharedString::new(),
             }),
@@ -623,8 +632,23 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<Sideba
                 .iter()
                 .find(|p| p.id.to_string() == key)
                 .map(playlist_item),
-            // Albüm/sanatçı adları sağlayıcıdan gelir; Task 8 ekler.
-            PinKind::Album | PinKind::Artist => None,
+            // Ad, sabitlerken önbelleğe yazılan bilgiden gelir.
+            PinKind::Album | PinKind::Artist => {
+                let meta: Option<PinMeta> = store
+                    .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
+                    .and_then(|j| serde_json::from_str(&j).ok());
+                Some(SidebarItem {
+                    kind: if kind == PinKind::Album {
+                        "album"
+                    } else {
+                        "artist"
+                    }
+                    .into(),
+                    title: meta.map(|m| m.title).unwrap_or_else(|| key.clone()).into(),
+                    id: key.into(),
+                    subtitle: SharedString::new(),
+                })
+            }
         })
         .collect();
     let lists = playlists.iter().map(playlist_item).collect();
@@ -634,7 +658,7 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<Sideba
 fn playlist_item(p: &flowy_store::LocalPlaylist) -> SidebarItem {
     SidebarItem {
         kind: "playlist".into(),
-        id: p.id.to_string().into(),
+        id: crate::pages::controller::local_route(p.id).into(),
         title: p.name.clone().into(),
         subtitle: format!("{} şarkı", p.track_count).into(),
     }

@@ -1,0 +1,247 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Motion } from "../theme.slint";
+import { AppState, Pages, QueueItem } from "../state.slint";
+import { IconButton } from "../components/buttons.slint";
+
+component SectionHead inherits Text {
+    font-size: Theme.fs-12;
+    font-weight: 600;
+    color: Theme.text-3;
+    height: 28px;
+    vertical-alignment: center;
+}
+
+// Sürüklenebilir kuyruk satırı. Tutamaçtan sürükleyince satır imleci izler; bırakınca
+// yeni konuma taşınır. Sağda kaldır düğmesi.
+component QueueRow inherits Rectangle {
+    in property <QueueItem> item;
+    in property <int> index;
+    in property <int> count;
+    // Sürükleme durumu (panelde ortak)
+    in-out property <int> drag-from;
+    in-out property <length> drag-dy;
+    property <bool> dragging: root.drag-from == root.index;
+    property <int> target: root.drag-from < 0 ? -1 : max(0, min(root.count - 1, root.drag-from + round(root.drag-dy / 52px)));
+    callback moved(int, int);
+
+    height: 52px;
+
+    init => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+    changed item => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+
+    // Bırakma yeri göstergesi
+    if root.drag-from >= 0 && !root.dragging && root.target == root.index: Rectangle {
+        y: root.drag-from < root.index ? root.height - 2px : 0px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    body := Rectangle {
+        y: root.dragging ? root.drag-dy : 0px;
+        height: root.height;
+        border-radius: 10px;
+        background: root.dragging ? #2a2b32f0 : (row-ta.has-hover ? Theme.hover : transparent);
+        drop-shadow-blur: root.dragging ? 16px : 0px;
+        drop-shadow-color: #00000080;
+
+        row-ta := TouchArea {
+            HorizontalLayout {
+                padding-left: Theme.sp-4;
+                padding-right: Theme.sp-4;
+                spacing: Theme.sp-8;
+
+                // Tutamaç
+                Rectangle {
+                    width: 20px;
+                    Image {
+                        source: @image-url("../icons/grip-vertical.svg");
+                        width: 16px;
+                        height: 16px;
+                        colorize: grip.has-hover || root.dragging ? Theme.text : Theme.text-3;
+                    }
+                    grip := TouchArea {
+                        mouse-cursor: MouseCursor.grab;
+                        accessible-role: none;
+                        pointer-event(e) => {
+                            if e.button != PointerEventButton.left {
+                                return;
+                            }
+                            if e.kind == PointerEventKind.down {
+                                root.drag-from = root.index;
+                                root.drag-dy = 0px;
+                            } else if e.kind == PointerEventKind.up {
+                                if root.dragging {
+                                    if root.target >= 0 && root.target != root.index {
+                                        root.moved(root.index, root.target);
+                                    }
+                                    root.drag-from = -1;
+                                    root.drag-dy = 0px;
+                                }
+                            }
+                        }
+                        moved => {
+                            if self.pressed && root.dragging {
+                                root.drag-dy = self.mouse-y - self.pressed-y;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    clip: true;
+                    background: #ffffff0d;
+                    Image {
+                        source: root.item.art;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.item.title;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.item.artist;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-2;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    width: 32px;
+                    IconButton {
+                        icon: @image-url("../icons/x.svg");
+                        icon-size: 16px;
+                        label: "Kuyruktan kaldır";
+                        opacity: row-ta.has-hover ? 1 : 0;
+                        clicked => { AppState.queue-remove(root.index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Kuyruk paneli içeriği: şimdi çalan, Sıradakiler (elle eklenenler), bağlamdan sonrakiler.
+export component QueuePanel inherits VerticalLayout {
+    property <int> drag-from: -1;
+    property <length> drag-dy;
+
+    spacing: Theme.sp-8;
+
+    if AppState.now.has-track: VerticalLayout {
+        spacing: 2px;
+        SectionHead {
+            text: "Şimdi çalıyor";
+        }
+        HorizontalLayout {
+            height: 56px;
+            spacing: Theme.sp-12;
+            padding-left: Theme.sp-4;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.r-cover-s;
+                clip: true;
+                background: #ffffff0d;
+                Image {
+                    source: AppState.cover;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    opacity: AppState.has-cover ? 1 : 0;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: AppState.now.title;
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.accent;
+                    overflow: elide;
+                }
+                Text {
+                    text: AppState.now.artist;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        height: 32px;
+        Text {
+            text: AppState.queue.length == 0 ? "Sırada şarkı yok" : AppState.queue.length + " şarkı sırada";
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if AppState.queue.length > 0: Rectangle {
+            width: clear-label.preferred-width + 20px;
+            border-radius: 14px;
+            height: 28px;
+            y: 2px;
+            background: clear-ta.has-hover ? Theme.hover : transparent;
+            clear-label := Text {
+                text: "Temizle";
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            clear-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { AppState.queue-clear(); }
+            }
+            accessible-role: button;
+            accessible-label: "Kuyruğu temizle";
+            accessible-action-default => { AppState.queue-clear(); }
+        }
+    }
+
+    ListView {
+        vertical-stretch: 1;
+        for item[i] in AppState.queue: VerticalLayout {
+            if i == 0 && AppState.queue-manual > 0: SectionHead {
+                text: "Sıradakiler";
+            }
+            if i == AppState.queue-manual: SectionHead {
+                text: AppState.queue-manual > 0 ? "Sonra çalacaklar" : "Sıradakiler";
+            }
+            QueueRow {
+                item: item;
+                index: i;
+                count: AppState.queue.length;
+                drag-from <=> root.drag-from;
+                drag-dy <=> root.drag-dy;
+                moved(from, to) => { AppState.queue-move(from, to); }
+            }
+        }
+    }
+}

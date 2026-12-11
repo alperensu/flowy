@@ -1,0 +1,479 @@
+//! Sayfalar: saf görünüm modeli eşlemeleri (test edilir) ve UI iş parçacığındaki sayfa durumu.
+//!
+//! Sunucudan gelen metinler her zaman düz metin olarak gösterilir (Slint `Text`).
+
+pub mod controller;
+pub mod detail;
+pub mod home;
+pub mod library;
+pub mod search;
+pub mod settings;
+
+use flowy_core::{AppCommand, QueueSource, track_key};
+use flowy_plugin_api::{
+    AlbumSummary, ArtistSummary, Lyrics, LyricsLine, MediaItem, PlaylistSummary, Thumbnail, Track,
+    best_thumbnail,
+};
+use slint::{Image, SharedString};
+
+use crate::bridge::format_ms;
+use crate::{CardItem, MenuEntry, Page, PaletteItem, TrackRow};
+
+/// Liste satırı küçük resmi (36 px satır, yüksek DPI için iki katı).
+pub const ROW_ART_PX: u32 = 72;
+/// Kart kapağı (152 px kart görseli).
+pub const CARD_ART_PX: u32 = 192;
+/// Büyük kapak (Şimdi Çalıyor, detay başlığı).
+pub const LARGE_ART_PX: u32 = 480;
+
+fn thumb_url(thumbs: &[Thumbnail], px: u32) -> SharedString {
+    best_thumbnail(thumbs, px)
+        .map(|t| SharedString::from(t.url.as_str()))
+        .unwrap_or_default()
+}
+
+/// Satır küçük resmi URL'si.
+pub fn row_art_url(t: &Track) -> SharedString {
+    thumb_url(&t.thumbnails, ROW_ART_PX)
+}
+
+/// `Track` → tablo satırı. `number` 1'den başlar; 0 verilirse boş kalır.
+pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
+    TrackRow {
+        key: track_key(t).into(),
+        number: if number > 0 {
+            number.to_string().into()
+        } else {
+            SharedString::new()
+        },
+        title: t.title.as_str().into(),
+        artist: t.artist_line().into(),
+        album: t
+            .album
+            .as_ref()
+            .map(|a| SharedString::from(a.name.as_str()))
+            .unwrap_or_default(),
+        duration: t.duration_ms.map(format_ms).unwrap_or_default(),
+        explicit: t.explicit,
+        liked,
+        art: Image::default(),
+        art_url: thumb_url(&t.thumbnails, ROW_ART_PX),
+    }
+}
+
+pub fn album_card(a: &AlbumSummary) -> CardItem {
+    let artists = a
+        .artists
+        .iter()
+        .map(|x| x.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let subtitle = match (a.year, artists.is_empty()) {
+        (Some(y), false) => format!("{y} · {artists}"),
+        (Some(y), true) => y.to_string(),
+        (None, _) => artists,
+    };
+    CardItem {
+        kind: "album".into(),
+        id: a.id.as_str().into(),
+        title: a.title.as_str().into(),
+        subtitle: subtitle.into(),
+        round: false,
+        art: Image::default(),
+        art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+    }
+}
+
+pub fn artist_card(a: &ArtistSummary) -> CardItem {
+    CardItem {
+        kind: "artist".into(),
+        id: a.id.as_str().into(),
+        title: a.name.as_str().into(),
+        subtitle: "Sanatçı".into(),
+        round: true,
+        art: Image::default(),
+        art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+    }
+}
+
+pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
+    let subtitle = match (&p.owner, p.track_count) {
+        (Some(o), Some(n)) => format!("{o} · {n} şarkı"),
+        (Some(o), None) => o.clone(),
+        (None, Some(n)) => format!("{n} şarkı"),
+        (None, None) => "Çalma listesi".into(),
+    };
+    CardItem {
+        kind: "playlist".into(),
+        id: p.id.as_str().into(),
+        title: p.title.as_str().into(),
+        subtitle: subtitle.into(),
+        round: false,
+        art: Image::default(),
+        art_url: thumb_url(&p.thumbnails, CARD_ART_PX),
+    }
+}
+
+pub fn track_card(t: &Track) -> CardItem {
+    CardItem {
+        kind: "track".into(),
+        id: track_key(t).into(),
+        title: t.title.as_str().into(),
+        subtitle: t.artist_line().into(),
+        round: false,
+        art: Image::default(),
+        art_url: thumb_url(&t.thumbnails, CARD_ART_PX),
+    }
+}
+
+pub fn media_card(m: &MediaItem) -> CardItem {
+    match m {
+        MediaItem::Track(t) => track_card(t),
+        MediaItem::Album(a) => album_card(a),
+        MediaItem::Artist(a) => artist_card(a),
+        MediaItem::Playlist(p) => playlist_card(p),
+    }
+}
+
+/// Kart tıklanınca gidilecek sayfa (şarkı kartı gezinmez, çalar).
+pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
+    let page = match kind {
+        "album" => Page::Album,
+        "artist" => Page::Artist,
+        "playlist" => Page::Playlist,
+        "local" => return Some((Page::Playlist, format!("{LOCAL_PREFIX}{id}"))),
+        "liked" => return Some((Page::Playlist, LIKED_ROUTE.into())),
+        "folder" => return Some((Page::Library, format!("{FOLDER_PREFIX}{id}"))),
+        _ => return None,
+    };
+    Some((page, id.to_string()))
+}
+
+// --- Rotalar ---
+
+pub const LIKED_ROUTE: &str = "liked";
+pub const LOCAL_PREFIX: &str = "local:";
+pub const FOLDER_PREFIX: &str = "folder:";
+
+/// Çalma listesi sayfasının kaynağı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaylistRoute {
+    Liked,
+    Local(i64),
+    Remote(String),
+}
+
+impl PlaylistRoute {
+    pub fn parse(id: &str) -> Option<PlaylistRoute> {
+        if id == LIKED_ROUTE {
+            return Some(PlaylistRoute::Liked);
+        }
+        if let Some(n) = id.strip_prefix(LOCAL_PREFIX) {
+            return n.parse().ok().map(PlaylistRoute::Local);
+        }
+        if id.is_empty() {
+            return None;
+        }
+        Some(PlaylistRoute::Remote(id.to_string()))
+    }
+
+    pub fn source(&self) -> QueueSource {
+        match self {
+            PlaylistRoute::Liked => QueueSource::Liked,
+            PlaylistRoute::Local(n) => QueueSource::Playlist(format!("{LOCAL_PREFIX}{n}")),
+            PlaylistRoute::Remote(id) => QueueSource::Playlist(id.clone()),
+        }
+    }
+}
+
+// --- Bağlam menüsü ---
+
+/// Şarkı bağlam menüsü eylemleri; `MenuEntry.action` bu sıradır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuAction {
+    AddLast,
+    AddNext,
+    AddToPlaylist,
+    Like,
+    Radio,
+    GoArtist,
+    GoAlbum,
+    RemoveFromPlaylist,
+}
+
+impl MenuAction {
+    pub const ALL: [MenuAction; 8] = [
+        MenuAction::AddLast,
+        MenuAction::AddNext,
+        MenuAction::AddToPlaylist,
+        MenuAction::Like,
+        MenuAction::Radio,
+        MenuAction::GoArtist,
+        MenuAction::GoAlbum,
+        MenuAction::RemoveFromPlaylist,
+    ];
+
+    pub fn from_index(i: i32) -> Option<MenuAction> {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+    }
+
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|a| *a == self).unwrap_or(0) as i32
+    }
+}
+
+/// Menü eyleminin sonucu.
+#[derive(Debug, Clone)]
+pub enum MenuEffect {
+    Command(AppCommand),
+    Navigate(Page, String),
+    /// Liste seçiciyi aç.
+    PickPlaylist,
+    /// Yerel listeden bu konumdaki şarkıyı çıkar.
+    RemoveFromPlaylist,
+}
+
+fn first_artist_id(t: &Track) -> Option<&str> {
+    t.artists.iter().find_map(|a| a.id.as_deref())
+}
+
+/// Şarkı için menü öğeleri. Yerel listedeyse "Listeden çıkar" eklenir. Sanatçı/albüm
+/// kimliği yoksa ilgili öğe devre dışıdır.
+pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool) -> Vec<MenuEntry> {
+    let entry = |a: MenuAction, label: &str, enabled: bool| MenuEntry {
+        label: label.into(),
+        action: a.index(),
+        enabled,
+    };
+    let mut v = vec![
+        entry(MenuAction::AddLast, "Sıraya ekle", true),
+        entry(MenuAction::AddNext, "Sonra çal", true),
+        entry(MenuAction::AddToPlaylist, "Listeye ekle", true),
+        entry(
+            MenuAction::Like,
+            if liked { "Beğeniyi kaldır" } else { "Beğen" },
+            true,
+        ),
+        entry(MenuAction::Radio, "Radyo başlat", true),
+        entry(
+            MenuAction::GoArtist,
+            "Sanatçıya git",
+            first_artist_id(t).is_some(),
+        ),
+        entry(MenuAction::GoAlbum, "Albüme git", t.album.is_some()),
+    ];
+    if in_local_playlist {
+        v.push(entry(
+            MenuAction::RemoveFromPlaylist,
+            "Listeden çıkar",
+            true,
+        ));
+    }
+    v
+}
+
+/// Menü eylemini komuta/gezinmeye çevirir. Gerçekleştirilemiyorsa `None`.
+pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
+    Some(match a {
+        MenuAction::AddLast => MenuEffect::Command(AppCommand::AddLast(t.clone())),
+        MenuAction::AddNext => MenuEffect::Command(AppCommand::AddNext(t.clone())),
+        MenuAction::AddToPlaylist => MenuEffect::PickPlaylist,
+        MenuAction::Like => MenuEffect::Command(AppCommand::ToggleLike(t.clone())),
+        MenuAction::Radio => MenuEffect::Command(AppCommand::StartRadio(t.clone())),
+        MenuAction::GoArtist => MenuEffect::Navigate(Page::Artist, first_artist_id(t)?.into()),
+        MenuAction::GoAlbum => MenuEffect::Navigate(Page::Album, t.album.as_ref()?.id.clone()),
+        MenuAction::RemoveFromPlaylist => MenuEffect::RemoveFromPlaylist,
+    })
+}
+
+// --- Sözler ---
+
+pub const LYRICS_NOT_FOUND: &str = "Bu şarkının sözleri bulunamadı";
+
+/// Şimdi Çalıyor sözleri.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LyricsView {
+    Loading,
+    Synced(Vec<LyricsLine>),
+    Plain(String),
+    NotFound,
+}
+
+impl LyricsView {
+    /// Arayüz kodu: 0 yükleniyor, 1 senkron, 2 düz, 3 bulunamadı.
+    pub fn kind(&self) -> i32 {
+        match self {
+            LyricsView::Loading => 0,
+            LyricsView::Synced(_) => 1,
+            LyricsView::Plain(_) => 2,
+            LyricsView::NotFound => 3,
+        }
+    }
+
+    pub fn message(&self) -> &'static str {
+        match self {
+            LyricsView::Loading => "Sözler yükleniyor…",
+            LyricsView::NotFound => LYRICS_NOT_FOUND,
+            _ => "",
+        }
+    }
+}
+
+/// Çekirdek her şarkı başında `Lyrics(None)` (sıfırlama), ardından sonucu gönderir; sonuç da
+/// `None` olabilir (bulunamadı / zaman aşımı). Bu izleyici ikisini ayırır.
+#[derive(Debug, Clone)]
+pub struct LyricsTracker {
+    view: LyricsView,
+    awaiting_reset: bool,
+}
+
+impl Default for LyricsTracker {
+    fn default() -> Self {
+        LyricsTracker {
+            view: LyricsView::NotFound,
+            awaiting_reset: false,
+        }
+    }
+}
+
+impl LyricsTracker {
+    pub fn view(&self) -> &LyricsView {
+        &self.view
+    }
+
+    /// Yeni şarkı başladı: sıfırlama olayı beklenir, sonuç gelene kadar "yükleniyor".
+    pub fn track_changed(&mut self) {
+        self.view = LyricsView::Loading;
+        self.awaiting_reset = true;
+    }
+
+    /// Çalan şarkı yok.
+    pub fn cleared(&mut self) {
+        self.view = LyricsView::NotFound;
+        self.awaiting_reset = false;
+    }
+
+    pub fn on_event(&mut self, lyrics: Option<Lyrics>) {
+        match lyrics {
+            None if self.awaiting_reset => self.awaiting_reset = false,
+            // Aynı şarkı yeniden yüklendi (tek şarkı tekrarı): sıfırlama geldi, sonuç yine
+            // gelecek; eldeki sözler kalır.
+            None if matches!(self.view, LyricsView::Synced(_) | LyricsView::Plain(_)) => {}
+            None => self.view = LyricsView::NotFound,
+            Some(l) => {
+                self.awaiting_reset = false;
+                self.view = match l {
+                    Lyrics::Synced(lines) if !lines.is_empty() => LyricsView::Synced(lines),
+                    Lyrics::Synced(_) => LyricsView::NotFound,
+                    Lyrics::Plain(s) if s.trim().is_empty() => LyricsView::NotFound,
+                    Lyrics::Plain(s) => LyricsView::Plain(s),
+                };
+            }
+        }
+    }
+}
+
+/// Konumda çalan satırın dizini; ilk satırdan önceyse -1.
+pub fn active_line(lines: &[LyricsLine], pos_ms: u64) -> i32 {
+    lines.partition_point(|l| l.start_ms <= pos_ms) as i32 - 1
+}
+
+/// Söz satırı metni: boş satırlar (ara müzik) "…" olarak gösterilir.
+pub fn lyric_text(l: &LyricsLine) -> SharedString {
+    let t = l.text.trim();
+    if t.is_empty() { "…".into() } else { t.into() }
+}
+
+// --- Kuyruk ---
+
+/// Kuyruk paneli bölümleri: (elle eklenenler, bağlamdan sonrakiler) uzunlukları.
+pub fn queue_sections(total: usize, manual: usize) -> (usize, usize) {
+    let m = manual.min(total);
+    (m, total - m)
+}
+
+/// Sürükleme hedefi: `dy` piksel kaydırılan satırın yeni dizini (satır yüksekliği `row_h`).
+pub fn drag_target(from: usize, dy: f32, row_h: f32, len: usize) -> usize {
+    if len == 0 || row_h <= 0.0 {
+        return from;
+    }
+    let shift = (dy / row_h).round() as i64;
+    (from as i64 + shift).clamp(0, len as i64 - 1) as usize
+}
+
+// --- Hızlı arama paleti ---
+
+/// Palet öğesi ne yapar.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PaletteTarget {
+    Play(Track),
+    Open(Page, String),
+}
+
+/// Arama sonuçlarından palet listesi: en çok 5 şarkı, 3 sanatçı, 3 albüm, 3 liste.
+pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, PaletteTarget)> {
+    let mut out = Vec::new();
+    for t in r.tracks.iter().take(5) {
+        out.push((
+            PaletteItem {
+                kind: "Şarkı".into(),
+                title: t.title.as_str().into(),
+                subtitle: t.artist_line().into(),
+                art: Image::default(),
+                art_url: thumb_url(&t.thumbnails, ROW_ART_PX),
+            },
+            PaletteTarget::Play(t.clone()),
+        ));
+    }
+    for a in r.artists.iter().take(3) {
+        out.push((
+            PaletteItem {
+                kind: "Sanatçı".into(),
+                title: a.name.as_str().into(),
+                subtitle: SharedString::new(),
+                art: Image::default(),
+                art_url: thumb_url(&a.thumbnails, ROW_ART_PX),
+            },
+            PaletteTarget::Open(Page::Artist, a.id.clone()),
+        ));
+    }
+    for a in r.albums.iter().take(3) {
+        out.push((
+            PaletteItem {
+                kind: "Albüm".into(),
+                title: a.title.as_str().into(),
+                subtitle: album_card(a).subtitle,
+                art: Image::default(),
+                art_url: thumb_url(&a.thumbnails, ROW_ART_PX),
+            },
+            PaletteTarget::Open(Page::Album, a.id.clone()),
+        ));
+    }
+    for p in r.playlists.iter().take(3) {
+        out.push((
+            PaletteItem {
+                kind: "Liste".into(),
+                title: p.title.as_str().into(),
+                subtitle: playlist_card(p).subtitle,
+                art: Image::default(),
+                art_url: thumb_url(&p.thumbnails, ROW_ART_PX),
+            },
+            PaletteTarget::Open(Page::Playlist, p.id.clone()),
+        ));
+    }
+    out
+}
+
+/// Ok tuşlarıyla seçim: listede döner.
+pub fn move_selection(cur: i32, delta: i32, len: usize) -> i32 {
+    if len == 0 {
+        return -1;
+    }
+    let len = len as i32;
+    if cur < 0 {
+        return if delta >= 0 { 0 } else { len - 1 };
+    }
+    (cur + delta).rem_euclid(len)
+}

@@ -1,0 +1,92 @@
+import { Theme, Motion } from "../theme.slint";
+import { NowState, AppState, Page } from "../state.slint";
+import { EmptyState } from "../components/page_parts.slint";
+import { LyricsPanel } from "lyrics_panel.slint";
+
+// Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
+export component NowPlayingPage inherits Rectangle {
+    property <length> cover: min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
+
+    if !AppState.now.has-track: EmptyState {
+        icon: @image-url("../icons/disc-3.svg");
+        title: "Şu an bir şey çalmıyor";
+        body: "Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.";
+    }
+
+    if AppState.now.has-track: HorizontalLayout {
+        padding: Theme.sp-32;
+        spacing: Theme.sp-32;
+
+        VerticalLayout {
+            width: root.cover;
+            alignment: center;
+            spacing: Theme.sp-16;
+
+            Rectangle {
+                width: root.cover;
+                height: root.cover;
+                border-radius: Theme.r-cover-l;
+                clip: true;
+                background: #ffffff0d;
+                drop-shadow-blur: 40px;
+                drop-shadow-offset-y: 16px;
+                drop-shadow-color: #00000080;
+                // Büyük kapak gelene kadar çalar çubuğundaki küçük kapak gösterilir.
+                Image {
+                    source: AppState.cover;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    opacity: AppState.has-cover && !NowState.has-art ? 1 : 0;
+                }
+                Image {
+                    source: NowState.art;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    opacity: NowState.has-art ? 1 : 0;
+                    animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: AppState.now.title;
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-28;
+                    font-weight: 600;
+                    letter-spacing: -0.3px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: AppState.now.artist;
+                    font-size: Theme.fs-15;
+                    color: artist-ta.has-hover && AppState.now.artist-id != "" ? Theme.text : Theme.text-2;
+                    overflow: elide;
+                    artist-ta := TouchArea {
+                        enabled: AppState.now.artist-id != "";
+                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { AppState.navigate(Page.artist, AppState.now.artist-id); }
+                    }
+                }
+                if NowState.album != "": Text {
+                    text: NowState.album;
+                    font-size: Theme.fs-13;
+                    color: album-ta.has-hover ? Theme.text : Theme.text-3;
+                    overflow: elide;
+                    album-ta := TouchArea {
+                        enabled: NowState.album-id != "";
+                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { AppState.navigate(Page.album, NowState.album-id); }
+                    }
+                }
+            }
+        }
+
+        LyricsPanel {
+            horizontal-stretch: 1;
+        }
+    }
+}

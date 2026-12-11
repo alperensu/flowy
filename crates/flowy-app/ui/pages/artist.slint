@@ -1,0 +1,80 @@
+import { Theme, Motion } from "../theme.slint";
+import { DetailState } from "../state.slint";
+import { EmptyState, TrackTableRow, ShelfView, SectionTitle } from "../components/page_parts.slint";
+import { DetailHeader } from "album.slint";
+
+// Sanatçı: kapaktan türetilen renkte başlık, popüler şarkılar, albümler, single'lar, benzer
+// sanatçılar. Sayfa sınırlı uzunlukta (en çok birkaç raf), tek Flickable.
+export component ArtistPage inherits Rectangle {
+    property <bool> narrow: root.width < 760px;
+    property <bool> compact: root.height < 600px || root.width < 700px;
+
+    if DetailState.status == 0: VerticalLayout {
+        padding: Theme.sp-32;
+        alignment: start;
+        Text {
+            text: "Yükleniyor…";
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+        }
+    }
+
+    if DetailState.status == 2: EmptyState {
+        icon: @image-url("../icons/wifi-off.svg");
+        title: "Sanatçı yüklenemedi";
+        body: DetailState.message;
+        action: "Yeniden dene";
+        act => { DetailState.retry(); }
+    }
+
+    if DetailState.status == 1: Flickable {
+        content-height: body.preferred-height;
+
+        // Kapak renginde başlık ışığı (yalnız başlığın arkasında, aşağı doğru söner).
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 340px;
+            border-radius: Theme.r-panel;
+            background: @linear-gradient(180deg, DetailState.tint.with-alpha(0.32) 0%, DetailState.tint.with-alpha(0.10) 60%, DetailState.tint.with-alpha(0) 100%);
+            animate background { duration: Theme.anim-slow; easing: Motion.ease; }
+        }
+
+        body := VerticalLayout {
+            padding-left: Theme.sp-32;
+            padding-right: Theme.sp-32;
+            padding-top: Theme.sp-16;
+            padding-bottom: Theme.sp-32;
+            spacing: Theme.sp-16;
+
+            DetailHeader {
+                compact: root.compact;
+            }
+
+            if DetailState.tracks.length > 0: SectionTitle {
+                text: "Popüler şarkılar";
+            }
+            if DetailState.tracks.length > 0: VerticalLayout {
+                for t[i] in DetailState.tracks: TrackTableRow {
+                    track: t;
+                    list: "detail";
+                    index: i;
+                    show-album: !root.narrow;
+                }
+            }
+            for shelf in DetailState.shelves: VerticalLayout {
+                padding-top: Theme.sp-8;
+                ShelfView {
+                    title: shelf.title;
+                    items: shelf.items;
+                }
+            }
+            if DetailState.tracks.length == 0 && DetailState.shelves.length == 0: Text {
+                text: "Bu sanatçı için gösterilecek içerik yok.";
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+            }
+        }
+    }
+}

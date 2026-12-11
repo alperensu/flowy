@@ -6,7 +6,11 @@ export component Card inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <bool> round-cover: false;
+    // Görsel yokken kapak alanında gösterilen ikon (yerel listeler, klasörler).
+    in property <image> placeholder-icon;
     callback clicked;
+    // Sağ tık: pencere koordinatları.
+    callback context(length, length);
 
     width: 168px;
     height: self.width + 52px;
@@ -31,11 +35,20 @@ export component Card inherits Rectangle {
         drop-shadow-color: #00000070;
         animate transform-scale, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.anim-fast; easing: Motion.ease; }
 
+        if root.cover.width == 0 && root.placeholder-icon.width > 0: Image {
+            source: root.placeholder-icon;
+            width: 40%;
+            height: 40%;
+            colorize: Theme.text-3;
+        }
+
         Image {
             source: root.cover;
             width: 100%;
             height: 100%;
             image-fit: ImageFit.cover;
+            opacity: self.source.width > 0 ? 1 : 0;
+            animate opacity { duration: Theme.anim-med; easing: Motion.ease; }
         }
     }
 
@@ -65,5 +78,10 @@ export component Card inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
