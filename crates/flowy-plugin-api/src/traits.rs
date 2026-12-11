@@ -1,0 +1,30 @@
+use async_trait::async_trait;
+
+use crate::error::ProviderResult;
+use crate::models::{
+    Album, Artist, AudioStream, HomeShelf, Lyrics, Playlist, SearchResults, Track,
+};
+
+#[async_trait]
+pub trait MetadataProvider: Send + Sync {
+    fn id(&self) -> &str;
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults>;
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>>;
+    async fn album(&self, id: &str) -> ProviderResult<Album>;
+    async fn artist(&self, id: &str) -> ProviderResult<Artist>;
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist>;
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>>;
+    async fn radio(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>>;
+}
+
+#[async_trait]
+pub trait AudioProvider: Send + Sync {
+    fn id(&self) -> &str;
+    async fn resolve_streams(&self, track: &Track) -> ProviderResult<Vec<AudioStream>>;
+}
+
+#[async_trait]
+pub trait LyricsProvider: Send + Sync {
+    fn id(&self) -> &str;
+    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>>;
+}

@@ -1,0 +1,160 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Thumbnail {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtistRef {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlbumRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub provider: String,
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<ArtistRef>,
+    pub album: Option<AlbumRef>,
+    pub duration_ms: Option<u64>,
+    pub thumbnails: Vec<Thumbnail>,
+    pub explicit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AlbumSummary {
+    pub provider: String,
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<ArtistRef>,
+    pub year: Option<u16>,
+    pub thumbnails: Vec<Thumbnail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Album {
+    pub summary: AlbumSummary,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtistSummary {
+    pub provider: String,
+    pub id: String,
+    pub name: String,
+    pub thumbnails: Vec<Thumbnail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Artist {
+    pub summary: ArtistSummary,
+    pub top_tracks: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+    pub singles: Vec<AlbumSummary>,
+    pub related: Vec<ArtistSummary>,
+    pub radio_seed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistSummary {
+    pub provider: String,
+    pub id: String,
+    pub title: String,
+    pub owner: Option<String>,
+    pub thumbnails: Vec<Thumbnail>,
+    pub track_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub summary: PlaylistSummary,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchResults {
+    pub tracks: Vec<Track>,
+    pub albums: Vec<AlbumSummary>,
+    pub artists: Vec<ArtistSummary>,
+    pub playlists: Vec<PlaylistSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum MediaItem {
+    Track(Track),
+    Album(AlbumSummary),
+    Artist(ArtistSummary),
+    Playlist(PlaylistSummary),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomeShelf {
+    pub title: String,
+    pub items: Vec<MediaItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AudioCodec {
+    Aac,
+    Opus,
+    Mp3,
+    Flac,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioStream {
+    pub url: String,
+    pub codec: AudioCodec,
+    pub bitrate: u32,
+    pub content_length: Option<u64>,
+    pub expires_at: Option<i64>,
+    pub loudness_db: Option<f32>,
+    pub headers: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LyricsLine {
+    pub start_ms: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Lyrics {
+    Synced(Vec<LyricsLine>),
+    Plain(String),
+}
+
+/// `min_px`'i karşılayan (genişlik ve yükseklik) en küçük küçük resmi seçer;
+/// hiçbiri karşılamıyorsa en büyüğünü döndürür.
+pub fn best_thumbnail(thumbs: &[Thumbnail], min_px: u32) -> Option<&Thumbnail> {
+    thumbs
+        .iter()
+        .filter(|t| t.width.min(t.height) >= min_px)
+        .min_by_key(|t| t.width.min(t.height))
+        .or_else(|| thumbs.iter().max_by_key(|t| t.width.min(t.height)))
+}
+
+impl Track {
+    pub fn best_thumbnail(&self, min_px: u32) -> Option<&Thumbnail> {
+        best_thumbnail(&self.thumbnails, min_px)
+    }
+
+    pub fn artist_line(&self) -> String {
+        self.artists
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
