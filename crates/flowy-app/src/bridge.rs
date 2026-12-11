@@ -1,0 +1,495 @@
+//! Çekirdek (`CoreEvent`) ile Slint `AppState` arasındaki köprü.
+//!
+//! Saf eşlemeler (`format_ms`, `now_playing_view`, `NavStack`, `sleep_label`) test edilir;
+//! `Shell` UI iş parçacığında yaşar ve olayları arayüz özelliklerine uygular.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use flowy_audio::PlaybackState;
+use flowy_core::{AppCommand, ControllerHandle, CoreEvent, NowPlaying, RepeatMode, track_key};
+use flowy_plugin_api::Track;
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+
+use crate::images::{DEFAULT_ACCENT, ImageKind, ImageLoader, ImageResult};
+use crate::{AppState, AppWindow, NowPlayingView, Page, QueueItem, SidebarItem, Theme};
+
+/// Süre metni: `"3:05"`, bir saat ve üstünde `"1:02:03"`.
+pub fn format_ms(ms: u64) -> SharedString {
+    let total = ms / 1000;
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}").into()
+    } else {
+        format!("{m}:{s:02}").into()
+    }
+}
+
+/// Süresi bilinmeyen şarkı için gösterilen metin.
+pub const UNKNOWN_DURATION: &str = "–:––";
+
+fn repeat_index(r: RepeatMode) -> i32 {
+    match r {
+        RepeatMode::Off => 0,
+        RepeatMode::All => 1,
+        RepeatMode::One => 2,
+    }
+}
+
+/// Bir sonraki tekrar kipi: kapalı → tümü → tek → kapalı.
+pub fn next_repeat(index: i32) -> RepeatMode {
+    match index {
+        0 => RepeatMode::All,
+        1 => RepeatMode::One,
+        _ => RepeatMode::Off,
+    }
+}
+
+/// `NowPlaying` → arayüz yapısı.
+pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
+    let mut v = NowPlayingView {
+        playing: np.state == PlaybackState::Playing,
+        shuffle: np.shuffle,
+        repeat: repeat_index(np.repeat),
+        volume: np.volume,
+        liked: np.liked,
+        duration_text: format_ms(0),
+        ..Default::default()
+    };
+    if let Some(t) = &np.track {
+        v.has_track = true;
+        v.track_key = track_key(t).into();
+        v.title = t.title.clone().into();
+        v.artist = t.artist_line().into();
+        v.artist_id = t
+            .artists
+            .iter()
+            .find_map(|a| a.id.clone())
+            .unwrap_or_default()
+            .into();
+        match t.duration_ms {
+            Some(d) => {
+                v.duration_ms = d.min(i32::MAX as u64) as i32;
+                v.duration_text = format_ms(d);
+            }
+            None => v.duration_text = UNKNOWN_DURATION.into(),
+        }
+    }
+    v
+}
+
+/// Uyku zamanlayıcısı göstergesi: kalan dakika yukarı yuvarlanır; bilinmiyorsa boş.
+pub fn sleep_label(remaining_ms: Option<u64>) -> String {
+    match remaining_ms {
+        Some(ms) if ms > 0 => format!("{} dk", ms.div_ceil(60_000)),
+        _ => String::new(),
+    }
+}
+
+const NAV_LIMIT: usize = 64;
+
+/// Geri yığını. Başlangıç sayfası her zaman ana sayfadır.
+pub struct NavStack {
+    stack: Vec<(Page, String)>,
+}
+
+impl Default for NavStack {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NavStack {
+    pub fn new() -> NavStack {
+        NavStack {
+            stack: vec![(Page::Home, String::new())],
+        }
+    }
+
+    pub fn current(&self) -> (Page, String) {
+        self.stack
+            .last()
+            .cloned()
+            .unwrap_or((Page::Home, String::new()))
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.stack.len() > 1
+    }
+
+    /// Aynı rotaya tekrar gitmek yığını büyütmez.
+    pub fn push(&mut self, page: Page, id: &str) {
+        if self.current() == (page, id.to_string()) {
+            return;
+        }
+        self.stack.push((page, id.to_string()));
+        if self.stack.len() > NAV_LIMIT {
+            self.stack.remove(1);
+        }
+    }
+
+    /// Bir önceki rotaya döner; yığın tek öğeliyse `None`.
+    pub fn back(&mut self) -> Option<(Page, String)> {
+        if !self.can_go_back() {
+            return None;
+        }
+        self.stack.pop();
+        Some(self.current())
+    }
+}
+
+const TOAST_MS: u64 = 3000;
+
+/// UI iş parçacığındaki köprü durumu.
+pub struct Shell {
+    ui: slint::Weak<AppWindow>,
+    pub handle: Option<ControllerHandle>,
+    track: Option<Track>,
+    key: String,
+    nav: NavStack,
+    images: Option<ImageLoader>,
+    muted_volume: f32,
+    toast_seq: u64,
+    sleep_deadline: Option<Instant>,
+    sleep_timer: slint::Timer,
+    bg_has_image: bool,
+}
+
+thread_local! {
+    static SHELL: RefCell<Option<Rc<RefCell<Shell>>>> = const { RefCell::new(None) };
+}
+
+/// UI iş parçacığından köprüye erişim (başka iş parçacığından `invoke_from_event_loop` içinde çağrılır).
+pub fn with_shell(f: impl FnOnce(&mut Shell)) {
+    let shell = SHELL.with(|s| s.borrow().clone());
+    if let Some(shell) = shell {
+        f(&mut shell.borrow_mut());
+    }
+}
+
+/// Başka bir iş parçacığından köprüye iş gönderir.
+pub fn post(f: impl FnOnce(&mut Shell) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_shell(f));
+}
+
+impl Shell {
+    pub fn install(ui: &AppWindow) {
+        let shell = Shell {
+            ui: ui.as_weak(),
+            handle: None,
+            track: None,
+            key: String::new(),
+            nav: NavStack::new(),
+            images: None,
+            muted_volume: 0.6,
+            toast_seq: 0,
+            sleep_deadline: None,
+            sleep_timer: slint::Timer::default(),
+            bg_has_image: false,
+        };
+        SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
+    }
+
+    pub fn set_images(&mut self, loader: ImageLoader) {
+        self.images = Some(loader);
+    }
+
+    fn state<R>(&self, f: impl FnOnce(&AppState<'_>) -> R) -> Option<R> {
+        self.ui.upgrade().map(|ui| f(&ui.global::<AppState>()))
+    }
+
+    pub fn send(&self, cmd: AppCommand) {
+        match &self.handle {
+            Some(h) => h.send(cmd),
+            None => eprintln!("flowy: çekirdek hazır değil, komut atlandı"),
+        }
+    }
+
+    pub fn show_toast(&mut self, text: &str) {
+        self.toast_seq += 1;
+        let seq = self.toast_seq;
+        self.state(|s| {
+            s.set_toast_text(text.into());
+            s.set_toast_shown(true);
+        });
+        slint::Timer::single_shot(Duration::from_millis(TOAST_MS), move || {
+            with_shell(|sh| {
+                if sh.toast_seq == seq {
+                    sh.state(|s| s.set_toast_shown(false));
+                }
+            })
+        });
+    }
+
+    // --- Yönlendirme ---
+
+    fn apply_route(&self) {
+        let (page, id) = self.nav.current();
+        let back = self.nav.can_go_back();
+        self.state(|s| {
+            s.set_page(page);
+            s.set_route_id(id.into());
+            s.set_can_go_back(back);
+        });
+    }
+
+    pub fn navigate(&mut self, page: Page, id: &str) {
+        self.nav.push(page, id);
+        self.apply_route();
+    }
+
+    pub fn go_back(&mut self) {
+        if self.nav.back().is_some() {
+            self.apply_route();
+        }
+    }
+
+    // --- Ses ---
+
+    pub fn set_volume(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.state(|s| s.set_volume(v));
+        self.send(AppCommand::SetVolume(v));
+    }
+
+    /// Sesi kapatır ya da önceki düzeye döndürür; yeni düzeyi verir.
+    pub fn toggle_mute(&mut self) -> f32 {
+        let cur = self.state(|s| s.get_volume()).unwrap_or(0.0);
+        let next = if cur > 0.001 {
+            self.muted_volume = cur;
+            0.0
+        } else {
+            self.muted_volume.max(0.05)
+        };
+        self.set_volume(next);
+        next
+    }
+
+    // --- Çalma denetimleri ---
+
+    pub fn toggle_like(&self) {
+        if let Some(t) = &self.track {
+            self.send(AppCommand::ToggleLike(t.clone()));
+        }
+    }
+
+    pub fn cycle_repeat(&self) {
+        let cur = self.state(|s| s.get_now().repeat).unwrap_or(0);
+        self.send(AppCommand::SetRepeat(next_repeat(cur)));
+    }
+
+    pub fn toggle_shuffle(&self) {
+        let cur = self.state(|s| s.get_now().shuffle).unwrap_or(false);
+        self.send(AppCommand::SetShuffle(!cur));
+    }
+
+    pub fn seek(&self, ms: i32) {
+        let ms = ms.max(0);
+        // Bırakınca eski konuma geri sıçramasın: hedef hemen gösterilir.
+        self.state(|s| {
+            s.set_position_ms(ms);
+            s.set_position_text(format_ms(ms as u64));
+        });
+        self.send(AppCommand::Seek(ms as u64));
+    }
+
+    // --- Kenar çubuğu ---
+
+    pub fn set_sidebar(&self, pinned: Vec<SidebarItem>, playlists: Vec<SidebarItem>) {
+        self.state(|s| {
+            s.set_pinned(ModelRc::new(VecModel::from(pinned)));
+            s.set_playlists(ModelRc::new(VecModel::from(playlists)));
+        });
+    }
+
+    // --- Çekirdek olayları ---
+
+    pub fn apply(&mut self, ev: CoreEvent) {
+        match ev {
+            CoreEvent::NowPlaying(np) => self.on_now_playing(np),
+            CoreEvent::Position { ms, duration_ms } => {
+                self.state(|s| {
+                    s.set_position_ms(ms.min(i32::MAX as u64) as i32);
+                    s.set_position_text(format_ms(ms));
+                    if let Some(d) = duration_ms {
+                        let mut now = s.get_now();
+                        let d32 = d.min(i32::MAX as u64) as i32;
+                        if now.has_track && now.duration_ms != d32 {
+                            now.duration_ms = d32;
+                            now.duration_text = format_ms(d);
+                            s.set_now(now);
+                        }
+                    }
+                });
+            }
+            CoreEvent::QueueChanged(tracks) => {
+                let items: Vec<QueueItem> = tracks
+                    .iter()
+                    .map(|t| QueueItem {
+                        title: t.title.clone().into(),
+                        artist: t.artist_line().into(),
+                    })
+                    .collect();
+                self.state(|s| s.set_queue(ModelRc::new(VecModel::from(items))));
+            }
+            CoreEvent::LikedChanged { key, liked } => {
+                self.state(|s| {
+                    let mut now = s.get_now();
+                    if now.track_key == key.as_str() {
+                        now.liked = liked;
+                        s.set_now(now);
+                    }
+                });
+            }
+            CoreEvent::Toast(msg) => self.show_toast(&msg),
+            CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
+            // Sözler Task 8'de (Şimdi Çalıyor sayfası) gösterilir.
+            CoreEvent::Lyrics(_) => {}
+        }
+    }
+
+    fn on_now_playing(&mut self, np: NowPlaying) {
+        let view = now_playing_view(&np);
+        let key = view.track_key.to_string();
+        self.track = np.track.clone();
+        let changed = key != self.key;
+        self.key = key.clone();
+        self.state(|s| {
+            // Yerel olarak sürüklenen ses düzeyi çekirdeğin bildirdiğiyle eşitlenir.
+            s.set_volume(np.volume);
+            if changed {
+                s.set_position_ms(0);
+                s.set_position_text(format_ms(0));
+            }
+            s.set_now(view);
+        });
+        if !changed {
+            return;
+        }
+        match np.track.as_ref() {
+            Some(t) => self.request_images(&key, t),
+            None => self.clear_images(),
+        }
+    }
+
+    fn request_images(&mut self, key: &str, t: &Track) {
+        let Some(loader) = &self.images else { return };
+        // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
+        self.state(|s| s.set_has_cover(false));
+        if let Some(th) = t.best_thumbnail(crate::images::COVER_PX) {
+            loader.request(key, &th.url, ImageKind::Cover);
+        }
+        if let Some(th) = t.best_thumbnail(400) {
+            loader.request(key, &th.url, ImageKind::Background);
+        }
+    }
+
+    fn clear_images(&mut self) {
+        self.bg_has_image = false;
+        let ui = self.ui.upgrade();
+        if let Some(ui) = ui {
+            let s = ui.global::<AppState>();
+            s.set_has_cover(false);
+            s.set_has_bg(false);
+            ui.global::<Theme>().set_accent(rgb(DEFAULT_ACCENT));
+        }
+    }
+
+    /// Görsel iş parçacığından gelen sonuç; eski şarkıya aitse atılır.
+    pub fn on_image(&mut self, res: ImageResult) {
+        if res.key != self.key {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let s = ui.global::<AppState>();
+        let Some(buf) = res.buffer else { return };
+        let img = Image::from_rgba8(buf);
+        match res.kind {
+            ImageKind::Cover => {
+                s.set_cover(img);
+                s.set_has_cover(true);
+                ui.global::<Theme>().set_accent(rgb(res.accent));
+            }
+            ImageKind::Background => {
+                // Boştaki katmana yaz, sonra çevir: 400 ms çapraz geçiş.
+                if !self.bg_has_image || s.get_bg_show_b() {
+                    s.set_bg_a(img);
+                    s.set_bg_show_b(false);
+                } else {
+                    s.set_bg_b(img);
+                    s.set_bg_show_b(true);
+                }
+                self.bg_has_image = true;
+                s.set_has_bg(true);
+            }
+        }
+    }
+
+    fn on_sleep(&mut self, rem: Option<u64>) {
+        self.sleep_deadline = rem.map(|ms| Instant::now() + Duration::from_millis(ms));
+        self.state(|s| {
+            s.set_sleep_active(rem.is_some());
+            s.set_sleep_text(sleep_label(rem).into());
+        });
+        if rem.is_some_and(|ms| ms > 0) {
+            self.sleep_timer
+                .start(slint::TimerMode::Repeated, Duration::from_secs(15), || {
+                    with_shell(|sh| sh.tick_sleep())
+                });
+        } else {
+            self.sleep_timer.stop();
+        }
+    }
+
+    fn tick_sleep(&mut self) {
+        let Some(deadline) = self.sleep_deadline else {
+            self.sleep_timer.stop();
+            return;
+        };
+        let left = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u64;
+        self.state(|s| s.set_sleep_text(sleep_label(Some(left)).into()));
+    }
+}
+
+fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
+pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+    use flowy_store::PinKind;
+    let playlists = store.playlists().unwrap_or_default();
+    let pinned = store
+        .pinned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(kind, key)| match kind {
+            PinKind::Liked => Some(SidebarItem {
+                kind: "liked".into(),
+                id: "liked".into(),
+                title: "Beğenilen şarkılar".into(),
+                subtitle: SharedString::new(),
+            }),
+            PinKind::Playlist => playlists
+                .iter()
+                .find(|p| p.id.to_string() == key)
+                .map(playlist_item),
+            // Albüm/sanatçı adları sağlayıcıdan gelir; Task 8 ekler.
+            PinKind::Album | PinKind::Artist => None,
+        })
+        .collect();
+    let lists = playlists.iter().map(playlist_item).collect();
+    (pinned, lists)
+}
+
+fn playlist_item(p: &flowy_store::LocalPlaylist) -> SidebarItem {
+    SidebarItem {
+        kind: "playlist".into(),
+        id: p.id.to_string().into(),
+        title: p.name.clone().into(),
+        subtitle: format!("{} şarkı", p.track_count).into(),
+    }
+}

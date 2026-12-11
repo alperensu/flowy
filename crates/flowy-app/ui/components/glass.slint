@@ -1,0 +1,16 @@
+import { Theme } from "../theme.slint";
+
+// Yarı saydam cam panel: backdrop-blur + ince açık kenarlık.
+// Saydamlık kapalıyken bulanıklık 0 olur ve dolgu neredeyse opak çizilir.
+export component GlassPanel inherits Rectangle {
+    in property <bool> elevated: false;
+    background: Theme.glass-fill;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    border-radius: Theme.r-panel;
+    backdrop-blur: Theme.blur;
+    drop-shadow-blur: root.elevated ? 32px : 0px;
+    drop-shadow-offset-y: root.elevated ? 12px : 0px;
+    drop-shadow-color: #00000066;
+    animate background { duration: Theme.anim-med; easing: Theme.ease; }
+}

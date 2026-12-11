@@ -1,0 +1,48 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { GlassPanel } from "../components/glass.slint";
+import { IconButton } from "../components/buttons.slint";
+import { ListRow } from "../components/list.slint";
+
+// Sıradakiler çekmecesi (QueueChanged ile beslenir). Task 8 sürükle-bırak ve düzenlemeyi ekler.
+export component QueueDrawer inherits GlassPanel {
+    elevated: true;
+
+    VerticalLayout {
+        padding: Theme.sp-16;
+        spacing: Theme.sp-12;
+
+        HorizontalLayout {
+            Text {
+                text: "Sıradakiler";
+                font-family: Theme.font-display;
+                font-size: Theme.fs-20;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            IconButton {
+                icon: @image-url("../icons/x.svg");
+                label: "Kapat";
+                clicked => { AppState.queue-open = false; }
+            }
+        }
+
+        if AppState.queue.length == 0: Text {
+            text: "Sırada şarkı yok";
+            font-family: Theme.font-text;
+            font-size: Theme.fs-13;
+            color: Theme.text-3;
+        }
+
+        ListView {
+            vertical-stretch: 1;
+            for item in AppState.queue: ListRow {
+                show-cover: false;
+                title: item.title;
+                subtitle: item.artist;
+            }
+        }
+    }
+}

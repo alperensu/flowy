@@ -1,0 +1,135 @@
+import { Theme, Settings } from "theme.slint";
+import { AppState, Page, NowPlayingView, SidebarItem, QueueItem } from "state.slint";
+import { GlassPanel } from "components/glass.slint";
+import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
+import { Card } from "components/cards.slint";
+import { ListRow } from "components/list.slint";
+import { Slider } from "components/slider.slint";
+import { Toast } from "components/toast.slint";
+import { Background } from "shell/background.slint";
+import { Router, PageSlot, PagePlaceholder } from "shell/router.slint";
+import { Sidebar } from "shell/sidebar.slint";
+import { PlayerBar } from "shell/player_bar.slint";
+import { QueueDrawer } from "shell/queue_drawer.slint";
+
+export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem }
+
+export component AppWindow inherits Window {
+    title: "Flowy";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 880px;
+    min-height: 600px;
+    background: Settings.backdrop-active ? transparent : Theme.bg;
+    default-font-family: Theme.font-text;
+    default-font-size: Theme.fs-13;
+    icon: @image-url("icons/disc-3.svg");
+
+    property <length> inset: Theme.sp-12;
+    property <bool> compact: root.width < 1100px;
+    property <bool> narrow: root.width < 1000px;
+    property <length> bar-h: 80px;
+    property <length> side-w: root.compact ? 68px : 232px;
+    animate side-w { duration: Theme.anim-med; easing: Theme.ease; }
+    property <length> top-h: root.height - root.bar-h - 3 * root.inset;
+    property <length> content-x: root.inset + root.side-w + root.inset;
+
+    // Açık konum: pencerenin düzen kısıtlarına katılmasın (yoksa pencere boyutu kilitlenir).
+    Background {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        a: AppState.bg-a;
+        b: AppState.bg-b;
+        show-b: AppState.bg-show-b;
+        has-image: AppState.has-bg;
+    }
+
+    router := Router {
+        x: root.content-x;
+        y: root.inset;
+        width: root.width - root.content-x - root.inset;
+        height: root.top-h;
+        page: AppState.page;
+
+        PageSlot {
+            active: router.page == Page.home;
+            PagePlaceholder { title: "Ana sayfa"; }
+        }
+        PageSlot {
+            active: router.page == Page.search;
+            PagePlaceholder { title: "Ara"; }
+        }
+        PageSlot {
+            active: router.page == Page.library;
+            PagePlaceholder { title: "Kütüphane"; }
+        }
+        PageSlot {
+            active: router.page == Page.artist;
+            PagePlaceholder { title: "Sanatçı"; }
+        }
+        PageSlot {
+            active: router.page == Page.album;
+            PagePlaceholder { title: "Albüm"; }
+        }
+        PageSlot {
+            active: router.page == Page.playlist;
+            PagePlaceholder { title: "Çalma listesi"; }
+        }
+        PageSlot {
+            active: router.page == Page.now-playing;
+            PagePlaceholder { title: "Şimdi çalıyor"; }
+        }
+        PageSlot {
+            active: router.page == Page.settings;
+            PagePlaceholder { title: "Ayarlar"; }
+        }
+    }
+
+    // Geri düğmesi (geri yığını boş değilse)
+    back := IconButton {
+        x: root.content-x - 4px;
+        y: root.inset - 4px;
+        icon: @image-url("icons/chevron-left.svg");
+        icon-size: 20px;
+        label: "Geri";
+        opacity: AppState.can-go-back ? 1 : 0;
+        enabled: AppState.can-go-back;
+        animate opacity { duration: Theme.anim-fast; easing: Theme.ease; }
+        clicked => { AppState.go-back(); }
+    }
+
+    Sidebar {
+        x: root.inset;
+        y: root.inset;
+        width: root.side-w;
+        height: root.top-h;
+        compact: root.compact;
+    }
+
+    QueueDrawer {
+        property <length> w: min(340px, root.width * 0.36);
+        x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
+        y: root.inset;
+        width: self.w;
+        height: root.top-h;
+        opacity: AppState.queue-open ? 1 : 0;
+        visible: self.opacity > 0.001;
+        animate x, opacity { duration: Theme.anim-med; easing: Theme.ease; }
+    }
+
+    PlayerBar {
+        x: root.inset;
+        y: root.height - root.bar-h - root.inset;
+        width: root.width - 2 * root.inset;
+        narrow: root.narrow;
+    }
+
+    Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
+        text: AppState.toast-text;
+        shown: AppState.toast-shown;
+    }
+}

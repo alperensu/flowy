@@ -1,0 +1,69 @@
+import { Theme } from "../theme.slint";
+
+// Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
+export component Card inherits Rectangle {
+    in property <image> cover;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> round-cover: false;
+    callback clicked;
+
+    width: 168px;
+    height: self.width + 52px;
+    border-radius: Theme.r-card;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim-fast; easing: Theme.ease; }
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+
+    art := Rectangle {
+        x: 8px;
+        y: 8px;
+        width: root.width - 16px;
+        height: self.width;
+        border-radius: root.round-cover ? self.width / 2 : Theme.r-cover-s;
+        clip: true;
+        background: #ffffff0d;
+        transform-scale: ta.has-hover ? 1.03 : 1.0;
+        drop-shadow-blur: ta.has-hover ? 20px : 0px;
+        drop-shadow-offset-y: ta.has-hover ? 8px : 0px;
+        drop-shadow-color: #00000070;
+        animate transform-scale, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.anim-fast; easing: Theme.ease; }
+
+        Image {
+            source: root.cover;
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+        }
+    }
+
+    Text {
+        x: 8px;
+        y: art.y + art.height + 8px;
+        width: root.width - 16px;
+        text: root.title;
+        font-family: Theme.font-text;
+        font-size: Theme.fs-13;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+    }
+
+    Text {
+        x: 8px;
+        y: art.y + art.height + 26px;
+        width: root.width - 16px;
+        text: root.subtitle;
+        font-family: Theme.font-text;
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}

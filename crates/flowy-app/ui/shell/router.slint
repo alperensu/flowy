@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+import { Page } from "../state.slint";
+
+// Tek sayfa yuvası. Etkinleşince 24 px aşağıdan kayarak ve solarak gelir (240 ms);
+// devre dışı kalınca yerinde 160 ms'de söner, sonra görünmez başlangıç konumuna döner.
+export component PageSlot inherits Rectangle {
+    in property <bool> active;
+
+    opacity: 0;
+    y: 24px;
+    visible: self.opacity > 0.001;
+
+    states [
+        shown when root.active: {
+            opacity: 1;
+            y: 0px;
+            in {
+                animate opacity, y { duration: Theme.anim-med; easing: Theme.ease; }
+            }
+            out {
+                animate opacity { duration: Theme.anim-fast; easing: Theme.ease; }
+                animate y { delay: Theme.anim-fast; duration: 0ms; }
+            }
+        }
+    ]
+
+    @children
+}
+
+// Sayfa kapsayıcısı. Geri yığını Rust'ta (bridge::NavStack); burada yalnız etkin sayfa.
+// Sayfalar çocuk olarak `PageSlot { active: router.page == Page.x; ... }` biçiminde verilir.
+export component Router inherits Rectangle {
+    in-out property <Page> page: Page.home;
+    clip: true;
+
+    @children
+}
+
+// Task 8'e kadar sayfaların yer tutucusu: yalnız sayfa başlığı.
+export component PagePlaceholder inherits Rectangle {
+    in property <string> title;
+
+    VerticalLayout {
+        padding-left: Theme.sp-32;
+        padding-top: Theme.sp-32;
+        alignment: start;
+        Text {
+            text: root.title;
+            font-family: Theme.font-display;
+            font-size: Theme.fs-40;
+            font-weight: 600;
+            letter-spacing: -0.6px;
+            color: Theme.text;
+            accessible-role: AccessibleRole.text;
+        }
+    }
+}

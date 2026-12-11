@@ -24,3 +24,6 @@ tiny_http = "0.12"
 tempfile = "3"
 rand = { version = "0.9", default-features = false, features = ["std", "std_rng", "os_rng"] }
 crossbeam-channel = "0.5"
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030", "compat-1-2"] }
+slint-build = "1.19.1"
+window-vibrancy = "0.8"

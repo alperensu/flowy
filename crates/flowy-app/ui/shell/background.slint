@@ -1,0 +1,51 @@
+import { Theme, Settings } from "../theme.slint";
+
+// Pencere zemini: kapaktan türetilmiş, Rust'ta önceden bulanıklaştırılmış iki katman.
+// Kapak değişince Rust boştaki katmana yeni görüntüyü yazar ve `show-b`yi çevirir: 400 ms çapraz geçiş.
+export component Background inherits Rectangle {
+    in property <image> a;
+    in property <image> b;
+    in property <bool> show-b;
+    in property <bool> has-image;
+
+    background: Settings.backdrop-active ? transparent : Theme.bg;
+
+    // Kapak yokken tek, çok hafif ışık kaynağı: vurgu renginde sol üst.
+    Rectangle {
+        // Kare ve geniş: degrade kenara ulaşmadan biter (sert kenar olmaz).
+        property <length> side: max(root.width, root.height) * 1.6;
+        background: @radial-gradient(circle, Theme.accent.transparentize(0.9) 0%, transparent 60%);
+        x: -self.side * 0.45;
+        y: -self.side * 0.55;
+        width: self.side;
+        height: self.side;
+        opacity: root.has-image ? 0 : 1;
+        animate opacity { duration: Theme.anim-bg; easing: Theme.ease; }
+    }
+
+    layers := Rectangle {
+        opacity: root.has-image ? (Settings.backdrop-active ? 0.55 : 1.0) : 0;
+        animate opacity { duration: Theme.anim-bg; easing: Theme.ease; }
+
+        Image {
+            source: root.a;
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+        }
+
+        Image {
+            source: root.b;
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+            opacity: root.show-b ? 1 : 0;
+            animate opacity { duration: Theme.anim-bg; easing: ease-in-out; }
+        }
+
+        // Okunabilirlik örtüsü: alta doğru koyulaşır (çalar çubuğunun arkası).
+        Rectangle {
+            background: @linear-gradient(180deg, #0e0f13b3 0%, #0e0f13c7 55%, #0e0f13eb 100%);
+        }
+    }
+}

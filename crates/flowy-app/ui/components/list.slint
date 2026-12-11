@@ -1,0 +1,75 @@
+import { Theme } from "../theme.slint";
+
+// Liste satırı: küçük kapak (isteğe bağlı), başlık, alt başlık, sağda ek metin.
+export component ListRow inherits Rectangle {
+    in property <image> cover;
+    in property <bool> show-cover: true;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> trailing;
+    in property <bool> active: false;
+    callback clicked;
+    callback double-clicked;
+
+    height: root.show-cover ? 52px : (root.subtitle != "" ? 48px : 36px);
+    border-radius: Theme.r-cover-s + 2px;
+    background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.anim-fast; easing: Theme.ease; }
+    accessible-role: list-item;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+
+        if root.show-cover: Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 6px;
+            clip: true;
+            background: #ffffff0d;
+            Image {
+                source: root.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-family: Theme.font-text;
+                font-size: Theme.fs-13;
+                font-weight: root.active ? 600 : 400;
+                color: root.active ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                font-family: Theme.font-text;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+
+        if root.trailing != "": Text {
+            text: root.trailing;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+    }
+}

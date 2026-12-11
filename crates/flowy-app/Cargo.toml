@@ -1,0 +1,30 @@
+[package]
+name = "flowy-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "flowy_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flowy-app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+flowy-audio = { path = "../flowy-audio" }
+flowy-core = { path = "../flowy-core" }
+flowy-lrclib = { path = "../flowy-lrclib" }
+flowy-plugin-api = { path = "../flowy-plugin-api" }
+flowy-store = { path = "../flowy-store" }
+flowy-ytmusic = { path = "../flowy-ytmusic" }
+image.workspace = true
+slint.workspace = true
+tokio.workspace = true
+window-vibrancy.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

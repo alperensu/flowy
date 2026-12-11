@@ -1,0 +1,83 @@
+// Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
+
+export enum Page { home, search, library, artist, album, playlist, now-playing, settings }
+
+export struct NowPlayingView {
+    has-track: bool,
+    track-key: string,
+    title: string,
+    artist: string,
+    artist-id: string,
+    liked: bool,
+    playing: bool,
+    shuffle: bool,
+    // 0 kapalı, 1 tümü, 2 tek şarkı
+    repeat: int,
+    volume: float,
+    duration-ms: int,
+    duration-text: string,
+}
+
+export struct SidebarItem {
+    // "playlist" | "liked"
+    kind: string,
+    id: string,
+    title: string,
+    subtitle: string,
+}
+
+export struct QueueItem {
+    title: string,
+    artist: string,
+}
+
+export global AppState {
+    // Çalan şarkı
+    in-out property <NowPlayingView> now;
+    in-out property <int> position-ms;
+    in-out property <string> position-text: "0:00";
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <float> volume: 0.6;
+
+    // Zemin katmanları (çapraz geçiş)
+    in-out property <image> bg-a;
+    in-out property <image> bg-b;
+    in-out property <bool> bg-show-b;
+    in-out property <bool> has-bg;
+
+    // Yönlendirme
+    in-out property <Page> page: Page.home;
+    in-out property <string> route-id;
+    in-out property <bool> can-go-back;
+
+    // Kenar çubuğu ve kuyruk
+    in-out property <[SidebarItem]> pinned;
+    in-out property <[SidebarItem]> playlists;
+    in-out property <[QueueItem]> queue;
+    in-out property <bool> queue-open;
+
+    // Uyku zamanlayıcısı
+    in-out property <string> sleep-text;
+    in-out property <bool> sleep-active;
+
+    // Toast
+    in-out property <string> toast-text;
+    in-out property <bool> toast-shown;
+
+    // Arka uç hazır mı (ses aygıtı açıldı ve denetleyici çalışıyor)
+    in-out property <bool> core-ready;
+
+    callback toggle-play();
+    callback next();
+    callback prev();
+    callback seek(int);
+    callback set-volume(float);
+    callback commit-volume(float);
+    callback toggle-mute();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-like();
+    callback navigate(Page, string);
+    callback go-back();
+}

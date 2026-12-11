@@ -1,0 +1,75 @@
+import { Theme } from "../theme.slint";
+
+// Sürüklenebilir yatay kaydırıcı (0..1). Sürükleme sırasında dış `value` yok sayılır;
+// bırakınca `released` son değeri verir. İlerleme çubuğu ve ses için ortak.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <bool> enabled: true;
+    in property <brush> fill: Theme.accent;
+    in property <length> thickness: 4px;
+    in property <string> label;
+    out property <bool> dragging: ta.pressed;
+    out property <float> shown: ta.pressed ? root.drag-value : max(0, min(1, root.value));
+    property <float> drag-value;
+    property <bool> hot: root.enabled && (ta.has-hover || ta.pressed);
+    callback moved(float);
+    callback released(float);
+
+    height: 16px;
+    min-width: 48px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.shown * 100) + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+
+    rail := Rectangle {
+        height: root.hot ? root.thickness + 2px : root.thickness;
+        animate height { duration: Theme.anim-fast; easing: Theme.ease; }
+        border-radius: self.height / 2;
+        background: Theme.track;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            height: 100%;
+            background: root.enabled ? root.fill : Theme.text-3;
+        }
+    }
+
+    knob := Rectangle {
+        x: root.width * root.shown - self.width / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.text;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000080;
+        opacity: root.hot ? 1 : 0;
+        transform-scale: root.hot ? 1.0 : 0.5;
+        animate opacity, transform-scale { duration: Theme.anim-fast; easing: Theme.ease; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        pointer-event(e) => {
+            if e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                root.drag-value = max(0, min(1, self.mouse-x / root.width));
+                root.moved(root.drag-value);
+            } else if e.kind == PointerEventKind.up {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-value = max(0, min(1, self.mouse-x / root.width));
+                root.moved(root.drag-value);
+            }
+        }
+    }
+}
