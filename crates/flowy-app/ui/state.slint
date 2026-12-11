@@ -58,6 +58,8 @@ export struct CardItem {
     round: bool,
     art: image,
     art-url: string,
+    // Kütüphanede sabitlenmiş (kart menüsü "Sabitlemeyi kaldır" gösterir).
+    pinned: bool,
 }
 
 export struct Shelf {
@@ -222,7 +224,7 @@ export global LibraryState {
 }
 
 export global DetailState {
-    // "album" | "artist" | "playlist"
+    // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;
     in-out property <int> status: 0;
     in-out property <string> message;

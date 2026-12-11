@@ -36,7 +36,7 @@ pub fn total_duration(tracks: &[Track]) -> String {
     }
 }
 
-fn join_meta(parts: &[String]) -> String {
+pub fn join_meta(parts: &[String]) -> String {
     parts
         .iter()
         .filter(|s| !s.is_empty())
@@ -45,7 +45,7 @@ fn join_meta(parts: &[String]) -> String {
         .join(" · ")
 }
 
-fn count_text(n: usize) -> String {
+pub fn count_text(n: usize) -> String {
     format!("{n} şarkı")
 }
 

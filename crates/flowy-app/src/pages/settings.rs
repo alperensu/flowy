@@ -6,7 +6,7 @@ use flowy_core::SleepTimer;
 
 /// `u32` milisaniye, 0..=12000.
 pub const CROSSFADE_KEY: &str = "player.crossfade_ms";
-/// `bool`, varsayılan açık.
+/// `bool`, varsayılan kapalı (çekirdekte ses düzeyi eşitleme isteğe bağlı).
 pub const NORMALIZE_KEY: &str = "player.normalize";
 
 pub const CROSSFADE_MAX_MS: u32 = 12_000;

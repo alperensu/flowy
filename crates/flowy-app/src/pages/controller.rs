@@ -187,13 +187,27 @@ thread_local! {
     static PAGES: RefCell<Option<Rc<RefCell<PagesCtl>>>> = const { RefCell::new(None) };
 }
 
+/// Kütüphanede en fazla kaç öğe sabitlenebilir (`flowy_store` sınırıyla aynı).
+const PIN_LIMIT: usize = 4;
+
+/// Sabitleme hatasının kullanıcı metni: sınır doluysa sınırı, değilse genel hatayı söyler.
+fn pin_error_text(st: &Store, want: bool) -> &'static str {
+    let full = st.pinned().is_ok_and(|v| v.len() >= PIN_LIMIT);
+    if want && full {
+        "En fazla 4 öğe sabitlenebilir"
+    } else {
+        "Sabitleme kaydedilemedi"
+    }
+}
+
 /// UI iş parçacığında sayfa durumuna erişim.
 pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
     let p = PAGES.with(|p| p.borrow().clone());
-    if let Some(p) = p
-        && let Ok(mut p) = p.try_borrow_mut()
-    {
-        f(&mut p);
+    let Some(p) = p else { return };
+    match p.try_borrow_mut() {
+        Ok(mut p) => f(&mut p),
+        // Yeniden giriş: iş düşer; sessiz kalmasın ki yarım kalan güncellemeler izlenebilsin.
+        Err(_) => warn("sayfa durumu meşgul, güncelleme atlandı".to_string()),
     }
 }
 
@@ -1218,6 +1232,7 @@ impl PagesCtl {
         let kind = match page {
             Page::Album => "album",
             Page::Artist => "artist",
+            _ if id == super::LIKED_ROUTE => "liked",
             _ => "playlist",
         };
         d.set_kind(kind.into());
@@ -1496,7 +1511,7 @@ impl PagesCtl {
                 }
                 Err(e) => {
                     warn(format!("sabitlenemedi: {e:#}"));
-                    toast("En fazla 4 öğe sabitlenebilir");
+                    toast(pin_error_text(st, want));
                 }
             }
         });
@@ -1573,7 +1588,7 @@ impl PagesCtl {
         };
         let entries = match card.kind.as_str() {
             "local" => {
-                let pinned = card.subtitle.starts_with("Sabitlendi");
+                let pinned = card.pinned;
                 vec![
                     e(
                         if pinned {
@@ -1588,7 +1603,7 @@ impl PagesCtl {
                     e("Sil", CARD_DELETE),
                 ]
             }
-            "album" | "artist" if card.subtitle.starts_with("Sabitlendi") => {
+            "album" | "artist" if card.pinned => {
                 vec![e("Sabitlemeyi kaldır", CARD_PIN)]
             }
             _ => return,
@@ -1731,12 +1746,12 @@ impl PagesCtl {
                     "artist" => PinKind::Artist,
                     _ => return,
                 };
-                let want = !card.subtitle.starts_with("Sabitlendi");
+                let want = !card.pinned;
                 self.store(move |st| match st.set_pinned(kind, &id, want) {
                     Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
                     Err(e) => {
                         warn(format!("sabitlenemedi: {e:#}"));
-                        toast("En fazla 4 öğe sabitlenebilir");
+                        toast(pin_error_text(st, want));
                     }
                 });
             }
@@ -1876,7 +1891,7 @@ impl PagesCtl {
                 Ok(()) => post_pages(move |p| {
                     p.reload_library_and_sidebar();
                     if deleted_current {
-                        with_shell(|sh| sh.go_back());
+                        with_shell(|sh| sh.go_back_or(Page::Library, ""));
                         p.route_changed();
                     } else {
                         p.reload_detail();
@@ -1919,6 +1934,44 @@ impl PagesCtl {
         };
         upd(ui.global::<SearchState>().get_tracks());
         upd(ui.global::<DetailState>().get_tracks());
+    }
+
+    /// Açık detay listesinden `key` şarkısını çıkarır, sonraki satırların sırasını kaydırır
+    /// ve başlıktaki sayıyı/süreyi günceller.
+    fn remove_detail_row(&mut self, key: &str) {
+        let Some(tracks) = self.lists.get_mut("detail") else {
+            return;
+        };
+        let Some(i) = tracks.iter().position(|t| track_key(t) == key) else {
+            return;
+        };
+        tracks.remove(i);
+        let meta = super::detail::join_meta(&[
+            super::detail::count_text(tracks.len()),
+            super::detail::total_duration(tracks),
+        ]);
+        let empty = tracks.is_empty();
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let m = d.get_tracks();
+        if let Some(vm) = m.as_any().downcast_ref::<VecModel<TrackRow>>()
+            && i < vm.row_count()
+        {
+            vm.remove(i);
+            for j in i..vm.row_count() {
+                if let Some(mut r) = vm.row_data(j) {
+                    r.number = (j + 1).to_string().into();
+                    vm.set_row_data(j, r);
+                }
+            }
+        } else {
+            self.reload_detail();
+            return;
+        }
+        d.set_meta(meta.into());
+        if empty {
+            self.reload_detail();
+        }
     }
 
     // --- Şimdi Çalıyor ---
@@ -2039,7 +2092,13 @@ impl PagesCtl {
                 }
                 self.set_liked_rows(key, *liked);
                 if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
-                    self.reload_detail();
+                    if *liked {
+                        self.reload_detail();
+                    } else {
+                        // Beğeni kaldırılınca satır yerinde düşer; liste yeniden kurulmaz
+                        // (kaydırma konumu korunur).
+                        self.remove_detail_row(key);
+                    }
                 }
                 if self.route.0 == Page::Library {
                     let id = self.route.1.clone();
@@ -2053,7 +2112,7 @@ impl PagesCtl {
     // --- Ayarlar ---
 
     fn load_settings(&self) {
-        let dir = self.images_dir.clone();
+        self.refresh_cache_size();
         self.store(move |st| {
             let crossfade: u32 = st.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = st.get(NORMALIZE_KEY).unwrap_or(false);
@@ -2063,7 +2122,6 @@ impl PagesCtl {
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let backdrop: String = st.get(keys::BACKDROP).unwrap_or_default();
-            let size = dir_size(&dir);
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 let s = ui.global::<SettingsState>();
@@ -2074,7 +2132,6 @@ impl PagesCtl {
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
                 s.set_backdrop(backdrop_index(&backdrop));
-                s.set_cache_text(format_bytes(size).into());
                 s.set_version(env!("CARGO_PKG_VERSION").into());
             });
         });
@@ -2115,15 +2172,20 @@ impl PagesCtl {
             if let Err(e) = st.cache_clear() {
                 warn(format!("önbellek temizlenemedi: {e:#}"));
             }
-            let freed = clear_dir(&dir);
-            let size = dir_size(&dir);
-            toast_owned(format!("Önbellek temizlendi ({})", format_bytes(freed)));
-            post_pages(move |p| {
-                if let Some(ui) = p.ui() {
-                    ui.global::<SettingsState>()
-                        .set_cache_text(format_bytes(size).into());
-                }
-            });
+            // Dosya silme ve boyut sayımı uzun sürebilir: depo iş parçacığını tutmasın.
+            let _ = std::thread::Builder::new()
+                .name("flowy-cache-clear".into())
+                .spawn(move || {
+                    let freed = clear_dir(&dir);
+                    let size = dir_size(&dir);
+                    toast_owned(format!("Önbellek temizlendi ({})", format_bytes(freed)));
+                    post_pages(move |p| {
+                        if let Some(ui) = p.ui() {
+                            ui.global::<SettingsState>()
+                                .set_cache_text(format_bytes(size).into());
+                        }
+                    });
+                });
         });
     }
 }
@@ -2267,6 +2329,8 @@ fn wire(ui: &AppWindow) {
     l.on_close_folder(|| with_pages(|p| p.navigate(Page::Library, "")));
 
     let d = ui.global::<DetailState>();
+    // "Çal" karıştırmayı kapatır, "Karıştır" açar: kuyruk karıştırma kipi çekirdekte tek
+    // durumdur (ayar olarak kaydedilmez), bu iki düğme bilerek onu belirler.
     d.on_play_all(|| with_pages(|p| p.play_list("detail", 0, Some(false))));
     d.on_shuffle_all(|| {
         with_pages(|p| {
@@ -2411,6 +2475,14 @@ fn wire(ui: &AppWindow) {
     st.on_restart(restart_app);
     st.on_set_private(|on| {
         with_pages(|p| {
+            if p.handle.is_none() {
+                // Oynatıcı yoksa ayar uygulanamaz: anahtarı eski konumuna döndür.
+                if let Some(ui) = p.ui() {
+                    ui.global::<SettingsState>().set_private_session(!on);
+                }
+                toast("Oynatıcı henüz hazır değil");
+                return;
+            }
             p.send(AppCommand::SetPrivateSession(on));
             toast(if on {
                 "Gizli oturum açık: dinlediklerin geçmişe yazılmaz"

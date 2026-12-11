@@ -92,6 +92,7 @@ fn card(
         round,
         art: Image::default(),
         art_url: art.into(),
+        pinned: false,
     }
 }
 
@@ -116,14 +117,16 @@ pub fn local_card(p: &LocalPlaylist, pinned: bool) -> CardItem {
     } else {
         format!("{} şarkı", p.track_count)
     };
-    card(
+    let mut c = card(
         "local",
         p.id.to_string(),
         p.name.clone(),
         sub,
         false,
         String::new(),
-    )
+    );
+    c.pinned = pinned;
+    c
 }
 
 fn folder_card(f: &Folder, n: usize) -> CardItem {
@@ -199,7 +202,7 @@ fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
             } else {
                 ("album", false)
             };
-            card(
+            let mut c = card(
                 kind_s,
                 id.clone(),
                 meta.map(|m| m.title.clone()).unwrap_or_else(|| id.clone()),
@@ -207,7 +210,9 @@ fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
                     .unwrap_or_else(|| "Sabitlendi".into()),
                 round,
                 meta.map(|m| m.art_url.clone()).unwrap_or_default(),
-            )
+            );
+            c.pinned = true;
+            c
         })
         .collect()
 }

@@ -310,6 +310,15 @@ impl Shell {
         }
     }
 
+    /// Geri gider; geri yığını boşsa `page`/`id`'ye geçer (silinen sayfada kalınmaz).
+    pub fn go_back_or(&mut self, page: Page, id: &str) {
+        if self.nav.back().is_some() {
+            self.apply_route();
+        } else {
+            self.navigate(page, id);
+        }
+    }
+
     // --- Ses ---
 
     /// Sürükleme sırasında: arayüz hemen, çekirdek kısılarak güncellenir.

@@ -20,8 +20,18 @@ component QueueRow inherits Rectangle {
     // Sürükleme durumu (panelde ortak)
     in-out property <int> drag-from;
     in-out property <length> drag-dy;
+    // Elle eklenenlerin sayısı: "Sonra çalacaklar" başlığı (28 px) bu sıradan önce durur.
+    in property <int> manual;
+    // Sürüklenen satırın pencere koordinatında imleç konumu (kenarda otomatik kaydırma için).
+    out property <length> pointer-y;
     property <bool> dragging: root.drag-from == root.index;
-    property <int> target: root.drag-from < 0 ? -1 : max(0, min(root.count - 1, root.drag-from + round(root.drag-dy / 52px)));
+    property <length> head: root.manual > 0 ? 28px : 0px;
+    property <length> from-top: root.drag-from * 52px + (root.drag-from >= root.manual ? root.head : 0px);
+    property <length> drop-top: root.from-top + root.drag-dy;
+    property <int> raw-target: root.drop-top < root.manual * 52px + root.head / 2
+        ? round(root.drop-top / 52px)
+        : root.manual + round((root.drop-top - root.manual * 52px - root.head) / 52px);
+    property <int> target: root.drag-from < 0 ? -1 : max(0, min(root.count - 1, root.raw-target));
     callback moved(int, int);
 
     height: 52px;
@@ -93,6 +103,7 @@ component QueueRow inherits Rectangle {
                             // göredir, bu yüzden fark birikimli eklenir (aksi hâlde yarıya yakınsar).
                             if self.pressed && root.dragging {
                                 root.drag-dy += self.mouse-y - self.pressed-y;
+                                root.pointer-y = self.absolute-position.y + self.mouse-y;
                             }
                         }
                     }
@@ -227,7 +238,24 @@ export component QueuePanel inherits VerticalLayout {
         }
     }
 
-    ListView {
+    // Sürüklerken imleç listenin üst/alt kenarına yaklaşınca liste kayar; sürüklenen satır
+    // imleçte kalsın diye kayma miktarı drag-dy'ye eklenir.
+    property <length> pointer-y;
+    property <length> edge: 40px;
+    property <length> step: root.pointer-y < list.absolute-position.y + root.edge ? 8px
+        : root.pointer-y > list.absolute-position.y + list.height - root.edge ? -8px : 0px;
+    Timer {
+        interval: 16ms;
+        running: root.drag-from >= 0 && root.step != 0px;
+        triggered => {
+            let max-scroll = min(0px, list.height - list.content-height);
+            let next = max(max-scroll, min(0px, list.content-y + root.step));
+            root.drag-dy -= next - list.content-y;
+            list.content-y = next;
+        }
+    }
+
+    list := ListView {
         vertical-stretch: 1;
         for item[i] in AppState.queue: VerticalLayout {
             if i == 0 && AppState.queue-manual > 0: SectionHead {
@@ -240,9 +268,11 @@ export component QueuePanel inherits VerticalLayout {
                 item: item;
                 index: i;
                 count: AppState.queue.length;
+                manual: AppState.queue-manual;
                 drag-from <=> root.drag-from;
                 drag-dy <=> root.drag-dy;
                 moved(from, to) => { AppState.queue-move(from, to); }
+                changed pointer-y => { root.pointer-y = self.pointer-y; }
             }
         }
     }

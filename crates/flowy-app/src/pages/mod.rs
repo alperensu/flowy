@@ -113,6 +113,7 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
         round: false,
         art: Image::default(),
         art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+        pinned: false,
     }
 }
 
@@ -125,6 +126,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
         round: true,
         art: Image::default(),
         art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
+        pinned: false,
     }
 }
 
@@ -143,6 +145,7 @@ pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
         round: false,
         art: Image::default(),
         art_url: thumb_url(&p.thumbnails, CARD_ART_PX),
+        pinned: false,
     }
 }
 
@@ -155,6 +158,7 @@ pub fn track_card(t: &Track) -> CardItem {
         round: false,
         art: Image::default(),
         art_url: thumb_url(&t.thumbnails, CARD_ART_PX),
+        pinned: false,
     }
 }
 
