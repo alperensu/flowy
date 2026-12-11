@@ -191,7 +191,7 @@ mod tests {
         }
     }
 
-    fn profile_for(artist: &str) -> TasteProfile {
+    fn profile_for(artist: &str) -> std::sync::Arc<TasteProfile> {
         let s = Store::open_in_memory().unwrap();
         for i in 0..6 {
             s.record_play(&track(&format!("h{i}"), "h", artist), NOW_MS / 1000)

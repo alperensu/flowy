@@ -26,6 +26,8 @@ pub struct Store {
     conn: Arc<Mutex<Connection>>,
     clock: Clock,
     taste: Arc<Mutex<taste::TasteCache>>,
+    /// Single-flight guard for cold taste computations.
+    taste_flight: Arc<Mutex<()>>,
 }
 
 fn system_clock() -> Clock {
@@ -59,6 +61,7 @@ impl Store {
             conn: Arc::new(Mutex::new(conn)),
             clock: system_clock(),
             taste: Arc::default(),
+            taste_flight: Arc::default(),
         })
     }
 

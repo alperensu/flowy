@@ -3,6 +3,7 @@
 //! private-session plays are never recorded, so they cannot appear here.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use flowy_plugin_api::Track;
 use rusqlite::params;
@@ -27,62 +28,65 @@ const SATURATION: f64 = 5.0;
 const CACHE_TTL_MS: i64 = 10 * 60 * 1000;
 /// Upper bound on plays read per computation.
 const MAX_PLAYS_READ: i64 = 10_000;
+/// Rows with larger JSON are skipped.
+const MAX_JSON_BYTES: usize = 16 * 1024;
+/// Artists counted per play.
+const MAX_ARTISTS_PER_TRACK: usize = 10;
+/// Names and ids are truncated to this many chars.
+const MAX_KEY_CHARS: usize = 200;
+/// Accumulator maps stop admitting new keys beyond this size.
+const MAX_ACC_KEYS: usize = 5000;
 const MS_PER_DAY: f64 = 86_400_000.0;
 
 fn is_combining_mark(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-/// Folds one char for matching; `None` drops it (combining marks).
+/// Folds one char to at most one output char; `None` drops it (combining
+/// marks). Turkish letters fold to their ASCII base so "İstanbul" ==
+/// "istanbul".
 fn fold_char(c: char) -> Option<char> {
     if is_combining_mark(c) {
         return None;
     }
     Some(match c {
-        // Turkish letters fold to their ASCII base so "İstanbul" == "istanbul".
         'İ' | 'ı' | 'I' => 'i',
         'ş' | 'Ş' => 's',
         'ğ' | 'Ğ' => 'g',
         'ç' | 'Ç' => 'c',
         'ö' | 'Ö' => 'o',
         'ü' | 'Ü' => 'u',
-        c => {
-            return c
-                .to_lowercase()
-                .next()
-                .filter(|_| c.to_lowercase().count() == 1);
-        }
+        c => c.to_lowercase().next().unwrap_or(c),
     })
 }
 
 /// Normalizes a name or title for matching: case/diacritic-folded
 /// alphanumerics separated by single spaces. Shared by taste lookups and
-/// exact-title detection.
+/// exact-title detection. Single pass, no per-char allocation.
 pub fn normalize_name(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+    let mut out = String::with_capacity(s.len().min(MAX_KEY_CHARS * 4));
     for c in s.chars() {
-        // Multi-char lowercase expansions (other than the Turkish ones above)
-        // are folded by hand.
-        let folded: Vec<char> = match fold_char(c) {
-            Some(f) => vec![f],
-            None if is_combining_mark(c) => continue,
-            None => c.to_lowercase().collect(),
-        };
-        for f in folded {
-            if is_combining_mark(f) {
-                continue;
-            }
-            if f.is_alphanumeric() {
-                out.push(f);
-            } else if !out.ends_with(' ') && !out.is_empty() {
-                out.push(' ');
-            }
+        let Some(f) = fold_char(c) else { continue };
+        if f.is_alphanumeric() {
+            out.push(f);
+        } else if !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
         }
     }
-    while out.ends_with(' ') {
-        out.pop();
-    }
+    out.truncate(out.trim_end().len());
     out
+}
+
+/// Truncates to `MAX_KEY_CHARS` chars, then normalizes.
+fn normalize_capped(s: &str) -> String {
+    match s.char_indices().nth(MAX_KEY_CHARS) {
+        Some((i, _)) => normalize_name(&s[..i]),
+        None => normalize_name(s),
+    }
+}
+
+fn cap_chars(s: &str) -> String {
+    s.chars().take(MAX_KEY_CHARS).collect()
 }
 
 /// Affinity values are in `0.0..=1.0`.
@@ -133,7 +137,7 @@ impl TasteProfile {
 
 #[derive(Default)]
 pub(crate) struct TasteCache {
-    slot: Option<(i64, TasteProfile)>,
+    slot: Option<(i64, Arc<TasteProfile>)>,
     /// Bumped on every invalidation; a computation only stores its result if
     /// the generation did not change while it ran.
     generation: u64,
@@ -155,19 +159,27 @@ struct Acc {
 
 impl Acc {
     fn add(&mut self, t: &Track, w: f64) {
-        for a in &t.artists {
-            let name = normalize_name(&a.name);
-            let id = a.id.clone().filter(|i| !i.is_empty());
+        for a in t.artists.iter().take(MAX_ARTISTS_PER_TRACK) {
+            let name = normalize_capped(&a.name);
+            let id = a.id.as_deref().filter(|i| !i.is_empty()).map(cap_chars);
             let key = match &id {
                 Some(i) => format!("id:{i}"),
                 None if !name.is_empty() => format!("name:{name}"),
                 None => continue,
             };
-            let e = self.artists.entry(key).or_insert((0.0, id, name));
-            e.0 += w;
+            if let Some(e) = self.artists.get_mut(&key) {
+                e.0 += w;
+            } else if self.artists.len() < MAX_ACC_KEYS {
+                self.artists.insert(key, (w, id, name));
+            }
         }
         if let Some(al) = &t.album {
-            *self.albums.entry(al.id.clone()).or_insert(0.0) += w * ALBUM_FACTOR;
+            let key = cap_chars(&al.id);
+            if let Some(v) = self.albums.get_mut(&key) {
+                *v += w * ALBUM_FACTOR;
+            } else if self.albums.len() < MAX_ACC_KEYS {
+                self.albums.insert(key, w * ALBUM_FACTOR);
+            }
         }
     }
 
@@ -215,31 +227,43 @@ impl Store {
     /// and invalidated by `record_play`, `like`, `unlike` and `clear_history`.
     /// On a database error returns an empty profile (personalization is
     /// best-effort and must never break search).
-    pub fn taste_profile(&self, now_ms: i64) -> TasteProfile {
+    pub fn taste_profile(&self, now_ms: i64) -> Arc<TasteProfile> {
         self.taste_profile_with(now_ms, || {})
+    }
+
+    fn cached_taste(&self, now_ms: i64) -> Result<Arc<TasteProfile>, u64> {
+        let cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, p)) = &cache.slot
+            && now_ms.saturating_sub(*at).abs() < CACHE_TTL_MS
+        {
+            return Ok(Arc::clone(p));
+        }
+        Err(cache.generation)
     }
 
     /// `between` runs after the computation and before the result is stored
     /// (test hook for interleavings).
-    fn taste_profile_with(&self, now_ms: i64, between: impl FnOnce()) -> TasteProfile {
-        let generation = {
-            let cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((at, p)) = &cache.slot
-                && now_ms.saturating_sub(*at).abs() < CACHE_TTL_MS
-            {
-                return p.clone();
-            }
-            cache.generation
+    fn taste_profile_with(&self, now_ms: i64, between: impl FnOnce()) -> Arc<TasteProfile> {
+        if let Ok(p) = self.cached_taste(now_ms) {
+            return p;
+        }
+        // Single-flight: concurrent cold callers queue here and then reuse the
+        // first caller's cached result.
+        let _flight = self.taste_flight.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = match self.cached_taste(now_ms) {
+            Ok(p) => return p,
+            Err(g) => g,
         };
         let computed = self.compute_taste(now_ms);
         between();
         let Ok(profile) = computed else {
             // Do not cache a failure (e.g. a transient busy database).
-            return TasteProfile::default();
+            return Arc::new(TasteProfile::default());
         };
+        let profile = Arc::new(profile);
         let mut cache = self.taste.lock().unwrap_or_else(|e| e.into_inner());
         if cache.generation == generation {
-            cache.slot = Some((now_ms, profile.clone()));
+            cache.slot = Some((now_ms, Arc::clone(&profile)));
         }
         profile
     }
@@ -263,6 +287,9 @@ impl Store {
         };
         let mut acc = Acc::default();
         for (json, at) in plays {
+            if json.len() > MAX_JSON_BYTES {
+                continue;
+            }
             if let Ok(t) = track_from_json(json) {
                 acc.add(&t, decay(now_ms.saturating_sub(at.saturating_mul(1000))));
             }
@@ -399,6 +426,55 @@ mod tests {
             .unwrap();
         }
         assert_eq!(s.taste_profile(NOW_MS).artist_count(), 200);
+    }
+
+    #[test]
+    fn caps_bound_work() {
+        let s = Store::open_in_memory().unwrap();
+        // Oversized JSON row is skipped.
+        let mut big = track("big", (None, "Huge"), None);
+        big.title = "x".repeat(20_000);
+        s.record_play(&big, NOW_MS / 1000).unwrap();
+        // Many artists on one play: only the first 10 count; long names truncated.
+        let mut many = track("many", (None, "a0"), None);
+        many.artists = (0..50)
+            .map(|i| ArtistRef {
+                id: None,
+                name: format!("artist{i}"),
+            })
+            .collect();
+        many.artists[0].name = "n".repeat(1000);
+        s.record_play(&many, NOW_MS / 1000).unwrap();
+        let p = s.taste_profile(NOW_MS);
+        assert_eq!(p.artist_affinity(None, "Huge"), 0.0);
+        assert!(p.artist_affinity(None, "artist9") > 0.0);
+        assert_eq!(p.artist_affinity(None, "artist10"), 0.0);
+        assert!(p.artist_affinity(None, &"n".repeat(200)) > 0.0);
+        assert_eq!(normalize_capped(&"é".repeat(500)).chars().count(), 200);
+    }
+
+    #[test]
+    fn accumulator_stops_admitting_new_keys() {
+        let mut acc = Acc::default();
+        for i in 0..(MAX_ACC_KEYS + 100) {
+            acc.add(
+                &track("t", (None, &format!("artist {i}")), Some(&format!("al{i}"))),
+                1.0,
+            );
+        }
+        assert_eq!(acc.artists.len(), MAX_ACC_KEYS);
+        assert_eq!(acc.albums.len(), MAX_ACC_KEYS);
+        // Existing keys still update.
+        acc.add(&track("t", (None, "artist 0"), None), 1.0);
+        assert_eq!(acc.artists["name:artist 0"].0, 2.0);
+    }
+
+    #[test]
+    fn profile_is_shared_not_copied() {
+        let s = Store::open_in_memory().unwrap();
+        let a = s.taste_profile(NOW_MS);
+        let b = s.taste_profile(NOW_MS);
+        assert!(Arc::ptr_eq(&a, &b));
     }
 
     #[test]
