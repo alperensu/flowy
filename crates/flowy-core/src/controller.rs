@@ -51,16 +51,15 @@ async fn guarded<T: Send + 'static>(
 ) -> ProviderResult<T> {
     match tokio::spawn(fut).await {
         Ok(r) => r,
-        Err(e) if e.is_panic() => Err(ProviderError::new(ErrorKind::Other, PROVIDER_PANIC_MESSAGE)),
+        Err(e) if e.is_panic() => Err(ProviderError::new(
+            ErrorKind::Internal,
+            PROVIDER_PANIC_MESSAGE,
+        )),
         Err(_) => Err(ProviderError::new(
             ErrorKind::Other,
             "sağlayıcı isteği iptal edildi",
         )),
     }
-}
-
-fn is_panic(e: &ProviderError) -> bool {
-    e.kind == ErrorKind::Other && e.message == PROVIDER_PANIC_MESSAGE
 }
 
 /// Where the controller sends audio commands; implemented for the real engine handle and by fakes in tests.
@@ -452,6 +451,8 @@ impl Controller {
                 PlaybackState::Paused => self.sink.send(PlayerCommand::Play),
                 PlaybackState::Stopped => {
                     if self.queue.current().is_some() {
+                        // A manual retry starts a fresh run of skips.
+                        self.skips = 0;
                         self.enter_current(true);
                     }
                 }
@@ -697,13 +698,18 @@ impl Controller {
         self.finish_listen(EndedReason::Error);
         self.skips += 1;
         if self.skips >= MAX_SKIPS {
+            // One summary at the cap (the run's earlier skips stayed silent).
             self.toast("Çalınabilir şarkı bulunamadı");
             self.sink.send(PlayerCommand::Stop);
+            self.engine_ready = false;
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
             return;
         }
-        self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor");
+        // Only the first skip of a run is announced.
+        if self.skips == 1 {
+            self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor");
+        }
         self.advance();
     }
 
@@ -927,8 +933,10 @@ impl Controller {
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
                     Err(e)
-                        if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable)
-                            || is_panic(&e) =>
+                        if matches!(
+                            e.kind,
+                            ErrorKind::NotFound | ErrorKind::Unavailable | ErrorKind::Internal
+                        ) =>
                     {
                         self.on_unplayable()
                     }

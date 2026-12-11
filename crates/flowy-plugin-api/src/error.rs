@@ -9,6 +9,9 @@ pub enum ErrorKind {
     Auth,
     Timeout,
     Other,
+    /// The provider failed internally (e.g. a caught panic in its client library). Says
+    /// nothing about the network or the item; callers may treat the item as unplayable.
+    Internal,
 }
 
 #[derive(Debug, Clone, PartialEq, Error)]

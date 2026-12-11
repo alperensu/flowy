@@ -19,11 +19,18 @@ pub const PANIC_MESSAGE: &str = "YouTube istemcisi beklenmedik bir hata verdi; t
 /// İki istemci yenilemesi arasındaki en kısa süre.
 pub(crate) const REBUILD_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Paniği yakalanmış hata. Tür `Network`: rustypipe pratikte yalnız ağ yokken paniğe
-/// düşer ve app'in eski sınırı da böyle eşliyordu (ör. `finish_login` bekleyen kodu
-/// ağ hatasında silmez).
+/// Bekleyen bir cihaz kodu girişi en fazla bu kadar süre istemci yenilemesini engeller.
+pub(crate) const LOGIN_PENDING_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// Paniği yakalanmış hata (`ErrorKind::Internal`).
 pub fn panic_error() -> ProviderError {
-    ProviderError::new(ErrorKind::Network, PANIC_MESSAGE)
+    ProviderError::new(ErrorKind::Internal, PANIC_MESSAGE)
+}
+
+/// Bekleyen giriş yenilemeyi hâlâ engelliyor mu? Hiç onaylanmayan bir kod en fazla
+/// [`LOGIN_PENDING_MAX`] boyunca engeller.
+pub(crate) fn login_blocks_rebuild(pending: bool, started: Option<Instant>, now: Instant) -> bool {
+    pending && started.is_none_or(|t| now.saturating_duration_since(t) < LOGIN_PENDING_MAX)
 }
 
 /// `fut`'u çalıştırır; bir yoklama (poll) paniklerse `Err(())` döner. Ödünç alan
@@ -38,6 +45,26 @@ pub(crate) async fn catch_panic<F: Future>(fut: F) -> Result<F::Output, ()> {
         },
     )
     .await
+}
+
+/// Örneğin kimlik yetenekleri: (OAuth/TV, çerez/web).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AuthCaps(pub(crate) bool, pub(crate) bool);
+
+impl AuthCaps {
+    /// `self` (yeni) eskinin sahip olduğu bir yeteneği kaybediyor mu?
+    pub(crate) fn loses(self, old: AuthCaps) -> bool {
+        (old.0 && !self.0) || (old.1 && !self.1)
+    }
+}
+
+pub(crate) fn auth_caps(rp: &rustypipe::client::RustyPipe) -> AuthCaps {
+    use rustypipe::client::ClientType;
+    let q = rp.query();
+    AuthCaps(
+        q.auth_enabled(ClientType::Tv),
+        q.auth_enabled(ClientType::Desktop),
+    )
 }
 
 /// Yenileme hız sınırı: son yenilemeden `REBUILD_INTERVAL` geçtiyse izin verir.
@@ -70,12 +97,13 @@ impl YtMusic {
         if !rebuild_due(*last, now) {
             return;
         }
-        let login_pending = self
+        let pending = self
             .pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some();
-        if login_pending {
+        let started = *self.login_started.lock().unwrap_or_else(|e| e.into_inner());
+        if login_blocks_rebuild(pending, started, now) {
             return;
         }
         let Ok(_auth) = self.auth_lock.try_lock() else {
@@ -83,10 +111,18 @@ impl YtMusic {
         };
         *last = Some(now);
         drop(last);
-        if self.replace_rustypipe().is_ok() {
-            self.set_visitor(None);
-            self.rebuilds.fetch_add(1, Ordering::SeqCst);
+        let Ok((rp, storage)) = self.build_replacement() else {
+            return;
+        };
+        // Anahtar deposu o an okunamadıysa yeni örnek oturumsuz kalabilir: oturum düşecekse
+        // yenileme iptal, eski örnek sürer.
+        if auth_caps(&rp).loses(auth_caps(&self.rp_handle())) {
+            storage.close();
+            return;
         }
+        self.install_rustypipe(rp, storage);
+        self.set_visitor(None);
+        self.rebuilds.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Panik sonrası yapılan istemci yenilemesi sayısı.
@@ -196,6 +232,42 @@ mod tests {
             yt.visitor_at(now + crate::client::VISITOR_MAX_AGE + Duration::from_secs(1)),
             None
         );
+    }
+
+    #[test]
+    fn pending_login_blocks_rebuild_for_at_most_15_minutes() {
+        let t0 = Instant::now();
+        assert!(!login_blocks_rebuild(false, Some(t0), t0));
+        assert!(login_blocks_rebuild(
+            true,
+            Some(t0),
+            t0 + Duration::from_secs(60)
+        ));
+        assert!(!login_blocks_rebuild(
+            true,
+            Some(t0),
+            t0 + LOGIN_PENDING_MAX
+        ));
+        // Zaman bilinmiyorsa (eski durum) temkinli: engeller.
+        assert!(login_blocks_rebuild(true, None, t0));
+    }
+
+    #[test]
+    fn stale_pending_login_no_longer_blocks_rebuild() {
+        let (_dir, yt) = yt();
+        *yt.pending_login.lock().unwrap() = Some(std::sync::Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "device_code": "d", "user_code": "u", "expires_in": 60,
+                "interval": 5, "verification_url": "https://www.google.com/device"
+            }))
+            .unwrap(),
+        ));
+        let t0 = Instant::now();
+        *yt.login_started.lock().unwrap() = Some(t0);
+        yt.on_panic(t0 + Duration::from_secs(60));
+        assert_eq!(yt.client_rebuilds(), 0);
+        yt.on_panic(t0 + LOGIN_PENDING_MAX + Duration::from_secs(1));
+        assert_eq!(yt.client_rebuilds(), 1);
     }
 
     #[test]

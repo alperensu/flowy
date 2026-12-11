@@ -915,3 +915,96 @@ fn radio_panic_toasts_and_controller_survives() {
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("x.m4a")),
     );
 }
+
+fn toasts(r: &Rig) -> Vec<String> {
+    r.events
+        .try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Toast(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn internal_error_skips_like_an_unplayable_track() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Internal);
+    let r = rig_with(audio);
+    r.play(&["a", "b"]);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Stop))
+    );
+}
+
+#[test]
+fn a_run_of_skips_gives_one_toast_then_one_summary() {
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "c"] {
+        audio.fail(id, ErrorKind::Unavailable);
+    }
+    let r = rig_with(audio);
+    r.play(&["a", "b", "c", "d"]);
+    r.sink.wait_for(
+        "load d",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("d.m4a")),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(toasts(&r), ["Bu şarkı çalınamadı, sıradakine geçiliyor"]);
+
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        audio.fail(id, ErrorKind::Unavailable);
+    }
+    let r = rig_with(audio);
+    r.play(&["a", "b", "c", "d", "e", "f"]);
+    r.sink
+        .wait_for("stop", |c| matches!(c, PlayerCommand::Stop));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        toasts(&r),
+        [
+            "Bu şarkı çalınamadı, sıradakine geçiliyor",
+            "Çalınabilir şarkı bulunamadı"
+        ]
+    );
+}
+
+#[test]
+fn manual_retry_after_the_cap_starts_a_fresh_run_of_skips() {
+    let audio = FakeAudio::new();
+    for id in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        audio.fail(id, ErrorKind::NotFound);
+    }
+    let r = rig_with(audio);
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+    r.wait_event(
+        "give up",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Çalınabilir şarkı bulunamadı"),
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    let before = r.audio.calls.lock().unwrap().len();
+    assert_eq!(before, 5);
+    // Play on the stopped track: a fresh run (not an immediate give-up on the first failure).
+    r.handle.send(AppCommand::TogglePlay);
+    r.wait_event(
+        "first-skip toast again",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Bu şarkı çalınamadı, sıradakine geçiliyor"),
+    );
+    r.wait_event(
+        "give up again",
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Çalınabilir şarkı bulunamadı"),
+    );
+    // A full second run of 5 (e retried, f, g, h, a), not a give-up after one failure.
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(r.audio.calls.lock().unwrap().len(), before + 5);
+}

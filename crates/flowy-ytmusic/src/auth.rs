@@ -221,6 +221,22 @@ pub(crate) struct Core {
     suppressed: bool,
     /// Bu örnek anahtar deposundan gizli veri yüklediyse/yazdıysa.
     had_secrets: bool,
+    /// Son başarılı okuma/yazmanın gizli verisi; geçici bir okuma hatasında bu döner.
+    cache: Map<String, Value>,
+    /// Son okuma geçici bir anahtar deposu hatasıyla bitti (girdi yok değil). Bu durumda
+    /// hiçbir girdi silinmez.
+    read_failed: bool,
+}
+
+/// Okuma sonucu: `Ok(None)` girdi gerçekten yok (veya tanınmayan biçim), `Err` geçici hata.
+type RawRead = Result<Option<Vec<u8>>, ()>;
+
+fn secret_or(r: keyring::Result<Vec<u8>>) -> Result<Option<Vec<u8>>, ()> {
+    match r {
+        Ok(b) => Ok(Some(b)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(()),
+    }
 }
 
 fn no_entry_ok(r: keyring::Result<()>) -> bool {
@@ -237,22 +253,36 @@ impl Core {
         self.extras.get(i - 1)
     }
 
-    /// Ham gizli bayt dizisini (parçalar birleşik) okur; yoksa `None`.
-    fn read_raw(&mut self) -> Option<Vec<u8>> {
-        let base = self.base.get_secret().ok()?;
-        let Some(rest) = base.strip_prefix(MANIFEST_PREFIX) else {
-            return Some(base); // manifestsiz düz JSON
+    /// Ham gizli bayt dizisini (parçalar birleşik) okur. Girdi yoksa veya biçim bozuksa
+    /// `Ok(None)`; anahtar deposu geçici olarak okunamazsa `Err`.
+    fn read_raw(&mut self) -> RawRead {
+        let Some(base) = secret_or(self.base.get_secret())? else {
+            return Ok(None);
         };
-        let nl = rest.iter().position(|b| *b == b'\n')?;
-        let n: usize = std::str::from_utf8(&rest[..nl]).ok()?.parse().ok()?;
-        if n == 0 || n > MAX_CHUNKS {
-            return None;
-        }
+        let Some(rest) = base.strip_prefix(MANIFEST_PREFIX) else {
+            return Ok(Some(base)); // manifestsiz düz JSON
+        };
+        let Some(nl) = rest.iter().position(|b| *b == b'\n') else {
+            return Ok(None);
+        };
+        let n: usize = match std::str::from_utf8(&rest[..nl])
+            .ok()
+            .and_then(|s| s.parse().ok())
+        {
+            Some(n) if n > 0 && n <= MAX_CHUNKS => n,
+            _ => return Ok(None),
+        };
         let mut data = rest[nl + 1..].to_vec();
         for i in 1..n {
-            data.extend(self.extra(i)?.get_secret().ok()?);
+            let Some(e) = self.extra(i) else {
+                return Err(());
+            };
+            match secret_or(e.get_secret())? {
+                Some(c) => data.extend(c),
+                None => return Ok(None),
+            }
         }
-        Some(data)
+        Ok(Some(data))
     }
 
     /// Ana girdi var, manifestsiz ve JSON olarak da ayrıştırılamıyor mu?
@@ -283,8 +313,22 @@ impl Core {
         if self.suppressed {
             return Map::new();
         }
-        let Some(raw) = self.read_raw() else {
-            return Map::new();
+        let raw = match self.read_raw() {
+            Err(()) => {
+                // Geçici hata: bilinen son oturum korunur (yeni istemci kimliksiz kalıp
+                // sonraki önbellek yazımında oturumu kalıcı silmesin).
+                self.read_failed = true;
+                return self.cache.clone();
+            }
+            Ok(None) => {
+                self.read_failed = false;
+                self.cache.clear();
+                return Map::new();
+            }
+            Ok(Some(raw)) => {
+                self.read_failed = false;
+                raw
+            }
         };
         let mut out = Map::new();
         if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&raw) {
@@ -303,6 +347,7 @@ impl Core {
         if !out.is_empty() {
             self.had_secrets = true;
         }
+        self.cache = out.clone();
         out
     }
 
@@ -349,6 +394,7 @@ impl Core {
             }
         }
         self.had_secrets = true;
+        self.cache = secrets.clone();
         Ok(())
     }
 
@@ -363,6 +409,7 @@ impl Core {
         }
         ok &= no_entry_ok(self.base.delete_credential());
         self.had_secrets = false;
+        self.cache.clear();
         ok
     }
 }
@@ -382,6 +429,8 @@ impl SecretStore {
                 extras: Vec::new(),
                 suppressed: false,
                 had_secrets: false,
+                cache: Map::new(),
+                read_failed: false,
             }),
             playback: AtomicBool::new(false),
             library: AtomicBool::new(false),
@@ -556,7 +605,7 @@ impl CacheStorage for KeyringStorage {
                 }
             };
             st.last_save.store(code, Ordering::SeqCst);
-        } else if g.had_secrets && !g.suppressed {
+        } else if g.had_secrets && !g.suppressed && !g.read_failed {
             // Sunucu belirteci iptal etti / rustypipe attı: kayıt ve yetenekler de gitsin.
             if g.delete() {
                 st.set_caps(&Map::new());
@@ -678,6 +727,8 @@ impl YtMusic {
             verification_url,
             expires_in_s: code.expires_in,
         };
+        *self.login_started.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(std::time::Instant::now());
         *self.pending_login.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(code));
         Ok(out)
     }
@@ -692,6 +743,7 @@ impl YtMusic {
             .clone()
             .ok_or_else(|| ProviderError::new(ErrorKind::Auth, "önce giriş başlatılmalı"))?;
         let rp = self.rp_handle();
+        let gen_at_start = self.auth_gen.load(Ordering::SeqCst);
         self.secrets.reset_last_save();
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
         let res = with_timeout(
@@ -706,8 +758,13 @@ impl YtMusic {
         // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
         // onaylayabilir; kilit bu sürede tutulmaz). Sonrası kilit altında.
         let _auth = self.auth_lock.lock().await;
+        if self.auth_gen.load(Ordering::SeqCst) != gen_at_start {
+            // Beklerken çıkış yapıldı: bu giriş oturumu geri getirmez (eski deposu kapalı).
+            return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
+        }
         if let Err(e) = res {
-            if e.kind != ErrorKind::Network {
+            // Ağ hatası ve yakalanan iç hata (panik) geçicidir: kod korunur, tekrar denenebilir.
+            if !matches!(e.kind, ErrorKind::Network | ErrorKind::Internal) {
                 // Süre doldu / reddedildi: kod bir daha kullanılamaz.
                 self.pending_login
                     .lock()
@@ -794,6 +851,7 @@ impl YtMusic {
     /// ayrıca `Store::cache_clear()` çağırmalıdır.
     pub async fn logout(&self) -> ProviderResult<()> {
         let _auth = self.auth_lock.lock().await;
+        self.auth_gen.fetch_add(1, Ordering::SeqCst);
         self.pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1018,5 +1076,68 @@ mod tests {
             st.lock().base.get_secret(),
             Err(keyring::Error::NoEntry)
         ));
+    }
+
+    const TOKEN: &str = r#"{"oauth_token":{"access_token":"a","refresh_token":"r","expires_at":"2030-01-01T00:00:00Z"}}"#;
+
+    fn fail_next_base_read(yt: &YtMusic) {
+        yt.secrets
+            .lock()
+            .base
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::PlatformFailure("geçici".into()));
+    }
+
+    #[test]
+    fn transient_keyring_read_error_keeps_session_and_never_deletes() {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(TOKEN).unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        assert!(yt.capabilities().authenticated_playback);
+        // Geçici okuma hatası: bilinen oturum döner, yetenekler düşmez.
+        fail_next_base_read(&yt);
+        assert!(yt.secrets.refresh().contains_key(OAUTH_KEY));
+        assert!(yt.capabilities().authenticated_playback);
+        // O sırada gizli alansız bir önbellek yazımı girdiyi silmez.
+        fail_next_base_read(&yt);
+        let storage = yt.storage.lock().unwrap().clone();
+        let _ = storage.read();
+        storage.write(r#"{"clients":{}}"#);
+        assert!(yt.secrets.lock().base.get_secret().is_ok());
+    }
+
+    #[test]
+    fn rebuild_during_keyring_read_error_stays_authenticated() {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(TOKEN).unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        let tv = rustypipe::client::ClientType::Tv;
+        assert!(yt.query().auth_enabled(tv));
+        fail_next_base_read(&yt);
+        yt.on_panic(std::time::Instant::now());
+        assert_eq!(yt.client_rebuilds(), 1);
+        assert!(yt.query().auth_enabled(tv));
+        assert!(yt.secrets.lock().base.get_secret().is_ok());
+    }
+
+    #[test]
+    fn rebuild_that_would_drop_the_session_is_aborted() {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(TOKEN).unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        let tv = rustypipe::client::ClientType::Tv;
+        // Yeni örnek oturumsuz kurulacak (girdi dışarıdan silindi): yenileme iptal.
+        yt.secrets.lock().base.delete_credential().unwrap();
+        yt.on_panic(std::time::Instant::now());
+        assert_eq!(yt.client_rebuilds(), 0);
+        assert!(yt.query().auth_enabled(tv));
     }
 }

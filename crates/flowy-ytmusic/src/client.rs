@@ -53,6 +53,10 @@ pub struct YtMusic {
     pub(crate) storage: Mutex<KeyringStorage>,
     pub(crate) session_expired: AtomicBool,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
+    /// `begin_login` anı; bekleyen giriş yenilemeyi en fazla 15 dk engeller.
+    pub(crate) login_started: Mutex<Option<std::time::Instant>>,
+    /// Her çıkışta artar; çıkıştan önce başlamış bir `finish_login` oturumu geri getiremez.
+    pub(crate) auth_gen: AtomicU64,
     /// Ziyaretçi verisi ve alındığı an.
     visitor: Mutex<Option<(String, std::time::Instant)>>,
     /// Oturum işlemleri (giriş, çerez, çıkış) ve istemci yenilemesi bu kilitle sıralanır;
@@ -125,6 +129,8 @@ impl YtMusic {
             storage: Mutex::new(storage),
             session_expired: AtomicBool::new(false),
             pending_login: Mutex::new(None),
+            login_started: Mutex::new(None),
+            auth_gen: AtomicU64::new(0),
             visitor: Mutex::new(None),
             auth_lock: tokio::sync::Mutex::new(()),
             nodes: Arc::new(NodeMemory::new()),
@@ -170,14 +176,24 @@ impl YtMusic {
 
     /// Çıkıştan sonra: eski örneği bırakıp belirteçsiz yenisini kurar.
     pub(crate) fn replace_rustypipe(&self) -> anyhow::Result<()> {
-        let (rp, storage) = build_rustypipe(&self.cache_dir, &self.secrets, self.locale)?;
+        let (rp, storage) = self.build_replacement()?;
+        self.install_rustypipe(rp, storage);
+        Ok(())
+    }
+
+    /// Aynı depo, bölge ve anahtar deposuyla yeni bir örnek kurar (henüz kullanılmaz).
+    pub(crate) fn build_replacement(&self) -> anyhow::Result<(RustyPipe, KeyringStorage)> {
+        build_rustypipe(&self.cache_dir, &self.secrets, self.locale)
+    }
+
+    /// Yeni örneği devreye alır; eski deposu kapatılır (artık yazmaz).
+    pub(crate) fn install_rustypipe(&self, rp: RustyPipe, storage: KeyringStorage) {
         *self.rp.write().unwrap_or_else(|e| e.into_inner()) = rp;
         let old = std::mem::replace(
             &mut *self.storage.lock().unwrap_or_else(|e| e.into_inner()),
             storage,
         );
         old.close();
-        Ok(())
     }
 
     /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.
