@@ -151,20 +151,122 @@ pub fn merge_tracks(songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
     out
 }
 
-/// Combines the song and video outcomes of one search. A failed category is skipped and the
-/// other is still returned; `Auth` errors take priority; both failing yields the first error.
+/// Folded alphanumeric tokens of `s` (split on anything that is not a letter or digit).
+fn tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .map(fold)
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Token sequences that mark a lower-quality variant of a track.
+const BAD_MARKERS: &[&[&str]] = &[
+    &["karaoke"],
+    &["cover"],
+    &["sped", "up"],
+    &["speed", "up"],
+    &["spedup"],
+    &["nightcore"],
+    &["8d"],
+    &["slowed"],
+    &["reverb"],
+    &["1", "hour"],
+    &["lyrics"],
+    &["lyric"],
+];
+
+fn has_seq(hay: &[String], seq: &[&str]) -> bool {
+    hay.windows(seq.len())
+        .any(|w| w.iter().zip(seq).all(|(a, b)| a == b))
+}
+
+/// Relevance of `t` to the query (higher is better): token coverage of the query in
+/// title + artists, exact/near title match, artist match, a small bonus for official
+/// songs and "official audio"/Topic uploads, and a penalty for karaoke/cover/sped up/...
+/// variants unless the query asks for them.
+fn relevance(q_tokens: &[String], t: &Track, is_song: bool) -> f64 {
+    if q_tokens.is_empty() {
+        return 0.0;
+    }
+    let t_tokens = tokens(&t.title);
+    let artists: Vec<String> = t.artists.iter().map(|a| artist_key(&a.name)).collect();
+    let mut hay = t_tokens.clone();
+    for a in &t.artists {
+        hay.extend(tokens(&a.name));
+    }
+    let joined = hay.join(" ");
+    let hit = q_tokens
+        .iter()
+        .filter(|q| hay.contains(q) || (q.len() >= 4 && joined.contains(q.as_str())))
+        .count();
+    let mut score = 10.0 * hit as f64 / q_tokens.len() as f64;
+
+    let q_key = q_tokens.concat();
+    let title = title_key(&t.title);
+    if !title.is_empty() {
+        if title == q_key {
+            score += 4.0;
+        } else if title.len() >= 3 && (q_key.contains(&title) || title.contains(&q_key)) {
+            score += 2.0;
+        }
+    }
+    if artists
+        .iter()
+        .any(|a| a.len() >= 2 && q_key.contains(a.as_str()))
+    {
+        score += 1.5;
+    }
+    if is_song {
+        score += 0.5;
+    }
+    let lower = t.title.to_lowercase();
+    if lower.contains("official audio") || t.artists.iter().any(|a| a.name.ends_with(" - Topic")) {
+        score += 0.3;
+    }
+    if BAD_MARKERS
+        .iter()
+        .any(|m| has_seq(&t_tokens, m) && !has_seq(q_tokens, m))
+    {
+        score -= 3.0;
+    }
+    score
+}
+
+/// Dedupes like [`merge_tracks`], then orders every candidate by relevance to `query`
+/// (score minus a small penalty for YouTube's own rank within its category, which also
+/// breaks ties in YouTube's order). Songs and videos compete on equal terms, so a video
+/// that matches the query exactly outranks unrelated songs.
+pub fn merge_ranked(query: &str, songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
+    let n_songs = songs.len();
+    let merged = merge_tracks(songs, videos);
+    let q_tokens = tokens(query);
+    let mut scored: Vec<(f64, Track)> = merged
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let is_song = i < n_songs;
+            let rank = if is_song { i } else { i - n_songs };
+            let score = relevance(&q_tokens, &t, is_song) - 0.02 * rank as f64;
+            (score, t)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.into_iter().map(|(_, t)| t).collect()
+}
+
+/// Combines the song and video outcomes of one search and ranks them with
+/// [`merge_ranked`]. A failed category is skipped and the other is still returned; `Auth`
+/// errors take priority; both failing yields the first error.
 pub fn combine_track_results(
+    query: &str,
     songs: Result<Vec<Track>, ProviderError>,
     videos: Result<Vec<Track>, ProviderError>,
 ) -> Result<Vec<Track>, ProviderError> {
     match (songs, videos) {
-        (Ok(s), Ok(v)) => Ok(merge_tracks(s, v)),
-        (Ok(s), Err(e)) | (Err(e), Ok(s)) if e.kind == ErrorKind::Auth => {
-            let _ = s;
-            Err(e)
-        }
-        (Ok(s), Err(_)) => Ok(s),
-        (Err(_), Ok(v)) => Ok(v),
+        (Ok(s), Ok(v)) => Ok(merge_ranked(query, s, v)),
+        (Ok(_), Err(e)) | (Err(e), Ok(_)) if e.kind == ErrorKind::Auth => Err(e),
+        (Ok(s), Err(_)) => Ok(merge_ranked(query, s, vec![])),
+        (Err(_), Ok(v)) => Ok(merge_ranked(query, vec![], v)),
         (Err(a), Err(b)) => Err(if b.kind == ErrorKind::Auth { b } else { a }),
     }
 }

@@ -64,7 +64,7 @@ impl YtMusic {
     }
 
     /// Song and video results with extra pages: the first page plus up to `extra_pages`
-    /// more of each category (capped at [`MAX_EXTRA_PAGES`]), merged with [`merge_tracks`].
+    /// more of each category (capped at [`MAX_EXTRA_PAGES`]), deduplicated and ranked by relevance with [`merge_ranked`].
     /// Pages are fetched one by one; on a timeout or error the pages already fetched are
     /// kept. A failed category does not fail the other; `Auth` errors take priority.
     pub async fn search_tracks_more(
@@ -81,7 +81,7 @@ impl YtMusic {
             self.paged(&qr, qr.music_search_tracks(&q), extra),
             self.paged(&qr, qr.music_search_videos(&q), extra),
         );
-        combine_track_results(songs, videos)
+        combine_track_results(&q, songs, videos)
     }
 
     /// Runs the first page (an error fails) then up to `extra` further pages, one at a time.
@@ -159,7 +159,7 @@ impl MetadataProvider for YtMusic {
             }
             Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
-        out.tracks = merge_tracks(songs, vids);
+        out.tracks = merge_ranked(&q, songs, vids);
         match albums {
             Ok(r) => {
                 any_ok = true;

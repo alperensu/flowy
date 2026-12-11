@@ -204,24 +204,28 @@ fn err(kind: ErrorKind) -> ProviderError {
 fn combine_partial_failure_keeps_other_category() {
     let songs = vec![mk("s1", "A", "B")];
     let videos = vec![mk("v1", "C", "D")];
-    let r = combine_track_results(Ok(songs.clone()), Err(err(ErrorKind::Network))).unwrap();
+    let r = combine_track_results("q", Ok(songs.clone()), Err(err(ErrorKind::Network))).unwrap();
     assert_eq!(r.len(), 1);
-    let r = combine_track_results(Err(err(ErrorKind::Timeout)), Ok(videos)).unwrap();
+    let r = combine_track_results("q", Err(err(ErrorKind::Timeout)), Ok(videos)).unwrap();
     assert_eq!(r[0].id, "v1");
-    let e = combine_track_results(Err(err(ErrorKind::Network)), Err(err(ErrorKind::Timeout)))
-        .unwrap_err();
+    let e = combine_track_results(
+        "q",
+        Err(err(ErrorKind::Network)),
+        Err(err(ErrorKind::Timeout)),
+    )
+    .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Network);
 }
 
 #[test]
 fn combine_auth_error_takes_priority() {
     let ok = vec![mk("s1", "A", "B")];
-    let e = combine_track_results(Ok(ok.clone()), Err(err(ErrorKind::Auth))).unwrap_err();
+    let e = combine_track_results("q", Ok(ok.clone()), Err(err(ErrorKind::Auth))).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Auth);
-    let e = combine_track_results(Err(err(ErrorKind::Auth)), Ok(ok)).unwrap_err();
+    let e = combine_track_results("q", Err(err(ErrorKind::Auth)), Ok(ok)).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Auth);
-    let e =
-        combine_track_results(Err(err(ErrorKind::Network)), Err(err(ErrorKind::Auth))).unwrap_err();
+    let e = combine_track_results("q", Err(err(ErrorKind::Network)), Err(err(ErrorKind::Auth)))
+        .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Auth);
     assert_eq!(
         pick_error(Some(err(ErrorKind::Network)), err(ErrorKind::Auth)).kind,
@@ -239,4 +243,81 @@ fn combine_auth_error_takes_priority() {
         pick_error(None, err(ErrorKind::Network)).kind,
         ErrorKind::Network
     );
+}
+
+fn weak_songs(n: usize) -> Vec<flowy_plugin_api::Track> {
+    (0..n)
+        .map(|i| {
+            mk(
+                &format!("w{i}"),
+                &format!("Alakasiz Sarki {i}"),
+                "Baska Biri",
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn ranking_lifts_matching_videos_above_weak_songs() {
+    let videos = vec![
+        mk(
+            "GSM8WGYuxpA",
+            "Motive - Negatif Enerji (Official Audio)",
+            "Furkan Karaca",
+        ),
+        mk("zz", "Rastgele Video", "Kanal"),
+    ];
+    let r = merge_ranked("Motive Negatif Enerji", weak_songs(20), videos);
+    let pos = r.iter().position(|t| t.id == "GSM8WGYuxpA").unwrap();
+    assert!(pos < 3, "pos={pos}");
+
+    let videos = vec![mk(
+        "4EMnqhiFdQI",
+        "motive - die wanna savana (AI - prodby.wyro)",
+        "uhhh",
+    )];
+    let r = merge_ranked("motive die wanna savana", weak_songs(20), videos);
+    let pos = r.iter().position(|t| t.id == "4EMnqhiFdQI").unwrap();
+    assert!(pos < 3, "pos={pos}");
+}
+
+#[test]
+fn ranking_keeps_official_song_first() {
+    let songs = vec![
+        mk("s1", "Gidiyorum", "Sezen Aksu"),
+        mk("s2", "Sorma", "Sezen Aksu"),
+    ];
+    let videos = vec![
+        mk("v1", "Sezen Aksu - Gidiyorum (Lyrics)", "Kanal"),
+        mk("v2", "Gidiyorum Sezen Aksu canli", "Baska"),
+    ];
+    let r = merge_ranked("Sezen Aksu Gidiyorum", songs, videos);
+    assert_eq!(r[0].id, "s1");
+}
+
+#[test]
+fn ranking_penalizes_karaoke_unless_asked() {
+    let videos = || {
+        vec![
+            mk("k", "Belki (Karaoke)", "Dedublüman"),
+            mk("o", "Belki", "Dedublüman"),
+        ]
+    };
+    let r = merge_ranked("Dedublüman Belki", vec![], videos());
+    assert_eq!(r[0].id, "o");
+    // Asked for karaoke: no penalty, YouTube order decides.
+    let r = merge_ranked("Dedublüman Belki karaoke", vec![], videos());
+    assert_eq!(r[0].id, "k");
+}
+
+#[test]
+fn ranking_ties_follow_youtube_order() {
+    let songs = vec![
+        mk("a", "Ayni", "X"),
+        mk("b", "Ayni2", "X"),
+        mk("c", "Ayni3", "X"),
+    ];
+    let r = merge_ranked("zzz", songs, vec![]);
+    let ids: Vec<_> = r.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"]);
 }
