@@ -159,6 +159,9 @@ impl Shared {
             match self.fetch_once(start, end_inclusive) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
+                Err(e @ RangeError::Protocol(_)) if e.to_string().contains("untrusted") => {
+                    return Err(e);
+                }
                 Err(e) if attempt < RETRIES => {
                     let _ = e;
                     std::thread::sleep(Duration::from_millis(200 << attempt));

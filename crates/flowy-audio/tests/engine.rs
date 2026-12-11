@@ -49,7 +49,7 @@ fn plays_seeks_and_ends() {
     );
     assert!(pos.is_some(), "no Position.ms > 0");
     assert!(
-        t.elapsed() < Duration::from_secs(2),
+        t.elapsed() < Duration::from_secs(1),
         "position took {:?}",
         t.elapsed()
     );

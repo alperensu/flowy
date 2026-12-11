@@ -231,3 +231,31 @@ fn reads_never_block_while_the_network_stalls() {
         t.elapsed()
     );
 }
+
+#[test]
+fn malformed_mp4_boxes_do_not_overflow_or_loop() {
+    use flowy_audio::decoder::mp4_duration_ms;
+    // 64-bit largesize of u64::MAX.
+    let mut huge = vec![0, 0, 0, 1];
+    huge.extend_from_slice(b"free");
+    huge.extend_from_slice(&u64::MAX.to_be_bytes());
+    huge.extend_from_slice(&[0; 16]);
+    assert_eq!(mp4_duration_ms(&huge), None);
+    // Size 4 (smaller than a header) must not loop.
+    let mut tiny = vec![0, 0, 0, 4];
+    tiny.extend_from_slice(b"free");
+    assert_eq!(mp4_duration_ms(&tiny), None);
+    // sidx claiming 65535 references but truncated; moov with a huge child size.
+    let mut sidx = vec![0, 0, 0, 40];
+    sidx.extend_from_slice(b"sidx");
+    sidx.extend_from_slice(&[0; 12]);
+    sidx.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    sidx.extend_from_slice(&[0xff; 16]);
+    assert_eq!(mp4_duration_ms(&sidx), None);
+    let mut moov = vec![0, 0, 0, 24];
+    moov.extend_from_slice(b"moov");
+    moov.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    moov.extend_from_slice(b"mvex");
+    moov.extend_from_slice(&[0; 8]);
+    assert_eq!(mp4_duration_ms(&moov), None);
+}

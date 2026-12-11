@@ -80,7 +80,7 @@ pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
     }
     let mut o = 0usize;
     let mut movie_timescale = None;
-    while o + 8 <= head.len() {
+    while o <= head.len() && head.len() - o >= 8 {
         let mut size = be32(head, o)? as usize;
         let kind = head.get(o + 4..o + 8)?;
         let mut hdr = 8;
@@ -93,13 +93,13 @@ pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
         if size < hdr {
             return None;
         }
-        let end = (o + size).min(head.len());
+        let end = o.saturating_add(size).min(head.len());
         let body = &head[(o + hdr).min(end)..end];
         match kind {
             b"moov" => {
                 // mvhd gives the movie timescale; mvex/mehd the fragmented total.
                 let mut p = 0;
-                while p + 8 <= body.len() {
+                while p <= body.len() && body.len() - p >= 8 {
                     let sz = be32(body, p)? as usize;
                     let k = body.get(p + 4..p + 8)?;
                     if sz < 8 {
@@ -115,7 +115,7 @@ pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
                         };
                     } else if k == b"mvex" {
                         let mut q = 0;
-                        while q + 8 <= inner.len() {
+                        while q <= inner.len() && inner.len() - q >= 8 {
                             let s2 = be32(inner, q)? as usize;
                             if s2 < 8 {
                                 break;
@@ -128,12 +128,12 @@ pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
                                     be32(m, 4)?
                                 };
                                 let ts = movie_timescale.filter(|t| *t > 0)?;
-                                return Some(dur * 1000 / ts);
+                                return dur.checked_mul(1000).map(|d| d / ts);
                             }
-                            q += s2;
+                            q = q.checked_add(s2)?;
                         }
                     }
-                    p += sz;
+                    p = p.checked_add(sz)?;
                 }
             }
             b"sidx" if body.len() >= 12 => {
@@ -145,17 +145,17 @@ pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
                 p += 2;
                 let mut total = 0u64;
                 for i in 0..count {
-                    total += be32(body, p + i * 12 + 4)?;
+                    total = total.checked_add(be32(body, p.checked_add(i * 12 + 4)?)?)?;
                 }
                 if timescale == 0 {
                     return None;
                 }
-                return Some(total * 1000 / timescale);
+                return total.checked_mul(1000).map(|t| t / timescale);
             }
             b"moof" | b"mdat" => return None,
             _ => {}
         }
-        o += size;
+        o = o.checked_add(size)?;
     }
     None
 }
