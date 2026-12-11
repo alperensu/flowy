@@ -468,6 +468,12 @@ impl SecretStore {
         !self.refresh().is_empty()
     }
 
+    /// Önceki yetenekleri geri yükler (iptal edilen bir istemci yenilemesinden sonra).
+    pub(crate) fn restore_caps(&self, (playback, library): (bool, bool)) {
+        self.playback.store(playback, Ordering::SeqCst);
+        self.library.store(library, Ordering::SeqCst);
+    }
+
     pub(crate) fn caps(&self) -> (bool, bool) {
         (
             self.playback.load(Ordering::SeqCst),
@@ -727,8 +733,13 @@ impl YtMusic {
             verification_url,
             expires_in_s: code.expires_in,
         };
-        *self.login_started.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(std::time::Instant::now());
+        *self
+            .login_deadline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(crate::guard::login_deadline(
+            std::time::Instant::now(),
+            code.expires_in,
+        ));
         *self.pending_login.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(code));
         Ok(out)
     }
@@ -1139,5 +1150,7 @@ mod tests {
         yt.on_panic(std::time::Instant::now());
         assert_eq!(yt.client_rebuilds(), 0);
         assert!(yt.query().auth_enabled(tv));
+        // İptal edilen kurulum paylaşılan yetenekleri düşürmez.
+        assert!(yt.capabilities().authenticated_playback);
     }
 }

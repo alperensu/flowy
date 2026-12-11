@@ -53,8 +53,8 @@ pub struct YtMusic {
     pub(crate) storage: Mutex<KeyringStorage>,
     pub(crate) session_expired: AtomicBool,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
-    /// `begin_login` anı; bekleyen giriş yenilemeyi en fazla 15 dk engeller.
-    pub(crate) login_started: Mutex<Option<std::time::Instant>>,
+    /// Bekleyen girişin son anı (kod süresi + 5 sn); o ana kadar yenileme yapılmaz.
+    pub(crate) login_deadline: Mutex<Option<std::time::Instant>>,
     /// Her çıkışta artar; çıkıştan önce başlamış bir `finish_login` oturumu geri getiremez.
     pub(crate) auth_gen: AtomicU64,
     /// Ziyaretçi verisi ve alındığı an.
@@ -129,7 +129,7 @@ impl YtMusic {
             storage: Mutex::new(storage),
             session_expired: AtomicBool::new(false),
             pending_login: Mutex::new(None),
-            login_started: Mutex::new(None),
+            login_deadline: Mutex::new(None),
             auth_gen: AtomicU64::new(0),
             visitor: Mutex::new(None),
             auth_lock: tokio::sync::Mutex::new(()),
