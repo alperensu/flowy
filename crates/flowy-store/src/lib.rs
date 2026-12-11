@@ -6,9 +6,11 @@ mod images;
 mod library;
 mod schema;
 mod settings;
+mod taste;
 
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
+pub use taste::{TasteProfile, normalize_name};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -23,6 +25,7 @@ pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
     clock: Clock,
+    taste: Arc<Mutex<taste::TasteCache>>,
 }
 
 fn system_clock() -> Clock {
@@ -55,6 +58,7 @@ impl Store {
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             clock: system_clock(),
+            taste: Arc::default(),
         })
     }
 

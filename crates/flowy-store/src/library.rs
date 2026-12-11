@@ -77,6 +77,8 @@ impl Store {
             "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
             params![track.provider, track.id, json, now],
         )?;
+        drop(conn);
+        self.invalidate_taste();
         Ok(())
     }
 
@@ -85,6 +87,7 @@ impl Store {
             "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
             params![provider, id],
         )?;
+        self.invalidate_taste();
         Ok(())
     }
 

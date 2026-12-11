@@ -31,12 +31,15 @@ impl Store {
             params![MAX_PLAYS],
         )?;
         tx.commit()?;
+        drop(conn);
+        self.invalidate_taste();
         Ok(())
     }
 
     /// Deletes the whole play history.
     pub fn clear_history(&self) -> anyhow::Result<()> {
         self.conn().execute("DELETE FROM plays", [])?;
+        self.invalidate_taste();
         Ok(())
     }
 
