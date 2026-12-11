@@ -17,3 +17,9 @@ ffmpeg -f lavfi -i "sine=frequency=440:duration=5:sample_rate=44100" \
 
 - `cargo test -p flowy-audio`: aygıt gerektirmez (yerel `tiny_http` sunucusu).
 - `cargo test -p flowy-audio --test engine -- --ignored --nocapture`: gerçek ses aygıtı gerekir, ses düzeyi 0,2.
+
+## Ek test dosyaları
+
+- `tone_long_40s.m4a`: 40 sn, AAC 256k (1 MiB üstü; bellek sınırı ve ağ takılması testleri).
+- `tone_44k_dash.m4a`: parçalı (DASH benzeri) MP4, `sidx` ile:
+  `ffmpeg ... -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof+global_sidx -frag_duration 1000000`

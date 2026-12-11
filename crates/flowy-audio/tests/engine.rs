@@ -3,7 +3,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Behavior, fixture, serve, stream};
+use common::{Behavior, fixture, fixture_named, serve, stream};
 use crossbeam_channel::Receiver;
 use flowy_audio::{AudioEngine, EngineConfig, PlaybackState, PlayerCommand, PlayerEvent};
 
@@ -105,6 +105,58 @@ fn crossfades_into_preloaded_track() {
     assert!(
         t.elapsed() > Duration::from_millis(8_000),
         "took {:?}",
+        t.elapsed()
+    );
+}
+
+/// While the network stalls mid-stream the engine must stay responsive and report buffering.
+#[test]
+#[ignore = "needs an audio output device"]
+fn stays_responsive_while_network_stalls() {
+    let body = fixture_named("tone_long_40s.m4a");
+    // Probe + first read-ahead pass; later chunk requests stall for 5 s.
+    let srv = serve(
+        body.clone(),
+        Behavior::StallAfter(1, Duration::from_secs(5)),
+    );
+    let (handle, rx) = AudioEngine::start(EngineConfig::default()).expect("start engine");
+    handle.send(PlayerCommand::SetVolume(0.2));
+    handle.send(PlayerCommand::Load {
+        stream: stream(srv.url("/long.m4a"), Some(body.len() as u64)),
+        start_ms: 36_000,
+        autoplay: true,
+    });
+    // Wait for a starvation Buffering(true) after playback started.
+    let mut started = false;
+    let stalled = wait_for(&rx, 8, |e| {
+        if matches!(e, PlayerEvent::State(PlaybackState::Playing)) {
+            started = true;
+        }
+        started && matches!(e, PlayerEvent::Buffering(true))
+    });
+    assert!(stalled.is_some(), "no Buffering(true) during the stall");
+
+    let t = Instant::now();
+    handle.send(PlayerCommand::Pause);
+    let paused = wait_for(&rx, 2, |e| {
+        matches!(e, PlayerEvent::State(PlaybackState::Paused))
+    });
+    assert!(paused.is_some());
+    assert!(
+        t.elapsed() < Duration::from_millis(100),
+        "pause took {:?}",
+        t.elapsed()
+    );
+
+    let t = Instant::now();
+    handle.send(PlayerCommand::Stop);
+    let stopped = wait_for(&rx, 2, |e| {
+        matches!(e, PlayerEvent::State(PlaybackState::Stopped))
+    });
+    assert!(stopped.is_some());
+    assert!(
+        t.elapsed() < Duration::from_millis(100),
+        "stop took {:?}",
         t.elapsed()
     );
 }

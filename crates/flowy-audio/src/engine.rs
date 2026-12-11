@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
 use crate::decoder::{DecodeError, TrackSource};
@@ -161,6 +161,7 @@ struct Engine {
     ends: VecDeque<u64>,
     last_position: Instant,
     near_end_sent: bool,
+    buffering: bool,
 }
 
 impl Engine {
@@ -196,6 +197,7 @@ impl Engine {
             ends: VecDeque::new(),
             last_position: Instant::now(),
             near_end_sent: false,
+            buffering: false,
         }
     }
 
@@ -227,10 +229,22 @@ impl Engine {
             self.emit_ended();
             self.emit_periodic();
             if idle {
-                match self.cmd_rx.recv_timeout(IDLE_WAIT) {
-                    Ok(cmd) => self.handle(cmd),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
+                let busy =
+                    self.state == PlaybackState::Playing || self.loading_current || self.buffering;
+                let wait = if busy {
+                    IDLE_WAIT
+                } else if self.mixer.current().is_some() || self.mixer.has_next() {
+                    Duration::from_millis(25)
+                } else {
+                    Duration::from_millis(100)
+                };
+                crossbeam_channel::select! {
+                    recv(self.cmd_rx) -> msg => match msg {
+                        Ok(cmd) => self.handle(cmd),
+                        Err(_) => return,
+                    },
+                    recv(self.load_rx) -> msg => if let Ok(l) = msg { self.on_loaded(l) },
+                    default(wait) => {}
                 }
             }
         }
@@ -299,7 +313,7 @@ impl Engine {
                 self.loading_current = true;
                 self.load_autoplay = autoplay;
                 self.load_start_ms = start_ms;
-                self.emit(PlayerEvent::Buffering(true));
+                self.set_buffering(true);
                 self.current_token = self.spawn_load(stream, start_ms, Slot::Current);
             }
             PlayerCommand::Preload { stream } => {
@@ -361,19 +375,20 @@ impl Engine {
             return;
         }
         self.mixer.cancel_crossfade();
-        self.emit(PlayerEvent::Buffering(true));
-        let res = self.mixer.current_mut().map(|s| s.seek_ms(ms));
+        if let Some(s) = self.mixer.current_mut() {
+            s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
+        }
         self.flush_output();
         self.near_end_sent = false;
-        match res {
-            Some(Err(DecodeError::Expired)) => self.expired(ms),
-            Some(Err(DecodeError::Other(m))) => {
-                self.emit(PlayerEvent::Error(format!("seek failed: {m}")))
-            }
-            _ => {}
-        }
-        self.emit(PlayerEvent::Buffering(false));
+        self.set_buffering(true);
         self.emit_position();
+    }
+
+    fn set_buffering(&mut self, on: bool) {
+        if self.buffering != on {
+            self.buffering = on;
+            self.emit(PlayerEvent::Buffering(on));
+        }
     }
 
     fn on_loaded(&mut self, l: Loaded) {
@@ -385,7 +400,7 @@ impl Engine {
         }
         if is_current {
             self.loading_current = false;
-            self.emit(PlayerEvent::Buffering(false));
+            self.set_buffering(false);
         } else {
             self.next_token = 0;
         }
@@ -394,11 +409,11 @@ impl Engine {
                 let (rate, ch) = self.dev_format();
                 if src.format() != (rate, ch) {
                     let p = src.position_ms();
-                    let _ = src.reconfigure(rate, ch, p);
+                    src.reconfigure(rate, ch, p);
                 }
                 if is_current {
                     if self.load_start_ms != src.position_ms() {
-                        let _ = src.seek_ms(self.load_start_ms);
+                        src.seek_ms(self.load_start_ms);
                     }
                     self.mixer.set_current(Some(src));
                     self.near_end_sent = false;
@@ -458,13 +473,11 @@ impl Engine {
                 self.mixer.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
                     let p = heard.map(|h| h.0).unwrap_or_else(|| s.position_ms());
-                    if let Err(e) = s.reconfigure(rate, ch, p) {
-                        self.emit(PlayerEvent::Error(format!("device switch failed: {e}")));
-                    }
+                    s.reconfigure(rate, ch, p);
                 }
                 if let Some(s) = self.mixer.next_mut() {
                     let p = s.position_ms();
-                    let _ = s.reconfigure(rate, ch, p);
+                    s.reconfigure(rate, ch, p);
                 }
             }
             Err(e) => {
@@ -504,6 +517,12 @@ impl Engine {
         let written = res.samples / ch;
         out.write(&self.buf[..res.samples]);
         self.produced += written as u64;
+        let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
+        if res.starved && self.state == PlaybackState::Playing && queued_ms < 100 {
+            self.set_buffering(true);
+        } else if self.buffering && written > 0 && !res.starved {
+            self.set_buffering(false);
+        }
         for _ in 0..res.ended {
             self.ends.push_back(self.produced);
         }

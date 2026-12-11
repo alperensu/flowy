@@ -27,9 +27,13 @@ pub enum SourceFailure {
 
 /// Interleaved f32 frames at the output rate/channel layout.
 pub trait FrameSource {
-    /// Fills `out` (a whole number of frames). Returns fewer samples than requested only at the end
-    /// of the source (or on failure); `0` means finished.
+    /// Copies up to `out.len()` ready samples (whole frames) without blocking. Fewer than requested
+    /// means either the source is `finished` or it is starved (data not decoded yet).
     fn read(&mut self, out: &mut [f32]) -> usize;
+    /// Samples that `read` can return right now.
+    fn available(&self) -> usize;
+    /// End reached (or failed) and everything has been read.
+    fn finished(&self) -> bool;
     /// Output frames left until the natural end, if the duration is known.
     fn remaining_frames(&self) -> Option<u64>;
     /// Set when the source ended because of an error rather than reaching its end.
@@ -45,6 +49,8 @@ pub struct MixResult {
     pub ended: u32,
     /// A source that stopped because of an error (not counted in `ended`).
     pub failure: Option<SourceFailure>,
+    /// The current source had no data ready: the caller should treat this as buffering.
+    pub starved: bool,
 }
 
 struct Fade {
@@ -156,8 +162,31 @@ impl<S: FrameSource> Mixer<S> {
             }
 
             if let (Some(fade), Some(next)) = (self.fade.as_mut(), self.next.as_mut()) {
+                if cur.finished() {
+                    // Outgoing track ended early: the incoming one takes over.
+                    if let Some(f) = cur.take_failure() {
+                        res.failure = Some(f);
+                    } else {
+                        res.ended += 1;
+                    }
+                    self.cur = self.next.take();
+                    self.fade = None;
+                    continue;
+                }
                 let want = ((out.len() - filled) / ch) as u64;
-                let n = want.min(fade.total - fade.elapsed) as usize;
+                let avail_b = if next.finished() {
+                    usize::MAX
+                } else {
+                    next.available() / ch
+                };
+                let n = want
+                    .min(fade.total - fade.elapsed)
+                    .min((cur.available() / ch) as u64)
+                    .min(avail_b as u64) as usize;
+                if n == 0 {
+                    res.starved = true;
+                    break;
+                }
                 let len = n * ch;
                 self.scratch_a.resize(len, 0.0);
                 self.scratch_b.resize(len, 0.0);
@@ -174,8 +203,7 @@ impl<S: FrameSource> Mixer<S> {
                 }
                 filled += len;
                 fade.elapsed += n as u64;
-                let cur_over = got_a < len;
-                if cur_over || fade.elapsed >= fade.total {
+                if fade.elapsed >= fade.total {
                     if let Some(f) = cur.take_failure() {
                         res.failure = Some(f);
                     } else {
@@ -199,7 +227,10 @@ impl<S: FrameSource> Mixer<S> {
             let got = cur.read(&mut out[filled..filled + req]);
             filled += got;
             if got < req {
-                // Source exhausted.
+                if !cur.finished() {
+                    res.starved = true;
+                    break;
+                }
                 if let Some(f) = cur.take_failure() {
                     res.failure = Some(f);
                 } else {

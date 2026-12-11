@@ -137,7 +137,7 @@ impl Output {
             .store(self.gen_sent, Ordering::Release);
         let t = Instant::now();
         while self.shared.flush_ack.load(Ordering::Acquire) != self.gen_sent
-            && t.elapsed() < Duration::from_millis(250)
+            && t.elapsed() < Duration::from_millis(100)
         {
             std::thread::sleep(Duration::from_millis(1));
         }

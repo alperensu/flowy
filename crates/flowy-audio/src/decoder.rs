@@ -1,9 +1,10 @@
 //! AAC/M4A decoding (symphonia) and conversion to the output device format (rubato resampling,
 //! channel mapping, loudness normalization).
 
-use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use flowy_plugin_api::{AudioStream, UrlRewriter};
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
@@ -46,6 +47,119 @@ fn map_sym(e: SymError) -> DecodeError {
     }
 }
 
+/// Extra duration sources for streams whose container does not report a usable duration
+/// (fragmented MP4 reports only the first fragment).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DurationHints {
+    /// Total from the `sidx` box.
+    pub sidx_ms: Option<u64>,
+    /// Estimate from content length and bitrate.
+    pub estimate_ms: Option<u64>,
+}
+
+impl DurationHints {
+    fn resolve(&self, probed: Option<u64>) -> Option<u64> {
+        if let Some(s) = self.sidx_ms {
+            return Some(s);
+        }
+        match (probed, self.estimate_ms) {
+            (Some(p), Some(e)) if p * 10 < e * 7 => Some(e),
+            (Some(p), _) => Some(p),
+            (None, e) => e,
+        }
+    }
+}
+
+/// Total duration from the first `sidx` (or `mehd`) box found in the leading bytes of an MP4.
+pub fn mp4_duration_ms(head: &[u8]) -> Option<u64> {
+    fn be32(b: &[u8], o: usize) -> Option<u64> {
+        Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?) as u64)
+    }
+    fn be64(b: &[u8], o: usize) -> Option<u64> {
+        Some(u64::from_be_bytes(b.get(o..o + 8)?.try_into().ok()?))
+    }
+    let mut o = 0usize;
+    let mut movie_timescale = None;
+    while o + 8 <= head.len() {
+        let mut size = be32(head, o)? as usize;
+        let kind = head.get(o + 4..o + 8)?;
+        let mut hdr = 8;
+        if size == 1 {
+            size = be64(head, o + 8)? as usize;
+            hdr = 16;
+        } else if size == 0 {
+            size = head.len() - o;
+        }
+        if size < hdr {
+            return None;
+        }
+        let end = (o + size).min(head.len());
+        let body = &head[(o + hdr).min(end)..end];
+        match kind {
+            b"moov" => {
+                // mvhd gives the movie timescale; mvex/mehd the fragmented total.
+                let mut p = 0;
+                while p + 8 <= body.len() {
+                    let sz = be32(body, p)? as usize;
+                    let k = body.get(p + 4..p + 8)?;
+                    if sz < 8 {
+                        break;
+                    }
+                    let inner = &body[(p + 8).min(body.len())..(p + sz).min(body.len())];
+                    if k == b"mvhd" {
+                        let v = *inner.first()?;
+                        movie_timescale = if v == 1 {
+                            be32(inner, 20)
+                        } else {
+                            be32(inner, 12)
+                        };
+                    } else if k == b"mvex" {
+                        let mut q = 0;
+                        while q + 8 <= inner.len() {
+                            let s2 = be32(inner, q)? as usize;
+                            if s2 < 8 {
+                                break;
+                            }
+                            if inner.get(q + 4..q + 8)? == b"mehd" {
+                                let m = &inner[q + 8..(q + s2).min(inner.len())];
+                                let dur = if *m.first()? == 1 {
+                                    be64(m, 4)?
+                                } else {
+                                    be32(m, 4)?
+                                };
+                                let ts = movie_timescale.filter(|t| *t > 0)?;
+                                return Some(dur * 1000 / ts);
+                            }
+                            q += s2;
+                        }
+                    }
+                    p += sz;
+                }
+            }
+            b"sidx" if body.len() >= 12 => {
+                let v = *body.first()?;
+                let timescale = be32(body, 8)?;
+                let mut p = if v == 0 { 12 + 8 } else { 12 + 16 };
+                p += 2; // reserved
+                let count = u16::from_be_bytes(body.get(p..p + 2)?.try_into().ok()?) as usize;
+                p += 2;
+                let mut total = 0u64;
+                for i in 0..count {
+                    total += be32(body, p + i * 12 + 4)?;
+                }
+                if timescale == 0 {
+                    return None;
+                }
+                return Some(total * 1000 / timescale);
+            }
+            b"moof" | b"mdat" => return None,
+            _ => {}
+        }
+        o += size;
+    }
+    None
+}
+
 /// Demuxer + decoder for one track; yields interleaved f32 at the source rate.
 pub struct TrackDecoder {
     format: Box<dyn FormatReader>,
@@ -57,10 +171,11 @@ pub struct TrackDecoder {
     pub duration_ms: Option<u64>,
     skip_frames: usize,
     expired: Arc<AtomicBool>,
+    reached_end: bool,
 }
 
 impl TrackDecoder {
-    pub fn open(reader: RangeReader) -> Result<Self, DecodeError> {
+    pub fn open(reader: RangeReader, hints: DurationHints) -> Result<Self, DecodeError> {
         let expired = reader.expired_flag();
         let with_flag = |e: SymError| {
             if expired.load(Ordering::SeqCst) {
@@ -97,11 +212,12 @@ impl TrackDecoder {
             .map(|c| c.count())
             .unwrap_or(2)
             .max(1);
-        let duration_ms = track
+        let probed = track
             .duration
             .and_then(|d| time_base.and_then(|tb| tb.calc_duration(d)))
             .map(|t| t.as_millis().max(0) as u64)
             .or_else(|| track.num_frames.map(|n| n * 1000 / sample_rate as u64));
+        let duration_ms = hints.resolve(probed);
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
@@ -115,6 +231,7 @@ impl TrackDecoder {
             duration_ms,
             skip_frames: 0,
             expired,
+            reached_end: false,
         })
     }
 
@@ -134,8 +251,12 @@ impl TrackDecoder {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return Ok(None),
+                Ok(None) => {
+                    self.reached_end = true;
+                    return Ok(None);
+                }
                 Err(SymError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    self.reached_end = true;
                     return Ok(None);
                 }
                 Err(e) => return Err(self.map_err(e)),
@@ -318,22 +439,168 @@ fn map_channels(src: &[f32], sc: usize, dc: usize, dst: &mut Vec<f32>) {
     }
 }
 
-/// A decoded track converted to the output format; the mixer's unit of playback.
-pub struct TrackSource {
+/// Worker-side conversion of decoded packets to the output format.
+struct Decoding {
     dec: TrackDecoder,
     dev_rate: u32,
     dev_ch: usize,
     rs: Option<(StreamResampler, u32, usize)>,
-    pending: Vec<f32>,
-    cursor: usize,
     tmp: Vec<f32>,
     tmp2: Vec<f32>,
+    /// Rebuilds the demuxer (symphonia's fragmented-MP4 reader cannot seek after reaching the end).
+    reopen: Box<dyn Fn() -> Result<TrackDecoder, DecodeError> + Send>,
+}
+
+impl Decoding {
+    /// Decodes one packet and appends it (output format) to `out`. `Ok(false)` at the end of the stream.
+    fn step(&mut self, out: &mut Vec<f32>) -> Result<bool, DecodeError> {
+        let mut tmp = std::mem::take(&mut self.tmp);
+        let r = self.dec.next_samples(&mut tmp);
+        self.tmp = tmp;
+        match r? {
+            Some((rate, ch)) => {
+                self.convert(rate, ch, out)?;
+                Ok(true)
+            }
+            None => {
+                self.flush(out)?;
+                Ok(false)
+            }
+        }
+    }
+
+    fn seek(&mut self, ms: u64, fmt: Option<(u32, usize)>) -> Result<(), DecodeError> {
+        if let Some((r, c)) = fmt {
+            self.dev_rate = r;
+            self.dev_ch = c.max(1);
+        }
+        self.rs = None;
+        if self.dec.reached_end {
+            self.dec = (self.reopen)()?;
+        }
+        match self.dec.seek(ms) {
+            Err(DecodeError::Other(_)) => {
+                self.dec = (self.reopen)()?;
+                self.dec.seek(ms)
+            }
+            r => r,
+        }
+    }
+
+    fn convert(&mut self, rate: u32, ch: usize, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+        if rate == self.dev_rate {
+            map_channels(&self.tmp, ch, self.dev_ch, out);
+            return Ok(());
+        }
+        if self
+            .rs
+            .as_ref()
+            .is_none_or(|(_, r, c)| *r != rate || *c != ch)
+        {
+            self.flush(out)?;
+            self.rs = Some((StreamResampler::new(rate, self.dev_rate, ch)?, rate, ch));
+        }
+        let mut tmp2 = std::mem::take(&mut self.tmp2);
+        tmp2.clear();
+        let (rs, _, _) = self.rs.as_mut().expect("resampler");
+        let r = rs.push(&self.tmp, &mut tmp2);
+        if r.is_ok() {
+            map_channels(&tmp2, ch, self.dev_ch, out);
+        }
+        self.tmp2 = tmp2;
+        r
+    }
+
+    fn flush(&mut self, out: &mut Vec<f32>) -> Result<(), DecodeError> {
+        if let Some((mut rs, _, ch)) = self.rs.take() {
+            let mut tmp2 = Vec::new();
+            rs.finish(&mut tmp2)?;
+            map_channels(&tmp2, ch, self.dev_ch, out);
+        }
+        Ok(())
+    }
+}
+
+struct SeekReq {
+    ms: u64,
+    fmt: Option<(u32, usize)>,
+}
+
+struct Queue {
+    q: VecDeque<f32>,
+    seek: Option<SeekReq>,
+    /// Decoding finished (end of stream or failure).
     eof: bool,
-    failure: Option<SourceFailure>,
-    base_ms: u64,
-    frames_out: u64,
+    failure: Option<DecodeError>,
+    stop: bool,
+}
+
+struct Pipe {
+    st: Mutex<Queue>,
+    cv: Condvar,
+    /// Back-pressure: the worker stops decoding while this many samples are queued.
+    cap: AtomicUsize,
+}
+
+fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
+    let mut out: Vec<f32> = Vec::new();
+    loop {
+        let mut g = pipe.st.lock().unwrap();
+        loop {
+            if g.stop {
+                return;
+            }
+            if let Some(req) = g.seek.take() {
+                drop(g);
+                let res = d.seek(req.ms, req.fmt);
+                g = pipe.st.lock().unwrap();
+                if g.seek.is_none()
+                    && let Err(e) = res
+                {
+                    g.failure = Some(e);
+                    g.eof = true;
+                }
+                pipe.cv.notify_all();
+                continue;
+            }
+            if !g.eof && g.q.len() < pipe.cap.load(Ordering::Relaxed) {
+                break;
+            }
+            g = pipe.cv.wait(g).unwrap();
+        }
+        drop(g);
+        out.clear();
+        let res = d.step(&mut out);
+        let mut g = pipe.st.lock().unwrap();
+        if g.seek.is_some() || g.stop {
+            continue; // stale data from before a seek
+        }
+        match res {
+            Ok(more) => {
+                g.q.extend(out.drain(..));
+                if !more {
+                    g.eof = true;
+                }
+            }
+            Err(e) => {
+                g.failure = Some(e);
+                g.eof = true;
+            }
+        }
+    }
+}
+
+/// A track decoded on its own thread into a bounded PCM queue (output format). Reading never blocks,
+/// so the engine thread keeps serving commands while the network stalls.
+pub struct TrackSource {
+    pipe: Arc<Pipe>,
+    dev_rate: u32,
+    dev_ch: usize,
+    duration_ms: Option<u64>,
     loudness_db: Option<f32>,
     gain: f32,
+    base_ms: u64,
+    frames_out: u64,
 }
 
 impl TrackSource {
@@ -347,28 +614,70 @@ impl TrackSource {
         normalize: bool,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
-        let reader = RangeReader::new(client, stream, rewriter)?;
-        let dec = TrackDecoder::open(reader)?;
-        let mut s = TrackSource {
+        // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
+        // `sidx` box, or estimate it from size and bitrate.
+        let estimate_ms = match (stream.content_length, stream.bitrate) {
+            (Some(len), br) if br > 0 => Some(len * 8 * 1000 / br as u64),
+            _ => None,
+        };
+        let mut reader = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+        let mut head = Vec::new();
+        reader.by_ref().take(256 * 1024).read_to_end(&mut head)?;
+        reader.seek(SeekFrom::Start(0))?;
+        let hints = DurationHints {
+            sidx_ms: mp4_duration_ms(&head),
+            estimate_ms,
+        };
+        let dec = TrackDecoder::open(reader, hints)?;
+        let reopen = Box::new(move || {
+            let r = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+            TrackDecoder::open(r, hints)
+        });
+        let duration_ms = dec.duration_ms;
+        let dev_ch = dev_ch.max(1);
+        let mut d = Decoding {
             dec,
             dev_rate,
-            dev_ch: dev_ch.max(1),
+            dev_ch,
             rs: None,
-            pending: Vec::new(),
-            cursor: 0,
             tmp: Vec::new(),
             tmp2: Vec::new(),
-            eof: false,
-            failure: None,
-            base_ms: 0,
-            frames_out: 0,
+            reopen,
+        };
+        let base_ms = match duration_ms {
+            Some(dur) => start_ms.min(dur.saturating_sub(1)),
+            None => start_ms,
+        };
+        if base_ms > 0 {
+            d.seek(base_ms, None)?;
+        }
+        let pipe = Arc::new(Pipe {
+            st: Mutex::new(Queue {
+                q: VecDeque::new(),
+                seek: None,
+                eof: false,
+                failure: None,
+                stop: false,
+            }),
+            cv: Condvar::new(),
+            cap: AtomicUsize::new(dev_rate as usize * dev_ch * 2),
+        });
+        let p2 = pipe.clone();
+        std::thread::Builder::new()
+            .name("flowy-decode".into())
+            .spawn(move || worker(p2, d))
+            .map_err(|e| DecodeError::Other(e.to_string()))?;
+        let mut s = TrackSource {
+            pipe,
+            dev_rate,
+            dev_ch,
+            duration_ms,
             loudness_db,
             gain: 1.0,
+            base_ms,
+            frames_out: 0,
         };
         s.set_normalize(normalize);
-        if start_ms > 0 {
-            s.seek_ms(start_ms)?;
-        }
         Ok(s)
     }
 
@@ -386,7 +695,12 @@ impl TrackSource {
     }
 
     pub fn duration_ms(&self) -> Option<u64> {
-        self.dec.duration_ms
+        self.duration_ms
+    }
+
+    /// Capacity of the PCM queue in samples (stays bounded: tests use this).
+    pub fn queue_capacity(&self) -> usize {
+        self.pipe.st.lock().unwrap().q.capacity()
     }
 
     /// Playback position of the next frame to be read.
@@ -394,124 +708,84 @@ impl TrackSource {
         self.base_ms + self.frames_out * 1000 / self.dev_rate as u64
     }
 
-    pub fn seek_ms(&mut self, ms: u64) -> Result<(), DecodeError> {
-        self.dec.seek(ms)?;
-        self.rs = None;
-        self.pending.clear();
-        self.cursor = 0;
-        self.eof = false;
-        self.failure = None;
+    /// Requests a seek; returns immediately. Failures surface later through `take_failure`.
+    pub fn seek_ms(&mut self, ms: u64) {
+        self.request(ms, None);
+    }
+
+    /// Adapts to a new output device (rate/channels), continuing from `pos_ms`.
+    pub fn reconfigure(&mut self, dev_rate: u32, dev_ch: usize, pos_ms: u64) {
+        let ch = dev_ch.max(1);
+        self.dev_rate = dev_rate;
+        self.dev_ch = ch;
+        self.pipe
+            .cap
+            .store(dev_rate as usize * ch * 2, Ordering::Relaxed);
+        self.request(pos_ms, Some((dev_rate, ch)));
+    }
+
+    fn request(&mut self, ms: u64, fmt: Option<(u32, usize)>) {
+        let ms = match self.duration_ms {
+            Some(d) => ms.min(d.saturating_sub(1)),
+            None => ms,
+        };
         self.base_ms = ms;
         self.frames_out = 0;
-        Ok(())
+        let mut g = self.pipe.st.lock().unwrap();
+        g.q.clear();
+        g.eof = false;
+        g.failure = None;
+        g.seek = Some(SeekReq { ms, fmt });
+        self.pipe.cv.notify_all();
     }
+}
 
-    /// Adapts to a new output device (rate/channels), keeping the playback position.
-    pub fn reconfigure(
-        &mut self,
-        dev_rate: u32,
-        dev_ch: usize,
-        pos_ms: u64,
-    ) -> Result<(), DecodeError> {
-        let pos = pos_ms;
-        self.dev_rate = dev_rate;
-        self.dev_ch = dev_ch.max(1);
-        self.seek_ms(pos)
-    }
-
-    fn pump(&mut self) {
-        let mut tmp = std::mem::take(&mut self.tmp);
-        let r = self.dec.next_samples(&mut tmp);
-        self.tmp = tmp;
-        match r {
-            Ok(Some((rate, ch))) => {
-                if let Err(e) = self.convert(rate, ch) {
-                    self.fail(e);
-                }
-            }
-            Ok(None) => {
-                if let Err(e) = self.flush() {
-                    self.fail(e);
-                }
-                self.eof = true;
-            }
-            Err(e) => self.fail(e),
-        }
-    }
-
-    fn fail(&mut self, e: DecodeError) {
-        self.failure = Some(match e {
-            DecodeError::Expired => SourceFailure::Expired {
-                at_ms: self.position_ms(),
-            },
-            DecodeError::Other(m) => SourceFailure::Other(m),
-        });
-        self.eof = true;
-    }
-
-    fn convert(&mut self, rate: u32, ch: usize) -> Result<(), DecodeError> {
-        if self.cursor > 0 && self.cursor == self.pending.len() {
-            self.pending.clear();
-            self.cursor = 0;
-        }
-        if rate == self.dev_rate {
-            map_channels(&self.tmp, ch, self.dev_ch, &mut self.pending);
-            return Ok(());
-        }
-        if self
-            .rs
-            .as_ref()
-            .is_none_or(|(_, r, c)| *r != rate || *c != ch)
-        {
-            self.flush()?;
-            self.rs = Some((StreamResampler::new(rate, self.dev_rate, ch)?, rate, ch));
-        }
-        let mut tmp2 = std::mem::take(&mut self.tmp2);
-        tmp2.clear();
-        let (rs, _, _) = self.rs.as_mut().expect("resampler");
-        let r = rs.push(&self.tmp, &mut tmp2);
-        if r.is_ok() {
-            let ch = self.rs.as_ref().map(|x| x.2).unwrap_or(ch);
-            map_channels(&tmp2, ch, self.dev_ch, &mut self.pending);
-        }
-        self.tmp2 = tmp2;
-        r
-    }
-
-    fn flush(&mut self) -> Result<(), DecodeError> {
-        if let Some((mut rs, _, ch)) = self.rs.take() {
-            let mut tmp2 = Vec::new();
-            rs.finish(&mut tmp2)?;
-            map_channels(&tmp2, ch, self.dev_ch, &mut self.pending);
-        }
-        Ok(())
+impl Drop for TrackSource {
+    fn drop(&mut self) {
+        self.pipe.st.lock().unwrap().stop = true;
+        self.pipe.cv.notify_all();
     }
 }
 
 impl FrameSource for TrackSource {
     fn read(&mut self, out: &mut [f32]) -> usize {
-        while self.pending.len() - self.cursor < out.len() && !self.eof {
-            self.pump();
+        let mut g = self.pipe.st.lock().unwrap();
+        let mut n = out.len().min(g.q.len());
+        n -= n % self.dev_ch;
+        for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
+            *d = s * self.gain;
         }
-        let n = out.len().min(self.pending.len() - self.cursor);
-        for (d, s) in out[..n]
-            .iter_mut()
-            .zip(&self.pending[self.cursor..self.cursor + n])
-        {
-            *d = *s * self.gain;
+        drop(g);
+        if n > 0 {
+            self.pipe.cv.notify_all();
         }
-        self.cursor += n;
         self.frames_out += (n / self.dev_ch) as u64;
         n
     }
 
+    fn available(&self) -> usize {
+        self.pipe.st.lock().unwrap().q.len()
+    }
+
+    fn finished(&self) -> bool {
+        let g = self.pipe.st.lock().unwrap();
+        g.eof && g.q.is_empty() && g.seek.is_none()
+    }
+
     fn remaining_frames(&self) -> Option<u64> {
-        self.dec
-            .duration_ms
+        self.duration_ms
             .map(|d| d.saturating_sub(self.position_ms()) * self.dev_rate as u64 / 1000)
     }
 
     fn take_failure(&mut self) -> Option<SourceFailure> {
-        self.failure.take()
+        let f = self.pipe.st.lock().unwrap().failure.take()?;
+        Some(match f {
+            DecodeError::Expired => SourceFailure::Expired {
+                at_ms: self.position_ms(),
+            },
+            DecodeError::Other(m) => {
+                SourceFailure::Other(format!("{m} (at {} ms)", self.position_ms()))
+            }
+        })
     }
 }

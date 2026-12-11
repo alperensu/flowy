@@ -64,12 +64,24 @@ fn authority(url: &str) -> Option<String> {
     })
 }
 
+fn host_of(url: &str) -> Option<String> {
+    reqwest::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(str::to_ascii_lowercase)
+}
+
 struct Shared {
     client: reqwest::blocking::Client,
     rewriter: Arc<dyn UrlRewriter>,
     headers: Vec<(String, String)>,
     url: Mutex<String>,
     expired: Arc<AtomicBool>,
+    /// Hosts that may receive the stream headers and be redirected to (origin and failover hosts;
+    /// `*.googlevideo.com` is always trusted).
+    trusted: Mutex<Vec<String>>,
+    /// Whole body, kept when a server ignores the Range header (status 200) so it is downloaded once.
+    full: Mutex<Option<Arc<Vec<u8>>>>,
 }
 
 struct Fetched {
@@ -77,22 +89,49 @@ struct Fetched {
     total: Option<u64>,
 }
 
+enum SendError {
+    Net(reqwest::Error),
+    Untrusted(String),
+}
+
+const RETRIES: u32 = 3;
+
 impl Shared {
+    fn trust(&self, url: &str) {
+        if let Some(h) = host_of(url) {
+            let mut t = self.trusted.lock().unwrap();
+            if !t.contains(&h) {
+                t.push(h);
+            }
+        }
+    }
+
+    fn is_trusted(&self, url: &str) -> bool {
+        host_of(url).is_some_and(|h| {
+            h == "googlevideo.com"
+                || h.ends_with(".googlevideo.com")
+                || self.trusted.lock().unwrap().contains(&h)
+        })
+    }
+
     fn send(
         &self,
         url: &str,
         range: &str,
-    ) -> Result<(reqwest::blocking::Response, String), reqwest::Error> {
+    ) -> Result<(reqwest::blocking::Response, String), SendError> {
         let mut url = url.to_string();
         let mut hops = 0;
         loop {
             let mut req = self.client.get(&url).header("Range", range);
-            for (k, v) in &self.headers {
-                if !k.eq_ignore_ascii_case("range") {
-                    req = req.header(k.as_str(), v.as_str());
+            // Stream headers (user agent, cookies, ...) only go to trusted hosts.
+            if self.is_trusted(&url) {
+                for (k, v) in &self.headers {
+                    if !k.eq_ignore_ascii_case("range") {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
                 }
             }
-            let resp = req.send()?;
+            let resp = req.send().map_err(SendError::Net)?;
             if resp.status().is_redirection() && hops < MAX_REDIRECTS {
                 let next = resp
                     .headers()
@@ -100,7 +139,11 @@ impl Shared {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|loc| reqwest::Url::parse(&url).ok()?.join(loc).ok());
                 if let Some(next) = next {
-                    url = next.to_string();
+                    let next = next.to_string();
+                    if !self.is_trusted(&next) {
+                        return Err(SendError::Untrusted(next));
+                    }
+                    url = next;
                     hops += 1;
                     continue;
                 }
@@ -109,7 +152,32 @@ impl Shared {
         }
     }
 
+    /// One chunk with bounded retries on transient failures (not on expiry or 4xx).
     fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+        let mut attempt = 0;
+        loop {
+            match self.fetch_once(start, end_inclusive) {
+                Err(RangeError::Expired) => return Err(RangeError::Expired),
+                Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
+                Err(e) if attempt < RETRIES => {
+                    let _ = e;
+                    std::thread::sleep(Duration::from_millis(200 << attempt));
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn fetch_once(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+        if let Some(full) = self.full.lock().unwrap().clone() {
+            let s = (start as usize).min(full.len());
+            let e = (end_inclusive as usize + 1).min(full.len());
+            return Ok(Fetched {
+                data: full[s..e].to_vec(),
+                total: Some(full.len() as u64),
+            });
+        }
         let range = format!("bytes={start}-{end_inclusive}");
         let first_url = self.url.lock().unwrap().clone();
         let mut url = first_url.clone();
@@ -117,11 +185,18 @@ impl Shared {
         let (resp, final_url) = loop {
             match self.send(&url, &range) {
                 Ok(r) => break r,
-                Err(e) => {
+                Err(SendError::Untrusted(u)) => {
+                    return Err(RangeError::Protocol(format!(
+                        "redirect to untrusted host: {}",
+                        host_of(&u).unwrap_or_default()
+                    )));
+                }
+                Err(SendError::Net(e)) => {
                     if failovers < MAX_FAILOVERS
                         && let Some(alt) = self.rewriter.failover(&url)
                     {
                         failovers += 1;
+                        self.trust(&alt);
                         url = alt;
                         continue;
                     }
@@ -163,19 +238,30 @@ impl Shared {
             .bytes()
             .map_err(|e| RangeError::Network(e.to_string()))?;
         if status == 206 {
+            if let Some(total) = content_range {
+                let expected = (end_inclusive + 1).min(total).saturating_sub(start);
+                if (body.len() as u64) < expected {
+                    return Err(RangeError::Protocol(format!(
+                        "short range body: {} of {expected} bytes",
+                        body.len()
+                    )));
+                }
+            }
             Ok(Fetched {
                 data: body.to_vec(),
                 total: content_range,
             })
         } else {
-            // The server ignored the Range header and sent the whole body.
-            let total = body.len() as u64;
-            let s = (start as usize).min(body.len());
-            let e = (end_inclusive as usize + 1).min(body.len());
-            Ok(Fetched {
-                data: body[s..e].to_vec(),
-                total: Some(total),
-            })
+            // The server ignored the Range header and sent the whole body: keep it, download once.
+            let full = Arc::new(body.to_vec());
+            let s = (start as usize).min(full.len());
+            let e = (end_inclusive as usize + 1).min(full.len());
+            let out = Fetched {
+                data: full[s..e].to_vec(),
+                total: Some(full.len() as u64),
+            };
+            *self.full.lock().unwrap() = Some(full);
+            Ok(out)
         }
     }
 }
@@ -205,7 +291,10 @@ impl RangeReader {
             headers: stream.headers.clone(),
             url: Mutex::new(url),
             expired: Arc::new(AtomicBool::new(false)),
+            trusted: Mutex::new(Vec::new()),
+            full: Mutex::new(None),
         });
+        shared.trust(&shared.url.lock().unwrap().clone());
         let (tx, rx) = unbounded();
         let mut ready = HashMap::new();
         let len = match stream.content_length {
@@ -298,10 +387,7 @@ impl Read for RangeReader {
         let chunk = &self.ready[&idx];
         let off = (self.pos - idx * CHUNK) as usize;
         if off >= chunk.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "short range response",
-            ));
+            return Err(RangeError::Protocol("short range response".into()).into());
         }
         let n = out.len().min(chunk.len() - off);
         out[..n].copy_from_slice(&chunk[off..off + n]);

@@ -16,6 +16,8 @@ pub enum Behavior {
     Forbidden,
     /// Answer 302 to this absolute URL.
     Redirect(String),
+    /// Serve the first `n` requests normally, then sleep this long before answering each later one.
+    StallAfter(usize, Duration),
 }
 
 pub struct TestServer {
@@ -55,7 +57,12 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
             let Ok(Some(rq)) = server.recv_timeout(Duration::from_millis(50)) else {
                 continue;
             };
-            hits2.fetch_add(1, Ordering::SeqCst);
+            let nth = hits2.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Behavior::StallAfter(n, d) = &behavior
+                && nth > *n
+            {
+                std::thread::sleep(*d);
+            }
             match &behavior {
                 Behavior::Forbidden => {
                     let _ = rq.respond(Response::empty(403));
@@ -66,7 +73,7 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
                     let _ = rq.respond(Response::empty(302).with_header(h));
                     continue;
                 }
-                Behavior::Normal => {}
+                Behavior::Normal | Behavior::StallAfter(..) => {}
             }
             let total = body.len() as u64;
             let range = rq
@@ -128,4 +135,12 @@ pub fn fixture() -> Vec<u8> {
 /// Deterministic pseudo-random bytes.
 pub fn pattern(len: usize) -> Vec<u8> {
     (0..len).map(|i| ((i * 31 + i / 251) % 256) as u8).collect()
+}
+
+pub fn fixture_named(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture")
 }

@@ -39,6 +39,12 @@ impl FrameSource for Const {
         self.left -= frames;
         frames as usize * 2
     }
+    fn available(&self) -> usize {
+        self.left as usize * 2
+    }
+    fn finished(&self) -> bool {
+        self.left == 0
+    }
     fn remaining_frames(&self) -> Option<u64> {
         let _ = self.total;
         Some(self.left)
