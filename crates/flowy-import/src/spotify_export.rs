@@ -1462,33 +1462,45 @@ fn claimed_entries(file: &mut File) -> Result<u64, ExportError> {
         .map_err(|_| ExportError::Io)?;
     let mut tail = vec![0u8; tail_len as usize];
     file.read_exact(&mut tail).map_err(|_| ExportError::Io)?;
-    let eocd = (0..tail.len().saturating_sub(21))
-        .rev()
-        .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
-        .ok_or(ExportError::NotAnExport)?;
-    let total = u64::from(u16::from_le_bytes([tail[eocd + 10], tail[eocd + 11]]));
-    if total != 0xFFFF {
-        return Ok(total);
+    // Every candidate counts: a fake end record planted in the archive comment must
+    // not hide the real count, and vice versa. Report the largest claim.
+    let mut max_claim = 0u64;
+    let mut found = false;
+    for eocd in 0..tail.len().saturating_sub(21) {
+        if tail[eocd..eocd + 4] != [0x50, 0x4b, 0x05, 0x06] {
+            continue;
+        }
+        found = true;
+        let total = u64::from(u16::from_le_bytes([tail[eocd + 10], tail[eocd + 11]]));
+        max_claim = max_claim.max(total);
+        if total != 0xFFFF {
+            continue;
+        }
+        // zip64: the locator sits right before the end record.
+        let Some(loc) = eocd.checked_sub(20) else {
+            continue;
+        };
+        if tail[loc..loc + 4] != [0x50, 0x4b, 0x06, 0x07] {
+            continue;
+        }
+        let mut off = [0u8; 8];
+        off.copy_from_slice(&tail[loc + 8..loc + 16]);
+        let mut rec = [0u8; 56];
+        let read = file
+            .seek(SeekFrom::Start(u64::from_le_bytes(off)))
+            .and_then(|_| file.read_exact(&mut rec));
+        if read.is_ok() && rec[..4] == [0x50, 0x4b, 0x06, 0x06] {
+            let mut n = [0u8; 8];
+            n.copy_from_slice(&rec[32..40]);
+            max_claim = max_claim.max(u64::from_le_bytes(n));
+        }
     }
-    // zip64: the locator sits right before the EOCD and points at the zip64 record.
-    let loc = eocd.checked_sub(20).ok_or(ExportError::NotAnExport)?;
-    if tail[loc..loc + 4] != [0x50, 0x4b, 0x06, 0x07] {
-        return Ok(total);
-    }
-    let mut off = [0u8; 8];
-    off.copy_from_slice(&tail[loc + 8..loc + 16]);
-    let off = u64::from_le_bytes(off);
-    file.seek(SeekFrom::Start(off))
-        .map_err(|_| ExportError::Io)?;
-    let mut rec = [0u8; 56];
-    file.read_exact(&mut rec).map_err(|_| ExportError::Io)?;
-    if rec[..4] != [0x50, 0x4b, 0x06, 0x06] {
-        return Err(ExportError::NotAnExport);
-    }
-    let mut n = [0u8; 8];
-    n.copy_from_slice(&rec[32..40]);
     file.seek(SeekFrom::Start(0)).map_err(|_| ExportError::Io)?;
-    Ok(u64::from_le_bytes(n))
+    if found {
+        Ok(max_claim)
+    } else {
+        Err(ExportError::NotAnExport)
+    }
 }
 
 fn read_zip(path: &Path, acc: &mut Acc) -> Result<(), ExportError> {
@@ -2282,5 +2294,29 @@ mod tests {
         assert_eq!(ex.listens.len(), 2);
         assert_eq!(ex.listens[0].artists[0].name, "Aevil");
         assert!(ex.summary.warnings.is_empty());
+    }
+
+    #[test]
+    fn fake_end_record_in_comment_cannot_hide_entry_count() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("fake.zip");
+        let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+        let mut fake = vec![0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0];
+        fake.extend_from_slice(&60_000u16.to_le_bytes());
+        fake.extend_from_slice(&60_000u16.to_le_bytes());
+        fake.extend_from_slice(&[0; 10]);
+        z.start_file("endsong_0.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(b"[]").unwrap();
+        z.finish().unwrap();
+        // Append the fake record after the real one (as trailing data / comment bytes).
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes.extend_from_slice(&fake);
+        std::fs::write(&p, &bytes).unwrap();
+        assert_eq!(claimed_entries(&mut File::open(&p).unwrap()), Ok(60_000));
+        assert!(matches!(
+            run(&p),
+            Err(ExportError::TooLarge(_)) | Err(ExportError::NotAnExport)
+        ));
     }
 }

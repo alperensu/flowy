@@ -43,6 +43,8 @@ pub const RETRY_BACKOFF: Duration = Duration::from_secs(1);
 pub const IMPORT_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// Upper bound for [`Importer::inspect`].
 pub const INSPECT_DEADLINE: Duration = Duration::from_secs(30);
+/// Most tracks [`Importer::match_tracks`] accepts; the rest are ignored.
+pub const MAX_MATCH_TRACKS: usize = 50_000;
 /// Safety cap for YouTube playlists.
 pub const YOUTUBE_MAX_ITEMS: usize = 5000;
 /// The import stops when this many first searches all failed.
@@ -480,15 +482,24 @@ impl Importer {
         let yt = self.yt.clone();
         let handle = tokio::spawn(async move {
             let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
+            let mut sources = sources;
+            let capped = sources.len() > MAX_MATCH_TRACKS;
+            sources.truncate(MAX_MATCH_TRACKS);
             send(ImportProgress::Listed {
                 title: String::new(),
                 total: sources.len(),
             })?;
             let deadline = tokio::time::Instant::now() + time_limit;
             let m = match_all(yt, sources, MatchConfig::default(), deadline, &send).await?;
+            let cap_msg = "En fazla 50 000 şarkı eşleştirilebilir".to_owned();
+            let stopped = match (m.stopped, capped) {
+                (Some(r), true) => Some(format!("{r}; {cap_msg}")),
+                (None, true) => Some(cap_msg),
+                (r, false) => r,
+            };
             Ok(MatchBatch {
                 items: m.items,
-                stopped: m.stopped,
+                stopped,
             })
         });
         (rx, handle)
