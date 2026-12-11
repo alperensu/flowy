@@ -19,9 +19,11 @@ pub const PANIC_MESSAGE: &str = "YouTube istemcisi beklenmedik bir hata verdi";
 /// İki istemci yenilemesi arasındaki en kısa süre.
 pub(crate) const REBUILD_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Paniği yakalanmış hata.
+/// Paniği yakalanmış hata. Tür `Network`: rustypipe pratikte yalnız ağ yokken paniğe
+/// düşer ve app'in eski sınırı da böyle eşliyordu (ör. `finish_login` bekleyen kodu
+/// ağ hatasında silmez).
 pub fn panic_error() -> ProviderError {
-    ProviderError::new(ErrorKind::Other, PANIC_MESSAGE)
+    ProviderError::new(ErrorKind::Network, PANIC_MESSAGE)
 }
 
 /// `fut`'u çalıştırır; bir yoklama (poll) paniklerse `Err(())` döner. Ödünç alan
