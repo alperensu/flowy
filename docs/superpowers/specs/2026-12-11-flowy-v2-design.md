@@ -93,7 +93,9 @@ Ortak modeller (`Track`, `Album`, `Artist`, `Playlist`, `Thumbnail`, `AudioStrea
 
 ### 5.3 Arayüz, animasyon ve glassmorphism
 
-**Renderer:** Skia (winit backend). `SLINT_BACKEND` sabitlenir.
+**Renderer:** Skia + OpenGL (`winit-skia-opengl`) varsayılan, uygulama içinde sabitlenir. Faz 0 ölçümü (Slint 1.19.1): Skia wgpu/D3D12 ~175 MB boşta, Skia OpenGL ~105 MB, Skia software ~35 MB; GPU yollarında blur açık/kapalı ~280 FPS, software'de blur açıkken geçişlerde 43–60 FPS.
+- **Hafif mod (ayar):** Skia software + saydamlık efektleri kapalı (~35 MB, ~88 FPS). Zayıf GPU veya düşük RAM için.
+- Mica/Acrylic `window-vibrancy` ile çalıştığı doğrulandı; pencere oluştuktan sonra (Slint Timer ile) uygulanır, isteğe bağlı ayar.
 
 **Glassmorphism ("hafif"):**
 - Pencere zemini: albüm kapağından türetilmiş, önceden bulanıklaştırılmış büyük arka plan görüntüsü (Rust tarafında bir kez blur edilir, önbelleğe alınır). Şarkı değişince çapraz geçişle (crossfade) değişir. Bu, her karede canlı blur maliyeti olmadan derinlik verir.
@@ -151,7 +153,7 @@ Ortak modeller (`Track`, `Album`, `Artist`, `Playlist`, `Thumbnail`, `AudioStrea
 ### 5.7 Performans hedefleri (benim önerim, ölçülerek doğrulanır)
 
 - Soğuk açılıştan ilk etkileşime: < 500 ms.
-- Boşta RAM (Windows working set): ≤ 60 MB; çalarken ve bir albüm sayfası açıkken: ≤ 120 MB.
+- Boşta RAM (Windows working set): ≈ 130 MB'ı geçmez; çalarken ve bir albüm sayfası açıkken ≈ 160 MB'ı geçmez (sahibinin kararı 2026-12-11, Faz 0 ölçümüne göre; her koşulda Spotify masaüstünden belirgin az). "Hafif mod": ≈ 40 MB.
 - Arama tuşlaması → sonuç: ağ hariç < 16 ms arayüz tepkisi.
 - Kaydırma ve geçişlerde 60 FPS altına düşmemek.
 
