@@ -16,6 +16,16 @@ pub fn installer_asset_name(version: &Version) -> String {
     INSTALLER_NAME_PATTERN.replace("<version>", &version.to_string())
 }
 
+/// Inverse of [`installer_asset_name`]: only exact, stable `X.Y.Z` names.
+pub(crate) fn version_from_installer_name(name: &str) -> Option<Version> {
+    let v = name
+        .strip_prefix("Flowy_")?
+        .strip_suffix("_x64-setup.exe")?;
+    let version = Version::parse(v).ok()?;
+    (version.pre.is_empty() && version.build.is_empty() && installer_asset_name(&version) == name)
+        .then_some(version)
+}
+
 /// Subset of the GitHub "release" object we use.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct GithubRelease {
@@ -95,6 +105,21 @@ pub enum CheckOutcome {
     },
     /// A newer stable version exists.
     Available(Box<UpdateInfo>),
+    /// A newer release is tagged but its installer is not uploaded yet.
+    /// Not an error: show nothing, the next check will pick it up.
+    NotYetAvailable {
+        /// The tagged version.
+        version: Version,
+    },
+    /// A newer version exists but was just launched (install may still be
+    /// running) or failed to apply recently; it is not offered again before
+    /// `retry_after_unix`. Show nothing or a quiet hint.
+    Deferred {
+        /// The version being held back.
+        version: Version,
+        /// Unix time after which it is offered again.
+        retry_after_unix: u64,
+    },
 }
 
 /// Release notes cap, in bytes.
@@ -251,11 +276,9 @@ pub(crate) fn evaluate(release: &GithubRelease, current: &Version) -> Result<Che
         });
     }
     let installer_name = installer_asset_name(&version);
-    let installer = release
-        .assets
-        .iter()
-        .find(|a| a.name == installer_name)
-        .ok_or_else(|| UpdateError::InstallerMissing(installer_name.clone()))?;
+    let Some(installer) = release.assets.iter().find(|a| a.name == installer_name) else {
+        return Ok(CheckOutcome::NotYetAvailable { version });
+    };
     let sig_name = format!("{installer_name}{SIGNATURE_SUFFIX}");
     let signature = release
         .assets
@@ -278,6 +301,24 @@ pub(crate) fn evaluate(release: &GithubRelease, current: &Version) -> Result<Che
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_name_roundtrip() {
+        let v = Version::new(1, 2, 3);
+        assert_eq!(
+            version_from_installer_name(&installer_asset_name(&v)),
+            Some(v)
+        );
+        for bad in [
+            "Flowy_1.2_x64-setup.exe",
+            "Flowy_1.2.3-rc.1_x64-setup.exe",
+            "Flowy_01.2.3_x64-setup.exe",
+            "flowy_1.2.3_x64-setup.exe",
+            "Flowy_1.2.3_x64-setup.exe.sig",
+        ] {
+            assert_eq!(version_from_installer_name(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn build_metadata_never_makes_newer() {

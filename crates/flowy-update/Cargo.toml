@@ -24,6 +24,12 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+# Local current-thread runtime for the download (idle timeout + cancellation).
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+# OpenProcess/WaitForSingleObject: the update helper waits for the app to exit.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 minisign = "0.11"

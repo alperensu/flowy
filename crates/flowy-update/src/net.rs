@@ -96,10 +96,10 @@ impl fmt::Display for BlockedRedirect {
 
 impl std::error::Error for BlockedRedirect {}
 
-pub(crate) fn build_client(ep: &Endpoints) -> Result<Client, UpdateError> {
+fn redirect_policy(ep: &Endpoints) -> Policy {
     let hosts = ep.allowed_hosts.clone();
     let require_https = ep.require_https;
-    let policy = Policy::custom(move |attempt: Attempt| {
+    Policy::custom(move |attempt: Attempt| {
         if attempt.previous().len() > MAX_REDIRECTS {
             let target = redact(attempt.url());
             return attempt.error(BlockedRedirect(target));
@@ -110,9 +110,27 @@ pub(crate) fn build_client(ep: &Endpoints) -> Result<Client, UpdateError> {
             let target = redact(attempt.url());
             attempt.error(BlockedRedirect(target))
         }
-    });
+    })
+}
+
+const USER_AGENT: &str = concat!("Flowy-Updater/", env!("CARGO_PKG_VERSION"));
+
+/// Async client for downloads (same allowlist and redirect policy).
+pub(crate) fn build_async_client(ep: &Endpoints) -> Result<reqwest::Client, UpdateError> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .redirect(redirect_policy(ep))
+        .https_only(ep.require_https)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|e| UpdateError::Network(short(e.to_string())))
+}
+
+pub(crate) fn build_client(ep: &Endpoints) -> Result<Client, UpdateError> {
+    let require_https = ep.require_https;
+    let policy = redirect_policy(ep);
     Client::builder()
-        .user_agent(concat!("Flowy-Updater/", env!("CARGO_PKG_VERSION")))
+        .user_agent(USER_AGENT)
         .redirect(policy)
         .https_only(require_https)
         .connect_timeout(CONNECT_TIMEOUT)

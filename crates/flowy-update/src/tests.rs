@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use tiny_http::{Header, Response, Server};
 
 use crate::net::Endpoints;
-use crate::{CheckOutcome, UpdateError, UpdateInfo, Updater};
+use crate::{CancelToken, CheckOutcome, DownloadEvent, UpdateError, UpdateInfo, Updater};
 
 /// Test key pairs are generated per test run, never committed.
 fn test_keys(slot: usize) -> &'static minisign::KeyPair {
@@ -230,7 +230,11 @@ fn available(u: &Updater) -> UpdateInfo {
 
 fn run_dirs(data_dir: &Path) -> usize {
     std::fs::read_dir(data_dir.join("updates"))
-        .map(|d| d.count())
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
+                .count()
+        })
         .unwrap_or(0)
 }
 
@@ -318,7 +322,8 @@ fn rate_limit_is_typed() {
     assert!(matches!(
         err,
         UpdateError::RateLimited {
-            reset_unix: Some(1_800_000_000)
+            reset_unix: Some(1_800_000_000),
+            retry_after_secs: None
         }
     ));
 }
@@ -368,14 +373,22 @@ fn valid_signature_downloads_and_locks() {
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
     let info = available(&u);
-    let mut last = None;
+    let mut events = Vec::new();
     let verified = u
-        .download(&info, |p| {
-            last = Some(p);
-            true
-        })
+        .download(&info, &CancelToken::new(), |e| events.push(e))
         .expect("download");
-    assert_eq!(last.unwrap().downloaded, PAYLOAD.len() as u64);
+    assert_eq!(
+        events.first(),
+        Some(&DownloadEvent::Downloading {
+            downloaded: 0,
+            total: PAYLOAD.len() as u64
+        })
+    );
+    assert_eq!(events.last(), Some(&DownloadEvent::Verifying));
+    assert!(events.contains(&DownloadEvent::Downloading {
+        downloaded: PAYLOAD.len() as u64,
+        total: PAYLOAD.len() as u64
+    }));
     assert_eq!(std::fs::read(verified.path()).unwrap(), PAYLOAD);
     assert_eq!(verified.version().to_string(), "0.2.0");
     #[cfg(windows)]
@@ -400,7 +413,9 @@ fn bad_signature_is_rejected_and_file_deleted() {
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    let err = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap_err();
     assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -412,7 +427,9 @@ fn signature_for_other_file_is_rejected() {
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    let err = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap_err();
     assert!(matches!(err, UpdateError::SignatureWrongFile), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -422,7 +439,9 @@ fn garbage_signature_is_rejected() {
     let srv = release_server("v0.2.0", PAYLOAD, Some("not a signature".into()), None);
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    let err = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap_err();
     assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -434,7 +453,7 @@ fn missing_signature_is_rejected() {
     let u = updater(&srv.base, "0.1.0", tmp.path());
     let info = available(&u);
     assert!(info.signature.is_none());
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::SignatureMissing));
 
     // Listed in metadata but 404 on download.
@@ -445,7 +464,7 @@ fn missing_signature_is_rejected() {
         size: 10,
         sha256: None,
     });
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::SignatureMissing), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -457,7 +476,9 @@ fn sha256_mismatch_is_rejected() {
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), Some(wrong));
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    let err = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap_err();
     assert!(matches!(err, UpdateError::HashMismatch), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -473,13 +494,13 @@ fn oversize_is_rejected() {
     // Announced size above the cap: refused before any request.
     let hits = srv.hits.load(Ordering::SeqCst);
     info.installer.size = crate::MAX_INSTALLER_BYTES + 1;
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::TooLarge { .. }), "{err:?}");
     assert_eq!(srv.hits.load(Ordering::SeqCst), hits);
 
     // Server sends more bytes than announced: stopped while streaming.
     info.installer.size = 3;
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::SizeMismatch), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -516,7 +537,7 @@ fn oversize_content_length_is_rejected() {
             sha256: None,
         }),
     };
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::TooLarge { .. }), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -553,7 +574,9 @@ fn redirect_to_disallowed_host_is_rejected() {
     port_cell.set(srv.port).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    let err = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap_err();
     assert!(
         matches!(err, UpdateError::DisallowedUrl(ref h) if h.contains("localhost")),
         "{err:?}"
@@ -569,7 +592,7 @@ fn disallowed_asset_url_in_metadata_is_rejected() {
     let u = updater(&srv.base, "0.1.0", tmp.path());
     let mut info = available(&u);
     info.installer.url = "https://evil.example/Flowy_0.2.0_x64-setup.exe".into();
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::DisallowedUrl(_)), "{err:?}");
 }
 
@@ -579,7 +602,9 @@ fn cancel_deletes_partial_file() {
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
     let u = updater(&srv.base, "0.1.0", tmp.path());
-    let err = u.download(&available(&u), |_| false).unwrap_err();
+    let token = CancelToken::new();
+    token.cancel();
+    let err = u.download(&available(&u), &token, |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::Cancelled));
     assert_eq!(run_dirs(tmp.path()), 0);
 }
@@ -590,12 +615,15 @@ fn placeholder_key_refuses_before_download() {
     let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
+    let info = available(&updater(&srv.base, "0.1.0", tmp.path()));
     let u = updater_with_keys(&srv.base, "0.1.0", tmp.path(), vec![PLACEHOLDER.to_owned()]);
-    let info = available(&u);
     let hits = srv.hits.load(Ordering::SeqCst);
-    let err = u.download(&info, |_| true).unwrap_err();
+    let err = u.check().unwrap_err();
     assert!(matches!(err, UpdateError::KeyNotConfigured));
     assert_eq!(err.to_string(), "Güncelleme imza anahtarı yapılandırılmadı");
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
+    assert!(matches!(err, UpdateError::KeyNotConfigured));
+    assert!(u.resume_pending().is_err());
     assert_eq!(srv.hits.load(Ordering::SeqCst), hits);
 }
 
@@ -616,7 +644,8 @@ fn locked_installer_can_still_be_launched() {
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     std::fs::copy(Path::new(&system_root).join(r"System32\cmd.exe"), &exe).unwrap();
     let lock = crate::verify::open_locked(&exe).unwrap();
-    crate::install::spawn(&exe, tmp.path(), &["/c", "exit", "0"]).expect("spawn while locked");
+    crate::install::spawn_installer(&exe, tmp.path(), &["/c", "exit", "0"])
+        .expect("spawn while locked");
     assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err());
     drop(lock);
 }
@@ -632,12 +661,12 @@ fn rotation_accepts_any_listed_key_and_rejects_unlisted() {
         tmp.path(),
         vec![test_pub(0), test_pub(1)],
     );
-    both.download(&available(&both), |_| true)
+    both.download(&available(&both), &CancelToken::new(), |_| {})
         .expect("new key accepted")
         .discard();
     let old_only = updater(&srv.base, "0.1.0", tmp.path());
     let err = old_only
-        .download(&available(&old_only), |_| true)
+        .download(&available(&old_only), &CancelToken::new(), |_| {})
         .unwrap_err();
     assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
     assert_eq!(run_dirs(tmp.path()), 0);
@@ -649,8 +678,10 @@ fn revoked_key_in_list_fails_closed() {
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
     let revoked = format!("untrusted comment: x\n{}\n", crate::REVOKED_PUBLIC_KEYS[0]);
+    let info = available(&updater(&srv.base, "0.1.0", tmp.path()));
     let u = updater_with_keys(&srv.base, "0.1.0", tmp.path(), vec![test_pub(0), revoked]);
-    let err = u.download(&available(&u), |_| true).unwrap_err();
+    assert!(matches!(u.check(), Err(UpdateError::KeyRevoked)));
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
     assert!(matches!(err, UpdateError::KeyRevoked), "{err:?}");
 }
 
@@ -692,4 +723,421 @@ fn data_dir_must_be_under_local_app_data() {
     if tmp.path().starts_with(Path::new(&local)) {
         Updater::new("0.1.0", tmp.path()).expect("per-user dir accepted");
     }
+}
+
+// ---------- not-yet-uploaded, rate limit, deferral ----------
+
+#[test]
+fn tag_without_installer_is_not_yet_available() {
+    let json = serde_json::json!({"tag_name": "v0.2.0", "assets": []}).to_string();
+    let srv = serve(move |_, _| ok(json.clone()));
+    let tmp = tempfile::tempdir().unwrap();
+    let out = updater(&srv.base, "0.1.0", tmp.path()).check().unwrap();
+    assert_eq!(
+        out,
+        CheckOutcome::NotYetAvailable {
+            version: "0.2.0".parse().unwrap()
+        }
+    );
+}
+
+#[test]
+fn retry_after_is_reported() {
+    let srv = serve(|_, _| {
+        (
+            429,
+            vec![("Retry-After".into(), "120".into())],
+            Vec::new(),
+            None,
+        )
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let err = updater(&srv.base, "0.1.0", tmp.path()).check().unwrap_err();
+    assert!(matches!(
+        err,
+        UpdateError::RateLimited {
+            retry_after_secs: Some(120),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn launched_or_failed_version_is_deferred() {
+    let srv = serve(|_, _| ok(simple_release("v0.2.0", "http://127.0.0.1:1")));
+    let tmp = tempfile::tempdir().unwrap();
+    let updates = tmp.path().join("updates");
+    let now = crate::state::now_unix();
+    crate::state::UpdateState {
+        attempt: Some(crate::state::Stamp {
+            version: "0.2.0".into(),
+            at: now,
+        }),
+        ..Default::default()
+    }
+    .save(&updates)
+    .unwrap();
+    let out = updater(&srv.base, "0.1.0", tmp.path()).check().unwrap();
+    assert!(
+        matches!(out, CheckOutcome::Deferred { retry_after_unix, .. } if retry_after_unix > now)
+    );
+
+    // Grace elapsed and still on 0.1.0 at the next start: failed, 24 h backoff.
+    crate::state::UpdateState {
+        attempt: Some(crate::state::Stamp {
+            version: "0.2.0".into(),
+            at: now - 3600,
+        }),
+        ..Default::default()
+    }
+    .save(&updates)
+    .unwrap();
+    let u = updater(&srv.base, "0.1.0", tmp.path());
+    let out = u.check().unwrap();
+    assert!(
+        matches!(out, CheckOutcome::Deferred { retry_after_unix, .. } if retry_after_unix >= now - 3600 + 24 * 3600)
+    );
+    // Once it applied, everything is cleared.
+    let _ = updater(&srv.base, "0.2.0", tmp.path());
+    assert_eq!(
+        crate::state::UpdateState::load(&updates),
+        Default::default()
+    );
+}
+
+// ---------- pending install persistence ----------
+
+#[test]
+fn pending_install_survives_restart_and_is_reverified() {
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let u = updater(&srv.base, "0.1.0", tmp.path());
+    let first = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap();
+    let path = first.path().to_path_buf();
+    drop(first); // e.g. the app crashed before exiting
+
+    // Next start: cleanup keeps the pending dir, resume re-verifies it.
+    let u2 = updater(&srv.base, "0.1.0", tmp.path());
+    let resumed = u2.resume_pending().unwrap().expect("resumed");
+    crate::cleanup_stale_downloads(tmp.path());
+    assert_eq!(resumed.path(), path);
+    assert!(path.exists());
+    drop(resumed);
+
+    // Tampered file: resume refuses and deletes it.
+    std::fs::write(&path, b"MZ evil").unwrap();
+    assert!(u2.resume_pending().unwrap().is_none());
+    assert!(!path.exists());
+    assert_eq!(run_dirs(tmp.path()), 0);
+}
+
+#[test]
+fn pending_install_is_dropped_once_current() {
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let u = updater(&srv.base, "0.1.0", tmp.path());
+    let path = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap()
+        .path()
+        .to_path_buf();
+    let u2 = updater(&srv.base, "0.2.0", tmp.path());
+    assert!(u2.resume_pending().unwrap().is_none());
+    assert!(!path.exists());
+}
+
+// ---------- stalled connections ----------
+
+/// Raw server: sends headers + `first` bytes of a `declared`-byte body, then
+/// stalls for `stall`.
+fn stalling_server(declared: usize, first: &'static [u8], stall: Duration) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(first);
+                let _ = stream.flush();
+                thread::sleep(stall);
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn stall_info(base: &str, sig_base: &str) -> UpdateInfo {
+    UpdateInfo {
+        version: "0.2.0".parse().unwrap(),
+        tag: "v0.2.0".into(),
+        title: None,
+        notes: String::new(),
+        html_url: None,
+        published_at: None,
+        installer: crate::ReleaseAsset {
+            name: "Flowy_0.2.0_x64-setup.exe".into(),
+            url: format!("{base}/installer"),
+            size: 1000,
+            sha256: None,
+        },
+        signature: Some(crate::ReleaseAsset {
+            name: "Flowy_0.2.0_x64-setup.exe.sig".into(),
+            url: format!("{sig_base}/sig"),
+            size: 500,
+            sha256: None,
+        }),
+    }
+}
+
+fn sig_server() -> TestServer {
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    serve(move |_, _| ok(sig.clone()))
+}
+
+use std::time::{Duration, Instant};
+
+#[test]
+fn idle_connection_times_out() {
+    let base = stalling_server(1000, b"MZ partial", Duration::from_secs(5));
+    let sig = sig_server();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut u = updater(&sig.base, "0.1.0", tmp.path());
+    u.idle_timeout = Duration::from_millis(300);
+    let started = Instant::now();
+    let err = u
+        .download(&stall_info(&base, &sig.base), &CancelToken::new(), |_| {})
+        .unwrap_err();
+    assert!(matches!(err, UpdateError::Network(_)), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(run_dirs(tmp.path()), 0);
+}
+
+#[test]
+fn cancel_aborts_in_flight_read() {
+    let base = stalling_server(1000, b"MZ partial", Duration::from_secs(10));
+    let sig = sig_server();
+    let tmp = tempfile::tempdir().unwrap();
+    let u = updater(&sig.base, "0.1.0", tmp.path());
+    let token = CancelToken::new();
+    let remote = token.clone();
+    let canceller = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        remote.cancel();
+    });
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    let err = u
+        .download(&stall_info(&base, &sig.base), &token, |e| seen.push(e))
+        .unwrap_err();
+    canceller.join().unwrap();
+    assert!(matches!(err, UpdateError::Cancelled), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(!seen.is_empty(), "download had started");
+    assert_eq!(run_dirs(tmp.path()), 0);
+}
+
+// ---------- helper (--apply-update) ----------
+
+fn downloaded(tmp: &Path) -> (TestServer, crate::VerifiedInstaller) {
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let u = updater(&srv.base, "0.1.0", tmp);
+    let v = u
+        .download(&available(&u), &CancelToken::new(), |_| {})
+        .unwrap();
+    (srv, v)
+}
+
+fn request(path: &Path) -> crate::install::ApplyRequest {
+    crate::install::ApplyRequest {
+        installer: path.to_path_buf(),
+        wait_pid: 1,
+        ui: crate::InstallerUi::Silent,
+        restart: false,
+    }
+}
+
+#[test]
+fn helper_verifies_then_launches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let mut launched = None;
+    crate::install::run_apply(
+        &request(&path),
+        "0.1.0",
+        tmp.path(),
+        &[test_pub(0)],
+        |_, _| true,
+        |p, _, args| {
+            launched = Some((p.to_path_buf(), args.join(" ")));
+            Ok(())
+        },
+    )
+    .expect("applied");
+    let (p, args) = launched.unwrap();
+    assert_eq!(std::fs::canonicalize(&path).unwrap(), p);
+    assert_eq!(args, "/S");
+}
+
+#[test]
+fn helper_refuses_hostile_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    let never = |_: &Path, _: &Path, _: &[&str]| -> crate::Result<()> { panic!("must not launch") };
+    // Same or newer app version: no downgrade/reinstall.
+    let err = crate::install::run_apply(
+        &request(&path),
+        "0.2.0",
+        tmp.path(),
+        &[test_pub(0)],
+        |_, _| true,
+        never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, UpdateError::InvalidMetadata(_)), "{err:?}");
+    // App did not exit in time.
+    let err = crate::install::run_apply(
+        &request(&path),
+        "0.1.0",
+        tmp.path(),
+        &[test_pub(0)],
+        |_, _| false,
+        never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, UpdateError::Launch(_)), "{err:?}");
+    // Unknown key.
+    let err = crate::install::run_apply(
+        &request(&path),
+        "0.1.0",
+        tmp.path(),
+        &[test_pub(1)],
+        |_, _| true,
+        never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
+    // A correctly signed file outside updates/run-*.
+    let outside = tmp.path().join("Flowy_0.2.0_x64-setup.exe");
+    std::fs::copy(&path, &outside).unwrap();
+    std::fs::copy(
+        crate::verify::sig_path(&path),
+        crate::verify::sig_path(&outside),
+    )
+    .unwrap();
+    let err = crate::install::run_apply(
+        &request(&outside),
+        "0.1.0",
+        tmp.path(),
+        &[test_pub(0)],
+        |_, _| true,
+        never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, UpdateError::InvalidDataDir), "{err:?}");
+    // Tampered bytes.
+    std::fs::write(&path, b"MZ evil").unwrap();
+    let err = crate::install::run_apply(
+        &request(&path),
+        "0.1.0",
+        tmp.path(),
+        &[test_pub(0)],
+        |_, _| true,
+        never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn helper_args_roundtrip() {
+    use crate::install::{helper_args, parse_apply_args};
+    let p = Path::new(r"C:\x\run-1\Flowy_0.2.0_x64-setup.exe");
+    let mut argv = vec![std::ffi::OsString::from("flowy.exe")];
+    argv.extend(helper_args(p, 42, crate::InstallerUi::Passive, true));
+    let req = parse_apply_args(&argv).unwrap().unwrap();
+    assert_eq!(req.installer, p);
+    assert_eq!(req.wait_pid, 42);
+    assert_eq!(req.ui, crate::InstallerUi::Passive);
+    assert!(req.restart);
+    assert!(parse_apply_args(&["flowy.exe".into()]).is_none());
+    assert!(
+        parse_apply_args(&["flowy.exe".into(), "--apply-update".into()])
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn failed_helper_launch_returns_the_installer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let err = v
+        .launch_with_helper(
+            &tmp.path().join("does-not-exist.exe"),
+            crate::InstallerUi::Passive,
+            true,
+        )
+        .unwrap_err();
+    assert!(matches!(err.error, UpdateError::Launch(_)));
+    assert_eq!(err.installer.path(), path);
+    #[cfg(windows)]
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+    // No attempt recorded, so the version is not deferred.
+    assert!(
+        crate::state::UpdateState::load(&tmp.path().join("updates"))
+            .attempt
+            .is_none()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn helper_lock_coexists_with_app_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let second = crate::verify::open_locked(&path).expect("helper lock while app holds one");
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+    drop(v);
+    // The helper's lock alone still blocks writers once the app is gone.
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+    assert!(std::fs::remove_file(&path).is_err());
+    drop(second);
+}
+
+#[cfg(windows)]
+#[test]
+fn wait_for_pid_behaviour() {
+    use crate::install::wait_for_pid;
+    // Our own process does not exit: times out.
+    assert!(!wait_for_pid(
+        std::process::id(),
+        Duration::from_millis(100)
+    ));
+    // A process that already exited (pid no longer valid): returns at once.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    drop(child);
+    assert!(wait_for_pid(pid, Duration::from_secs(5)));
 }

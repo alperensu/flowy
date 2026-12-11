@@ -19,6 +19,8 @@ pub enum UpdateError {
     RateLimited {
         /// Unix time at which the limit resets, if GitHub said so.
         reset_unix: Option<u64>,
+        /// `Retry-After` in seconds (secondary rate limit), if sent.
+        retry_after_secs: Option<u64>,
     },
     /// Any other non-success status code.
     #[error("Güncelleme sunucusu beklenmeyen bir yanıt verdi (HTTP {0})")]

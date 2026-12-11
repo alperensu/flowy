@@ -29,6 +29,29 @@ $name = Split-Path -Leaf $installerPath
 if ($name -notmatch '^Flowy_\d+\.\d+\.\d+_x64-setup\.exe$') {
     throw "Beklenmeyen dosya adı: $name (Flowy_<sürüm>_x64-setup.exe olmalı; ön sürüm ve +build ekleri otomatik güncellemede yok sayılır)."
 }
+$nameVersion = $name -replace '^Flowy_(\d+\.\d+\.\d+)_x64-setup\.exe$', '$1'
+# A mismatch would make installs report the old version and re-offer the
+# update forever, so the asset-name version must equal what was built.
+$appVersion = Get-AppVersion $repo
+if ($appVersion -ne $nameVersion) {
+    throw "Sürüm uyuşmuyor: dosya adı $nameVersion, flowy-app (Cargo) $appVersion. Önce workspace sürümünü güncelleyip yeniden paketleyin."
+}
+$stamped = Get-StampedVersion $installerPath
+if ($stamped -and ($stamped -ne $nameVersion)) {
+    throw "Sürüm uyuşmuyor: kurulum dosyasının sürüm bilgisi $stamped, dosya adı $nameVersion."
+}
+$appExe = Join-Path $repo 'target\release\flowy-app.exe'
+if (Test-Path -LiteralPath $appExe) {
+    $exeVersion = Get-StampedVersion $appExe
+    if ($exeVersion -and ($exeVersion -ne $nameVersion)) {
+        throw "Sürüm uyuşmuyor: target\release\flowy-app.exe $exeVersion, dosya adı $nameVersion (eski derleme mi paketlendi?)."
+    }
+}
+$checked = @("Cargo flowy-app $appVersion")
+if ($stamped) { $checked += "kurulum sürüm bilgisi $stamped" } else { $checked += 'kurulum sürüm bilgisi yok' }
+if ($exeVersion) { $checked += "flowy-app.exe $exeVersion" }
+Write-Host ("Sürüm denetimi: " + ($checked -join ', '))
+
 if (-not (Test-Path -LiteralPath $SecretKeyPath)) {
     throw "Gizli anahtar bulunamadı: $SecretKeyPath (önce gen-update-key.ps1)."
 }

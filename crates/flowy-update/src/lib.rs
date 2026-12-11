@@ -22,6 +22,7 @@ mod keys;
 mod net;
 pub mod policy;
 mod release;
+mod state;
 mod verify;
 
 #[cfg(test)]
@@ -29,7 +30,7 @@ mod tests;
 
 use std::borrow::Cow;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -40,8 +41,9 @@ use serde::{Deserialize, Serialize};
 use error::short;
 pub use error::{Result, UpdateError};
 pub use install::{
-    InstallerUi, NSIS_PASSIVE_ARG, NSIS_RESTART_ARG, NSIS_SILENT_ARG, VerifiedInstaller,
-    cleanup_stale_downloads, installer_args,
+    APPLY_UPDATE_ARG, EXIT_DEADLINE, INSTALLER_UI_ARG, InstallerUi, LaunchError, LaunchedInstaller,
+    NSIS_PASSIVE_ARG, NSIS_RESTART_ARG, NSIS_SILENT_ARG, RESTART_ARG, VerifiedInstaller,
+    WAIT_PID_ARG, apply_pending_update_and_exit, cleanup_stale_downloads, installer_args,
 };
 pub use keys::{EMBEDDED_PUBLIC_KEYS, REVOKED_PUBLIC_KEYS, is_revoked_public_key};
 pub use net::{ALLOWED_HOSTS, LATEST_RELEASE_API};
@@ -51,10 +53,14 @@ pub use release::{
     SIGNATURE_SUFFIX, UpdateInfo, installer_asset_name,
 };
 pub use semver::Version;
-pub use verify::{DownloadProgress, MAX_INSTALLER_BYTES, MAX_SIGNATURE_BYTES};
+pub use state::{FAILED_INSTALL_BACKOFF, INSTALL_GRACE};
+pub use verify::{
+    CancelToken, DownloadEvent, IDLE_TIMEOUT, MAX_INSTALLER_BYTES, MAX_SIGNATURE_BYTES,
+};
 
-use net::{Endpoints, build_client, map_reqwest};
+use net::{Endpoints, build_async_client, build_client, map_reqwest};
 use release::{GithubRelease, evaluate};
+use state::{UpdateState, now_unix};
 
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
@@ -81,6 +87,8 @@ pub struct Updater {
     data_dir: PathBuf,
     endpoints: Endpoints,
     client: reqwest::blocking::Client,
+    async_client: reqwest::Client,
+    idle_timeout: Duration,
     public_keys: Vec<Cow<'static, str>>,
     cache: Mutex<Option<ReleaseCache>>,
     /// Serialises downloads so stale-run cleanup never races a live one.
@@ -123,15 +131,87 @@ impl Updater {
         })?;
         current.build = semver::BuildMetadata::EMPTY;
         let client = build_client(&endpoints)?;
-        Ok(Self {
+        let async_client = build_async_client(&endpoints)?;
+        let updater = Self {
             current,
             data_dir,
             endpoints,
             client,
+            async_client,
+            idle_timeout: verify::IDLE_TIMEOUT,
             public_keys,
             cache: Mutex::new(None),
             download_lock: Mutex::new(()),
-        })
+        };
+        updater.reconcile_state();
+        Ok(updater)
+    }
+
+    /// Settles the persisted state against the running version: a finished
+    /// install clears it, a launched-but-not-applied one becomes "failed"
+    /// (backed off for [`FAILED_INSTALL_BACKOFF`]), stale pending files go.
+    fn reconcile_state(&self) {
+        let updates = self.data_dir.join(install::UPDATES_DIR);
+        if !updates.is_dir() {
+            return;
+        }
+        let mut st = UpdateState::load(&updates);
+        if st.reconcile(&self.current, now_unix(), &updates) {
+            let _ = st.save(&updates);
+        }
+    }
+
+    /// `data_dir/updates`, created if missing; refuses links.
+    pub(crate) fn updates_dir(&self) -> Result<PathBuf> {
+        let updates = self.data_dir.join(install::UPDATES_DIR);
+        std::fs::create_dir_all(&updates)?;
+        // A junction/symlink here could redirect the run dir elsewhere.
+        for dir in [&self.data_dir, &updates] {
+            if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+                return Err(UpdateError::InvalidDataDir);
+            }
+        }
+        Ok(updates)
+    }
+
+    /// Returns the installer downloaded in an earlier session (e.g. "install
+    /// on exit" that never ran because the app crashed), after locking it and
+    /// verifying its signature and SHA-256 again. Invalid or outdated files are
+    /// deleted and `Ok(None)` is returned. Call at startup, before
+    /// [`cleanup_stale_downloads`].
+    pub fn resume_pending(&self) -> Result<Option<VerifiedInstaller>> {
+        // A missing key is a configuration problem, not a bad file.
+        keys::load_keys(&self.public_keys)?;
+        let updates = self.updates_dir()?;
+        let mut st = UpdateState::load(&updates);
+        let Some(pending) = st.pending.clone() else {
+            return Ok(None);
+        };
+        let now = now_unix();
+        let usable = pending
+            .version()
+            .is_some_and(|v| v > self.current && st.deferred_until(&v, now).is_none());
+        let path = pending.path(&updates).filter(|_| usable);
+        let verified = path.as_ref().and_then(|path| {
+            let lock = verify::open_locked(path).ok()?;
+            let (version, sha) = verify::verify_on_disk(&lock, path, &self.public_keys).ok()?;
+            let expected = verify::parse_hex32(&pending.sha256)?;
+            (sha == expected && Some(&version) == pending.version().as_ref())
+                .then_some((lock, version))
+        });
+        match (verified, path) {
+            (Some((lock, version)), Some(path)) => {
+                let run_dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                Ok(Some(VerifiedInstaller::new(
+                    path, run_dir, updates, version, lock,
+                )))
+            }
+            _ => {
+                st.drop_pending(&updates);
+                let _ = st.save(&updates);
+                Ok(None)
+            }
+        }
     }
 
     /// Version this updater compares against.
@@ -160,7 +240,27 @@ impl Updater {
 
     /// Asks GitHub for the latest stable release (one API request, conditional
     /// on the cached ETag). Drafts, prereleases and pre-release tags are ignored.
+    ///
+    /// With the placeholder key this returns [`UpdateError::KeyNotConfigured`]
+    /// without any network access.
     pub fn check(&self) -> Result<CheckOutcome> {
+        keys::load_keys(&self.public_keys)?;
+        let outcome = self.check_remote()?;
+        let CheckOutcome::Available(info) = &outcome else {
+            return Ok(outcome);
+        };
+        let updates = self.data_dir.join(install::UPDATES_DIR);
+        let st = UpdateState::load(&updates);
+        Ok(match st.deferred_until(&info.version, now_unix()) {
+            Some(retry_after_unix) => CheckOutcome::Deferred {
+                version: info.version.clone(),
+                retry_after_unix,
+            },
+            None => outcome,
+        })
+    }
+
+    fn check_remote(&self) -> Result<CheckOutcome> {
         let url = self.endpoints.parse_checked(&self.endpoints.api_url)?;
         let cached_etag = self
             .cache
@@ -196,12 +296,16 @@ impl Updater {
         if status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && is_rate_limited(resp.headers()))
         {
-            let reset_unix = resp
-                .headers()
-                .get("x-ratelimit-reset")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse().ok());
-            return Err(UpdateError::RateLimited { reset_unix });
+            let header = |name: &str| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+            };
+            return Err(UpdateError::RateLimited {
+                reset_unix: header("x-ratelimit-reset"),
+                retry_after_secs: header("retry-after"),
+            });
         }
         if !status.is_success() {
             return Err(UpdateError::HttpStatus(status.as_u16()));

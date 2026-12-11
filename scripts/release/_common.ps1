@@ -111,3 +111,27 @@ function Test-InsideGitWorkTree([string]$Dir) {
     $null = & git -C $Dir rev-parse --is-inside-work-tree 2>$null
     return ($LASTEXITCODE -eq 0)
 }
+
+function Get-AppVersion([string]$Repo) {
+    # Version cargo will stamp into flowy-app (CARGO_PKG_VERSION).
+    $ErrorActionPreference = 'Continue'
+    Push-Location $Repo
+    try {
+        $json = cargo metadata --locked --no-deps --format-version 1 2>$null
+        if ($LASTEXITCODE -ne 0) { throw "cargo metadata başarısız (çıkış kodu $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+    $pkg = ($json | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'flowy-app' } | Select-Object -First 1
+    if (-not $pkg) { throw 'flowy-app paketi bulunamadı.' }
+    return $pkg.version
+}
+
+function Get-StampedVersion([string]$Path) {
+    # X.Y.Z from the PE version resource, or $null if the file has none.
+    $info = (Get-Item -LiteralPath $Path).VersionInfo
+    foreach ($v in @($info.ProductVersion, $info.FileVersion)) {
+        if ($v -and ($v -match '^\s*v?(\d+)\.(\d+)\.(\d+)')) { return "$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    }
+    return $null
+}
