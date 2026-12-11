@@ -122,3 +122,27 @@ fn shuffle_pushes_recent_tracks_to_the_end() {
     let tail: HashSet<&str> = up[up.len() - 2..].iter().map(|s| s.as_str()).collect();
     assert_eq!(tail, ["t1", "t2"].into_iter().collect());
 }
+
+#[test]
+fn skip_advances_even_under_repeat_one() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.set_repeat(RepeatMode::One);
+    assert_eq!(q.skip().unwrap().id, "t1");
+    assert_eq!(q.repeat(), RepeatMode::One);
+    assert_eq!(q.next().unwrap().id, "t1");
+}
+
+#[test]
+fn removed_and_cleared_tracks_do_not_return_when_shuffle_toggles() {
+    let mut q = Queue::with_seed(3);
+    ctx(&mut q, 6, 0);
+    q.remove_upcoming(0); // t1
+    q.set_shuffle(true, &HashSet::new());
+    assert!(!ids(&q.upcoming()).contains(&"t1".to_string()));
+    q.set_shuffle(false, &HashSet::new());
+    assert_eq!(ids(&q.upcoming()), ["t2", "t3", "t4", "t5"]);
+    q.clear_upcoming();
+    q.set_shuffle(true, &HashSet::new());
+    assert!(q.upcoming().is_empty());
+}

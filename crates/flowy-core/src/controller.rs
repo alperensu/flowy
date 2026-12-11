@@ -69,6 +69,7 @@ enum Internal {
         lyrics: Option<Lyrics>,
     },
     Radio {
+        epoch: u64,
         seed: Track,
         result: ProviderResult<Vec<Track>>,
     },
@@ -103,6 +104,14 @@ pub struct Controller {
     /// Key of the track whose stream sits in the engine's preload slot.
     preload_key: Option<String>,
     skips: u32,
+    /// Bumped for every Load, expiry reload and new track (guards in-flight preloads).
+    preload_epoch: u64,
+    /// Bumped when the user starts something new (guards late radio results).
+    radio_epoch: u64,
+    /// A stream resolution for the current track is in flight.
+    resolving: bool,
+    /// Last non-stopped engine state; decides autoplay after a stream expiry.
+    last_active: PlaybackState,
 }
 
 struct Wiring {
@@ -210,6 +219,10 @@ impl Controller {
             near_end_seen: false,
             preload_key: None,
             skips: 0,
+            preload_epoch: 0,
+            radio_epoch: 0,
+            resolving: false,
+            last_active: PlaybackState::Playing,
         };
         (
             Wiring {
@@ -306,11 +319,13 @@ impl Controller {
                 if start >= tracks.len() {
                     return;
                 }
+                self.radio_epoch += 1;
                 self.queue.set_context(tracks, start, source);
                 self.skips = 0;
                 self.enter_current(true);
             }
             AppCommand::PlayTrack(t) => {
+                self.radio_epoch += 1;
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
                 self.skips = 0;
                 self.enter_current(true);
@@ -390,12 +405,18 @@ impl Controller {
         }
     }
 
-    fn start_radio(&self, seed: Track) {
+    fn start_radio(&mut self, seed: Track) {
+        self.radio_epoch += 1;
+        let epoch = self.radio_epoch;
         let meta = self.meta.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
             let result = with_timeout(RADIO_TIMEOUT, meta.radio(&seed.id)).await;
-            let _ = tx.send(Internal::Radio { seed, result });
+            let _ = tx.send(Internal::Radio {
+                epoch,
+                seed,
+                result,
+            });
         });
     }
 
@@ -448,9 +469,10 @@ impl Controller {
 
     // ---- track flow -----------------------------------------------------------------------
 
-    /// Moves to the next queue track and loads it (stops at the end of the queue).
+    /// Skips to the next queue track and loads it (stops at the end of the queue).
     fn advance(&mut self) {
-        match self.queue.next() {
+        // Manual skips (and unplayable-track skips) ignore Repeat One.
+        match self.queue.skip() {
             Some(_) => self.enter_current(true),
             None => {
                 self.sink.send(PlayerCommand::Stop);
@@ -475,6 +497,8 @@ impl Controller {
         self.duration_ms = track.duration_ms;
         self.near_end_seen = false;
         self.preload_key = None;
+        self.preload_epoch += 1;
+        self.last_active = PlaybackState::Playing;
         self.liked = self
             .store
             .is_liked(&track.provider, &track.id)
@@ -484,11 +508,12 @@ impl Controller {
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
         if load {
-            self.spawn_resolve(track, 0);
+            self.spawn_resolve(track, 0, true);
         }
     }
 
-    fn spawn_resolve(&self, track: Track, start_ms: u64) {
+    fn spawn_resolve(&mut self, track: Track, start_ms: u64, autoplay: bool) {
+        self.resolving = true;
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
@@ -497,7 +522,7 @@ impl Controller {
             let _ = tx.send(Internal::Resolved {
                 epoch,
                 start_ms,
-                autoplay: true,
+                autoplay,
                 result,
             });
         });
@@ -525,7 +550,7 @@ impl Controller {
         };
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
-        let epoch = self.track_gen;
+        let epoch = self.preload_epoch;
         let key = track_key(&next);
         tokio::spawn(async move {
             let result = with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await;
@@ -564,6 +589,9 @@ impl Controller {
         match ev {
             PlayerEvent::State(s) => {
                 self.state = s;
+                if s != PlaybackState::Stopped {
+                    self.last_active = s;
+                }
                 self.emit_now_playing();
             }
             PlayerEvent::Position { ms, duration_ms } => self.on_position(ms, duration_ms),
@@ -578,19 +606,33 @@ impl Controller {
                 let Some(track) = self.queue.current().cloned() else {
                     return;
                 };
+                // An expiry that arrives while a new track is still being resolved belongs to
+                // the previous track.
+                if self.resolving {
+                    return;
+                }
                 self.load_gen += 1;
+                self.preload_epoch += 1;
                 self.preload_key = None;
                 self.near_end_seen = false;
                 self.last_pos = at_ms;
                 self.position_ms = at_ms;
-                self.spawn_resolve(track, at_ms);
+                let autoplay = self.last_active != PlaybackState::Paused;
+                self.spawn_resolve(track, at_ms, autoplay);
             }
-            PlayerEvent::Error(_) => self.toast("Oynatma sırasında bir hata oluştu"),
+            PlayerEvent::Error(_) => {
+                // The engine stopped on this track; skip it like an unplayable one.
+                if self.queue.current().is_some() && !self.resolving {
+                    self.on_unplayable();
+                }
+            }
             PlayerEvent::Buffering(_) | PlayerEvent::DeviceChanged => {}
         }
     }
 
     fn on_position(&mut self, ms: u64, duration_ms: Option<u64>) {
+        // Real playback progress ends a run of failed tracks.
+        self.skips = 0;
         if ms >= self.last_pos && ms - self.last_pos <= MAX_LISTEN_STEP_MS {
             self.listened_ms += ms - self.last_pos;
         }
@@ -626,10 +668,19 @@ impl Controller {
             self.sleep = SleepState::Off;
             self.sink.send(PlayerCommand::Pause);
             self.emit(CoreEvent::SleepTimerChanged(None));
-            // The next track becomes current but is not loaded; Play loads it.
+            // The next track becomes current but is not loaded; Play loads it. If a preload had
+            // already been sent, the engine swapped to it and holds it paused.
+            let preloaded = self
+                .queue
+                .peek_next()
+                .is_some_and(|t| self.preload_key.as_deref() == Some(track_key(&t).as_str()));
             if self.queue.next().is_some() {
                 self.enter_current(false);
-                self.state = PlaybackState::Stopped;
+                self.state = if preloaded {
+                    PlaybackState::Paused
+                } else {
+                    PlaybackState::Stopped
+                };
                 self.emit_now_playing();
             }
             return;
@@ -659,10 +710,10 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
+                self.resolving = false;
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
-                            self.skips = 0;
                             self.sink.send(PlayerCommand::Load {
                                 stream,
                                 start_ms,
@@ -674,11 +725,18 @@ impl Controller {
                     Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable) => {
                         self.on_unplayable()
                     }
-                    Err(_) => self.toast("Şarkı yüklenemedi, bağlantını kontrol et"),
+                    Err(_) => {
+                        // Do not leave the previous track playing under the new title; the new
+                        // track stays selected so Play retries.
+                        self.sink.send(PlayerCommand::Stop);
+                        self.state = PlaybackState::Stopped;
+                        self.emit_now_playing();
+                        self.toast("Şarkı yüklenemedi, bağlantını kontrol et");
+                    }
                 }
             }
             Internal::Preload { epoch, key, result } => {
-                if epoch != self.track_gen
+                if epoch != self.preload_epoch
                     || self.queue.peek_next().map(|t| track_key(&t)).as_deref()
                         != Some(key.as_str())
                 {
@@ -696,7 +754,12 @@ impl Controller {
                     self.emit(CoreEvent::Lyrics(lyrics));
                 }
             }
-            Internal::Radio { seed, result } => match result {
+            Internal::Radio {
+                epoch,
+                seed,
+                result,
+            } => match result {
+                _ if epoch != self.radio_epoch => {}
                 Ok(mut tracks) if !tracks.is_empty() => {
                     let seed_key = track_key(&seed);
                     tracks.retain(|t| track_key(t) != seed_key);

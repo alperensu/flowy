@@ -88,6 +88,7 @@ impl RecordingSink {
 pub struct FakeAudio {
     pub results: Mutex<HashMap<String, ProviderResult<Vec<AudioStream>>>>,
     pub calls: Mutex<Vec<String>>,
+    pub delays: Mutex<HashMap<String, Duration>>,
 }
 
 impl FakeAudio {
@@ -96,6 +97,7 @@ impl FakeAudio {
         Arc::new(FakeAudio {
             results: Mutex::new(HashMap::new()),
             calls: Mutex::new(vec![]),
+            delays: Mutex::new(HashMap::new()),
         })
     }
 
@@ -104,6 +106,10 @@ impl FakeAudio {
             .lock()
             .unwrap()
             .insert(id.into(), Err(ProviderError::new(kind, "fake")));
+    }
+
+    pub fn delay(&self, id: &str, d: Duration) {
+        self.delays.lock().unwrap().insert(id.into(), d);
     }
 
     pub fn calls_for(&self, id: &str) -> usize {
@@ -124,6 +130,10 @@ impl AudioProvider for FakeAudio {
 
     async fn resolve_streams(&self, t: &Track) -> ProviderResult<Vec<AudioStream>> {
         self.calls.lock().unwrap().push(t.id.clone());
+        let delay = self.delays.lock().unwrap().get(&t.id).copied();
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         if let Some(r) = self.results.lock().unwrap().get(&t.id) {
             return r.clone();
         }

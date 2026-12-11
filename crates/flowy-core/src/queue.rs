@@ -46,6 +46,8 @@ pub struct Queue {
     /// Index into `tracks` when the current track comes from the context.
     cur_idx: Option<usize>,
     manual: VecDeque<Track>,
+    /// Context indices the user removed from the upcoming list; kept out of rebuilt orders.
+    removed: HashSet<usize>,
     history: Vec<(Track, Option<usize>)>,
     repeat: RepeatMode,
     shuffle: bool,
@@ -78,6 +80,7 @@ impl Queue {
             cur: None,
             cur_idx: None,
             manual: VecDeque::new(),
+            removed: HashSet::new(),
             history: vec![],
             repeat: RepeatMode::Off,
             shuffle: false,
@@ -106,6 +109,7 @@ impl Queue {
     /// Replaces the context and makes `tracks[start]` current. Manually added tracks are kept.
     pub fn set_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
         self.history.clear();
+        self.removed.clear();
         self.source = Some(source);
         if start >= tracks.len() {
             self.tracks.clear();
@@ -124,8 +128,8 @@ impl Queue {
     fn rebuild_order(&mut self, first: Option<usize>) {
         let n = self.tracks.len();
         if !self.shuffle {
-            self.order = (0..n).collect();
-            self.next_ctx = first.map_or(0, |i| i + 1);
+            self.order = (0..n).filter(|i| !self.removed.contains(i)).collect();
+            self.next_ctx = first.and_then(|f| self.pos_of(f)).map_or(0, |p| p + 1);
             return;
         }
         let ids: Vec<String> = self.tracks.iter().map(track_key).collect();
@@ -135,6 +139,7 @@ impl Queue {
             .map(|t| t.artists.first().map(|a| a.name.clone()))
             .collect();
         let mut perm = shuffle_spread(&ids, &artists, &self.recent, &mut self.rng);
+        perm.retain(|i| !self.removed.contains(i));
         match first {
             Some(f) => {
                 perm.retain(|&i| i != f);
@@ -206,6 +211,17 @@ impl Queue {
         Some(track)
     }
 
+    /// Like [`Queue::next`], but a manual skip: Repeat One does not keep the same track.
+    pub fn skip(&mut self) -> Option<Track> {
+        if self.repeat != RepeatMode::One {
+            return self.next();
+        }
+        self.repeat = RepeatMode::Off;
+        let t = self.next();
+        self.repeat = RepeatMode::One;
+        t
+    }
+
     /// Goes back to the previously played track. Whether to restart the current track instead
     /// (position > 3 s) is the controller's decision.
     pub fn prev(&mut self) -> Option<Track> {
@@ -252,7 +268,8 @@ impl Queue {
         if i < m {
             self.manual.remove(i);
         } else if self.next_ctx + (i - m) < self.order.len() {
-            self.order.remove(self.next_ctx + (i - m));
+            let idx = self.order.remove(self.next_ctx + (i - m));
+            self.removed.insert(idx);
         }
     }
 
@@ -271,6 +288,10 @@ impl Queue {
         };
         let m = self.manual.len();
         if to < m {
+            if let Some(i) = ctx_idx {
+                // Now a manual entry; the context must not bring it back.
+                self.removed.insert(i);
+            }
             let t = manual_track.unwrap_or_else(|| self.tracks[ctx_idx.expect("ctx")].clone());
             self.manual.insert(to, t);
         } else {
@@ -289,6 +310,8 @@ impl Queue {
 
     pub fn clear_upcoming(&mut self) {
         self.manual.clear();
+        self.removed
+            .extend(self.order.iter().skip(self.next_ctx).copied());
         self.next_ctx = self.order.len();
     }
 
@@ -310,7 +333,9 @@ impl Queue {
         }
         self.rebuild_order(self.cur_idx);
         if !on && self.cur_idx.is_none() {
-            self.next_ctx = resume.unwrap_or(self.order.len());
+            self.next_ctx = resume
+                .and_then(|r| self.pos_of(r))
+                .unwrap_or(self.order.len());
         }
     }
 }
