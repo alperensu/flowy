@@ -119,3 +119,84 @@ async fn next_under_repeat_one_loads_the_following_track() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(sink.loads(), ["https://fake/a.m4a", "https://fake/b.m4a"]);
 }
+
+/// Lets the bridge thread hand pending player events to the core (paused tokio time does not
+/// wait for other threads).
+async fn settle() {
+    std::thread::sleep(Duration::from_millis(60));
+    tokio::task::yield_now().await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
+fn expired(tx: &crossbeam_channel::Sender<flowy_audio::PlayerEvent>, at_ms: u64) {
+    tx.send(flowy_audio::PlayerEvent::StreamExpired { at_ms })
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn persistent_expiry_backs_off_then_skips() {
+    let (h, ev, sink, tx) = spawn_core(FakeAudio::new());
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    assert_eq!(sink.loads().len(), 1);
+    // 1 s, 3 s, 9 s backoff; nothing happens before the delay is over.
+    for (n, delay_ms) in [(2usize, 1000u64), (3, 3000), (4, 9000)] {
+        expired(&tx, 1000);
+        settle().await;
+        tokio::time::sleep(Duration::from_millis(delay_ms - 200)).await;
+        assert_eq!(sink.loads().len(), n - 1, "loaded too early (attempt {n})");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        settle().await;
+        assert_eq!(sink.loads().len(), n, "no reload (attempt {n})");
+    }
+    // The fourth expiry exceeds the limit: toast and move on to the next track.
+    expired(&tx, 1000);
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(sink.loads().last().unwrap(), "https://fake/b.m4a");
+    assert!(ev.try_iter().any(
+        |e| matches!(e, CoreEvent::Toast(t) if t == "Bu şarkı çalınamadı, sıradakine geçiliyor")
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn track_change_cancels_a_pending_expiry_retry() {
+    let (h, _ev, sink, tx) = spawn_core(FakeAudio::new());
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    expired(&tx, 1000);
+    settle().await;
+    h.send(AppCommand::Next);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(sink.loads(), ["https://fake/a.m4a", "https://fake/b.m4a"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn thirty_seconds_of_playback_resets_the_expiry_counter() {
+    let (h, _ev, sink, tx) = spawn_core(FakeAudio::new());
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a"]));
+    settle().await;
+    // First expiry uses the 1 s step.
+    expired(&tx, 1000);
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    settle().await;
+    assert_eq!(sink.loads().len(), 2);
+    for ms in (0..=30_000u64).step_by(1000) {
+        tx.send(flowy_audio::PlayerEvent::Position {
+            ms,
+            duration_ms: Some(300_000),
+        })
+        .unwrap();
+    }
+    settle().await;
+    // Counter is back at zero: the next retry again waits only 1 s.
+    expired(&tx, 31_000);
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    settle().await;
+    assert_eq!(sink.loads().len(), 3);
+}

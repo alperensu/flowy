@@ -29,6 +29,14 @@ const HISTORY_MS: u64 = 30_000;
 const MAX_LISTEN_STEP_MS: u64 = 3000;
 /// Stop skipping unplayable tracks after this many in a row.
 const MAX_SKIPS: u32 = 5;
+/// Re-resolves allowed per track after stream expiry, with the delay before each attempt.
+const EXPIRY_BACKOFF: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(9),
+];
+/// The expiry counter resets after this much successful playback.
+const EXPIRY_RESET_MS: u64 = 30_000;
 
 /// Where the controller sends audio commands; implemented for the real engine handle and by fakes in tests.
 pub trait AudioSink: Send + Sync {
@@ -68,6 +76,12 @@ enum Internal {
         epoch: u64,
         lyrics: Option<Lyrics>,
     },
+    RetryResolve {
+        epoch: u64,
+        track: Track,
+        at_ms: u64,
+        autoplay: bool,
+    },
     Radio {
         epoch: u64,
         seed: Track,
@@ -104,6 +118,10 @@ pub struct Controller {
     /// Key of the track whose stream sits in the engine's preload slot.
     preload_key: Option<String>,
     skips: u32,
+    /// Expiry re-resolves used for the current track.
+    expiries: usize,
+    /// Playback since the last expiry reload (resets the counter at 30 s).
+    played_since_expiry: u64,
     /// Bumped for every Load, expiry reload and new track (guards in-flight preloads).
     preload_epoch: u64,
     /// Bumped when the user starts something new (guards late radio results).
@@ -220,6 +238,8 @@ impl Controller {
             near_end_seen: false,
             preload_key: None,
             skips: 0,
+            expiries: 0,
+            played_since_expiry: 0,
             preload_epoch: 0,
             radio_epoch: 0,
             engine_ready: false,
@@ -509,6 +529,8 @@ impl Controller {
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
         self.engine_ready = !load;
+        self.expiries = 0;
+        self.played_since_expiry = 0;
         if load {
             self.spawn_resolve(track, 0, true);
         }
@@ -627,7 +649,24 @@ impl Controller {
                 self.last_pos = at_ms;
                 self.position_ms = at_ms;
                 let autoplay = self.last_active != PlaybackState::Paused;
-                self.spawn_resolve(track, at_ms, autoplay);
+                // A persistent 403/410 must not hammer the server: back off, then give up.
+                let Some(&delay) = EXPIRY_BACKOFF.get(self.expiries) else {
+                    self.on_unplayable();
+                    return;
+                };
+                self.expiries += 1;
+                self.played_since_expiry = 0;
+                let tx = self.internal_tx.clone();
+                let epoch = self.load_gen;
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    let _ = tx.send(Internal::RetryResolve {
+                        epoch,
+                        track,
+                        at_ms,
+                        autoplay,
+                    });
+                });
             }
             PlayerEvent::Error(_) => {
                 // The engine stopped on this track; skip it like an unplayable one.
@@ -650,6 +689,10 @@ impl Controller {
         self.skips = 0;
         if ms >= self.last_pos && ms - self.last_pos <= MAX_LISTEN_STEP_MS {
             self.listened_ms += ms - self.last_pos;
+            self.played_since_expiry += ms - self.last_pos;
+            if self.played_since_expiry >= EXPIRY_RESET_MS {
+                self.expiries = 0;
+            }
         }
         self.last_pos = ms;
         self.position_ms = ms;
@@ -767,6 +810,17 @@ impl Controller {
             Internal::Lyrics { epoch, lyrics } => {
                 if epoch == self.track_gen {
                     self.emit(CoreEvent::Lyrics(lyrics));
+                }
+            }
+            Internal::RetryResolve {
+                epoch,
+                track,
+                at_ms,
+                autoplay,
+            } => {
+                // Dropped if the user changed track (or another load started) in the meantime.
+                if epoch == self.load_gen {
+                    self.spawn_resolve(track, at_ms, autoplay);
                 }
             }
             Internal::Radio {
