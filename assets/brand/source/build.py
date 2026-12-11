@@ -1,7 +1,8 @@
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
-exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "final.py"), encoding="utf-8").read()
-     .replace('if __name__ == "__main__":', 'if False:'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from final import *
+import v2
 
 REPO = sys.argv[1]
 B = os.path.join(REPO, "assets", "brand")
@@ -53,10 +54,20 @@ for name, (label, body) in CONCEPTS.items():
     y += 556
 sheet.save(os.path.join(B, "concepts", "overview.png"))
 
+V2_LABELS = {
+    "a": "v2-a  kıvrım 130°, düz çubuk gövdeden kıvrımın altına (elendi: ₣ / kutu okunuyor)",
+    "b": "v2-b  kıvrım 100°, sağa incelen su çizgisi (elendi: kapalı iç alan, ₣)",
+    "c": "v2-c  tek çizgi: su çizgisi -> gövdeye kavisle yukarı -> açık sırt (SEÇİLEN)",
+    "d": "v2-d  gövde + sırt, çubuk gövdeden kavisle sağa (elendi: E / Ꞓ okunuyor)",
+}
+for n in V2_LABELS:
+    w(f"concepts/v2-{n}.svg", v2.mark_svg(n, AMBER))
+v2.sheet(list(V2_LABELS), V2_LABELS, os.path.join(B, "concepts", "overview-v2.png"))
+
 # ---------- final mark ----------
-w("flowy-mark.svg", HEAD + mark_paths(52, 62, AMBER) + "</svg>")
-w("flowy-mark-mono.svg", HEAD + mark_paths(52, 62, "currentColor") + "</svg>")
-w("flowy-mark-small.svg", HEAD + mark_paths(64, 58, "currentColor") + "</svg>")
+w("flowy-mark.svg", HEAD + mark_paths(SW, AMBER) + "</svg>")
+w("flowy-mark-mono.svg", HEAD + mark_paths(SW, "currentColor") + "</svg>")
+w("flowy-mark-small.svg", HEAD + mark_paths(64, "currentColor") + "</svg>")
 
 lock_dark, lw, lh = lockup_svg("#F2F1EE", AMBER, 24)
 lock_light, _, _ = lockup_svg(INK, DEEP, 24)
@@ -67,11 +78,7 @@ w("flowy-wordmark-mono.svg", lock_mono)
 
 # ---------- app icon ----------
 def icon_svg(sz):
-    if sz <= 24:
-        return tile_svg(70, 56, 0.70)
-    if sz <= 32:
-        return tile_svg(64, 58, 0.66)
-    return tile_svg(52, 62, 0.62)
+    return tile_svg(small_sw(sz), 0.68 if sz <= 32 else 0.62)
 w("icon/flowy-icon.svg", icon_svg(512))
 w("icon/flowy-icon-small.svg", icon_svg(16))
 for sz in (512, 256, 128, 64, 32, 16):
@@ -84,7 +91,7 @@ imgs[-1].save(os.path.join(B, "icon", "flowy.ico"), format="ICO",
 # ---------- review renders of final mark ----------
 for bg, col, tag in ((INK, AMBER, "dark"), (LIGHT, DEEP, "light")):
     for sz in (512, 64, 32, 16):
-        render(HEAD + mark_paths(52, 62, col) + "</svg>", sz, bg=bg).save(
+        render(HEAD + mark_paths(small_sw(sz), col) + "</svg>", sz, bg=bg).save(
             os.path.join(B, "png", f"flowy-mark-{tag}-{sz}.png"))
 render(lock_dark, int(lw), int(lh), INK).save(os.path.join(B, "png", "flowy-wordmark-dark.png"))
 render(lock_light, int(lw), int(lh), LIGHT).save(os.path.join(B, "png", "flowy-wordmark-light.png"))
@@ -105,7 +112,7 @@ bg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="128
       '</defs>'
       '<rect width="1280" height="640" fill="#0E0F13"/><rect width="1280" height="640" fill="url(#a)"/>'
       '<rect width="1280" height="640" fill="url(#b)"/><rect width="1280" height="640" fill="url(#v)"/>'
-      f'<g transform="translate({tx:.1f} 196) scale({scale:.4f}) translate(0 320)">{inner}</g>'
+      f'<g transform="translate({tx:.1f} 190) scale({scale:.4f}) translate(24 354)">{inner}</g>'
       '</svg>')
 img = render(bg, 1280, 640).convert("RGB")
 d = ImageDraw.Draw(img, "RGBA")

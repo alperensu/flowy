@@ -1,31 +1,14 @@
 import io, sys, os, resvg_py
 from PIL import Image, ImageDraw
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from v2 import baked_c, variant, centred, small_sw, SW
 
-AMBER = "#E6B980"
-DEEP = "#9C6A2C"
-INK = "#0E0F13"
-LIGHT = "#F5F3EF"
+def mark_paths(sw=SW, color="currentColor"):
+    """Final mark: water line -> up the stem -> open crest (concept v2-c), centred in 512."""
+    return baked_c(sw, 0.80, color)
 
-def mark_paths(sw=52, curl=62, color="currentColor"):
-    # Wave-crest f. Stem x=196, hook radius 122, inner curl radius `curl`.
-    R = 122
-    cx_end = 196 + 2 * R          # 440
-    x_curl_end = cx_end - 2 * curl
-    a = f'stroke="{color}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round" fill="none"'
-    return (f'<path {a} d="M196 432 V208 A{R} {R} 0 0 1 {cx_end} 208 A{curl} {curl} 0 0 1 {x_curl_end} 208"/>'
-            f'<path {a} d="M72 316 H232"/>')
-
-def mark_svg(color, sw=52, curl=62, extra=""):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">'
-            f'{extra}{mark_paths(sw, curl, color)}</svg>')
-
-def render(svg, w, h=None, bg=None):
-    data = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h or w, background=bg)
-    return Image.open(io.BytesIO(bytes(data))).convert("RGBA")
-
-def tile_svg(sw, curl, scale):
-    # Dark ink tile with hairline glass edge, mark centred.
-    off = 256 - 256 * scale
+def tile_svg(sw=SW, inner=0.62):
+    """App icon: ink tile with a hairline glass edge, mark centred inside."""
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">'
             '<defs><linearGradient id="e" x1="0" y1="0" x2="0" y2="1">'
             '<stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>'
@@ -33,25 +16,16 @@ def tile_svg(sw, curl, scale):
             '<stop offset="1" stop-color="#FFFFFF" stop-opacity="0.10"/></linearGradient></defs>'
             '<rect x="16" y="16" width="480" height="480" rx="112" fill="#17181E"/>'
             '<rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="url(#e)" stroke-width="4"/>'
-            f'<g transform="translate({off} {off}) scale({scale})">{mark_paths(sw, curl, AMBER)}</g></svg>')
+            + baked_c(sw, inner, AMBER) + '</svg>')
 
-if __name__ == "__main__":
-    out = sys.argv[1]
-    os.makedirs(out, exist_ok=True)
-    sheet = Image.new("RGB", (1500, 700), "#555")
-    y = 10
-    for bg in ("#202020", "#F3F3F3"):
-        sheet.paste(Image.new("RGB", (1500, 340), bg), (0, y))
-        x = 10
-        for name, svg in (("tile", tile_svg(52, 62, 0.62)), ("tile-heavy", tile_svg(64, 58, 0.66)),
-                          ("bare-amber", mark_svg(AMBER)), ("bare-deep", mark_svg("#B7803F", 60, 58))):
-            for sz in (16, 24, 32):
-                im = render(svg, sz).resize((sz * 6, sz * 6), Image.NEAREST)
-                sheet.paste(im, (x, y + 20), im)
-                x += sz * 6 + 8
-            x += 20
-        y += 350
-    sheet.save(f"{out}/icon-test.png")
+AMBER = "#E6B980"
+DEEP = "#9C6A2C"
+INK = "#0E0F13"
+LIGHT = "#F5F3EF"
+
+def render(svg, w, h=None, bg=None):
+    data = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h or w, background=bg)
+    return Image.open(io.BytesIO(bytes(data))).convert("RGBA")
 
 # ---------------- wordmark ----------------
 # Monoline lowercase built on the mark's rules. Baseline y=0, x-height 180, ascender 300,
@@ -74,7 +48,6 @@ def word_paths(color="currentColor", sw=WS):
     p.append(f"M{yx+180} -180 L{yx+32.5} 115")                          # y right arm + descender
     return "".join(f'<path {a} d="{d}"/>' for d in p), yx + 195          # paths, right edge
 
-WORD_BOX = (-15, -320, None, 455)   # x, y, w(computed), h
 
 def wordmark_only_svg(color):
     paths, right = word_paths(color)
@@ -83,21 +56,18 @@ def wordmark_only_svg(color):
             f'{paths}</svg>')
 
 def lockup_svg(word_color, mark_color, pad=0):
-    # mark scaled so its visual height (398u) spans ascender->descender (~445u word units)
-    ms = 1.04
     paths, right = word_paths(word_color)
-    # mark visual box: x 46..466, y 60..458  -> scaled
-    mx0, my0 = 46 * ms, 60 * ms
-    mw, mh = 420 * ms, 398 * ms
+    msw = 44                                   # lighter mark stroke in the lockup
+    probe = render('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + mark_paths(msw, "#000") + '</svg>', 512)
+    x0, y0, x1, y1 = probe.getchannel("A").getbbox()
+    ms = 440 / (y1 - y0)                       # mark spans ascender (-315) .. descender (+125)
     gap = 130
-    wx_off = mw + gap
-    # vertical: centre of mark on word optical centre (-300..+115 => -92)
-    my_off = -92 - (my0 + mh / 2)
-    vb_x = -pad
-    vb_y = -320 - pad
+    wx_off = (x1 - x0) * ms + gap
+    my_off = -95 - (y0 + (y1 - y0) / 2) * ms   # optical centre of the word
+    vb_x, vb_y = -pad, -330 - pad
     vb_w = wx_off + right + 15 + 2 * pad
-    vb_h = 455 + 2 * pad
-    body = (f'<g transform="translate({-mx0:.1f} {my_off:.1f}) scale({ms})">{mark_paths(44, 62, mark_color)}</g>'
+    vb_h = 475 + 2 * pad
+    body = (f'<g transform="translate({-x0 * ms:.1f} {my_off:.1f}) scale({ms:.4f})">{mark_paths(msw, mark_color)}</g>'
             f'<g transform="translate({wx_off:.1f} 0)">{paths}</g>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb_x:.1f} {vb_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
             f'width="{vb_w:.0f}" height="{vb_h:.0f}">{body}</svg>'), vb_w, vb_h
