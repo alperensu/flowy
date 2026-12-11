@@ -6,7 +6,7 @@ Flowy, Windows için açık kaynaklı bir masaüstü müzik çalardır. Rust ve 
 
 Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). İki dosya var:
 
-- **`Flowy_<sürüm>_x64-setup.exe` (önerilen):** Kurulum dosyası. Yönetici izni istemez, yalnız sizin kullanıcınıza `%LOCALAPPDATA%\Flowy` altına kurar. Başlat menüsüne kısayol ekler, "Uygulamalar ve özellikler" bölümünden kaldırılabilir.
+- **`Flowy_<sürüm>_x64-setup.exe` (önerilen):** Kurulum dosyası. Yönetici izni istemez, yalnız sizin kullanıcınıza `%LOCALAPPDATA%\Flowy` altına kurar. Başlat menüsüne ve masaüstüne kısayol ekler, "Uygulamalar ve özellikler" bölümünden kaldırılabilir.
 - **`Flowy_<sürüm>_x64-portable.zip`:** Taşınabilir sürüm. Zip'i bir klasöre açıp `Flowy.exe` dosyasını çalıştırın. Yeni sürüm çıktığında kendini güncellemez; yeni zip'i elle indirmeniz gerekir.
 
 Windows 10 veya 11 (64 bit) gerekir.
@@ -28,7 +28,7 @@ Get-FileHash .\Flowy_<sürüm>_x64-setup.exe -Algorithm SHA256
 - Çalma sırası: sıradakileri taşıma, kaldırma ve temizleme
 - Kütüphane: beğenilen şarkılar, yerel çalma listeleri, filtreleme ve sıralama
 - Hızlı arama paleti (Ctrl+K)
-- Şarkılar arası geçiş (crossfade), ses düzeyini eşitleme ve ses kalitesi seçimi
+- Şarkılar arası geçiş (crossfade) ve ses düzeyini eşitleme
 - Uyku zamanlayıcısı
 - İsteğe bağlı arama kişiselleştirmesi (yalnız bilgisayarınızdaki dinleme geçmişine göre) ve gizli oturum
 - Mica ya da Acrylic saydamlık efektleri; OpenGL açılamayan bilgisayarlarda yazılımla çizim

@@ -31,7 +31,7 @@ Bu belge Flowy sürüm dosyalarının nasıl üretildiğini, güncelleme imza an
    - `cargo packager` ile NSIS kurulum dosyasını üretir:
      - kullanıcı başına kurar (`installMode: currentUser`), UAC istemez;
      - ürün adı `Flowy`;
-     - dil Türkçe, sistem dili Türkçe değilse İngilizce;
+     - diller Türkçe ve İngilizce: sistem dili bunlardan biriyse o kullanılır, değilse listedeki ilk dil (Türkçe);
      - simge `assets/brand/icon/flowy.ico`.
    - `Flowy_<sürüm>_x64-portable.zip` dosyasını üretir. İçinde `Flowy\` klasörü var: exe, DLL'ler ve boş `flowy-portable` işaret dosyası.
    - `sign-update.ps1` ile kurulum dosyasını imzalar ve imzayı depodaki açık anahtarla doğrular.
@@ -53,10 +53,11 @@ Aşağıdaki değerler 0.1.0'ın gerçek bir kurulumunda gözlendi (cargo-packag
 - **Kurulum dizini:** `%LOCALAPPDATA%\Flowy` (exe adı `Flowy.exe`). Uygulamanın önbellek klasörleri (`images\`, `ytmusic\`) de bu dizinde. Kaldırıcı yalnız kendi kurduğu dosyaları siler ve dizini özyinelemesiz kaldırmayı dener, bu yüzden önbellekler silinmez.
 - **Kaldırma kaydı:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Flowy`. `InstallLocation` değeri tırnaklı yazılır, ör. `"C:\Users\<ad>\AppData\Local\Flowy"`. Bu değerler `crates/flowy-update/src/portable.rs` içindeki `UNINSTALL_KEY` ve `DEFAULT_INSTALL_DIR` sabitleriyle aynı.
 - **Kaldırma sonrası kalan anahtar:** `HKCU\Software\Flowy\Flowy` (varsayılan değer kurulum dizini). Kaldırıcı bu anahtarı silmez; cargo-packager şablonunun davranışı bu. Yeniden kurulumda aynı dizini önermek için kullanılır.
-- **Sessiz kurulum ve kaldırma:** iki bayrak da denendi; çıkış kodu 0, kayıt ve dosyalar oluştu ve kaldırıldı.
+- **Kısayollar:** Başlat menüsünde `Flowy\Flowy.lnk` ve masaüstünde `Flowy.lnk` oluşur (sessiz kurulumda da); kaldırıcı ikisini de siler.
+- **Sessiz kurulum ve kaldırma:** iki bayrak da denendi; çıkış kodu 0, kayıt ve dosyalar oluştu ve kaldırıldı. Var olan kurulumun üstüne `/S` ve `/P` ile yeniden kurulum da 0 koduyla bitti; kayıt ve dosyalar yerinde kaldı.
   - `/S`: tamamen sessiz.
   - `/P`: pasif; yalnız ilerleme penceresi görünür, soru sorulmaz.
-- **Çalışan uygulama:** kurulum, çalışan `Flowy.exe` sürecini sessiz ve pasif kipte sormadan kapatır. Güncelleme yardımcısı `flowy-guncelleyici.exe` adında bir kopyadan çalıştığı için kapatılmaz.
+- **Çalışan uygulama (şablondan okundu, denenmedi):** kurulum, çalışan `Flowy.exe` sürecini sessiz ve pasif kipte sormadan kapatır. Güncelleme yardımcısı `flowy-guncelleyici.exe` adında bir kopyadan çalıştığı için kapatılmaz.
 
 ## Anahtar
 
