@@ -143,6 +143,7 @@ impl Updater {
         cancel: &CancelToken,
         mut on_event: impl FnMut(DownloadEvent),
     ) -> Result<VerifiedInstaller> {
+        self.ensure_installable()?;
         let _serial = self.download_lock.lock().unwrap_or_else(|p| p.into_inner());
         // Fail closed before touching the network if no real key is embedded.
         let keys = load_keys(&self.public_keys)?;

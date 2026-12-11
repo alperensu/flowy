@@ -29,7 +29,7 @@ tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 
 [target.'cfg(windows)'.dependencies]
 # OpenProcess/WaitForSingleObject: the update helper waits for the app to exit.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Threading"] }
 
 [dev-dependencies]
 minisign = "0.11"

@@ -209,7 +209,8 @@ impl VerifiedInstaller {
     /// Copies this app's exe next to the installer as [`HELPER_EXE_NAME`] and
     /// starts it as the update helper. On `Ok` the app must exit within
     /// [`EXIT_DEADLINE`]. On `Err` nothing was started and the installer is
-    /// returned in the error.
+    /// returned in the error. A portable copy ([`crate::InstallKind`]) gets
+    /// [`UpdateError::PortableUnsupported`].
     ///
     /// "Install now": `launch_after_exit(InstallerUi::Passive, true)`, then exit.
     /// "Install on exit": keep the `VerifiedInstaller` until shutdown, then
@@ -219,6 +220,12 @@ impl VerifiedInstaller {
         ui: InstallerUi,
         restart_app: bool,
     ) -> std::result::Result<LaunchedInstaller, Box<LaunchError>> {
+        if crate::portable::InstallKind::detect() == crate::portable::InstallKind::Portable {
+            return Err(Box::new(LaunchError {
+                error: UpdateError::PortableUnsupported,
+                installer: self,
+            }));
+        }
         match std::env::current_exe() {
             Ok(exe) => self.launch_with_helper(&exe, ui, restart_app, spawn_helper),
             Err(e) => Err(Box::new(LaunchError {

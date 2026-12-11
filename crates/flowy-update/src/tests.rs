@@ -1389,3 +1389,80 @@ fn wait_for_pid_behaviour() {
     drop(child);
     assert!(wait_for_pid(pid, Duration::from_secs(5)));
 }
+
+#[test]
+fn portable_detection() {
+    use crate::InstallKind::{Installed, Portable};
+    use crate::portable::{PORTABLE_MARKER, classify, parse_install_location};
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("Flowy");
+    std::fs::create_dir_all(install.join("bin")).unwrap();
+    let exe = install.join("flowy.exe");
+    std::fs::write(&exe, b"MZ").unwrap();
+    assert_eq!(classify(&exe, Some(&install)), Installed);
+    assert_eq!(
+        classify(&install.join("bin").join("x.exe"), Some(&install)),
+        Installed
+    );
+    // Outside the install dir, or a sibling dir sharing the prefix.
+    let other = tmp.path().join("Flowy-old");
+    std::fs::create_dir_all(&other).unwrap();
+    assert_eq!(classify(&other.join("flowy.exe"), Some(&install)), Portable);
+    assert_eq!(
+        classify(&tmp.path().join("flowy.exe"), Some(&install)),
+        Portable
+    );
+    // Unknown or missing install dir.
+    assert_eq!(classify(&exe, None), Portable);
+    assert_eq!(classify(&exe, Some(&tmp.path().join("missing"))), Portable);
+    // The marker wins even inside the install dir.
+    std::fs::write(install.join(PORTABLE_MARKER), b"").unwrap();
+    assert_eq!(classify(&exe, Some(&install)), Portable);
+    // Registry value cleanup (NSIS writes it quoted).
+    assert_eq!(
+        parse_install_location("\"C:\\Users\\a\\AppData\\Local\\Flowy\"\0"),
+        Some(PathBuf::from(r"C:\Users\a\AppData\Local\Flowy"))
+    );
+    assert_eq!(parse_install_location("\"\""), None);
+    assert_eq!(parse_install_location("relative\\dir"), None);
+}
+
+#[test]
+fn portable_copy_reports_but_does_not_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let mut u = updater(&srv.base, "0.1.0", tmp.path());
+    u.install_kind = crate::InstallKind::Portable;
+    assert_eq!(u.install_kind(), crate::InstallKind::Portable);
+    // check() still reports the new version.
+    let info = available(&u);
+    assert_eq!(info.version, semver::Version::new(0, 2, 0));
+    let hits = srv.hits.load(Ordering::SeqCst);
+    let err = u.download(&info, &CancelToken::new(), |_| {}).unwrap_err();
+    assert!(matches!(err, UpdateError::PortableUnsupported), "{err:?}");
+    assert_eq!(srv.hits.load(Ordering::SeqCst), hits, "no download traffic");
+    assert!(matches!(
+        u.resume_pending(),
+        Err(UpdateError::PortableUnsupported)
+    ));
+    assert_eq!(
+        UpdateError::PortableUnsupported.to_string(),
+        "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir."
+    );
+}
+
+#[test]
+fn launch_refuses_in_portable_copy() {
+    // The test binary lives in target/, outside the per-user install dir.
+    assert_eq!(crate::InstallKind::detect(), crate::InstallKind::Portable);
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let Err(err) = v.launch_after_exit(crate::InstallerUi::Passive, true) else {
+        panic!("portable copy must not launch");
+    };
+    assert!(matches!(err.error, UpdateError::PortableUnsupported));
+    assert_eq!(err.installer.path(), path);
+    assert!(!path.parent().unwrap().join(crate::HELPER_EXE_NAME).exists());
+}

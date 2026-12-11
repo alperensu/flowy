@@ -68,6 +68,9 @@ pub enum UpdateError {
     /// so this is never elevated automatically.
     #[error("Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir")]
     ElevationRequired,
+    /// Portable copy: self-update is not available.
+    #[error("Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir.")]
+    PortableUnsupported,
     /// `data_dir` is not a per-user location (or `updates` is a link).
     #[error(
         "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi"

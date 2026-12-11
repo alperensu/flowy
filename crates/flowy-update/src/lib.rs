@@ -21,6 +21,7 @@ mod install;
 mod keys;
 mod net;
 pub mod policy;
+mod portable;
 mod release;
 mod state;
 mod verify;
@@ -49,6 +50,7 @@ pub use install::{
 pub use keys::{EMBEDDED_PUBLIC_KEYS, REVOKED_PUBLIC_KEYS, is_revoked_public_key};
 pub use net::{ALLOWED_HOSTS, LATEST_RELEASE_API};
 pub use policy::{InstallMode, UpdatePolicy};
+pub use portable::{InstallKind, PORTABLE_MARKER, UNINSTALL_KEY};
 pub use release::{
     CheckOutcome, INSTALLER_NAME_PATTERN, MAX_NOTES_BYTES, RELEASE_PAGE_PREFIX, ReleaseAsset,
     SIGNATURE_SUFFIX, UpdateInfo, installer_asset_name,
@@ -94,6 +96,7 @@ pub struct Updater {
     cache: Mutex<Option<ReleaseCache>>,
     /// Serialises downloads so stale-run cleanup never races a live one.
     download_lock: Mutex<()>,
+    install_kind: InstallKind,
 }
 
 impl Updater {
@@ -105,10 +108,13 @@ impl Updater {
     /// [`UpdateError::InvalidDataDir`]. Run directories inherit that folder's
     /// ACL (user, SYSTEM, Administrators), so other standard users cannot
     /// plant files next to the installer; no extra ACL is set.
+    ///
+    /// The deployment is detected here ([`InstallKind::detect`]); a portable
+    /// copy can [`Self::check`] but not download or install.
     pub fn new(current_version: &str, data_dir: impl Into<PathBuf>) -> Result<Self> {
         let data_dir = data_dir.into();
         install::check_data_dir(&data_dir)?;
-        Self::with_config(
+        let mut updater = Self::with_config(
             current_version,
             data_dir,
             Endpoints::github(),
@@ -116,7 +122,23 @@ impl Updater {
                 .iter()
                 .map(|k| Cow::Borrowed(*k))
                 .collect(),
-        )
+        )?;
+        updater.install_kind = InstallKind::detect();
+        Ok(updater)
+    }
+
+    /// How the running app was deployed. For [`InstallKind::Portable`] the UI
+    /// shows new versions as plain text and offers no download/install.
+    pub fn install_kind(&self) -> InstallKind {
+        self.install_kind
+    }
+
+    /// Fails for a portable copy.
+    pub(crate) fn ensure_installable(&self) -> Result<()> {
+        match self.install_kind {
+            InstallKind::Installed => Ok(()),
+            InstallKind::Portable => Err(UpdateError::PortableUnsupported),
+        }
     }
 
     pub(crate) fn with_config(
@@ -143,6 +165,7 @@ impl Updater {
             public_keys,
             cache: Mutex::new(None),
             download_lock: Mutex::new(()),
+            install_kind: InstallKind::Installed,
         };
         updater.reconcile_state();
         Ok(updater)
@@ -180,7 +203,10 @@ impl Updater {
     /// verifying its signature and SHA-256 again. Invalid or outdated files are
     /// deleted and `Ok(None)` is returned. Call at startup, before
     /// [`cleanup_stale_downloads`].
+    ///
+    /// A portable copy gets [`UpdateError::PortableUnsupported`].
     pub fn resume_pending(&self) -> Result<Option<VerifiedInstaller>> {
+        self.ensure_installable()?;
         // A missing key is a configuration problem, not a bad file.
         keys::load_keys(&self.public_keys)?;
         let updates = self.updates_dir()?;
