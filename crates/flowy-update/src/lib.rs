@@ -114,7 +114,7 @@ impl Updater {
     pub fn new(current_version: &str, data_dir: impl Into<PathBuf>) -> Result<Self> {
         let data_dir = data_dir.into();
         install::check_data_dir(&data_dir)?;
-        let mut updater = Self::with_config(
+        Self::with_config_kind(
             current_version,
             data_dir,
             Endpoints::github(),
@@ -122,13 +122,17 @@ impl Updater {
                 .iter()
                 .map(|k| Cow::Borrowed(*k))
                 .collect(),
-        )?;
-        updater.install_kind = InstallKind::detect();
-        Ok(updater)
+            InstallKind::detect(),
+        )
     }
 
     /// How the running app was deployed. For [`InstallKind::Portable`] the UI
     /// shows new versions as plain text and offers no download/install.
+    ///
+    /// A portable copy is read-only for update state: it never reconciles,
+    /// cleans up or writes `data_dir/updates` (an installed copy may share
+    /// that dir). The UI should keep the release cache and last-check time
+    /// in memory only for it.
     pub fn install_kind(&self) -> InstallKind {
         self.install_kind
     }
@@ -141,11 +145,28 @@ impl Updater {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn with_config(
         current_version: &str,
         data_dir: PathBuf,
         endpoints: Endpoints,
         public_keys: Vec<Cow<'static, str>>,
+    ) -> Result<Self> {
+        Self::with_config_kind(
+            current_version,
+            data_dir,
+            endpoints,
+            public_keys,
+            InstallKind::Installed,
+        )
+    }
+
+    pub(crate) fn with_config_kind(
+        current_version: &str,
+        data_dir: PathBuf,
+        endpoints: Endpoints,
+        public_keys: Vec<Cow<'static, str>>,
+        install_kind: InstallKind,
     ) -> Result<Self> {
         let mut current = Version::parse(current_version.trim()).map_err(|_| {
             UpdateError::InvalidMetadata(short(format!(
@@ -165,7 +186,7 @@ impl Updater {
             public_keys,
             cache: Mutex::new(None),
             download_lock: Mutex::new(()),
-            install_kind: InstallKind::Installed,
+            install_kind,
         };
         updater.reconcile_state();
         Ok(updater)
@@ -175,6 +196,10 @@ impl Updater {
     /// install clears it, a launched-but-not-applied one becomes "failed"
     /// (backed off for [`FAILED_INSTALL_BACKOFF`]), stale pending files go.
     fn reconcile_state(&self) {
+        // Portable: read-only, the state belongs to the installed copy.
+        if self.install_kind == InstallKind::Portable {
+            return;
+        }
         let updates = self.data_dir.join(install::UPDATES_DIR);
         if !updates.is_dir() {
             return;
@@ -276,6 +301,10 @@ impl Updater {
         let CheckOutcome::Available(info) = &outcome else {
             return Ok(outcome);
         };
+        // The installed copy's back-off does not apply to a portable one.
+        if self.install_kind == InstallKind::Portable {
+            return Ok(outcome);
+        }
         let updates = self.data_dir.join(install::UPDATES_DIR);
         let st = UpdateState::load(&updates);
         Ok(match st.deferred_until(&info.version, now_unix()) {

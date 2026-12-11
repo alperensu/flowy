@@ -824,7 +824,7 @@ fn pending_install_survives_restart_and_is_reverified() {
     // Next start: cleanup keeps the pending dir, resume re-verifies it.
     let u2 = updater(&srv.base, "0.1.0", tmp.path());
     let resumed = u2.resume_pending().unwrap().expect("resumed");
-    crate::cleanup_stale_downloads(tmp.path());
+    crate::install::cleanup_stale_downloads_in(tmp.path());
     assert_eq!(resumed.path(), path);
     assert!(path.exists());
     drop(resumed);
@@ -1465,4 +1465,64 @@ fn launch_refuses_in_portable_copy() {
     assert!(matches!(err.error, UpdateError::PortableUnsupported));
     assert_eq!(err.installer.path(), path);
     assert!(!path.parent().unwrap().join(crate::HELPER_EXE_NAME).exists());
+}
+
+/// Every file under `dir` with its bytes.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push((p.clone(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn portable_leaves_installed_state_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (srv, v) = downloaded(tmp.path());
+    drop(v);
+    let updates = tmp.path().join("updates");
+    // The installed copy launched 0.2.0 long ago (grace elapsed) and has a
+    // stale run dir: reconcile/cleanup would rewrite or delete all of it.
+    let mut st = crate::state::UpdateState::load(&updates);
+    st.attempt = Some(crate::state::Stamp {
+        version: "0.2.0".into(),
+        at: 1,
+    });
+    st.save(&updates).unwrap();
+    let stale = updates.join("run-stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(stale.join("x.tmp"), b"x").unwrap();
+    let before = snapshot(tmp.path());
+    let u = Updater::with_config_kind(
+        "0.1.0",
+        tmp.path().to_path_buf(),
+        Endpoints {
+            api_url: format!("{}/latest", srv.base),
+            allowed_hosts: vec!["127.0.0.1".to_owned()],
+            require_https: false,
+        },
+        vec![Cow::Owned(test_pub(0))],
+        crate::InstallKind::Portable,
+    )
+    .unwrap();
+    // Reported as available, not deferred by the installed copy's state.
+    let info = available(&u);
+    assert!(u.download(&info, &CancelToken::new(), |_| {}).is_err());
+    assert!(u.resume_pending().is_err());
+    crate::cleanup_stale_downloads(tmp.path()); // test binary is portable
+    drop(u);
+    assert_eq!(snapshot(tmp.path()), before);
+    // Control: an installed updater does rewrite it.
+    let _ = updater(&srv.base, "0.1.0", tmp.path());
+    assert_ne!(snapshot(tmp.path()), before);
 }

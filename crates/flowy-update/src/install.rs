@@ -679,8 +679,16 @@ fn apply_steps<S: AsRef<str>>(
 
 /// Removes leftover download directories under `data_dir/updates`, keeping
 /// the pending install. Call it at startup after
-/// [`crate::Updater::resume_pending`].
+/// [`crate::Updater::resume_pending`]. Does nothing in a portable copy
+/// ([`crate::InstallKind`]), which must not touch the installed copy's state.
 pub fn cleanup_stale_downloads(data_dir: &Path) {
+    if crate::portable::InstallKind::detect() == crate::portable::InstallKind::Portable {
+        return;
+    }
+    cleanup_stale_downloads_in(data_dir);
+}
+
+pub(crate) fn cleanup_stale_downloads_in(data_dir: &Path) {
     let updates = data_dir.join(UPDATES_DIR);
     let state = UpdateState::load(&updates);
     crate::verify::cleanup_runs(&updates, state.keep_dir());
