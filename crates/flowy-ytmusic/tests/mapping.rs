@@ -457,7 +457,7 @@ fn ranking_prefix_token_match_but_not_substring() {
 
 #[test]
 fn ranking_n_hours_marker() {
-    for title in ["Belki 10 Hours", "Belki 3 hour"] {
+    for title in ["Belki (10 Hours)", "Belki [3 hour]", "Belki - 1 Hour"] {
         let r = merge_ranked(
             "Belki",
             vec![],
@@ -469,7 +469,53 @@ fn ranking_n_hours_marker() {
     let r = merge_ranked(
         "Belki 10 hours",
         vec![],
-        vec![mk("b", "Belki", "Y"), mk("a", "Belki 10 Hours", "X")],
+        vec![mk("b", "Belki", "Y"), mk("a", "Belki (10 Hours)", "X")],
     );
     assert_eq!(pos(&r, "a"), 0);
+}
+
+#[test]
+fn hour_marker_only_in_brackets_or_suffix() {
+    let r = merge_ranked(
+        "24 Hour Party People",
+        vec![],
+        vec![
+            mk("z", "Zzz", "Q"),
+            mk("h", "24 Hour Party People", "Happy Mondays"),
+        ],
+    );
+    assert_eq!(pos(&r, "h"), 0);
+    // Not penalized in plain text: ties follow YouTube order.
+    let r = merge_ranked(
+        "Belki",
+        vec![],
+        vec![mk("a", "Belki 10 Hours", "X"), mk("c", "Belki Zzz", "Y")],
+    );
+    assert_eq!(pos(&r, "a"), 0);
+}
+
+#[test]
+fn feat_cut_is_safe_with_unicode_case_mapping() {
+    // `İ` lowercases to two chars; offsets must still land on the original string.
+    let songs = vec![mk("s", "İSTANBUL ft. Biri", "Ezhel")];
+    let videos = vec![
+        mk("v1", "İSTANBUL (Official Audio)", "Ezhel"), // different key: kept
+        mk("v2", "istanbul", "ezhel"),                  // same key as the song: dropped
+    ];
+    let ids: Vec<_> = merge_ranked("istanbul", songs, videos)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(ids.contains(&"s".to_string()) && ids.contains(&"v1".to_string()));
+    assert!(!ids.contains(&"v2".to_string()));
+}
+
+#[test]
+fn token_count_is_capped() {
+    let long = (0..500)
+        .map(|i| format!("w{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let r = merge_ranked(&long, vec![mk("s", &long, "A")], vec![mk("v", &long, "B")]);
+    assert_eq!(r.len(), 2); // no panic / blow-up; different artists are both kept
 }

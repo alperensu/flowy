@@ -105,15 +105,20 @@ fn strip_feat_brackets(s: &str) -> String {
 
 /// Title key: bracketed and trailing "feat./ft." credits removed, Turkish-folded.
 fn title_key(s: &str) -> String {
-    let s = strip_feat_brackets(s);
-    let lower = s.to_lowercase();
+    fold(&cut_feat(&strip_feat_brackets(s)))
+}
+
+/// Cuts a trailing " feat./ft./featuring ..." credit. The search runs on an ASCII-lowercased
+/// copy, which keeps byte offsets identical to `s` (Unicode lowercasing, e.g. `İ`, does not).
+fn cut_feat(s: &str) -> String {
+    let lower = s.to_ascii_lowercase();
     let cut = [" feat.", " feat ", " ft.", " ft ", " featuring "]
         .iter()
         .filter_map(|k| lower.find(k))
         .min();
     match cut {
-        Some(i) if s.is_char_boundary(i) => fold(&s[..i]),
-        _ => fold(&s),
+        Some(i) => s[..i].to_string(),
+        None => s.to_string(),
     }
 }
 
@@ -154,11 +159,15 @@ pub fn merge_tracks(songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
     out
 }
 
+/// Upper bound on tokens per query/title, which bounds the O(query x title) matching.
+const MAX_TOKENS: usize = 64;
+
 /// Folded alphanumeric tokens of `s` (split on anything that is not a letter or digit).
 fn tokens(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .map(fold)
         .filter(|t| !t.is_empty())
+        .take(MAX_TOKENS)
         .collect()
 }
 
@@ -218,7 +227,8 @@ fn char_len(tokens: &[String]) -> usize {
 }
 
 /// Tokens of bracketed groups and of the part after the last " - ": the only places where
-/// the word "cover" marks a cover version rather than being part of a proper noun.
+/// "cover" or "<n> hours" mark a variant rather than being part of a title proper
+/// ("24 Hour Party People").
 fn cover_zone_tokens(title: &str) -> Vec<String> {
     let mut zone = String::new();
     let mut depth = 0usize;
@@ -244,16 +254,7 @@ fn cover_zone_tokens(title: &str) -> Vec<String> {
 
 /// Title tokens without a trailing "feat./ft." credit or featuring brackets.
 fn clean_title_tokens(title: &str) -> Vec<String> {
-    let s = strip_feat_brackets(title);
-    let lower = s.to_lowercase();
-    let cut = [" feat.", " feat ", " ft.", " ft ", " featuring "]
-        .iter()
-        .filter_map(|k| lower.find(k))
-        .min();
-    match cut {
-        Some(i) if s.is_char_boundary(i) => tokens(&s[..i]),
-        _ => tokens(&s),
-    }
+    tokens(&cut_feat(&strip_feat_brackets(title)))
 }
 
 const SONG_BONUS: f64 = 1.5;
