@@ -337,6 +337,14 @@ fn source_from_track(t: &Track) -> SourceTrack {
     }
 }
 
+/// Result of [`Importer::match_tracks`]: one item per source track, in source order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchBatch {
+    pub items: Vec<ImportItem>,
+    /// Set when matching stopped early (time limit); unfinished items are `Failed`.
+    pub stopped: Option<String>,
+}
+
 /// Imports playlists from pasted links. Cheap to clone.
 #[derive(Clone)]
 pub struct Importer {
@@ -449,6 +457,39 @@ impl Importer {
             )
             .await
             .map_err(|_| ImportError::Network("aktarma zaman aşımına uğradı".into()))?
+        });
+        (rx, handle)
+    }
+
+    /// Matches already-known source tracks (e.g. from a Spotify data export) to
+    /// YouTube Music, with the same concurrency, retries, progress and cancel
+    /// semantics as [`Importer::import`]: progress arrives on the receiver
+    /// (`Listed` first, then one `Track` per finished track), `JoinHandle::abort()` or
+    /// dropping the receiver cancels. At `time_limit` it returns what is done and
+    /// `stopped` explains why unfinished tracks are `Failed`. Must be called inside a
+    /// Tokio runtime.
+    pub fn match_tracks(
+        &self,
+        sources: Vec<SourceTrack>,
+        time_limit: Duration,
+    ) -> (
+        mpsc::UnboundedReceiver<ImportProgress>,
+        JoinHandle<Result<MatchBatch, ImportError>>,
+    ) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let yt = self.yt.clone();
+        let handle = tokio::spawn(async move {
+            let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
+            send(ImportProgress::Listed {
+                title: String::new(),
+                total: sources.len(),
+            })?;
+            let deadline = tokio::time::Instant::now() + time_limit;
+            let m = match_all(yt, sources, MatchConfig::default(), deadline, &send).await?;
+            Ok(MatchBatch {
+                items: m.items,
+                stopped: m.stopped,
+            })
         });
         (rx, handle)
     }

@@ -56,19 +56,23 @@ const DEDUP_TOLERANCE_MS: u64 = 2_000;
 /// The progress callback fires every this many records.
 const PROGRESS_EVERY: u64 = 1_000;
 const MAX_DIR_DEPTH: usize = 8;
+/// Longest single play accepted (24 h); more is data poisoning.
+const MAX_LISTEN_MS: u64 = 24 * 3600 * 1000;
+/// 2006-01-01T00:00:00Z: Spotify did not exist before.
+const MIN_END_MS: i64 = 1_136_073_600_000;
 const STOP: &str = "flowy-stop";
 
 /// Hard limits for untrusted input. [`Limits::default`] is the production policy;
 /// tests use smaller values.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// Max size of the ZIP file itself (2 GiB).
+    /// Max size of the ZIP file itself (1 GiB; real exports are well under 200 MB).
     pub max_archive_bytes: u64,
     /// Max number of entries in the ZIP / files in the folder (10 000).
     pub max_entries: usize,
-    /// Max uncompressed size of one supported JSON (512 MiB).
+    /// Max uncompressed size of one supported JSON (128 MiB; real files are 5-30 MB).
     pub max_file_bytes: u64,
-    /// Max uncompressed bytes over all supported JSON files (4 GiB).
+    /// Max uncompressed bytes over all supported JSON files (1 GiB).
     pub max_total_bytes: u64,
     /// Compression ratio above which a big entry is treated as a bomb (200).
     pub max_ratio: u64,
@@ -76,19 +80,25 @@ pub struct Limits {
     pub ratio_min_bytes: u64,
     /// Max records over all files (5 000 000).
     pub max_records: u64,
+    /// Max tracks kept per playlist (10 000); further items are counted and dropped.
+    pub max_playlist_items: usize,
+    /// Max playlists kept (2 000); further playlists are counted and dropped.
+    pub max_playlists: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         const MIB: u64 = 1024 * 1024;
         Limits {
-            max_archive_bytes: 2048 * MIB,
+            max_archive_bytes: 1024 * MIB,
             max_entries: 10_000,
-            max_file_bytes: 512 * MIB,
-            max_total_bytes: 4096 * MIB,
+            max_file_bytes: 128 * MIB,
+            max_total_bytes: 1024 * MIB,
             max_ratio: 200,
             ratio_min_bytes: 64 * MIB,
             max_records: 5_000_000,
+            max_playlist_items: 10_000,
+            max_playlists: 2_000,
         }
     }
 }
@@ -213,6 +223,8 @@ pub struct ExportSummary {
     pub duplicates: u64,
     /// Unusable records (wrong shape, missing time or duration).
     pub bad_records: u64,
+    /// Records with a play time over 24 h or a date outside 2006-01-01..tomorrow.
+    pub out_of_range: u64,
     /// `(first, last)` `started_at_ms` of the kept listens.
     pub date_range: Option<(i64, i64)>,
     /// Turkish, safe to show.
@@ -424,35 +436,6 @@ where
     Rec::<T>::deserialize(d).map(|r| r.0)
 }
 
-fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    struct V<T>(PhantomData<fn() -> T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
-        type Value = Vec<T>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("an array")
-        }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
-            let mut out = Vec::new();
-            while let Some(Rec(v)) = seq.next_element::<Rec<T>>()? {
-                out.extend(v);
-            }
-            Ok(out)
-        }
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Vec<T>, A::Error> {
-            drain_map(map).map(|_| Vec::new())
-        }
-        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Vec<T>, D2::Error> {
-            d.deserialize_any(self)
-        }
-        ignore_scalars!(Vec::new());
-    }
-    d.deserialize_any(V(PhantomData))
-}
-
 /// Streams a JSON array element by element into `f` (`false` stops the stream).
 /// Non-arrays are ignored; elements that are not objects arrive as `None`.
 struct SeqSink<'f, T, F>(&'f mut F, PhantomData<fn() -> T>);
@@ -507,14 +490,24 @@ where
 
 #[derive(Deserialize)]
 struct RawListen {
-    #[serde(default, alias = "endTime", deserialize_with = "opt_str")]
+    // Account-data names are separate fields (not serde aliases) so that a record
+    // carrying both spellings is not a "duplicate field" error that ends the file.
+    #[serde(default, deserialize_with = "opt_str")]
     ts: Option<String>,
-    #[serde(default, alias = "msPlayed", deserialize_with = "opt_u64")]
+    #[serde(default, rename = "endTime", deserialize_with = "opt_str")]
+    end_time: Option<String>,
+    #[serde(default, deserialize_with = "opt_u64")]
     ms_played: Option<u64>,
-    #[serde(default, alias = "trackName", deserialize_with = "opt_str")]
+    #[serde(default, rename = "msPlayed", deserialize_with = "opt_u64")]
+    ms_played_basic: Option<u64>,
+    #[serde(default, deserialize_with = "opt_str")]
     master_metadata_track_name: Option<String>,
-    #[serde(default, alias = "artistName", deserialize_with = "opt_str")]
+    #[serde(default, rename = "trackName", deserialize_with = "opt_str")]
+    track_name_basic: Option<String>,
+    #[serde(default, deserialize_with = "opt_str")]
     master_metadata_album_artist_name: Option<String>,
+    #[serde(default, rename = "artistName", deserialize_with = "opt_str")]
+    artist_name_basic: Option<String>,
     #[serde(default, deserialize_with = "opt_str")]
     master_metadata_album_album_name: Option<String>,
     #[serde(default, deserialize_with = "opt_str")]
@@ -583,18 +576,6 @@ struct RawPlItem {
     track: Option<RawPlTrack>,
 }
 
-#[derive(Deserialize)]
-struct RawPlaylist {
-    #[serde(default, deserialize_with = "opt_str")]
-    name: Option<String>,
-    #[serde(default, deserialize_with = "opt_str")]
-    description: Option<String>,
-    #[serde(default, rename = "lastModifiedDate", deserialize_with = "opt_str")]
-    last_modified: Option<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    items: Vec<RawPlItem>,
-}
-
 // ---------------------------------------------------------------------------
 // Small pure helpers
 // ---------------------------------------------------------------------------
@@ -617,17 +598,16 @@ fn normalize(s: &str) -> String {
     out
 }
 
-fn name_key(artist: &str, title: &str) -> String {
-    format!("{}\0{}", normalize(artist), normalize(title))
+/// 64-bit digest of the normalized artist and title (first 8 bytes of SHA-256).
+fn name_key(artist: &str, title: &str) -> u64 {
+    let digest = Sha256::digest(format!("{}\0{}", normalize(artist), normalize(title)));
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&digest[..8]);
+    u64::from_be_bytes(b)
 }
 
-fn hashed_id(key: &str) -> String {
-    let digest = Sha256::digest(key.as_bytes());
-    let mut s = String::from("h");
-    for b in &digest[..8] {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+fn hashed_id(key: u64) -> String {
+    format!("h{key:016x}")
 }
 
 /// Id out of `spotify:<kind>:<id>` (kind must match) or an open.spotify.com URL.
@@ -644,6 +624,15 @@ fn spotify_id(uri: &str, kind: &str) -> Option<String> {
     };
     let ok = !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric());
     ok.then(|| id.to_owned())
+}
+
+/// Latest plausible end time: now + 1 day.
+fn max_end_ms() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    now.saturating_add(24 * 3600 * 1000)
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -726,8 +715,25 @@ fn ended_reason(reason: Option<&str>, skipped: Option<bool>) -> EndedReason {
     }
 }
 
+/// Control characters plus invisible/bidi formatting code points that can disguise text
+/// in a UI (RTL override, zero-width characters, ...).
+fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
+}
+
+/// Trims, drops unsafe characters and caps the length. Callers must still escape
+/// the text for their output (UI, SQL parameters).
+fn clean_text(s: &str) -> String {
+    let cleaned: String = s.chars().filter(|c| !is_unsafe_char(*c)).collect();
+    cap_text(&cleaned)
+}
+
 fn nonempty(s: Option<String>) -> Option<String> {
-    s.map(|s| cap_text(&s)).filter(|s| !s.is_empty())
+    s.map(|s| clean_text(&s)).filter(|s| !s.is_empty())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -766,7 +772,11 @@ fn basename(path: &str) -> &str {
 }
 
 fn shown_name(name: &str) -> String {
-    name.chars().filter(|c| !c.is_control()).take(80).collect()
+    // File names come from the archive: also drop markup characters.
+    name.chars()
+        .filter(|c| !is_unsafe_char(*c) && !matches!(c, '<' | '>' | '&' | '"' | '\''))
+        .take(80)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -778,18 +788,27 @@ enum Hit {
     None,
     File,
     Total,
+    Cancelled,
 }
 
-/// Counts bytes and fails once the per-file or total budget is exceeded.
-struct Bounded<R> {
+/// Counts bytes and fails once the per-file or total budget is exceeded or the
+/// import is cancelled.
+struct Bounded<'c, R> {
     inner: R,
+    cancel: &'c AtomicBool,
     file_left: u64,
     total_left: Rc<Cell<u64>>,
     hit: Rc<Cell<Hit>>,
 }
 
-impl<R: Read> Read for Bounded<R> {
+impl<R: Read> Read for Bounded<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Polled on every read (at most 64 KiB apart) so a blob without records
+        // is cancellable too.
+        if self.cancel.load(Ordering::Relaxed) {
+            self.hit.set(Hit::Cancelled);
+            return Err(io::Error::other("cancelled"));
+        }
         let allowed = self.file_left.min(self.total_left.get());
         // Ask for one byte beyond the budget so overflow is detected, not truncated.
         let want = (allowed.saturating_add(1)).min(buf.len() as u64) as usize;
@@ -816,7 +835,7 @@ impl<R: Read> Read for Bounded<R> {
 struct Pending {
     listen: ExportListen,
     end_ms: i64,
-    key: String,
+    key: u64,
 }
 
 struct Acc<'a> {
@@ -832,6 +851,8 @@ struct Acc<'a> {
     playlists: Vec<ExportPlaylist>,
     /// Fatal condition; set from inside serde callbacks.
     abort: Option<ExportError>,
+    dropped_playlists: u64,
+    dropped_items: u64,
     total_left: Rc<Cell<u64>>,
 }
 
@@ -849,6 +870,8 @@ impl<'a> Acc<'a> {
             artists: Vec::new(),
             playlists: Vec::new(),
             abort: None,
+            dropped_playlists: 0,
+            dropped_items: 0,
             total_left: Rc::new(Cell::new(opts.limits.max_total_bytes)),
         }
     }
@@ -893,26 +916,35 @@ impl<'a> Acc<'a> {
             || r.spotify_episode_uri.is_some()
             || r.audiobook_title.is_some()
             || r.audiobook_uri.is_some();
-        let Some(title) = nonempty(r.master_metadata_track_name).filter(|_| !non_music) else {
+        let Some(title) =
+            nonempty(r.master_metadata_track_name.or(r.track_name_basic)).filter(|_| !non_music)
+        else {
             self.summary.skipped_non_music += 1;
             return true;
         };
-        let (Some(ms), Some(ts)) = (r.ms_played, r.ts.as_deref().and_then(parse_timestamp)) else {
+        let ms = r.ms_played.or(r.ms_played_basic);
+        let ts = r.ts.or(r.end_time).as_deref().and_then(parse_timestamp);
+        let (Some(ms), Some(ts)) = (ms, ts) else {
             self.summary.bad_records += 1;
             return true;
         };
+        if ms > MAX_LISTEN_MS || !(MIN_END_MS..=max_end_ms()).contains(&ts.0) {
+            self.summary.out_of_range += 1;
+            return true;
+        }
         if ms < MIN_LISTEN_MS {
             self.summary.skipped_short += 1;
             return true;
         }
         let (end_ms, minute_only) = ts;
-        let artist = nonempty(r.master_metadata_album_artist_name).unwrap_or_default();
+        let artist = nonempty(r.master_metadata_album_artist_name.or(r.artist_name_basic))
+            .unwrap_or_default();
         let key = name_key(&artist, &title);
         let track_id = r
             .spotify_track_uri
             .as_deref()
             .and_then(|u| spotify_id(u, "track"))
-            .unwrap_or_else(|| hashed_id(&key));
+            .unwrap_or_else(|| hashed_id(key));
         let listen = ExportListen {
             provider: PROVIDER.to_owned(),
             track_id,
@@ -963,7 +995,7 @@ impl<'a> Acc<'a> {
         let key = track
             .spotify_id
             .clone()
-            .unwrap_or_else(|| name_key(&track.artist, &track.title));
+            .unwrap_or_else(|| name_key(&track.artist, &track.title).to_string());
         if self.liked_seen.insert(key) {
             self.liked.push(track);
         } else {
@@ -1005,40 +1037,13 @@ impl<'a> Acc<'a> {
         true
     }
 
-    fn on_playlist(&mut self, rec: Option<RawPlaylist>) -> bool {
-        if !self.tick() {
-            return false;
+    /// Stores a finished playlist (or just counts it past the playlist cap).
+    fn push_playlist(&mut self, p: ExportPlaylist) {
+        if self.playlists.len() < self.opts.limits.max_playlists {
+            self.playlists.push(p);
+        } else {
+            self.dropped_playlists += 1;
         }
-        let Some(p) = rec else {
-            self.summary.bad_records += 1;
-            return true;
-        };
-        let mut tracks = Vec::with_capacity(p.items.len());
-        for item in p.items {
-            if !self.tick() {
-                return false;
-            }
-            let t = item.track.and_then(|t| {
-                Some(ExportTrack {
-                    artist: nonempty(t.artist_name).unwrap_or_default(),
-                    album: nonempty(t.album_name),
-                    spotify_id: t.track_uri.as_deref().and_then(|u| spotify_id(u, "track")),
-                    title: nonempty(t.track_name)?,
-                })
-            });
-            match t {
-                Some(t) => tracks.push(t),
-                // Episodes, local files without metadata, removed items.
-                None => self.summary.skipped_non_music += 1,
-            }
-        }
-        self.playlists.push(ExportPlaylist {
-            name: nonempty(p.name).unwrap_or_else(|| "Adsız çalma listesi".to_owned()),
-            description: nonempty(p.description),
-            last_modified: nonempty(p.last_modified),
-            tracks,
-        });
-        true
     }
 
     /// Streams one supported file. Never fails the import except for fatal limits.
@@ -1051,6 +1056,7 @@ impl<'a> Acc<'a> {
         let hit = Rc::new(Cell::new(Hit::None));
         let bounded = Bounded {
             inner: reader,
+            cancel: self.cancel,
             file_left: self.opts.limits.max_file_bytes,
             total_left: self.total_left.clone(),
             hit: hit.clone(),
@@ -1070,7 +1076,7 @@ impl<'a> Acc<'a> {
                 (&mut de).deserialize_any(SeqSink::new(&mut f))
             }
             Kind::Library => (&mut de).deserialize_any(LibraryVisitor { acc: self }),
-            Kind::Playlists => (&mut de).deserialize_any(PlaylistsVisitor { acc: self }),
+            Kind::Playlists => (&mut de).deserialize_any(PlaylistsVisitor { acc: &mut *self }),
         };
         if self.abort.is_some() {
             return;
@@ -1078,6 +1084,9 @@ impl<'a> Acc<'a> {
         match hit.get() {
             Hit::Total => {
                 self.abort = Some(ExportError::TooLarge("toplam veri sınırı aşıldı"));
+            }
+            Hit::Cancelled => {
+                self.abort = Some(ExportError::Cancelled);
             }
             Hit::File => {
                 self.warn(format!(
@@ -1095,42 +1104,70 @@ impl<'a> Acc<'a> {
         (self.progress)(self.summary.records);
     }
 
-    fn finish(mut self) -> SpotifyExport {
-        // Plays present in an extended file, by (minute of end, name, ms).
-        let mut extended: HashMap<(i64, &str), Vec<u64>> = HashMap::new();
-        for p in self.pending.iter().filter(|p| !p.listen.approximate_time) {
-            extended
-                .entry((p.end_ms.div_euclid(60_000), p.key.as_str()))
-                .or_default()
-                .push(p.listen.listened_ms);
+    fn check_cancel(&self, i: usize) -> Result<(), ExportError> {
+        if i.is_multiple_of(4096) && self.cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
         }
-        let mut seen: HashSet<(i64, &str, u64)> = HashSet::new();
-        let mut keep = vec![true; self.pending.len()];
-        let mut duplicates = 0;
-        for (i, p) in self.pending.iter().enumerate() {
-            let approx = p.listen.approximate_time;
-            // Minute-resolution plays can legitimately share a minute: include ms.
-            let exact = (
-                p.end_ms,
-                p.listen.track_id.as_str(),
-                if approx { p.listen.listened_ms } else { 0 },
-            );
-            let mut dup = !seen.insert(exact);
-            if !dup && approx {
-                // Account-data `endTime` is the extended `ts` truncated to the minute.
-                dup = extended
-                    .get(&(p.end_ms.div_euclid(60_000), p.key.as_str()))
-                    .is_some_and(|v| {
-                        v.iter()
-                            .any(|ms| ms.abs_diff(p.listen.listened_ms) <= DEDUP_TOLERANCE_MS)
-                    });
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<SpotifyExport, ExportError> {
+        // Pass 1: exact duplicates (same end, same track; minute-resolution plays
+        // can legitimately share a minute, so their ms count too).
+        let pending = std::mem::take(&mut self.pending);
+        let mut seen: HashSet<(i64, &str, u64)> = HashSet::with_capacity(pending.len());
+        let mut keep = vec![true; pending.len()];
+        let mut duplicates = 0u64;
+        for (i, p) in pending.iter().enumerate() {
+            self.check_cancel(i)?;
+            let ms = if p.listen.approximate_time {
+                p.listen.listened_ms
+            } else {
+                0
+            };
+            if !seen.insert((p.end_ms, p.listen.track_id.as_str(), ms)) {
+                keep[i] = false;
+                duplicates += 1;
             }
+        }
+        // Pass 2: extended plays (already de-duplicated) by (minute of end, name) with
+        // sorted ms, so each account-data play needs one binary search.
+        let mut extended: HashMap<(i64, u64), Vec<u64>> = HashMap::new();
+        for (i, p) in pending.iter().enumerate() {
+            self.check_cancel(i)?;
+            if keep[i] && !p.listen.approximate_time {
+                extended
+                    .entry((p.end_ms.div_euclid(60_000), p.key))
+                    .or_default()
+                    .push(p.listen.listened_ms);
+            }
+        }
+        for v in extended.values_mut() {
+            v.sort_unstable();
+        }
+        for (i, p) in pending.iter().enumerate() {
+            self.check_cancel(i)?;
+            if !keep[i] || !p.listen.approximate_time {
+                continue;
+            }
+            // Account-data `endTime` is the extended `ts` truncated to the minute.
+            let dup = extended
+                .get(&(p.end_ms.div_euclid(60_000), p.key))
+                .is_some_and(|v| {
+                    let lo = p.listen.listened_ms.saturating_sub(DEDUP_TOLERANCE_MS);
+                    let at = v.partition_point(|&ms| ms < lo);
+                    v.get(at).is_some_and(|&ms| {
+                        ms <= p.listen.listened_ms.saturating_add(DEDUP_TOLERANCE_MS)
+                    })
+                });
             if dup {
                 keep[i] = false;
                 duplicates += 1;
             }
         }
-        let mut listens: Vec<ExportListen> = std::mem::take(&mut self.pending)
+        drop(seen);
+        drop(extended);
+        let mut listens: Vec<ExportListen> = pending
             .into_iter()
             .zip(keep)
             .filter_map(|(p, k)| k.then_some(p.listen))
@@ -1141,14 +1178,30 @@ impl<'a> Acc<'a> {
             (Some(a), Some(b)) => Some((a.started_at_ms, b.started_at_ms)),
             _ => None,
         };
-        SpotifyExport {
+        if self.summary.out_of_range > 0 {
+            let n = self.summary.out_of_range;
+            self.warn(format!(
+                "{n} kayıt makul süre/tarih aralığı dışında olduğu için atlandı"
+            ));
+        }
+        if self.dropped_playlists > 0 {
+            let n = self.dropped_playlists;
+            self.warn(format!("{n} çalma listesi sınır aşıldığı için alınmadı"));
+        }
+        if self.dropped_items > 0 {
+            let n = self.dropped_items;
+            self.warn(format!(
+                "{n} çalma listesi öğesi liste başına sınır aşıldığı için alınmadı"
+            ));
+        }
+        Ok(SpotifyExport {
             listens,
             liked_tracks: self.liked,
             saved_albums: self.albums,
             followed_artists: self.artists,
             playlists: self.playlists,
             summary: self.summary,
-        }
+        })
     }
 }
 
@@ -1182,6 +1235,7 @@ impl<'de> Visitor<'de> for LibraryVisitor<'_, '_> {
     ignore_scalars!(());
 }
 
+/// Playlists file: an object with a `playlists` array, or the bare array.
 struct PlaylistsVisitor<'a, 'b> {
     acc: &'a mut Acc<'b>,
 }
@@ -1192,10 +1246,11 @@ impl<'de> Visitor<'de> for PlaylistsVisitor<'_, '_> {
         f.write_str("a playlists object or array")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        let acc = self.acc;
         while let Some(key) = map.next_key::<String>()? {
             if key == "playlists" {
-                map.next_value_seed(SeqSink::new(&mut |r| acc.on_playlist(r)))?;
+                map.next_value_seed(PlaylistsVisitor {
+                    acc: &mut *self.acc,
+                })?;
             } else {
                 map.next_value::<IgnoredAny>()?;
             }
@@ -1203,13 +1258,162 @@ impl<'de> Visitor<'de> for PlaylistsVisitor<'_, '_> {
         Ok(())
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq
+            .next_element_seed(PlaylistSeed {
+                acc: &mut *self.acc,
+            })?
+            .is_some()
+        {}
+        Ok(())
+    }
+    ignore_scalars!(());
+}
+
+impl<'de> DeserializeSeed<'de> for PlaylistsVisitor<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+/// One playlist object. Its `items` are streamed: every element counts toward the
+/// record cap and polls cancellation before anything is stored.
+struct PlaylistSeed<'a, 'b> {
+    acc: &'a mut Acc<'b>,
+}
+
+struct OptStr(Option<String>);
+
+impl<'de> Deserialize<'de> for OptStr {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        opt_str(d).map(OptStr)
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for PlaylistSeed<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for PlaylistSeed<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a playlist object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let acc = self.acc;
-        while let Some(Rec(v)) = seq.next_element::<Rec<RawPlaylist>>()? {
-            if !acc.on_playlist(v) {
+        if !acc.tick() {
+            return Err(de::Error::custom(STOP));
+        }
+        let (mut name, mut description, mut last_modified) = (None, None, None);
+        let mut tracks = Vec::new();
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "name" => name = map.next_value::<OptStr>()?.0,
+                "description" => description = map.next_value::<OptStr>()?.0,
+                "lastModifiedDate" => last_modified = map.next_value::<OptStr>()?.0,
+                "items" => map.next_value_seed(PlaylistItems {
+                    acc: &mut *acc,
+                    tracks: &mut tracks,
+                })?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        acc.push_playlist(ExportPlaylist {
+            name: nonempty(name).unwrap_or_else(|| "Adsız çalma listesi".to_owned()),
+            description: nonempty(description),
+            last_modified: nonempty(last_modified),
+            tracks,
+        });
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
+        self.acc.summary.bad_records += 1;
+        drain_seq(seq)
+    }
+    fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+    fn visit_none<E: de::Error>(self) -> Result<(), E> {
+        self.acc.summary.bad_records += 1;
+        Ok(())
+    }
+}
+
+/// The `items` array of one playlist, streamed into `tracks`.
+struct PlaylistItems<'a, 'b> {
+    acc: &'a mut Acc<'b>,
+    tracks: &'a mut Vec<ExportTrack>,
+}
+
+impl<'de> DeserializeSeed<'de> for PlaylistItems<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for PlaylistItems<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an items array")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        let cap = self.acc.opts.limits.max_playlist_items;
+        while let Some(Rec(item)) = seq.next_element::<Rec<RawPlItem>>()? {
+            if !self.acc.tick() {
                 return Err(de::Error::custom(STOP));
+            }
+            let t = item.and_then(|i| i.track).and_then(|t| {
+                Some(ExportTrack {
+                    artist: nonempty(t.artist_name).unwrap_or_default(),
+                    album: nonempty(t.album_name),
+                    spotify_id: t.track_uri.as_deref().and_then(|u| spotify_id(u, "track")),
+                    title: nonempty(t.track_name)?,
+                })
+            });
+            match t {
+                Some(_) if self.tracks.len() >= cap => self.acc.dropped_items += 1,
+                Some(t) => self.tracks.push(t),
+                // Episodes, local files without metadata, removed items.
+                None => self.acc.summary.skipped_non_music += 1,
             }
         }
         Ok(())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
+        drain_map(map)
+    }
+    fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
     }
     ignore_scalars!(());
 }
@@ -1236,7 +1440,7 @@ pub fn read_spotify_export(
         read_dir(path, &mut acc)?;
     } else {
         if meta.len() > opts.limits.max_archive_bytes {
-            return Err(ExportError::TooLarge("en fazla 2 GiB"));
+            return Err(ExportError::TooLarge("en fazla 1 GiB"));
         }
         read_zip(path, &mut acc)?;
     }
@@ -1246,11 +1450,54 @@ pub fn read_spotify_export(
     if acc.summary.files_read == 0 && acc.summary.warnings.is_empty() {
         return Err(ExportError::NotAnExport);
     }
-    Ok(acc.finish())
+    acc.finish()
+}
+
+/// Entry count claimed by the end-of-central-directory record (zip64 aware).
+fn claimed_entries(file: &mut File) -> Result<u64, ExportError> {
+    use std::io::{Seek, SeekFrom};
+    let len = file.seek(SeekFrom::End(0)).map_err(|_| ExportError::Io)?;
+    let tail_len = len.min(22 + 65_535 + 20);
+    file.seek(SeekFrom::Start(len - tail_len))
+        .map_err(|_| ExportError::Io)?;
+    let mut tail = vec![0u8; tail_len as usize];
+    file.read_exact(&mut tail).map_err(|_| ExportError::Io)?;
+    let eocd = (0..tail.len().saturating_sub(21))
+        .rev()
+        .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .ok_or(ExportError::NotAnExport)?;
+    let total = u64::from(u16::from_le_bytes([tail[eocd + 10], tail[eocd + 11]]));
+    if total != 0xFFFF {
+        return Ok(total);
+    }
+    // zip64: the locator sits right before the EOCD and points at the zip64 record.
+    let loc = eocd.checked_sub(20).ok_or(ExportError::NotAnExport)?;
+    if tail[loc..loc + 4] != [0x50, 0x4b, 0x06, 0x07] {
+        return Ok(total);
+    }
+    let mut off = [0u8; 8];
+    off.copy_from_slice(&tail[loc + 8..loc + 16]);
+    let off = u64::from_le_bytes(off);
+    file.seek(SeekFrom::Start(off))
+        .map_err(|_| ExportError::Io)?;
+    let mut rec = [0u8; 56];
+    file.read_exact(&mut rec).map_err(|_| ExportError::Io)?;
+    if rec[..4] != [0x50, 0x4b, 0x06, 0x06] {
+        return Err(ExportError::NotAnExport);
+    }
+    let mut n = [0u8; 8];
+    n.copy_from_slice(&rec[32..40]);
+    file.seek(SeekFrom::Start(0)).map_err(|_| ExportError::Io)?;
+    Ok(u64::from_le_bytes(n))
 }
 
 fn read_zip(path: &Path, acc: &mut Acc) -> Result<(), ExportError> {
-    let file = File::open(path).map_err(|_| ExportError::Io)?;
+    let mut file = File::open(path).map_err(|_| ExportError::Io)?;
+    // Reject absurd entry counts before the zip crate allocates its directory.
+    let claimed = claimed_entries(&mut file)?;
+    if claimed > acc.opts.limits.max_entries as u64 {
+        return Err(ExportError::TooLarge("çok fazla dosya içeriyor"));
+    }
     let mut archive =
         zip::ZipArchive::new(BufReader::new(file)).map_err(|_| ExportError::NotAnExport)?;
     if archive.len() > acc.opts.limits.max_entries {
@@ -1307,6 +1554,9 @@ fn read_dir(root: &Path, acc: &mut Acc) -> Result<(), ExportError> {
         };
         for entry in rd.flatten() {
             seen += 1;
+            if acc.cancel.load(Ordering::Relaxed) {
+                return Err(ExportError::Cancelled);
+            }
             if seen > acc.opts.limits.max_entries {
                 return Err(ExportError::TooLarge("çok fazla dosya içeriyor"));
             }
@@ -1630,7 +1880,7 @@ mod tests {
         let ex = run(&z).unwrap();
         let titles: Vec<_> = ex.listens.iter().map(|l| l.title.as_str()).collect();
         assert_eq!(titles, ["Good", "Cut"]);
-        assert_eq!(ex.summary.bad_records, 6);
+        assert_eq!(ex.summary.bad_records, 7);
         assert_eq!(ex.summary.skipped_non_music, 1);
         assert_eq!(ex.summary.warnings.len(), 2, "{:?}", ex.summary.warnings);
         assert!(ex.summary.warnings.iter().all(|w| w.contains("dosyası")));
@@ -1849,5 +2099,188 @@ mod tests {
         );
         assert_eq!(ended_reason(Some("trackerror"), None), EndedReason::Error);
         assert_eq!(ended_reason(None, None), EndedReason::Stopped);
+    }
+
+    fn timed<T>(max_secs: u64, f: impl FnOnce() -> T) -> T {
+        let t = std::time::Instant::now();
+        let r = f();
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(max_secs),
+            "took {:?}",
+            t.elapsed()
+        );
+        r
+    }
+
+    #[test]
+    fn hostile_playlist_items_hit_the_record_cap_without_buffering() {
+        let d = tempfile::tempdir().unwrap();
+        let mut body = String::from(r#"[{"name":"x","items":["#);
+        body.push_str(&"{},".repeat(200_000));
+        body.push_str("{}]}]");
+        let z = make_zip(d.path(), "h1.zip", &[("Playlist1.json", body.as_bytes())]);
+        let mut o = ExportOptions::default();
+        o.limits.max_records = 1_000;
+        let r = timed(10, || {
+            read_spotify_export(&z, &o, &AtomicBool::new(false), &|_| {})
+        });
+        assert_eq!(r, Err(ExportError::TooManyRecords(1_000)));
+        // And cancellable per element.
+        let r = read_spotify_export(
+            &z,
+            &ExportOptions::default(),
+            &AtomicBool::new(true),
+            &|_| {},
+        );
+        assert_eq!(r, Err(ExportError::Cancelled));
+    }
+
+    #[test]
+    fn playlist_and_item_caps() {
+        let d = tempfile::tempdir().unwrap();
+        let item = r#"{"track":{"trackName":"T","artistName":"A","albumName":"","trackUri":""}}"#;
+        let items = vec![item; 20].join(",");
+        let body = format!(
+            r#"{{"playlists":[{{"name":"a","items":[{items}]}},{{"name":"b","items":[{item}]}},{{"name":"c","items":[]}}]}}"#
+        );
+        let z = make_zip(d.path(), "caps.zip", &[("Playlist1.json", body.as_bytes())]);
+        let mut o = ExportOptions::default();
+        o.limits.max_playlist_items = 5;
+        o.limits.max_playlists = 2;
+        let ex = read_spotify_export(&z, &o, &AtomicBool::new(false), &|_| {}).unwrap();
+        assert_eq!(ex.playlists.len(), 2);
+        assert_eq!(ex.playlists[0].tracks.len(), 5);
+        assert_eq!(ex.summary.warnings.len(), 2, "{:?}", ex.summary.warnings);
+    }
+
+    fn pending(end_ms: i64, ms: u64, approx: bool) -> Pending {
+        Pending {
+            listen: ExportListen {
+                provider: PROVIDER.into(),
+                track_id: "same".into(),
+                title: "T".into(),
+                artists: vec![],
+                album_id: None,
+                album_name: None,
+                duration_ms: None,
+                listened_ms: ms,
+                started_at_ms: end_ms - ms as i64,
+                ended_reason: EndedReason::Stopped,
+                utc_offset_min: 0,
+                approximate_time: approx,
+            },
+            end_ms,
+            key: 7,
+        }
+    }
+
+    #[test]
+    fn dedup_is_not_quadratic() {
+        let opts = ExportOptions::default();
+        let cancel = AtomicBool::new(false);
+        let mut acc = Acc::new(&opts, &cancel, &|_| {});
+        let base = 1_614_861_060_000;
+        // Many extended plays in one minute and many account-data plays in the same
+        // minute whose durations never match.
+        for i in 0..60_000i64 {
+            acc.pending
+                .push(pending(base + i, 100_000 + (i as u64) * 10, false));
+        }
+        for i in 0..150_000u64 {
+            acc.pending.push(pending(base, 5_000_000 + i * 7, true));
+        }
+        let ex = timed(20, || acc.finish().unwrap());
+        assert_eq!(ex.listens.len(), 60_000 + 150_000);
+        assert_eq!(ex.summary.duplicates, 0);
+        // A matching one is still found by the binary search.
+        let mut acc = Acc::new(&opts, &cancel, &|_| {});
+        acc.pending.push(pending(base + 42_000, 200_000, false));
+        acc.pending.push(pending(base, 201_900, true));
+        acc.pending.push(pending(base, 202_100, true));
+        let ex = acc.finish().unwrap();
+        assert_eq!(ex.listens.len(), 2);
+        assert_eq!(ex.summary.duplicates, 1);
+    }
+
+    #[test]
+    fn cancel_is_polled_inside_a_recordless_blob() {
+        let d = tempfile::tempdir().unwrap();
+        let mut blob = vec![b' '; 8 * 1024 * 1024];
+        blob[0] = b'[';
+        *blob.last_mut().unwrap() = b']';
+        let z = make_zip(
+            d.path(),
+            "blob.zip",
+            &[("Streaming_History_Audio_0.json", &blob)],
+        );
+        let r = read_spotify_export(
+            &z,
+            &ExportOptions::default(),
+            &AtomicBool::new(true),
+            &|_| {},
+        );
+        assert_eq!(r, Err(ExportError::Cancelled));
+    }
+
+    #[test]
+    fn implausible_values_are_skipped_and_counted() {
+        let d = tempfile::tempdir().unwrap();
+        let body = r#"[
+          {"ts":"2021-03-04T12:00:00Z","ms_played":18446744073709551615,"master_metadata_track_name":"Huge"},
+          {"ts":"2021-03-04T12:00:00Z","ms_played":90000000,"master_metadata_track_name":"Over24h"},
+          {"ts":"1999-01-01T00:00:00Z","ms_played":60000,"master_metadata_track_name":"Old"},
+          {"ts":"2999-01-01T00:00:00Z","ms_played":60000,"master_metadata_track_name":"Future"},
+          {"ts":"2021-03-04T12:00:00Z","ms_played":60000,"master_metadata_track_name":"Fine","master_metadata_album_artist_name":"A"}
+        ]"#;
+        let z = make_zip(
+            d.path(),
+            "r.zip",
+            &[("Streaming_History_Audio_0.json", body.as_bytes())],
+        );
+        let ex = run(&z).unwrap();
+        assert_eq!(ex.listens.len(), 1);
+        assert_eq!(ex.summary.out_of_range, 4);
+        assert!(ex.summary.warnings[0].starts_with("4 kayıt"));
+    }
+
+    #[test]
+    fn entry_count_is_checked_from_the_end_record() {
+        let d = tempfile::tempdir().unwrap();
+        let many: Vec<(String, &[u8])> =
+            (0..50).map(|i| (format!("f{i}.txt"), &b"x"[..])).collect();
+        let entries: Vec<(&str, &[u8])> = many.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+        let z = make_zip(d.path(), "many.zip", &entries);
+        let mut f = File::open(&z).unwrap();
+        assert_eq!(claimed_entries(&mut f), Ok(50));
+        let mut o = ExportOptions::default();
+        o.limits.max_entries = 10;
+        assert!(matches!(
+            read_spotify_export(&z, &o, &AtomicBool::new(false), &|_| {}),
+            Err(ExportError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn text_is_sanitized_and_duplicate_aliases_do_not_end_the_file() {
+        assert_eq!(clean_text("  a\u{202E}b\u{0}c\u{200B}d\n"), "abcd");
+        assert_eq!(
+            shown_name("<img onerror=x>\u{202E}.json"),
+            "img onerror=x.json"
+        );
+        let d = tempfile::tempdir().unwrap();
+        let body = r#"[
+          {"ts":"2021-03-04T12:00:00Z","endTime":"2021-03-04 12:00","ms_played":60000,"msPlayed":60000,
+           "master_metadata_track_name":"Both","trackName":"Both","master_metadata_album_artist_name":"A\u202Eevil"},
+          {"ts":"2021-03-04T12:10:00Z","ms_played":60000,"master_metadata_track_name":"Next"}
+        ]"#;
+        let z = make_zip(
+            d.path(),
+            "s.zip",
+            &[("Streaming_History_Audio_0.json", body.as_bytes())],
+        );
+        let ex = run(&z).unwrap();
+        assert_eq!(ex.listens.len(), 2);
+        assert_eq!(ex.listens[0].artists[0].name, "Aevil");
+        assert!(ex.summary.warnings.is_empty());
     }
 }
