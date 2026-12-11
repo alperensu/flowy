@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 
 // Sürüklenebilir yatay kaydırıcı (0..1). Sürükleme sırasında dış `value` yok sayılır;
 // bırakınca `released` son değeri verir. İlerleme çubuğu ve ses için ortak.
@@ -25,7 +25,7 @@ export component Slider inherits Rectangle {
 
     rail := Rectangle {
         height: root.hot ? root.thickness + 2px : root.thickness;
-        animate height { duration: Theme.anim-fast; easing: Theme.ease; }
+        animate height { duration: Theme.anim-fast; easing: Motion.ease; }
         border-radius: self.height / 2;
         background: Theme.track;
         clip: true;
@@ -48,7 +48,7 @@ export component Slider inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: root.hot ? 1 : 0;
         transform-scale: root.hot ? 1.0 : 0.5;
-        animate opacity, transform-scale { duration: Theme.anim-fast; easing: Theme.ease; }
+        animate opacity, transform-scale { duration: Theme.anim-fast; easing: Motion.ease; }
     }
 
     ta := TouchArea {

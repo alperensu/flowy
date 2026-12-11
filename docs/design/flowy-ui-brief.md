@@ -47,10 +47,10 @@ Bu referanslar bu oturumda canlı olarak açılıp ekran görüntüsüyle incele
 ## 6. Renk
 
 - Zemin: `#0E0F13` (mürekkep). Kapak yoksa bunun üstünde çok hafif ılık bir ton.
-- Yüzeyler beyazın alfa katmanları: cam dolgu `#FFFFFF` %7 (saydamlık kapalıyken `#1A1B21` %92), kenarlık `#FFFFFF` %10, üzerine gelme `#FFFFFF` %6, basılı/aktif `#FFFFFF` %10.
+- Yüzeyler beyazın alfa katmanları: cam dolgu yukarıdan aşağı `#FFFFFF` %9 → %4 ile %3 arası degrade (saydamlık kapalıyken düz `#1A1B21` %92), saç teli kenarlık `#FFFFFF` %12, üst kenarda köşelerden içeride 1 px iç parıltı (`#FFFFFF` %22, uçlarda söner), üzerine gelme `#FFFFFF` %6, basılı/aktif `#FFFFFF` %10.
 - **Vurgu kapaktan türetilir** (`images::accent_from_rgba`): ağırlıklı ortalama ton (gri piksellerin ağırlığı düşük), sonra okunabilirlik kıskacı: HSL açıklık 0.68–0.74, doygunluk en fazla 0.55; ton 125–155° ise doygunluk en fazla 0.30 (Spotify yeşili değil). Kapak yoksa varsayılan vurgu kehribar `#E6B980`.
 - Vurgu az kullanılır: ilerleme dolgusu, aktif gezinme göstergesi, beğen kalbi, açık karıştır/tekrar ikonu. Oynat düğmesi vurgu değil, açık zemin + koyu ikon.
-- Zemin görüntüsü: `ImageCache::blurred_background` (Rust'ta bir kez bulanıklaştırılmış, %35 karartılmış), üstünde `#0E0F13` %70 (üst) → %92 (alt) örtü (açık kapaklarda da oda karanlık kalır). Kapak değişince 400 ms çapraz geçiş.
+- Zemin görüntüsü: `ImageCache::blurred_background` (Rust'ta bir kez bulanıklaştırılmış), ardından `images::normalize_background`: ortalama parlaklık 0.15'e ölçeklenir (koyu kapaklar en çok 3 kat aydınlatılır), ton korunur, doygunluk ×1.3. Üstünde `#0E0F13` %35 (üst) → %60 → %80 (alt) örtü. Açık kapakta da oda karanlık kalır, renkli kapakta oda o renge boyanır. Vurgu renginde zayıf ortam ışığı kapak varken de %60 güçte kalır. Kapak değişince 400 ms çapraz geçiş; geçiş sürerken gelen kapak, geçiş bitince uygulanır.
 
 ## 7. Hareket
 

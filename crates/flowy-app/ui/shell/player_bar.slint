@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { AppState, Page } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
@@ -54,7 +54,7 @@ export component PlayerBar inherits GlassPanel {
                     height: 100%;
                     image-fit: ImageFit.cover;
                     opacity: AppState.has-cover ? 1 : 0;
-                    animate opacity { duration: Theme.anim-slow; easing: Theme.ease; }
+                    animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
                 }
             }
 
@@ -78,7 +78,7 @@ export component PlayerBar inherits GlassPanel {
                     font-family: Theme.font-text;
                     font-size: Theme.fs-13;
                     color: artist-ta.has-hover && root.has && AppState.now.artist-id != "" ? Theme.text : Theme.text-2;
-                    animate color { duration: Theme.anim-fast; easing: Theme.ease; }
+                    animate color { duration: Theme.anim-fast; easing: Motion.ease; }
                     overflow: elide;
                     accessible-role: button;
                     accessible-label: "Sanatçı: " + self.text;

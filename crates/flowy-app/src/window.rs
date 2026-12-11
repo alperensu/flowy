@@ -65,10 +65,11 @@ pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult 
     }
 }
 
-const RETRY: Duration = Duration::from_millis(100);
-const MAX_TRIES: u32 = 50;
+/// İlk deneme olay döngüsü başlar başlamaz, sonra her karede (~16 ms), en çok ~3 sn.
+const RETRY: Duration = Duration::from_millis(16);
+const MAX_TRIES: u32 = 180;
 
-/// Pencere hazır olana kadar (en çok ~5 sn) tek seferlik zamanlayıcılarla dener; sonuç
+/// Pencere hazır olana kadar (en çok ~3 sn) tek seferlik zamanlayıcılarla dener; sonuç
 /// `done` ile bildirilir. Kalıcı zamanlayıcı bırakmaz.
 pub fn schedule_backdrop<C: ComponentHandle + 'static>(
     weak: slint::Weak<C>,
@@ -81,7 +82,8 @@ pub fn schedule_backdrop<C: ComponentHandle + 'static>(
         tries: u32,
         done: Box<dyn FnOnce(BackdropResult)>,
     ) {
-        slint::Timer::single_shot(RETRY, move || {
+        let delay = if tries == 0 { Duration::ZERO } else { RETRY };
+        slint::Timer::single_shot(delay, move || {
             let Some(ui) = weak.upgrade() else { return };
             match apply_backdrop(ui.window(), kind) {
                 BackdropResult::NotReady if tries < MAX_TRIES => {

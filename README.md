@@ -11,6 +11,13 @@ cargo build --workspace
 cargo test --workspace
 ```
 
+## Geliştirme
+
+- Uygulamayı çalıştırmak: `cargo run -p flowy-app --release`
+- `FLOWY_DATA_DIR=<klasör>`: veritabanı (`flowy.db`) ve önbellekler (`images/`, `ytmusic/`) bu klasörde tutulur. Belirtilmezse veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altındadır. Elle ve demo denemelerinde gerçek kullanıcı verisine dokunmamak için geçici bir klasör verin.
+- `--demo-play "sorgu"`: arar ve ilk sonuçları kısık seste (≤ %15) çalar; ölçüm ve ekran görüntüsü içindir.
+- `--software-fallback`: OpenGL başlatılamadığında uygulamanın kendini yeniden başlattığı bayrak. Yazılım çizimini dener ve bu tercihi kalıcı kaydeder (`ui.gl_failed`).
+
 ## Lisans
 
 GPL-3.0-or-later — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.

@@ -1400,6 +1400,7 @@ dependencies = [
  "flowy-store",
  "flowy-ytmusic",
  "image",
+ "serde",
  "slint",
  "slint-build",
  "tokio",

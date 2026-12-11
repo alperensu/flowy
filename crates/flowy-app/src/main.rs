@@ -9,9 +9,9 @@ use flowy_app::backend::{self, FALLBACK_TOAST, SOFTWARE_FALLBACK_FLAG};
 use flowy_app::bridge::{self, Shell, post, with_shell};
 use flowy_app::images::ImageLoader;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
-use flowy_app::{AppState, AppWindow, Settings, keys};
+use flowy_app::{AppState, AppWindow, DataDirs, Settings, data_dirs, keys, warn};
 use flowy_audio::{AudioEngine, EngineConfig};
-use flowy_core::{AppCommand, Controller, QueueSource};
+use flowy_core::{AppCommand, Controller, ControllerHandle, QueueSource};
 use flowy_lrclib::LrcLib;
 use flowy_plugin_api::MetadataProvider;
 use flowy_store::Store;
@@ -20,11 +20,19 @@ use slint::ComponentHandle;
 
 type StoreJob = Box<dyn FnOnce(&Store) + Send>;
 
-fn env_dir(var: &str) -> PathBuf {
-    std::env::var_os(var)
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Flowy")
+fn resolve_dirs() -> DataDirs {
+    let env = |v: &str| {
+        std::env::var_os(v)
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+    };
+    data_dirs(
+        std::env::var_os("FLOWY_DATA_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        env("APPDATA"),
+        env("LOCALAPPDATA"),
+    )
 }
 
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
@@ -40,6 +48,19 @@ fn spawn_store_worker(store: Store) -> Sender<StoreJob> {
     tx
 }
 
+/// Ayarı arka planda yazar; hata kaydedilir.
+fn persist<T: serde::Serialize + Send + 'static>(
+    tx: &Sender<StoreJob>,
+    key: &'static str,
+    value: T,
+) {
+    let _ = tx.send(Box::new(move |st: &Store| {
+        if let Err(e) = st.set(key, &value) {
+            warn(format!("ayar kaydedilemedi ({key}): {e:#}"));
+        }
+    }));
+}
+
 /// `--demo-play "sorgu"`: gerçek arama + gerçek çalma (ölçüm ve ekran görüntüsü için).
 fn demo_query() -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
@@ -49,15 +70,15 @@ fn demo_query() -> Option<String> {
 }
 
 /// Arka ucu (YouTube Music, ses motoru, sözler, denetleyici) ayrı iş parçacığında kurar.
-fn start_core(store: Store, volume: f32) {
+fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("flowy-startup".into())
         .spawn(move || {
-            let yt = match YtMusic::new(&env_dir("LOCALAPPDATA").join("ytmusic")) {
+            let yt = match YtMusic::new(&ytmusic_dir) {
                 Ok(yt) => yt,
                 Err(e) => {
-                    let msg = format!("YouTube Music başlatılamadı: {e:#}");
-                    post(move |sh| sh.show_toast(&msg));
+                    warn(format!("YouTube Music başlatılamadı: {e:#}"));
+                    post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
                     return;
                 }
             };
@@ -69,54 +90,21 @@ fn start_core(store: Store, volume: f32) {
             let (audio, player_events) = match AudioEngine::start(config) {
                 Ok(v) => v,
                 Err(e) => {
-                    let msg = format!("Ses aygıtı açılamadı: {e:#}");
-                    post(move |sh| sh.show_toast(&msg));
+                    warn(format!("ses aygıtı açılamadı: {e:#}"));
+                    post(|sh| sh.show_toast("Ses aygıtı açılamadı"));
                     return;
                 }
             };
-            // `Controller::new` kendi çalışma zamanını yalnız zamanlayıcıyla kurar; sağlayıcıların
-            // ağ isteği (rustypipe/reqwest) G/Ç sürücüsü ister. Bu yüzden denetleyici, G/Ç ve
-            // zamanlayıcısı açık kendi çalışma zamanımızda `Controller::spawn` ile başlatılır.
-            let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);
-            {
-                let yt = yt.clone();
-                let spawned =
-                    std::thread::Builder::new()
-                        .name("flowy-core".into())
-                        .spawn(move || {
-                            let rt = match tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                            {
-                                Ok(rt) => rt,
-                                Err(e) => {
-                                    eprintln!("flowy: çekirdek çalışma zamanı kurulamadı: {e}");
-                                    return;
-                                }
-                            };
-                            rt.block_on(async move {
-                                let pair = Controller::spawn(
-                                    yt.clone(),
-                                    yt,
-                                    Arc::new(LrcLib::new()),
-                                    Arc::new(audio),
-                                    player_events,
-                                    store,
-                                );
-                                let _ = ready_tx.send(pair);
-                                std::future::pending::<()>().await
-                            });
-                        });
-                if spawned.is_err() {
-                    post(|sh| sh.show_toast("Çekirdek başlatılamadı"));
-                    return;
-                }
-            }
-            let Ok((handle, events)) = ready_rx.recv() else {
-                post(|sh| sh.show_toast("Çekirdek başlatılamadı"));
-                return;
-            };
+            let (handle, events) = Controller::new(
+                yt.clone(),
+                yt.clone(),
+                Arc::new(LrcLib::new()),
+                audio,
+                player_events,
+                store,
+            );
             let demo = demo_query();
+            // Demo (ölçüm/ekran görüntüsü) her zaman kısık seste çalar.
             handle.send(AppCommand::SetVolume(if demo.is_some() {
                 volume.min(0.15)
             } else {
@@ -132,7 +120,6 @@ fn start_core(store: Store, volume: f32) {
                 });
             }
             if let Some(q) = demo {
-                let yt = yt.clone();
                 let handle = handle.clone();
                 let _ = std::thread::Builder::new()
                     .name("flowy-demo".into())
@@ -155,25 +142,35 @@ fn sh_ui() -> Option<AppWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
-fn demo_play(yt: Arc<YtMusic>, handle: flowy_core::ControllerHandle, q: &str) {
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+/// Demo araması. Çalışma zamanı süreç boyunca bu iş parçacığında açık kalır: `YtMusic`in
+/// HTTP bağlantı havuzu bu çalışma zamanında açılan bağlantıları da tutar; çalışma zamanı
+/// bırakılırsa denetleyicinin sonraki istekleri ölü bağlantılara düşebilir.
+fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
+    let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    else {
-        return;
-    };
-    match rt.block_on(yt.search(q)) {
-        Ok(res) if !res.tracks.is_empty() => handle.send(AppCommand::PlayContext {
-            tracks: res.tracks,
-            start: 0,
-            source: QueueSource::Search,
-        }),
-        Ok(_) => post(|sh| sh.show_toast("Demo araması sonuç vermedi")),
+    {
+        Ok(rt) => rt,
         Err(e) => {
-            let msg = format!("Demo araması başarısız: {e}");
-            post(move |sh| sh.show_toast(&msg));
+            warn(format!("demo çalışma zamanı kurulamadı: {e}"));
+            return;
         }
-    }
+    };
+    rt.block_on(async move {
+        match yt.search(q).await {
+            Ok(res) if !res.tracks.is_empty() => handle.send(AppCommand::PlayContext {
+                tracks: res.tracks,
+                start: 0,
+                source: QueueSource::Search,
+            }),
+            Ok(_) => post(|sh| sh.show_toast("Demo araması sonuç vermedi")),
+            Err(e) => {
+                warn(format!("demo araması başarısız: {e}"));
+                post(|sh| sh.show_toast("Demo araması başarısız"));
+            }
+        }
+        std::future::pending::<()>().await
+    });
 }
 
 fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
@@ -185,17 +182,14 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     s.on_set_volume(|v| with_shell(|sh| sh.set_volume(v)));
     let tx = store_tx.clone();
     s.on_commit_volume(move |v| {
-        let _ = tx.send(Box::new(move |st: &Store| {
-            let _ = st.set(keys::VOLUME, &v);
-        }));
+        with_shell(|sh| sh.commit_volume(v));
+        persist(&tx, keys::VOLUME, v.clamp(0.0, 1.0));
     });
     let tx = store_tx.clone();
     s.on_toggle_mute(move || {
         let mut v = 0.0;
         with_shell(|sh| v = sh.toggle_mute());
-        let _ = tx.send(Box::new(move |st: &Store| {
-            let _ = st.set(keys::VOLUME, &v);
-        }));
+        persist(&tx, keys::VOLUME, v);
     });
     s.on_toggle_shuffle(|| with_shell(|sh| sh.toggle_shuffle()));
     s.on_cycle_repeat(|| with_shell(|sh| sh.cycle_repeat()));
@@ -216,19 +210,23 @@ fn relaunch_software() -> bool {
 
 fn main() {
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
+    let dirs = resolve_dirs();
 
-    // Ayarlar pencereden önce gerekir (arka uç ve saydam pencere gösterimden önce seçilir).
-    let (store, store_error) = match Store::open(&env_dir("APPDATA").join("flowy.db")) {
-        Ok(s) => (s, None),
-        Err(e) => (
-            Store::open_in_memory().expect("bellek içi veritabanı"),
-            Some(format!(
-                "Veritabanı açılamadı, ayarlar kaydedilmeyecek: {e:#}"
-            )),
-        ),
+    // Ayarlar pencereden önce gerekir: arka uç, zemin efekti ve saydam pencere gösterimden
+    // önce seçilir. Bu tek SQLite açılışı olay döngüsü başlamadan yapılır.
+    let (store, store_error) = match Store::open(&dirs.db) {
+        Ok(s) => (s, false),
+        Err(e) => {
+            warn(format!("veritabanı açılamadı: {e:#}"));
+            (
+                Store::open_in_memory().expect("bellek içi veritabanı"),
+                true,
+            )
+        }
     };
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
-    let light = light_pref || fallback_run;
+    let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
+    let light = light_pref || gl_failed || fallback_run;
     let transparency: bool = store.get(keys::TRANSPARENCY).unwrap_or(true);
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
@@ -241,18 +239,19 @@ fn main() {
         .unwrap_or(0.6)
         .clamp(0.0, 1.0);
 
-    let switched = match backend::apply(light) {
+    let switched = match backend::apply(light, backdrop) {
         Ok(sw) => sw,
         Err(e) => {
-            eprintln!("flowy: çizim arka ucu seçilemedi: {e}");
+            warn(format!("çizim arka ucu seçilemedi: {e}"));
             std::process::exit(1);
         }
     };
+    let backdrop = if switched { Backdrop::None } else { backdrop };
 
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
-            eprintln!("flowy: pencere oluşturulamadı: {e}");
+            warn(format!("pencere oluşturulamadı: {e}"));
             if !light && relaunch_software() {
                 return;
             }
@@ -268,9 +267,7 @@ fn main() {
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
-    let loader = ImageLoader::spawn(env_dir("LOCALAPPDATA").join("images"), |res| {
-        post(move |sh| sh.on_image(res))
-    });
+    let loader = ImageLoader::spawn(dirs.images.clone(), |res| post(move |sh| sh.on_image(res)));
     with_shell(|sh| sh.set_images(loader));
 
     let store_tx = spawn_store_worker(store.clone());
@@ -280,17 +277,19 @@ fn main() {
         post(move |sh| sh.set_sidebar(pinned, lists));
     }));
 
-    start_core(store, volume);
+    start_core(store, volume, dirs.ytmusic.clone());
 
-    if let Some(msg) = store_error {
-        with_shell(|sh| sh.show_toast(&msg));
+    if store_error {
+        with_shell(|sh| sh.show_toast("Veritabanı açılamadı, ayarlar kaydedilmeyecek"));
     }
     if switched || fallback_run {
+        // GL bu makinede çalışmadı: sonraki açılışlar doğrudan yazılım çizimiyle başlar.
+        persist(&store_tx, keys::GL_FAILED, true);
         with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
     }
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
         if let BackdropResult::Failed(e) = res {
-            eprintln!("flowy: pencere zemini uygulanamadı: {e}");
+            warn(format!("pencere zemini uygulanamadı: {e}"));
             if let Some(ui) = sh_ui() {
                 ui.global::<Settings>().set_backdrop_active(false);
             }
@@ -298,7 +297,7 @@ fn main() {
     });
 
     if let Err(e) = ui.run() {
-        eprintln!("flowy: olay döngüsü hatası: {e}");
+        warn(format!("olay döngüsü hatası: {e}"));
         if !light && relaunch_software() {
             return;
         }

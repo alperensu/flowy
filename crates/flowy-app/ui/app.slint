@@ -1,4 +1,4 @@
-import { Theme, Settings } from "theme.slint";
+import { Theme, Motion, Settings } from "theme.slint";
 import { AppState, Page, NowPlayingView, SidebarItem, QueueItem } from "state.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
@@ -30,7 +30,7 @@ export component AppWindow inherits Window {
     property <bool> narrow: root.width < 1000px;
     property <length> bar-h: 80px;
     property <length> side-w: root.compact ? 68px : 232px;
-    animate side-w { duration: Theme.anim-med; easing: Theme.ease; }
+    animate side-w { duration: Theme.anim-med; easing: Motion.ease; }
     property <length> top-h: root.height - root.bar-h - 3 * root.inset;
     property <length> content-x: root.inset + root.side-w + root.inset;
 
@@ -96,7 +96,7 @@ export component AppWindow inherits Window {
         label: "Geri";
         opacity: AppState.can-go-back ? 1 : 0;
         enabled: AppState.can-go-back;
-        animate opacity { duration: Theme.anim-fast; easing: Theme.ease; }
+        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
         clicked => { AppState.go-back(); }
     }
 
@@ -116,7 +116,7 @@ export component AppWindow inherits Window {
         height: root.top-h;
         opacity: AppState.queue-open ? 1 : 0;
         visible: self.opacity > 0.001;
-        animate x, opacity { duration: Theme.anim-med; easing: Theme.ease; }
+        animate x, opacity { duration: Theme.anim-med; easing: Motion.ease; }
     }
 
     PlayerBar {

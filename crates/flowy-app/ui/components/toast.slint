@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 
 // Alttan 16 px kayarak gelen kısa bildirim. Görünürlüğü Rust 3 sn sonra kapatır.
 export component Toast inherits Rectangle {
@@ -13,7 +13,7 @@ export component Toast inherits Rectangle {
         width: root.width;
         height: 40px;
         opacity: root.shown ? 1 : 0;
-        animate y, opacity { duration: Theme.anim-med; easing: Theme.ease; }
+        animate y, opacity { duration: Theme.anim-med; easing: Motion.ease; }
         visible: self.opacity > 0.001;
         border-radius: 20px;
         background: #202127f2;

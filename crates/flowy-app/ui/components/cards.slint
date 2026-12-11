@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 
 // Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
 export component Card inherits Rectangle {
@@ -12,7 +12,7 @@ export component Card inherits Rectangle {
     height: self.width + 52px;
     border-radius: Theme.r-card;
     background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim-fast; easing: Theme.ease; }
+    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }
@@ -29,7 +29,7 @@ export component Card inherits Rectangle {
         drop-shadow-blur: ta.has-hover ? 20px : 0px;
         drop-shadow-offset-y: ta.has-hover ? 8px : 0px;
         drop-shadow-color: #00000070;
-        animate transform-scale, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.anim-fast; easing: Theme.ease; }
+        animate transform-scale, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.anim-fast; easing: Motion.ease; }
 
         Image {
             source: root.cover;

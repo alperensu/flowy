@@ -139,7 +139,60 @@ impl NavStack {
     }
 }
 
+/// Ses kaydırıcısı sürüklenirken `SetVolume` en çok %1 adımda ya da 50 ms'de bir gönderilir;
+/// bırakınca son değer her zaman gönderilir.
+#[derive(Debug, Default)]
+pub struct VolumeThrottle {
+    last: Option<(f32, Instant)>,
+}
+
+impl VolumeThrottle {
+    const STEP: f32 = 0.01;
+    const INTERVAL: Duration = Duration::from_millis(50);
+
+    pub fn should_send(&mut self, v: f32, now: Instant) -> bool {
+        let send = match self.last {
+            None => true,
+            Some((lv, lt)) => {
+                (v - lv).abs() >= Self::STEP || now.duration_since(lt) >= Self::INTERVAL
+            }
+        };
+        if send {
+            self.last = Some((v, now));
+        }
+        send
+    }
+}
+
+/// Konum olayları 10/sn gelir; ilerleme çubuğu (bulanık çalar çubuğunun içinde) en çok
+/// 250 ms'de bir yeniden çizilir. Geri atlama (seek, yeni şarkı) ve büyük ileri atlama hemen.
+#[derive(Debug, Default)]
+pub struct PositionThrottle {
+    last: Option<u64>,
+}
+
+impl PositionThrottle {
+    const STEP_MS: u64 = 250;
+
+    pub fn should_update(&mut self, ms: u64) -> bool {
+        let update = match self.last {
+            None => true,
+            Some(l) => ms < l || ms - l >= Self::STEP_MS,
+        };
+        if update {
+            self.last = Some(ms);
+        }
+        update
+    }
+
+    pub fn reset(&mut self) {
+        self.last = None;
+    }
+}
+
 const TOAST_MS: u64 = 3000;
+/// Zemin çapraz geçiş süresi (background.slint `anim-bg` ile aynı).
+const BG_FADE: Duration = Duration::from_millis(400);
 
 /// UI iş parçacığındaki köprü durumu.
 pub struct Shell {
@@ -154,6 +207,12 @@ pub struct Shell {
     sleep_deadline: Option<Instant>,
     sleep_timer: slint::Timer,
     bg_has_image: bool,
+    /// Son zemin geçişinin başladığı an; geçiş sürerken gelen görüntü bekletilir.
+    bg_flip_at: Option<Instant>,
+    bg_pending: Option<Image>,
+    volume_throttle: VolumeThrottle,
+    position_throttle: PositionThrottle,
+    position_second: Option<u64>,
 }
 
 thread_local! {
@@ -187,6 +246,11 @@ impl Shell {
             sleep_deadline: None,
             sleep_timer: slint::Timer::default(),
             bg_has_image: false,
+            bg_flip_at: None,
+            bg_pending: None,
+            volume_throttle: VolumeThrottle::default(),
+            position_throttle: PositionThrottle::default(),
+            position_second: None,
         };
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
     }
@@ -202,7 +266,7 @@ impl Shell {
     pub fn send(&self, cmd: AppCommand) {
         match &self.handle {
             Some(h) => h.send(cmd),
-            None => eprintln!("flowy: çekirdek hazır değil, komut atlandı"),
+            None => crate::warn("çekirdek hazır değil, komut atlandı"),
         }
     }
 
@@ -247,9 +311,20 @@ impl Shell {
 
     // --- Ses ---
 
+    /// Sürükleme sırasında: arayüz hemen, çekirdek kısılarak güncellenir.
     pub fn set_volume(&mut self, v: f32) {
         let v = v.clamp(0.0, 1.0);
         self.state(|s| s.set_volume(v));
+        if self.volume_throttle.should_send(v, Instant::now()) {
+            self.send(AppCommand::SetVolume(v));
+        }
+    }
+
+    /// Bırakınca ya da sessize alınca: son değer her zaman gönderilir.
+    pub fn commit_volume(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.state(|s| s.set_volume(v));
+        self.volume_throttle.should_send(v, Instant::now());
         self.send(AppCommand::SetVolume(v));
     }
 
@@ -262,7 +337,7 @@ impl Shell {
         } else {
             self.muted_volume.max(0.05)
         };
-        self.set_volume(next);
+        self.commit_volume(next);
         next
     }
 
@@ -284,9 +359,12 @@ impl Shell {
         self.send(AppCommand::SetShuffle(!cur));
     }
 
-    pub fn seek(&self, ms: i32) {
+    pub fn seek(&mut self, ms: i32) {
         let ms = ms.max(0);
         // Bırakınca eski konuma geri sıçramasın: hedef hemen gösterilir.
+        self.position_throttle.reset();
+        self.position_throttle.should_update(ms as u64);
+        self.position_second = Some(ms as u64 / 1000);
         self.state(|s| {
             s.set_position_ms(ms);
             s.set_position_text(format_ms(ms as u64));
@@ -309,9 +387,21 @@ impl Shell {
         match ev {
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
             CoreEvent::Position { ms, duration_ms } => {
+                let update_bar = self.position_throttle.should_update(ms);
+                let second = ms / 1000;
+                let update_text = self.position_second != Some(second);
+                if update_text {
+                    self.position_second = Some(second);
+                }
                 self.state(|s| {
-                    s.set_position_ms(ms.min(i32::MAX as u64) as i32);
-                    s.set_position_text(format_ms(ms));
+                    // Yalnız değişen özellikler yazılır: bulanık çalar çubuğu gereksiz yere
+                    // yeniden çizilmesin.
+                    if update_bar {
+                        s.set_position_ms(ms.min(i32::MAX as u64) as i32);
+                    }
+                    if update_text {
+                        s.set_position_text(format_ms(ms));
+                    }
                     if let Some(d) = duration_ms {
                         let mut now = s.get_now();
                         let d32 = d.min(i32::MAX as u64) as i32;
@@ -367,6 +457,8 @@ impl Shell {
         if !changed {
             return;
         }
+        self.position_throttle.reset();
+        self.position_second = Some(0);
         match np.track.as_ref() {
             Some(t) => self.request_images(&key, t),
             None => self.clear_images(),
@@ -392,6 +484,7 @@ impl Shell {
 
     fn clear_images(&mut self) {
         self.bg_has_image = false;
+        self.bg_pending = None;
         let ui = self.ui.upgrade();
         if let Some(ui) = ui {
             let s = ui.global::<AppState>();
@@ -426,19 +519,47 @@ impl Shell {
                 s.set_has_cover(true);
                 ui.global::<Theme>().set_accent(rgb(res.accent));
             }
-            ImageKind::Background => {
-                // Boştaki katmana yaz, sonra çevir: 400 ms çapraz geçiş.
-                if !self.bg_has_image || s.get_bg_show_b() {
-                    s.set_bg_a(img);
-                    s.set_bg_show_b(false);
-                } else {
-                    s.set_bg_b(img);
-                    s.set_bg_show_b(true);
+            ImageKind::Background => self.show_background(img),
+        }
+    }
+
+    /// Boştaki katmana yazıp çevirir (400 ms çapraz geçiş). Bir geçiş sürerken gelen görüntü
+    /// o geçiş bitince uygulanır; arada yalnız en son görüntü tutulur. Böylece yarı görünür bir
+    /// katmanın içeriği hiç birden değişmez.
+    fn show_background(&mut self, img: Image) {
+        if let Some(at) = self.bg_flip_at {
+            let elapsed = at.elapsed();
+            if elapsed < BG_FADE {
+                let first = self.bg_pending.is_none();
+                self.bg_pending = Some(img);
+                if first {
+                    slint::Timer::single_shot(BG_FADE - elapsed, || {
+                        with_shell(|sh| {
+                            if let Some(img) = sh.bg_pending.take() {
+                                sh.show_background(img);
+                            }
+                        })
+                    });
                 }
-                self.bg_has_image = true;
-                s.set_has_bg(true);
+                return;
             }
         }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let s = ui.global::<AppState>();
+        if !self.bg_has_image {
+            // İlk görüntü: katman grubu zaten 400 ms'de beliriyor.
+            s.set_bg_a(img);
+            s.set_bg_show_b(false);
+        } else if s.get_bg_show_b() {
+            s.set_bg_a(img);
+            s.set_bg_show_b(false);
+        } else {
+            s.set_bg_b(img);
+            s.set_bg_show_b(true);
+        }
+        self.bg_has_image = true;
+        self.bg_flip_at = Some(Instant::now());
+        s.set_has_bg(true);
     }
 
     fn on_sleep(&mut self, rem: Option<u64>) {
@@ -476,10 +597,16 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
     use flowy_store::PinKind;
-    let playlists = store.playlists().unwrap_or_default();
+    let playlists = store.playlists().unwrap_or_else(|e| {
+        crate::warn(format!("çalma listeleri okunamadı: {e:#}"));
+        Vec::new()
+    });
     let pinned = store
         .pinned()
-        .unwrap_or_default()
+        .unwrap_or_else(|e| {
+            crate::warn(format!("sabitlenenler okunamadı: {e:#}"));
+            Vec::new()
+        })
         .into_iter()
         .filter_map(|(kind, key)| match kind {
             PinKind::Liked => Some(SidebarItem {

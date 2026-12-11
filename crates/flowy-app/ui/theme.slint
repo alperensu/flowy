@@ -21,7 +21,7 @@ export global Theme {
 
     // Yüzeyler (beyazın alfa katmanları)
     out property <color> glass-fill: transparency ? #ffffff12 : #1a1b21eb;
-    out property <color> glass-border: #ffffff1a;
+    out property <color> glass-border: #ffffff1f;
     out property <color> hover: #ffffff0f;
     out property <color> pressed: #ffffff1a;
     out property <color> track: #ffffff24;
@@ -58,8 +58,13 @@ export global Theme {
     out property <duration> anim-med: 240ms;
     out property <duration> anim-slow: 350ms;
     out property <duration> anim-bg: 400ms;
-    out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
     // Cam bulanıklığı
     out property <length> blur: transparency ? 28px : 0px;
+}
+
+// Hareket eğrisi ayrı global'de: `easing` türü Rust API'sine açılamadığından bu global
+// app.slint'ten dışa aktarılmaz (derleyici uyarısı çıkmasın).
+export global Motion {
+    out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }

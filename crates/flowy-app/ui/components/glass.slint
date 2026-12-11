@@ -1,10 +1,11 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 
-// Yarı saydam cam panel: backdrop-blur + ince açık kenarlık.
-// Saydamlık kapalıyken bulanıklık 0 olur ve dolgu neredeyse opak çizilir.
+// Yarı saydam cam panel: backdrop-blur, yukarıdan aşağı hafif dolgu degradesi, saç teli
+// kenarlık ve üst kenarda 1 px iç parıltı (ışık üstten düşer). Saydamlık kapalıyken bulanıklık
+// 0 olur ve dolgu neredeyse opak çizilir.
 export component GlassPanel inherits Rectangle {
     in property <bool> elevated: false;
-    background: Theme.glass-fill;
+    background: Theme.transparency ? @linear-gradient(180deg, #ffffff17 0%, #ffffff0b 60%, #ffffff08 100%) : Theme.glass-fill;
     border-width: 1px;
     border-color: Theme.glass-border;
     border-radius: Theme.r-panel;
@@ -12,5 +13,14 @@ export component GlassPanel inherits Rectangle {
     drop-shadow-blur: root.elevated ? 32px : 0px;
     drop-shadow-offset-y: root.elevated ? 12px : 0px;
     drop-shadow-color: #00000066;
-    animate background { duration: Theme.anim-med; easing: Theme.ease; }
+
+    // Üst iç parıltı: köşe yarıçapı kadar içeriden başlar, uçlarda söner.
+    Rectangle {
+        x: Theme.r-panel;
+        y: 1px;
+        width: root.width - 2 * Theme.r-panel;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff38 30%, #ffffff38 70%, #ffffff00 100%);
+        opacity: Theme.transparency ? 1 : 0.5;
+    }
 }

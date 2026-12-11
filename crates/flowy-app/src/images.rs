@@ -102,6 +102,47 @@ pub fn accent_from_rgba(px: &[u8]) -> (u8, u8, u8) {
     hsl_to_rgb(hue, sat, light)
 }
 
+/// Zemin hedef ortalama parlaklığı (0..1, sRGB değerlerinden Rec.709 ağırlıklı).
+pub const BG_TARGET_LUMA: f32 = 0.15;
+/// Koyu kapakları en çok bu kadar aydınlat (gürültü büyümesin).
+const BG_MAX_LIFT: f32 = 3.0;
+/// Renk doygunluğunu hafifçe artır (gri ekseninden uzaklaştırma çarpanı).
+const BG_SATURATION: f32 = 1.3;
+
+fn luma(p: &[u8]) -> f32 {
+    (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0
+}
+
+/// RGBA piksellerinin ortalama parlaklığı (0..1).
+pub fn mean_luma(px: &[u8]) -> f32 {
+    let (chunks, _) = px.as_chunks::<4>();
+    if chunks.is_empty() {
+        return 0.0;
+    }
+    chunks.iter().map(|p| luma(p)).sum::<f32>() / chunks.len() as f32
+}
+
+/// Bulanık zemini "karanlık ama renkli oda"ya getirir: ortalama parlaklık
+/// [`BG_TARGET_LUMA`]'ya ölçeklenir (koyu kapaklar en çok 3 kat aydınlatılır), renk tonu
+/// korunur ve doygunluk biraz artırılır. Açık kapaklar griye değil koyu tona döner.
+pub fn normalize_background(px: &mut [u8]) {
+    let mean = mean_luma(px);
+    if mean <= f32::EPSILON {
+        return;
+    }
+    let k = (BG_TARGET_LUMA / mean).min(BG_MAX_LIFT);
+    let (chunks, _) = px.as_chunks_mut::<4>();
+    for p in chunks {
+        let scaled = [p[0] as f32 * k, p[1] as f32 * k, p[2] as f32 * k];
+        let y = 0.2126 * scaled[0] + 0.7152 * scaled[1] + 0.0722 * scaled[2];
+        for c in 0..3 {
+            p[c] = (y + (scaled[c] - y) * BG_SATURATION)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
     SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
 }
@@ -177,10 +218,17 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
                     } else {
                         DEFAULT_ACCENT
                     };
-                    (Some(to_buffer(&img)), accent)
+                    let buffer = if job.kind == ImageKind::Background {
+                        let mut px = img.as_raw().clone();
+                        normalize_background(&mut px);
+                        SharedPixelBuffer::clone_from_slice(&px, img.width(), img.height())
+                    } else {
+                        to_buffer(&img)
+                    };
+                    (Some(buffer), accent)
                 }
                 Err(e) => {
-                    eprintln!("flowy: görsel alınamadı: {e:#}");
+                    crate::warn(format!("görsel alınamadı: {e:#}"));
                     (None, DEFAULT_ACCENT)
                 }
             };

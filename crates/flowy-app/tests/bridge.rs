@@ -1,7 +1,7 @@
 use flowy_app::Page;
 use flowy_app::backend::select_backend;
 use flowy_app::bridge::{NavStack, format_ms, now_playing_view, sleep_label};
-use flowy_app::images::{DEFAULT_ACCENT, accent_from_rgba};
+use flowy_app::images::{DEFAULT_ACCENT, accent_from_rgba, mean_luma, normalize_background};
 use flowy_audio::PlaybackState;
 use flowy_core::{NowPlaying, RepeatMode};
 use flowy_plugin_api::{ArtistRef, Track};
@@ -134,4 +134,88 @@ fn accent_is_readable_and_not_spotify_green() {
     let px: Vec<u8> = (0..64).flat_map(|_| [128u8, 128, 128, 255]).collect();
     assert_eq!(accent_from_rgba(&px), DEFAULT_ACCENT);
     assert_eq!(accent_from_rgba(&[]), DEFAULT_ACCENT);
+}
+
+fn solid(rgb: [u8; 3], n: usize) -> Vec<u8> {
+    (0..n).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect()
+}
+
+#[test]
+fn background_light_cover_becomes_dark_room() {
+    let mut px = solid([235, 232, 228], 256);
+    normalize_background(&mut px);
+    let l = mean_luma(&px);
+    assert!((0.12..=0.18).contains(&l), "luma {l}");
+}
+
+#[test]
+fn background_colorful_cover_keeps_hue_and_saturation() {
+    let mut px = solid([40, 90, 230], 256);
+    let sat_before = 1.0 - 40.0 / 230.0;
+    normalize_background(&mut px);
+    let l = mean_luma(&px);
+    assert!((0.12..=0.18).contains(&l), "luma {l}");
+    let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+    assert!(b > g && g > r, "hue changed: {r} {g} {b}");
+    let sat_after = 1.0 - r / b;
+    assert!(
+        sat_after >= sat_before - 0.02,
+        "saturation {sat_after} < {sat_before}"
+    );
+}
+
+#[test]
+fn background_dark_cover_is_lifted_but_not_blown_out() {
+    let mut px = solid([12, 6, 20], 256);
+    let before = mean_luma(&px);
+    normalize_background(&mut px);
+    let after = mean_luma(&px);
+    assert!(after >= before && after <= 0.18, "{before} -> {after}");
+    // Pure black stays black (no division by zero).
+    let mut black = solid([0, 0, 0], 16);
+    normalize_background(&mut black);
+    assert_eq!(mean_luma(&black), 0.0);
+}
+
+#[test]
+fn data_dirs_override_and_default() {
+    use flowy_app::data_dirs;
+    use std::path::PathBuf;
+    let d = data_dirs(
+        Some(PathBuf::from("X:/tmp/f")),
+        PathBuf::from("R:/roam"),
+        PathBuf::from("L:/local"),
+    );
+    assert_eq!(d.db, PathBuf::from("X:/tmp/f/flowy.db"));
+    assert_eq!(d.images, PathBuf::from("X:/tmp/f/images"));
+    assert_eq!(d.ytmusic, PathBuf::from("X:/tmp/f/ytmusic"));
+    let d = data_dirs(None, PathBuf::from("R:/roam"), PathBuf::from("L:/local"));
+    assert_eq!(d.db, PathBuf::from("R:/roam/Flowy/flowy.db"));
+    assert_eq!(d.images, PathBuf::from("L:/local/Flowy/images"));
+}
+
+#[test]
+fn volume_throttle_sends_on_step_or_interval() {
+    use flowy_app::bridge::VolumeThrottle;
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let mut th = VolumeThrottle::default();
+    assert!(th.should_send(0.50, t0));
+    assert!(!th.should_send(0.505, t0 + Duration::from_millis(10)));
+    assert!(th.should_send(0.52, t0 + Duration::from_millis(20)));
+    assert!(th.should_send(0.521, t0 + Duration::from_millis(80)));
+}
+
+#[test]
+fn position_throttle_limits_redraws() {
+    use flowy_app::bridge::PositionThrottle;
+    let mut th = PositionThrottle::default();
+    assert!(th.should_update(0));
+    assert!(!th.should_update(100));
+    assert!(!th.should_update(200));
+    assert!(th.should_update(250));
+    // Backward jump (seek/new track) always updates.
+    assert!(th.should_update(50));
+    // Large forward jump (seek) updates immediately.
+    assert!(th.should_update(60_000));
 }

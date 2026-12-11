@@ -1,5 +1,7 @@
 //! Çizim arka ucu seçimi: varsayılan Skia OpenGL, hafif modda Skia software.
 
+use crate::window::Backdrop;
+
 /// Hafif mod açıksa Skia software, değilse Skia OpenGL.
 pub fn select_backend(light_mode: bool) -> &'static str {
     if light_mode {
@@ -21,23 +23,54 @@ fn split(name: &str) -> (&str, &str) {
     name.split_once('-').unwrap_or((name, ""))
 }
 
-/// Seçilen arka ucu etkinleştirir. Başarısız olursa yazılım çizimine düşer;
-/// dönen `bool` geri düşüş olduysa `true`.
-pub fn apply(light_mode: bool) -> Result<bool, slint::PlatformError> {
-    let (backend, renderer) = split(select_backend(light_mode));
-    let res = slint::BackendSelector::new()
+fn selector(name: &str, backdrop: Backdrop) -> slint::BackendSelector {
+    let (backend, renderer) = split(name);
+    slint::BackendSelector::new()
         .backend_name(backend.into())
         .renderer_name(renderer.into())
-        .select();
-    match res {
+        .with_winit_window_attributes_hook(move |attrs| creation_backdrop(attrs, backdrop))
+}
+
+/// Mica/Acrylic pencere oluşturulurken istenir: ilk karede saydam/siyah titreme olmaz.
+/// (`window::schedule_backdrop` window-vibrancy ile ayrıca dener; desteklenmeyen sistemlerde
+/// yedek yol odur.)
+#[cfg(target_os = "windows")]
+fn creation_backdrop(
+    attrs: slint::winit_030::winit::window::WindowAttributes,
+    backdrop: Backdrop,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    use slint::winit_030::winit::platform::windows::{BackdropType, WindowAttributesExtWindows};
+    use slint::winit_030::winit::window::Theme;
+    match backdrop {
+        Backdrop::None => attrs,
+        Backdrop::Mica => attrs
+            .with_theme(Some(Theme::Dark))
+            .with_system_backdrop(BackdropType::MainWindow),
+        Backdrop::Acrylic => attrs
+            .with_theme(Some(Theme::Dark))
+            .with_system_backdrop(BackdropType::TransientWindow),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn creation_backdrop(
+    attrs: slint::winit_030::winit::window::WindowAttributes,
+    _backdrop: Backdrop,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    attrs
+}
+
+/// Seçilen arka ucu etkinleştirir. Başarısız olursa yazılım çizimine düşer;
+/// dönen `bool` geri düşüş olduysa `true`. Yazılım çiziminde zemin efekti uygulanmaz.
+pub fn apply(light_mode: bool, backdrop: Backdrop) -> Result<bool, slint::PlatformError> {
+    let backdrop = if light_mode { Backdrop::None } else { backdrop };
+    match selector(select_backend(light_mode), backdrop).select() {
         Ok(()) => Ok(false),
         Err(e) if !light_mode => {
-            eprintln!("flowy: OpenGL arka ucu seçilemedi ({e}); yazılım çizimine geçiliyor");
-            let (backend, renderer) = split(select_backend(true));
-            slint::BackendSelector::new()
-                .backend_name(backend.into())
-                .renderer_name(renderer.into())
-                .select()?;
+            crate::warn(format!(
+                "OpenGL arka ucu seçilemedi ({e}); yazılım çizimine geçiliyor"
+            ));
+            selector(select_backend(true), Backdrop::None).select()?;
             Ok(true)
         }
         Err(e) => Err(e),
