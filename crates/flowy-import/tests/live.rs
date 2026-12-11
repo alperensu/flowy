@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
-use flowy_import::{ImportProgress, Importer, MatchOutcome, SourceKind, http};
+use flowy_import::{ImportProgress, Importer, MatchOutcome, SourceKind};
 use flowy_ytmusic::YtMusic;
 
 fn importer(dir: &tempfile::TempDir) -> Importer {
     keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
     let entry = keyring::Entry::new("flowy-import-live-test", "anon").unwrap();
     let yt: Arc<YtMusic> = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
-    Importer::new(yt, http::default_client().unwrap())
+    Importer::new(yt).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -80,6 +80,7 @@ async fn spotify_import_and_match() {
                 )
             }
             MatchOutcome::NotFound => "--".into(),
+            MatchOutcome::Failed { reason } => format!("!! {reason}"),
         };
         println!("{} - {:?} => {tag}", it.source.title, it.source.artists);
     }

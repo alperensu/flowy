@@ -46,6 +46,10 @@ pub enum MatchOutcome {
         alternatives: Vec<Track>,
     },
     NotFound,
+    /// Searching failed (network, rate limit, timeout); `reason` is Turkish.
+    Failed {
+        reason: String,
+    },
 }
 
 impl MatchOutcome {
@@ -54,7 +58,7 @@ impl MatchOutcome {
         match self {
             MatchOutcome::Matched { track, .. } => Some(track),
             MatchOutcome::Uncertain { best, .. } => Some(best),
-            MatchOutcome::NotFound => None,
+            MatchOutcome::NotFound | MatchOutcome::Failed { .. } => None,
         }
     }
 }
@@ -91,15 +95,24 @@ impl ImportResult {
             .iter()
             .filter(|i| matches!(i.outcome, MatchOutcome::Uncertain { .. }))
             .count();
+        let failed = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, MatchOutcome::Failed { .. }))
+            .count();
         let head = match (self.truncated, self.source_total) {
             (true, Some(t)) => format!("ilk {n} şarkı aktarıldı (toplam {t})"),
             (true, None) => format!("ilk {n} şarkı aktarıldı"),
             (false, _) => format!("{n} şarkı aktarıldı"),
         };
-        format!(
+        let mut s = format!(
             "{head}; {matched} eşleşti, {uncertain} belirsiz, {} bulunamadı",
-            n - matched - uncertain
-        )
+            n - matched - uncertain - failed
+        );
+        if failed > 0 {
+            s.push_str(&format!(", {failed} aranamadı"));
+        }
+        s
     }
 }
 
@@ -116,4 +129,14 @@ pub enum ImportProgress {
         done: usize,
         total: usize,
     },
+}
+
+/// Longest external string kept (titles, names), in characters.
+pub const MAX_TEXT_CHARS: usize = 300;
+/// Most artists kept per track.
+pub const MAX_ARTISTS: usize = 10;
+
+/// Trims and caps an external string at [`MAX_TEXT_CHARS`] characters.
+pub fn cap_text(s: &str) -> String {
+    s.trim().chars().take(MAX_TEXT_CHARS).collect()
 }

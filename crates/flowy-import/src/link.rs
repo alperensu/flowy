@@ -14,6 +14,10 @@ pub enum ImportLink {
 
 const MAX_INPUT_CHARS: usize = 2048;
 
+/// Shown for Spotify short links, which would need another host to resolve.
+pub const SHORT_LINK_MESSAGE: &str =
+    "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır";
+
 fn invalid() -> ImportError {
     ImportError::InvalidUrl(
         "desteklenmeyen bağlantı: Spotify çalma listesi/albüm ya da YouTube (Music) çalma listesi bağlantısı yapıştırın".into(),
@@ -43,10 +47,12 @@ pub fn parse_link(input: &str) -> Result<ImportLink, ImportError> {
     if s.chars().count() > MAX_INPUT_CHARS || s.chars().any(char::is_whitespace) {
         return Err(invalid());
     }
-    if let Some(rest) = s.strip_prefix("spotify:") {
-        return parse_spotify_uri(rest);
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("spotify:") {
+        // ASCII lowercasing keeps byte offsets, so slicing `s` is safe.
+        return parse_spotify_uri(&s["spotify:".len()..]);
     }
-    let with_scheme = if s.starts_with("https://") || s.starts_with("http://") {
+    let with_scheme = if lower.starts_with("https://") || lower.starts_with("http://") {
         s.to_string()
     } else if s.contains("://") {
         return Err(invalid());
@@ -64,6 +70,10 @@ pub fn parse_link(input: &str) -> Result<ImportLink, ImportError> {
             parse_youtube(&url, false)
         }
         "youtu.be" => parse_youtube(&url, true),
+        // Resolving these would contact another host; ask for the full link instead.
+        "spotify.link" | "spotify.app.link" | "spoti.fi" => {
+            Err(ImportError::Unsupported(SHORT_LINK_MESSAGE.into()))
+        }
         _ => Err(invalid()),
     }
 }
@@ -89,7 +99,7 @@ fn spotify(kind: &str, id: &str) -> Result<ImportLink, ImportError> {
 fn parse_spotify_uri(rest: &str) -> Result<ImportLink, ImportError> {
     let parts: Vec<&str> = rest.split(':').collect();
     match parts.as_slice() {
-        [kind, id] => spotify(kind, id),
+        [kind, id] => spotify(&kind.to_ascii_lowercase(), id),
         // Legacy form: spotify:user:<name>:playlist:<id>
         ["user", user, "playlist", id] if !user.is_empty() => spotify("playlist", id),
         _ => Err(invalid()),
@@ -160,7 +170,8 @@ fn parse_youtube(url: &Url, short: bool) -> Result<ImportLink, ImportError> {
             "YouTube çalma listesi kimliği geçersiz".into(),
         ));
     }
-    if list.starts_with("RD") {
+    // RDCLAK… are public YouTube Music editorial playlists; other RD… lists are mixes.
+    if list.starts_with("RD") && !list.starts_with("RDCLAK") {
         return Err(ImportError::Unsupported(
             "otomatik karışımlar (Mix/radyo) aktarılamaz; kaydedilmiş bir çalma listesi bağlantısı kullanın"
                 .into(),
@@ -263,6 +274,13 @@ mod tests {
                 yt.clone(),
             ),
             (format!("youtube.com/playlist?list={YT}"), yt.clone()),
+            (format!("HTTPS://OPEN.SPOTIFY.COM/playlist/{SP}"), pl.clone()),
+            (format!("Spotify:Playlist:{SP}"), pl.clone()),
+            (format!("HTTPS://music.youtube.com/playlist?list={YT}"), yt.clone()),
+            (
+                "https://music.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs".into(),
+                ImportLink::YouTubePlaylist("RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs".into()),
+            ),
             (
                 "https://music.youtube.com/playlist?list=OLAK5uy_kc9BtPp3w_tB0IDf5Tq8_y4Dm4Ec5Yc3c"
                     .into(),
@@ -297,7 +315,7 @@ mod tests {
             "spotify:playlist:",
             "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M:x",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            "https://www.youtube.com/playlist?list=RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs",
+            "https://spotify.link/AbCdEf123",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ",
             "https://www.youtube.com/playlist?list=LL",
             "https://www.youtube.com/playlist?list=WL",
@@ -313,6 +331,18 @@ mod tests {
             let r = parse_link(input);
             assert!(r.is_err(), "{input} -> {r:?}");
             assert!(!r.unwrap_err().to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn short_links_ask_for_full_link() {
+        for u in [
+            "https://spotify.link/AbCdEf123",
+            "spotify.app.link/x",
+            "https://spoti.fi/x",
+        ] {
+            let e = parse_link(u).unwrap_err();
+            assert_eq!(e.to_string(), SHORT_LINK_MESSAGE, "{u}");
         }
     }
 

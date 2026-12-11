@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::error::ImportError;
 use crate::http::{SPOTIFY_HOST, get_text};
-use crate::types::SourceTrack;
+use crate::types::{MAX_ARTISTS, SourceTrack, cap_text};
 
 /// The embed page lists at most this many tracks.
 pub const EMBED_TRACK_LIMIT: usize = 100;
@@ -38,6 +38,8 @@ pub struct SpotifyList {
     /// Playlist owner name or album artist line.
     pub owner: Option<String>,
     pub tracks: Vec<SourceTrack>,
+    /// Raw `trackList` length before filtering (used for the 100-cap check).
+    pub raw_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -79,8 +81,10 @@ struct Entity {
     title: Option<String>,
     #[serde(default)]
     subtitle: Option<String>,
-    #[serde(rename = "trackList", default)]
-    track_list: Vec<EmbedTrack>,
+    /// Deliberately not defaulted: a missing list means the page shape changed.
+    /// Entries are decoded one by one so a single odd entry does not fail the page.
+    #[serde(rename = "trackList")]
+    track_list: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -106,26 +110,26 @@ fn extract_next_data(html: &str) -> Option<&str> {
 /// Embed pages join artists with a comma followed by a no-break space.
 fn split_artists(s: &str) -> Vec<String> {
     s.split(",\u{a0}")
-        .map(str::trim)
+        .map(cap_text)
         .filter(|a| !a.is_empty())
-        .map(str::to_string)
+        .take(MAX_ARTISTS)
         .collect()
+}
+
+fn shape_changed() -> ImportError {
+    ImportError::Parse("Spotify sayfa yapısı değişmiş".into())
 }
 
 /// Parses an embed page. `Ok(None)` when the page reports the entity as missing.
 pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>, ImportError> {
-    let json = extract_next_data(html)
-        .ok_or_else(|| ImportError::Parse("Spotify sayfa biçimi değişmiş olabilir".into()))?;
-    let data: NextData = serde_json::from_str(json)
-        .map_err(|_| ImportError::Parse("Spotify sayfa verisi çözümlenemedi".into()))?;
+    let json = extract_next_data(html).ok_or_else(shape_changed)?;
+    let data: NextData = serde_json::from_str(json).map_err(|_| shape_changed())?;
     let pp = data.props.page_props;
     if pp.status == Some(404) {
         return Ok(None);
     }
     let Some(state) = pp.state else {
-        return Err(ImportError::Parse(
-            "Spotify sayfasında liste verisi yok".into(),
-        ));
+        return Err(shape_changed());
     };
     let e = state.data.entity;
     if let Some(k) = &e.kind
@@ -138,20 +142,20 @@ pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>,
     let title = e
         .name
         .or(e.title)
-        .map(|t| t.trim().to_string())
+        .map(|t| cap_text(&t))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "Spotify listesi".into());
-    let owner = e
-        .subtitle
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let owner = e.subtitle.map(|s| cap_text(&s)).filter(|s| !s.is_empty());
     let album = (kind == SpotifyKind::Album).then(|| title.clone());
-    let tracks = e
-        .track_list
+    let list = e.track_list.ok_or_else(shape_changed)?;
+    let raw_count = list.len();
+    let tracks = list
         .into_iter()
+        .take(EMBED_TRACK_LIMIT)
+        .filter_map(|v| serde_json::from_value::<EmbedTrack>(v).ok())
         .filter(|t| t.entity_type.as_deref().is_none_or(|k| k == "track"))
         .filter_map(|t| {
-            let title = t.title?.trim().to_string();
+            let title = cap_text(&t.title?);
             if title.is_empty() {
                 return None;
             }
@@ -168,6 +172,7 @@ pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>,
         title,
         owner,
         tracks,
+        raw_count,
     }))
 }
 
@@ -248,6 +253,44 @@ mod tests {
         assert_eq!(truncation(42, None), (None, false));
         // Inconsistent page data falls back to the embed heuristic.
         assert_eq!(truncation(100, Some(10)), (None, true));
+    }
+
+    #[test]
+    fn missing_track_list_is_shape_error() {
+        let html = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"playlist","name":"A","tracks":[]}}}}}}</script>"#;
+        let e = parse_embed(html, SpotifyKind::Playlist).unwrap_err();
+        assert!(e.to_string().contains("yapısı değişmiş"), "{e}");
+    }
+
+    #[test]
+    fn raw_count_includes_skipped_entries_and_caps() {
+        let mut entries: Vec<String> = (0..120)
+            .map(|i| {
+                format!(r#"{{"title":"T{i}","subtitle":"A","duration":1000,"entityType":"track"}}"#)
+            })
+            .collect();
+        entries[0] = r#"{"title":"Ep","entityType":"episode"}"#.into();
+        entries[1] = r#"{"title":"","entityType":"track"}"#.into();
+        entries[2] = r#"{"title":"Odd","duration":"long"}"#.into();
+        let long = "x".repeat(1000);
+        entries[3] = format!(
+            r#"{{"title":"{long}","subtitle":"{}"}}"#,
+            vec!["A"; 50].join(",\\u00a0")
+        );
+        let html = format!(
+            r#"<script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{{"type":"playlist","name":"{long}","trackList":[{}]}}}}}}}}}}}}</script>"#,
+            entries.join(",")
+        );
+        let l = parse_embed(&html, SpotifyKind::Playlist).unwrap().unwrap();
+        assert_eq!(l.raw_count, 120);
+        assert_eq!(l.tracks.len(), EMBED_TRACK_LIMIT - 3);
+        assert_eq!(l.title.chars().count(), crate::types::MAX_TEXT_CHARS);
+        assert_eq!(
+            l.tracks[0].title.chars().count(),
+            crate::types::MAX_TEXT_CHARS
+        );
+        assert_eq!(l.tracks[0].artists.len(), MAX_ARTISTS);
+        assert_eq!(truncation(l.raw_count, None), (None, true));
     }
 
     #[test]

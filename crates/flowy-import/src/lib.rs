@@ -12,87 +12,259 @@ pub mod matching;
 pub mod spotify;
 mod types;
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use flowy_plugin_api::{ProviderResult, Track};
+use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult, Track};
 use flowy_ytmusic::YtMusic;
 use tokio::sync::mpsc;
 use tokio::task::{JoinHandle, JoinSet};
 
 pub use error::ImportError;
-pub use link::{ImportLink, parse_link};
+pub use link::{ImportLink, SHORT_LINK_MESSAGE, parse_link};
 pub use types::{
-    ImportItem, ImportProgress, ImportResult, ImportSource, MatchOutcome, SourceKind, SourceTrack,
+    ImportItem, ImportProgress, ImportResult, ImportSource, MAX_ARTISTS, MAX_TEXT_CHARS,
+    MatchOutcome, SourceKind, SourceTrack, cap_text,
 };
 
-use matching::{UNCERTAIN_MIN, is_confident, query_for, score};
+use matching::{is_confident, is_plausible, query_for, score};
 use spotify::SpotifyKind;
 
-/// Parallel searches while matching.
+/// Parallel track matches.
 pub const MATCH_CONCURRENCY: usize = 4;
-/// Upper bound for one track (two searches with their own 10 s timeouts).
-pub const TRACK_TIMEOUT: Duration = Duration::from_secs(25);
+/// Upper bound for one track (two searches, each with one retry).
+pub const TRACK_TIMEOUT: Duration = Duration::from_secs(45);
+/// Pause before retrying a failed search (doubled after a rate limit).
+pub const RETRY_BACKOFF: Duration = Duration::from_secs(1);
+/// Upper bound for a whole import.
+pub const IMPORT_DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// Upper bound for [`Importer::inspect`].
+pub const INSPECT_DEADLINE: Duration = Duration::from_secs(30);
 /// Safety cap for YouTube playlists.
 pub const YOUTUBE_MAX_ITEMS: usize = 5000;
+/// The import stops when this many first searches all failed.
+pub const FIRST_FAILURES_ABORT: usize = 8;
 const MAX_ALTERNATIVES: usize = 3;
 
 /// Search backend used for matching (YouTube Music in production, a fake in tests).
-pub(crate) trait TrackSearch {
-    async fn songs(&self, q: &str) -> ProviderResult<Vec<Track>>;
-    async fn videos(&self, q: &str) -> ProviderResult<Vec<Track>>;
+pub(crate) trait TrackSearch: Send + Sync + 'static {
+    fn songs(&self, q: &str) -> impl Future<Output = ProviderResult<Vec<Track>>> + Send;
+    fn videos(&self, q: &str) -> impl Future<Output = ProviderResult<Vec<Track>>> + Send;
 }
 
 impl TrackSearch for YtMusic {
-    async fn songs(&self, q: &str) -> ProviderResult<Vec<Track>> {
-        self.search_songs(q).await
+    fn songs(&self, q: &str) -> impl Future<Output = ProviderResult<Vec<Track>>> + Send {
+        self.search_songs(q)
     }
-    async fn videos(&self, q: &str) -> ProviderResult<Vec<Track>> {
-        self.search_videos(q).await
+    fn videos(&self, q: &str) -> impl Future<Output = ProviderResult<Vec<Track>>> + Send {
+        self.search_videos(q)
     }
 }
 
+fn retryable(e: &ProviderError) -> bool {
+    matches!(
+        e.kind,
+        ErrorKind::Network
+            | ErrorKind::RateLimited
+            | ErrorKind::Timeout
+            | ErrorKind::Unavailable
+            | ErrorKind::Other
+    )
+}
+
+/// Runs a search; retries once after a backoff on transient errors. A `NotFound`
+/// error counts as "no results".
+async fn search_with_retry<F, Fut>(f: F, backoff: Duration) -> ProviderResult<Vec<Track>>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = ProviderResult<Vec<Track>>>,
+{
+    let first = match f().await {
+        Err(e) if e.kind == ErrorKind::NotFound => return Ok(vec![]),
+        r => r,
+    };
+    match first {
+        Err(e) if retryable(&e) => {
+            let wait = if e.kind == ErrorKind::RateLimited {
+                backoff * 2
+            } else {
+                backoff
+            };
+            tokio::time::sleep(wait).await;
+            match f().await {
+                Err(e) if e.kind == ErrorKind::NotFound => Ok(vec![]),
+                r => r,
+            }
+        }
+        r => r,
+    }
+}
+
+fn failed(e: &ProviderError) -> MatchOutcome {
+    let reason = match e.kind {
+        ErrorKind::RateLimited => "YouTube Music çok fazla istek bildirdi".to_string(),
+        ErrorKind::Timeout => "arama zaman aşımına uğradı".to_string(),
+        ErrorKind::Network => "YouTube Music'e ulaşılamadı".to_string(),
+        _ => cap_text(&format!("arama başarısız: {}", e.message)),
+    };
+    MatchOutcome::Failed { reason }
+}
+
 /// Matches one source track: songs first, videos only if no confident song match.
-/// Search failures count as "not found" for that track.
-pub(crate) async fn match_track<S: TrackSearch>(search: &S, src: &SourceTrack) -> MatchOutcome {
+/// Search errors (after one retry) give [`MatchOutcome::Failed`], never `NotFound`.
+pub(crate) async fn match_track<S: TrackSearch>(
+    search: &S,
+    src: &SourceTrack,
+    backoff: Duration,
+) -> MatchOutcome {
     let q = query_for(src);
-    let mut scored: Vec<(f32, bool, Track)> = vec![];
-    let push = |scored: &mut Vec<(f32, bool, Track)>, tracks: Vec<Track>| {
+    let mut scored: Vec<(f32, bool, bool, Track)> = vec![];
+    let push = |scored: &mut Vec<(f32, bool, bool, Track)>, tracks: Vec<Track>| {
         for t in tracks {
-            if t.id.is_empty() || scored.iter().any(|(_, _, x)| x.id == t.id) {
+            if t.id.is_empty() || scored.iter().any(|(_, _, _, x)| x.id == t.id) {
                 continue;
             }
             let s = score(src, &t);
-            scored.push((s.total, is_confident(&s), t));
+            scored.push((s.total, is_confident(&s), is_plausible(&s), t));
         }
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     };
-    push(&mut scored, search.songs(&q).await.unwrap_or_default());
-    if !scored.first().is_some_and(|(_, ok, _)| *ok) {
-        push(&mut scored, search.videos(&q).await.unwrap_or_default());
-        // Prefer a confident candidate even if a non-confident one scored higher.
-        if let Some(i) = scored.iter().position(|(_, ok, _)| *ok) {
-            let c = scored.remove(i);
-            scored.insert(0, c);
+    match search_with_retry(|| search.songs(&q), backoff).await {
+        Ok(tracks) => push(&mut scored, tracks),
+        Err(e) => return failed(&e),
+    }
+    if !scored.iter().any(|(_, ok, _, _)| *ok) {
+        match search_with_retry(|| search.videos(&q), backoff).await {
+            Ok(tracks) => push(&mut scored, tracks),
+            Err(e) if scored.is_empty() => return failed(&e),
+            Err(_) => {}
         }
     }
-    let mut it = scored.into_iter();
-    match it.next() {
-        Some((total, true, track)) => MatchOutcome::Matched {
+    // A confident candidate wins even if a non-confident one scored higher.
+    if let Some(i) = scored.iter().position(|(_, ok, _, _)| *ok) {
+        let (total, _, _, track) = scored.remove(i);
+        return MatchOutcome::Matched {
             track,
             confidence: total,
-        },
-        Some((total, false, best)) if total >= UNCERTAIN_MIN => MatchOutcome::Uncertain {
+        };
+    }
+    let mut plausible = scored.into_iter().filter(|(_, _, p, _)| *p);
+    match plausible.next() {
+        Some((total, _, _, best)) => MatchOutcome::Uncertain {
             best,
             confidence: total,
-            alternatives: it
-                .filter(|(s, _, _)| *s >= UNCERTAIN_MIN * 0.7)
+            alternatives: plausible
                 .take(MAX_ALTERNATIVES)
-                .map(|(_, _, t)| t)
+                .map(|(_, _, _, t)| t)
                 .collect(),
         },
-        _ => MatchOutcome::NotFound,
+        None => MatchOutcome::NotFound,
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MatchConfig {
+    pub concurrency: usize,
+    pub track_timeout: Duration,
+    pub backoff: Duration,
+}
+
+impl Default for MatchConfig {
+    fn default() -> Self {
+        Self {
+            concurrency: MATCH_CONCURRENCY,
+            track_timeout: TRACK_TIMEOUT,
+            backoff: RETRY_BACKOFF,
+        }
+    }
+}
+
+fn searches_failing() -> ImportError {
+    ImportError::Network(
+        "YouTube Music aramaları başarısız oluyor; bağlantını kontrol edip yeniden dene".into(),
+    )
+}
+
+/// Too many failures: the first [`FIRST_FAILURES_ABORT`] (or all, for short lists)
+/// failed, or at least 80% of 10+ finished tracks failed.
+fn should_abort(failed: usize, done: usize, total: usize) -> bool {
+    (failed == done && done >= FIRST_FAILURES_ABORT.min(total).max(1))
+        || (done >= 10 && failed * 5 >= done * 4)
+}
+
+/// Matches all tracks with at most `cfg.concurrency` in flight, in source order.
+/// Dropping the returned future (abort/cancel) aborts in-flight searches.
+pub(crate) async fn match_all<S: TrackSearch>(
+    search: Arc<S>,
+    sources: Vec<SourceTrack>,
+    cfg: MatchConfig,
+    send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
+) -> Result<Vec<ImportItem>, ImportError> {
+    let total = sources.len();
+    let mut outcomes: Vec<Option<MatchOutcome>> = vec![None; total];
+    let mut set: JoinSet<MatchOutcome> = JoinSet::new();
+    let mut index_of: HashMap<tokio::task::Id, usize> = HashMap::new();
+    let (mut next, mut done, mut failures) = (0, 0, 0);
+    let spawn = |set: &mut JoinSet<MatchOutcome>, map: &mut HashMap<_, _>, i: usize| {
+        let search = search.clone();
+        let src = sources[i].clone();
+        let h = set.spawn(async move {
+            tokio::time::timeout(cfg.track_timeout, match_track(&*search, &src, cfg.backoff))
+                .await
+                .unwrap_or_else(|_| MatchOutcome::Failed {
+                    reason: "arama zaman aşımına uğradı".into(),
+                })
+        });
+        map.insert(h.id(), i);
+    };
+    while next < total.min(cfg.concurrency.max(1)) {
+        spawn(&mut set, &mut index_of, next);
+        next += 1;
+    }
+    while let Some(joined) = set.join_next_with_id().await {
+        let (id, out) = match joined {
+            Ok((id, out)) => (id, out),
+            Err(e) if e.is_panic() => (
+                e.id(),
+                MatchOutcome::Failed {
+                    reason: "iç hata".into(),
+                },
+            ),
+            Err(_) => return Err(ImportError::Cancelled),
+        };
+        let Some(i) = index_of.remove(&id) else {
+            continue;
+        };
+        if matches!(out, MatchOutcome::Failed { .. }) {
+            failures += 1;
+        }
+        outcomes[i] = Some(out);
+        done += 1;
+        if should_abort(failures, done, total) {
+            return Err(searches_failing());
+        }
+        send(ImportProgress::Track {
+            index: i,
+            done,
+            total,
+        })?;
+        if next < total {
+            spawn(&mut set, &mut index_of, next);
+            next += 1;
+        }
+    }
+    Ok(sources
+        .into_iter()
+        .zip(outcomes)
+        .map(|(source, o)| ImportItem {
+            source,
+            outcome: o.unwrap_or(MatchOutcome::Failed {
+                reason: "iç hata".into(),
+            }),
+        })
+        .collect())
 }
 
 /// Source list as read, before matching.
@@ -110,6 +282,19 @@ enum FetchedItems {
     ToMatch(Vec<SourceTrack>),
     /// YouTube tracks that map directly.
     Direct(Vec<Track>),
+}
+
+/// Caps every external string of a YouTube track.
+fn cap_track(mut t: Track) -> Track {
+    t.title = cap_text(&t.title);
+    t.artists.truncate(MAX_ARTISTS);
+    for a in &mut t.artists {
+        a.name = cap_text(&a.name);
+    }
+    if let Some(a) = &mut t.album {
+        a.name = cap_text(&a.name);
+    }
+    t
 }
 
 fn source_from_track(t: &Track) -> SourceTrack {
@@ -130,11 +315,13 @@ pub struct Importer {
 }
 
 impl Importer {
-    /// `http` should come from [`http::default_client`] (or be equally restricted:
-    /// no cookie store, redirects limited to the allowlist). Each request additionally
-    /// enforces https, the host allowlist, a 10 s timeout and a 5 MiB body cap.
-    pub fn new(yt: Arc<YtMusic>, http: reqwest::Client) -> Self {
-        Self { yt, http }
+    /// Builds its own restricted HTTP client ([`http::default_client`]: https only, no
+    /// cookie store, redirects only inside the allowlist). Each request additionally
+    /// enforces the host allowlist, a 10 s timeout and a 5 MiB body cap.
+    pub fn new(yt: Arc<YtMusic>) -> Result<Self, ImportError> {
+        let http = http::default_client()
+            .map_err(|_| ImportError::Network("HTTPS istemcisi kurulamadı".into()))?;
+        Ok(Self { yt, http })
     }
 
     async fn fetch(&self, link: &ImportLink, youtube_limit: usize) -> Result<Fetched, ImportError> {
@@ -145,17 +332,17 @@ impl Importer {
                     _ => (SourceKind::SpotifyPlaylist, SpotifyKind::Playlist),
                 };
                 let list = spotify::fetch_list(&self.http, skind, id).await?;
-                let n = list.tracks.len();
-                let page_total =
-                    if skind == SpotifyKind::Playlist && n >= spotify::EMBED_TRACK_LIMIT {
+                // The cap check uses the raw entry count, before filtering.
+                let raw = list.raw_count;
+                let (total, truncated) = if raw < spotify::EMBED_TRACK_LIMIT {
+                    (u32::try_from(raw).ok(), false)
+                } else {
+                    let page_total = if skind == SpotifyKind::Playlist {
                         spotify::fetch_playlist_total(&self.http, id).await
                     } else {
                         None
                     };
-                let (total, truncated) = if n < spotify::EMBED_TRACK_LIMIT {
-                    (u32::try_from(n).ok(), false)
-                } else {
-                    spotify::truncation(n, page_total)
+                    spotify::truncation(raw, page_total)
                 };
                 Ok(Fetched {
                     kind,
@@ -170,27 +357,35 @@ impl Importer {
                 let full = self.yt.playlist_full(id, youtube_limit).await?;
                 let p = full.playlist;
                 let n = p.tracks.len();
+                let tracks: Vec<Track> = p
+                    .tracks
+                    .into_iter()
+                    .filter(|t| !t.id.trim().is_empty())
+                    .map(cap_track)
+                    .collect();
                 Ok(Fetched {
                     kind: SourceKind::YouTubePlaylist,
-                    title: p.summary.title,
-                    owner: p.summary.owner,
+                    title: cap_text(&p.summary.title),
+                    owner: p.summary.owner.map(|o| cap_text(&o)),
                     total: p.summary.track_count.or(if full.complete {
                         u32::try_from(n).ok()
                     } else {
                         None
                     }),
                     truncated: !full.complete,
-                    items: FetchedItems::Direct(p.tracks),
+                    items: FetchedItems::Direct(tracks),
                 })
             }
         }
     }
 
-    /// Reads title, owner and track count without matching anything.
+    /// Reads title, owner and track count without matching anything (at most 30 s).
     pub async fn inspect(&self, url: &str) -> Result<ImportSource, ImportError> {
         let link = parse_link(url)?;
         // One page is enough for YouTube metadata.
-        let f = self.fetch(&link, 1).await?;
+        let f = tokio::time::timeout(INSPECT_DEADLINE, self.fetch(&link, 1))
+            .await
+            .map_err(|_| ImportError::Network("liste bilgisi zaman aşımına uğradı".into()))??;
         Ok(ImportSource {
             kind: f.kind,
             title: f.title,
@@ -199,10 +394,10 @@ impl Importer {
         })
     }
 
-    /// Starts an import on the current Tokio runtime. Progress arrives on the receiver;
-    /// the handle yields the result. Cancel with `JoinHandle::abort()` or by dropping the
-    /// receiver (in-flight searches are aborted with it). Must be called inside a Tokio
-    /// runtime.
+    /// Starts an import on the current Tokio runtime (at most 10 minutes). Progress
+    /// arrives on the receiver; the handle yields the result. Cancel with
+    /// `JoinHandle::abort()` or by dropping the receiver; in-flight searches are aborted
+    /// with it. Must be called inside a Tokio runtime.
     pub fn import(
         &self,
         url: &str,
@@ -213,7 +408,12 @@ impl Importer {
         let (tx, rx) = mpsc::unbounded_channel();
         let this = self.clone();
         let link = parse_link(url);
-        let handle = tokio::spawn(async move { this.run_import(link?, tx).await });
+        let handle = tokio::spawn(async move {
+            let link = link?;
+            tokio::time::timeout(IMPORT_DEADLINE, this.run_import(link, tx))
+                .await
+                .map_err(|_| ImportError::Network("aktarma zaman aşımına uğradı".into()))?
+        });
         (rx, handle)
     }
 
@@ -256,7 +456,7 @@ impl Importer {
                     title: f.title.clone(),
                     total: sources.len(),
                 })?;
-                self.match_all(sources, &send).await?
+                match_all(self.yt.clone(), sources, MatchConfig::default(), &send).await?
             }
         };
         Ok(ImportResult {
@@ -267,61 +467,14 @@ impl Importer {
             source_total: f.total,
         })
     }
-
-    async fn match_all(
-        &self,
-        sources: Vec<SourceTrack>,
-        send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
-    ) -> Result<Vec<ImportItem>, ImportError> {
-        let total = sources.len();
-        let mut outcomes: Vec<Option<MatchOutcome>> = vec![None; total];
-        // Dropping the set (on cancel/abort/error) aborts in-flight searches.
-        let mut set = JoinSet::new();
-        let mut next = 0;
-        let mut done = 0;
-        let spawn = |set: &mut JoinSet<(usize, MatchOutcome)>, i: usize| {
-            let yt = self.yt.clone();
-            let src = sources[i].clone();
-            set.spawn(async move {
-                let out = tokio::time::timeout(TRACK_TIMEOUT, match_track(&*yt, &src))
-                    .await
-                    .unwrap_or(MatchOutcome::NotFound);
-                (i, out)
-            });
-        };
-        while next < total.min(MATCH_CONCURRENCY) {
-            spawn(&mut set, next);
-            next += 1;
-        }
-        while let Some(joined) = set.join_next().await {
-            let (i, out) = joined.map_err(|_| ImportError::Cancelled)?;
-            outcomes[i] = Some(out);
-            done += 1;
-            send(ImportProgress::Track {
-                index: i,
-                done,
-                total,
-            })?;
-            if next < total {
-                spawn(&mut set, next);
-                next += 1;
-            }
-        }
-        Ok(sources
-            .into_iter()
-            .zip(outcomes)
-            .map(|(source, o)| ImportItem {
-                source,
-                outcome: o.unwrap_or(MatchOutcome::NotFound),
-            })
-            .collect())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flowy_plugin_api::{ArtistRef, ErrorKind, ProviderError};
+    use flowy_plugin_api::ArtistRef;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn t(id: &str, title: &str, artist: &str, secs: u64) -> Track {
         Track {
@@ -349,85 +502,109 @@ mod tests {
         }
     }
 
+    /// Scripted fake: per call returns the next scripted result (last one repeats).
     struct Fake {
-        songs: Vec<Track>,
-        videos: ProviderResult<Vec<Track>>,
-        video_calls: std::cell::Cell<u32>,
+        songs: Mutex<Vec<ProviderResult<Vec<Track>>>>,
+        videos: Mutex<Vec<ProviderResult<Vec<Track>>>>,
+        song_calls: AtomicUsize,
+        video_calls: AtomicUsize,
+    }
+
+    fn pop(v: &Mutex<Vec<ProviderResult<Vec<Track>>>>) -> ProviderResult<Vec<Track>> {
+        let mut v = v.lock().unwrap();
+        if v.len() > 1 {
+            v.remove(0)
+        } else {
+            v[0].clone()
+        }
     }
 
     impl TrackSearch for Fake {
         async fn songs(&self, _q: &str) -> ProviderResult<Vec<Track>> {
-            Ok(self.songs.clone())
+            self.song_calls.fetch_add(1, Ordering::SeqCst);
+            pop(&self.songs)
         }
         async fn videos(&self, _q: &str) -> ProviderResult<Vec<Track>> {
-            self.video_calls.set(self.video_calls.get() + 1);
-            self.videos.clone()
+            self.video_calls.fetch_add(1, Ordering::SeqCst);
+            pop(&self.videos)
         }
     }
 
-    fn fake(songs: Vec<Track>, videos: ProviderResult<Vec<Track>>) -> Fake {
+    fn fake(
+        songs: Vec<ProviderResult<Vec<Track>>>,
+        videos: Vec<ProviderResult<Vec<Track>>>,
+    ) -> Fake {
         Fake {
-            songs,
-            videos,
+            songs: Mutex::new(songs),
+            videos: Mutex::new(videos),
+            song_calls: 0.into(),
             video_calls: 0.into(),
         }
     }
 
+    fn net() -> ProviderError {
+        ProviderError::new(ErrorKind::Network, "x")
+    }
+
     fn rt() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap()
     }
 
+    const NO_WAIT: Duration = Duration::from_millis(1);
+
     #[test]
     fn confident_song_skips_video_search() {
         let f = fake(
-            vec![
+            vec![Ok(vec![
                 t("a", "Şımarık (Remix)", "Tarkan", 236),
                 t("b", "Şımarık", "Tarkan", 236),
-            ],
-            Ok(vec![]),
+            ])],
+            vec![Ok(vec![])],
         );
-        let out = rt().block_on(match_track(&f, &src("Şımarık", "Tarkan", 237)));
-        match out {
-            MatchOutcome::Matched { track, confidence } => {
-                assert_eq!(track.id, "b");
-                assert!(confidence > 0.9);
-            }
-            o => panic!("{o:?}"),
-        }
-        assert_eq!(f.video_calls.get(), 0);
+        let out = rt().block_on(match_track(&f, &src("Şımarık", "Tarkan", 237), NO_WAIT));
+        assert!(
+            matches!(&out, MatchOutcome::Matched { track, confidence } if track.id == "b" && *confidence > 0.9),
+            "{out:?}"
+        );
+        assert_eq!(f.video_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
     fn falls_back_to_videos() {
         let f = fake(
-            vec![t("s", "Başka Şarkı", "Başkası", 100)],
-            Ok(vec![t(
+            vec![Ok(vec![t("s", "Başka Şarkı", "Başkası", 100)])],
+            vec![Ok(vec![t(
                 "v",
                 "Barış Manço - Gülpembe (Official Audio)",
                 "Barış Manço",
                 268,
-            )]),
+            )])],
         );
-        let out = rt().block_on(match_track(&f, &src("Gülpembe", "Barış Manço", 268)));
+        let out = rt().block_on(match_track(
+            &f,
+            &src("Gülpembe", "Barış Manço", 268),
+            NO_WAIT,
+        ));
         assert!(
             matches!(&out, MatchOutcome::Matched { track, .. } if track.id == "v"),
             "{out:?}"
         );
-        assert_eq!(f.video_calls.get(), 1);
+        assert_eq!(f.video_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
     fn uncertain_with_alternatives() {
         let f = fake(
-            vec![
+            vec![Ok(vec![
                 t("a", "Dudu (Remix)", "Tarkan", 274),
-                t("b", "Dudu - Live", "Tarkan", 290),
-            ],
-            Ok(vec![]),
+                t("b", "Dudu - Live", "Tarkan", 280),
+            ])],
+            vec![Ok(vec![])],
         );
-        let out = rt().block_on(match_track(&f, &src("Dudu", "Tarkan", 274)));
+        let out = rt().block_on(match_track(&f, &src("Dudu", "Tarkan", 274), NO_WAIT));
         match out {
             MatchOutcome::Uncertain {
                 best, alternatives, ..
@@ -440,36 +617,274 @@ mod tests {
     }
 
     #[test]
-    fn nothing_found_or_errors() {
-        let f = fake(vec![], Err(ProviderError::new(ErrorKind::Network, "x")));
-        let out = rt().block_on(match_track(&f, &src("Gülpembe", "Barış Manço", 268)));
-        assert_eq!(out, MatchOutcome::NotFound);
+    fn errors_are_failed_not_not_found() {
+        // Songs fail twice (with retry): Failed.
+        let f = fake(vec![Err(net())], vec![Ok(vec![])]);
+        let out = rt().block_on(match_track(
+            &f,
+            &src("Gülpembe", "Barış Manço", 268),
+            NO_WAIT,
+        ));
+        assert!(matches!(out, MatchOutcome::Failed { .. }), "{out:?}");
+        assert_eq!(f.song_calls.load(Ordering::SeqCst), 2);
+        // Songs empty, videos fail: Failed.
+        let f = fake(vec![Ok(vec![])], vec![Err(net())]);
+        let out = rt().block_on(match_track(
+            &f,
+            &src("Gülpembe", "Barış Manço", 268),
+            NO_WAIT,
+        ));
+        assert!(matches!(out, MatchOutcome::Failed { .. }), "{out:?}");
+        // A real miss stays NotFound.
         let f = fake(
-            vec![t("x", "Completely Different", "Nobody", 30)],
-            Ok(vec![]),
+            vec![Ok(vec![t("x", "Completely Different", "Nobody", 30)])],
+            vec![Ok(vec![])],
         );
-        let out = rt().block_on(match_track(&f, &src("Gülpembe", "Barış Manço", 268)));
+        let out = rt().block_on(match_track(
+            &f,
+            &src("Gülpembe", "Barış Manço", 268),
+            NO_WAIT,
+        ));
         assert_eq!(out, MatchOutcome::NotFound);
     }
 
     #[test]
-    fn summary_reports_truncation() {
+    fn retry_recovers_from_one_error() {
+        let f = fake(
+            vec![Err(net()), Ok(vec![t("b", "Şımarık", "Tarkan", 236)])],
+            vec![Ok(vec![])],
+        );
+        let out = rt().block_on(match_track(&f, &src("Şımarık", "Tarkan", 236), NO_WAIT));
+        assert!(matches!(out, MatchOutcome::Matched { .. }), "{out:?}");
+        assert_eq!(f.song_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn abort_rule() {
+        assert!(should_abort(8, 8, 100));
+        assert!(!should_abort(7, 8, 100));
+        assert!(should_abort(3, 3, 3));
+        assert!(!should_abort(2, 2, 3));
+        assert!(should_abort(8, 10, 100));
+        assert!(!should_abort(7, 10, 100));
+    }
+
+    /// Fake for match_all: sleeps, counts in-flight calls and finished calls.
+    struct Slow {
+        delay: Duration,
+        fail: bool,
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+        started: AtomicUsize,
+        finished: AtomicUsize,
+    }
+
+    impl Slow {
+        fn new(delay: Duration, fail: bool) -> Arc<Self> {
+            Arc::new(Self {
+                delay,
+                fail,
+                in_flight: 0.into(),
+                max_in_flight: 0.into(),
+                started: 0.into(),
+                finished: 0.into(),
+            })
+        }
+        async fn run(&self) -> ProviderResult<Vec<Track>> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(self.delay).await;
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            if self.fail {
+                Err(ProviderError::new(ErrorKind::Auth, "x"))
+            } else {
+                Ok(vec![t("id", "Song", "Artist", 200)])
+            }
+        }
+    }
+
+    impl TrackSearch for Slow {
+        async fn songs(&self, _q: &str) -> ProviderResult<Vec<Track>> {
+            self.run().await
+        }
+        async fn videos(&self, _q: &str) -> ProviderResult<Vec<Track>> {
+            self.run().await
+        }
+    }
+
+    fn sources(n: usize) -> Vec<SourceTrack> {
+        (0..n).map(|_| src("Song", "Artist", 200)).collect()
+    }
+
+    fn mt_rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_time()
+            .build()
+            .unwrap()
+    }
+
+    fn cfg(timeout: Duration) -> MatchConfig {
+        MatchConfig {
+            concurrency: MATCH_CONCURRENCY,
+            track_timeout: timeout,
+            backoff: NO_WAIT,
+        }
+    }
+
+    #[test]
+    fn match_all_respects_cap_and_reports_progress() {
+        let s = Slow::new(Duration::from_millis(15), false);
+        let events = Mutex::new(vec![]);
+        let send = |p: ImportProgress| {
+            events.lock().unwrap().push(p);
+            Ok(())
+        };
+        let items = mt_rt()
+            .block_on(match_all(
+                s.clone(),
+                sources(20),
+                cfg(Duration::from_secs(5)),
+                &send,
+            ))
+            .unwrap();
+        assert_eq!(items.len(), 20);
+        assert!(
+            items
+                .iter()
+                .all(|i| matches!(i.outcome, MatchOutcome::Matched { .. }))
+        );
+        assert!(s.max_in_flight.load(Ordering::SeqCst) <= MATCH_CONCURRENCY);
+        assert!(s.max_in_flight.load(Ordering::SeqCst) >= 2);
+        let ev = events.lock().unwrap();
+        assert_eq!(ev.len(), 20);
+        let dones: Vec<usize> = ev
+            .iter()
+            .map(|e| match e {
+                ImportProgress::Track { done, total, .. } => {
+                    assert_eq!(*total, 20);
+                    *done
+                }
+                o => panic!("{o:?}"),
+            })
+            .collect();
+        assert_eq!(dones, (1..=20).collect::<Vec<_>>());
+        let mut idx: Vec<usize> = ev
+            .iter()
+            .map(|e| match e {
+                ImportProgress::Track { index, .. } => *index,
+                _ => unreachable!(),
+            })
+            .collect();
+        idx.sort_unstable();
+        assert_eq!(idx, (0..20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn match_all_per_track_timeout_fails_track() {
+        let s = Slow::new(Duration::from_millis(500), false);
+        let send = |_p: ImportProgress| Ok(());
+        // 3 tracks, all time out: below the abort threshold would need >= 3 failures,
+        // so expect the import to abort with a clear error.
+        let r = mt_rt().block_on(match_all(
+            s.clone(),
+            sources(3),
+            cfg(Duration::from_millis(20)),
+            &send,
+        ));
+        assert!(matches!(r, Err(ImportError::Network(_))), "{r:?}");
+    }
+
+    #[test]
+    fn match_all_aborts_when_searches_fail() {
+        let s = Slow::new(Duration::from_millis(1), true);
+        let send = |_p: ImportProgress| Ok(());
+        let r = mt_rt().block_on(match_all(
+            s.clone(),
+            sources(50),
+            cfg(Duration::from_secs(5)),
+            &send,
+        ));
+        assert!(matches!(r, Err(ImportError::Network(_))), "{r:?}");
+        // Stopped early: far fewer than 50 tracks were searched.
+        assert!(s.started.load(Ordering::SeqCst) < 20);
+    }
+
+    #[test]
+    fn match_all_cancel_stops_searches() {
+        let rt = mt_rt();
+        let s = Slow::new(Duration::from_millis(50), false);
+        let s2 = s.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let h = rt.spawn(async move {
+            let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
+            match_all(s2, sources(100), cfg(Duration::from_secs(5)), &send).await
+        });
+        rt.block_on(async {
+            // Wait for a few tracks, then cancel by dropping the receiver.
+            for _ in 0..3 {
+                rx.recv().await.unwrap();
+            }
+            drop(rx);
+            let r = h.await.unwrap();
+            assert_eq!(r.unwrap_err(), ImportError::Cancelled);
+            let started = s.started.load(Ordering::SeqCst);
+            let finished = s.finished.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(s.started.load(Ordering::SeqCst), started, "no new searches");
+            // In-flight searches (50 ms) would have finished by now unless aborted.
+            assert_eq!(
+                s.finished.load(Ordering::SeqCst),
+                finished,
+                "in-flight aborted"
+            );
+            assert!(started < 20);
+        });
+    }
+
+    #[test]
+    fn match_all_abort_handle_stops_searches() {
+        let rt = mt_rt();
+        let s = Slow::new(Duration::from_millis(50), false);
+        let s2 = s.clone();
+        let h = rt.spawn(async move {
+            let send = |_p: ImportProgress| Ok(());
+            match_all(s2, sources(100), cfg(Duration::from_secs(5)), &send).await
+        });
+        rt.block_on(async {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            h.abort();
+            assert!(h.await.unwrap_err().is_cancelled());
+            let started = s.started.load(Ordering::SeqCst);
+            let finished = s.finished.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(s.started.load(Ordering::SeqCst), started);
+            assert_eq!(s.finished.load(Ordering::SeqCst), finished);
+        });
+    }
+
+    #[test]
+    fn summary_reports_truncation_and_failures() {
+        let mut items = vec![
+            ImportItem {
+                source: src("a", "b", 1),
+                outcome: MatchOutcome::NotFound,
+            };
+            100
+        ];
+        items[0].outcome = MatchOutcome::Failed { reason: "x".into() };
         let r = ImportResult {
             title: "x".into(),
             kind: SourceKind::SpotifyPlaylist,
-            items: vec![
-                ImportItem {
-                    source: src("a", "b", 1),
-                    outcome: MatchOutcome::NotFound,
-                };
-                100
-            ],
+            items,
             truncated: true,
             source_total: Some(150),
         };
         assert_eq!(
             r.summary(),
-            "ilk 100 şarkı aktarıldı (toplam 150); 0 eşleşti, 0 belirsiz, 100 bulunamadı"
+            "ilk 100 şarkı aktarıldı (toplam 150); 0 eşleşti, 0 belirsiz, 99 bulunamadı, 1 aranamadı"
         );
     }
 

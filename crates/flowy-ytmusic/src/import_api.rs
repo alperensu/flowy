@@ -2,7 +2,7 @@
 //! searches. Kept apart from `metadata.rs` so the provider trait code stays untouched.
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flowy_plugin_api::{ErrorKind, Playlist, ProviderError, ProviderResult, Track, with_timeout};
 
@@ -10,6 +10,8 @@ use crate::mapping::{map_error, map_music_playlist, map_track};
 use crate::{YtMusic, normalize_query};
 
 const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound for paging one playlist.
+pub const PLAYLIST_DEADLINE: Duration = Duration::from_secs(120);
 
 /// A playlist fetched with continuation; `complete` is false when paging stopped early
 /// (item limit reached or a continuation page failed).
@@ -33,8 +35,10 @@ impl YtMusic {
     }
 
     /// Fetches a playlist following continuations until it is exhausted or `max_items`
-    /// tracks are loaded. Each page has its own timeout. A failing continuation page does
-    /// not discard earlier pages; the result is then marked incomplete.
+    /// tracks are loaded. Each page has its own timeout; paging also stops (result marked
+    /// incomplete) after `max_items / 100 + 5` pages, on a page that adds no items or
+    /// repeats its continuation token, on a failing page, or after [`PLAYLIST_DEADLINE`].
+    /// Earlier pages are always kept.
     pub async fn playlist_full(&self, id: &str, max_items: usize) -> ProviderResult<FullPlaylist> {
         if id.trim().is_empty() {
             return Err(ProviderError::new(
@@ -42,14 +46,22 @@ impl YtMusic {
                 "çalma listesi kimliği boş",
             ));
         }
+        let started = Instant::now();
         let q = self.query();
         let mut p = self.run_page(q.music_playlist(id)).await?;
+        let max_pages = max_items.div_ceil(100) + 5;
+        let mut pages = 1;
         let mut complete = true;
         while !p.tracks.is_exhausted() {
-            if p.tracks.items.len() >= max_items {
+            if p.tracks.items.len() >= max_items
+                || pages >= max_pages
+                || started.elapsed() >= PLAYLIST_DEADLINE
+            {
                 complete = false;
                 break;
             }
+            let before = p.tracks.items.len();
+            let token = p.tracks.ctoken.clone();
             match self.run_page(p.tracks.extend(&q)).await {
                 Ok(true) => {}
                 Ok(false) => break,
@@ -57,6 +69,13 @@ impl YtMusic {
                     complete = false;
                     break;
                 }
+            }
+            pages += 1;
+            if p.tracks.items.len() == before
+                || (p.tracks.ctoken.is_some() && p.tracks.ctoken == token)
+            {
+                complete = p.tracks.is_exhausted();
+                break;
             }
         }
         p.tracks.items.truncate(max_items);
