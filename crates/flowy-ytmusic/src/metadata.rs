@@ -19,17 +19,21 @@ fn empty_id(what: &str) -> ProviderError {
 }
 
 impl YtMusic {
-    /// Oturum açıksa kişisel rafları başa ekler (en iyi çabayla; hata ana sayfayı bozmaz).
-    async fn personal_shelves(&self, shelves: &mut Vec<HomeShelf>) {
-        if !self.is_logged_in() {
-            return;
+    /// Kütüphane çerezi varsa kişisel raflar (beğenilenler, kütüphane listeleri). Oturum
+    /// hatasını (çerez süresi doldu) `Err(Auth)` olarak döndürür; `capabilities().library`
+    /// de buna göre düşer. Başka hatalarda diğer raf yine döner.
+    pub async fn personal_home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        if !self.capabilities().library {
+            return Err(ProviderError::new(
+                ErrorKind::Auth,
+                "kütüphane için YouTube çerezi içe aktarılmalı",
+            ));
         }
         let (liked, lists) = tokio::join!(self.liked_tracks(), self.library_playlists());
-        let mut personal = vec![];
-        if let Ok(p) = liked
-            && !p.tracks.is_empty()
-        {
-            personal.push(HomeShelf {
+        let mut shelves = vec![];
+        let mut first_err = None;
+        match liked {
+            Ok(p) if !p.tracks.is_empty() => shelves.push(HomeShelf {
                 title: "Beğendiğin şarkılar".into(),
                 items: p
                     .tracks
@@ -37,17 +41,23 @@ impl YtMusic {
                     .take(20)
                     .map(MediaItem::Track)
                     .collect(),
-            });
+            }),
+            Ok(_) => {}
+            Err(e) => first_err = Some(e),
         }
-        if let Ok(l) = lists
-            && !l.is_empty()
-        {
-            personal.push(HomeShelf {
+        match lists {
+            Ok(l) if !l.is_empty() => shelves.push(HomeShelf {
                 title: "Kütüphanendeki listeler".into(),
                 items: l.into_iter().take(20).map(MediaItem::Playlist).collect(),
-            });
+            }),
+            Ok(_) => {}
+            Err(e) => first_err = first_err.or(Some(e)),
         }
-        shelves.splice(0..0, personal);
+        match first_err {
+            Some(e) if e.kind == ErrorKind::Auth => Err(e),
+            Some(e) if shelves.is_empty() => Err(e),
+            _ => Ok(shelves),
+        }
     }
 
     async fn run<T>(
@@ -179,7 +189,11 @@ impl MetadataProvider for YtMusic {
         match (shelves.is_empty(), first_err) {
             (true, Some(e)) => Err(e),
             _ => {
-                self.personal_shelves(&mut shelves).await;
+                // Oturum hatası `capabilities().library` ile arayüze yansır; ana sayfa
+                // yine de anonim raflarla döner.
+                if let Ok(p) = self.personal_home().await {
+                    shelves.splice(0..0, p);
+                }
                 Ok(shelves)
             }
         }

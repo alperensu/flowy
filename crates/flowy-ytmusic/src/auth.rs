@@ -1,80 +1,365 @@
-//! İsteğe bağlı YouTube Music hesabı: aygıt kodu girişi ve oturum belirteçlerinin
-//! yalnızca işletim sistemi anahtar deposunda (keyring) saklanması.
+//! İsteğe bağlı YouTube Music hesabı. İki ayrı yetenek vardır:
 //!
-//! rustypipe OAuth belirtecini ve çerezini kendi önbellek JSON'una yazar. Bu modüldeki
-//! [`KeyringStorage`] o JSON'u ikiye böler: gizli kısım (`oauth_token`, `auth_cookie`)
-//! anahtar deposuna (servis "Flowy", hesap "ytmusic"), geri kalanı
-//! `rustypipe_cache.json` dosyasına gider. Belirteç diske düz metin yazılmaz, günlüğe
-//! veya hata metnine girmez, genel API'den dönmez.
+//! - **Aygıt kodu girişi** (OAuth): yalnızca "kimlikli oynatma" (TV istemcisi; yaş
+//!   kısıtlı içerik). Kütüphane/beğeniler için YETMEZ.
+//! - **Çerez içe aktarma**: kütüphane, beğenilen şarkılar ve kişisel raflar.
 //!
-//! Çıkış veya hesap değişiminde uygulama ayrıca `Store::cache_clear()` çağırmalıdır
+//! rustypipe OAuth belirtecini (`oauth_token`) ve çerezi (`auth_cookie`) kendi önbellek
+//! JSON'una yazar. [`KeyringStorage`] bu JSON'u böler: iki gizli alan yalnızca işletim
+//! sistemi anahtar deposuna (servis "Flowy", hesap "ytmusic"; büyükse "ytmusic#1"...
+//! parçalarına) gider; diske yalnızca izin listesindeki alanlar (`clients`, `deobf`)
+//! yazılır, bilinmeyen her alan atılır. Belirteç diske düz metin yazılmaz, günlüğe veya
+//! hata metnine girmez, genel API'den dönmez.
+//!
+//! Çıkışta veya hesap değişiminde uygulama ayrıca `Store::cache_clear()` çağırmalıdır
 //! (önceki hesaba ait kişisel önbellek kalmasın).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use flowy_plugin_api::{
+    ErrorKind, Playlist, PlaylistSummary, ProviderError, ProviderResult, with_timeout,
+};
 use rustypipe::cache::CacheStorage;
+use rustypipe::error::{AuthError, Error as RpError};
 use serde_json::{Map, Value};
 use url::Url;
 
-use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult};
+use crate::YtMusic;
+use crate::mapping::{map_music_playlist, map_playlist_item};
 
 /// Anahtar deposu servis adı.
 pub const KEYRING_SERVICE: &str = "Flowy";
-/// Anahtar deposu hesap adı.
+/// Anahtar deposu hesap adı (ek parçalar `ytmusic#1`, `ytmusic#2`...).
 pub const KEYRING_ACCOUNT: &str = "ytmusic";
 /// rustypipe önbellek dosyasının adı.
 pub const CACHE_FILE: &str = "rustypipe_cache.json";
 
+const OAUTH_KEY: &str = "oauth_token";
+const COOKIE_KEY: &str = "auth_cookie";
 /// Önbellek JSON'unda gizli sayılan alanlar.
-const SECRET_KEYS: [&str; 2] = ["oauth_token", "auth_cookie"];
+const SECRET_KEYS: [&str; 2] = [OAUTH_KEY, COOKIE_KEY];
+/// Diske yazılmasına izin verilen tek alanlar; geri kalanı atılır.
+const DISK_KEYS: [&str; 2] = ["clients", "deobf"];
+
+/// Windows Kimlik Bilgisi Yöneticisi bir girdide 2560 bayta izin verir; pay bırakılır.
+const CHUNK_BYTES: usize = 2000;
+const MAX_CHUNKS: usize = 16;
+const MANIFEST_PREFIX: &[u8] = b"FS1:";
+
+const SAVE_NONE: u8 = 255;
+const SAVE_OK: u8 = 0;
+const SAVE_TOO_LARGE: u8 = 1;
+const SAVE_FAILED: u8 = 2;
+
+const CODE_TIMEOUT: Duration = Duration::from_secs(15);
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
+const COOKIE_TIMEOUT: Duration = Duration::from_secs(20);
+const LIBRARY_TIMEOUT: Duration = Duration::from_secs(15);
+const LIBRARY_LIMIT: usize = 200;
+
+/// Hesabın hangi yeteneklerinin etkin olduğu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AccountCaps {
+    /// Aygıt kodu oturumu var: yaş kısıtlı içerik için kimlikli oynatma.
+    pub authenticated_playback: bool,
+    /// Çerez oturumu var ve geçerli: kütüphane, beğeniler, kişisel raflar.
+    pub library: bool,
+}
 
 /// Kullanıcıya gösterilecek aygıt kodu bilgisi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceCode {
     pub user_code: String,
-    /// Doğrulanmış (https, google.com / youtube.com) bağlantı; tarayıcıda açılabilir.
+    /// Doğrulanmış (https, tam konak ve yol) bağlantı; tarayıcıda açılabilir.
     pub verification_url: String,
     pub expires_in_s: u32,
 }
 
-/// Doğrulama bağlantısı https değilse veya sunucusu google.com / youtube.com (ya da alt
-/// alanı) değilse hata verir. Dönen metin ayrıştırılmış, normalleşmiş bağlantıdır.
+/// Doğrulama bağlantısı yalnızca `https://(www.)google.com/device` veya
+/// `https://(www.)youtube.com/(device|activate)` olabilir (sorgu/parça/kimlik/özel port yok).
 pub fn validate_verification_url(raw: &str) -> ProviderResult<String> {
     let bad = || ProviderError::new(ErrorKind::Auth, "doğrulama bağlantısı güvenli değil");
     let raw = raw.trim();
-    // Sunucu kimliksiz gelirse ("google.com/device") https varsay.
+    // Sunucu şemasız verirse ("google.com/device") https varsay.
     let candidate = if raw.contains("://") {
         raw.to_string()
     } else {
         format!("https://{raw}")
     };
     let url = Url::parse(&candidate).map_err(|_| bad())?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return Err(bad());
-    }
-    if url.port().is_some_and(|p| p != 443) {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.port().is_some_and(|p| p != 443)
+    {
         return Err(bad());
     }
     let host = url.host_str().ok_or_else(bad)?.to_ascii_lowercase();
-    let ok = ["google.com", "youtube.com"]
-        .iter()
-        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    let path = url.path().trim_end_matches('/');
+    let ok = match host.as_str() {
+        "www.google.com" | "google.com" => path == "/device",
+        "www.youtube.com" | "youtube.com" => path == "/device" || path == "/activate",
+        _ => false,
+    };
     if !ok {
         return Err(bad());
     }
-    Ok(url.to_string())
+    Ok(format!("https://{host}{path}"))
 }
 
-/// Anahtar deposu girdisini tutar; gizli verinin yazma/okuma/silme yolu.
+// ---------------------------------------------------------------------------
+// Çerez süzme
+// ---------------------------------------------------------------------------
+
+/// Oturum için gereken çerez adları; geri kalanı saklanmaz.
+const COOKIE_ALLOW: &[&str] = &[
+    "SID",
+    "HSID",
+    "SSID",
+    "APISID",
+    "SAPISID",
+    "SIDCC",
+    "LOGIN_INFO",
+    "SOCS",
+    "PREF",
+    "YSC",
+    "VISITOR_INFO1_LIVE",
+    "VISITOR_PRIVACY_METADATA",
+    "__Secure-1PSID",
+    "__Secure-3PSID",
+    "__Secure-1PAPISID",
+    "__Secure-3PAPISID",
+    "__Secure-1PSIDTS",
+    "__Secure-3PSIDTS",
+    "__Secure-1PSIDCC",
+    "__Secure-3PSIDCC",
+];
+const MAX_COOKIE_INPUT: usize = 512 * 1024;
+
+fn cookie_domain_ok(domain: &str) -> bool {
+    let d = domain.trim_start_matches('.').to_ascii_lowercase();
+    ["google.com", "youtube.com"]
+        .iter()
+        .any(|b| d == *b || d.ends_with(&format!(".{b}")))
+}
+
+fn cookie_value_ok(v: &str) -> bool {
+    !v.is_empty() && !v.chars().any(|c| c.is_control() || c == ';' || c == ' ')
+}
+
+/// Netscape `cookies.txt` ya da ham `Cookie` başlığından yalnızca youtube.com/google.com
+/// çerezlerinden gereken adları süzer; `ad=değer; ad=değer` başlığı döner. `SAPISID`
+/// yoksa hata.
+pub fn filter_cookies(text: &str) -> ProviderResult<String> {
+    let bad = |m: &str| ProviderError::new(ErrorKind::Auth, m.to_string());
+    if text.len() > MAX_COOKIE_INPUT {
+        return Err(bad("çerez metni çok büyük"));
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut push = |name: &str, value: &str| {
+        if COOKIE_ALLOW.contains(&name)
+            && cookie_value_ok(value)
+            && !pairs.iter().any(|(n, _)| n == name)
+        {
+            pairs.push((name.to_string(), value.to_string()));
+        }
+    };
+    if text.lines().any(|l| l.contains('\t')) {
+        for line in text.lines() {
+            let line = line.trim_end_matches('\r');
+            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 7 || !cookie_domain_ok(f[0]) {
+                continue;
+            }
+            push(f[5].trim(), f[6].trim());
+        }
+    } else {
+        let t = text.trim();
+        let t = t
+            .strip_prefix("Cookie:")
+            .or_else(|| t.strip_prefix("cookie:"))
+            .unwrap_or(t);
+        for part in t.split(';') {
+            if let Some((n, v)) = part.trim().split_once('=') {
+                push(n.trim(), v.trim());
+            }
+        }
+    }
+    if !pairs.iter().any(|(n, _)| n == "SAPISID") {
+        return Err(bad("gerekli oturum çerezleri (SAPISID) bulunamadı"));
+    }
+    Ok(pairs
+        .iter()
+        .map(|(n, v)| format!("{n}={v}"))
+        .collect::<Vec<_>>()
+        .join("; "))
+}
+
+// ---------------------------------------------------------------------------
+// Anahtar deposu (parçalı)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+enum SaveError {
+    TooLarge,
+    Failed,
+}
+
+pub(crate) struct Core {
+    base: keyring::Entry,
+    extras: Vec<keyring::Entry>,
+    /// Çıkış silinemediyse süreç boyunca gizli veri yüklenmez/yazılmaz.
+    suppressed: bool,
+    /// Bu örnek anahtar deposundan gizli veri yüklediyse/yazdıysa.
+    had_secrets: bool,
+}
+
+fn no_entry_ok(r: keyring::Result<()>) -> bool {
+    matches!(r, Ok(()) | Err(keyring::Error::NoEntry))
+}
+
+impl Core {
+    fn extra(&mut self, i: usize) -> Option<&keyring::Entry> {
+        while self.extras.len() < i {
+            let n = self.extras.len() + 1;
+            let e = keyring::Entry::new(KEYRING_SERVICE, &format!("{KEYRING_ACCOUNT}#{n}")).ok()?;
+            self.extras.push(e);
+        }
+        self.extras.get(i - 1)
+    }
+
+    /// Ham gizli bayt dizisini (parçalar birleşik) okur; yoksa `None`.
+    fn read_raw(&mut self) -> Option<Vec<u8>> {
+        let base = self.base.get_secret().ok()?;
+        let Some(rest) = base.strip_prefix(MANIFEST_PREFIX) else {
+            return Some(base); // manifestsiz düz JSON
+        };
+        let nl = rest.iter().position(|b| *b == b'\n')?;
+        let n: usize = std::str::from_utf8(&rest[..nl]).ok()?.parse().ok()?;
+        if n == 0 || n > MAX_CHUNKS {
+            return None;
+        }
+        let mut data = rest[nl + 1..].to_vec();
+        for i in 1..n {
+            data.extend(self.extra(i)?.get_secret().ok()?);
+        }
+        Some(data)
+    }
+
+    fn manifest_len(&self) -> usize {
+        match self.base.get_secret() {
+            Ok(b) => b
+                .strip_prefix(MANIFEST_PREFIX)
+                .and_then(|r| {
+                    let nl = r.iter().position(|c| *c == b'\n')?;
+                    std::str::from_utf8(&r[..nl]).ok()?.parse().ok()
+                })
+                .unwrap_or(1),
+            Err(_) => 0,
+        }
+    }
+
+    fn load(&mut self) -> Map<String, Value> {
+        if self.suppressed {
+            return Map::new();
+        }
+        let Some(raw) = self.read_raw() else {
+            return Map::new();
+        };
+        let mut out = Map::new();
+        if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&raw) {
+            for k in SECRET_KEYS {
+                if let Some(v) = m.get(k)
+                    && !v.is_null()
+                {
+                    out.insert(k.to_string(), v.clone());
+                }
+            }
+        }
+        if !out.is_empty() {
+            self.had_secrets = true;
+        }
+        out
+    }
+
+    fn save(&mut self, secrets: &Map<String, Value>) -> Result<(), SaveError> {
+        if self.suppressed {
+            return Err(SaveError::Failed);
+        }
+        let payload = serde_json::to_vec(secrets).map_err(|_| SaveError::Failed)?;
+        let chunks: Vec<&[u8]> = payload.chunks(CHUNK_BYTES).collect();
+        let n = chunks.len().max(1);
+        if n > MAX_CHUNKS {
+            return Err(SaveError::TooLarge);
+        }
+        let old_n = self.manifest_len();
+        let map_err = |e: keyring::Error| match e {
+            keyring::Error::TooLong(..) => SaveError::TooLarge,
+            _ => SaveError::Failed,
+        };
+        // Ek parçalar önce, manifestli ana girdi en son (yarım yazma eski oturumu bozmaz).
+        for (i, c) in chunks.iter().enumerate().skip(1) {
+            self.extra(i)
+                .ok_or(SaveError::Failed)?
+                .set_secret(c)
+                .map_err(map_err)?;
+        }
+        let mut base = format!("FS1:{n}\n").into_bytes();
+        base.extend_from_slice(chunks.first().copied().unwrap_or(&[]));
+        self.base.set_secret(&base).map_err(map_err)?;
+        for i in n..old_n.min(MAX_CHUNKS) {
+            if let Some(e) = self.extra(i) {
+                let _ = e.delete_credential();
+            }
+        }
+        self.had_secrets = true;
+        Ok(())
+    }
+
+    /// Tüm parçaları ve ana girdiyi siler; zaten yoksa başarılı.
+    fn delete(&mut self) -> bool {
+        let mut ok = true;
+        for i in 1..MAX_CHUNKS {
+            match self.extra(i) {
+                Some(e) => ok &= no_entry_ok(e.delete_credential()),
+                None => ok = false,
+            }
+        }
+        ok &= no_entry_ok(self.base.delete_credential());
+        self.had_secrets = false;
+        ok
+    }
+}
+
 pub(crate) struct SecretStore {
-    entry: keyring::Entry,
+    core: Mutex<Core>,
+    playback: AtomicBool,
+    library: AtomicBool,
+    last_save: AtomicU8,
 }
 
 impl SecretStore {
     pub(crate) fn new(entry: keyring::Entry) -> Self {
-        Self { entry }
+        Self {
+            core: Mutex::new(Core {
+                base: entry,
+                extras: Vec::new(),
+                suppressed: false,
+                had_secrets: false,
+            }),
+            playback: AtomicBool::new(false),
+            library: AtomicBool::new(false),
+            last_save: AtomicU8::new(SAVE_NONE),
+        }
     }
 
     /// Varsayılan (işletim sistemi) girdisi; servis "Flowy", hesap "ytmusic".
@@ -84,43 +369,42 @@ impl SecretStore {
             .map_err(|_| keyring_err())
     }
 
-    /// Kayıtlı gizli alanlar; yoksa veya okunamazsa boş.
-    fn load(&self) -> Map<String, Value> {
-        let Ok(text) = self.entry.get_password() else {
-            return Map::new();
-        };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(m)) => m,
-            _ => Map::new(),
-        }
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Core> {
+        self.core.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Gizli alanları yazar. Boş küme girdiye dokunmaz: anahtar deposu geçici olarak
-    /// okunamadığında oturum yanlışlıkla silinmesin; silme yalnız `delete` iledir.
-    fn save(&self, secrets: &Map<String, Value>) -> bool {
-        if secrets.is_empty() {
-            return true;
-        }
-        let Ok(text) = serde_json::to_string(secrets) else {
-            return false;
-        };
-        self.entry.set_password(&text).is_ok()
+    fn set_caps(&self, m: &Map<String, Value>) {
+        self.playback
+            .store(m.contains_key(OAUTH_KEY), Ordering::SeqCst);
+        self.library
+            .store(m.contains_key(COOKIE_KEY), Ordering::SeqCst);
     }
 
-    /// Girdiyi siler; zaten yoksa başarılı sayılır.
-    pub(crate) fn delete(&self) -> bool {
-        matches!(
-            self.entry.delete_credential(),
-            Ok(()) | Err(keyring::Error::NoEntry)
+    /// Anahtar deposunu okur ve yetenekleri günceller.
+    pub(crate) fn refresh(&self) -> Map<String, Value> {
+        let m = self.lock().load();
+        self.set_caps(&m);
+        m
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_session(&self) -> bool {
+        !self.refresh().is_empty()
+    }
+
+    pub(crate) fn caps(&self) -> (bool, bool) {
+        (
+            self.playback.load(Ordering::SeqCst),
+            self.library.load(Ordering::SeqCst),
         )
     }
 
-    /// Anahtar deposunda geçerli bir OAuth belirteci veya çerez var mı.
-    pub(crate) fn has_session(&self) -> bool {
-        let m = self.load();
-        SECRET_KEYS
-            .iter()
-            .any(|k| m.get(*k).is_some_and(|v| !v.is_null()))
+    fn reset_last_save(&self) {
+        self.last_save.store(SAVE_NONE, Ordering::SeqCst);
+    }
+
+    fn last_save(&self) -> u8 {
+        self.last_save.load(Ordering::SeqCst)
     }
 }
 
@@ -131,16 +415,33 @@ fn keyring_err() -> ProviderError {
     )
 }
 
+// ---------------------------------------------------------------------------
+// CacheStorage
+// ---------------------------------------------------------------------------
+
 struct Inner {
     path: PathBuf,
     secrets: Arc<SecretStore>,
-    /// Kapatılmış depolama hiçbir şey yazmaz (çıkıştan sonra gecikmiş yazmalar).
+    /// Kapatılmış depolama hiçbir şey yazmaz; `secrets` kilidi altında değişir.
     closed: AtomicBool,
 }
 
-/// rustypipe önbelleğini böler: gizli alanlar anahtar deposuna, kalanı dosyaya.
+/// rustypipe önbelleğini böler: gizli alanlar anahtar deposuna, izin listesindeki alanlar
+/// dosyaya; geri kalan atılır.
 #[derive(Clone)]
 pub struct KeyringStorage(Arc<Inner>);
+
+fn pick(map: &mut Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
+    let mut out = Map::new();
+    for k in keys {
+        if let Some(v) = map.remove(*k)
+            && !v.is_null()
+        {
+            out.insert((*k).to_string(), v);
+        }
+    }
+    out
+}
 
 impl KeyringStorage {
     pub fn new(cache_file: impl AsRef<Path>, entry: keyring::Entry) -> Self {
@@ -155,13 +456,28 @@ impl KeyringStorage {
         }))
     }
 
-    /// Bu depolamanın sonraki yazmalarını durdurur.
+    /// Bu depolamanın sonraki yazmalarını durdurur (anahtar deposu kilidi altında).
     pub(crate) fn close(&self) {
+        let _g = self.0.secrets.lock();
         self.0.closed.store(true, Ordering::SeqCst);
     }
 
-    fn write_file(&self, rest: &Value) {
-        let Ok(text) = serde_json::to_string(rest) else {
+    /// Kilit altında kapatıp anahtar deposunu siler; silinemezse gizli veri süreç boyunca
+    /// bastırılır. Silme başarılıysa `true`.
+    pub(crate) fn close_and_delete(&self) -> bool {
+        let mut g = self.0.secrets.lock();
+        self.0.closed.store(true, Ordering::SeqCst);
+        let ok = g.delete();
+        if !ok {
+            g.suppressed = true;
+        }
+        drop(g);
+        self.0.secrets.set_caps(&Map::new());
+        ok
+    }
+
+    fn write_file(&self, disk: &Map<String, Value>) {
+        let Ok(text) = serde_json::to_string(disk) else {
             return;
         };
         if let Some(dir) = self.0.path.parent() {
@@ -173,23 +489,35 @@ impl KeyringStorage {
 
 impl CacheStorage for KeyringStorage {
     fn write(&self, data: &str) {
-        if self.0.closed.load(Ordering::SeqCst) {
-            return;
-        }
         let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(data) else {
             return;
         };
-        let mut secrets = Map::new();
-        for k in SECRET_KEYS {
-            if let Some(v) = map.remove(k)
-                && !v.is_null()
-            {
-                secrets.insert(k.to_string(), v);
+        let secrets = pick(&mut map, &SECRET_KEYS);
+        // Yalnızca izin listesi diske gider; bilinmeyen kalan alanlar atılır.
+        let disk = pick(&mut map, &DISK_KEYS);
+        let st = &self.0.secrets;
+        let mut g = st.lock();
+        if self.0.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        if !secrets.is_empty() {
+            let code = match g.save(&secrets) {
+                Ok(()) => {
+                    st.set_caps(&secrets);
+                    SAVE_OK
+                }
+                Err(SaveError::TooLarge) => SAVE_TOO_LARGE,
+                Err(SaveError::Failed) => SAVE_FAILED,
+            };
+            st.last_save.store(code, Ordering::SeqCst);
+        } else if g.had_secrets && !g.suppressed {
+            // Sunucu belirteci iptal etti / rustypipe attı: kayıt ve yetenekler de gitsin.
+            if g.delete() {
+                st.set_caps(&Map::new());
             }
         }
-        // Anahtar deposu yazılamazsa gizli veri yine de diske gitmez.
-        self.0.secrets.save(&secrets);
-        self.write_file(&Value::Object(map));
+        drop(g);
+        self.write_file(&disk);
     }
 
     fn read(&self) -> Option<String> {
@@ -198,52 +526,28 @@ impl CacheStorage for KeyringStorage {
             Some(Ok(Value::Object(m))) => m,
             _ => Map::new(),
         };
-        // Dosyada kalmış düz metin gizli veri (eski sürüm) anahtar deposuna taşınır.
-        let mut legacy = Map::new();
-        for k in SECRET_KEYS {
-            if let Some(v) = map.remove(k)
-                && !v.is_null()
-            {
-                legacy.insert(k.to_string(), v);
-            }
+        let had_file = text.is_some();
+        let before = map.len();
+        // Dosyadaki her şey (eski düz metin gizli alanlar dahil) izin listesine indirilir
+        // ve dosya bu halde yeniden yazılır; göç yok, yalnız silme.
+        let mut disk = pick(&mut map, &DISK_KEYS);
+        if had_file && before != disk.len() {
+            self.write_file(&disk);
         }
-        let mut secrets = self.0.secrets.load();
-        if !legacy.is_empty() {
-            for (k, v) in legacy {
-                secrets.entry(k).or_insert(v);
-            }
-            if self.0.secrets.save(&secrets) {
-                self.write_file(&Value::Object(map.clone()));
-            }
-        }
+        let secrets = self.0.secrets.refresh();
         for (k, v) in secrets {
-            if SECRET_KEYS.contains(&k.as_str()) {
-                map.insert(k, v);
-            }
+            disk.insert(k, v);
         }
-        if map.is_empty() {
+        if disk.is_empty() {
             return None;
         }
-        serde_json::to_string(&Value::Object(map)).ok()
+        serde_json::to_string(&Value::Object(disk)).ok()
     }
 }
 
 // ---------------------------------------------------------------------------
-// YtMusic: giriş / çıkış / kütüphane
+// YtMusic: giriş / çerez / çıkış / kütüphane
 // ---------------------------------------------------------------------------
-
-use std::time::Duration;
-
-use flowy_plugin_api::{Playlist, PlaylistSummary, with_timeout};
-use rustypipe::error::{AuthError, Error as RpError};
-
-use crate::YtMusic;
-use crate::mapping::{map_music_playlist, map_playlist_item};
-
-const CODE_TIMEOUT: Duration = Duration::from_secs(15);
-const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
-const LIBRARY_TIMEOUT: Duration = Duration::from_secs(15);
-const LIBRARY_LIMIT: usize = 200;
 
 /// Giriş akışı hataları: sunucu metni (belirteç içerebilir) asla iletilmez.
 fn login_err(e: &RpError) -> ProviderError {
@@ -279,20 +583,41 @@ fn library_err(e: &RpError) -> ProviderError {
     pe
 }
 
-fn not_logged_in() -> ProviderError {
-    ProviderError::new(ErrorKind::Auth, "oturum açılmamış")
+fn no_library() -> ProviderError {
+    ProviderError::new(
+        ErrorKind::Auth,
+        "kütüphane için YouTube çerezi içe aktarılmalı",
+    )
 }
 
 impl YtMusic {
-    /// Hesap bağlı mı (anahtar deposunda oturum var ve çıkış yapılmadı).
-    pub fn is_logged_in(&self) -> bool {
-        self.logged_in.load(Ordering::SeqCst)
+    /// Etkin hesap yetenekleri. `library`, kütüphane çağrısı oturum hatası verdiyse
+    /// (çerez süresi doldu) yeniden içe aktarılana kadar `false` döner.
+    pub fn capabilities(&self) -> AccountCaps {
+        let (playback, lib) = self.secrets.caps();
+        AccountCaps {
+            authenticated_playback: playback,
+            library: lib && !self.session_expired.load(Ordering::SeqCst),
+        }
     }
 
-    /// Aygıt kodu akışını başlatır. Dönen bağlantı doğrulanmıştır (https, google.com /
-    /// youtube.com); arayüz tarayıcıda açıp `user_code`'u gösterir, ardından
-    /// [`YtMusic::finish_login`] çağrılır.
+    /// Yeteneklerden herhangi biri etkinse `true` (eski API; arayüz ayrıntı için
+    /// [`YtMusic::capabilities`] kullanmalı).
+    pub fn is_logged_in(&self) -> bool {
+        let c = self.capabilities();
+        c.authenticated_playback || c.library
+    }
+
+    /// Aygıt kodu akışını başlatır (yalnız kimlikli oynatma sağlar). Dönen bağlantı
+    /// doğrulanmıştır; arayüz tarayıcıda açıp `user_code`'u gösterir, ardından
+    /// [`YtMusic::finish_login`] çağrılır. Zaten OAuth oturumu varsa hata verir.
     pub async fn begin_login(&self) -> ProviderResult<DeviceCode> {
+        if self.capabilities().authenticated_playback {
+            return Err(ProviderError::new(
+                ErrorKind::Auth,
+                "zaten giriş yapılmış; önce çıkış yap",
+            ));
+        }
         let rp = self.rp_handle();
         let code = with_timeout(CODE_TIMEOUT, async {
             rp.user_auth_get_code().await.map_err(|e| login_err(&e))
@@ -309,7 +634,7 @@ impl YtMusic {
     }
 
     /// Kullanıcı kodu onaylayana veya kodun süresi dolana kadar bekler; belirteç anahtar
-    /// deposuna yazılır. Anahtar deposuna yazılamazsa giriş geri alınır.
+    /// deposuna yazılır ve yazımın bu girişe ait olduğu doğrulanır; değilse geri alınır.
     pub async fn finish_login(&self) -> ProviderResult<()> {
         let code = self
             .pending_login
@@ -318,6 +643,7 @@ impl YtMusic {
             .clone()
             .ok_or_else(|| ProviderError::new(ErrorKind::Auth, "önce giriş başlatılmalı"))?;
         let rp = self.rp_handle();
+        self.secrets.reset_last_save();
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
         let res = with_timeout(wait, async {
             rp.user_auth_wait_for_login(&code)
@@ -325,40 +651,73 @@ impl YtMusic {
                 .map_err(|e| login_err(&e))
         })
         .await;
-        match res {
-            Ok(()) => {}
-            Err(e) => {
-                if e.kind != ErrorKind::Network {
-                    // Süre doldu / reddedildi: kod bir daha kullanılamaz.
-                    self.pending_login
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take();
-                }
-                return Err(e);
+        if let Err(e) = res {
+            if e.kind != ErrorKind::Network {
+                // Süre doldu / reddedildi: kod bir daha kullanılamaz.
+                self.pending_login
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
             }
+            return Err(e);
         }
         self.pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if !self.secrets.has_session() {
-            // Belirteç güvenli depoya yazılamadı; diske düz metin yazmaktansa vazgeç.
-            self.logout().await;
+        // Yalnızca bu girişin yazımı başarılıysa ve depoda OAuth belirteci varsa geçerli.
+        let stored =
+            self.secrets.last_save() == SAVE_OK && self.secrets.refresh().contains_key(OAUTH_KEY);
+        if !stored {
+            let _ = tokio::time::timeout(REVOKE_TIMEOUT, rp.user_auth_logout()).await;
+            // Bellekteki belirteç ve olası gecikmiş yazmalar atılır; çerez korunur.
+            self.storage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .close();
+            let _ = self.replace_rustypipe();
+            self.secrets.refresh();
             return Err(ProviderError::new(
                 ErrorKind::Other,
                 "oturum güvenli depoya kaydedilemedi",
             ));
         }
-        self.logged_in.store(true, Ordering::SeqCst);
         Ok(())
     }
 
-    /// Oturumu kapatır: anahtar deposu girdisini siler, bellekteki belirteci atar
-    /// (rustypipe örneği yenilenir) ve elden geldiğince sunucuda iptal eder. Uygulama
-    /// ayrıca `Store::cache_clear()` çağırmalıdır (kişisel önbellek kalmasın).
-    pub async fn logout(&self) {
-        self.logged_in.store(false, Ordering::SeqCst);
+    /// Kütüphane için çerez içe aktarır: Netscape `cookies.txt` ya da ham `Cookie`
+    /// başlığı. Yalnızca youtube.com/google.com'un gereken çerezleri saklanır (gerisi
+    /// atılır) ve yalnızca işletim sistemi anahtar deposuna yazılır.
+    pub async fn import_cookie(&self, text: &str) -> ProviderResult<()> {
+        let header = filter_cookies(text)?;
+        let rp = self.rp_handle();
+        self.secrets.reset_last_save();
+        with_timeout(COOKIE_TIMEOUT, async {
+            rp.user_auth_set_cookie(header)
+                .await
+                .map_err(|e| login_err(&e))
+        })
+        .await?;
+        let stored = self.secrets.last_save();
+        if stored != SAVE_OK {
+            let _ = rp.user_auth_remove_cookie().await;
+            self.secrets.refresh();
+            return Err(if stored == SAVE_TOO_LARGE {
+                ProviderError::new(ErrorKind::Other, "çerezler anahtar deposuna sığmadı")
+            } else {
+                ProviderError::new(ErrorKind::Other, "çerez güvenli depoya kaydedilemedi")
+            });
+        }
+        self.session_expired.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Oturumu kapatır: OAuth belirteci VE çerez anahtar deposundan silinir, bellekteki
+    /// rustypipe örneği belirteçsiz yenisiyle değiştirilir, ziyaretçi verisi ve düğüm
+    /// hafızası temizlenir, belirteç sunucuda en iyi çabayla iptal edilir. Anahtar
+    /// deposu silinemezse `Err` döner ve gizli veri süreç boyunca bastırılır. Uygulama
+    /// ayrıca `Store::cache_clear()` çağırmalıdır.
+    pub async fn logout(&self) -> ProviderResult<()> {
         self.pending_login
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -366,36 +725,55 @@ impl YtMusic {
         let old = self.rp_handle();
         // Sunucuda iptal en iyi çabayla; başarısızlık yerel çıkışı engellemez.
         let _ = tokio::time::timeout(REVOKE_TIMEOUT, old.user_auth_logout()).await;
-        // Eski örneğin gecikmiş yazmaları belirteci geri koymasın.
-        self.storage
+        let deleted = self
+            .storage
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .close();
-        self.secrets.delete();
+            .close_and_delete();
         let _ = self.replace_rustypipe();
+        self.session_expired.store(false, Ordering::SeqCst);
+        self.clear_session_state();
+        if deleted {
+            Ok(())
+        } else {
+            Err(ProviderError::new(
+                ErrorKind::Other,
+                "çıkış tamamlanamadı: anahtar deposu girdisi silinemedi",
+            ))
+        }
     }
 
-    /// Beğenilen şarkılar (salt okunur). Oturum yoksa `ErrorKind::Auth`.
+    fn mark_library_err(&self, e: &ProviderError) {
+        if e.kind == ErrorKind::Auth {
+            self.session_expired.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Beğenilen şarkılar (salt okunur). Çerez oturumu yoksa `ErrorKind::Auth`.
     pub async fn liked_tracks(&self) -> ProviderResult<Playlist> {
-        if !self.is_logged_in() {
-            return Err(not_logged_in());
+        if !self.capabilities().library {
+            return Err(no_library());
         }
         let q = self.query().authenticated();
-        with_timeout(LIBRARY_TIMEOUT, async {
+        let r = with_timeout(LIBRARY_TIMEOUT, async {
             let mut p = q.music_liked_tracks().await.map_err(|e| library_err(&e))?;
             let _ = p.tracks.extend_limit(&q, LIBRARY_LIMIT).await;
             Ok(map_music_playlist(&p, &p.tracks.items))
         })
-        .await
+        .await;
+        if let Err(e) = &r {
+            self.mark_library_err(e);
+        }
+        r
     }
 
-    /// Kütüphanedeki kayıtlı çalma listeleri (salt okunur). Oturum yoksa `Auth`.
+    /// Kütüphanedeki kayıtlı çalma listeleri (salt okunur). Çerez oturumu yoksa `Auth`.
     pub async fn library_playlists(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        if !self.is_logged_in() {
-            return Err(not_logged_in());
+        if !self.capabilities().library {
+            return Err(no_library());
         }
         let q = self.query().authenticated();
-        with_timeout(LIBRARY_TIMEOUT, async {
+        let r = with_timeout(LIBRARY_TIMEOUT, async {
             let mut p = q
                 .music_saved_playlists()
                 .await
@@ -403,7 +781,11 @@ impl YtMusic {
             let _ = p.extend_limit(&q, LIBRARY_LIMIT).await;
             Ok(p.items.iter().map(map_playlist_item).collect())
         })
-        .await
+        .await;
+        if let Err(e) = &r {
+            self.mark_library_err(e);
+        }
+        r
     }
 }
 
@@ -411,21 +793,93 @@ impl YtMusic {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn logout_deletes_keyring_entry() {
+    fn mock() {
         keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
-        let dir = tempfile::tempdir().unwrap();
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
-        entry
-            .set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
-            .unwrap();
-        let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
-        assert!(yt.secrets.has_session());
-        yt.logout().await;
-        assert!(!yt.secrets.has_session());
+    }
+
+    fn entry() -> keyring::Entry {
+        mock();
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap()
+    }
+
+    fn big_secrets(n: usize) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert(COOKIE_KEY.into(), Value::String("x".repeat(n)));
+        m
+    }
+
+    #[test]
+    fn chunked_roundtrip_and_cleanup() {
+        let st = SecretStore::new(entry());
+        let big = big_secrets(5000);
+        st.lock().save(&big).unwrap();
+        assert!(
+            st.lock().extras.len() >= 2,
+            "5000 bayt birden çok parçaya bölünmeli"
+        );
+        assert_eq!(st.refresh(), big);
+        // Küçülünce eski ek parçalar silinir.
+        let small = big_secrets(50);
+        st.lock().save(&small).unwrap();
         assert!(matches!(
-            yt.secrets.entry.get_password(),
+            st.lock().extras[0].get_secret(),
             Err(keyring::Error::NoEntry)
         ));
+        assert_eq!(st.refresh(), small);
+        // Silme hepsini kaldırır.
+        assert!(st.lock().delete());
+        assert!(st.refresh().is_empty());
+        let g = st.lock();
+        assert!(
+            g.extras
+                .iter()
+                .all(|e| matches!(e.get_secret(), Err(keyring::Error::NoEntry)))
+        );
+    }
+
+    #[test]
+    fn too_large_is_a_clear_error() {
+        let st = SecretStore::new(entry());
+        let r = st.lock().save(&big_secrets(CHUNK_BYTES * MAX_CHUNKS + 10));
+        assert!(matches!(r, Err(SaveError::TooLarge)));
+    }
+
+    #[tokio::test]
+    async fn logout_deletes_keyring_entry() {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
+            .unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        assert!(yt.capabilities().authenticated_playback);
+        yt.logout().await.unwrap();
+        assert!(!yt.secrets.has_session());
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+    }
+
+    #[tokio::test]
+    async fn failed_delete_logout_errors_and_suppresses_secrets() {
+        mock();
+        let dir = tempfile::tempdir().unwrap();
+        let e = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).unwrap();
+        e.set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
+            .unwrap();
+        let yt = YtMusic::with_keyring_entry(dir.path(), e).unwrap();
+        // Silme hatası simülasyonu: ek parça girdisine sahte hata yükle.
+        {
+            let mut g = yt.secrets.lock();
+            let extra = g.extra(1).unwrap();
+            extra
+                .get_credential()
+                .downcast_ref::<keyring::mock::MockCredential>()
+                .unwrap()
+                .set_error(keyring::Error::NoStorageAccess("kilitli".into()));
+        }
+        let r = yt.logout().await;
+        assert!(r.is_err());
+        // Belirteç bellekte/oturumda geri yüklenmez.
+        assert_eq!(yt.capabilities(), AccountCaps::default());
+        assert!(yt.secrets.refresh().is_empty());
     }
 }

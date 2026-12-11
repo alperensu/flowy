@@ -1,7 +1,7 @@
 //! Oturum depolama testleri (çevrimdışı; sahte keyring arka ucu).
 
 use flowy_ytmusic::auth::{KEYRING_ACCOUNT, KEYRING_SERVICE, validate_verification_url};
-use flowy_ytmusic::{KeyringStorage, YtMusic};
+use flowy_ytmusic::{AccountCaps, KeyringStorage, YtMusic, filter_cookies};
 use rustypipe::cache::CacheStorage;
 use serde_json::{Value, json};
 
@@ -48,26 +48,18 @@ fn secrets_go_to_keyring_not_to_file() {
 }
 
 #[test]
-fn write_without_secrets_keeps_existing_keyring_entry() {
+fn instance_that_never_held_secrets_does_not_delete_keyring_entry() {
     let dir = tempfile::tempdir().unwrap();
-    let st = KeyringStorage::new(dir.path().join("c.json"), mock_entry());
-    st.write(&sample_cache());
+    let e = mock_entry();
+    e.set_password(
+        &json!({"oauth_token": {"access_token": "a", "refresh_token": "r"}}).to_string(),
+    )
+    .unwrap();
+    let st = KeyringStorage::new(dir.path().join("c.json"), e);
+    // Hiç okuma yapılmadı (anahtar deposu geçici okunamamış gibi): silme yok.
     st.write(&json!({"clients": {}}).to_string());
     let merged: Value = serde_json::from_str(&st.read().unwrap()).unwrap();
     assert!(merged.get("oauth_token").is_some());
-}
-
-#[test]
-fn legacy_plaintext_secrets_are_migrated_out_of_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("c.json");
-    std::fs::write(&file, sample_cache()).unwrap();
-    let st = KeyringStorage::new(&file, mock_entry());
-
-    let merged: Value = serde_json::from_str(&st.read().unwrap()).unwrap();
-    assert_eq!(merged["oauth_token"]["access_token"], "ya29.SECRET_ACCESS");
-    let on_disk = std::fs::read_to_string(&file).unwrap();
-    assert!(!on_disk.contains("access_token") && !on_disk.contains("refresh_token"));
 }
 
 #[test]
@@ -93,7 +85,7 @@ fn verification_url_accepts_only_https_google_or_youtube() {
         "https://google.com/device",
         "google.com/device",
         "https://www.youtube.com/activate",
-        "https://accounts.google.com/o/oauth2/device/usercode",
+        "https://www.youtube.com/device",
     ] {
         assert!(validate_verification_url(ok).is_ok(), "{ok}");
     }
@@ -105,6 +97,11 @@ fn verification_url_accepts_only_https_google_or_youtube() {
         "https://google.com@evil.com/device",
         "https://user:pw@google.com/device",
         "https://google.com:8443/device",
+        "https://accounts.google.com/o/oauth2/device/usercode",
+        "https://sites.google.com/device",
+        "https://www.google.com/url?q=https://evil.com",
+        "https://www.google.com/device?x=1",
+        "https://www.google.com/other",
         "javascript:alert(1)",
         "file:///c:/windows",
         "",
@@ -114,7 +111,7 @@ fn verification_url_accepts_only_https_google_or_youtube() {
 }
 
 #[tokio::test]
-async fn logout_clears_keyring_and_logged_in_flag() {
+async fn logout_clears_session_and_caps() {
     let dir = tempfile::tempdir().unwrap();
     let entry = mock_entry();
     entry
@@ -122,19 +119,47 @@ async fn logout_clears_keyring_and_logged_in_flag() {
         .unwrap();
     let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
     assert!(yt.is_logged_in());
-    yt.logout().await;
+    assert_eq!(
+        yt.capabilities(),
+        AccountCaps {
+            authenticated_playback: true,
+            library: false
+        }
+    );
+    yt.logout().await.unwrap();
     assert!(!yt.is_logged_in());
-    // Oturum kapalıyken kütüphane Auth hatası verir.
-    let e = yt.liked_tracks().await.unwrap_err();
-    assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
-    let e = yt.library_playlists().await.unwrap_err();
-    assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
-    // Önbellek dosyasında gizli veri yok.
+    assert_eq!(yt.capabilities(), AccountCaps::default());
+    // Çerez yokken kütüphane Auth hatası verir.
+    for e in [
+        yt.liked_tracks().await.unwrap_err(),
+        yt.library_playlists().await.unwrap_err(),
+        yt.personal_home().await.unwrap_err(),
+    ] {
+        assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
+    }
     let f = dir.path().join("rustypipe_cache.json");
     if f.exists() {
         let t = std::fs::read_to_string(f).unwrap();
         assert!(!t.contains("access_token") && !t.contains("refresh_token"));
     }
+}
+
+#[tokio::test]
+async fn cookie_session_gives_library_cap_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = mock_entry();
+    entry
+        .set_password(&json!({"auth_cookie": {"cookie": "SAPISID=x"}}).to_string())
+        .unwrap();
+    let yt = YtMusic::with_keyring_entry(dir.path(), entry).unwrap();
+    assert_eq!(
+        yt.capabilities(),
+        AccountCaps {
+            authenticated_playback: false,
+            library: true
+        }
+    );
+    assert!(yt.is_logged_in());
 }
 
 #[tokio::test]
@@ -144,4 +169,88 @@ async fn fresh_client_is_logged_out_and_finish_login_needs_begin() {
     assert!(!yt.is_logged_in());
     let e = yt.finish_login().await.unwrap_err();
     assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
+}
+
+#[test]
+fn only_allowlisted_fields_reach_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("c.json");
+    let st = KeyringStorage::new(&file, mock_entry());
+    st.write(
+        &json!({
+            "clients": {}, "deobf": {"x": 1},
+            "po_token_session": "SECRET_PO", "future_secret": {"token": "SECRET_F"},
+            "oauth_token": {"access_token": "a", "refresh_token": "r"},
+        })
+        .to_string(),
+    );
+    let t = std::fs::read_to_string(&file).unwrap();
+    let v: Value = serde_json::from_str(&t).unwrap();
+    let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["clients", "deobf"]);
+    assert!(!t.contains("SECRET"));
+}
+
+#[test]
+fn legacy_plaintext_secrets_are_dropped_from_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("c.json");
+    std::fs::write(&file, sample_cache()).unwrap();
+    let st = KeyringStorage::new(&file, mock_entry());
+    let merged: Value = serde_json::from_str(&st.read().unwrap()).unwrap();
+    // Taşınmaz: dosyadaki gizli alan yok sayılır ve dosyadan silinir.
+    assert!(merged.get("oauth_token").is_none());
+    let on_disk = std::fs::read_to_string(&file).unwrap();
+    assert!(!on_disk.contains("access_token") && !on_disk.contains("refresh_token"));
+}
+
+#[test]
+fn large_cookie_secret_roundtrips_through_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("c.json");
+    let st = KeyringStorage::new(&file, mock_entry());
+    let big = "A".repeat(6000);
+    st.write(&json!({"clients": {}, "auth_cookie": {"cookie": big}}).to_string());
+    let merged: Value = serde_json::from_str(&st.read().unwrap()).unwrap();
+    assert_eq!(
+        merged["auth_cookie"]["cookie"].as_str().unwrap().len(),
+        6000
+    );
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("AAAA"));
+}
+
+#[test]
+fn revoked_token_write_clears_keyring() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = KeyringStorage::new(dir.path().join("c.json"), mock_entry());
+    st.write(&sample_cache());
+    assert!(st.read().unwrap().contains("refresh_token"));
+    // Bu örnek gizli veri yazdı; sonra belirteçsiz önbellek yazarsa kayıt silinir.
+    st.write(&json!({"clients": {}}).to_string());
+    let merged: Value = serde_json::from_str(&st.read().unwrap_or("{}".into())).unwrap();
+    assert!(merged.get("oauth_token").is_none());
+}
+
+#[test]
+fn cookie_filter_keeps_only_needed_youtube_google_cookies() {
+    let txt = "# Netscape HTTP Cookie File
+.youtube.com	TRUE	/	TRUE	0	SAPISID	sap123
+#HttpOnly_.youtube.com	TRUE	/	TRUE	0	__Secure-3PSID	psid
+.google.com	TRUE	/	TRUE	0	SID	sid1
+.evil.com	TRUE	/	TRUE	0	SID	stolen
+.youtube.com	TRUE	/	TRUE	0	_ga	tracking
+.youtube.com	TRUE	/	TRUE	0	SID	dup
+";
+    let h = filter_cookies(txt).unwrap();
+    assert_eq!(h, "SAPISID=sap123; __Secure-3PSID=psid; SID=sid1");
+    assert!(!h.contains("stolen") && !h.contains("tracking") && !h.contains("dup"));
+
+    let raw = "Cookie: SAPISID=abc; _ga=1; SID=s; HSID=h; random=zzz";
+    assert_eq!(filter_cookies(raw).unwrap(), "SAPISID=abc; SID=s; HSID=h");
+
+    // SAPISID olmadan reddedilir; hata metni değer içermez.
+    let e = filter_cookies("SID=secretvalue").unwrap_err();
+    assert!(!e.message.contains("secretvalue"));
+    assert!(filter_cookies("").is_err());
 }

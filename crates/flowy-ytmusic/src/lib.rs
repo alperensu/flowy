@@ -8,7 +8,7 @@ mod metadata;
 pub mod nodes;
 mod stream;
 
-pub use auth::{DeviceCode, KeyringStorage};
+pub use auth::{AccountCaps, DeviceCode, KeyringStorage, filter_cookies};
 pub use client::{YtMusic, normalize_query};
 pub use nodes::{NodeMemory, failover_url};
 pub use stream::{is_stream_url, is_valid_video_id, parse_player_response};

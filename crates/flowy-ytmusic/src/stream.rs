@@ -14,6 +14,8 @@ use crate::client::YtMusic;
 use crate::clients::{self, UA};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// rustypipe'ın TV istemcisi için kullandığı kullanıcı aracısı (akış adresleriyle uyumlu).
+const TV_UA: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/5.0 NativeTVAds Safari/538.1";
 const YTDLP_TIMEOUT: Duration = Duration::from_secs(25);
 
 fn expire_of(url: &str) -> Option<i64> {
@@ -175,7 +177,70 @@ async fn ytdlp_fallback(video_id: &str) -> ProviderResult<Vec<AudioStream>> {
     }])
 }
 
+/// Anonim yol oturum/yaş doğrulaması istedi mi (TV istemcisiyle kimlikli yeniden deneme)?
+pub fn needs_login(e: &ProviderError) -> bool {
+    e.kind == ErrorKind::Auth || e.message.to_ascii_uppercase().contains("AGE")
+}
+
+/// rustypipe TV oynatıcı sesini akış modeline çevirir: yalnızca googlevideo https
+/// adresleri; sıra itag 140 (AAC), diğer AAC, sonra bitrate azalan.
+fn tv_streams(p: &rustypipe::model::VideoPlayer) -> ProviderResult<Vec<AudioStream>> {
+    use rustypipe::model::AudioCodec as C;
+    let mut v: Vec<(u32, AudioStream)> = p
+        .audio_streams
+        .iter()
+        .filter(|a| is_stream_url(&a.url))
+        .map(|a| {
+            let codec = match a.codec {
+                C::Mp4a => AudioCodec::Aac,
+                C::Opus => AudioCodec::Opus,
+                _ => AudioCodec::Other(a.mime.clone()),
+            };
+            (
+                a.itag,
+                AudioStream {
+                    codec,
+                    bitrate: a.bitrate,
+                    content_length: Some(a.size).filter(|s| *s > 0),
+                    expires_at: expire_of(&a.url),
+                    loudness_db: a.loudness_db,
+                    headers: vec![("User-Agent".into(), TV_UA.into())],
+                    url: a.url.clone(),
+                },
+            )
+        })
+        .collect();
+    if v.is_empty() {
+        return Err(ProviderError::new(
+            ErrorKind::Unavailable,
+            "ses akışı bulunamadı",
+        ));
+    }
+    v.sort_by_key(|(itag, s)| {
+        (
+            *itag != 140,
+            s.codec != AudioCodec::Aac,
+            std::cmp::Reverse(s.bitrate),
+        )
+    });
+    Ok(v.into_iter().map(|(_, s)| s).collect())
+}
+
 impl YtMusic {
+    /// Aygıt kodu oturumuyla TV istemcisinden kimlikli akış (yaş kısıtlı içerik).
+    async fn resolve_tv(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
+        let q = self.query().authenticated();
+        let p = q
+            .player_from_client(video_id, rustypipe::client::ClientType::Tv)
+            .await
+            .map_err(|e| {
+                let mut pe = crate::mapping::map_error(&e);
+                pe.message = "kimlikli oynatma başarısız".into();
+                pe
+            })?;
+        tv_streams(&p)
+    }
+
     async fn resolve_visionos(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
         let http = clients::http_client()
             .map_err(|e| ProviderError::new(ErrorKind::Other, e.to_string()))?;
@@ -221,6 +286,12 @@ impl AudioProvider for YtMusic {
         };
         if err.kind == ErrorKind::RateLimited {
             return Err(err);
+        }
+        if needs_login(&err)
+            && self.capabilities().authenticated_playback
+            && let Ok(s) = with_timeout(RESOLVE_TIMEOUT, self.resolve_tv(&track.id)).await
+        {
+            return Ok(s);
         }
         match ytdlp_fallback(&track.id).await {
             Ok(s) => Ok(s),

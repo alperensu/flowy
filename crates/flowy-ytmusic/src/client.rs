@@ -25,7 +25,7 @@ pub struct YtMusic {
     pub(crate) cache_dir: PathBuf,
     pub(crate) secrets: Arc<SecretStore>,
     pub(crate) storage: Mutex<KeyringStorage>,
-    pub(crate) logged_in: AtomicBool,
+    pub(crate) session_expired: AtomicBool,
     pub(crate) pending_login: Mutex<Option<Arc<rustypipe::client::OauthDeviceCode>>>,
     visitor: Mutex<Option<String>>,
     pub(crate) nodes: Arc<NodeMemory>,
@@ -53,7 +53,8 @@ impl YtMusic {
         Self::with_secrets(cache_dir, secrets)
     }
 
-    /// Verilen anahtar deposu girdisiyle başlatır (testler sahte arka uç verir).
+    /// Verilen anahtar deposu girdisiyle başlatır (yalnızca test/enjeksiyon; üretimde
+    /// [`YtMusic::new`] kullanılır).
     pub fn with_keyring_entry(
         cache_dir: &Path,
         entry: keyring::Entry,
@@ -64,13 +65,13 @@ impl YtMusic {
     fn with_secrets(cache_dir: &Path, secrets: SecretStore) -> anyhow::Result<Arc<YtMusic>> {
         let secrets = Arc::new(secrets);
         let (rp, storage) = build_rustypipe(cache_dir, &secrets)?;
-        let logged_in = secrets.has_session();
+        secrets.refresh();
         Ok(Arc::new(YtMusic {
             rp: RwLock::new(rp),
             cache_dir: cache_dir.to_path_buf(),
             secrets,
             storage: Mutex::new(storage),
-            logged_in: AtomicBool::new(logged_in),
+            session_expired: AtomicBool::new(false),
             pending_login: Mutex::new(None),
             visitor: Mutex::new(None),
             nodes: Arc::new(NodeMemory::new()),
@@ -101,6 +102,14 @@ impl YtMusic {
         );
         old.close();
         Ok(())
+    }
+
+    /// Çıkışta hesaba bağlı bellek durumunu (ziyaretçi verisi, düğüm hafızası) temizler.
+    pub(crate) fn clear_session_state(&self) {
+        if let Ok(mut v) = self.visitor.lock() {
+            *v = None;
+        }
+        self.nodes.clear();
     }
 
     /// Ziyaretçi verisini (rustypipe önbelleğinden) alıp saklar; hatalar yok sayılır.

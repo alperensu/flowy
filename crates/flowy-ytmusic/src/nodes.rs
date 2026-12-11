@@ -73,6 +73,13 @@ impl NodeMemory {
         }
     }
 
+    /// Öğrenilmiş düğüm eşlemelerini siler (hesap değişiminde).
+    pub fn clear(&self) {
+        if let Ok(mut m) = self.map.lock() {
+            m.clear();
+        }
+    }
+
     pub fn remember(&self, from_host: &str, to_host: &str) {
         let ok = |h: &str| h.ends_with(".googlevideo.com") && !h.contains(['/', '?', '#', '@']);
         if from_host == to_host || !ok(from_host) || !ok(to_host) {
