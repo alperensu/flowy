@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 flowy-plugin-api = { path = "../flowy-plugin-api" }
+keyring.workspace = true
 reqwest.workspace = true
 rustypipe.workspace = true
 serde_json.workspace = true
@@ -16,4 +17,15 @@ tokio = { workspace = true, features = ["time", "macros", "process"] }
 
 [dev-dependencies]
 reqwest.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+# OS keyring backends (session tokens live only there).
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }

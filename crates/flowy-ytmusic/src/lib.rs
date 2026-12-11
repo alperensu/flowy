@@ -1,5 +1,6 @@
 //! YouTube Music bilgi sağlayıcısı (rustypipe, oturumsuz).
 
+pub mod auth;
 mod client;
 pub mod clients;
 pub mod mapping;
@@ -7,6 +8,7 @@ mod metadata;
 pub mod nodes;
 mod stream;
 
+pub use auth::{DeviceCode, KeyringStorage};
 pub use client::{YtMusic, normalize_query};
 pub use nodes::{NodeMemory, failover_url};
 pub use stream::{is_stream_url, is_valid_video_id, parse_player_response};

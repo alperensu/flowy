@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
-    Album, Artist, ErrorKind, HomeShelf, MetadataProvider, Playlist, ProviderError, ProviderResult,
-    SearchResults, Track, with_timeout,
+    Album, Artist, ErrorKind, HomeShelf, MediaItem, MetadataProvider, Playlist, ProviderError,
+    ProviderResult, SearchResults, Track, with_timeout,
 };
 use rustypipe::param::Country;
 
@@ -19,6 +19,37 @@ fn empty_id(what: &str) -> ProviderError {
 }
 
 impl YtMusic {
+    /// Oturum açıksa kişisel rafları başa ekler (en iyi çabayla; hata ana sayfayı bozmaz).
+    async fn personal_shelves(&self, shelves: &mut Vec<HomeShelf>) {
+        if !self.is_logged_in() {
+            return;
+        }
+        let (liked, lists) = tokio::join!(self.liked_tracks(), self.library_playlists());
+        let mut personal = vec![];
+        if let Ok(p) = liked
+            && !p.tracks.is_empty()
+        {
+            personal.push(HomeShelf {
+                title: "Beğendiğin şarkılar".into(),
+                items: p
+                    .tracks
+                    .into_iter()
+                    .take(20)
+                    .map(MediaItem::Track)
+                    .collect(),
+            });
+        }
+        if let Ok(l) = lists
+            && !l.is_empty()
+        {
+            personal.push(HomeShelf {
+                title: "Kütüphanendeki listeler".into(),
+                items: l.into_iter().take(20).map(MediaItem::Playlist).collect(),
+            });
+        }
+        shelves.splice(0..0, personal);
+    }
+
     async fn run<T>(
         &self,
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
@@ -147,7 +178,10 @@ impl MetadataProvider for YtMusic {
         }
         match (shelves.is_empty(), first_err) {
             (true, Some(e)) => Err(e),
-            _ => Ok(shelves),
+            _ => {
+                self.personal_shelves(&mut shelves).await;
+                Ok(shelves)
+            }
         }
     }
 
