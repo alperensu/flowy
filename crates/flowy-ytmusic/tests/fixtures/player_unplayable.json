@@ -1,0 +1,13 @@
+{
+ "playabilityStatus": {
+  "status": "UNPLAYABLE",
+  "reason": "This video is unavailable",
+  "errorScreen": {
+   "playerErrorMessageRenderer": {
+    "reason": {
+     "simpleText": "This video is unavailable"
+    }
+   }
+  }
+ }
+}

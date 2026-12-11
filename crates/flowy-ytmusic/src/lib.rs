@@ -1,10 +1,15 @@
 //! YouTube Music bilgi sağlayıcısı (rustypipe, oturumsuz).
 
 mod client;
+pub mod clients;
 pub mod mapping;
 mod metadata;
+pub mod nodes;
+mod stream;
 
 pub use client::{YtMusic, normalize_query};
+pub use nodes::{NodeMemory, failover_url};
+pub use stream::parse_player_response;
 
 /// Bu sağlayıcının kimliği; modellerdeki `provider` alanına yazılır.
 pub const PROVIDER_ID: &str = "ytmusic";

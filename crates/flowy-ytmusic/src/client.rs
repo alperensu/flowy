@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::nodes::NodeMemory;
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
 
 const MAX_QUERY_CHARS: usize = 200;
@@ -19,6 +20,7 @@ pub fn normalize_query(q: &str) -> Option<String> {
 pub struct YtMusic {
     rp: RustyPipe,
     visitor: Mutex<Option<String>>,
+    pub(crate) nodes: Arc<NodeMemory>,
 }
 
 impl YtMusic {
@@ -31,6 +33,7 @@ impl YtMusic {
         Ok(Arc::new(YtMusic {
             rp,
             visitor: Mutex::new(None),
+            nodes: Arc::new(NodeMemory::new()),
         }))
     }
 

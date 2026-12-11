@@ -1,0 +1,185 @@
+//! Oynatma adresi çözümü: VISIONOS player yanıtı, yedek olarak `yt-dlp`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use flowy_plugin_api::{
+    AudioCodec, AudioProvider, AudioStream, ErrorKind, ProviderError, ProviderResult, Track,
+    UrlRewriter, with_timeout,
+};
+use serde_json::Value;
+
+use crate::client::YtMusic;
+use crate::clients::{self, UA};
+
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+const YTDLP_TIMEOUT: Duration = Duration::from_secs(25);
+
+fn expire_of(url: &str) -> Option<i64> {
+    url.split_once('?')?
+        .1
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("expire="))?
+        .parse()
+        .ok()
+}
+
+fn headers() -> Vec<(String, String)> {
+    vec![("User-Agent".into(), UA.into())]
+}
+
+fn num(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+/// Oynatıcı yanıtından ses akışlarını çıkarır: AAC önce, her grupta bitrate azalan.
+/// `playabilityStatus` OK değilse `Unavailable` (LOGIN_REQUIRED için `Auth`).
+pub fn parse_player_response(json: &Value) -> ProviderResult<Vec<AudioStream>> {
+    let ps = &json["playabilityStatus"];
+    match ps["status"].as_str() {
+        Some("OK") => {}
+        Some("LOGIN_REQUIRED") => {
+            return Err(ProviderError::new(
+                ErrorKind::Auth,
+                ps["reason"].as_str().unwrap_or("giriş gerekli"),
+            ));
+        }
+        other => {
+            return Err(ProviderError::new(
+                ErrorKind::Unavailable,
+                format!(
+                    "{}: {}",
+                    other.unwrap_or("durum yok"),
+                    ps["reason"].as_str().unwrap_or("oynatılamıyor")
+                ),
+            ));
+        }
+    }
+    let fallback_loudness = json["playerConfig"]["audioConfig"]["loudnessDb"].as_f64();
+    let mut out: Vec<AudioStream> = json["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let mime = f["mimeType"].as_str()?;
+            if !mime.starts_with("audio/") {
+                return None;
+            }
+            let url = f["url"].as_str()?.to_string();
+            let codec = if mime.contains("mp4a") {
+                AudioCodec::Aac
+            } else if mime.contains("opus") {
+                AudioCodec::Opus
+            } else {
+                AudioCodec::Other(mime.to_string())
+            };
+            Some(AudioStream {
+                codec,
+                bitrate: num(&f["bitrate"])? as u32,
+                content_length: num(&f["contentLength"]),
+                expires_at: expire_of(&url),
+                loudness_db: f["loudnessDb"]
+                    .as_f64()
+                    .or(fallback_loudness)
+                    .map(|v| v as f32),
+                headers: headers(),
+                url,
+            })
+        })
+        .collect();
+    if out.is_empty() {
+        return Err(ProviderError::new(
+            ErrorKind::Unavailable,
+            "ses akışı bulunamadı",
+        ));
+    }
+    out.sort_by_key(|s| (s.codec != AudioCodec::Aac, std::cmp::Reverse(s.bitrate)));
+    Ok(out)
+}
+
+/// `yt-dlp -f 140 -g`; yalnızca PATH'te varsa çalışır. Kabuk yok, URL argüman olarak geçer.
+async fn ytdlp_fallback(video_id: &str) -> ProviderResult<Vec<AudioStream>> {
+    let page = format!("https://www.youtube.com/watch?v={video_id}");
+    let mut cmd = tokio::process::Command::new("yt-dlp");
+    cmd.args(["-f", "140", "-g", "--no-playlist", "--"])
+        .arg(page)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
+    let out = tokio::time::timeout(YTDLP_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| ProviderError::new(ErrorKind::Timeout, "yt-dlp zaman aşımı"))?
+        .map_err(|e| ProviderError::new(ErrorKind::Unavailable, format!("yt-dlp yok: {e}")))?;
+    let url = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !out.status.success() || !url.starts_with("https://") {
+        return Err(ProviderError::new(
+            ErrorKind::Unavailable,
+            "yt-dlp adres döndürmedi",
+        ));
+    }
+    Ok(vec![AudioStream {
+        codec: AudioCodec::Aac,
+        bitrate: 129_000,
+        content_length: None,
+        expires_at: expire_of(&url),
+        loudness_db: None,
+        headers: vec![],
+        url,
+    }])
+}
+
+impl YtMusic {
+    async fn resolve_visionos(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
+        let http = clients::http_client()
+            .map_err(|e| ProviderError::new(ErrorKind::Other, e.to_string()))?;
+        if self.visitor_data().is_none() {
+            self.remember_visitor().await;
+        }
+        let mut vd = self.visitor_data();
+        let mut last = ProviderError::new(ErrorKind::Unavailable, "çözülemedi");
+        for attempt in 0..2 {
+            let visitor = match vd.take() {
+                Some(v) if attempt == 0 => v,
+                _ => clients::scrape_visitor_data(&http).await?,
+            };
+            let json = clients::fetch_player(&http, video_id, &visitor).await?;
+            match parse_player_response(&json) {
+                Ok(s) => return Ok(s),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// Paylaşılan düğüm hafızası; ses katmanı URL'leri bununla yeniden yazar.
+    pub fn url_rewriter(&self) -> Arc<dyn UrlRewriter> {
+        self.nodes.clone()
+    }
+}
+
+#[async_trait]
+impl AudioProvider for YtMusic {
+    fn id(&self) -> &str {
+        crate::PROVIDER_ID
+    }
+
+    async fn resolve_streams(&self, track: &Track) -> ProviderResult<Vec<AudioStream>> {
+        if track.id.trim().is_empty() {
+            return Err(ProviderError::new(ErrorKind::NotFound, "şarkı kimliği boş"));
+        }
+        let first = with_timeout(RESOLVE_TIMEOUT, self.resolve_visionos(&track.id)).await;
+        let err = match first {
+            Ok(s) => return Ok(s),
+            Err(e) => e,
+        };
+        match ytdlp_fallback(&track.id).await {
+            Ok(s) => Ok(s),
+            Err(_) => Err(err),
+        }
+    }
+}

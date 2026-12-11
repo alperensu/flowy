@@ -82,3 +82,44 @@ async fn playlist_from_charts() {
     println!("liste: {} ({} şarkı)", p.summary.title, p.tracks.len());
     assert!(!p.tracks.is_empty());
 }
+
+#[tokio::test]
+#[ignore]
+async fn resolve_streams_range_beyond_2mib_is_206() {
+    use flowy_plugin_api::{AudioProvider, MetadataProvider};
+    let yt = client();
+    let r = yt.search("Sezen Aksu Gidiyorum").await.unwrap();
+    let track = &r.tracks[0];
+    let streams = yt.resolve_streams(track).await.unwrap();
+    let s = &streams[0];
+    println!(
+        "codec={:?} bitrate={} expires_at={:?} loudness={:?}",
+        s.codec, s.bitrate, s.expires_at, s.loudness_db
+    );
+    let http = reqwest::Client::builder()
+        .user_agent(&s.headers[0].1)
+        .connect_timeout(std::time::Duration::from_millis(1500))
+        .build()
+        .unwrap();
+    let rw = yt.url_rewriter();
+    let mut url = rw.rewrite(&s.url);
+    let mut resp = http
+        .get(&url)
+        .header("Range", "bytes=2097152-2162687")
+        .send()
+        .await;
+    if resp.is_err()
+        && let Some(alt) = rw.failover(&url)
+    {
+        println!("yedek düğüm kullanıldı");
+        url = alt;
+        resp = http
+            .get(&url)
+            .header("Range", "bytes=2097152-2162687")
+            .send()
+            .await;
+    }
+    let resp = resp.unwrap();
+    println!("durum: {}", resp.status());
+    assert_eq!(resp.status().as_u16(), 206);
+}

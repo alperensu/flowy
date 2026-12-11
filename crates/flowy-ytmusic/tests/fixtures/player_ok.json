@@ -1,0 +1,61 @@
+{
+ "playabilityStatus": {
+  "status": "OK"
+ },
+ "streamingData": {
+  "expiresInSeconds": "21540",
+  "adaptiveFormats": [
+   {
+    "itag": 139,
+    "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"",
+    "bitrate": 50152,
+    "contentLength": "1300631",
+    "averageBitrate": 48813,
+    "audioQuality": "AUDIO_QUALITY_LOW",
+    "approxDurationMs": "213159",
+    "audioSampleRate": "22050",
+    "audioChannels": 2,
+    "loudnessDb": 0.9899998,
+    "url": "https://rr1---sn-aaa111.googlevideo.com/videoplayback?expire=1790000000&ei=EI_PLACEHOLDER&ip=0.0.0.0&id=ID_PLACEHOLDER&itag=139&source=youtube&requiressl=yes&mn=sn-aaa111%2Csn-bbb222&ms=au%2Crdu&mv=m&c=VISIONOS&clen=1000&sig=SIG_PLACEHOLDER&lsig=LSIG_PLACEHOLDER"
+   },
+   {
+    "itag": 251,
+    "mimeType": "audio/webm; codecs=\"opus\"",
+    "bitrate": 136544,
+    "contentLength": "3433755",
+    "averageBitrate": 128930,
+    "audioQuality": "AUDIO_QUALITY_MEDIUM",
+    "approxDurationMs": "213061",
+    "audioSampleRate": "48000",
+    "audioChannels": 2,
+    "loudnessDb": 0.97999954,
+    "url": "https://rr1---sn-aaa111.googlevideo.com/videoplayback?expire=1790000000&ei=EI_PLACEHOLDER&ip=0.0.0.0&id=ID_PLACEHOLDER&itag=251&source=youtube&requiressl=yes&mn=sn-aaa111%2Csn-bbb222&ms=au%2Crdu&mv=m&c=VISIONOS&clen=1000&sig=SIG_PLACEHOLDER&lsig=LSIG_PLACEHOLDER"
+   },
+   {
+    "itag": 140,
+    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+    "bitrate": 130677,
+    "contentLength": "3449447",
+    "averageBitrate": 129502,
+    "audioQuality": "AUDIO_QUALITY_MEDIUM",
+    "approxDurationMs": "213089",
+    "audioSampleRate": "44100",
+    "audioChannels": 2,
+    "loudnessDb": 0.9899998,
+    "url": "https://rr1---sn-aaa111.googlevideo.com/videoplayback?expire=1790000000&ei=EI_PLACEHOLDER&ip=0.0.0.0&id=ID_PLACEHOLDER&itag=140&source=youtube&requiressl=yes&mn=sn-aaa111%2Csn-bbb222&ms=au%2Crdu&mv=m&c=VISIONOS&clen=1000&sig=SIG_PLACEHOLDER&lsig=LSIG_PLACEHOLDER"
+   }
+  ],
+  "formats": []
+ },
+ "playerConfig": {
+  "audioConfig": {
+   "enablePerFormatLoudness": true,
+   "loudnessTargetLkfs": -14
+  }
+ },
+ "videoDetails": {
+  "videoId": "ID_PLACEHOLDER",
+  "title": "Placeholder",
+  "lengthSeconds": "213"
+ }
+}
