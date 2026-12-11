@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use sha2::{Digest, Sha256};
@@ -14,8 +14,17 @@ use tiny_http::{Header, Response, Server};
 use crate::net::Endpoints;
 use crate::{CheckOutcome, UpdateError, UpdateInfo, Updater};
 
-const TEST_PUB: &str = include_str!("../tests/fixtures/test-update.pub");
-const TEST_KEY: &str = include_str!("../tests/fixtures/test-update.key");
+/// Test key pairs are generated per test run, never committed.
+fn test_keys(slot: usize) -> &'static minisign::KeyPair {
+    static KEYS: [OnceLock<minisign::KeyPair>; 2] = [OnceLock::new(), OnceLock::new()];
+    KEYS[slot].get_or_init(|| {
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap()
+    })
+}
+
+fn test_pub(slot: usize) -> String {
+    test_keys(slot).pk.to_box().unwrap().into_string()
+}
 
 type Reply = (u16, Vec<(String, String)>, Vec<u8>, Option<usize>);
 type Handler = dyn Fn(&str, Option<String>) -> Reply + Send + Sync;
@@ -83,10 +92,10 @@ fn status(code: u16) -> Reply {
 }
 
 fn updater(base: &str, current: &str, data_dir: &Path) -> Updater {
-    updater_with_key(base, current, data_dir, TEST_PUB)
+    updater_with_keys(base, current, data_dir, vec![test_pub(0)])
 }
 
-fn updater_with_key(base: &str, current: &str, data_dir: &Path, key: &'static str) -> Updater {
+fn updater_with_keys(base: &str, current: &str, data_dir: &Path, keys: Vec<String>) -> Updater {
     Updater::with_config(
         current,
         data_dir.to_path_buf(),
@@ -95,16 +104,19 @@ fn updater_with_key(base: &str, current: &str, data_dir: &Path, key: &'static st
             allowed_hosts: vec!["127.0.0.1".to_owned()],
             require_https: false,
         },
-        Cow::Borrowed(key),
+        keys.into_iter().map(Cow::Owned).collect(),
     )
     .expect("updater")
 }
 
 fn sign(data: &[u8], file_name: &str) -> String {
-    let sk_box = minisign::SecretKeyBox::from_string(TEST_KEY).unwrap();
-    let sk = minisign::SecretKey::from_unencrypted_box(sk_box).unwrap();
+    sign_with(0, data, file_name)
+}
+
+fn sign_with(slot: usize, data: &[u8], file_name: &str) -> String {
+    let sk = &test_keys(slot).sk;
     let trusted = format!("timestamp:1\tfile:{file_name}");
-    minisign::sign(None, &sk, Cursor::new(data), Some(&trusted), None)
+    minisign::sign(None, sk, Cursor::new(data), Some(&trusted), None)
         .unwrap()
         .to_string()
 }
@@ -578,7 +590,7 @@ fn placeholder_key_refuses_before_download() {
     let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
     let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
     let tmp = tempfile::tempdir().unwrap();
-    let u = updater_with_key(&srv.base, "0.1.0", tmp.path(), PLACEHOLDER);
+    let u = updater_with_keys(&srv.base, "0.1.0", tmp.path(), vec![PLACEHOLDER.to_owned()]);
     let info = available(&u);
     let hits = srv.hits.load(Ordering::SeqCst);
     let err = u.download(&info, |_| true).unwrap_err();
@@ -607,4 +619,77 @@ fn locked_installer_can_still_be_launched() {
     crate::install::spawn(&exe, tmp.path(), &["/c", "exit", "0"]).expect("spawn while locked");
     assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err());
     drop(lock);
+}
+
+#[test]
+fn rotation_accepts_any_listed_key_and_rejects_unlisted() {
+    let sig = sign_with(1, PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let both = updater_with_keys(
+        &srv.base,
+        "0.1.0",
+        tmp.path(),
+        vec![test_pub(0), test_pub(1)],
+    );
+    both.download(&available(&both), |_| true)
+        .expect("new key accepted")
+        .discard();
+    let old_only = updater(&srv.base, "0.1.0", tmp.path());
+    let err = old_only
+        .download(&available(&old_only), |_| true)
+        .unwrap_err();
+    assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
+    assert_eq!(run_dirs(tmp.path()), 0);
+}
+
+#[test]
+fn revoked_key_in_list_fails_closed() {
+    let sig = sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe");
+    let srv = release_server("v0.2.0", PAYLOAD, Some(sig), None);
+    let tmp = tempfile::tempdir().unwrap();
+    let revoked = format!("untrusted comment: x\n{}\n", crate::REVOKED_PUBLIC_KEYS[0]);
+    let u = updater_with_keys(&srv.base, "0.1.0", tmp.path(), vec![test_pub(0), revoked]);
+    let err = u.download(&available(&u), |_| true).unwrap_err();
+    assert!(matches!(err, UpdateError::KeyRevoked), "{err:?}");
+}
+
+#[test]
+fn build_metadata_tag_is_not_an_update() {
+    let srv = serve(|_, _| ok(simple_release("v0.2.0+rebuild", "http://127.0.0.1:1")));
+    let tmp = tempfile::tempdir().unwrap();
+    let out = updater(&srv.base, "0.2.0", tmp.path()).check().unwrap();
+    assert!(matches!(out, CheckOutcome::UpToDate { .. }), "{out:?}");
+}
+
+#[test]
+fn release_text_is_sanitised_for_ui() {
+    let json = serde_json::json!({
+        "tag_name": "v0.2.0",
+        "name": "Flowy\u{0007} 0.2.0",
+        "body": "Yenilikler https://evil.example/indir",
+        "html_url": "https://evil.example/releases",
+        "assets": [{"name": "Flowy_0.2.0_x64-setup.exe", "browser_download_url": "http://127.0.0.1:1/x", "size": 1}],
+    })
+    .to_string();
+    let srv = serve(move |_, _| ok(json.clone()));
+    let tmp = tempfile::tempdir().unwrap();
+    let info = available(&updater(&srv.base, "0.1.0", tmp.path()));
+    assert_eq!(info.html_url, None);
+    assert!(!info.notes.contains("evil"));
+    assert!(!info.title.unwrap().contains('\u{0007}'));
+}
+
+#[cfg(windows)]
+#[test]
+fn data_dir_must_be_under_local_app_data() {
+    let local = std::env::var_os("LOCALAPPDATA").unwrap();
+    assert!(matches!(
+        Updater::new("0.1.0", Path::new(&local)),
+        Err(UpdateError::InvalidDataDir)
+    ));
+    let tmp = tempfile::tempdir().unwrap();
+    if tmp.path().starts_with(Path::new(&local)) {
+        Updater::new("0.1.0", tmp.path()).expect("per-user dir accepted");
+    }
 }

@@ -2,3 +2,5 @@ target/
 spikes/
 *.db
 .superpowers/
+# Never commit signing keys (flowy-update release key lives outside the repo).
+*.key

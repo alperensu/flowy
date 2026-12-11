@@ -8,7 +8,7 @@ use reqwest::Url;
 use reqwest::blocking::Client;
 use reqwest::redirect::{Attempt, Policy};
 
-use crate::error::UpdateError;
+use crate::error::{UpdateError, short};
 
 /// Hosts the updater may talk to in production.
 pub const ALLOWED_HOSTS: &[&str] = &[
@@ -46,11 +46,12 @@ impl Endpoints {
     pub fn check(&self, url: &Url) -> Result<(), UpdateError> {
         url_allowed(url, &self.allowed_hosts, self.require_https)
             .then_some(())
-            .ok_or_else(|| UpdateError::DisallowedUrl(redact(url)))
+            .ok_or_else(|| UpdateError::DisallowedUrl(short(redact(url))))
     }
 
     pub fn parse_checked(&self, raw: &str) -> Result<Url, UpdateError> {
-        let url = Url::parse(raw).map_err(|_| UpdateError::DisallowedUrl(raw.to_owned()))?;
+        let url =
+            Url::parse(raw).map_err(|_| UpdateError::DisallowedUrl("geçersiz adres".to_owned()))?;
         self.check(&url)?;
         Ok(url)
     }
@@ -127,7 +128,7 @@ pub(crate) fn map_reqwest(err: reqwest::Error) -> UpdateError {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&err);
     while let Some(e) = source {
         if let Some(blocked) = e.downcast_ref::<BlockedRedirect>() {
-            return UpdateError::DisallowedUrl(blocked.0.clone());
+            return UpdateError::DisallowedUrl(short(&blocked.0));
         }
         source = e.source();
     }
@@ -135,7 +136,7 @@ pub(crate) fn map_reqwest(err: reqwest::Error) -> UpdateError {
         return UpdateError::Network("zaman aşımı".to_owned());
     }
     // Strip the URL (it may carry signed query tokens).
-    UpdateError::Network(err.without_url().to_string())
+    UpdateError::Network(short(err.without_url().to_string()))
 }
 
 #[cfg(test)]

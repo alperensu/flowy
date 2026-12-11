@@ -18,6 +18,7 @@
 
 mod error;
 mod install;
+mod keys;
 mod net;
 pub mod policy;
 mod release;
@@ -36,16 +37,18 @@ use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ETAG, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
 
+use error::short;
 pub use error::{Result, UpdateError};
 pub use install::{
     InstallerUi, NSIS_PASSIVE_ARG, NSIS_RESTART_ARG, NSIS_SILENT_ARG, VerifiedInstaller,
     cleanup_stale_downloads, installer_args,
 };
+pub use keys::{EMBEDDED_PUBLIC_KEYS, REVOKED_PUBLIC_KEYS, is_revoked_public_key};
 pub use net::{ALLOWED_HOSTS, LATEST_RELEASE_API};
 pub use policy::{InstallMode, UpdatePolicy};
 pub use release::{
-    CheckOutcome, INSTALLER_NAME_PATTERN, ReleaseAsset, SIGNATURE_SUFFIX, UpdateInfo,
-    installer_asset_name,
+    CheckOutcome, INSTALLER_NAME_PATTERN, MAX_NOTES_BYTES, RELEASE_PAGE_PREFIX, ReleaseAsset,
+    SIGNATURE_SUFFIX, UpdateInfo, installer_asset_name,
 };
 pub use semver::Version;
 pub use verify::{DownloadProgress, MAX_INSTALLER_BYTES, MAX_SIGNATURE_BYTES};
@@ -53,19 +56,15 @@ pub use verify::{DownloadProgress, MAX_INSTALLER_BYTES, MAX_SIGNATURE_BYTES};
 use net::{Endpoints, build_client, map_reqwest};
 use release::{GithubRelease, evaluate};
 
-/// Minisign public key compiled into the app. The committed file is a
-/// placeholder until the release key is generated with
-/// `scripts/release/gen-update-key.ps1`; with the placeholder every download
-/// fails with [`UpdateError::KeyNotConfigured`].
-pub const EMBEDDED_PUBLIC_KEY: &str = include_str!("../keys/flowy-update.pub");
-
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 
-/// `true` when a real (parsable, non-placeholder) update key is embedded.
-/// The UI can hide update controls when this is `false`.
+/// `true` when at least one real (parsable, non-placeholder, non-revoked)
+/// update key is embedded. The committed `keys/flowy-update.pub` is a
+/// placeholder until `scripts/release/gen-update-key.ps1` is run. The UI can
+/// hide update controls when this is `false`.
 pub fn signing_key_configured() -> bool {
-    verify::parse_public_key(EMBEDDED_PUBLIC_KEY).is_ok()
+    keys::load_keys(EMBEDDED_PUBLIC_KEYS).is_ok()
 }
 
 /// ETag + last release body, so a `304 Not Modified` can be answered locally.
@@ -82,19 +81,32 @@ pub struct Updater {
     data_dir: PathBuf,
     endpoints: Endpoints,
     client: reqwest::blocking::Client,
-    public_key: Cow<'static, str>,
+    public_keys: Vec<Cow<'static, str>>,
     cache: Mutex<Option<ReleaseCache>>,
+    /// Serialises downloads so stale-run cleanup never races a live one.
+    download_lock: Mutex<()>,
 }
 
 impl Updater {
     /// `current_version` is the running app's `env!("CARGO_PKG_VERSION")`;
     /// `data_dir` is the app data directory (downloads go to `data_dir/updates`).
+    ///
+    /// `data_dir` must be a per-user location: on Windows it has to live
+    /// under `%LOCALAPPDATA%` (e.g. `%LOCALAPPDATA%\Flowy`), otherwise
+    /// [`UpdateError::InvalidDataDir`]. Run directories inherit that folder's
+    /// ACL (user, SYSTEM, Administrators), so other standard users cannot
+    /// plant files next to the installer; no extra ACL is set.
     pub fn new(current_version: &str, data_dir: impl Into<PathBuf>) -> Result<Self> {
+        let data_dir = data_dir.into();
+        install::check_data_dir(&data_dir)?;
         Self::with_config(
             current_version,
-            data_dir.into(),
+            data_dir,
             Endpoints::github(),
-            Cow::Borrowed(EMBEDDED_PUBLIC_KEY),
+            EMBEDDED_PUBLIC_KEYS
+                .iter()
+                .map(|k| Cow::Borrowed(*k))
+                .collect(),
         )
     }
 
@@ -102,19 +114,23 @@ impl Updater {
         current_version: &str,
         data_dir: PathBuf,
         endpoints: Endpoints,
-        public_key: Cow<'static, str>,
+        public_keys: Vec<Cow<'static, str>>,
     ) -> Result<Self> {
-        let current = Version::parse(current_version.trim()).map_err(|_| {
-            UpdateError::InvalidMetadata(format!("geçersiz uygulama sürümü: {current_version}"))
+        let mut current = Version::parse(current_version.trim()).map_err(|_| {
+            UpdateError::InvalidMetadata(short(format!(
+                "geçersiz uygulama sürümü: {current_version}"
+            )))
         })?;
+        current.build = semver::BuildMetadata::EMPTY;
         let client = build_client(&endpoints)?;
         Ok(Self {
             current,
             data_dir,
             endpoints,
             client,
-            public_key,
+            public_keys,
             cache: Mutex::new(None),
+            download_lock: Mutex::new(()),
         })
     }
 
@@ -199,14 +215,14 @@ impl Updater {
         let mut body = Vec::new();
         resp.take(MAX_METADATA_BYTES + 1)
             .read_to_end(&mut body)
-            .map_err(|e| UpdateError::Network(e.to_string()))?;
+            .map_err(|e| UpdateError::Network(short(e.to_string())))?;
         if body.len() as u64 > MAX_METADATA_BYTES {
             return Err(UpdateError::TooLarge {
                 limit: MAX_METADATA_BYTES,
             });
         }
         let release: GithubRelease = serde_json::from_slice(&body)
-            .map_err(|e| UpdateError::InvalidMetadata(e.to_string()))?;
+            .map_err(|e| UpdateError::InvalidMetadata(short(e.to_string())))?;
         let outcome = evaluate(&release, &self.current)?;
         *self.cache.lock().unwrap_or_else(|p| p.into_inner()) =
             etag.map(|etag| ReleaseCache { etag, release });

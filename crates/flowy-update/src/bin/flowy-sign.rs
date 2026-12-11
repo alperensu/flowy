@@ -1,15 +1,19 @@
 //! Release tool: generate the update key pair and sign installers.
 //!
-//! Build with `cargo run -p flowy-update --features signer --bin flowy-sign -- <command>`.
+//! Build it once, without any password in the environment, then run the exe
+//! directly (the release scripts do exactly this):
+//! `cargo build --locked --release -p flowy-update --features signer --bin flowy-sign`
 //!
 //! Commands:
-//!   generate --secret-key <path> --public-key <path> [--force] [--no-password]
-//!   sign     --secret-key <path> [--public-key <path>] [--no-password] <installer>
+//!   generate --secret-key <path> --public-key <path> [--force]
+//!   sign     --secret-key <path> --public-key <path> <installer>
 //!   verify   --public-key <path> <installer>
 //!
-//! The secret key is password-protected (scrypt) unless `--no-password` is
-//! given, which exists only for test fixtures. The password is read from the
-//! `FLOWY_UPDATE_KEY_PASSWORD` environment variable if set, otherwise prompted.
+//! The secret key is always password-protected (scrypt). The password is
+//! prompted interactively, or taken from `FLOWY_UPDATE_KEY_PASSWORD` when the
+//! release scripts set it for this child process only. Never persist that
+//! variable (no `setx`). `--force` never deletes a key: existing files are
+//! renamed to `<name>.<unix-time>.bak` first.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -17,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use flowy_update::is_revoked_public_key;
 use minisign::{KeyAlgorithm, KeyPair, PublicKeyBox, SecretKey, SecretKeyBox};
 
 const PASSWORD_ENV: &str = "FLOWY_UPDATE_KEY_PASSWORD";
@@ -28,7 +33,6 @@ struct Args {
     secret_key: Option<PathBuf>,
     public_key: Option<PathBuf>,
     force: bool,
-    no_password: bool,
     positional: Vec<String>,
 }
 
@@ -43,7 +47,6 @@ fn parse(mut it: impl Iterator<Item = String>) -> Res<Args> {
                 a.public_key = Some(it.next().ok_or("--public-key değer ister")?.into())
             }
             "--force" => a.force = true,
-            "--no-password" => a.no_password = true,
             s if s.starts_with("--") => return Err(format!("bilinmeyen seçenek: {s}")),
             _ => a.positional.push(arg),
         }
@@ -55,74 +58,94 @@ fn password() -> Option<String> {
     std::env::var(PASSWORD_ENV).ok().filter(|p| !p.is_empty())
 }
 
-fn create_file(path: &Path, force: bool) -> Res<File> {
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn is_placeholder(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|t| t.contains("PLACEHOLDER"))
+}
+
+/// Moves an existing file aside (`<name>.<unix-time>.bak`) instead of deleting it.
+fn backup(path: &Path) -> Res<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.bak", now()));
+    let bak = PathBuf::from(name);
+    fs::rename(path, &bak).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("Eski dosya yedeklendi: {}", bak.display());
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Res<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let mut o = OpenOptions::new();
-    o.write(true);
-    if force {
-        o.create(true).truncate(true);
-    } else {
-        o.create_new(true);
-    }
-    o.open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            format!(
-                "{} zaten var; üzerine yazılmadı (--force ile zorlanabilir)",
-                path.display()
-            )
-        } else {
-            format!("{}: {e}", path.display())
-        }
-    })
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn generate(a: &Args) -> Res<()> {
     let sk_path = a.secret_key.as_ref().ok_or("--secret-key gerekli")?;
     let pk_path = a.public_key.as_ref().ok_or("--public-key gerekli")?;
+    let pk_replaceable = !pk_path.exists() || is_placeholder(pk_path);
     if !a.force && sk_path.exists() {
         return Err(format!(
             "{} zaten var; mevcut anahtar korunuyor",
             sk_path.display()
         ));
     }
-    let kp = if a.no_password {
-        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)
-    } else {
-        KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password())
+    if !a.force && !pk_replaceable {
+        return Err(format!(
+            "{} gerçek bir açık anahtar içeriyor; korunuyor",
+            pk_path.display()
+        ));
     }
-    .map_err(|e| e.to_string())?;
+    let kp = KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password())
+        .map_err(|e| e.to_string())?;
     let sk_bytes = kp
         .sk
         .to_box(Some("Flowy update secret key"))
         .map_err(|e| e.to_string())?
         .to_bytes();
     let pk_bytes = kp.pk.to_box().map_err(|e| e.to_string())?.to_bytes();
-    create_file(sk_path, a.force)?
-        .write_all(&sk_bytes)
-        .map_err(|e| e.to_string())?;
-    create_file(pk_path, true)?
-        .write_all(&pk_bytes)
-        .map_err(|e| e.to_string())?;
+    if sk_path.exists() {
+        backup(sk_path)?;
+    }
+    if pk_path.exists() {
+        if pk_replaceable {
+            fs::remove_file(pk_path).map_err(|e| format!("{}: {e}", pk_path.display()))?;
+        } else {
+            backup(pk_path)?;
+        }
+    }
+    write_new(sk_path, &sk_bytes)?;
+    write_new(pk_path, &pk_bytes)?;
     println!("Gizli anahtar: {}", sk_path.display());
     println!("Açık anahtar:  {}", pk_path.display());
     Ok(())
 }
 
-fn load_secret(path: &Path, no_password: bool) -> Res<SecretKey> {
+fn load_public(path: &Path) -> Res<String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let sk_box = SecretKeyBox::from_string(&text).map_err(|e| e.to_string())?;
-    if no_password {
-        SecretKey::from_unencrypted_box(sk_box)
-    } else {
-        SecretKey::from_box(sk_box, password())
+    if text.contains("PLACEHOLDER") {
+        return Err("açık anahtar hâlâ yer tutucu".into());
     }
-    .map_err(|e| e.to_string())
+    if is_revoked_public_key(&text) {
+        return Err("açık anahtar iptal edilmiş anahtarlar listesinde".into());
+    }
+    Ok(text)
 }
 
 fn sign(a: &Args) -> Res<()> {
     let sk_path = a.secret_key.as_ref().ok_or("--secret-key gerekli")?;
+    let pk_path = a.public_key.as_ref().ok_or("--public-key gerekli")?;
     let [installer] = a.positional.as_slice() else {
         return Err("imzalanacak kurulum dosyası verilmeli".into());
     };
@@ -131,28 +154,23 @@ fn sign(a: &Args) -> Res<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("geçersiz dosya adı")?;
-    let sk = load_secret(sk_path, a.no_password)?;
-    let pk = match &a.public_key {
-        Some(p) => Some(
-            PublicKeyBox::from_string(&fs::read_to_string(p).map_err(|e| e.to_string())?)
-                .and_then(|b| b.into_public_key())
-                .map_err(|e| format!("açık anahtar okunamadı: {e}"))?,
-        ),
-        None => None,
-    };
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let pk = PublicKeyBox::from_string(&load_public(pk_path)?)
+        .and_then(|b| b.into_public_key())
+        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    let text = fs::read_to_string(sk_path).map_err(|e| format!("{}: {e}", sk_path.display()))?;
+    let sk_box = SecretKeyBox::from_string(&text).map_err(|e| e.to_string())?;
+    let sk = SecretKey::from_box(sk_box, password()).map_err(|e| e.to_string())?;
     // `file:<name>` is checked by the updater (binds the signature to the version).
-    let trusted = format!("timestamp:{ts}\tfile:{file_name}");
+    let trusted = format!("timestamp:{}\tfile:{file_name}", now());
     let data = File::open(installer).map_err(|e| format!("{}: {e}", installer.display()))?;
+    // Passing the public key makes minisign check that it matches the secret key.
     let sig =
-        minisign::sign(pk.as_ref(), &sk, data, Some(&trusted), None).map_err(|e| e.to_string())?;
+        minisign::sign(Some(&pk), &sk, data, Some(&trusted), None).map_err(|e| e.to_string())?;
     let sig_path = PathBuf::from(format!("{}.sig", installer.display()));
-    create_file(&sig_path, true)?
-        .write_all(sig.to_string().as_bytes())
-        .map_err(|e| e.to_string())?;
+    if sig_path.exists() {
+        fs::remove_file(&sig_path).map_err(|e| format!("{}: {e}", sig_path.display()))?;
+    }
+    write_new(&sig_path, sig.to_string().as_bytes())?;
     println!("İmza yazıldı: {}", sig_path.display());
     Ok(())
 }
@@ -162,7 +180,7 @@ fn verify(a: &Args) -> Res<()> {
     let [installer] = a.positional.as_slice() else {
         return Err("doğrulanacak kurulum dosyası verilmeli".into());
     };
-    let pk = minisign_verify::PublicKey::from_file(pk_path)
+    let pk = minisign_verify::PublicKey::decode(load_public(pk_path)?.trim())
         .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
     let sig = minisign_verify::Signature::from_file(format!("{installer}.sig"))
         .map_err(|e| format!("imza okunamadı: {e}"))?;

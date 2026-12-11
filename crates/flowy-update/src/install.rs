@@ -75,8 +75,10 @@ impl VerifiedInstaller {
 
     /// Starts the installer by its full path while the verification lock is
     /// still held. On `Ok` the caller must exit the app promptly so the
-    /// installer can replace its files. Falls back to an elevation prompt
-    /// (ShellExecuteEx "runas") if the installer requires administrator rights.
+    /// installer can replace its files. An installer that requires
+    /// administrator rights is never elevated: [`UpdateError::ElevationRequired`].
+    ///
+    /// The value is consumed even on error; retrying means downloading again.
     ///
     /// For "install on next exit" keep this value until shutdown and call
     /// `launch(InstallerUi::Silent, false)` as the last step before exiting.
@@ -101,6 +103,11 @@ pub fn cleanup_stale_downloads(data_dir: &Path) {
     crate::verify::cleanup_runs(&data_dir.join(UPDATES_DIR));
 }
 
+/// Starts the installer by full path, no shell. Flowy installs per-user
+/// (cargo-packager NSIS `installMode = currentUser`), so an installer that
+/// demands elevation (`ERROR_ELEVATION_REQUIRED`) is refused instead of
+/// elevated: a UAC-elevated stub in a user-writable directory would be a DLL
+/// planting target.
 #[cfg(windows)]
 pub(crate) fn spawn(path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
     use std::process::Command;
@@ -109,43 +116,29 @@ pub(crate) fn spawn(path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
     match Command::new(path).args(args).current_dir(dir).spawn() {
         Ok(_child) => Ok(()),
         Err(e) if e.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) => {
-            shell_execute_runas(path, dir, &args.join(" "))
+            Err(UpdateError::ElevationRequired)
         }
-        Err(e) => Err(UpdateError::Launch(e.to_string())),
+        Err(e) => Err(UpdateError::Launch(crate::error::short(e.to_string()))),
     }
 }
 
+/// Rejects data directories outside `%LOCALAPPDATA%` (Windows).
 #[cfg(windows)]
-fn shell_execute_runas(path: &Path, dir: &Path, params: &str) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+pub(crate) fn check_data_dir(data_dir: &Path) -> Result<()> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or(UpdateError::InvalidDataDir)?;
+    fs::create_dir_all(data_dir)?;
+    let local = fs::canonicalize(local).map_err(|_| UpdateError::InvalidDataDir)?;
+    let dir = fs::canonicalize(data_dir).map_err(|_| UpdateError::InvalidDataDir)?;
+    if dir.starts_with(&local) && dir != local {
+        Ok(())
+    } else {
+        Err(UpdateError::InvalidDataDir)
+    }
+}
 
-    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
-    }
-    let verb = wide("runas".as_ref());
-    let file = wide(path.as_os_str());
-    let params = wide(params.as_ref());
-    let directory = wide(dir.as_os_str());
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC,
-        lpVerb: verb.as_ptr(),
-        lpFile: file.as_ptr(),
-        lpParameters: params.as_ptr(),
-        lpDirectory: directory.as_ptr(),
-        nShow: SW_SHOWNORMAL,
-        ..Default::default()
-    };
-    // SAFETY: every pointer refers to a NUL-terminated buffer that outlives
-    // the call; SEE_MASK_NOASYNC makes the call complete synchronously.
-    let ok = unsafe { ShellExecuteExW(&mut info) };
-    if ok == 0 {
-        return Err(UpdateError::Launch(
-            std::io::Error::last_os_error().to_string(),
-        ));
-    }
+#[cfg(not(windows))]
+pub(crate) fn check_data_dir(data_dir: &Path) -> Result<()> {
+    fs::create_dir_all(data_dir)?;
     Ok(())
 }
 

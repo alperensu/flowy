@@ -3,7 +3,7 @@
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, UpdateError};
+use crate::error::{Result, UpdateError, short};
 
 /// Installer asset naming used by cargo-packager's NSIS output:
 /// `Flowy_<version>_x64-setup.exe`, e.g. `Flowy_0.2.0_x64-setup.exe`.
@@ -52,7 +52,8 @@ pub struct ReleaseAsset {
     /// File name on GitHub.
     pub name: String,
     /// `browser_download_url` (github.com, redirects to the asset CDN).
-    pub url: String,
+    /// Crate-private: URLs from the API are never handed to the UI.
+    pub(crate) url: String,
     /// Size in bytes as announced by GitHub.
     pub size: u64,
     /// SHA-256 from GitHub's asset digest, when present.
@@ -64,15 +65,17 @@ pub struct ReleaseAsset {
 pub struct UpdateInfo {
     /// Parsed release version (tag without the leading `v`).
     pub version: Version,
-    /// Raw git tag, e.g. `v0.2.0`.
+    /// Git tag, e.g. `v0.2.0` (control characters removed, length capped).
     pub tag: String,
-    /// Release title.
+    /// Release title, single line, length capped.
     pub title: Option<String>,
-    /// Release notes (Markdown).
+    /// Release notes as **plain text**: control characters removed, every
+    /// URL replaced, at most [`MAX_NOTES_BYTES`]. Render as plain text only.
     pub notes: String,
-    /// Release page URL for a "details" link.
+    /// Release page URL, only if it is on [`RELEASE_PAGE_PREFIX`]; this is the
+    /// single link the UI may show.
     pub html_url: Option<String>,
-    /// ISO-8601 publication time.
+    /// ISO-8601 publication time (length capped).
     pub published_at: Option<String>,
     /// Windows installer asset.
     pub installer: ReleaseAsset,
@@ -94,14 +97,75 @@ pub enum CheckOutcome {
     Available(Box<UpdateInfo>),
 }
 
+/// Release notes cap, in bytes.
+pub const MAX_NOTES_BYTES: usize = 8 * 1024;
+/// The only URL prefix passed through to the UI.
+pub const RELEASE_PAGE_PREFIX: &str = "https://github.com/alperensu/flowy/releases/";
+const LINK_REMOVED: &str = "[bağlantı kaldırıldı]";
+
+/// Turns untrusted release notes into capped plain text without links.
+pub(crate) fn sanitize_notes(raw: &str) -> String {
+    let text = raw.replace("\r\n", "\n");
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len().min(MAX_NOTES_BYTES));
+    let mut pos = 0;
+    while pos < text.len() {
+        let next = ["https://", "http://", "www."]
+            .iter()
+            .filter_map(|p| lower[pos..].find(p))
+            .min();
+        let Some(rel) = next else {
+            out.push_str(&text[pos..]);
+            break;
+        };
+        let start = pos + rel;
+        out.push_str(&text[pos..start]);
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '<' | '"' | '\''))
+            .map_or(text.len(), |e| start + e);
+        out.push_str(LINK_REMOVED);
+        pos = end;
+    }
+    let cleaned: String = out
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .collect();
+    cap_bytes(cleaned.trim(), MAX_NOTES_BYTES)
+}
+
+fn cap_bytes(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+fn release_page(url: Option<&str>) -> Option<String> {
+    url.filter(|u| {
+        u.starts_with(RELEASE_PAGE_PREFIX)
+            && u.len() <= 200
+            && u.bytes().all(|b| b.is_ascii_graphic())
+    })
+    .map(str::to_owned)
+}
+
+/// Parses a tag; build metadata (`+…`) is dropped so it can never make a
+/// version newer.
 pub(crate) fn parse_tag(tag: &str) -> Result<Version> {
     let raw = tag.trim();
     let raw = raw
         .strip_prefix('v')
         .or_else(|| raw.strip_prefix('V'))
         .unwrap_or(raw);
-    Version::parse(raw)
-        .map_err(|_| UpdateError::InvalidMetadata(format!("geçersiz sürüm etiketi: {tag}")))
+    let mut v = Version::parse(raw).map_err(|_| {
+        UpdateError::InvalidMetadata(short(format!("geçersiz sürüm etiketi: {tag}")))
+    })?;
+    v.build = semver::BuildMetadata::EMPTY;
+    Ok(v)
 }
 
 fn parse_sha256(digest: Option<&str>) -> Result<Option<[u8; 32]>> {
@@ -111,7 +175,7 @@ fn parse_sha256(digest: Option<&str>) -> Result<Option<[u8; 32]>> {
         return Ok(None);
     };
     let bad = || UpdateError::InvalidMetadata("geçersiz SHA-256 özeti".to_owned());
-    if hex.len() != 64 {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(bad());
     }
     let mut out = [0u8; 32];
@@ -161,10 +225,57 @@ pub(crate) fn evaluate(release: &GithubRelease, current: &Version) -> Result<Che
         installer: to_asset(installer)?,
         signature,
         version,
-        tag: release.tag_name.clone(),
-        title: release.name.clone(),
-        notes: release.body.clone().unwrap_or_default(),
-        html_url: release.html_url.clone(),
-        published_at: release.published_at.clone(),
+        tag: short(&release.tag_name),
+        title: release.name.as_deref().map(short),
+        notes: sanitize_notes(release.body.as_deref().unwrap_or_default()),
+        html_url: release_page(release.html_url.as_deref()),
+        published_at: release.published_at.as_deref().map(short),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_metadata_never_makes_newer() {
+        let v = parse_tag("v1.0.0+evil").unwrap();
+        assert_eq!(v, Version::new(1, 0, 0));
+    }
+
+    #[test]
+    fn non_ascii_digest_is_rejected_without_panic() {
+        let weird = format!("sha256:{}", "é".repeat(32));
+        assert_eq!(weird.len(), 7 + 64);
+        assert!(parse_sha256(Some(&weird)).is_err());
+        assert!(parse_sha256(Some(&format!("sha256:{}", "a".repeat(64)))).is_ok());
+    }
+
+    #[test]
+    fn notes_are_plain_capped_and_linkless() {
+        let raw = "İmza hatası mı? [Buradan](https://evil.example/x) indir\r\nya da HTTP://a.b www.c.d\u{1b}[31m";
+        let out = sanitize_notes(raw);
+        assert!(!out.to_ascii_lowercase().contains("http"));
+        assert!(!out.contains("evil") && !out.contains("www.") && !out.contains('\u{1b}'));
+        assert!(out.contains("İmza hatası mı?") && out.contains('\n'));
+        let long = "ş".repeat(MAX_NOTES_BYTES);
+        assert!(sanitize_notes(&long).len() <= MAX_NOTES_BYTES + '…'.len_utf8());
+    }
+
+    #[test]
+    fn only_release_page_url_passes() {
+        assert!(
+            release_page(Some(
+                "https://github.com/alperensu/flowy/releases/tag/v1.0.0"
+            ))
+            .is_some()
+        );
+        assert!(release_page(Some("https://evil.example/")).is_none());
+        assert!(
+            release_page(Some(
+                "https://github.com/alperensu/flowy/releases/../../x y"
+            ))
+            .is_none()
+        );
+    }
 }

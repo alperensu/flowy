@@ -8,6 +8,9 @@ pub enum UpdateError {
     /// The embedded public key is the placeholder or cannot be parsed.
     #[error("Güncelleme imza anahtarı yapılandırılmadı")]
     KeyNotConfigured,
+    /// An embedded key is on the revoked list.
+    #[error("Güncelleme imza anahtarı iptal edilmiş; güncelleme reddedildi")]
+    KeyRevoked,
     /// Connection, TLS or timeout failure.
     #[error("Güncelleme sunucusuna ulaşılamadı: {0}")]
     Network(String),
@@ -59,6 +62,15 @@ pub enum UpdateError {
     /// The installer process could not be started.
     #[error("Kurulum başlatılamadı: {0}")]
     Launch(String),
+    /// The installer asked for administrator rights. Flowy installs per-user,
+    /// so this is never elevated automatically.
+    #[error("Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir")]
+    ElevationRequired,
+    /// `data_dir` is not a per-user location (or `updates` is a link).
+    #[error(
+        "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi"
+    )]
+    InvalidDataDir,
     /// Launching installers is only implemented on Windows.
     #[error("Otomatik kurulum yalnızca Windows'ta destekleniyor")]
     Unsupported,
@@ -66,3 +78,17 @@ pub enum UpdateError {
 
 /// Crate-wide result alias.
 pub type Result<T> = std::result::Result<T, UpdateError>;
+
+/// Caps an untrusted or third-party message before it reaches the UI.
+pub(crate) fn short(msg: impl AsRef<str>) -> String {
+    const MAX: usize = 200;
+    let clean: String = msg
+        .as_ref()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    match clean.char_indices().nth(MAX) {
+        Some((i, _)) => format!("{}…", &clean[..i]),
+        None => clean,
+    }
+}
