@@ -63,3 +63,24 @@ fn node_memory_works_through_trait() {
     assert!(m.rewrite(URL).contains("sn-bbb.googlevideo.com"));
     assert!(m.failover(URL).is_some());
 }
+
+#[test]
+fn node_memory_rejects_foreign_hosts_and_caps_size() {
+    let m = NodeMemory::new();
+    m.remember("evil.com", "rr1---sn-bbb.googlevideo.com");
+    m.remember("rr1---sn-aaa.googlevideo.com", "evil.com");
+    assert_eq!(m.rewrite(URL), URL);
+    for i in 0..200 {
+        m.remember(
+            &format!("rr1---sn-n{i}.googlevideo.com"),
+            "rr1---sn-bbb.googlevideo.com",
+        );
+    }
+    let hits = (0..200)
+        .filter(|i| {
+            m.rewrite(&format!("https://rr1---sn-n{i}.googlevideo.com/x"))
+                .contains("sn-bbb")
+        })
+        .count();
+    assert!(hits <= 64, "{hits}");
+}

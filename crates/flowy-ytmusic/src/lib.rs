@@ -9,7 +9,7 @@ mod stream;
 
 pub use client::{YtMusic, normalize_query};
 pub use nodes::{NodeMemory, failover_url};
-pub use stream::parse_player_response;
+pub use stream::{is_stream_url, is_valid_video_id, parse_player_response};
 
 /// Bu sağlayıcının kimliği; modellerdeki `provider` alanına yazılır.
 pub const PROVIDER_ID: &str = "ytmusic";

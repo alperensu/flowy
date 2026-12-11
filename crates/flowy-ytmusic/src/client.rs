@@ -28,6 +28,8 @@ impl YtMusic {
     pub fn new(cache_dir: &Path) -> anyhow::Result<Arc<YtMusic>> {
         let rp = RustyPipe::builder()
             .storage_dir(cache_dir)
+            .no_botguard()
+            .no_reporter()
             .build()
             .map_err(|e| anyhow::anyhow!("rustypipe başlatılamadı: {e}"))?;
         Ok(Arc::new(YtMusic {

@@ -5,6 +5,8 @@ use std::sync::Mutex;
 
 use flowy_plugin_api::UrlRewriter;
 
+const MAX_ENTRIES: usize = 64;
+
 /// `scheme://host` sonrası ana makine adının bayt aralığını verir.
 fn host_range(url: &str) -> Option<(usize, usize)> {
     let start = url.find("://")? + 3;
@@ -72,10 +74,14 @@ impl NodeMemory {
     }
 
     pub fn remember(&self, from_host: &str, to_host: &str) {
-        if from_host == to_host {
+        let ok = |h: &str| h.ends_with(".googlevideo.com") && !h.contains(['/', '?', '#', '@']);
+        if from_host == to_host || !ok(from_host) || !ok(to_host) {
             return;
         }
         if let Ok(mut m) = self.map.lock() {
+            if m.len() >= MAX_ENTRIES && !m.contains_key(from_host) {
+                m.clear();
+            }
             m.insert(from_host.to_string(), to_host.to_string());
         }
     }

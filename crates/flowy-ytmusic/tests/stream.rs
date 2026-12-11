@@ -51,3 +51,42 @@ fn ok_without_audio_is_unavailable() {
         ErrorKind::Unavailable
     );
 }
+
+#[test]
+fn stream_url_validation() {
+    use flowy_ytmusic::is_stream_url;
+    assert!(is_stream_url(
+        "https://rr1---sn-a.googlevideo.com/videoplayback?x=1"
+    ));
+    assert!(!is_stream_url("http://rr1---sn-a.googlevideo.com/x"));
+    assert!(!is_stream_url("https://evil.com/x.googlevideo.com"));
+    assert!(!is_stream_url("https://googlevideo.com.evil.com/x"));
+    assert!(!is_stream_url("https://a.googlevideo.com@evil.com/x"));
+    assert!(!is_stream_url("file:///etc/passwd"));
+}
+
+#[test]
+fn foreign_urls_are_dropped_from_player_response() {
+    let mut j = fixture("player_ok.json");
+    for f in j["streamingData"]["adaptiveFormats"]
+        .as_array_mut()
+        .unwrap()
+    {
+        f["url"] = "https://evil.example/videoplayback".into();
+    }
+    assert_eq!(
+        parse_player_response(&j).unwrap_err().kind,
+        ErrorKind::Unavailable
+    );
+}
+
+#[test]
+fn video_id_validation() {
+    use flowy_ytmusic::is_valid_video_id;
+    assert!(is_valid_video_id("dQw4w9WgXcQ"));
+    assert!(is_valid_video_id("a_b-c1234567"[..11].as_ref()));
+    assert!(!is_valid_video_id("short"));
+    assert!(!is_valid_video_id("dQw4w9WgXc;"));
+    assert!(!is_valid_video_id("--exec=evil1"));
+    assert!(!is_valid_video_id("dQw4w9WgXcQQ"));
+}

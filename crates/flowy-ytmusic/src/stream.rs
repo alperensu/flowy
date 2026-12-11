@@ -25,6 +25,25 @@ fn expire_of(url: &str) -> Option<i64> {
         .ok()
 }
 
+/// Akış adresi: https ve `*.googlevideo.com`.
+pub fn is_stream_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str()
+                .is_some_and(|h| h.ends_with(".googlevideo.com"))
+    })
+}
+
+/// YouTube video kimliği: 11 karakter `[A-Za-z0-9_-]`.
+pub fn is_valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+static YTDLP_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 fn headers() -> Vec<(String, String)> {
     vec![("User-Agent".into(), UA.into())]
 }
@@ -67,6 +86,9 @@ pub fn parse_player_response(json: &Value) -> ProviderResult<Vec<AudioStream>> {
                 return None;
             }
             let url = f["url"].as_str()?.to_string();
+            if !is_stream_url(&url) {
+                return None;
+            }
             let codec = if mime.contains("mp4a") {
                 AudioCodec::Aac
             } else if mime.contains("opus") {
@@ -100,12 +122,32 @@ pub fn parse_player_response(json: &Value) -> ProviderResult<Vec<AudioStream>> {
 
 /// `yt-dlp -f 140 -g`; yalnızca PATH'te varsa çalışır. Kabuk yok, URL argüman olarak geçer.
 async fn ytdlp_fallback(video_id: &str) -> ProviderResult<Vec<AudioStream>> {
+    if !is_valid_video_id(video_id) {
+        return Err(ProviderError::new(
+            ErrorKind::NotFound,
+            "geçersiz video kimliği",
+        ));
+    }
+    let _slot = YTDLP_SLOT
+        .acquire()
+        .await
+        .map_err(|_| ProviderError::new(ErrorKind::Other, "yt-dlp kuyruğu kapalı"))?;
     let page = format!("https://www.youtube.com/watch?v={video_id}");
     let mut cmd = tokio::process::Command::new("yt-dlp");
-    cmd.args(["-f", "140", "-g", "--no-playlist", "--"])
-        .arg(page)
-        .kill_on_drop(true)
-        .stdin(std::process::Stdio::null());
+    cmd.args([
+        "--ignore-config",
+        "--no-cache-dir",
+        "--no-cookies",
+        "--no-cookies-from-browser",
+        "-f",
+        "140",
+        "-g",
+        "--no-playlist",
+        "--",
+    ])
+    .arg(page)
+    .kill_on_drop(true)
+    .stdin(std::process::Stdio::null());
     let out = tokio::time::timeout(YTDLP_TIMEOUT, cmd.output())
         .await
         .map_err(|_| ProviderError::new(ErrorKind::Timeout, "yt-dlp zaman aşımı"))?
@@ -116,7 +158,7 @@ async fn ytdlp_fallback(video_id: &str) -> ProviderResult<Vec<AudioStream>> {
         .unwrap_or("")
         .trim()
         .to_string();
-    if !out.status.success() || !url.starts_with("https://") {
+    if !out.status.success() || !is_stream_url(&url) {
         return Err(ProviderError::new(
             ErrorKind::Unavailable,
             "yt-dlp adres döndürmedi",
@@ -177,6 +219,9 @@ impl AudioProvider for YtMusic {
             Ok(s) => return Ok(s),
             Err(e) => e,
         };
+        if err.kind == ErrorKind::RateLimited {
+            return Err(err);
+        }
         match ytdlp_fallback(&track.id).await {
             Ok(s) => Ok(s),
             Err(_) => Err(err),

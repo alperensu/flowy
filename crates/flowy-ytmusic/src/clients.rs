@@ -14,10 +14,15 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(UA)
         .connect_timeout(Duration::from_millis(1500))
+        .timeout(Duration::from_secs(15))
         .build()
 }
 
+const MAX_BODY: usize = 4 * 1024 * 1024;
+
 pub(crate) fn net_err(e: reqwest::Error) -> ProviderError {
+    // URL'ler (ip= içerir) hata metnine girmesin.
+    let e = e.without_url();
     let kind = if e.is_timeout() {
         ErrorKind::Timeout
     } else {
@@ -28,15 +33,13 @@ pub(crate) fn net_err(e: reqwest::Error) -> ProviderError {
 
 /// `visitorData` değerini youtube.com ana sayfasından kazır.
 pub async fn scrape_visitor_data(http: &reqwest::Client) -> ProviderResult<String> {
-    let html = http
+    let resp = http
         .get(HOME_URL)
         .header("Accept-Language", "en")
         .send()
         .await
-        .map_err(net_err)?
-        .text()
-        .await
         .map_err(net_err)?;
+    let html = String::from_utf8_lossy(&read_capped(resp).await?).into_owned();
     html.split("\"visitorData\":\"")
         .nth(1)
         .and_then(|r| r.split('"').next())
@@ -82,5 +85,22 @@ pub async fn fetch_player(
             format!("player HTTP {status}"),
         ));
     }
-    resp.json().await.map_err(net_err)
+    let body = read_capped(resp).await?;
+    serde_json::from_slice(&body)
+        .map_err(|e| ProviderError::new(ErrorKind::Other, format!("player yanıtı bozuk: {e}")))
+}
+
+/// Yanıt gövdesini en fazla `MAX_BODY` bayt okur; aşarsa hata.
+async fn read_capped(mut resp: reqwest::Response) -> ProviderResult<Vec<u8>> {
+    if resp.content_length().is_some_and(|l| l > MAX_BODY as u64) {
+        return Err(ProviderError::new(ErrorKind::Other, "yanıt çok büyük"));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(net_err)? {
+        if buf.len() + chunk.len() > MAX_BODY {
+            return Err(ProviderError::new(ErrorKind::Other, "yanıt çok büyük"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
 }
