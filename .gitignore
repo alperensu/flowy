@@ -4,3 +4,5 @@ spikes/
 .superpowers/
 # Never commit signing keys (flowy-update release key lives outside the repo).
 *.key
+# Sürüm çıktıları (scripts/release/build-release.ps1)
+dist/

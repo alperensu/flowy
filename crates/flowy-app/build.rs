@@ -12,6 +12,13 @@ fn main() {
         println!("cargo:rerun-if-changed={ico}");
         let mut res = winresource::WindowsResource::new();
         res.set_icon(ico);
+        // Sürüm bilgisi (VS_VERSIONINFO): güncelleyici ve sign-update.ps1 bunu okur.
+        let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION yok");
+        res.set("ProductName", "Flowy")
+            .set("FileDescription", "Flowy")
+            .set("InternalName", "Flowy")
+            .set("FileVersion", &version)
+            .set("ProductVersion", &version);
         res.compile().expect("Windows simge kaynağı derlenemedi");
     }
 }

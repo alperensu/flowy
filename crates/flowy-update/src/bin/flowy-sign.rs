@@ -5,14 +5,16 @@
 //! `cargo build --locked --release -p flowy-update --features signer --bin flowy-sign`
 //!
 //! Commands:
-//!   generate --secret-key <path> --public-key <path> [--force]
+//!   generate --secret-key <path> --public-key <path> [--force] [--unencrypted]
 //!   sign     --secret-key <path> --public-key <path> <installer>
 //!   verify   --public-key <path> <installer>
 //!
-//! The secret key is always password-protected (scrypt). The password is
-//! prompted interactively, or taken from `FLOWY_UPDATE_KEY_PASSWORD` when the
-//! release scripts set it for this child process only. Never persist that
-//! variable (no `setx`). `--force` never deletes a key: existing files are
+//! The secret key is password-protected (scrypt) unless `--unencrypted` is
+//! given; an unencrypted key relies only on the ACL of its folder (see
+//! docs/release.md). The password is prompted interactively, or taken from
+//! `FLOWY_UPDATE_KEY_PASSWORD` when the release scripts set it for this child
+//! process only. Never persist that variable (no `setx`). `sign` detects an
+//! unencrypted key and then never asks for a password. `--force` never deletes a key: existing files are
 //! renamed to `<name>.<unix-time>.bak` first.
 
 use std::fs::{self, File, OpenOptions};
@@ -33,6 +35,7 @@ struct Args {
     secret_key: Option<PathBuf>,
     public_key: Option<PathBuf>,
     force: bool,
+    unencrypted: bool,
     positional: Vec<String>,
 }
 
@@ -47,6 +50,7 @@ fn parse(mut it: impl Iterator<Item = String>) -> Res<Args> {
                 a.public_key = Some(it.next().ok_or("--public-key değer ister")?.into())
             }
             "--force" => a.force = true,
+            "--unencrypted" => a.unencrypted = true,
             s if s.starts_with("--") => return Err(format!("bilinmeyen seçenek: {s}")),
             _ => a.positional.push(arg),
         }
@@ -107,8 +111,12 @@ fn generate(a: &Args) -> Res<()> {
             pk_path.display()
         ));
     }
-    let kp = KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password())
-        .map_err(|e| e.to_string())?;
+    let kp = if a.unencrypted {
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)
+    } else {
+        KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password())
+    }
+    .map_err(|e| e.to_string())?;
     let sk_bytes = kp
         .sk
         .to_box(Some("Flowy update secret key"))
@@ -158,8 +166,13 @@ fn sign(a: &Args) -> Res<()> {
         .and_then(|b| b.into_public_key())
         .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
     let text = fs::read_to_string(sk_path).map_err(|e| format!("{}: {e}", sk_path.display()))?;
-    let sk_box = SecretKeyBox::from_string(&text).map_err(|e| e.to_string())?;
-    let sk = SecretKey::from_box(sk_box, password()).map_err(|e| e.to_string())?;
+    let sk_box = || SecretKeyBox::from_string(&text).map_err(|e| e.to_string());
+    // An unencrypted key loads without a prompt; an encrypted one is refused
+    // here ("might be encrypted") and then decrypted with the password.
+    let sk = match SecretKey::from_unencrypted_box(sk_box()?) {
+        Ok(sk) => sk,
+        Err(_) => SecretKey::from_box(sk_box()?, password()).map_err(|e| e.to_string())?,
+    };
     // `file:<name>` is checked by the updater (binds the signature to the version).
     let trusted = format!("timestamp:{}\tfile:{file_name}", now());
     let data = File::open(installer).map_err(|e| format!("{}: {e}", installer.display()))?;

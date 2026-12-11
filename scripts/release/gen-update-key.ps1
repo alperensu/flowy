@@ -8,12 +8,15 @@
   Var olan gizli anahtarın ya da gerçek bir açık anahtarın üzerine yazmaz.
   Parola varsayılan olarak gizli istemle sorulur; FLOWY_UPDATE_KEY_PASSWORD yalnız
   flowy-sign alt sürecine verilir (asla setx kullanmayın).
+  -Unencrypted: parola olmadan üretir; gizli anahtarı yalnız klasör izni (ACL) korur.
+  Etkileşimsiz oturumlarda kullanılır; ayrıntı ve riskler docs/release.md içinde.
   Anahtar döndürme: crates/flowy-update/src/keys.rs başındaki açıklamaya bakın.
 #>
 [CmdletBinding()]
 param(
     [string]$SecretKeyPath = (Join-Path $env:USERPROFILE ".flowy-release\flowy-update.key"),
-    [string]$PublicKeyPath
+    [string]$PublicKeyPath,
+    [switch]$Unencrypted
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "_common.ps1")
@@ -60,12 +63,17 @@ $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 if ($LASTEXITCODE -ne 0) { throw "Anahtar klasörünün izinleri daraltılamadı: $keyDir" }
 
 $exe = Build-FlowySign $repo
-$password = if ($envPassword) { $envPassword } else { Read-KeyPassword -Confirm }
-$code = Invoke-FlowySign $exe @('generate', '--secret-key', $full, '--public-key', $PublicKeyPath) $password
+if ($Unencrypted) {
+    if ($envPassword) { throw '-Unencrypted ile parola birlikte verilemez.' }
+    $code = Invoke-FlowySign $exe @('generate', '--unencrypted', '--secret-key', $full, '--public-key', $PublicKeyPath) $null
+} else {
+    $password = if ($envPassword) { $envPassword } else { Read-KeyPassword -Confirm }
+    $code = Invoke-FlowySign $exe @('generate', '--secret-key', $full, '--public-key', $PublicKeyPath) $password
+}
 if ($code -ne 0) { throw "Anahtar üretilemedi (flowy-sign çıkış kodu $code)." }
 
 Write-Host ""
 Write-Host "Tamam. Yapılacaklar:"
-Write-Host "  1. Gizli anahtarı ve parolasını yedekleyin (ör. Bitwarden). Kaybolursa mevcut kurulumlar güncellenemez."
+Write-Host "  1. Gizli anahtarı (ve varsa parolasını) yedekleyin (ör. Bitwarden). Kaybolursa mevcut kurulumlar güncellenemez."
 Write-Host "  2. Açık anahtarı commit edin: $PublicKeyPath"
 Write-Host "  3. Gizli anahtarı ASLA depoya eklemeyin."

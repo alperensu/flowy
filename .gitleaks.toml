@@ -1,0 +1,24 @@
+title = "Flowy gitleaks yapılandırması"
+
+# Varsayılan kurallar korunur; bu dosya yalnız ekleme yapar.
+[extend]
+useDefault = true
+
+# Minisign gizli anahtarı (güncelleme imza anahtarı). Varsayılan kurallar bu
+# biçimi tanımıyor. İkinci satır base64 "Ed" + KDF ("Sc" şifreli, 00 00
+# şifresiz) + "B2" ile başlar: RWRTY0Iy… ya da RWQAAEIy….
+[[rules]]
+id = "minisign-secret-key"
+description = "Minisign gizli anahtarı (Flowy güncelleme imzası)"
+regex = '''RW(?:RTY0Iy|QAAEIy)[A-Za-z0-9+/]{100,}={0,2}'''
+keywords = ["rwrty0iy", "rwqaaeiy"]
+
+# İptal edilmiş test anahtarı: 1083644'te test fikstürü olarak commit edildi,
+# 3eed6ed'de silindi, açık yarısı keys.rs REVOKED_PUBLIC_KEYS içinde.
+# Yalnız o commit + o dosya
+# birlikte eşleşince yok sayılır; başka yerde aynı anahtar yine yakalanır.
+[[rules.allowlists]]
+description = "İptal edilmiş test anahtarı (1083644, test fikstürü)"
+condition = "AND"
+commits = ["10836444758790a5fbc02e851ac9a55096212a7b"]
+paths = ['''^crates/flowy-update/tests/fixtures/test-update\.key$''']

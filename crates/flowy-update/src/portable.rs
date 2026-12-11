@@ -12,10 +12,13 @@ pub const PORTABLE_MARKER: &str = "flowy-portable";
 
 /// HKCU uninstall key written by the cargo-packager NSIS installer
 /// (`Uninstall\<product name>`; the product name must stay "Flowy").
+/// Verified with a real per-user install of 0.1.0 (cargo-packager 0.11.8):
+/// `InstallLocation` = `"C:\Users\<user>\AppData\Local\Flowy"` (quoted).
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Flowy";
 
 /// Default per-user install dir under `%LOCALAPPDATA%`, used when the
-/// uninstall key has no `InstallLocation`.
+/// uninstall key has no `InstallLocation` (NSIS `$LOCALAPPDATA\${PRODUCTNAME}`,
+/// verified with a real install).
 const DEFAULT_INSTALL_DIR: &str = "Flowy";
 
 /// How the running app was deployed.

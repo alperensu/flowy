@@ -127,6 +127,19 @@ function Get-AppVersion([string]$Repo) {
     return $pkg.version
 }
 
+function Test-UnencryptedSecretKey([string]$Path) {
+    # Minisign secret key box, second line: 2 bytes signature algorithm, then
+    # 2 bytes KDF algorithm ([0,0] = not encrypted). Only these header bytes
+    # are inspected; nothing from the key is printed.
+    $lines = @(Get-Content -LiteralPath $Path | Where-Object { $_.Trim() -ne '' })
+    if ($lines.Count -lt 2) { throw "Gizli anahtar dosyası okunamadı: $Path" }
+    try { $bytes = [Convert]::FromBase64String($lines[1].Trim()) } catch { throw "Gizli anahtar dosyası çözümlenemedi: $Path" }
+    $result = ($bytes.Length -gt 4) -and ($bytes[2] -eq 0) -and ($bytes[3] -eq 0)
+    [Array]::Clear($bytes, 0, $bytes.Length)
+    $lines = $null
+    return $result
+}
+
 function Get-StampedVersion([string]$Path) {
     # X.Y.Z from the PE version resource, or $null if the file has none.
     $info = (Get-Item -LiteralPath $Path).VersionInfo

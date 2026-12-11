@@ -64,7 +64,8 @@ if (Test-RevokedKey $pubText) {
 }
 
 $exe = Build-FlowySign $repo
-$password = if ($envPassword) { $envPassword } else { Read-KeyPassword }
+# An unencrypted key (gen-update-key.ps1 -Unencrypted) needs no password.
+$password = if (Test-UnencryptedSecretKey $SecretKeyPath) { $null } elseif ($envPassword) { $envPassword } else { Read-KeyPassword }
 $code = Invoke-FlowySign $exe @('sign', '--secret-key', $SecretKeyPath, '--public-key', $PublicKeyPath, $installerPath) $password
 if ($code -ne 0) { throw "İmzalama başarısız (flowy-sign çıkış kodu $code)." }
 $code = Invoke-FlowySign $exe @('verify', '--public-key', $PublicKeyPath, $installerPath) $null
