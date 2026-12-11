@@ -168,7 +168,7 @@ impl Controller {
             .name("flowy-core".into())
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_time()
+                    .enable_all()
                     .build()
                     .expect("tokio runtime");
                 rt.block_on(w.run());

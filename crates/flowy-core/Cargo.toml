@@ -10,7 +10,7 @@ flowy-audio = { path = "../flowy-audio" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
 rand.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 anyhow.workspace = true

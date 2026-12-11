@@ -728,3 +728,46 @@ fn rapid_double_next_with_a_single_buffering_event_still_delivers_events() {
         matches!(e, CoreEvent::Position { ms: 7_000, .. })
     });
 }
+
+/// Resolves streams through real async IO; panics ("IO is disabled") if the runtime built by
+/// `Controller::new` lacks the IO driver.
+struct IoAudio;
+
+#[async_trait::async_trait]
+impl flowy_plugin_api::AudioProvider for IoAudio {
+    fn id(&self) -> &str {
+        "io"
+    }
+    async fn resolve_streams(
+        &self,
+        t: &flowy_plugin_api::Track,
+    ) -> flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::AudioStream>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (client, _) = tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+        client.unwrap();
+        Ok(vec![stream(
+            &format!("https://io/{}.m4a", t.id),
+            flowy_plugin_api::AudioCodec::Aac,
+        )])
+    }
+}
+
+#[test]
+fn controller_new_runtime_supports_async_io() {
+    let sink = Arc::new(RecordingSink::default());
+    let (_player, player_rx) = crossbeam_channel::unbounded();
+    let (handle, _events) = Controller::new_with_sink(
+        Arc::new(FakeMeta),
+        Arc::new(IoAudio),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+    );
+    handle.send(AppCommand::PlayTrack(track("a")));
+    sink.wait_for(
+        "load via real IO",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url == "https://io/a.m4a"),
+    );
+}
