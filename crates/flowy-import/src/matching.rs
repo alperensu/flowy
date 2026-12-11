@@ -33,6 +33,11 @@ pub fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut space = true;
     for c in s.chars() {
+        // Combining diacritics (NFD input such as "e\u{301}") are dropped so the base
+        // letter stays in its word; precomposed letters are folded by `fold_char`.
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            continue;
+        }
         match fold_char(c) {
             Some('&') => {
                 if !space {
@@ -85,6 +90,37 @@ const MARKERS: &[&str] = &[
     "in the style of",
     "tribute",
 ];
+
+/// Multi-word markers that also count when they appear in an artist name
+/// ("Done Again (In The Style of ...)", "Karaoke Hits"). Single words such as "live"
+/// or "cover" are never read from artist names: bands can be called that.
+const ARTIST_MARKERS: &[&str] = &[
+    "in the style of",
+    "originally performed",
+    "made popular",
+    "karaoke",
+    "tribute to",
+];
+
+fn artist_markers(names: &[String]) -> Vec<&'static str> {
+    let joined = format!(" {} ", names.join(" | "));
+    ARTIST_MARKERS
+        .iter()
+        .copied()
+        .filter(|m| joined.contains(&format!(" {m} ")))
+        .collect()
+}
+
+/// Title markers plus multi-word markers found in artist names, deduplicated.
+fn all_markers(norm_title: &str, norm_artists: &[String]) -> Vec<&'static str> {
+    let mut m = markers(norm_title);
+    for x in artist_markers(norm_artists) {
+        if !m.contains(&x) {
+            m.push(x);
+        }
+    }
+    m
+}
 
 fn markers(norm: &str) -> Vec<&'static str> {
     let padded = format!(" {norm} ");
@@ -399,8 +435,9 @@ pub fn score(src: &SourceTrack, cand: &Track) -> Score {
     };
     let artist = artist_score(&src.artists, cand);
     let duration = duration_score(src.duration_ms, cand.duration_ms);
-    let sm = markers(&src_full);
-    let cm = markers(&cand_full);
+    let cand_artists: Vec<String> = cand.artists.iter().map(|a| normalize(&a.name)).collect();
+    let sm = all_markers(&src_full, &src_artists);
+    let cm = all_markers(&cand_full, &cand_artists);
     let mismatched = cm.iter().filter(|m| !sm.contains(m)).count()
         + sm.iter().filter(|m| !cm.contains(m)).count();
     let penalty = 0.25 * mismatched.min(2) as f32;
@@ -514,6 +551,13 @@ mod tests {
 
     fn confident(s: &SourceTrack, c: &Track) -> bool {
         is_confident(&score(s, c))
+    }
+
+    #[test]
+    fn nfd_accents_fold_like_precomposed() {
+        assert_eq!(normalize("Beyonce\u{301}"), "beyonce");
+        assert_eq!(normalize("Gu\u{308}lu\u{308}mse"), normalize("Gülümse"));
+        assert_eq!(normalize("S\u{327}ımarık"), "simarik");
     }
 
     #[test]
@@ -692,6 +736,16 @@ mod tests {
                 220,
             ),
             yt("Hungry Like the Wolf (Re-Recorded)", &["Duran Duran"], 220),
+            yt(
+                "Hungry Like the Wolf",
+                &["Done Again (In The Style of Duran Duran)"],
+                220,
+            ),
+            yt(
+                "Hungry Like the Wolf",
+                &["Karaoke Hits", "Duran Duran"],
+                220,
+            ),
             yt(
                 "Hungry Like the Wolf (Karaoke Version)",
                 &["Duran Duran"],

@@ -194,14 +194,27 @@ fn should_abort(failed: usize, done: usize, total: usize) -> bool {
         || (done >= 10 && failed * 5 >= done * 4)
 }
 
+/// Shown when the import time limit stops matching.
+pub const DEADLINE_REASON: &str = "süre sınırı doldu, kalan şarkılar aranamadı";
+
+/// Matched items plus why matching stopped early, if it did.
+#[derive(Debug)]
+pub(crate) struct MatchedAll {
+    pub items: Vec<ImportItem>,
+    pub stopped: Option<String>,
+}
+
 /// Matches all tracks with at most `cfg.concurrency` in flight, in source order.
+/// At `deadline` it stops and returns what is done; unfinished tracks are `Failed`.
 /// Dropping the returned future (abort/cancel) aborts in-flight searches.
 pub(crate) async fn match_all<S: TrackSearch>(
     search: Arc<S>,
     sources: Vec<SourceTrack>,
     cfg: MatchConfig,
+    deadline: tokio::time::Instant,
     send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
-) -> Result<Vec<ImportItem>, ImportError> {
+) -> Result<MatchedAll, ImportError> {
+    let mut stopped = None;
     let total = sources.len();
     let mut outcomes: Vec<Option<MatchOutcome>> = vec![None; total];
     let mut set: JoinSet<MatchOutcome> = JoinSet::new();
@@ -223,7 +236,17 @@ pub(crate) async fn match_all<S: TrackSearch>(
         spawn(&mut set, &mut index_of, next);
         next += 1;
     }
-    while let Some(joined) = set.join_next_with_id().await {
+    loop {
+        let joined = match tokio::time::timeout_at(deadline, set.join_next_with_id()).await {
+            Ok(Some(j)) => j,
+            Ok(None) => break,
+            Err(_) => {
+                // Dropping the set below aborts the in-flight searches.
+                set.abort_all();
+                stopped = Some(DEADLINE_REASON.to_string());
+                break;
+            }
+        };
         let (id, out) = match joined {
             Ok((id, out)) => (id, out),
             Err(e) if e.is_panic() => (
@@ -255,16 +278,22 @@ pub(crate) async fn match_all<S: TrackSearch>(
             next += 1;
         }
     }
-    Ok(sources
+    let missing_reason = if stopped.is_some() {
+        "süre sınırı doldu"
+    } else {
+        "iç hata"
+    };
+    let items = sources
         .into_iter()
         .zip(outcomes)
         .map(|(source, o)| ImportItem {
             source,
-            outcome: o.unwrap_or(MatchOutcome::Failed {
-                reason: "iç hata".into(),
+            outcome: o.unwrap_or_else(|| MatchOutcome::Failed {
+                reason: missing_reason.into(),
             }),
         })
-        .collect())
+        .collect();
+    Ok(MatchedAll { items, stopped })
 }
 
 /// Source list as read, before matching.
@@ -410,9 +439,15 @@ impl Importer {
         let link = parse_link(url);
         let handle = tokio::spawn(async move {
             let link = link?;
-            tokio::time::timeout(IMPORT_DEADLINE, this.run_import(link, tx))
-                .await
-                .map_err(|_| ImportError::Network("aktarma zaman aşımına uğradı".into()))?
+            let deadline = tokio::time::Instant::now() + IMPORT_DEADLINE;
+            // Matching returns partial results at `deadline`; this outer bound (with a
+            // short grace period) only guards the list fetch and anything unexpected.
+            tokio::time::timeout_at(
+                deadline + Duration::from_secs(15),
+                this.run_import(link, tx, deadline),
+            )
+            .await
+            .map_err(|_| ImportError::Network("aktarma zaman aşımına uğradı".into()))?
         });
         (rx, handle)
     }
@@ -421,10 +456,12 @@ impl Importer {
         &self,
         link: ImportLink,
         tx: mpsc::UnboundedSender<ImportProgress>,
+        deadline: tokio::time::Instant,
     ) -> Result<ImportResult, ImportError> {
         let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
         send(ImportProgress::Fetching)?;
         let f = self.fetch(&link, YOUTUBE_MAX_ITEMS).await?;
+        let mut stopped = None;
         let items = match f.items {
             FetchedItems::Direct(tracks) => {
                 let total = tracks.len();
@@ -456,7 +493,16 @@ impl Importer {
                     title: f.title.clone(),
                     total: sources.len(),
                 })?;
-                match_all(self.yt.clone(), sources, MatchConfig::default(), &send).await?
+                let m = match_all(
+                    self.yt.clone(),
+                    sources,
+                    MatchConfig::default(),
+                    deadline,
+                    &send,
+                )
+                .await?;
+                stopped = m.stopped;
+                m.items
             }
         };
         Ok(ImportResult {
@@ -465,6 +511,7 @@ impl Importer {
             items,
             truncated: f.truncated,
             source_total: f.total,
+            stopped,
         })
     }
 }
@@ -726,6 +773,10 @@ mod tests {
             .unwrap()
     }
 
+    fn far() -> tokio::time::Instant {
+        tokio::time::Instant::now() + Duration::from_secs(60)
+    }
+
     fn cfg(timeout: Duration) -> MatchConfig {
         MatchConfig {
             concurrency: MATCH_CONCURRENCY,
@@ -747,9 +798,11 @@ mod tests {
                 s.clone(),
                 sources(20),
                 cfg(Duration::from_secs(5)),
+                far(),
                 &send,
             ))
-            .unwrap();
+            .unwrap()
+            .items;
         assert_eq!(items.len(), 20);
         assert!(
             items
@@ -792,9 +845,44 @@ mod tests {
             s.clone(),
             sources(3),
             cfg(Duration::from_millis(20)),
+            far(),
             &send,
         ));
         assert!(matches!(r, Err(ImportError::Network(_))), "{r:?}");
+    }
+
+    #[test]
+    fn match_all_returns_partial_results_at_deadline() {
+        let rt = mt_rt();
+        let s = Slow::new(Duration::from_millis(40), false);
+        let send = |_p: ImportProgress| Ok(());
+        let m = rt
+            .block_on(async {
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+                match_all(
+                    s.clone(),
+                    sources(100),
+                    cfg(Duration::from_secs(5)),
+                    deadline,
+                    &send,
+                )
+                .await
+            })
+            .unwrap();
+        assert_eq!(m.items.len(), 100);
+        assert_eq!(m.stopped.as_deref(), Some(DEADLINE_REASON));
+        let matched = m
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, MatchOutcome::Matched { .. }))
+            .count();
+        let failed = m
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, MatchOutcome::Failed { .. }))
+            .count();
+        assert!((4..100).contains(&matched), "{matched}");
+        assert_eq!(matched + failed, 100);
     }
 
     #[test]
@@ -805,6 +893,7 @@ mod tests {
             s.clone(),
             sources(50),
             cfg(Duration::from_secs(5)),
+            far(),
             &send,
         ));
         assert!(matches!(r, Err(ImportError::Network(_))), "{r:?}");
@@ -820,7 +909,7 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let h = rt.spawn(async move {
             let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
-            match_all(s2, sources(100), cfg(Duration::from_secs(5)), &send).await
+            match_all(s2, sources(100), cfg(Duration::from_secs(5)), far(), &send).await
         });
         rt.block_on(async {
             // Wait for a few tracks, then cancel by dropping the receiver.
@@ -851,7 +940,7 @@ mod tests {
         let s2 = s.clone();
         let h = rt.spawn(async move {
             let send = |_p: ImportProgress| Ok(());
-            match_all(s2, sources(100), cfg(Duration::from_secs(5)), &send).await
+            match_all(s2, sources(100), cfg(Duration::from_secs(5)), far(), &send).await
         });
         rt.block_on(async {
             tokio::time::sleep(Duration::from_millis(120)).await;
@@ -881,6 +970,7 @@ mod tests {
             items,
             truncated: true,
             source_total: Some(150),
+            stopped: None,
         };
         assert_eq!(
             r.summary(),

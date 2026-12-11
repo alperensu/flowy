@@ -79,6 +79,9 @@ pub struct ImportResult {
     pub truncated: bool,
     /// Total tracks in the source when known.
     pub source_total: Option<u32>,
+    /// Set when matching stopped early (e.g. the import time limit); unfinished items
+    /// are `Failed`. Turkish reason for the UI.
+    pub stopped: Option<String>,
 }
 
 impl ImportResult {
@@ -111,6 +114,9 @@ impl ImportResult {
         );
         if failed > 0 {
             s.push_str(&format!(", {failed} aranamadı"));
+        }
+        if let Some(r) = &self.stopped {
+            s.push_str(&format!(" ({r})"));
         }
         s
     }

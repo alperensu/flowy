@@ -84,7 +84,46 @@ struct Entity {
     /// Deliberately not defaulted: a missing list means the page shape changed.
     /// Entries are decoded one by one so a single odd entry does not fail the page.
     #[serde(rename = "trackList")]
-    track_list: Option<Vec<serde_json::Value>>,
+    track_list: Option<BoundedList>,
+}
+
+/// A JSON array read element by element: the first [`EMBED_TRACK_LIMIT`] entries are
+/// kept, the rest are skipped without being built, but still counted.
+struct BoundedList {
+    items: Vec<serde_json::Value>,
+    raw_count: usize,
+}
+
+impl<'de> Deserialize<'de> for BoundedList {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = BoundedList;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an array")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<BoundedList, A::Error> {
+                let mut items = Vec::with_capacity(EMBED_TRACK_LIMIT);
+                let mut raw_count = 0;
+                loop {
+                    if items.len() < EMBED_TRACK_LIMIT {
+                        match seq.next_element::<serde_json::Value>()? {
+                            Some(v) => items.push(v),
+                            None => break,
+                        }
+                    } else if seq.next_element::<serde::de::IgnoredAny>()?.is_none() {
+                        break;
+                    }
+                    raw_count += 1;
+                }
+                Ok(BoundedList { items, raw_count })
+            }
+        }
+        d.deserialize_seq(V)
+    }
 }
 
 #[derive(Deserialize)]
@@ -148,10 +187,10 @@ pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>,
     let owner = e.subtitle.map(|s| cap_text(&s)).filter(|s| !s.is_empty());
     let album = (kind == SpotifyKind::Album).then(|| title.clone());
     let list = e.track_list.ok_or_else(shape_changed)?;
-    let raw_count = list.len();
+    let raw_count = list.raw_count;
     let tracks = list
+        .items
         .into_iter()
-        .take(EMBED_TRACK_LIMIT)
         .filter_map(|v| serde_json::from_value::<EmbedTrack>(v).ok())
         .filter(|t| t.entity_type.as_deref().is_none_or(|k| k == "track"))
         .filter_map(|t| {
