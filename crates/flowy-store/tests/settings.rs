@@ -1,0 +1,34 @@
+use flowy_store::Store;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Eq {
+    bands: Vec<f32>,
+}
+
+#[test]
+fn settings_roundtrip() {
+    let s = Store::open_in_memory().unwrap();
+    assert_eq!(s.get::<u32>("vol"), None);
+    s.set("vol", &7u32).unwrap();
+    s.set("vol", &9u32).unwrap();
+    assert_eq!(s.get::<u32>("vol"), Some(9));
+    let eq = Eq {
+        bands: vec![1.0, -2.5],
+    };
+    s.set("eq", &eq).unwrap();
+    assert_eq!(s.get::<Eq>("eq"), Some(eq));
+    assert_eq!(s.get::<String>("vol"), None); // tür uyuşmazlığı
+}
+
+#[test]
+fn file_store_persists_and_migrates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sub").join("flowy.db");
+    {
+        let s = Store::open(&path).unwrap();
+        s.set("k", &"v").unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.get::<String>("k").as_deref(), Some("v"));
+}

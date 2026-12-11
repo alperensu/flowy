@@ -1,0 +1,328 @@
+use anyhow::{Context, bail};
+use flowy_plugin_api::Track;
+use rusqlite::{OptionalExtension, params};
+
+use crate::Store;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalPlaylist {
+    pub id: i64,
+    pub name: String,
+    pub folder: Option<i64>,
+    pub track_count: u32,
+    pub pinned: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+    pub parent: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibrarySort {
+    Recent,
+    Alphabetical,
+    Created,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinKind {
+    Playlist,
+    Liked,
+    Album,
+    Artist,
+}
+
+impl PinKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            PinKind::Playlist => "playlist",
+            PinKind::Liked => "liked",
+            PinKind::Album => "album",
+            PinKind::Artist => "artist",
+        }
+    }
+
+    fn parse(s: &str) -> Option<PinKind> {
+        Some(match s {
+            "playlist" => PinKind::Playlist,
+            "liked" => PinKind::Liked,
+            "album" => PinKind::Album,
+            "artist" => PinKind::Artist,
+            _ => return None,
+        })
+    }
+}
+
+pub const MAX_PINS: i64 = 4;
+
+pub(crate) fn track_from_json(json: String) -> rusqlite::Result<Track> {
+    serde_json::from_str(&json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+impl Store {
+    // --- Beğenilenler ---
+
+    pub fn like(&self, track: &Track) -> anyhow::Result<()> {
+        let json = serde_json::to_string(track)?;
+        let now = self.now();
+        let conn = self.conn();
+        // Zaten beğenilmişse yerinde bırak (sıra değişmesin).
+        conn.execute(
+            "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
+            params![track.provider, track.id, json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn unlike(&self, provider: &str, id: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
+            params![provider, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_liked(&self, provider: &str, id: &str) -> anyhow::Result<bool> {
+        let found: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM liked WHERE provider = ?1 AND id = ?2",
+                params![provider, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    pub fn liked(&self) -> anyhow::Result<Vec<Track>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY seq DESC")?;
+        let rows = stmt.query_map([], |r| track_from_json(r.get(0)?))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // --- Listeler ---
+
+    pub fn create_playlist(&self, name: &str, folder: Option<i64>) -> anyhow::Result<i64> {
+        let now = self.now();
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO playlists (name, folder, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+            params![name, folder, now],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> anyhow::Result<()> {
+        let now = self.now();
+        let n = self.conn().execute(
+            "UPDATE playlists SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![name, now, id],
+        )?;
+        if n == 0 {
+            bail!("liste bulunamadı: {id}");
+        }
+        Ok(())
+    }
+
+    pub fn delete_playlist(&self, id: i64) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
+        tx.execute(
+            "DELETE FROM pins WHERE kind = 'playlist' AND key = ?1",
+            params![id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn add_to_playlist(&self, id: i64, tracks: &[Track]) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            bail!("liste bulunamadı: {id}");
+        }
+        let start: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        for (offset, t) in tracks.iter().enumerate() {
+            let pos = start + offset as i64;
+            tx.execute(
+                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
+            )?;
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_from_playlist(&self, id: i64, position: usize) -> anyhow::Result<()> {
+        let now = self.now();
+        let position = position as i64;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
+            params![id, position],
+        )?;
+        if n == 0 {
+            bail!("pozisyon bulunamadı: {position}");
+        }
+        tx.execute(
+            "UPDATE playlist_tracks SET position = position - 1
+             WHERE playlist_id = ?1 AND position > ?2",
+            params![id, position],
+        )?;
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn playlist_tracks(&self, id: i64) -> anyhow::Result<Vec<Track>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position")?;
+        let rows = stmt.query_map(params![id], |r| track_from_json(r.get(0)?))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn playlists(&self) -> anyhow::Result<Vec<LocalPlaylist>> {
+        self.playlists_sorted(LibrarySort::Recent)
+    }
+
+    pub fn playlists_sorted(&self, sort: LibrarySort) -> anyhow::Result<Vec<LocalPlaylist>> {
+        let order = match sort {
+            LibrarySort::Recent => "p.updated_at DESC, p.id DESC",
+            LibrarySort::Alphabetical => "p.name COLLATE NOCASE ASC, p.id ASC",
+            LibrarySort::Created => "p.created_at DESC, p.id DESC",
+        };
+        let sql = format!(
+            "SELECT p.id, p.name, p.folder,
+                    (SELECT COUNT(*) FROM playlist_tracks t WHERE t.playlist_id = p.id),
+                    EXISTS(SELECT 1 FROM pins WHERE kind = 'playlist' AND key = CAST(p.id AS TEXT)),
+                    p.updated_at
+             FROM playlists p ORDER BY {order}"
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok(LocalPlaylist {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                folder: r.get(2)?,
+                track_count: r.get(3)?,
+                pinned: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // --- Klasörler ---
+
+    pub fn create_folder(&self, name: &str, parent: Option<i64>) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO folders (name, parent) VALUES (?1, ?2)",
+            params![name, parent],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn folders(&self) -> anyhow::Result<Vec<Folder>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, name, parent FROM folders ORDER BY id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                parent: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn move_playlist(&self, id: i64, folder: Option<i64>) -> anyhow::Result<()> {
+        let n = self
+            .conn()
+            .execute(
+                "UPDATE playlists SET folder = ?1 WHERE id = ?2",
+                params![folder, id],
+            )
+            .context("liste taşınamadı")?;
+        if n == 0 {
+            bail!("liste bulunamadı: {id}");
+        }
+        Ok(())
+    }
+
+    // --- Sabitleme ---
+
+    pub fn set_pinned(&self, kind: PinKind, key: &str, pinned: bool) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if pinned {
+            let count: i64 = tx.query_row("SELECT COUNT(*) FROM pins", [], |r| r.get(0))?;
+            let already: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM pins WHERE kind = ?1 AND key = ?2",
+                    params![kind.as_str(), key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if already.is_none() {
+                if count >= MAX_PINS {
+                    bail!("en fazla {MAX_PINS} öğe sabitlenebilir");
+                }
+                tx.execute(
+                    "INSERT INTO pins (kind, key) VALUES (?1, ?2)",
+                    params![kind.as_str(), key],
+                )?;
+            }
+        } else {
+            tx.execute(
+                "DELETE FROM pins WHERE kind = ?1 AND key = ?2",
+                params![kind.as_str(), key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pinned(&self) -> anyhow::Result<Vec<(PinKind, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT kind, key FROM pins ORDER BY seq")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (kind, key) = row?;
+            if let Some(kind) = PinKind::parse(&kind) {
+                out.push((kind, key));
+            }
+        }
+        Ok(out)
+    }
+}
