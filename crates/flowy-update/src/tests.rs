@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -644,8 +644,9 @@ fn locked_installer_can_still_be_launched() {
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     std::fs::copy(Path::new(&system_root).join(r"System32\cmd.exe"), &exe).unwrap();
     let lock = crate::verify::open_locked(&exe).unwrap();
-    crate::install::spawn_installer(&exe, tmp.path(), &["/c", "exit", "0"])
+    let mut child = crate::install::spawn_installer(&exe, tmp.path(), &["/c", "exit", "0"])
         .expect("spawn while locked");
+    child.wait().unwrap();
     assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err());
     drop(lock);
 }
@@ -968,27 +969,153 @@ fn request(path: &Path) -> crate::install::ApplyRequest {
     }
 }
 
+/// Scripted process operations for the helper.
+#[derive(Default)]
+struct FakeOps {
+    app_exits: bool,
+    start_error: Option<UpdateError>,
+    exit_code: Option<i32>,
+    started: Vec<(PathBuf, String)>,
+    relaunched: Vec<PathBuf>,
+    attempt_seen_at_start: Option<bool>,
+    updates: PathBuf,
+}
+
+impl crate::install::ProcessOps for FakeOps {
+    fn wait_for_exit(&mut self, _pid: u32, _limit: Duration) -> bool {
+        self.app_exits
+    }
+    fn start_installer(&mut self, path: &Path, _dir: &Path, args: &[&str]) -> crate::Result<()> {
+        // The attempt must not be recorded before the installer starts.
+        self.attempt_seen_at_start = Some(
+            crate::state::UpdateState::load(&self.updates)
+                .attempt
+                .is_some(),
+        );
+        if let Some(e) = self.start_error.take() {
+            return Err(e);
+        }
+        self.started.push((path.to_path_buf(), args.join(" ")));
+        Ok(())
+    }
+    fn wait_installer(&mut self, _limit: Duration) -> Option<i32> {
+        self.exit_code
+    }
+    fn relaunch_app(&mut self, exe: &Path) {
+        self.relaunched.push(exe.to_path_buf());
+    }
+}
+
+fn ops(tmp: &Path, app_exits: bool, exit_code: Option<i32>) -> FakeOps {
+    FakeOps {
+        app_exits,
+        exit_code,
+        updates: tmp.join("updates"),
+        ..Default::default()
+    }
+}
+
+fn state_of(tmp: &Path) -> crate::state::UpdateState {
+    crate::state::UpdateState::load(&tmp.join("updates"))
+}
+
+/// Records an installed-app exe in state, as `launch_after_exit` does.
+fn set_app_exe(tmp: &Path) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let updates = tmp.join("updates");
+    let mut st = crate::state::UpdateState::load(&updates);
+    st.app_exe = exe.to_str().map(str::to_owned);
+    st.save(&updates).unwrap();
+    exe
+}
+
+fn apply(tmp: &Path, path: &Path, restart: bool, ops: &mut FakeOps) -> crate::Result<()> {
+    let mut req = request(path);
+    req.restart = restart;
+    crate::install::run_apply(&req, "0.1.0", tmp, &[test_pub(0)], ops)
+}
+
 #[test]
-fn helper_verifies_then_launches() {
+fn helper_verifies_then_installs_and_records_attempt() {
     let tmp = tempfile::tempdir().unwrap();
     let (_srv, v) = downloaded(tmp.path());
     let path = v.path().to_path_buf();
-    let mut launched = None;
-    crate::install::run_apply(
-        &request(&path),
-        "0.1.0",
-        tmp.path(),
-        &[test_pub(0)],
-        |_, _| true,
-        |p, _, args| {
-            launched = Some((p.to_path_buf(), args.join(" ")));
-            Ok(())
-        },
-    )
-    .expect("applied");
-    let (p, args) = launched.unwrap();
-    assert_eq!(std::fs::canonicalize(&path).unwrap(), p);
+    let mut o = ops(tmp.path(), true, Some(0));
+    apply(tmp.path(), &path, false, &mut o).expect("applied");
+    let (p, args) = &o.started[0];
+    assert_eq!(&std::fs::canonicalize(&path).unwrap(), p);
     assert_eq!(args, "/S");
+    assert_eq!(o.attempt_seen_at_start, Some(false));
+    let st = state_of(tmp.path());
+    assert_eq!(st.attempt.unwrap().version, "0.2.0");
+    assert!(st.pending.is_some() && st.failed.is_none() && o.relaunched.is_empty());
+}
+
+#[test]
+fn transient_failures_keep_installer_then_escalate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    let exe = set_app_exe(tmp.path());
+    // Installer exits non-zero ("app is running"): transient, app relaunched.
+    let mut o = ops(tmp.path(), true, Some(1));
+    assert!(apply(tmp.path(), &path, true, &mut o).is_err());
+    let st = state_of(tmp.path());
+    assert_eq!(st.transient.as_ref().unwrap().count, 1);
+    assert!(st.attempt.is_none() && st.failed.is_none());
+    assert!(path.exists(), "pending installer kept");
+    assert_eq!(o.relaunched, std::slice::from_ref(&exe));
+    // App did not exit in time: transient, installer never started, no relaunch.
+    let mut o = ops(tmp.path(), false, Some(0));
+    assert!(apply(tmp.path(), &path, true, &mut o).is_err());
+    assert!(o.started.is_empty() && o.relaunched.is_empty());
+    assert_eq!(state_of(tmp.path()).transient.unwrap().count, 2);
+    // Installer timeout, third transient: escalates to permanent.
+    let mut o = ops(tmp.path(), true, None);
+    assert!(apply(tmp.path(), &path, false, &mut o).is_err());
+    assert!(
+        o.relaunched.is_empty(),
+        "install-on-exit does not reopen the app"
+    );
+    let st = state_of(tmp.path());
+    assert!(st.failed.is_some() && st.pending.is_none() && st.transient.is_none());
+    assert!(!path.exists());
+    // ...and the version is now deferred for 24 h.
+    let srv = serve(|_, _| ok(simple_release("v0.2.0", "http://127.0.0.1:1")));
+    let out = updater(&srv.base, "0.1.0", tmp.path()).check().unwrap();
+    assert!(matches!(out, CheckOutcome::Deferred { .. }), "{out:?}");
+}
+
+#[test]
+fn permanent_failures_delete_and_back_off() {
+    // Elevation required.
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    let mut o = ops(tmp.path(), true, Some(0));
+    o.start_error = Some(UpdateError::ElevationRequired);
+    let err = apply(tmp.path(), &path, false, &mut o).unwrap_err();
+    assert!(matches!(err, UpdateError::ElevationRequired));
+    let st = state_of(tmp.path());
+    assert!(st.failed.is_some() && st.pending.is_none() && st.attempt.is_none());
+    assert!(!path.exists());
+
+    // Tampered bytes: bad signature.
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    drop(v);
+    std::fs::write(&path, b"MZ evil").unwrap();
+    let exe = set_app_exe(tmp.path());
+    let mut o = ops(tmp.path(), true, Some(0));
+    let err = apply(tmp.path(), &path, true, &mut o).unwrap_err();
+    assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
+    assert!(o.started.is_empty());
+    assert!(state_of(tmp.path()).failed.is_some());
+    assert!(!path.exists());
+    assert_eq!(o.relaunched, [exe]);
 }
 
 #[test]
@@ -997,69 +1124,52 @@ fn helper_refuses_hostile_requests() {
     let (_srv, v) = downloaded(tmp.path());
     let path = v.path().to_path_buf();
     drop(v);
-    let never = |_: &Path, _: &Path, _: &[&str]| -> crate::Result<()> { panic!("must not launch") };
-    // Same or newer app version: no downgrade/reinstall.
-    let err = crate::install::run_apply(
-        &request(&path),
-        "0.2.0",
-        tmp.path(),
-        &[test_pub(0)],
-        |_, _| true,
-        never,
-    )
-    .unwrap_err();
-    assert!(matches!(err, UpdateError::InvalidMetadata(_)), "{err:?}");
-    // App did not exit in time.
-    let err = crate::install::run_apply(
-        &request(&path),
-        "0.1.0",
-        tmp.path(),
-        &[test_pub(0)],
-        |_, _| false,
-        never,
-    )
-    .unwrap_err();
-    assert!(matches!(err, UpdateError::Launch(_)), "{err:?}");
-    // Unknown key.
-    let err = crate::install::run_apply(
-        &request(&path),
-        "0.1.0",
-        tmp.path(),
-        &[test_pub(1)],
-        |_, _| true,
-        never,
-    )
-    .unwrap_err();
-    assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
-    // A correctly signed file outside updates/run-*.
+    let run = |path: &Path, current: &str, key: usize| {
+        let mut o = ops(tmp.path(), true, Some(0));
+        let r = crate::install::run_apply(
+            &request(path),
+            current,
+            tmp.path(),
+            &[test_pub(key)],
+            &mut o,
+        );
+        assert!(o.started.is_empty(), "must not launch");
+        r.unwrap_err()
+    };
+    // Same app version: no reinstall/downgrade.
+    assert!(matches!(
+        run(&path, "0.2.0", 0),
+        UpdateError::InvalidMetadata(_)
+    ));
+    // A correctly signed file outside updates/run-*: refused, state untouched.
     let outside = tmp.path().join("Flowy_0.2.0_x64-setup.exe");
-    std::fs::copy(&path, &outside).unwrap();
-    std::fs::copy(
-        crate::verify::sig_path(&path),
+    std::fs::write(&outside, PAYLOAD).unwrap();
+    std::fs::write(
         crate::verify::sig_path(&outside),
+        sign(PAYLOAD, "Flowy_0.2.0_x64-setup.exe"),
     )
     .unwrap();
+    let before = state_of(tmp.path());
+    assert!(matches!(
+        run(&outside, "0.1.0", 0),
+        UpdateError::InvalidDataDir
+    ));
+    assert_eq!(state_of(tmp.path()), before);
+    // Unknown key, on a fresh download (each permanent failure deletes it).
+    let tmp2 = tempfile::tempdir().unwrap();
+    let (_srv2, v2) = downloaded(tmp2.path());
+    let path2 = v2.path().to_path_buf();
+    drop(v2);
+    let mut o = ops(tmp2.path(), true, Some(0));
     let err = crate::install::run_apply(
-        &request(&outside),
+        &request(&path2),
         "0.1.0",
-        tmp.path(),
-        &[test_pub(0)],
-        |_, _| true,
-        never,
+        tmp2.path(),
+        &[test_pub(1)],
+        &mut o,
     )
     .unwrap_err();
-    assert!(matches!(err, UpdateError::InvalidDataDir), "{err:?}");
-    // Tampered bytes.
-    std::fs::write(&path, b"MZ evil").unwrap();
-    let err = crate::install::run_apply(
-        &request(&path),
-        "0.1.0",
-        tmp.path(),
-        &[test_pub(0)],
-        |_, _| true,
-        never,
-    )
-    .unwrap_err();
+    assert!(o.started.is_empty());
     assert!(matches!(err, UpdateError::SignatureInvalid), "{err:?}");
 }
 
@@ -1087,23 +1197,72 @@ fn failed_helper_launch_returns_the_installer() {
     let tmp = tempfile::tempdir().unwrap();
     let (_srv, v) = downloaded(tmp.path());
     let path = v.path().to_path_buf();
+    // Missing source exe: copy fails.
     let err = v
         .launch_with_helper(
             &tmp.path().join("does-not-exist.exe"),
             crate::InstallerUi::Passive,
             true,
+            |_, _| panic!("must not spawn"),
         )
+        .unwrap_err();
+    assert_eq!(err.installer.path(), path);
+    // Spawn failure: installer handed back, helper copy removed.
+    let source = tmp.path().join("app.exe");
+    std::fs::write(&source, b"MZ app bytes").unwrap();
+    let err = err
+        .installer
+        .launch_with_helper(&source, crate::InstallerUi::Passive, true, |_, _| {
+            Err(UpdateError::Launch("x".into()))
+        })
         .unwrap_err();
     assert!(matches!(err.error, UpdateError::Launch(_)));
     assert_eq!(err.installer.path(), path);
+    assert!(!path.with_file_name(crate::HELPER_EXE_NAME).exists());
     #[cfg(windows)]
     assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
-    // No attempt recorded, so the version is not deferred.
+    assert!(state_of(tmp.path()).attempt.is_none());
+}
+
+#[test]
+fn helper_runs_from_a_verified_locked_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let source = tmp.path().join("app.exe");
+    std::fs::write(&source, b"MZ app bytes").unwrap();
+    let mut spawned = None;
+    let launched = v
+        .launch_with_helper(&source, crate::InstallerUi::Silent, false, |exe, args| {
+            spawned = Some((exe.to_path_buf(), args.to_vec()));
+            Ok(())
+        })
+        .expect("launched");
+    let (exe, args) = spawned.unwrap();
+    assert_eq!(exe, path.with_file_name(crate::HELPER_EXE_NAME));
+    assert_eq!(std::fs::read(&exe).unwrap(), b"MZ app bytes");
+    #[cfg(windows)]
+    assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err());
+    let req = crate::install::parse_apply_args(&args).unwrap().unwrap();
+    assert_eq!(req.installer, path);
+    assert_eq!(req.wait_pid, std::process::id());
+    assert!(!req.restart);
+    let st = state_of(tmp.path());
+    assert_eq!(st.app_exe.as_deref(), source.to_str());
     assert!(
-        crate::state::UpdateState::load(&tmp.path().join("updates"))
-            .attempt
-            .is_none()
+        st.attempt.is_none(),
+        "attempt is recorded by the helper, not at spawn"
     );
+    drop(launched);
+}
+
+#[test]
+fn cancel_token_is_reusable() {
+    let t = CancelToken::new();
+    t.cancel();
+    assert!(t.is_cancelled());
+    t.reset();
+    assert!(!t.is_cancelled());
 }
 
 #[cfg(windows)]

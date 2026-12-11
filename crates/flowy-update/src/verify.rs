@@ -67,6 +67,13 @@ impl CancelToken {
         self.0.send_replace(true);
     }
 
+    /// Clears a previous cancellation so the token can be reused for the next
+    /// operation. Prefer a fresh token per download; never reset a token while
+    /// a download that uses it is still running.
+    pub fn reset(&self) {
+        self.0.send_replace(false);
+    }
+
     /// Whether [`CancelToken::cancel`] was called.
     pub fn is_cancelled(&self) -> bool {
         *self.0.borrow()
@@ -208,6 +215,7 @@ impl Updater {
             Some(installer.size),
             &signature,
             public_key,
+            Some(cancel),
         )?;
         if installer.sha256.is_some_and(|expected| expected != sha) {
             return Err(UpdateError::HashMismatch);
@@ -379,6 +387,7 @@ fn verify_locked(
     expected_size: Option<u64>,
     signature: &Signature,
     public_key: &PublicKey,
+    cancel: Option<&CancelToken>,
 ) -> Result<[u8; 32]> {
     let mut verifier = public_key
         .verify_stream(signature)
@@ -388,6 +397,9 @@ fn verify_locked(
     let mut buf = vec![0u8; CHUNK];
     let mut total: u64 = 0;
     loop {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(UpdateError::Cancelled);
+        }
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
@@ -449,7 +461,7 @@ pub(crate) fn verify_on_disk<S: AsRef<str>>(
     let signature =
         Signature::decode(sig_text.trim()).map_err(|_| UpdateError::SignatureInvalid)?;
     let key = key_for(&keys, &signature).ok_or(UpdateError::SignatureInvalid)?;
-    let sha = verify_locked(lock, name, None, &signature, key)?;
+    let sha = verify_locked(lock, name, None, &signature, key, None)?;
     Ok((version, sha))
 }
 

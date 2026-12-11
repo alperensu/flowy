@@ -1,8 +1,10 @@
 //! Small persisted state under `data_dir/updates/state.json`: the verified
 //! download waiting to be installed, the last install attempt, and a version
 //! that failed to apply. The file is untrusted input: any parse problem means
-//! "empty state", names are validated, and only the app (never the
-//! `--apply-update` helper) writes it.
+//! "empty state" and names are validated. The app writes it while running;
+//! the `--apply-update` helper writes it only after the app has exited (to
+//! record the install attempt and its outcome), so there is one writer at a
+//! time. Values from the helper's command line are never written here.
 
 use std::fs;
 use std::io::Write;
@@ -21,6 +23,10 @@ pub const INSTALL_GRACE: Duration = Duration::from_secs(10 * 60);
 /// A version that was launched but did not apply is not offered again for
 /// this long.
 pub const FAILED_INSTALL_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
+/// Transient install failures (app slow to exit, installer reported an error
+/// such as "app is running", installer timeout) are retried at the next start
+/// this many times before they count as permanent.
+pub const MAX_TRANSIENT_RETRIES: u32 = 3;
 
 pub(crate) fn now_unix() -> u64 {
     SystemTime::now()
@@ -48,14 +54,37 @@ pub(crate) struct Stamp {
     pub at: u64,
 }
 
+/// Transient failures of one version so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Retry {
+    pub version: String,
+    pub count: u32,
+    pub at: u64,
+}
+
+/// How a helper run failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FailureKind {
+    /// Worth retrying at the next start (keeps the pending installer).
+    Transient,
+    /// Delete the installer and back off for [`FAILED_INSTALL_BACKOFF`].
+    Permanent,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UpdateState {
     #[serde(default)]
     pub pending: Option<Pending>,
+    /// Written by the helper once the installer process has started.
     #[serde(default)]
     pub attempt: Option<Stamp>,
     #[serde(default)]
     pub failed: Option<Stamp>,
+    #[serde(default)]
+    pub transient: Option<Retry>,
+    /// Installed app exe to relaunch if an install fails; written by the app.
+    #[serde(default)]
+    pub app_exe: Option<String>,
 }
 
 pub(crate) fn safe_name(name: &str) -> bool {
@@ -152,7 +181,56 @@ impl UpdateState {
         {
             self.failed = None;
         }
+        if let Some(t) = &self.transient
+            && Version::parse(&t.version).map_or(true, |v| v <= *current)
+        {
+            self.transient = None;
+        }
         *self != before
+    }
+
+    /// Records a failed helper run for `version`. Transient failures keep the
+    /// pending installer until [`MAX_TRANSIENT_RETRIES`] is reached; then, or
+    /// for permanent failures, the installer is deleted and the version is
+    /// backed off. Returns the kind that was finally recorded.
+    pub fn record_failure(
+        &mut self,
+        version: &Version,
+        kind: FailureKind,
+        now: u64,
+        updates: &Path,
+    ) -> FailureKind {
+        self.attempt = None;
+        let v = version.to_string();
+        let kind = if kind == FailureKind::Transient {
+            let count = self
+                .transient
+                .as_ref()
+                .filter(|t| t.version == v)
+                .map_or(0, |t| t.count)
+                + 1;
+            self.transient = Some(Retry {
+                version: v.clone(),
+                count,
+                at: now,
+            });
+            if count >= MAX_TRANSIENT_RETRIES {
+                FailureKind::Permanent
+            } else {
+                FailureKind::Transient
+            }
+        } else {
+            FailureKind::Permanent
+        };
+        if kind == FailureKind::Permanent {
+            self.transient = None;
+            self.failed = Some(Stamp {
+                version: v,
+                at: now,
+            });
+            self.drop_pending(updates);
+        }
+        kind
     }
 
     pub fn drop_pending(&mut self, updates: &Path) {
@@ -160,6 +238,12 @@ impl UpdateState {
             && let Some(path) = p.path(updates)
             && let Some(dir) = path.parent()
         {
+            // The helper may be running from this dir: delete the installer
+            // and its signature explicitly, then whatever else is removable.
+            let mut sig = path.as_os_str().to_owned();
+            sig.push(crate::release::SIGNATURE_SUFFIX);
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(PathBuf::from(sig));
             let _ = fs::remove_dir_all(dir);
         }
     }
@@ -231,6 +315,39 @@ mod tests {
         assert_eq!(st.deferred_until(&v("0.3.0"), 2000), None);
         // Applied later: everything cleared.
         assert!(st.reconcile(&v("0.2.0"), 5000, tmp.path()));
+        assert_eq!(st, UpdateState::default());
+    }
+
+    #[test]
+    fn transient_failures_escalate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = UpdateState::default();
+        let v2 = v("0.2.0");
+        assert_eq!(
+            st.record_failure(&v2, FailureKind::Transient, 1, tmp.path()),
+            FailureKind::Transient
+        );
+        assert_eq!(
+            st.deferred_until(&v2, 2),
+            None,
+            "transient is retried at once"
+        );
+        assert_eq!(
+            st.record_failure(&v2, FailureKind::Transient, 2, tmp.path()),
+            FailureKind::Transient
+        );
+        assert_eq!(
+            st.record_failure(&v2, FailureKind::Transient, 3, tmp.path()),
+            FailureKind::Permanent
+        );
+        assert!(st.deferred_until(&v2, 4).is_some());
+        assert_eq!(st.transient, None);
+        let mut st = UpdateState::default();
+        assert_eq!(
+            st.record_failure(&v2, FailureKind::Permanent, 1, tmp.path()),
+            FailureKind::Permanent
+        );
+        assert!(st.reconcile(&v("0.2.0"), 10, tmp.path()));
         assert_eq!(st, UpdateState::default());
     }
 

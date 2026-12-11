@@ -1,11 +1,13 @@
-//! Installing a verified update through the `--apply-update` helper.
+//! Installing a verified update through the update helper.
 //!
-//! The running app never starts the installer itself, because the installer
-//! has to replace the app's files and cannot do so while the app is still
-//! shutting down. Instead [`VerifiedInstaller::launch_after_exit`] starts a
-//! second copy of the app exe with
-//! `--apply-update <installer> --wait-pid <app pid> --installer-ui <ui> [--restart]`
-//! and the app exits. That copy runs [`apply_pending_update_and_exit`] at the
+//! The running app never starts the installer itself: the installer has to
+//! replace the app's files and cannot while the app is shutting down, and
+//! NSIS's "app is running" check would also see a helper that runs under the
+//! app's own exe name. So [`VerifiedInstaller::launch_after_exit`] copies the
+//! app exe into the per-run dir as [`HELPER_EXE_NAME`] (size + SHA-256 checked
+//! after the copy, then locked) and starts that copy with
+//! `--apply-update <installer> --wait-pid <app pid> --installer-ui <ui> [--restart]`.
+//! The app then exits. The copy runs [`apply_pending_update_and_exit`] at the
 //! very top of `main`, before any UI or single-instance logic:
 //!
 //! 1. It treats its arguments as hostile. The installer must sit in
@@ -13,23 +15,39 @@
 //!    verify against the embedded keys with the `file:` binding.
 //! 2. It locks the file first, so there is no unlocked gap when the app's own
 //!    lock goes away, then waits up to [`EXIT_DEADLINE`] for the app to exit.
-//!    On timeout it gives up without launching anything.
-//! 3. It verifies through its own lock, starts the installer by full path (no
-//!    shell) and exits immediately so the installer can replace this exe.
+//! 3. It verifies through its own lock and starts the installer by full path
+//!    (no shell). Only then is the attempt recorded in `state.json`. It waits
+//!    up to [`INSTALLER_WAIT_LIMIT`] for the installer and reads its exit code.
+//! 4. On failure it classifies the outcome in `state.json`:
+//!    - transient (app slow to exit, installer non-zero exit such as "app is
+//!      running", installer timeout): kept and retried at the next start, up
+//!      to [`crate::MAX_TRANSIENT_RETRIES`] times;
+//!    - permanent (bad signature, elevation required, version not newer):
+//!      installer deleted, version backed off for [`crate::FAILED_INSTALL_BACKOFF`].
+//!
+//!    With `--restart` (install now) it relaunches the installed app, provided
+//!    the app had exited. Without it (install on exit) the user chose to quit,
+//!    so the app is not reopened.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use semver::Version;
+use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UpdateError, short};
-use crate::state::{Stamp, UpdateState, now_unix};
+use crate::release::version_from_installer_name;
+use crate::state::{FailureKind, Stamp, UpdateState, now_unix};
 use crate::verify::{open_locked, verify_on_disk};
 
 /// Sub-directory of the app data dir that holds per-run download dirs.
 pub(crate) const UPDATES_DIR: &str = "updates";
+
+/// File name of the helper copy inside the per-run dir.
+pub const HELPER_EXE_NAME: &str = "flowy-guncelleyici.exe";
 
 /// cargo-packager NSIS template: passive mode (progress bar, no questions).
 pub const NSIS_PASSIVE_ARG: &str = "/P";
@@ -48,8 +66,10 @@ pub const INSTALLER_UI_ARG: &str = "--installer-ui";
 pub const RESTART_ARG: &str = "--restart";
 
 /// After [`VerifiedInstaller::launch_after_exit`] succeeds, the app must exit
-/// within this time, or the helper gives up and nothing is installed.
+/// within this time, or the helper gives up (transient failure).
 pub const EXIT_DEADLINE: Duration = Duration::from_secs(30);
+/// How long the helper waits for the installer to finish.
+pub const INSTALLER_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// Installer UI level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,12 +135,13 @@ pub struct LaunchError {
 /// The helper is running and waits for this process to exit. The caller
 /// **must** exit within [`EXIT_DEADLINE`] (call [`LaunchedInstaller::exit_now`]
 /// or finish a quick graceful shutdown). Keep this value alive until exit: it
-/// holds the verification lock.
+/// holds the verification locks.
 #[must_use = "the app must exit within EXIT_DEADLINE for the update to install"]
 #[derive(Debug)]
 pub struct LaunchedInstaller {
     version: Version,
     _lock: File,
+    _helper_lock: File,
 }
 
 impl LaunchedInstaller {
@@ -132,6 +153,21 @@ impl LaunchedInstaller {
     /// Exits the process right away (exit code 0).
     pub fn exit_now(self) -> ! {
         std::process::exit(0)
+    }
+}
+
+/// Size and SHA-256 of everything readable from `r`.
+fn digest(mut r: impl Read) -> std::io::Result<(u64, [u8; 32])> {
+    let mut sha = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok((total, sha.finalize().into()));
+        }
+        total += n as u64;
+        sha.update(&buf[..n]);
     }
 }
 
@@ -162,9 +198,10 @@ impl VerifiedInstaller {
         &self.path
     }
 
-    /// Starts the `--apply-update` helper (this app's own exe) and records the
-    /// attempt. On `Ok` the app must exit within [`EXIT_DEADLINE`]. On `Err`
-    /// nothing was started and the installer is returned in the error.
+    /// Copies this app's exe next to the installer as [`HELPER_EXE_NAME`] and
+    /// starts it as the update helper. On `Ok` the app must exit within
+    /// [`EXIT_DEADLINE`]. On `Err` nothing was started and the installer is
+    /// returned in the error.
     ///
     /// "Install now": `launch_after_exit(InstallerUi::Passive, true)`, then exit.
     /// "Install on exit": keep the `VerifiedInstaller` until shutdown, then
@@ -175,7 +212,7 @@ impl VerifiedInstaller {
         restart_app: bool,
     ) -> std::result::Result<LaunchedInstaller, Box<LaunchError>> {
         match std::env::current_exe() {
-            Ok(exe) => self.launch_with_helper(&exe, ui, restart_app),
+            Ok(exe) => self.launch_with_helper(&exe, ui, restart_app, spawn_helper),
             Err(e) => Err(Box::new(LaunchError {
                 error: UpdateError::Launch(short(e.to_string())),
                 installer: self,
@@ -183,28 +220,64 @@ impl VerifiedInstaller {
         }
     }
 
+    /// Copies `source_exe` into the run dir, checks the copy and locks it.
+    fn stage_helper(&self, source_exe: &Path) -> Result<(PathBuf, File)> {
+        let dest = self.run_dir.join(HELPER_EXE_NAME);
+        // Leftover from an earlier (transient) attempt.
+        let _ = fs::remove_file(&dest);
+        let failed = || UpdateError::Launch("güncelleyici kopyalanamadı".to_owned());
+        {
+            let mut src = File::open(source_exe)?;
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)?;
+            std::io::copy(&mut src, &mut out)?;
+            out.sync_all()?;
+        }
+        let lock = open_locked(&dest)?;
+        let copied = digest(&lock)?;
+        let original = digest(File::open(source_exe)?)?;
+        if copied != original {
+            drop(lock);
+            let _ = fs::remove_file(&dest);
+            return Err(failed());
+        }
+        Ok((dest, lock))
+    }
+
     pub(crate) fn launch_with_helper(
         self,
-        helper_exe: &Path,
+        source_exe: &Path,
         ui: InstallerUi,
         restart_app: bool,
+        spawn: impl FnOnce(&Path, &[OsString]) -> Result<()>,
     ) -> std::result::Result<LaunchedInstaller, Box<LaunchError>> {
+        let (helper, helper_lock) = match self.stage_helper(source_exe) {
+            Ok(staged) => staged,
+            Err(error) => {
+                return Err(Box::new(LaunchError {
+                    error,
+                    installer: self,
+                }));
+            }
+        };
+        let mut state = UpdateState::load(&self.updates_dir);
+        state.app_exe = source_exe.to_str().map(str::to_owned);
+        let _ = state.save(&self.updates_dir);
         let args = helper_args(&self.path, std::process::id(), ui, restart_app);
-        if let Err(error) = spawn_helper(helper_exe, &args) {
+        if let Err(error) = spawn(&helper, &args) {
+            drop(helper_lock);
+            let _ = fs::remove_file(&helper);
             return Err(Box::new(LaunchError {
                 error,
                 installer: self,
             }));
         }
-        let mut state = UpdateState::load(&self.updates_dir);
-        state.attempt = Some(Stamp {
-            version: self.version.to_string(),
-            at: now_unix(),
-        });
-        let _ = state.save(&self.updates_dir);
         Ok(LaunchedInstaller {
             version: self.version,
             _lock: self.lock,
+            _helper_lock: helper_lock,
         })
     }
 
@@ -273,6 +346,52 @@ pub(crate) fn parse_apply_args(args: &[OsString]) -> Option<std::result::Result<
     Some(parsed.ok_or(()))
 }
 
+/// Process operations of the helper; injected in tests.
+pub(crate) trait ProcessOps {
+    /// `true` once `pid` has exited (or was already gone) within `limit`.
+    fn wait_for_exit(&mut self, pid: u32, limit: Duration) -> bool;
+    /// Starts the installer (does not wait).
+    fn start_installer(&mut self, path: &Path, dir: &Path, args: &[&str]) -> Result<()>;
+    /// Exit code of the started installer, `None` if still running at `limit`.
+    fn wait_installer(&mut self, limit: Duration) -> Option<i32>;
+    /// Starts the installed app again after a failed install.
+    fn relaunch_app(&mut self, exe: &Path);
+}
+
+#[derive(Default)]
+struct RealOps {
+    child: Option<std::process::Child>,
+}
+
+impl ProcessOps for RealOps {
+    fn wait_for_exit(&mut self, pid: u32, limit: Duration) -> bool {
+        wait_for_pid(pid, limit)
+    }
+
+    fn start_installer(&mut self, path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
+        self.child = Some(spawn_installer(path, dir, args)?);
+        Ok(())
+    }
+
+    fn wait_installer(&mut self, limit: Duration) -> Option<i32> {
+        let child = self.child.as_mut()?;
+        let deadline = Instant::now() + limit;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status.code().unwrap_or(-1)),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    }
+
+    fn relaunch_app(&mut self, exe: &Path) {
+        let _ = spawn_helper(exe, &[]);
+    }
+}
+
 /// Call first thing in `main`, before any UI. If the process was started as
 /// the update helper (`--apply-update …`) this applies the update and exits
 /// the process; otherwise it returns immediately and startup continues.
@@ -290,13 +409,13 @@ pub fn apply_pending_update_and_exit(
     };
     let code = match request {
         Ok(req) => {
+            let mut ops = RealOps::default();
             match run_apply(
                 &req,
                 current_version,
                 data_dir,
                 crate::keys::EMBEDDED_PUBLIC_KEYS,
-                wait_for_pid,
-                spawn_installer,
+                &mut ops,
             ) {
                 Ok(()) => 0,
                 Err(_) => 1,
@@ -307,14 +426,13 @@ pub fn apply_pending_update_and_exit(
     std::process::exit(code)
 }
 
-/// Helper core, with process waiting/spawning injected for tests.
+/// Helper core: validates, waits, verifies, installs, records the outcome.
 pub(crate) fn run_apply<S: AsRef<str>>(
     req: &ApplyRequest,
     current_version: &str,
     data_dir: &Path,
     keys: &[S],
-    wait: impl FnOnce(u32, Duration) -> bool,
-    spawn: impl FnOnce(&Path, &Path, &[&str]) -> Result<()>,
+    ops: &mut impl ProcessOps,
 ) -> Result<()> {
     let current = Version::parse(current_version.trim())
         .map_err(|_| UpdateError::InvalidMetadata("geçersiz uygulama sürümü".to_owned()))?;
@@ -331,23 +449,113 @@ pub(crate) fn run_apply<S: AsRef<str>>(
     if !in_run_dir {
         return Err(UpdateError::InvalidDataDir);
     }
+    // Outcomes are recorded only for the installer the app itself marked as
+    // pending, never for an arbitrary path from the command line.
+    let state = UpdateState::load(&updates);
+    let pending_version = state
+        .pending
+        .as_ref()
+        .filter(|p| {
+            p.path(&updates)
+                .and_then(|pp| fs::canonicalize(pp).ok())
+                .is_some_and(|pp| pp == path)
+        })
+        .and_then(|p| p.version())
+        .filter(|v| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(version_from_installer_name)
+                .as_ref()
+                == Some(v)
+        });
+
     // Lock before the app's lock disappears, then wait for the app to exit.
     let lock = open_locked(&path)?;
-    if !wait(req.wait_pid, EXIT_DEADLINE) {
-        return Err(UpdateError::Launch(
-            "uygulama zamanında kapanmadı".to_owned(),
+    let mut app_exited = false;
+    let result = apply_steps(
+        req,
+        &current,
+        &path,
+        run_dir,
+        &updates,
+        keys,
+        &lock,
+        ops,
+        &mut app_exited,
+    );
+    drop(lock);
+    let Err((kind, error)) = result else {
+        return Ok(());
+    };
+    let mut state = UpdateState::load(&updates);
+    if let Some(version) = &pending_version {
+        state.record_failure(version, kind, now_unix(), &updates);
+        let _ = state.save(&updates);
+    }
+    if req.restart
+        && app_exited
+        && let Some(exe) = state.app_exe.as_deref().map(Path::new).filter(|e| {
+            e.is_absolute()
+                && e.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+                && e.is_file()
+        })
+    {
+        ops.relaunch_app(exe);
+    }
+    Err(error)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_steps<S: AsRef<str>>(
+    req: &ApplyRequest,
+    current: &Version,
+    path: &Path,
+    run_dir: &Path,
+    updates: &Path,
+    keys: &[S],
+    lock: &File,
+    ops: &mut impl ProcessOps,
+    app_exited: &mut bool,
+) -> std::result::Result<(), (FailureKind, UpdateError)> {
+    use FailureKind::{Permanent, Transient};
+    if !ops.wait_for_exit(req.wait_pid, EXIT_DEADLINE) {
+        return Err((
+            Transient,
+            UpdateError::Launch("uygulama zamanında kapanmadı".to_owned()),
         ));
     }
-    let (version, _sha) = verify_on_disk(&lock, &path, keys)?;
-    if version <= current {
-        return Err(UpdateError::InvalidMetadata(
-            "kurulum dosyası daha yeni bir sürüm değil".to_owned(),
+    *app_exited = true;
+    let (version, _sha) = verify_on_disk(lock, path, keys).map_err(|e| (Permanent, e))?;
+    if version <= *current {
+        return Err((
+            Permanent,
+            UpdateError::InvalidMetadata("kurulum dosyası daha yeni bir sürüm değil".to_owned()),
         ));
     }
     let args = installer_args(req.ui, req.restart);
-    let result = spawn(&path, run_dir, &args);
-    drop(lock);
-    result
+    ops.start_installer(path, run_dir, &args)
+        .map_err(|e| match e {
+            UpdateError::ElevationRequired => (Permanent, e),
+            other => (Transient, other),
+        })?;
+    // The installer really started: now it counts as an attempt.
+    let mut state = UpdateState::load(updates);
+    state.attempt = Some(Stamp {
+        version: version.to_string(),
+        at: now_unix(),
+    });
+    let _ = state.save(updates);
+    match ops.wait_installer(INSTALLER_WAIT_LIMIT) {
+        Some(0) => Ok(()),
+        Some(code) => Err((
+            Transient,
+            UpdateError::Launch(format!("kurulum {code} koduyla bitti")),
+        )),
+        None => Err((
+            Transient,
+            UpdateError::Launch("kurulum zamanında bitmedi".to_owned()),
+        )),
+    }
 }
 
 /// Removes leftover download directories under `data_dir/updates`, keeping
@@ -365,12 +573,16 @@ pub fn cleanup_stale_downloads(data_dir: &Path) {
 /// elevated: a UAC-elevated stub in a user-writable directory would be a DLL
 /// planting target.
 #[cfg(windows)]
-pub(crate) fn spawn_installer(path: &Path, dir: &Path, args: &[&str]) -> Result<()> {
+pub(crate) fn spawn_installer(
+    path: &Path,
+    dir: &Path,
+    args: &[&str],
+) -> Result<std::process::Child> {
     use std::process::Command;
     const ERROR_ELEVATION_REQUIRED: i32 = 740;
 
     match Command::new(path).args(args).current_dir(dir).spawn() {
-        Ok(_child) => Ok(()),
+        Ok(child) => Ok(child),
         Err(e) if e.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) => {
             Err(UpdateError::ElevationRequired)
         }
@@ -379,12 +591,16 @@ pub(crate) fn spawn_installer(path: &Path, dir: &Path, args: &[&str]) -> Result<
 }
 
 #[cfg(not(windows))]
-pub(crate) fn spawn_installer(_path: &Path, _dir: &Path, _args: &[&str]) -> Result<()> {
+pub(crate) fn spawn_installer(
+    _path: &Path,
+    _dir: &Path,
+    _args: &[&str],
+) -> Result<std::process::Child> {
     Err(UpdateError::Unsupported)
 }
 
-/// Starts the helper detached from this process (and, if allowed, outside any
-/// job object that would kill it together with the app).
+/// Starts `exe` detached from this process (and, if allowed, outside any job
+/// object that would kill it together with the app).
 #[cfg(windows)]
 fn spawn_helper(exe: &Path, args: &[OsString]) -> Result<()> {
     use std::os::windows::process::CommandExt;
