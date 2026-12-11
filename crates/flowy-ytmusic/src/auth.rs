@@ -141,19 +141,19 @@ const COOKIE_ALLOW: &[&str] = &[
 ];
 const MAX_COOKIE_INPUT: usize = 512 * 1024;
 
+/// Yalnızca `youtube.com` ve alt alanları (rustypipe'ın kendi ayrıştırıcısı gibi);
+/// `google.com` çerezleri Google hesabının ana oturumudur, saklanmaz.
 fn cookie_domain_ok(domain: &str) -> bool {
     let d = domain.trim_start_matches('.').to_ascii_lowercase();
-    ["google.com", "youtube.com"]
-        .iter()
-        .any(|b| d == *b || d.ends_with(&format!(".{b}")))
+    d == "youtube.com" || d.ends_with(".youtube.com")
 }
 
 fn cookie_value_ok(v: &str) -> bool {
     !v.is_empty() && !v.chars().any(|c| c.is_control() || c == ';' || c == ' ')
 }
 
-/// Netscape `cookies.txt` ya da ham `Cookie` başlığından yalnızca youtube.com/google.com
-/// çerezlerinden gereken adları süzer; `ad=değer; ad=değer` başlığı döner. `SAPISID`
+/// Netscape `cookies.txt` ya da ham `Cookie` başlığından yalnızca youtube.com
+/// çerezlerinden gereken adları süzer (google.com çerezleri alınmaz); `ad=değer; ad=değer` başlığı döner. `SAPISID`
 /// yoksa hata.
 pub fn filter_cookies(text: &str) -> ProviderResult<String> {
     let bad = |m: &str| ProviderError::new(ErrorKind::Auth, m.to_string());
@@ -255,6 +255,17 @@ impl Core {
         Some(data)
     }
 
+    /// Ana girdi var, manifestsiz ve JSON olarak da ayrıştırılamıyor mu?
+    fn is_unmanifested_junk(&self) -> bool {
+        match self.base.get_secret() {
+            Ok(b) => {
+                !b.starts_with(MANIFEST_PREFIX)
+                    && !matches!(serde_json::from_slice::<Value>(&b), Ok(Value::Object(_)))
+            }
+            Err(_) => false,
+        }
+    }
+
     fn manifest_len(&self) -> usize {
         match self.base.get_secret() {
             Ok(b) => b
@@ -284,6 +295,10 @@ impl Core {
                     out.insert(k.to_string(), v.clone());
                 }
             }
+        } else if self.is_unmanifested_junk() {
+            // Eski sürümün (UTF-16 `set_password`) ya da bozuk yazılmış girdisi: tanınmayan
+            // gizli veri anahtar deposunda kalmasın.
+            self.delete();
         }
         if !out.is_empty() {
             self.had_secrets = true;
@@ -306,16 +321,28 @@ impl Core {
             keyring::Error::TooLong(..) => SaveError::TooLarge,
             _ => SaveError::Failed,
         };
-        // Ek parçalar önce, manifestli ana girdi en son (yarım yazma eski oturumu bozmaz).
+        // Ek parçalar önce, manifestli ana girdi en son. Herhangi bir yazma başarısız olursa
+        // az önce yazılanlar dahil her şey silinir (artık parça kalmaz, oturum kapalı kalır).
+        let mut res: Result<(), SaveError> = Ok(());
         for (i, c) in chunks.iter().enumerate().skip(1) {
-            self.extra(i)
-                .ok_or(SaveError::Failed)?
-                .set_secret(c)
-                .map_err(map_err)?;
+            let r = match self.extra(i) {
+                Some(e) => e.set_secret(c).map_err(map_err),
+                None => Err(SaveError::Failed),
+            };
+            if let Err(e) = r {
+                res = Err(e);
+                break;
+            }
         }
-        let mut base = format!("FS1:{n}\n").into_bytes();
-        base.extend_from_slice(chunks.first().copied().unwrap_or(&[]));
-        self.base.set_secret(&base).map_err(map_err)?;
+        if res.is_ok() {
+            let mut base = format!("FS1:{n}\n").into_bytes();
+            base.extend_from_slice(chunks.first().copied().unwrap_or(&[]));
+            res = self.base.set_secret(&base).map_err(map_err);
+        }
+        if let Err(e) = res {
+            self.delete();
+            return Err(e);
+        }
         for i in n..old_n.min(MAX_CHUNKS) {
             if let Some(e) = self.extra(i) {
                 let _ = e.delete_credential();
@@ -506,8 +533,14 @@ impl CacheStorage for KeyringStorage {
                     st.set_caps(&secrets);
                     SAVE_OK
                 }
-                Err(SaveError::TooLarge) => SAVE_TOO_LARGE,
-                Err(SaveError::Failed) => SAVE_FAILED,
+                Err(e) => {
+                    // Depo temizlendi (fail closed): yetenekler de düşer.
+                    st.set_caps(&Map::new());
+                    match e {
+                        SaveError::TooLarge => SAVE_TOO_LARGE,
+                        SaveError::Failed => SAVE_FAILED,
+                    }
+                }
             };
             st.last_save.store(code, Ordering::SeqCst);
         } else if g.had_secrets && !g.suppressed {
@@ -698,7 +731,12 @@ impl YtMusic {
                 .map_err(|e| login_err(&e))
         })
         .await?;
-        let stored = self.secrets.last_save();
+        let last = self.secrets.last_save();
+        let stored = if last == SAVE_OK && !self.secrets.refresh().contains_key(COOKIE_KEY) {
+            SAVE_FAILED
+        } else {
+            last
+        };
         if stored != SAVE_OK {
             let _ = rp.user_auth_remove_cookie().await;
             self.secrets.refresh();
@@ -881,5 +919,56 @@ mod tests {
         // Belirteç bellekte/oturumda geri yüklenmez.
         assert_eq!(yt.capabilities(), AccountCaps::default());
         assert!(yt.secrets.refresh().is_empty());
+        // `suppressed` gerçekten uygulanır: anahtar deposuna geçerli oturum geri konsa
+        // bile yüklenmez ve yazma reddedilir.
+        yt.secrets
+            .lock()
+            .base
+            .set_password(r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#)
+            .unwrap();
+        assert!(yt.secrets.refresh().is_empty());
+        assert!(matches!(
+            yt.secrets.lock().save(&big_secrets(10)),
+            Err(SaveError::Failed)
+        ));
+    }
+
+    #[test]
+    fn failed_chunk_write_cleans_up_everything() {
+        let st = SecretStore::new(entry());
+        // Eski oturum + ikinci ek parçaya yazma hatası (3 parçalık yeni gizli veri).
+        st.lock().save(&big_secrets(4500)).unwrap();
+        {
+            let mut g = st.lock();
+            g.extra(2)
+                .unwrap()
+                .get_credential()
+                .downcast_ref::<keyring::mock::MockCredential>()
+                .unwrap()
+                .set_error(keyring::Error::NoStorageAccess("hata".into()));
+        }
+        let r = st.lock().save(&big_secrets(6000));
+        assert!(matches!(r, Err(SaveError::Failed)));
+        // Orphan parça yok, ana girdi yok; oturum kapalı (fail closed).
+        let mut g = st.lock();
+        assert!(matches!(g.base.get_secret(), Err(keyring::Error::NoEntry)));
+        for e in &g.extras {
+            assert!(matches!(e.get_secret(), Err(keyring::Error::NoEntry)));
+        }
+        assert!(g.load().is_empty());
+    }
+
+    #[test]
+    fn stale_utf16_entry_from_old_format_is_deleted_on_load() {
+        let e = entry();
+        let json = r#"{"oauth_token":{"access_token":"a","refresh_token":"r"}}"#;
+        let utf16: Vec<u8> = json.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        e.set_secret(&utf16).unwrap();
+        let st = SecretStore::new(e);
+        assert!(st.refresh().is_empty());
+        assert!(matches!(
+            st.lock().base.get_secret(),
+            Err(keyring::Error::NoEntry)
+        ));
     }
 }

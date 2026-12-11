@@ -177,19 +177,38 @@ async fn ytdlp_fallback(video_id: &str) -> ProviderResult<Vec<AudioStream>> {
     }])
 }
 
+/// Yaş/içerik doğrulaması isteyen `playabilityStatus` kodları (tam eşleşme).
+const AGE_STATUSES: [&str; 3] = [
+    "AGE_VERIFICATION_REQUIRED",
+    "AGE_CHECK_REQUIRED",
+    "CONTENT_CHECK_REQUIRED",
+];
+
 /// Anonim yol oturum/yaş doğrulaması istedi mi (TV istemcisiyle kimlikli yeniden deneme)?
+/// `LOGIN_REQUIRED` (`ErrorKind::Auth`) veya durum kodu tam olarak yaş doğrulaması.
 pub fn needs_login(e: &ProviderError) -> bool {
-    e.kind == ErrorKind::Auth || e.message.to_ascii_uppercase().contains("AGE")
+    e.kind == ErrorKind::Auth
+        || e.message
+            .split_once(':')
+            .is_some_and(|(status, _)| AGE_STATUSES.contains(&status.trim()))
 }
 
-/// rustypipe TV oynatıcı sesini akış modeline çevirir: yalnızca googlevideo https
-/// adresleri; sıra itag 140 (AAC), diğer AAC, sonra bitrate azalan.
-fn tv_streams(p: &rustypipe::model::VideoPlayer) -> ProviderResult<Vec<AudioStream>> {
-    use rustypipe::model::AudioCodec as C;
-    let mut v: Vec<(u32, AudioStream)> = p
-        .audio_streams
+/// rustypipe TV oynatıcı seslerini akış modeline çevirir: yalnızca googlevideo https
+/// adresleri; DRM'li ve özgün olmayan (dublaj/betimleme) kanallar atlanır; sıra itag 140
+/// (AAC), diğer AAC, sonra bitrate azalan.
+fn tv_audio(streams: &[rustypipe::model::AudioStream]) -> ProviderResult<Vec<AudioStream>> {
+    use rustypipe::model::{AudioCodec as C, AudioTrackType as T};
+    let mut v: Vec<(u32, AudioStream)> = streams
         .iter()
-        .filter(|a| is_stream_url(&a.url))
+        .filter(|a| is_stream_url(&a.url) && a.drm_track_type.is_none())
+        .filter(|a| match &a.track {
+            None => true,
+            Some(t) => match t.track_type {
+                Some(T::Original) => true,
+                Some(_) => false,
+                None => t.is_default,
+            },
+        })
         .map(|a| {
             let codec = match a.codec {
                 C::Mp4a => AudioCodec::Aac,
@@ -238,7 +257,7 @@ impl YtMusic {
                 pe.message = "kimlikli oynatma başarısız".into();
                 pe
             })?;
-        tv_streams(&p)
+        tv_audio(&p.audio_streams)
     }
 
     async fn resolve_visionos(&self, video_id: &str) -> ProviderResult<Vec<AudioStream>> {
@@ -297,5 +316,83 @@ impl AudioProvider for YtMusic {
             Ok(s) => Ok(s),
             Err(_) => Err(err),
         }
+    }
+}
+
+#[cfg(test)]
+mod tv_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rp_stream(
+        url: &str,
+        itag: u32,
+        bitrate: u32,
+        codec: &str,
+        drm: Option<&str>,
+        track: Option<(bool, Option<&str>)>,
+    ) -> rustypipe::model::AudioStream {
+        serde_json::from_value(json!({
+            "url": url, "itag": itag, "bitrate": bitrate, "average_bitrate": bitrate,
+            "size": 1000, "index_range": null, "init_range": null, "duration_ms": 1000,
+            "mime": "audio/mp4", "format": "m4a", "codec": codec, "channels": 2,
+            "loudness_db": null, "drm_track_type": drm, "drm_systems": [],
+            "track": track.map(|(d, t)| json!({
+                "id": "x.0", "lang": "en", "lang_name": "English", "is_default": d, "track_type": t,
+            })),
+        }))
+        .unwrap()
+    }
+
+    const U: &str = "https://rr1.googlevideo.com/videoplayback?expire=1&x=1";
+
+    #[test]
+    fn needs_login_matches_exact_statuses_only() {
+        let e = |k, m: &str| ProviderError::new(k, m);
+        assert!(needs_login(&e(ErrorKind::Auth, "giriş gerekli")));
+        assert!(needs_login(&e(
+            ErrorKind::Unavailable,
+            "AGE_VERIFICATION_REQUIRED: confirm your age"
+        )));
+        assert!(needs_login(&e(
+            ErrorKind::Unavailable,
+            "CONTENT_CHECK_REQUIRED: x"
+        )));
+        for m in [
+            "UNPLAYABLE: bad MESSAGE on PAGE",
+            "ERROR: image usage manage",
+            "ses akışı bulunamadı",
+            "LOGIN_REQUIREDX: y",
+        ] {
+            assert!(!needs_login(&e(ErrorKind::Unavailable, m)), "{m}");
+        }
+    }
+
+    #[test]
+    fn tv_audio_orders_filters_and_validates() {
+        let s = vec![
+            rp_stream(U, 251, 160_000, "opus", None, None),
+            rp_stream(U, 139, 48_000, "mp4a", None, None),
+            rp_stream(
+                U,
+                140,
+                130_000,
+                "mp4a",
+                None,
+                Some((true, Some("original"))),
+            ),
+            rp_stream(U, 140, 130_001, "mp4a", Some("audio"), None), // DRM: atlanır
+            rp_stream(U, 140, 130_002, "mp4a", None, Some((false, Some("dubbed")))), // dublaj
+            rp_stream("https://evil.example.com/a", 140, 999, "mp4a", None, None),
+            rp_stream("http://rr1.googlevideo.com/a", 140, 999, "mp4a", None, None),
+        ];
+        let out = tv_audio(&s).unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].bitrate, 130_000); // itag 140 önce
+        assert_eq!(out[1].bitrate, 48_000); // sonra diğer AAC
+        assert_eq!(out[2].codec, AudioCodec::Opus);
+        assert_eq!(out[0].expires_at, Some(1));
+        assert!(out.iter().all(|a| is_stream_url(&a.url)));
+        assert!(tv_audio(&s[3..]).is_err());
     }
 }

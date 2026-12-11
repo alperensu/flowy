@@ -243,8 +243,8 @@ fn cookie_filter_keeps_only_needed_youtube_google_cookies() {
 .youtube.com	TRUE	/	TRUE	0	SID	dup
 ";
     let h = filter_cookies(txt).unwrap();
-    assert_eq!(h, "SAPISID=sap123; __Secure-3PSID=psid; SID=sid1");
-    assert!(!h.contains("stolen") && !h.contains("tracking") && !h.contains("dup"));
+    assert_eq!(h, "SAPISID=sap123; __Secure-3PSID=psid; SID=dup");
+    assert!(!h.contains("stolen") && !h.contains("tracking") && !h.contains("sid1"));
 
     let raw = "Cookie: SAPISID=abc; _ga=1; SID=s; HSID=h; random=zzz";
     assert_eq!(filter_cookies(raw).unwrap(), "SAPISID=abc; SID=s; HSID=h");
@@ -253,4 +253,33 @@ fn cookie_filter_keeps_only_needed_youtube_google_cookies() {
     let e = filter_cookies("SID=secretvalue").unwrap_err();
     assert!(!e.message.contains("secretvalue"));
     assert!(filter_cookies("").is_err());
+}
+
+#[test]
+fn cookie_import_never_keeps_google_com_master_cookies() {
+    let txt = ".google.com\tTRUE\t/\tTRUE\t0\tSID\tgoogle_master\n\
+.google.com\tTRUE\t/\tTRUE\t0\t__Secure-1PSID\tgoogle_master2\n\
+accounts.google.com\tFALSE\t/\tTRUE\t0\tHSID\tgoogle_master3\n\
+.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tyt1\n\
+music.youtube.com\tFALSE\t/\tTRUE\t0\tSID\tyt_sid\n";
+    let h = filter_cookies(txt).unwrap();
+    assert_eq!(h, "SAPISID=yt1; SID=yt_sid");
+    assert!(!h.contains("google_master"));
+    // Yalnızca google.com çerezleri varsa reddedilir.
+    assert!(filter_cookies(".google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tg\n").is_err());
+}
+
+#[tokio::test]
+async fn import_cookie_rejects_unusable_input_before_any_network_or_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let yt = YtMusic::with_keyring_entry(dir.path(), mock_entry()).unwrap();
+    for bad in [
+        "",
+        "SID=only",
+        ".google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tg\n",
+    ] {
+        let e = yt.import_cookie(bad).await.unwrap_err();
+        assert_eq!(e.kind, flowy_plugin_api::ErrorKind::Auth);
+    }
+    assert_eq!(yt.capabilities(), AccountCaps::default());
 }
