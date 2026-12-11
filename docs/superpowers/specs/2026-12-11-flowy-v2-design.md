@@ -184,6 +184,13 @@ Ortak modeller (`Track`, `Album`, `Artist`, `Playlist`, `Thumbnail`, `AudioStrea
   - Kimlik doğrulama: oda kodu + host gizli anahtarı yeterli; hesap yok. Cloudflare ücretsiz katmanı hedeflenir: kalp atışı 15 sn, saat eşleme katılımda 5 örnek + dakikada 1.
 - **Faz 1 teslimi:** yerelde çalışan uygulama + GitHub Actions'ta build/test/clippy. Kurulum paketi Faz 1 sonunda, CI'da performans ölçümü yok (yerelde betikle).
 
+## 6.1.1 Faz 0 ses sonucu (2026-12-11)
+
+- rustypipe 0.11.4 arama ve bilgi için çalışıyor (oturumsuz). Ancak verdiği iOS akış adresi ilk 1 MiB'tan sonra 403 dönüyor (PO token eklemek de çözmedi); diğer rustypipe istemcileri imza çözemiyor.
+- Çalışan yol: oynatma adresini Flowy kendisi alır: `youtubei/v1/player` isteği VISIONOS istemci bağlamıyla, rustypipe'tan gelen `visitorData` ile. Sonuç sınırsız itag 140 AAC adresi; 1 MiB'lık Range parçalarıyla okunur. Ölçüm: ilk sese ~2,2–2,8 sn (1,5 sn'si ölü düğüm beklemesi), seek 7–26 ms, tepe RAM ~31 MB.
+- Bu yüzden `flowy-ytmusic` iki katmanlıdır: bilgi = rustypipe; oynatma adresi = Flowy'nin kendi istemci-bağlamı modülü, birden çok bağlamı sırayla deneyebilecek şekilde (VISIONOS → yt-dlp alt süreci yedeği).
+- Googlevideo düğüm yedeği zorunlu: bağlanma zaman aşımı 1,5 sn, sonra `mn=` ikinci düğüm; çalışan düğüm hatırlanır.
+
 ## 6.2 YouTube Music oturumu ve reklamsızlık (sahibinin kararı)
 
 - **İkisi de olacak:** Varsayılan oturumsuz (arama, gezme, çalma, Flowy'nin yerel kütüphanesi). İsteğe bağlı "YouTube Music hesabını bağla": beğeniler, çalma listeleri ve kişisel ana sayfa gelir.
