@@ -577,6 +577,8 @@ struct Extras {
     month_tot: [(u64, u64); 12],
     /// Per-month best artist (12 entries) for year summaries.
     month_top: Vec<Option<ArtistStat>>,
+    /// Some counted listen exists before the range (enables Kâşif).
+    has_prior_history: bool,
 }
 
 fn artist_stat(a: &ArtistAcc, ms: u64, plays: u64, total_ms: u64) -> ArtistStat {
@@ -1064,6 +1066,13 @@ fn compute(
         None => None,
     };
 
+    let has_prior_history = r.start_ms > 0
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM listen_artist_first WHERE first_counted_at < ?1)",
+            params![r.start_ms],
+            |row| row.get::<_, bool>(0),
+        )?;
+
     let comparison = match r.previous() {
         Some(prev) => {
             let (_, pms, pplays) = totals(conn, &prev)?;
@@ -1115,6 +1124,7 @@ fn compute(
             distinct_artists,
             month_tot: pass.month_tot,
             month_top,
+            has_prior_history,
         },
     ))
 }
@@ -1124,7 +1134,8 @@ fn compute(
 /// Thresholds (shares are of total listened time).
 pub const NIGHT_SHARE: f64 = 0.35;
 pub const EXPLORER_SHARE: f64 = 0.40;
-/// Kâşif needs at least this many distinct artists.
+/// Kâşif needs at least this many distinct artists, and listening history from
+/// before the year (otherwise every artist of a first year would be "new").
 pub const EXPLORER_MIN_ARTISTS: u64 = 5;
 pub const LOYAL_SHARE: f64 = 0.20;
 pub const REPEAT_PLAYS: u64 = 50;
@@ -1174,7 +1185,7 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
             NIGHT_SHARE,
         );
     }
-    if ex.distinct_artists >= EXPLORER_MIN_ARTISTS {
+    if ex.has_prior_history && ex.distinct_artists >= EXPLORER_MIN_ARTISTS {
         let share = stats.new_artist_count as f64 / ex.distinct_artists as f64;
         if share > EXPLORER_SHARE {
             push(

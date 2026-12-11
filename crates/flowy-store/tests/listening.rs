@@ -509,20 +509,38 @@ fn repeat_loyal_explorer_weekend_and_morning_labels() {
             .all(|l| l.kind != PersonalityKind::Tekrarci)
     );
 
-    // Kâşif: every artist is new this year (>= 5 artists).
-    let (s, _) = store_at(NOW());
-    for (i, name) in ["K1", "K2", "K3", "K4", "K5"].iter().enumerate() {
-        listen_at(
-            &s,
-            &format!("k{i}"),
-            name,
-            i as i64 + 1,
-            12 + i as i64 % 3,
-            15,
-        );
-    }
-    let y = year(&s);
-    assert_eq!(y.primary_label.unwrap().kind, PersonalityKind::Kasif);
+    // Kâşif: every artist is new this year (>= 5 artists) and there is earlier history.
+    // Each artist is exactly 20 % of the time: Sadık Hayran's bound is inclusive.
+    let kasif = |prior: bool| {
+        let (s, _) = store_at(NOW());
+        if prior {
+            rec(&s, e("old", "Eski", 3 * MIN, local(2025, 5, 1, 12, 0, 180)));
+        }
+        for (i, name) in ["K1", "K2", "K3", "K4", "K5"].iter().enumerate() {
+            listen_at(
+                &s,
+                &format!("k{i}"),
+                name,
+                i as i64 + 1,
+                12 + i as i64 % 3,
+                15,
+            );
+        }
+        let y = year(&s);
+        let all: Vec<_> = y
+            .primary_label
+            .iter()
+            .chain(&y.secondary_labels)
+            .map(|l| l.kind)
+            .collect();
+        all
+    };
+    assert_eq!(
+        kasif(true),
+        [PersonalityKind::Kasif, PersonalityKind::SadikHayran]
+    );
+    // A first year without earlier history is not "exploring".
+    assert_eq!(kasif(false), [PersonalityKind::SadikHayran]);
 
     // Weekend: 6-7 June 2026 are Saturday and Sunday; morning: 05:00-10:00.
     let (s, _) = store_at(NOW());
