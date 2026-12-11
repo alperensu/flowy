@@ -108,7 +108,7 @@ pub struct Controller {
     preload_epoch: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
-    /// True once the engine confirmed our latest Load (its `Buffering(true)`). Until then,
+    /// True once the engine confirmed our latest Load (its `LoadStarted`). Until then,
     /// playback events still belong to the previous track and are ignored.
     engine_ready: bool,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
@@ -635,13 +635,13 @@ impl Controller {
                     self.on_unplayable();
                 }
             }
-            PlayerEvent::Buffering(true) => self.engine_ready = true,
+            PlayerEvent::LoadStarted => self.engine_ready = true,
             PlayerEvent::PreloadFailed(_) => {
                 // The engine's next slot is empty; the current track is fine. TrackEnded loads
                 // the next track normally.
                 self.preload_key = None;
             }
-            PlayerEvent::Buffering(false) | PlayerEvent::DeviceChanged => {}
+            PlayerEvent::Buffering(_) | PlayerEvent::DeviceChanged => {}
         }
     }
 

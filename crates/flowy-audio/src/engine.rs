@@ -57,6 +57,9 @@ pub enum PlayerEvent {
     },
     TrackEnded,
     Buffering(bool),
+    /// A `Load` command was just accepted. Emitted unconditionally, before any other event of
+    /// that load; events emitted earlier belong to the previously loaded track.
+    LoadStarted,
     /// The stream URL expired at this position; resolve a fresh URL and `Load` it with `start_ms = at_ms`.
     StreamExpired {
         at_ms: u64,
@@ -308,6 +311,7 @@ impl Engine {
                 start_ms,
                 autoplay,
             } => {
+                self.emit(PlayerEvent::LoadStarted);
                 self.mixer.set_current(None);
                 self.mixer.set_next(None);
                 self.next_token = 0;

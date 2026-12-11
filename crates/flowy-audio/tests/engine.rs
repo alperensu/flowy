@@ -160,3 +160,27 @@ fn stays_responsive_while_network_stalls() {
         t.elapsed()
     );
 }
+
+#[test]
+#[ignore = "needs an audio output device"]
+fn every_load_emits_load_started() {
+    let body = fixture();
+    let srv = serve(body.clone(), Behavior::Normal);
+    let (handle, rx) = AudioEngine::start(EngineConfig::default()).expect("start engine");
+    handle.send(PlayerCommand::SetVolume(0.2));
+    for _ in 0..2 {
+        handle.send(PlayerCommand::Load {
+            stream: stream(srv.url("/tone.m4a"), Some(body.len() as u64)),
+            start_ms: 0,
+            autoplay: true,
+        });
+    }
+    let mut started = 0;
+    wait_for(&rx, 5, |e| {
+        if matches!(e, PlayerEvent::LoadStarted) {
+            started += 1;
+        }
+        started == 2
+    });
+    assert_eq!(started, 2, "expected one LoadStarted per Load");
+}

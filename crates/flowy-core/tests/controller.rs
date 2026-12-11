@@ -540,7 +540,7 @@ fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
     r.player
         .send(PlayerEvent::StreamExpired { at_ms: 61_000 })
         .unwrap();
-    r.player.send(PlayerEvent::Buffering(true)).unwrap();
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
     r.player
         .send(PlayerEvent::Position {
             ms: 0,
@@ -699,5 +699,32 @@ fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
     r.wait_event("b paused", |e| {
         matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused
             && n.track.as_ref().is_some_and(|t| t.id == "b"))
+    });
+}
+
+#[test]
+fn rapid_double_next_with_a_single_buffering_event_still_delivers_events() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    // The engine was already buffering: it announces each Load with LoadStarted but only the
+    // first one with Buffering(true).
+    r.player.send(PlayerEvent::Buffering(true)).unwrap();
+    r.handle.send(AppCommand::Next);
+    r.handle.send(AppCommand::Next);
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.sink.loads().last().map(String::as_str) != Some("https://fake/c.m4a") {
+        assert!(Instant::now() < end, "{:?}", r.sink.loads());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 7_000,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("position of c", |e| {
+        matches!(e, CoreEvent::Position { ms: 7_000, .. })
     });
 }

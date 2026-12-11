@@ -44,7 +44,7 @@ pub fn stream(url: &str, codec: AudioCodec) -> AudioStream {
 #[derive(Default)]
 pub struct RecordingSink {
     pub cmds: Mutex<Vec<PlayerCommand>>,
-    /// Emulates the engine: answers every `Load` with `Buffering(true)` (before recording it,
+    /// Emulates the engine: answers every `Load` with `LoadStarted` (before recording it,
     /// so the ack is already queued when a test sees the Load).
     pub ack: Mutex<Option<crossbeam_channel::Sender<flowy_audio::PlayerEvent>>>,
 }
@@ -54,7 +54,7 @@ impl AudioSink for RecordingSink {
         if matches!(cmd, PlayerCommand::Load { .. })
             && let Some(tx) = self.ack.lock().unwrap().as_ref()
         {
-            let _ = tx.send(flowy_audio::PlayerEvent::Buffering(true));
+            let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
         }
         self.cmds.lock().unwrap().push(cmd);
     }
