@@ -1,0 +1,131 @@
+#![allow(dead_code)]
+//! Tiny local HTTP server with Range support for tests.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use flowy_plugin_api::{AudioCodec, AudioStream};
+use tiny_http::{Header, Response, Server};
+
+#[derive(Clone)]
+pub enum Behavior {
+    Normal,
+    /// Always answer 403 (expired signed URL).
+    Forbidden,
+    /// Answer 302 to this absolute URL.
+    Redirect(String),
+}
+
+pub struct TestServer {
+    pub base: String,
+    pub hits: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl TestServer {
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+    /// `host:port` of the server.
+    pub fn authority(&self) -> String {
+        self.base.trim_start_matches("http://").to_string()
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
+    let server = Server::http("127.0.0.1:0").expect("bind");
+    let addr = server.server_addr().to_ip().expect("ip addr");
+    let stop = Arc::new(AtomicBool::new(false));
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (stop2, hits2) = (stop.clone(), hits.clone());
+    let handle = std::thread::spawn(move || {
+        while !stop2.load(Ordering::SeqCst) {
+            let Ok(Some(rq)) = server.recv_timeout(Duration::from_millis(50)) else {
+                continue;
+            };
+            hits2.fetch_add(1, Ordering::SeqCst);
+            match &behavior {
+                Behavior::Forbidden => {
+                    let _ = rq.respond(Response::empty(403));
+                    continue;
+                }
+                Behavior::Redirect(to) => {
+                    let h = Header::from_bytes(&b"Location"[..], to.as_bytes()).unwrap();
+                    let _ = rq.respond(Response::empty(302).with_header(h));
+                    continue;
+                }
+                Behavior::Normal => {}
+            }
+            let total = body.len() as u64;
+            let range = rq
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("Range"))
+                .and_then(|h| h.value.as_str().strip_prefix("bytes=").map(str::to_string));
+            match range {
+                Some(r) => {
+                    let (a, b) = r.split_once('-').unwrap();
+                    let start: u64 = a.parse().unwrap();
+                    let end: u64 = b
+                        .parse::<u64>()
+                        .map(|e| e.min(total - 1))
+                        .unwrap_or(total - 1);
+                    let slice = body[start as usize..=end as usize].to_vec();
+                    let cr = format!("bytes {start}-{end}/{total}");
+                    let resp = Response::from_data(slice)
+                        .with_status_code(206)
+                        .with_header(
+                            Header::from_bytes(&b"Content-Range"[..], cr.as_bytes()).unwrap(),
+                        );
+                    let _ = rq.respond(resp);
+                }
+                None => {
+                    let _ = rq.respond(Response::from_data(body.clone()));
+                }
+            }
+        }
+    });
+    TestServer {
+        base: format!("http://{addr}"),
+        hits,
+        stop,
+        handle: Some(handle),
+    }
+}
+
+pub fn stream(url: String, len: Option<u64>) -> AudioStream {
+    AudioStream {
+        url,
+        codec: AudioCodec::Aac,
+        bitrate: 128_000,
+        content_length: len,
+        expires_at: None,
+        loudness_db: None,
+        headers: vec![],
+    }
+}
+
+pub fn fixture() -> Vec<u8> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tone_44k.m4a"
+    ))
+    .expect("fixture")
+}
+
+/// Deterministic pseudo-random bytes.
+pub fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| ((i * 31 + i / 251) % 256) as u8).collect()
+}

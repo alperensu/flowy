@@ -1,0 +1,14 @@
+//! Flowy audio engine: HTTP Range streaming, AAC decoding, crossfade mixing and cpal output.
+
+pub mod decoder;
+pub mod engine;
+pub mod gain;
+pub mod mixer;
+pub mod output;
+pub mod range_reader;
+
+pub use engine::{
+    AudioEngine, AudioHandle, EngineConfig, PlaybackState, PlayerCommand, PlayerEvent,
+};
+pub use flowy_plugin_api::{NoRewrite, UrlRewriter};
+pub use range_reader::{RangeError, RangeReader};
