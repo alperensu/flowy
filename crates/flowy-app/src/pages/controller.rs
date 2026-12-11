@@ -126,6 +126,10 @@ impl ArtCache {
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
+    /// Ağ istemcisi (YtMusic/Meta) kurulamadı; sayfalar hata + "Yeniden dene" gösterir.
+    meta_failed: bool,
+    /// Arka ucu yeniden kurmayı dener (main.rs'den verilir).
+    core_retry: Option<std::rc::Rc<dyn Fn()>>,
     handle: Option<ControllerHandle>,
     store_tx: Sender<StoreJob>,
     images_dir: PathBuf,
@@ -302,6 +306,8 @@ impl PagesCtl {
         let ctl = PagesCtl {
             ui: ui.as_weak(),
             meta: None,
+            meta_failed: false,
+            core_retry: None,
             handle: None,
             store_tx,
             images_dir,
@@ -369,6 +375,35 @@ impl PagesCtl {
         self.meta = Some(meta);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
+    }
+
+    /// Arka uç kurulamadı (main.rs). Açık sayfa hata durumuna geçer.
+    pub fn set_meta_failed(&mut self) {
+        self.meta_failed = true;
+        self.route_changed();
+    }
+
+    pub fn set_core_retry(&mut self, f: std::rc::Rc<dyn Fn()>) {
+        self.core_retry = Some(f);
+    }
+
+    /// Ağ istemcisi hiç kurulamadıysa "Yeniden dene" arka ucu yeniden kurar.
+    /// Döndürülen `true`, yeniden kurulumun başladığını söyler (sonuç `set_meta` ile gelir).
+    fn retry_core(&mut self) -> bool {
+        if self.meta.is_some() || !self.meta_failed {
+            return false;
+        }
+        let Some(f) = self.core_retry.clone() else {
+            return false;
+        };
+        self.meta_failed = false;
+        if let Some(ui) = self.ui() {
+            ui.global::<HomeState>().set_status(0);
+            ui.global::<DetailState>().set_status(0);
+        }
+        self.detail_waiting = true;
+        f();
+        true
     }
 
     pub fn set_handle(&mut self, h: ControllerHandle) {
@@ -535,7 +570,14 @@ impl PagesCtl {
         }
         let Some(meta) = self.meta.clone() else {
             if let Some(ui) = self.ui() {
-                ui.global::<HomeState>().set_status(0);
+                let h = ui.global::<HomeState>();
+                if self.meta_failed {
+                    h.set_status(2);
+                    h.set_message("Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene.".into());
+                    h.set_shelves(vec_model(Vec::new()));
+                } else {
+                    h.set_status(0);
+                }
             }
             return;
         };
@@ -895,7 +937,11 @@ impl PagesCtl {
             self.palette_targets.clear();
             return;
         };
+        // Eski sorgunun sonuçları artık geçersiz: Enter bayat bir şarkıyı çalmasın.
         ps.set_status(1);
+        ps.set_items(vec_model(Vec::new()));
+        ps.set_selected(-1);
+        self.palette_targets.clear();
         let seq = self.palette_gen;
         self.palette_timer
             .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
@@ -1170,6 +1216,16 @@ impl PagesCtl {
         let Some(meta) = self.meta.clone() else {
             // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
             self.detail_waiting = true;
+            if self.meta_failed
+                && let Some(ui) = self.ui()
+            {
+                let d = ui.global::<DetailState>();
+                d.set_status(2);
+                d.set_message(
+                    "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
+                        .into(),
+                );
+            }
             return;
         };
         self.detail_waiting = false;
@@ -2074,8 +2130,13 @@ fn wire(ui: &AppWindow) {
     });
     pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
 
-    ui.global::<HomeState>()
-        .on_retry(|| with_pages(|p| p.load_home(true)));
+    ui.global::<HomeState>().on_retry(|| {
+        with_pages(|p| {
+            if !p.retry_core() {
+                p.load_home(true);
+            }
+        })
+    });
 
     let s = ui.global::<SearchState>();
     s.on_edited(|t| with_pages(|p| p.search_edited(t)));
@@ -2163,7 +2224,13 @@ fn wire(ui: &AppWindow) {
         })
     });
     d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
-    d.on_retry(|| with_pages(|p| p.reload_detail()));
+    d.on_retry(|| {
+        with_pages(|p| {
+            if !p.retry_core() {
+                p.reload_detail();
+            }
+        })
+    });
     d.on_rename(|| {
         with_pages(|p| {
             if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {

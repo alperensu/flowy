@@ -46,7 +46,11 @@ fn spawn_store_worker(store: Store) -> Sender<StoreJob> {
         .name("flowy-store".into())
         .spawn(move || {
             while let Ok(job) = rx.recv() {
-                job(&store);
+                // Bir işteki panik işçiyi öldürmesin; sonraki kayıt ve yüklemeler sürsün.
+                let run = std::panic::AssertUnwindSafe(|| job(&store));
+                if std::panic::catch_unwind(run).is_err() {
+                    warn("depo işi beklenmedik biçimde durdu".to_string());
+                }
             }
         });
     tx
@@ -83,6 +87,7 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 Err(e) => {
                     warn(format!("YouTube Music başlatılamadı: {e:#}"));
                     post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
+                    post_pages(|p| p.set_meta_failed());
                     return;
                 }
             };
@@ -92,6 +97,7 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
                     post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
+                    post_pages(|p| p.set_meta_failed());
                     return;
                 }
             };
@@ -167,7 +173,8 @@ fn sh_ui() -> Option<AppWindow> {
 
 /// Demo araması (ölçüm/ekran görüntüsü): sayfaların kalıcı ağ çalışma zamanında çalışır.
 async fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
-    match yt.search(q).await {
+    let q = q.to_string();
+    match flowy_app::meta::guarded(async move { yt.search(&q).await }).await {
         Ok(res) if !res.tracks.is_empty() => handle.send(AppCommand::PlayContext {
             tracks: res.tracks,
             start: 0,
@@ -377,6 +384,14 @@ fn main() {
         post(move |sh| sh.set_sidebar(pinned, lists));
     }));
 
+    {
+        let (store, dir) = (store.clone(), dirs.ytmusic.clone());
+        with_pages(|p| {
+            p.set_core_retry(std::rc::Rc::new(move || {
+                start_core(store.clone(), volume, dir.clone())
+            }))
+        });
+    }
     start_core(store, volume, dirs.ytmusic.clone());
 
     if store_error {
