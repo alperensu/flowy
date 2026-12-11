@@ -257,19 +257,22 @@ fn weak_songs(n: usize) -> Vec<flowy_plugin_api::Track> {
         .collect()
 }
 
+fn pos(r: &[flowy_plugin_api::Track], id: &str) -> usize {
+    r.iter().position(|t| t.id == id).unwrap()
+}
+
 #[test]
 fn ranking_lifts_matching_videos_above_weak_songs() {
     let videos = vec![
+        mk("zz", "Rastgele Video", "Kanal"),
         mk(
             "GSM8WGYuxpA",
             "Motive - Negatif Enerji (Official Audio)",
             "Furkan Karaca",
         ),
-        mk("zz", "Rastgele Video", "Kanal"),
     ];
     let r = merge_ranked("Motive Negatif Enerji", weak_songs(20), videos);
-    let pos = r.iter().position(|t| t.id == "GSM8WGYuxpA").unwrap();
-    assert!(pos < 3, "pos={pos}");
+    assert_eq!(pos(&r, "GSM8WGYuxpA"), 0);
 
     let videos = vec![mk(
         "4EMnqhiFdQI",
@@ -277,37 +280,129 @@ fn ranking_lifts_matching_videos_above_weak_songs() {
         "uhhh",
     )];
     let r = merge_ranked("motive die wanna savana", weak_songs(20), videos);
-    let pos = r.iter().position(|t| t.id == "4EMnqhiFdQI").unwrap();
-    assert!(pos < 3, "pos={pos}");
+    assert_eq!(pos(&r, "4EMnqhiFdQI"), 0);
 }
 
 #[test]
-fn ranking_keeps_official_song_first() {
-    let songs = vec![
-        mk("s1", "Gidiyorum", "Sezen Aksu"),
-        mk("s2", "Sorma", "Sezen Aksu"),
-    ];
-    let videos = vec![
-        mk("v1", "Sezen Aksu - Gidiyorum (Lyrics)", "Kanal"),
-        mk("v2", "Gidiyorum Sezen Aksu canli", "Baska"),
-    ];
+fn ranking_official_song_beats_official_audio_video() {
+    let mut songs = weak_songs(3);
+    songs.push(mk("s", "Gidiyorum", "Sezen Aksu")); // song rank 3
+    let videos = vec![mk("v", "Sezen Aksu - Gidiyorum (Official Audio)", "Kanal")]; // rank 0
     let r = merge_ranked("Sezen Aksu Gidiyorum", songs, videos);
-    assert_eq!(r[0].id, "s1");
+    assert_eq!(pos(&r, "s"), 0);
+    let r = merge_ranked(
+        "Gidiyorum",
+        vec![mk("s", "Gidiyorum", "Sezen Aksu - Topic")],
+        vec![mk("v", "Gidiyorum", "Baska Kanal - Topic")],
+    );
+    assert_eq!(pos(&r, "s"), 0);
 }
 
 #[test]
-fn ranking_penalizes_karaoke_unless_asked() {
-    let videos = || {
+fn ranking_karaoke_penalty_and_exemption() {
+    let build = || {
         vec![
-            mk("k", "Belki (Karaoke)", "Dedublüman"),
-            mk("o", "Belki", "Dedublüman"),
+            mk("b", "Belki", "Karaoke Band"),
+            mk("a", "Belki (Karaoke)", "Dedublüman"),
         ]
     };
-    let r = merge_ranked("Dedublüman Belki", vec![], videos());
-    assert_eq!(r[0].id, "o");
-    // Asked for karaoke: no penalty, YouTube order decides.
-    let r = merge_ranked("Dedublüman Belki karaoke", vec![], videos());
-    assert_eq!(r[0].id, "k");
+    // Query without the marker: the karaoke version loses.
+    let r = merge_ranked("Belki", vec![], build());
+    assert_eq!(pos(&r, "b"), 0);
+    // Query with the marker: only the exemption lets the karaoke version win here
+    // (without it, a would score 3 lower and lose to b).
+    let r = merge_ranked("Belki karaoke", vec![], build());
+    assert_eq!(pos(&r, "a"), 0);
+}
+
+#[test]
+fn ranking_marker_variants_and_cover_scope() {
+    // "lyric video" is exempted by a "lyrics" query and vice versa.
+    let vids = || {
+        vec![
+            mk("o", "Belki", "Dedublüman"),
+            mk("l", "Belki (Lyric Video)", "Dedublüman"),
+        ]
+    };
+    let r = merge_ranked("Belki Dedublüman", vec![], vids());
+    assert_eq!(pos(&r, "o"), 0);
+    let r = merge_ranked("Belki Dedublüman lyric", vec![], vids());
+    assert_eq!(pos(&r, "l"), 0);
+    // "cover" is a marker only in brackets / after " - ".
+    let r = merge_ranked(
+        "Cover Me Up",
+        vec![],
+        vec![
+            mk("w", "Zzz", "Qqq"),
+            mk("c", "Cover Me Up", "Jason Isbell"),
+        ],
+    );
+    assert_eq!(pos(&r, "c"), 0);
+    let r = merge_ranked(
+        "Belki",
+        vec![],
+        vec![mk("a", "Belki (Cover)", "X"), mk("b", "Belki", "Y")],
+    );
+    assert_eq!(pos(&r, "b"), 0);
+    let r = merge_ranked(
+        "Belki",
+        vec![],
+        vec![mk("a", "Belki 1 Hours", "X"), mk("b", "Belki", "Y")],
+    );
+    assert_eq!(pos(&r, "b"), 0);
+}
+
+#[test]
+fn ranking_whole_tokens_only() {
+    let r = merge_ranked(
+        "love",
+        vec![],
+        vec![
+            mk("g", "Glove Story", "Kanal"),
+            mk("l", "Love Story", "Kanal2"),
+        ],
+    );
+    assert_eq!(pos(&r, "l"), 0);
+}
+
+#[test]
+fn ranking_turkish_fold_matches_ascii_query() {
+    let r = merge_ranked(
+        "isiklar sondu",
+        weak_songs(5),
+        vec![mk("t", "Işıklar Söndü", "Ezhel")],
+    );
+    assert_eq!(pos(&r, "t"), 0);
+}
+
+#[test]
+fn ranking_empty_query_keeps_order() {
+    let songs = vec![mk("s1", "A", "X"), mk("s2", "B", "X")];
+    let videos = vec![mk("v1", "C", "Y"), mk("v2", "D", "Y")];
+    for q in ["", "  ", "!!! ..."] {
+        let r = merge_ranked(q, songs.clone(), videos.clone());
+        let ids: Vec<_> = r.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["s1", "s2", "v1", "v2"]);
+    }
+}
+
+#[test]
+fn ranking_handles_large_lists_and_long_queries() {
+    let songs: Vec<_> = (0..60)
+        .map(|i| mk(&format!("s{i}"), &format!("Sarki {i}"), "A"))
+        .collect();
+    let mut videos: Vec<_> = (0..60)
+        .map(|i| mk(&format!("v{i}"), &format!("Video {i}"), "B"))
+        .collect();
+    videos.push(mk(
+        "hit",
+        "bir iki uc dort bes alti yedi sekiz dokuz on",
+        "Kanal",
+    ));
+    let q = "bir iki uc dort bes alti yedi sekiz dokuz on onbir oniki onuc ondort onbes";
+    let r = merge_ranked(q, songs, videos);
+    assert_eq!(r.len(), 121);
+    assert_eq!(pos(&r, "hit"), 0);
 }
 
 #[test]

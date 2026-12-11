@@ -92,11 +92,14 @@ fn strip_feat_brackets(s: &str) -> String {
                     out.push(' ');
                 }
                 close = None;
+                group.clear();
             }
             (Some(_), c) => group.push(c),
         }
     }
-    out.push_str(&group); // unclosed bracket: keep its text
+    if close.is_some() {
+        out.push_str(&group); // unclosed bracket: keep its text
+    }
     out
 }
 
@@ -159,7 +162,8 @@ fn tokens(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Token sequences that mark a lower-quality variant of a track.
+/// Token sequences that mark a lower-quality variant of a track (tokens are normalized by
+/// [`canon_marker_tokens`] first: `lyric` -> `lyrics`, `hours` -> `hour`).
 const BAD_MARKERS: &[&[&str]] = &[
     &["karaoke"],
     &["cover"],
@@ -172,82 +176,173 @@ const BAD_MARKERS: &[&[&str]] = &[
     &["reverb"],
     &["1", "hour"],
     &["lyrics"],
-    &["lyric"],
 ];
 
-fn has_seq(hay: &[String], seq: &[&str]) -> bool {
-    hay.windows(seq.len())
-        .any(|w| w.iter().zip(seq).all(|(a, b)| a == b))
+fn canon_marker_tokens(tokens: &[String]) -> Vec<String> {
+    tokens
+        .iter()
+        .map(|t| match t.as_str() {
+            "lyric" => "lyrics".to_string(),
+            "hours" => "hour".to_string(),
+            _ => t.clone(),
+        })
+        .collect()
 }
 
-/// Relevance of `t` to the query (higher is better): token coverage of the query in
-/// title + artists, exact/near title match, artist match, a small bonus for official
-/// songs and "official audio"/Topic uploads, and a penalty for karaoke/cover/sped up/...
-/// variants unless the query asks for them.
-fn relevance(q_tokens: &[String], t: &Track, is_song: bool) -> f64 {
-    if q_tokens.is_empty() {
-        return 0.0;
-    }
-    let t_tokens = tokens(&t.title);
-    let artists: Vec<String> = t.artists.iter().map(|a| artist_key(&a.name)).collect();
-    let mut hay = t_tokens.clone();
-    for a in &t.artists {
-        hay.extend(tokens(&a.name));
-    }
-    let joined = hay.join(" ");
-    let hit = q_tokens
-        .iter()
-        .filter(|q| hay.contains(q) || (q.len() >= 4 && joined.contains(q.as_str())))
-        .count();
-    let mut score = 10.0 * hit as f64 / q_tokens.len() as f64;
+fn has_seq(hay: &[String], seq: &[&str]) -> bool {
+    !seq.is_empty()
+        && hay
+            .windows(seq.len())
+            .any(|w| w.iter().zip(seq).all(|(a, b)| a == b))
+}
 
-    let q_key = q_tokens.concat();
-    let title = title_key(&t.title);
-    if !title.is_empty() {
-        if title == q_key {
+/// Whether `needle` occurs in `hay` as a run of whole tokens.
+fn contains_run(hay: &[String], needle: &[String]) -> bool {
+    !needle.is_empty()
+        && hay
+            .windows(needle.len())
+            .any(|w| w.iter().zip(needle).all(|(a, b)| a == b))
+}
+
+fn char_len(tokens: &[String]) -> usize {
+    tokens.iter().map(|t| t.chars().count()).sum()
+}
+
+/// Tokens of bracketed groups and of the part after the last " - ": the only places where
+/// the word "cover" marks a cover version rather than being part of a proper noun.
+fn cover_zone_tokens(title: &str) -> Vec<String> {
+    let mut zone = String::new();
+    let mut depth = 0usize;
+    for c in title.chars() {
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                zone.push(' ');
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            c if depth > 0 => zone.push(c),
+            _ => {}
+        }
+    }
+    for sep in [" - ", " \u{2013} "] {
+        if let Some((_, rest)) = title.rsplit_once(sep) {
+            zone.push(' ');
+            zone.push_str(rest);
+        }
+    }
+    tokens(&zone)
+}
+
+/// Title tokens without a trailing "feat./ft." credit or featuring brackets.
+fn clean_title_tokens(title: &str) -> Vec<String> {
+    let s = strip_feat_brackets(title);
+    let lower = s.to_lowercase();
+    let cut = [" feat.", " feat ", " ft.", " ft ", " featuring "]
+        .iter()
+        .filter_map(|k| lower.find(k))
+        .min();
+    match cut {
+        Some(i) if s.is_char_boundary(i) => tokens(&s[..i]),
+        _ => tokens(&s),
+    }
+}
+
+const SONG_BONUS: f64 = 1.5;
+const OFFICIAL_BONUS: f64 = 0.3;
+const MAX_RANK_PENALTY: f64 = 0.5;
+
+/// Relevance of `t` to the query (higher is better). Everything is matched on whole folded
+/// tokens: coverage of the distinct query tokens in title + artists (0..10, a ratio so
+/// query length does not matter), exact (+4) or near-exact (+2) title match, an artist-name
+/// match (+1.5), a bonus for official songs (above the "official audio"/Topic bonus, so
+/// the song wins over the same recording uploaded as a video), and a penalty for
+/// karaoke/cover/sped up/... variants unless the query asks for them.
+fn relevance(q_tokens: &[String], t: &Track, is_song: bool) -> f64 {
+    let mut q_set: Vec<&String> = q_tokens.iter().collect();
+    q_set.sort();
+    q_set.dedup();
+
+    let t_tokens = tokens(&t.title);
+    let title = clean_title_tokens(&t.title);
+    let artists: Vec<Vec<String>> = t
+        .artists
+        .iter()
+        .map(|a| tokens(a.name.trim().trim_end_matches(" - Topic")))
+        .collect();
+    let mut hay = t_tokens.clone();
+    hay.extend(artists.iter().flatten().cloned());
+    let hit = q_set.iter().filter(|q| hay.contains(*q)).count();
+    let mut score = 10.0 * hit as f64 / q_set.len() as f64;
+
+    if !title.is_empty() && char_len(&title) >= 3 {
+        let artist_title = artists.first().map(|a| [a.clone(), title.clone()].concat());
+        let title_artist = artists.first().map(|a| [title.clone(), a.clone()].concat());
+        if title == q_tokens
+            || artist_title.is_some_and(|x| x == q_tokens)
+            || title_artist.is_some_and(|x| x == q_tokens)
+        {
             score += 4.0;
-        } else if title.len() >= 3 && (q_key.contains(&title) || title.contains(&q_key)) {
+        } else if contains_run(q_tokens, &title) || contains_run(&title, q_tokens) {
             score += 2.0;
         }
     }
     if artists
         .iter()
-        .any(|a| a.len() >= 2 && q_key.contains(a.as_str()))
+        .any(|a| char_len(a) >= 2 && contains_run(q_tokens, a))
     {
         score += 1.5;
     }
     if is_song {
-        score += 0.5;
+        score += SONG_BONUS;
     }
-    let lower = t.title.to_lowercase();
-    if lower.contains("official audio") || t.artists.iter().any(|a| a.name.ends_with(" - Topic")) {
-        score += 0.3;
-    }
-    if BAD_MARKERS
-        .iter()
-        .any(|m| has_seq(&t_tokens, m) && !has_seq(q_tokens, m))
+    if t.title.to_lowercase().contains("official audio")
+        || t.artists.iter().any(|a| a.name.ends_with(" - Topic"))
     {
+        score += OFFICIAL_BONUS;
+    }
+
+    let q_canon = canon_marker_tokens(q_tokens);
+    let t_canon = canon_marker_tokens(&t_tokens);
+    let cover_zone = canon_marker_tokens(&cover_zone_tokens(&t.title));
+    let penalized = BAD_MARKERS.iter().any(|m| {
+        let hay = if m == &["cover"] {
+            &cover_zone
+        } else {
+            &t_canon
+        };
+        has_seq(hay, m) && !has_seq(&q_canon, m)
+    });
+    if penalized {
         score -= 3.0;
     }
     score
 }
 
-/// Dedupes like [`merge_tracks`], then orders every candidate by relevance to `query`
-/// (score minus a small penalty for YouTube's own rank within its category, which also
-/// breaks ties in YouTube's order). Songs and videos compete on equal terms, so a video
-/// that matches the query exactly outranks unrelated songs.
+/// Dedupes like [`merge_tracks`], then orders every candidate by relevance to `query`.
+/// YouTube's own rank inside its category only breaks near-ties (a penalty normalized to at
+/// most 0.5). Songs and videos compete on equal terms, so a video that matches the query
+/// exactly outranks unrelated songs. A query without letters or digits keeps the plain
+/// songs-then-videos order.
 pub fn merge_ranked(query: &str, songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
     let n_songs = songs.len();
     let merged = merge_tracks(songs, videos);
     let q_tokens = tokens(query);
+    if q_tokens.is_empty() {
+        return merged;
+    }
+    let n_videos = merged.len() - n_songs;
     let mut scored: Vec<(f64, Track)> = merged
         .into_iter()
         .enumerate()
         .map(|(i, t)| {
             let is_song = i < n_songs;
-            let rank = if is_song { i } else { i - n_songs };
-            let score = relevance(&q_tokens, &t, is_song) - 0.02 * rank as f64;
-            (score, t)
+            let (rank, len) = if is_song {
+                (i, n_songs)
+            } else {
+                (i - n_songs, n_videos)
+            };
+            let penalty = MAX_RANK_PENALTY * rank as f64 / len.max(1) as f64;
+            (relevance(&q_tokens, &t, is_song) - penalty, t)
         })
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
