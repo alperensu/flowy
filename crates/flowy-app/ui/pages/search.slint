@@ -1,13 +1,28 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
-import { SearchState } from "../state.slint";
+import { SearchState, Pages } from "../state.slint";
+import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TextField, SectionTitle } from "../components/page_parts.slint";
 
 component SuggestionRow inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    // Klavye gezinmesi için liste adı, sıra ve satır sayısı.
+    in property <string> list;
+    in property <int> index;
+    in property <int> count;
+    out property <bool> focused: kf.has-focus;
     callback clicked;
+    property <int> focus-tick: Pages.focus-tick;
+    changed focus-tick => { root.take-focus(); }
+    init => { root.take-focus(); }
+    function take-focus() {
+        if Pages.wants-focus(root.list, root.index) {
+            Pages.focus-pending = false;
+            kf.focus();
+        }
+    }
     height: 40px;
     border-radius: 8px;
     background: ta.has-hover ? Theme.hover : transparent;
@@ -35,12 +50,24 @@ component SuggestionRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
+    kf := KeyFocus {
+        arrows: true;
+        activate => { root.clicked(); }
+        step(d) => {
+            if root.index + d >= 0 && root.index + d < root.count {
+                Pages.request-focus(root.list, root.index + d);
+            }
+        }
+    }
 }
 
 // Ara: yazarken öneriler (250 ms gecikmeli), Enter ile sonuçlar, son aramalar.
 export component SearchPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
-    property <bool> typing: field.has-focus && SearchState.suggestions.length > 0;
+    // Öneriler metin kutusu ya da bir öneri satırı odaktayken görünür (Tab/ok ile önerilere inilir).
+    property <bool> sugg-focus;
+    property <bool> typing: (field.has-focus || root.sugg-focus) && SearchState.suggestions.length > 0;
+
 
     init => { field.focus-input(); }
     // Rust odak ister (sayfa açılınca).
@@ -72,10 +99,14 @@ export component SearchPage inherits Rectangle {
         // Öneriler (yazarken)
         if root.typing: VerticalLayout {
             spacing: 2px;
-            for s in SearchState.suggestions: SuggestionRow {
+            for s[i] in SearchState.suggestions: SuggestionRow {
                 text: s;
                 icon: @image-url("../icons/search.svg");
+                list: "suggest";
+                index: i;
+                count: SearchState.suggestions.length;
                 clicked => { SearchState.submit(s); }
+                changed focused => { root.sugg-focus = self.focused; }
             }
             Rectangle { vertical-stretch: 1; }
         }
@@ -94,11 +125,20 @@ export component SearchPage inherits Rectangle {
                     clicked => { SearchState.clear-recent(); }
                 }
             }
-            if SearchState.recent.length > 0: ListView {
+            if SearchState.recent.length > 0: recent-list := ListView {
                 vertical-stretch: 1;
-                for r in SearchState.recent: SuggestionRow {
+                property <int> focus-tick: Pages.focus-tick;
+                changed focus-tick => {
+                    if Pages.focus-pending && Pages.focus-list == "recent" {
+                        self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+                    }
+                }
+                for r[i] in SearchState.recent: SuggestionRow {
                     text: r;
                     icon: @image-url("../icons/history.svg");
+                    list: "recent";
+                    index: i;
+                    count: SearchState.recent.length;
                     clicked => { SearchState.submit(r); }
                 }
             }
@@ -159,13 +199,20 @@ export component SearchPage inherits Rectangle {
                 }
             }
 
-            if SearchState.tab == 0 && SearchState.tracks.length > 0: ListView {
+            if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {
                 vertical-stretch: 1;
+                property <int> focus-tick: Pages.focus-tick;
+                changed focus-tick => {
+                    if Pages.focus-pending && Pages.focus-list == "search" {
+                        self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+                    }
+                }
                 for t[i] in SearchState.tracks: VerticalLayout {
                     TrackTableRow {
                         track: t;
                         list: "search";
                         index: i;
+                        count: SearchState.tracks.length;
                         show-album: !root.narrow;
                     }
                     if i == SearchState.tracks.length - 1 && SearchState.more-status != 0: HorizontalLayout {

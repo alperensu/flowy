@@ -1,4 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
 
 // Yuvarlak ikon düğmesi. `active` açık durumu (karıştır, tekrar, beğen) vurgu rengiyle gösterir.
 export component IconButton inherits Rectangle {
@@ -8,6 +9,8 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> show-dot: false;
     in property <string> label;
+    // Tab sırasına girsin mi (satır kendi tuşlarını sunuyorsa kapatılır).
+    in property <bool> tab-stop: true;
     callback clicked;
 
     width: 32px;
@@ -45,6 +48,13 @@ export component IconButton inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
+
+    KeyFocus {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
 }
 
 // Ana oynat/duraklat düğmesi: açık dolgu, koyu ikon.
@@ -78,6 +88,12 @@ export component PlayButton inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
+
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
 }
 
 // Metinli hap düğme (ayarlar, iletişim kutuları).
@@ -110,5 +126,10 @@ export component PillButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.clicked(); }
     }
 }

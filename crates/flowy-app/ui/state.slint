@@ -72,6 +72,12 @@ export struct MenuEntry {
     label: string,
     action: int,
     enabled: bool,
+    // Simge adı (overlays.slint'teki eşleme); boşsa simgesiz.
+    icon: string,
+    // Grup: önceki girişten farklıysa araya ayırıcı çizilir.
+    group: int,
+    // Yıkıcı eylem (sil, listeden çıkar): kırmızımsı gösterilir.
+    danger: bool,
 }
 
 // Hızlı arama paleti satırı.
@@ -145,6 +151,21 @@ export global AppState {
 export global Pages {
     // Çalan şarkının anahtarı (satır vurgusu).
     in-out property <string> playing-key;
+    // Klavyeyle satır gezinme: satır ok tuşuyla komşusunu ister; listeyi barındıran sayfa o
+    // satırı görünür yapar (sanal listede yoksa oluşur), satır odağı alır.
+    in-out property <string> focus-list;
+    in-out property <int> focus-index: -1;
+    in-out property <int> focus-tick;
+    in-out property <bool> focus-pending;
+    public function request-focus(list: string, index: int) {
+        self.focus-list = list;
+        self.focus-index = index;
+        self.focus-pending = true;
+        self.focus-tick += 1;
+    }
+    public function wants-focus(list: string, index: int) -> bool {
+        self.focus-pending && self.focus-list == list && self.focus-index == index
+    }
     // Satır/kart görünür oldu: küçük resim iste (url, piksel).
     callback want-art(string, int);
     // Kuyruk çekmecesi ve palet satırları: sayfa değişince iptal edilmeyen istek.
@@ -273,6 +294,8 @@ export global MenuState {
     in-out property <length> y;
     in-out property <string> title;
     in-out property <[MenuEntry]> entries;
+    // Menü klavyeyle açıldı: ilk etkin giriş odak alır.
+    in-out property <bool> keyboard;
     callback activate(int);
     callback close();
 }

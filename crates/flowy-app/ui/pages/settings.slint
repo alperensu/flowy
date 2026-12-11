@@ -2,6 +2,7 @@ import { Theme, Motion, Settings } from "../theme.slint";
 import { SettingsState, AppState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, SectionTitle } from "../components/page_parts.slint";
 
 // Aç/kapa anahtarı.
@@ -30,6 +31,11 @@ component Toggle inherits Rectangle {
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.toggled(!root.on); }
+    }
+
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.toggled(!root.on); }
     }
 }
 
@@ -138,20 +144,23 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: Theme.sp-12;
                         width: root.narrow ? 180px : 260px;
-                        Slider {
-                            y: (parent.height - self.height) / 2;
-                            value: SettingsState.crossfade / 12;
-                            label: "Geçiş süresi";
-                            moved(v) => { SettingsState.crossfade-moved(v * 12); }
-                            released(v) => { SettingsState.crossfade-released(v * 12); }
-                        }
+                        // Değer solda: 0'da "Kapalı" kaydırıcıdan önce okunur.
                         Text {
                             width: 48px;
                             text: SettingsState.crossfade-text;
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
-                            horizontal-alignment: right;
+                            horizontal-alignment: left;
                             vertical-alignment: center;
+                        }
+                        Slider {
+                            y: (parent.height - self.height) / 2;
+                            value: SettingsState.crossfade / 12;
+                            label: "Geçiş süresi";
+                            always-knob: true;
+                            key-step: 1 / 12;
+                            moved(v) => { SettingsState.crossfade-moved(v * 12); }
+                            released(v) => { SettingsState.crossfade-released(v * 12); }
                         }
                     }
                 }

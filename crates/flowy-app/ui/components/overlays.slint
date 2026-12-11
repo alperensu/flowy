@@ -1,33 +1,91 @@
 import { Theme, Motion } from "../theme.slint";
-import { MenuState, DialogState } from "../state.slint";
+import { MenuState, DialogState, Pages, MenuEntry } from "../state.slint";
+import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
 
 component MenuItemRow inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
+    in property <MenuEntry> entry;
+    in property <int> index;
+    in property <int> count;
+    property <bool> enabled: root.entry.enabled;
+    property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? #ff8a80 : Theme.text;
     callback clicked;
     height: 34px;
     border-radius: 8px;
-    background: root.enabled && ta.has-hover ? Theme.pressed : transparent;
+    background: root.enabled && ta.has-hover ? (root.entry.danger ? #ff5a5024 : Theme.pressed) : transparent;
     animate background { duration: Theme.anim-fast; easing: Motion.ease; }
     accessible-role: button;
-    accessible-label: root.text;
+    accessible-label: root.entry.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
-    Text {
+
+    property <int> focus-tick: Pages.focus-tick;
+    changed focus-tick => { root.take-focus(); }
+    init => {
+        // Klavyeyle açılan menüde ilk giriş odak alır.
+        if MenuState.keyboard && root.index == 0 {
+            kf.focus();
+        }
+        root.take-focus();
+    }
+    function take-focus() {
+        if Pages.wants-focus("menu", root.index) {
+            Pages.focus-pending = false;
+            kf.focus();
+        }
+    }
+
+    if root.entry.icon != "": Image {
         x: 12px;
-        width: root.width - 24px;
-        text: root.text;
+        width: 16px;
+        height: 16px;
+        colorize: root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3);
+        source: root.entry.icon == "list-plus" ? @image-url("../icons/list-plus.svg")
+            : root.entry.icon == "skip-forward" ? @image-url("../icons/skip-forward.svg")
+            : root.entry.icon == "plus" ? @image-url("../icons/plus.svg")
+            : root.entry.icon == "heart" ? @image-url("../icons/heart.svg")
+            : root.entry.icon == "heart-fill" ? @image-url("../icons/heart-fill.svg")
+            : root.entry.icon == "radio" ? @image-url("../icons/radio.svg")
+            : root.entry.icon == "user-round" ? @image-url("../icons/user-round.svg")
+            : root.entry.icon == "disc-album" ? @image-url("../icons/disc-album.svg")
+            : root.entry.icon == "trash-2" ? @image-url("../icons/trash-2.svg")
+            : root.entry.icon == "pin" ? @image-url("../icons/pin.svg")
+            : root.entry.icon == "pin-off" ? @image-url("../icons/pin-off.svg")
+            : root.entry.icon == "pencil" ? @image-url("../icons/pencil.svg")
+            : root.entry.icon == "folder" ? @image-url("../icons/folder.svg")
+            : root.entry.icon == "library-big" ? @image-url("../icons/library-big.svg")
+            : @image-url("../icons/list-music.svg");
+    }
+    Text {
+        x: root.entry.icon != "" ? 38px : 12px;
+        width: root.width - self.x - 12px;
+        text: root.entry.label;
         font-size: Theme.fs-13;
-        color: root.enabled ? Theme.text : Theme.text-3;
+        color: root.fg;
         vertical-alignment: center;
         overflow: elide;
     }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.clicked(); }
+        clicked => {
+            MenuState.keyboard = false;
+            root.clicked();
+        }
+    }
+    kf := KeyFocus {
+        arrows: true;
+        activate => {
+            if root.enabled {
+                // Ardından açılan menü (liste seçimi, klasör) de klavyeyle sürsün.
+                MenuState.keyboard = true;
+                root.clicked();
+            }
+        }
+        step(d) => {
+            Pages.request-focus("menu", Math.mod(root.index + d + root.count, root.count));
+        }
     }
 }
 
@@ -81,10 +139,23 @@ export component ContextMenu inherits Rectangle {
                 x: 12px;
                 width: parent.width - 24px;
             }
-            for e in MenuState.entries: MenuItemRow {
-                text: e.label;
-                enabled: e.enabled;
-                clicked => { MenuState.activate(e.action); }
+            for e[i] in MenuState.entries: VerticalLayout {
+                // Grup değişince ince ayırıcı.
+                if i > 0 && MenuState.entries[i - 1].group != e.group: Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 1px;
+                        background: #ffffff14;
+                    }
+                }
+                MenuItemRow {
+                    entry: e;
+                    index: i;
+                    count: MenuState.entries.length;
+                    clicked => { MenuState.activate(e.action); }
+                }
             }
         }
     }

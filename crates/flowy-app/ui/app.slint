@@ -66,6 +66,11 @@ export component AppWindow inherits Window {
                 MenuState.close();
                 return accept;
             }
+            // Esc kuyruk çekmecesini kapatır (palet ve iletişim kutusu kendi Esc'lerini alır).
+            if e.text == Key.Escape && AppState.queue-open && !PaletteState.open && !DialogState.open {
+                AppState.queue-open = false;
+                return accept;
+            }
             reject
         }
     

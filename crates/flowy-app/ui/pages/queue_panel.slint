@@ -2,6 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
 import { IconButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
 
 component SectionHead inherits Text {
     font-size: Theme.fs-12;
@@ -36,10 +37,20 @@ component QueueRow inherits Rectangle {
 
     height: 52px;
 
+    property <int> focus-tick: Pages.focus-tick;
+    changed focus-tick => { root.take-focus(); }
+    function take-focus() {
+        if Pages.wants-focus("queue", root.index) {
+            Pages.focus-pending = false;
+            kf.focus();
+        }
+    }
+
     init => {
         if root.item.art-url != "" && root.item.art.width == 0 {
             Pages.want-art-sticky(root.item.art-url, 72);
         }
+        root.take-focus();
     }
     changed item => {
         if root.item.art-url != "" && root.item.art.width == 0 {
@@ -148,10 +159,42 @@ component QueueRow inherits Rectangle {
                         icon-size: 16px;
                         label: "Kuyruktan kaldır";
                         opacity: row-ta.has-hover ? 1 : 0;
+                        tab-stop: false;
                         clicked => { AppState.queue-remove(root.index); }
                     }
                 }
             }
+        }
+    }
+
+    // Klavye: oklar komşu satır, Alt+yukarı/aşağı satırı taşır, Delete kuyruktan kaldırır.
+    kf := KeyFocus {
+        radius: 10px;
+        arrows: true;
+        step(d) => {
+            if root.index + d >= 0 && root.index + d < root.count {
+                Pages.request-focus("queue", root.index + d);
+            }
+        }
+        other(e) => {
+            if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
+                if to >= 0 && to < root.count {
+                    root.moved(root.index, to);
+                    Pages.request-focus("queue", to);
+                }
+                return accept;
+            }
+            if e.text == Key.Delete || e.text == Key.Backspace {
+                if root.index + 1 < root.count {
+                    Pages.request-focus("queue", root.index);
+                } else if root.index > 0 {
+                    Pages.request-focus("queue", root.index - 1);
+                }
+                AppState.queue-remove(root.index);
+                return accept;
+            }
+            reject
         }
     }
 }
@@ -235,6 +278,10 @@ export component QueuePanel inherits VerticalLayout {
             accessible-role: button;
             accessible-label: "Kuyruğu temizle";
             accessible-action-default => { AppState.queue-clear(); }
+            KeyFocus {
+                radius: 14px;
+                activate => { AppState.queue-clear(); }
+            }
         }
     }
 
@@ -257,6 +304,12 @@ export component QueuePanel inherits VerticalLayout {
 
     list := ListView {
         vertical-stretch: 1;
+        property <int> focus-tick: Pages.focus-tick;
+        changed focus-tick => {
+            if Pages.focus-pending && Pages.focus-list == "queue" {
+                self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+            }
+        }
         for item[i] in AppState.queue: VerticalLayout {
             if i == 0 && AppState.queue-manual > 0: SectionHead {
                 text: "Sıradakiler";

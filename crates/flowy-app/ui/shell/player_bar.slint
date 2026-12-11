@@ -3,6 +3,7 @@ import { AppState, Page } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
+import { KeyFocus } from "../components/focus.slint";
 
 component TimeLabel inherits Text {
     width: 44px;
@@ -88,6 +89,11 @@ export component PlayerBar inherits GlassPanel {
                         enabled: root.has && AppState.now.artist-id != "";
                         mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                         clicked => { AppState.navigate(Page.artist, AppState.now.artist-id); }
+                    }
+                    KeyFocus {
+                        enabled: artist-ta.enabled;
+                        radius: 4px;
+                        activate => { AppState.navigate(Page.artist, AppState.now.artist-id); }
                     }
                 }
             }

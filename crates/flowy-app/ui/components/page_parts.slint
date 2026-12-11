@@ -1,7 +1,8 @@
 import { Theme, Motion } from "../theme.slint";
-import { Pages, CardItem, Shelf, TrackRow } from "../state.slint";
+import { Pages, CardItem, Shelf, TrackRow, MenuState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
+import { KeyFocus } from "focus.slint";
 
 // Sayfa başlığı (40 px) ve isteğe bağlı alt satır.
 export component PageTitle inherits VerticalLayout {
@@ -84,6 +85,12 @@ export component ActionButton inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
+
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
 }
 
 // Filtre/sekme çipi.
@@ -113,6 +120,11 @@ export component Chip inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.clicked(); }
     }
 }
 
@@ -351,9 +363,19 @@ export component TrackTableRow inherits Rectangle {
     in property <TrackRow> track;
     in property <string> list;
     in property <int> index;
+    // Listedeki satır sayısı (ok tuşuyla gezinmede sınır).
+    in property <int> count;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
+    property <int> focus-tick: Pages.focus-tick;
+    changed focus-tick => { root.take-focus(); }
+    function take-focus() {
+        if Pages.wants-focus(root.list, root.index) {
+            Pages.focus-pending = false;
+            kf.focus();
+        }
+    }
     // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
     property <bool> hot: ta.has-hover;
 
@@ -369,6 +391,7 @@ export component TrackTableRow inherits Rectangle {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
             Pages.want-art(root.track.art-url, 72);
         }
+        root.take-focus();
     }
     changed track => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
@@ -380,6 +403,7 @@ export component TrackTableRow inherits Rectangle {
         double-clicked => { Pages.play-row(root.list, root.index); }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                MenuState.keyboard = false;
                 Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -515,12 +539,38 @@ export component TrackTableRow inherits Rectangle {
                 icon-size: 16px;
                 label: "Diğer seçenekler";
                 opacity: root.hot ? 1 : 0;
+                tab-stop: false;
                 clicked => {
+                    MenuState.keyboard = false;
                     Pages.row-menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
         }
     }
+    }
+
+    // Enter/Space çalar, Menü tuşu / Shift+F10 bağlam menüsü, oklar komşu satır, L beğenir.
+    kf := KeyFocus {
+        radius: Theme.r-cover-s + 2px;
+        arrows: true;
+        has-menu: true;
+        activate => { Pages.play-row(root.list, root.index); }
+        menu => {
+            MenuState.keyboard = true;
+            Pages.row-menu(root.list, root.index, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
+        }
+        step(d) => {
+            if root.index + d >= 0 && root.index + d < root.count {
+                Pages.request-focus(root.list, root.index + d);
+            }
+        }
+        other(e) => {
+            if !e.modifiers.control && !e.modifiers.alt && (e.text == "l" || e.text == "L") {
+                Pages.row-like(root.list, root.index);
+                return accept;
+            }
+            reject
+        }
     }
 }
 

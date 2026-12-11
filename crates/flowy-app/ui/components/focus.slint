@@ -1,0 +1,48 @@
+import { Theme } from "../theme.slint";
+
+// Klavye odağı. Etkileşimli bileşenin SON çocuğu olarak konur (halka üstte çizilsin diye) ve
+// bileşeni kaplar. Tab/Shift+Tab ile odaklanır; Enter ve Space `activate`, Menü tuşu ve
+// Shift+F10 `menu`, yukarı/aşağı ok `step(-1 | 1)` çağırır (`arrows` açıksa). Fareyle tıklamak
+// odağı çalmaz (metin kutusundaki odak korunur); halka yalnız klavye odağında görünür.
+export component KeyFocus inherits FocusScope {
+    in property <length> radius: 8px;
+    in property <bool> arrows: false;
+    in property <bool> has-menu: false;
+    callback activate();
+    callback menu();
+    callback step(int);
+    // Diğer tuşlar (ör. Alt+ok ile taşıma, Delete): kabul edilmezse üst öğeye geçer.
+    callback other(KeyEvent) -> EventResult;
+    other(e) => { reject }
+
+    focus-on-click: false;
+    key-pressed(e) => {
+        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || e.text == " ") {
+            root.activate();
+            return accept;
+        }
+        if root.has-menu && (e.text == Key.Menu || (e.modifiers.shift && e.text == Key.F10)) {
+            root.menu();
+            return accept;
+        }
+        if root.arrows && !e.modifiers.alt && !e.modifiers.control && e.text == Key.DownArrow {
+            root.step(1);
+            return accept;
+        }
+        if root.arrows && !e.modifiers.alt && !e.modifiers.control && e.text == Key.UpArrow {
+            root.step(-1);
+            return accept;
+        }
+        root.other(e)
+    }
+
+    if root.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: root.radius + 2px;
+    }
+}

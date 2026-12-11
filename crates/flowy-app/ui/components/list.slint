@@ -1,4 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
 
 // Liste satırı: küçük kapak (isteğe bağlı), başlık, alt başlık, sağda ek metin.
 export component ListRow inherits Rectangle {
@@ -71,5 +72,10 @@ export component ListRow inherits Rectangle {
     ta := TouchArea {
         clicked => { root.clicked(); }
         double-clicked => { root.double-clicked(); }
+    }
+
+    KeyFocus {
+        radius: Theme.r-cover-s + 2px;
+        activate => { root.clicked(); }
     }
 }

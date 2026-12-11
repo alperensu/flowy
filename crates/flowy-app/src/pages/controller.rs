@@ -1581,30 +1581,30 @@ impl PagesCtl {
     }
 
     fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
-        let e = |label: &str, action: i32| MenuEntry {
+        let e = |label: &str, action: i32, icon: &str, group: i32| MenuEntry {
             label: label.into(),
             action,
             enabled: true,
+            icon: icon.into(),
+            group,
+            danger: action == CARD_DELETE,
         };
         let entries = match card.kind.as_str() {
             "local" => {
                 let pinned = card.pinned;
                 vec![
-                    e(
-                        if pinned {
-                            "Sabitlemeyi kaldır"
-                        } else {
-                            "Sabitle"
-                        },
-                        CARD_PIN,
-                    ),
-                    e("Yeniden adlandır", CARD_RENAME),
-                    e("Klasöre taşı", CARD_MOVE),
-                    e("Sil", CARD_DELETE),
+                    if pinned {
+                        e("Sabitlemeyi kaldır", CARD_PIN, "pin-off", 0)
+                    } else {
+                        e("Sabitle", CARD_PIN, "pin", 0)
+                    },
+                    e("Yeniden adlandır", CARD_RENAME, "pencil", 0),
+                    e("Klasöre taşı", CARD_MOVE, "folder", 0),
+                    e("Sil", CARD_DELETE, "trash-2", 1),
                 ]
             }
             "album" | "artist" if card.pinned => {
-                vec![e("Sabitlemeyi kaldır", CARD_PIN)]
+                vec![e("Sabitlemeyi kaldır", CARD_PIN, "pin-off", 0)]
             }
             _ => return,
         };
@@ -1716,11 +1716,17 @@ impl PagesCtl {
                     label: "Yeni çalma listesi…".into(),
                     action: PICK_NEW,
                     enabled: true,
+                    icon: "plus".into(),
+                    group: 0,
+                    danger: false,
                 }];
                 entries.extend(lists.iter().enumerate().map(|(i, (_, n))| MenuEntry {
                     label: n.as_str().into(),
                     action: PICK_BASE + i as i32,
                     enabled: true,
+                    icon: "list-music".into(),
+                    group: 1,
+                    danger: false,
                 }));
                 p.open_menu(
                     MenuCtx::PickPlaylist { tracks, lists },
@@ -1787,12 +1793,18 @@ impl PagesCtl {
                                 label: "Klasör dışına".into(),
                                 action: FOLDER_NONE,
                                 enabled: true,
+                                icon: "library-big".into(),
+                                group: 0,
+                                danger: false,
                             }];
                             entries.extend(folders.iter().enumerate().map(|(i, (_, name))| {
                                 MenuEntry {
                                     label: name.as_str().into(),
                                     action: FOLDER_BASE + i as i32,
                                     enabled: true,
+                                    icon: "folder".into(),
+                                    group: 1,
+                                    danger: false,
                                 }
                             }));
                             p.open_menu(

@@ -176,6 +176,22 @@ fn context_menu_has_seven_actions() {
 }
 
 #[test]
+fn context_menu_groups_and_marks_destructive() {
+    let items = menu_entries(&track("a", "x"), false, true);
+    let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
+    assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
+    assert_eq!(groups.first(), Some(&0));
+    let danger: Vec<&str> = items
+        .iter()
+        .filter(|e| e.danger)
+        .map(|e| e.label.as_str())
+        .collect();
+    assert_eq!(danger, ["Listeden çıkar"]);
+    assert_eq!(items.last().map(|e| e.group), Some(3));
+    assert!(items.iter().all(|e| !e.icon.is_empty()));
+}
+
+#[test]
 fn context_menu_disables_missing_links() {
     let items = menu_entries(&bare_track(), false, false);
     assert!(!items[5].enabled, "sanatçı kimliği yok");

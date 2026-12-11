@@ -1,4 +1,6 @@
 import { Theme, Motion } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
+import { MenuState } from "../state.slint";
 
 // Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
 export component Card inherits Rectangle {
@@ -80,8 +82,19 @@ export component Card inherits Rectangle {
         clicked => { root.clicked(); }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                MenuState.keyboard = false;
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+        }
+    }
+
+    KeyFocus {
+        radius: Theme.r-card;
+        has-menu: true;
+        activate => { root.clicked(); }
+        menu => {
+            MenuState.keyboard = true;
+            root.context(self.absolute-position.x + 16px, self.absolute-position.y + 16px);
         }
     }
 }

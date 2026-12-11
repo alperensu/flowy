@@ -2,6 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Page, SidebarItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
+import { KeyFocus } from "../components/focus.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -57,6 +58,10 @@ component NavItem inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
+    KeyFocus {
+        radius: 10px;
+        activate => { root.clicked(); }
+    }
 }
 
 component SectionLabel inherits Text {
@@ -101,6 +106,10 @@ component LibraryRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
     }
 }
 

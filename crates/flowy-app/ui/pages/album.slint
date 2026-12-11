@@ -2,6 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page } from "../state.slint";
 import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton } from "../components/page_parts.slint";
+import { KeyFocus } from "../components/focus.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
@@ -69,6 +70,11 @@ export component DetailHeader inherits Rectangle {
                         enabled: DetailState.artist-id != "" && DetailState.kind == "album";
                         mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                         clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                    }
+                    KeyFocus {
+                        enabled: sub-ta.enabled;
+                        radius: 4px;
+                        activate => { AppState.navigate(Page.artist, DetailState.artist-id); }
                     }
                 }
             }
@@ -166,8 +172,14 @@ export component TrackListPage inherits Rectangle {
         }
     }
 
-    if DetailState.status == 1 && DetailState.tracks.length > 0: ListView {
+    if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: Theme.sp-16;
+        property <int> focus-tick: Pages.focus-tick;
+        changed focus-tick => {
+            if Pages.focus-pending && Pages.focus-list == "detail" {
+                self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+            }
+        }
         width: root.width - Theme.sp-16;
         for t[i] in DetailState.tracks: VerticalLayout {
             padding-left: Theme.sp-16;
@@ -184,6 +196,7 @@ export component TrackListPage inherits Rectangle {
                 track: t;
                 list: "detail";
                 index: i;
+                count: DetailState.tracks.length;
                 show-album: !root.narrow && DetailState.kind != "album";
                 show-art: DetailState.kind != "album";
             }

@@ -1,4 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
 
 // Sürüklenebilir yatay kaydırıcı (0..1). Sürükleme sırasında dış `value` yok sayılır;
 // bırakınca `released` son değeri verir. İlerleme çubuğu ve ses için ortak.
@@ -11,7 +12,11 @@ export component Slider inherits Rectangle {
     out property <bool> dragging: ta.pressed;
     out property <float> shown: ta.pressed ? root.drag-value : max(0, min(1, root.value));
     property <float> drag-value;
-    property <bool> hot: root.enabled && (ta.has-hover || ta.pressed);
+    property <bool> hot: root.enabled && (ta.has-hover || ta.pressed || kf.has-focus);
+    // Klavye adımı (sol/sağ ok); Home/End uçlara gider.
+    in property <float> key-step: 0.05;
+    // Tutamak hep görünsün (ayar kaydırıcıları: 0'da düz çizgi gibi okunmasın).
+    in property <bool> always-knob: false;
     callback moved(float);
     callback released(float);
 
@@ -46,8 +51,8 @@ export component Slider inherits Rectangle {
         background: Theme.text;
         drop-shadow-blur: 6px;
         drop-shadow-color: #00000080;
-        opacity: root.hot ? 1 : 0;
-        transform-scale: root.hot ? 1.0 : 0.5;
+        opacity: root.hot || root.always-knob ? 1 : 0;
+        transform-scale: root.hot || root.always-knob ? 1.0 : 0.5;
         animate opacity, transform-scale { duration: Theme.anim-fast; easing: Motion.ease; }
     }
 
@@ -70,6 +75,24 @@ export component Slider inherits Rectangle {
                 root.drag-value = max(0, min(1, self.mouse-x / root.width));
                 root.moved(root.drag-value);
             }
+        }
+    }
+
+    kf := KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        other(e) => {
+            let v = e.text == Key.RightArrow || e.text == Key.UpArrow ? root.shown + root.key-step
+                : e.text == Key.LeftArrow || e.text == Key.DownArrow ? root.shown - root.key-step
+                : e.text == Key.Home ? 0
+                : e.text == Key.End ? 1
+                : -1;
+            if v == -1 {
+                return reject;
+            }
+            root.moved(max(0, min(1, v)));
+            root.released(max(0, min(1, v)));
+            accept
         }
     }
 }

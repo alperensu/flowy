@@ -278,33 +278,49 @@ fn first_artist_id(t: &Track) -> Option<&str> {
 /// Şarkı için menü öğeleri. Yerel listedeyse "Listeden çıkar" eklenir. Sanatçı/albüm
 /// kimliği yoksa ilgili öğe devre dışıdır.
 pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool) -> Vec<MenuEntry> {
-    let entry = |a: MenuAction, label: &str, enabled: bool| MenuEntry {
+    // Gruplar: sıra | liste/beğeni/radyo | gezinme | yıkıcı.
+    let entry = |a: MenuAction, label: &str, enabled: bool, icon: &str, group: i32| MenuEntry {
         label: label.into(),
         action: a.index(),
         enabled,
+        icon: icon.into(),
+        group,
+        danger: a == MenuAction::RemoveFromPlaylist,
     };
     let mut v = vec![
-        entry(MenuAction::AddLast, "Sıraya ekle", true),
-        entry(MenuAction::AddNext, "Sonra çal", true),
-        entry(MenuAction::AddToPlaylist, "Listeye ekle", true),
+        entry(MenuAction::AddLast, "Sıraya ekle", true, "list-plus", 0),
+        entry(MenuAction::AddNext, "Sonra çal", true, "skip-forward", 0),
+        entry(MenuAction::AddToPlaylist, "Listeye ekle", true, "plus", 1),
         entry(
             MenuAction::Like,
             if liked { "Beğeniyi kaldır" } else { "Beğen" },
             true,
+            if liked { "heart-fill" } else { "heart" },
+            1,
         ),
-        entry(MenuAction::Radio, "Radyo başlat", true),
+        entry(MenuAction::Radio, "Radyo başlat", true, "radio", 1),
         entry(
             MenuAction::GoArtist,
             "Sanatçıya git",
             first_artist_id(t).is_some(),
+            "user-round",
+            2,
         ),
-        entry(MenuAction::GoAlbum, "Albüme git", t.album.is_some()),
+        entry(
+            MenuAction::GoAlbum,
+            "Albüme git",
+            t.album.is_some(),
+            "disc-album",
+            2,
+        ),
     ];
     if in_local_playlist {
         v.push(entry(
             MenuAction::RemoveFromPlaylist,
             "Listeden çıkar",
             true,
+            "trash-2",
+            3,
         ));
     }
     v
