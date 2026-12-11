@@ -13,4 +13,4 @@ cargo test --workspace
 
 ## Lisans
 
-GPL-3.0 — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
+GPL-3.0-or-later — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.

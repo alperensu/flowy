@@ -1,4 +1,4 @@
-//! Flowy eklenti sözleşmesi: ortak modeller, sağlayıcı trait'leri ve hata türleri.
+//! Flowy plugin contract: shared models, provider traits and error types.
 
 mod error;
 mod models;
@@ -12,5 +12,5 @@ pub use timeout::with_timeout;
 pub use traits::{AudioProvider, LyricsProvider, MetadataProvider};
 pub use url::{NoRewrite, UrlRewriter};
 
-/// Eklenti API sürümü; uyumsuz değişiklikte artar.
+/// Plugin API version; bumped on incompatible changes.
 pub const API_VERSION: u32 = 1;

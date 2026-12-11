@@ -135,8 +135,8 @@ pub enum Lyrics {
     Plain(String),
 }
 
-/// `min_px`'i karşılayan (genişlik ve yükseklik) en küçük küçük resmi seçer;
-/// hiçbiri karşılamıyorsa en büyüğünü döndürür.
+/// Picks the smallest thumbnail whose width and height both satisfy `min_px`;
+/// falls back to the largest one if none does.
 pub fn best_thumbnail(thumbs: &[Thumbnail], min_px: u32) -> Option<&Thumbnail> {
     thumbs
         .iter()

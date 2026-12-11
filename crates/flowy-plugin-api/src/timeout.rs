@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::error::{ErrorKind, ProviderError, ProviderResult};
 
-/// `f`'yi `d` süresiyle sınırlar; aşımda `ErrorKind::Timeout` döner.
+/// Bounds `f` by `d`; on expiry returns `ErrorKind::Timeout`.
 pub async fn with_timeout<T>(
     d: Duration,
     f: impl Future<Output = ProviderResult<T>>,

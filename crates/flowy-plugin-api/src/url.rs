@@ -1,11 +1,11 @@
-/// Akış URL'lerini yeniden yazan/yedekleyen katman (ses crate'i tüketir, YouTube crate'i uygular).
+/// Rewrites and fails over stream URLs (consumed by the audio crate, implemented by the YouTube crate).
 pub trait UrlRewriter: Send + Sync {
     fn rewrite(&self, url: &str) -> String;
     fn failover(&self, url: &str) -> Option<String>;
     fn remember(&self, from_host: &str, to_host: &str);
 }
 
-/// Hiçbir şey yapmayan varsayılan uygulama.
+/// Default no-op implementation.
 pub struct NoRewrite;
 
 impl UrlRewriter for NoRewrite {
