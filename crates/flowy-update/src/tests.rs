@@ -1526,3 +1526,79 @@ fn portable_leaves_installed_state_untouched() {
     let _ = updater(&srv.base, "0.1.0", tmp.path());
     assert_ne!(snapshot(tmp.path()), before);
 }
+
+#[test]
+fn helper_gets_app_local_runtime_dlls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let source = app.join("Flowy.exe");
+    std::fs::write(&source, b"MZ app bytes").unwrap();
+    // Two of the three runtime DLLs, plus files that must never be copied.
+    std::fs::write(app.join("msvcp140.dll"), b"msvcp").unwrap();
+    std::fs::write(app.join("vcruntime140.dll"), b"vcrt").unwrap();
+    std::fs::write(app.join("evil.dll"), b"x").unwrap();
+    std::fs::write(app.join("version.dll"), b"x").unwrap();
+    let run = path.parent().unwrap().to_path_buf();
+    let launched = v
+        .launch_with_helper(&source, crate::InstallerUi::Silent, false, |_, _| Ok(()))
+        .expect("launched");
+    assert_eq!(std::fs::read(run.join("msvcp140.dll")).unwrap(), b"msvcp");
+    assert_eq!(
+        std::fs::read(run.join("vcruntime140.dll")).unwrap(),
+        b"vcrt"
+    );
+    assert!(!run.join("vcruntime140_1.dll").exists());
+    assert!(!run.join("evil.dll").exists() && !run.join("version.dll").exists());
+    #[cfg(windows)]
+    assert!(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(run.join("vcruntime140.dll"))
+            .is_err(),
+        "DLL copy is locked"
+    );
+    drop(launched);
+}
+
+#[test]
+fn failed_dll_copy_hands_installer_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_srv, v) = downloaded(tmp.path());
+    let path = v.path().to_path_buf();
+    let run = path.parent().unwrap().to_path_buf();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let source = app.join("Flowy.exe");
+    std::fs::write(&source, b"MZ app bytes").unwrap();
+    std::fs::write(app.join("msvcp140.dll"), b"msvcp").unwrap();
+    // Present but not a copyable file.
+    std::fs::create_dir_all(app.join("vcruntime140_1.dll")).unwrap();
+    let err = v
+        .launch_with_helper(&source, crate::InstallerUi::Passive, true, |_, _| {
+            panic!("must not spawn")
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err.error, UpdateError::Launch(_)),
+        "{:?}",
+        err.error
+    );
+    assert_eq!(err.installer.path(), path);
+    assert!(!run.join(crate::HELPER_EXE_NAME).exists());
+    assert!(!run.join("msvcp140.dll").exists());
+    assert!(!run.join("vcruntime140_1.dll").exists());
+    // Spawn failure also removes the DLL copies.
+    std::fs::remove_dir(app.join("vcruntime140_1.dll")).unwrap();
+    let err = err
+        .installer
+        .launch_with_helper(&source, crate::InstallerUi::Passive, true, |_, _| {
+            Err(UpdateError::Launch("x".into()))
+        })
+        .unwrap_err();
+    assert_eq!(err.installer.path(), path);
+    assert!(!run.join(crate::HELPER_EXE_NAME).exists());
+    assert!(!run.join("msvcp140.dll").exists());
+}

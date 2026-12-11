@@ -58,6 +58,12 @@ pub(crate) const UPDATES_DIR: &str = "updates";
 /// File name of the helper copy inside the per-run dir.
 pub const HELPER_EXE_NAME: &str = "flowy-guncelleyici.exe";
 
+/// App-local runtime DLLs shipped next to `Flowy.exe` (Skia needs the MSVC
+/// runtime). Copied next to the helper when present, so the helper starts on
+/// machines without the VC++ redistributable. Nothing else is ever copied.
+pub const HELPER_RUNTIME_DLLS: &[&str] =
+    &["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+
 /// cargo-packager NSIS template: passive mode (progress bar, no questions).
 pub const NSIS_PASSIVE_ARG: &str = "/P";
 /// NSIS standard silent mode (no UI at all).
@@ -149,7 +155,8 @@ pub struct LaunchError {
 pub struct LaunchedInstaller {
     version: Version,
     _lock: File,
-    _helper_lock: File,
+    /// Locks on the helper exe and its runtime DLL copies.
+    _helper_locks: Vec<File>,
 }
 
 impl LaunchedInstaller {
@@ -161,6 +168,37 @@ impl LaunchedInstaller {
     /// Exits the process right away (exit code 0).
     pub fn exit_now(self) -> ! {
         std::process::exit(0)
+    }
+}
+
+/// Copies a regular file `src` to a new `dst`, then locks `dst` and checks
+/// that its size and SHA-256 equal the source's.
+fn copy_verified(src: &Path, dst: &Path) -> Result<File> {
+    let failed = || UpdateError::Launch("güncelleyici kopyalanamadı".to_owned());
+    // Leftover from an earlier (transient) attempt.
+    let _ = fs::remove_file(dst);
+    if !fs::symlink_metadata(src).is_ok_and(|m| m.is_file()) {
+        return Err(failed());
+    }
+    {
+        let mut from = File::open(src).map_err(|_| failed())?;
+        let mut out = OpenOptions::new().write(true).create_new(true).open(dst)?;
+        std::io::copy(&mut from, &mut out)?;
+        out.sync_all()?;
+    }
+    let lock = open_locked(dst)?;
+    let copied = digest(&lock)?;
+    let original = digest(File::open(src)?)?;
+    if copied != original {
+        return Err(failed());
+    }
+    Ok(lock)
+}
+
+/// Removes the destination of each staged copy.
+fn remove_copies(copies: &[(PathBuf, PathBuf)]) {
+    for (_, dst) in copies {
+        let _ = fs::remove_file(dst);
     }
 }
 
@@ -235,30 +273,32 @@ impl VerifiedInstaller {
         }
     }
 
-    /// Copies `source_exe` into the run dir, checks the copy and locks it.
-    fn stage_helper(&self, source_exe: &Path) -> Result<(PathBuf, File)> {
+    /// Copies `source_exe` into the run dir as [`HELPER_EXE_NAME`], plus each
+    /// [`HELPER_RUNTIME_DLLS`] entry present next to it. Every copy is
+    /// size + SHA-256 checked and locked. On error all copies are removed.
+    fn stage_helper(&self, source_exe: &Path) -> Result<(PathBuf, Vec<File>)> {
         let dest = self.run_dir.join(HELPER_EXE_NAME);
-        // Leftover from an earlier (transient) attempt.
-        let _ = fs::remove_file(&dest);
-        let failed = || UpdateError::Launch("güncelleyici kopyalanamadı".to_owned());
-        {
-            let mut src = File::open(source_exe)?;
-            let mut out = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&dest)?;
-            std::io::copy(&mut src, &mut out)?;
-            out.sync_all()?;
+        let mut copies = vec![(source_exe.to_path_buf(), dest.clone())];
+        if let Some(app_dir) = source_exe.parent() {
+            for name in HELPER_RUNTIME_DLLS {
+                let src = app_dir.join(name);
+                if fs::symlink_metadata(&src).is_ok() {
+                    copies.push((src, self.run_dir.join(name)));
+                }
+            }
         }
-        let lock = open_locked(&dest)?;
-        let copied = digest(&lock)?;
-        let original = digest(File::open(source_exe)?)?;
-        if copied != original {
-            drop(lock);
-            let _ = fs::remove_file(&dest);
-            return Err(failed());
+        let mut locks = Vec::with_capacity(copies.len());
+        for (src, dst) in &copies {
+            match copy_verified(src, dst) {
+                Ok(lock) => locks.push(lock),
+                Err(e) => {
+                    drop(locks);
+                    remove_copies(&copies);
+                    return Err(e);
+                }
+            }
         }
-        Ok((dest, lock))
+        Ok((dest, locks))
     }
 
     pub(crate) fn launch_with_helper(
@@ -268,7 +308,7 @@ impl VerifiedInstaller {
         restart_app: bool,
         spawn: impl FnOnce(&Path, &[OsString]) -> Result<()>,
     ) -> std::result::Result<LaunchedInstaller, Box<LaunchError>> {
-        let (helper, helper_lock) = match self.stage_helper(source_exe) {
+        let (helper, helper_locks) = match self.stage_helper(source_exe) {
             Ok(staged) => staged,
             Err(error) => {
                 return Err(Box::new(LaunchError {
@@ -282,8 +322,11 @@ impl VerifiedInstaller {
         let _ = state.save(&self.updates_dir);
         let args = helper_args(&self.path, std::process::id(), ui, restart_app);
         if let Err(error) = spawn(&helper, &args) {
-            drop(helper_lock);
+            drop(helper_locks);
             let _ = fs::remove_file(&helper);
+            for name in HELPER_RUNTIME_DLLS {
+                let _ = fs::remove_file(self.run_dir.join(name));
+            }
             return Err(Box::new(LaunchError {
                 error,
                 installer: self,
@@ -292,7 +335,7 @@ impl VerifiedInstaller {
         Ok(LaunchedInstaller {
             version: self.version,
             _lock: self.lock,
-            _helper_lock: helper_lock,
+            _helper_locks: helper_locks,
         })
     }
 

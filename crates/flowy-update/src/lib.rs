@@ -42,10 +42,10 @@ use serde::{Deserialize, Serialize};
 use error::short;
 pub use error::{Result, UpdateError};
 pub use install::{
-    APPLY_UPDATE_ARG, EXIT_DEADLINE, HELPER_EXE_NAME, INSTALLER_UI_ARG, INSTALLER_WAIT_LIMIT,
-    InstallerUi, LaunchError, LaunchedInstaller, NSIS_PASSIVE_ARG, NSIS_SILENT_ARG, RESTART_ARG,
-    VerifiedInstaller, WAIT_PID_ARG, apply_pending_update_and_exit, cleanup_stale_downloads,
-    installer_args,
+    APPLY_UPDATE_ARG, EXIT_DEADLINE, HELPER_EXE_NAME, HELPER_RUNTIME_DLLS, INSTALLER_UI_ARG,
+    INSTALLER_WAIT_LIMIT, InstallerUi, LaunchError, LaunchedInstaller, NSIS_PASSIVE_ARG,
+    NSIS_SILENT_ARG, RESTART_ARG, VerifiedInstaller, WAIT_PID_ARG, apply_pending_update_and_exit,
+    cleanup_stale_downloads, installer_args,
 };
 pub use keys::{EMBEDDED_PUBLIC_KEYS, REVOKED_PUBLIC_KEYS, is_revoked_public_key};
 pub use net::{ALLOWED_HOSTS, LATEST_RELEASE_API};
