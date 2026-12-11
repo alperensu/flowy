@@ -339,7 +339,8 @@ fn source_from_track(t: &Track) -> SourceTrack {
     }
 }
 
-/// Result of [`Importer::match_tracks`]: one item per source track, in source order.
+/// Result of [`Importer::match_tracks`]: one item per matched source track, in source
+/// order. Sources beyond [`MAX_MATCH_TRACKS`] produce no items (see `stopped`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchBatch {
     pub items: Vec<ImportItem>,

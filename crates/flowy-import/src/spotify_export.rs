@@ -108,6 +108,8 @@ impl Default for Limits {
 pub struct ExportOptions {
     /// UTC offset (minutes east of UTC) written to every listen. Spotify exports carry
     /// no time zone, so the caller supplies the user's current offset as a default.
+    /// One fixed offset is applied to the whole history: in regions with daylight
+    /// saving time, past local times can be off by an hour (Turkey is fixed at +03).
     pub default_utc_offset_min: i32,
     pub limits: Limits,
 }
@@ -213,13 +215,21 @@ pub struct ExportPlaylist {
 pub struct ExportSummary {
     /// Supported files that were opened.
     pub files_read: u32,
-    /// Streaming-history records seen (before any filtering).
+    /// Streaming-history records seen (before any filtering); library and playlist
+    /// items are counted separately.
     pub records: u64,
+    /// Library entries (tracks, albums, artists) seen.
+    pub library_items: u64,
+    /// Playlists and playlist items seen.
+    pub playlist_items: u64,
+    /// Liked tracks dropped as repeats.
+    pub duplicate_liked: u64,
     /// Podcast / audiobook / title-less records and non-track playlist items.
     pub skipped_non_music: u64,
     /// Listens under [`MIN_LISTEN_MS`].
     pub skipped_short: u64,
-    /// Listens dropped as duplicates (same file set or extended vs account data).
+    /// Listens dropped as duplicates (extended repeats, or an account-data play that an
+    /// extended record already covers).
     pub duplicates: u64,
     /// Unusable records (wrong shape, missing time or duration).
     pub bad_records: u64,
@@ -707,7 +717,7 @@ fn ended_reason(reason: Option<&str>, skipped: Option<bool>) -> EndedReason {
     let r = reason.map(|r| r.trim().to_ascii_lowercase());
     match r.as_deref() {
         Some("trackdone") => EndedReason::Completed,
-        Some("fwdbtn") | Some("backbtn") => EndedReason::Skipped,
+        Some("fwdbtn") | Some("backbtn") | Some("skipped") => EndedReason::Skipped,
         Some("trackerror") => EndedReason::Error,
         _ if skipped == Some(true) => EndedReason::Skipped,
         // endplay, logout, unexpected-exit(-while-paused), unknown values, no reason.
@@ -783,6 +793,14 @@ fn shown_name(name: &str) -> String {
 // Bounded reader
 // ---------------------------------------------------------------------------
 
+/// Which counter a record belongs to (all count toward the record cap).
+#[derive(Clone, Copy)]
+enum Counted {
+    Listen,
+    Library,
+    Playlist,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     None,
@@ -836,6 +854,8 @@ struct Pending {
     listen: ExportListen,
     end_ms: i64,
     key: u64,
+    /// `track_id` is a name hash because the record had no usable URI.
+    hashed: bool,
 }
 
 struct Acc<'a> {
@@ -851,6 +871,10 @@ struct Acc<'a> {
     playlists: Vec<ExportPlaylist>,
     /// Fatal condition; set from inside serde callbacks.
     abort: Option<ExportError>,
+    total_ticks: u64,
+    saw_array: bool,
+    /// normalized artist+title -> real Spotify track id, from every source.
+    id_by_name: HashMap<u64, String>,
     dropped_playlists: u64,
     dropped_items: u64,
     total_left: Rc<Cell<u64>>,
@@ -870,6 +894,9 @@ impl<'a> Acc<'a> {
             artists: Vec::new(),
             playlists: Vec::new(),
             abort: None,
+            total_ticks: 0,
+            saw_array: false,
+            id_by_name: HashMap::new(),
             dropped_playlists: 0,
             dropped_items: 0,
             total_left: Rc::new(Cell::new(opts.limits.max_total_bytes)),
@@ -884,7 +911,7 @@ impl<'a> Acc<'a> {
     }
 
     /// Counts one record; false means stop (cancelled or over the record limit).
-    fn tick(&mut self) -> bool {
+    fn tick(&mut self, what: Counted) -> bool {
         if self.abort.is_some() {
             return false;
         }
@@ -892,19 +919,24 @@ impl<'a> Acc<'a> {
             self.abort = Some(ExportError::Cancelled);
             return false;
         }
-        if self.summary.records >= self.opts.limits.max_records {
+        if self.total_ticks >= self.opts.limits.max_records {
             self.abort = Some(ExportError::TooManyRecords(self.opts.limits.max_records));
             return false;
         }
-        self.summary.records += 1;
-        if self.summary.records.is_multiple_of(PROGRESS_EVERY) {
-            (self.progress)(self.summary.records);
+        self.total_ticks += 1;
+        match what {
+            Counted::Listen => self.summary.records += 1,
+            Counted::Library => self.summary.library_items += 1,
+            Counted::Playlist => self.summary.playlist_items += 1,
+        }
+        if self.total_ticks.is_multiple_of(PROGRESS_EVERY) {
+            (self.progress)(self.total_ticks);
         }
         true
     }
 
     fn on_listen(&mut self, rec: Option<RawListen>) -> bool {
-        if !self.tick() {
+        if !self.tick(Counted::Listen) {
             return false;
         }
         let Some(r) = rec else {
@@ -940,11 +972,15 @@ impl<'a> Acc<'a> {
         let artist = nonempty(r.master_metadata_album_artist_name.or(r.artist_name_basic))
             .unwrap_or_default();
         let key = name_key(&artist, &title);
-        let track_id = r
+        let real_id = r
             .spotify_track_uri
             .as_deref()
-            .and_then(|u| spotify_id(u, "track"))
-            .unwrap_or_else(|| hashed_id(key));
+            .and_then(|u| spotify_id(u, "track"));
+        if let Some(id) = &real_id {
+            self.remember_id(key, id);
+        }
+        let hashed = real_id.is_none();
+        let track_id = real_id.unwrap_or_else(|| hashed_id(key));
         let listen = ExportListen {
             provider: PROVIDER.to_owned(),
             track_id,
@@ -970,12 +1006,17 @@ impl<'a> Acc<'a> {
             listen,
             end_ms,
             key,
+            hashed,
         });
         true
     }
 
+    fn remember_id(&mut self, key: u64, id: &str) {
+        self.id_by_name.entry(key).or_insert_with(|| id.to_owned());
+    }
+
     fn on_lib_track(&mut self, rec: Option<RawLibTrack>) -> bool {
-        if !self.tick() {
+        if !self.tick(Counted::Library) {
             return false;
         }
         let Some(r) = rec else {
@@ -992,6 +1033,9 @@ impl<'a> Acc<'a> {
             spotify_id: r.uri.as_deref().and_then(|u| spotify_id(u, "track")),
             title,
         };
+        if let Some(id) = &track.spotify_id {
+            self.remember_id(name_key(&track.artist, &track.title), id);
+        }
         let key = track
             .spotify_id
             .clone()
@@ -999,13 +1043,13 @@ impl<'a> Acc<'a> {
         if self.liked_seen.insert(key) {
             self.liked.push(track);
         } else {
-            self.summary.duplicates += 1;
+            self.summary.duplicate_liked += 1;
         }
         true
     }
 
     fn on_lib_album(&mut self, rec: Option<RawLibAlbum>) -> bool {
-        if !self.tick() {
+        if !self.tick(Counted::Library) {
             return false;
         }
         match rec.and_then(|r| {
@@ -1022,7 +1066,7 @@ impl<'a> Acc<'a> {
     }
 
     fn on_lib_artist(&mut self, rec: Option<RawLibArtist>) -> bool {
-        if !self.tick() {
+        if !self.tick(Counted::Library) {
             return false;
         }
         match rec.and_then(|r| {
@@ -1072,14 +1116,19 @@ impl<'a> Acc<'a> {
         let mut de = serde_json::Deserializer::from_reader(buf);
         let result = match kind {
             Kind::Listens => {
-                let mut f = |r| self.on_listen(r);
-                (&mut de).deserialize_any(SeqSink::new(&mut f))
+                self.saw_array = false;
+                (&mut de).deserialize_any(ListensFile { acc: &mut *self })
             }
             Kind::Library => (&mut de).deserialize_any(LibraryVisitor { acc: self }),
             Kind::Playlists => (&mut de).deserialize_any(PlaylistsVisitor { acc: &mut *self }),
         };
         if self.abort.is_some() {
             return;
+        }
+        if kind == Kind::Listens && result.is_ok() && !self.saw_array {
+            self.warn(format!(
+                "{shown} dosyası beklenen biçimde değil (kayıt listesi bulunamadı)"
+            ));
         }
         match hit.get() {
             Hit::Total => {
@@ -1101,7 +1150,7 @@ impl<'a> Acc<'a> {
                 }
             }
         }
-        (self.progress)(self.summary.records);
+        (self.progress)(self.total_ticks);
     }
 
     fn check_cancel(&self, i: usize) -> Result<(), ExportError> {
@@ -1112,20 +1161,24 @@ impl<'a> Acc<'a> {
     }
 
     fn finish(mut self) -> Result<SpotifyExport, ExportError> {
-        // Pass 1: exact duplicates (same end, same track; minute-resolution plays
-        // can legitimately share a minute, so their ms count too).
-        let pending = std::mem::take(&mut self.pending);
+        // Pass 1: exact duplicates among extended plays (same end, same track).
+        let mut pending = std::mem::take(&mut self.pending);
+        // Account-data plays have no URI: reuse the real id when the same song is known
+        // from extended history, the library or a playlist of this import.
+        for p in pending.iter_mut().filter(|p| p.hashed) {
+            if let Some(id) = self.id_by_name.get(&p.key) {
+                p.listen.track_id = id.clone();
+            }
+        }
         let mut seen: HashSet<(i64, &str, u64)> = HashSet::with_capacity(pending.len());
         let mut keep = vec![true; pending.len()];
         let mut duplicates = 0u64;
         for (i, p) in pending.iter().enumerate() {
             self.check_cancel(i)?;
-            let ms = if p.listen.approximate_time {
-                p.listen.listened_ms
-            } else {
-                0
-            };
-            if !seen.insert((p.end_ms, p.listen.track_id.as_str(), ms)) {
+            // Account data is never de-duplicated against itself (two short plays of one
+            // song can share a minute and a length); pass 2 handles extended overlap.
+            if !p.listen.approximate_time && !seen.insert((p.end_ms, p.listen.track_id.as_str(), 0))
+            {
                 keep[i] = false;
                 duplicates += 1;
             }
@@ -1202,6 +1255,27 @@ impl<'a> Acc<'a> {
             playlists: self.playlists,
             summary: self.summary,
         })
+    }
+}
+
+/// Top level of a history file: must be an array of records.
+struct ListensFile<'a, 'b> {
+    acc: &'a mut Acc<'b>,
+}
+
+impl<'de> Visitor<'de> for ListensFile<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an array of listens")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
+        self.acc.saw_array = true;
+        let acc = self.acc;
+        let mut f = |r| acc.on_listen(r);
+        SeqSink::new(&mut f).visit_seq(seq)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
+        drain_map(map)
     }
 }
 
@@ -1304,7 +1378,7 @@ impl<'de> Visitor<'de> for PlaylistSeed<'_, '_> {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let acc = self.acc;
-        if !acc.tick() {
+        if !acc.tick(Counted::Playlist) {
             return Err(de::Error::custom(STOP));
         }
         let (mut name, mut description, mut last_modified) = (None, None, None);
@@ -1389,7 +1463,7 @@ impl<'de> Visitor<'de> for PlaylistItems<'_, '_> {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         let cap = self.acc.opts.limits.max_playlist_items;
         while let Some(Rec(item)) = seq.next_element::<Rec<RawPlItem>>()? {
-            if !self.acc.tick() {
+            if !self.acc.tick(Counted::Playlist) {
                 return Err(de::Error::custom(STOP));
             }
             let t = item.and_then(|i| i.track).and_then(|t| {
@@ -1400,6 +1474,11 @@ impl<'de> Visitor<'de> for PlaylistItems<'_, '_> {
                     title: nonempty(t.track_name)?,
                 })
             });
+            if let Some(tr) = &t
+                && let Some(id) = &tr.spotify_id
+            {
+                self.acc.remember_id(name_key(&tr.artist, &tr.title), id);
+            }
             match t {
                 Some(_) if self.tracks.len() >= cap => self.acc.dropped_items += 1,
                 Some(t) => self.tracks.push(t),
@@ -1468,6 +1547,11 @@ fn claimed_entries(file: &mut File) -> Result<u64, ExportError> {
     let mut found = false;
     for eocd in 0..tail.len().saturating_sub(21) {
         if tail[eocd..eocd + 4] != [0x50, 0x4b, 0x05, 0x06] {
+            continue;
+        }
+        let comment_len = usize::from(u16::from_le_bytes([tail[eocd + 20], tail[eocd + 21]]));
+        // A real end record's comment runs exactly to the end of the file.
+        if eocd + 22 + comment_len != tail.len() {
             continue;
         }
         found = true;
@@ -1703,8 +1787,12 @@ mod tests {
             &[("StreamingHistory_music_0.json", BASIC.as_bytes())],
         );
         let ex = run(&z).unwrap();
-        assert_eq!(ex.listens.len(), 2, "exact duplicate dropped");
-        assert_eq!(ex.summary.duplicates, 1);
+        assert_eq!(
+            ex.listens.len(),
+            3,
+            "two identical account-data plays are both kept"
+        );
+        assert_eq!(ex.summary.duplicates, 0);
         assert!(ex.listens.iter().all(|l| l.approximate_time));
         // 2021-03-04 12:31 UTC = 1614861060 s; start = end - 200 s.
         assert_eq!(ex.listens[0].started_at_ms, (1_614_861_060 - 200) * 1000);
@@ -1724,10 +1812,10 @@ mod tests {
             ],
         );
         let ex = run(&z).unwrap();
-        // Song A (both), Song B, No Uri, Song C = 4 plays; basic Song A and the
-        // repeated Song C are duplicates.
-        assert_eq!(ex.listens.len(), 4);
-        assert_eq!(ex.summary.duplicates, 2);
+        // Song A (both), Song B, No Uri, Song C twice = 5 plays; only the basic
+        // Song A is covered by an extended record.
+        assert_eq!(ex.listens.len(), 5);
+        assert_eq!(ex.summary.duplicates, 1);
         let a: Vec<_> = ex.listens.iter().filter(|l| l.title == "Song A").collect();
         assert_eq!(a.len(), 1);
         assert!(!a[0].approximate_time, "extended record is preferred");
@@ -1988,7 +2076,10 @@ mod tests {
         );
         let ex = run(&z).unwrap();
         assert_eq!(ex.liked_tracks.len(), 2);
-        assert_eq!(ex.summary.duplicates, 1);
+        assert_eq!(ex.summary.duplicate_liked, 1);
+        assert_eq!(ex.summary.duplicates, 0);
+        assert_eq!(ex.summary.records, 0);
+        assert_eq!(ex.summary.library_items, 6);
         assert_eq!(ex.saved_albums[0].spotify_id.as_deref(), Some("1111"));
         assert_eq!(ex.followed_artists[0].name, "Artist A");
         assert_eq!(ex.playlists.len(), 2);
@@ -2183,6 +2274,7 @@ mod tests {
             },
             end_ms,
             key: 7,
+            hashed: false,
         }
     }
 
@@ -2318,5 +2410,69 @@ mod tests {
             run(&p),
             Err(ExportError::TooLarge(_)) | Err(ExportError::NotAnExport)
         ));
+    }
+
+    #[test]
+    fn random_end_record_signature_in_data_is_ignored() {
+        let d = tempfile::tempdir().unwrap();
+        let mut junk = b"PK\x05\x06\0\0\0\0".to_vec();
+        junk.extend_from_slice(&60_000u16.to_le_bytes());
+        junk.extend_from_slice(&60_000u16.to_le_bytes());
+        junk.extend_from_slice(&[7; 10]);
+        // Stored (not compressed) so the bytes stay visible in the archive tail.
+        let p = d.path().join("s.zip");
+        let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+        let o = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        z.start_file("noise.bin", o).unwrap();
+        z.write_all(&junk).unwrap();
+        z.start_file("endsong_0.json", o).unwrap();
+        z.write_all(b"[]").unwrap();
+        z.finish().unwrap();
+        assert_eq!(claimed_entries(&mut File::open(&p).unwrap()), Ok(2));
+        assert!(run(&p).is_ok());
+    }
+
+    #[test]
+    fn account_plays_reuse_real_ids_from_the_same_import() {
+        let d = tempfile::tempdir().unwrap();
+        let basic = r#"[{"endTime":"2021-03-06 10:00","artistName":"Artist A","trackName":"Song A","msPlayed":200000},
+                        {"endTime":"2021-03-06 11:00","artistName":"Lib Artist","trackName":"Lib Song","msPlayed":100000},
+                        {"endTime":"2021-03-06 12:00","artistName":"Nobody","trackName":"Unknown","msPlayed":100000}]"#;
+        let lib = r#"{"tracks":[{"artist":"Lib Artist","album":"","track":"Lib Song","uri":"spotify:track:LIBID1"}]}"#;
+        let z = make_zip(
+            d.path(),
+            "ids.zip",
+            &[
+                ("Streaming_History_Audio_0.json", EXT.as_bytes()),
+                ("StreamingHistory_music_0.json", basic.as_bytes()),
+                ("YourLibrary.json", lib.as_bytes()),
+            ],
+        );
+        let ex = run(&z).unwrap();
+        let id = |t: &str| {
+            ex.listens
+                .iter()
+                .filter(|l| l.title == t)
+                .map(|l| l.track_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(id("Song A"), ["4uLU6hMCjMI75M1A2tKUQC"; 2]);
+        assert_eq!(id("Lib Song"), ["LIBID1"]);
+        assert!(id("Unknown")[0].starts_with('h'));
+    }
+
+    #[test]
+    fn skipped_reason_string_and_wrong_top_level_shape() {
+        assert_eq!(ended_reason(Some("skipped"), None), EndedReason::Skipped);
+        let d = tempfile::tempdir().unwrap();
+        let z = make_zip(
+            d.path(),
+            "w.zip",
+            &[("Streaming_History_Audio_0.json", br#"{"items":[1,2]}"#)],
+        );
+        let ex = run(&z).unwrap();
+        assert!(ex.listens.is_empty());
+        assert!(ex.summary.warnings[0].contains("beklenen biçimde değil"));
     }
 }
