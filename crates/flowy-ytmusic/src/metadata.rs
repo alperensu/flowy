@@ -7,11 +7,15 @@ use flowy_plugin_api::{
     ProviderResult, SearchResults, Track, with_timeout,
 };
 
+use rustypipe::model::{MusicSearchResult, TrackItem};
+
 use crate::mapping::*;
 use crate::{PROVIDER_ID, YtMusic, normalize_query};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const PLAYLIST_TRACK_LIMIT: usize = 200;
+/// Upper bound for `extra_pages` in [`YtMusic::search_tracks_more`].
+pub const MAX_EXTRA_PAGES: usize = 3;
 
 fn empty_id(what: &str) -> ProviderError {
     ProviderError::new(ErrorKind::NotFound, format!("{what} kimliği boş"))
@@ -59,9 +63,10 @@ impl YtMusic {
         }
     }
 
-    /// Şarkı + video sonuçlarının ek sayfaları: ilk sayfaya ek olarak her kategoriden
-    /// en fazla `extra_pages` sayfa daha çeker ve [`merge_tracks`] ile birleştirir.
-    /// Bir kategori başarısız olursa diğeri yine döner; ikisi de başarısızsa hata.
+    /// Song and video results with extra pages: the first page plus up to `extra_pages`
+    /// more of each category (capped at [`MAX_EXTRA_PAGES`]), merged with [`merge_tracks`].
+    /// Pages are fetched one by one; on a timeout or error the pages already fetched are
+    /// kept. A failed category does not fail the other; `Auth` errors take priority.
     pub async fn search_tracks_more(
         &self,
         q: &str,
@@ -70,27 +75,34 @@ impl YtMusic {
         let Some(q) = normalize_query(q) else {
             return Ok(vec![]);
         };
+        let extra = extra_pages.min(MAX_EXTRA_PAGES);
         let qr = self.query();
-        let songs = async {
-            let mut r = qr.music_search_tracks(&q).await?;
-            r.items.extend_pages(&qr, extra_pages).await?;
-            Ok(r.items.items)
-        };
-        let videos = async {
-            let mut r = qr.music_search_videos(&q).await?;
-            r.items.extend_pages(&qr, extra_pages).await?;
-            Ok(r.items.items)
-        };
-        let (songs, videos) = tokio::join!(self.run(songs), self.run(videos));
-        match (songs, videos) {
-            (Err(e), Err(_)) => Err(e),
-            (s, v) => Ok(merge_tracks(
-                s.map(|i| i.iter().map(map_track).collect())
-                    .unwrap_or_default(),
-                v.map(|i| i.iter().map(map_track).collect())
-                    .unwrap_or_default(),
-            )),
+        let (songs, videos) = tokio::join!(
+            self.paged(&qr, qr.music_search_tracks(&q), extra),
+            self.paged(&qr, qr.music_search_videos(&q), extra),
+        );
+        combine_track_results(songs, videos)
+    }
+
+    /// Runs the first page (an error fails) then up to `extra` further pages, one at a time.
+    /// A later page error or timeout ends paging and keeps what was fetched.
+    async fn paged(
+        &self,
+        qr: &rustypipe::client::RustyPipeQuery,
+        first: impl Future<Output = Result<MusicSearchResult<TrackItem>, rustypipe::error::Error>>,
+        extra: usize,
+    ) -> ProviderResult<Vec<Track>> {
+        let mut r = self.run(first).await?;
+        for _ in 0..extra {
+            let more = with_timeout(TIMEOUT, async {
+                r.items.extend(qr).await.map_err(|e| map_error(&e))
+            })
+            .await;
+            if !matches!(more, Ok(true)) {
+                break;
+            }
         }
+        Ok(r.items.items.iter().map(map_track).collect())
     }
 
     async fn run<T>(
@@ -129,8 +141,8 @@ impl MetadataProvider for YtMusic {
         let mut out = map_search(&[]);
         let mut first_err = None;
         let mut any_ok = false;
-        // Resmî "Şarkılar" kategorisi önce; yalnızca "Videolar"da bulunan kayıtlar
-        // (cover, canlı, remiks, sanatçı yüklemesi) ardından eklenir.
+        // Official "Songs" results come first; entries found only in "Videos" (covers,
+        // live, remixes, artist uploads) follow.
         let mut songs = vec![];
         let mut vids = vec![];
         match tracks {
@@ -138,14 +150,14 @@ impl MetadataProvider for YtMusic {
                 any_ok = true;
                 songs = r.items.items.iter().map(map_track).collect();
             }
-            Err(e) => first_err = Some(e),
+            Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
         match videos {
             Ok(r) => {
                 any_ok = true;
                 vids = r.items.items.iter().map(map_track).collect();
             }
-            Err(e) => first_err = first_err.or(Some(e)),
+            Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
         out.tracks = merge_tracks(songs, vids);
         match albums {
@@ -153,23 +165,24 @@ impl MetadataProvider for YtMusic {
                 any_ok = true;
                 out.albums = r.items.items.iter().map(map_album_item).collect();
             }
-            Err(e) => first_err = first_err.or(Some(e)),
+            Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
         match artists {
             Ok(r) => {
                 any_ok = true;
                 out.artists = r.items.items.iter().map(map_artist_item).collect();
             }
-            Err(e) => first_err = first_err.or(Some(e)),
+            Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
         match playlists {
             Ok(r) => {
                 any_ok = true;
                 out.playlists = r.items.items.iter().map(map_playlist_item).collect();
             }
-            Err(e) => first_err = first_err.or(Some(e)),
+            Err(e) => first_err = Some(pick_error(first_err.take(), e)),
         }
         match (any_ok, first_err) {
+            (_, Some(e)) if e.kind == ErrorKind::Auth => Err(e),
             (false, Some(e)) => Err(e),
             _ => Ok(out),
         }

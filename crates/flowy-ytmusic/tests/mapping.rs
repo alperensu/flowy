@@ -1,4 +1,4 @@
-use flowy_plugin_api::ErrorKind;
+use flowy_plugin_api::{ErrorKind, ProviderError};
 use flowy_ytmusic::mapping::*;
 use flowy_ytmusic::{PROVIDER_ID, normalize_query};
 use rustypipe::model::{AlbumItem, ArtistItem, MusicItem, TrackItem};
@@ -152,10 +152,10 @@ fn merge_tracks_songs_first_dedup_by_id_and_title_artist() {
         mk("s2", "Sorma", "Sezen Aksu"),
     ];
     let videos = vec![
-        mk("s1", "baska", "x"),                  // aynı kimlik
-        mk("v1", "GİDİYORUM!", "sezen aksu"),    // şarkı sürümüyle aynı başlık+sanatçı
-        mk("v2", "Gidiyorum (Cover)", "Birisi"), // farklı: kalır
-        mk("v3", "Gidiyorum (Cover)", "Birisi"), // videolar arası tekrar
+        mk("s1", "other", "x"),                  // same id
+        mk("v1", "GİDİYORUM!", "sezen aksu"),    // same title+artist as a song
+        mk("v2", "Gidiyorum (Cover)", "Birisi"), // different: kept
+        mk("v3", "Gidiyorum (Cover)", "Birisi"), // repeated among videos
         mk("v4", "Canlı", "Sezen Aksu"),
     ];
     let ids: Vec<_> = merge_tracks(songs, videos)
@@ -166,26 +166,77 @@ fn merge_tracks_songs_first_dedup_by_id_and_title_artist() {
 }
 
 #[test]
+fn merge_tracks_turkish_folding_feat_and_topic() {
+    let songs = vec![mk("s1", "Işıklar Söndü", "Ezhel - Topic")];
+    let videos = vec![
+        mk("v1", "ISIKLAR SONDU", "EZHEL"),              // I/ı, ö, Topic
+        mk("v2", "Işıklar Söndü (feat. Biri)", "Ezhel"), // feat. in brackets
+        mk("v3", "Işıklar Söndü ft. Biri", "Ezhel"),     // trailing ft.
+        mk("v4", "Işıklar Söndü (Akustik)", "Ezhel"),    // other version: kept
+        mk("v5", "Şeker Çay Ğ", "Ümit"),
+        mk("v6", "seker cay g", "umit"), // folded duplicate
+    ];
+    let ids: Vec<_> = merge_tracks(songs, videos)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, ["s1", "v4", "v5"]);
+}
+
+#[test]
 fn merge_tracks_empty_sides() {
     assert!(merge_tracks(vec![], vec![]).is_empty());
     let only_videos = merge_tracks(vec![], vec![mk("v1", "A", "B"), mk("v2", "A", "B")]);
     assert_eq!(only_videos.len(), 1);
-    let no_artist = {
-        let mut t = mk("v3", "A", "B");
-        t.artists.clear();
-        t
-    };
-    // Sanatçısız videolar başlıkla elenmez, yalnız kimlikle.
+    let mut no_artist = mk("v3", "A", "B");
+    no_artist.artists.clear();
+    let mut other = no_artist.clone();
+    other.id = "v4".into();
+    // Videos without an artist are only deduplicated by id.
+    assert_eq!(merge_tracks(vec![], vec![no_artist, other]).len(), 2);
+}
+
+fn err(kind: ErrorKind) -> ProviderError {
+    ProviderError::new(kind, "x")
+}
+
+#[test]
+fn combine_partial_failure_keeps_other_category() {
+    let songs = vec![mk("s1", "A", "B")];
+    let videos = vec![mk("v1", "C", "D")];
+    let r = combine_track_results(Ok(songs.clone()), Err(err(ErrorKind::Network))).unwrap();
+    assert_eq!(r.len(), 1);
+    let r = combine_track_results(Err(err(ErrorKind::Timeout)), Ok(videos)).unwrap();
+    assert_eq!(r[0].id, "v1");
+    let e = combine_track_results(Err(err(ErrorKind::Network)), Err(err(ErrorKind::Timeout)))
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Network);
+}
+
+#[test]
+fn combine_auth_error_takes_priority() {
+    let ok = vec![mk("s1", "A", "B")];
+    let e = combine_track_results(Ok(ok.clone()), Err(err(ErrorKind::Auth))).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Auth);
+    let e = combine_track_results(Err(err(ErrorKind::Auth)), Ok(ok)).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Auth);
+    let e =
+        combine_track_results(Err(err(ErrorKind::Network)), Err(err(ErrorKind::Auth))).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Auth);
     assert_eq!(
-        merge_tracks(
-            vec![],
-            vec![no_artist.clone(), {
-                let mut t = no_artist;
-                t.id = "v4".into();
-                t
-            }]
-        )
-        .len(),
-        2
+        pick_error(Some(err(ErrorKind::Network)), err(ErrorKind::Auth)).kind,
+        ErrorKind::Auth
+    );
+    assert_eq!(
+        pick_error(Some(err(ErrorKind::Auth)), err(ErrorKind::Network)).kind,
+        ErrorKind::Auth
+    );
+    assert_eq!(
+        pick_error(Some(err(ErrorKind::Timeout)), err(ErrorKind::Network)).kind,
+        ErrorKind::Timeout
+    );
+    assert_eq!(
+        pick_error(None, err(ErrorKind::Network)).kind,
+        ErrorKind::Network
     );
 }

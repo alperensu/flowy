@@ -9,14 +9,17 @@ use rustypipe::param::{Country, Language};
 
 const MAX_QUERY_CHARS: usize = 200;
 
-/// Varsayılan bölge: Türkiye.
+/// Default region: Türkiye.
 pub const DEFAULT_REGION: &str = "TR";
 
-/// İki harfli ülke kodundan (büyük/küçük harf fark etmez) bölge ve dil çifti. Bilinmeyen
-/// kod Türkiye'ye düşer; dil, ülkenin ana dili bilinenlerde o dil, diğerlerinde İngilizcedir.
-pub(crate) fn locale_for(country_code: &str) -> (Country, Language) {
+/// Country and language for a two-letter country code (case-insensitive). The language is
+/// the country's main language for a few known countries, English otherwise. An unknown
+/// code is an error.
+pub(crate) fn locale_for(country_code: &str) -> anyhow::Result<(Country, Language)> {
     let code = country_code.trim().to_ascii_uppercase();
-    let country = code.parse::<Country>().unwrap_or(Country::Tr);
+    let country = code
+        .parse::<Country>()
+        .map_err(|_| anyhow::anyhow!("geçersiz ülke kodu: {country_code:?}"))?;
     let lang = match country {
         Country::Tr => Language::Tr,
         Country::De | Country::At => Language::De,
@@ -25,7 +28,7 @@ pub(crate) fn locale_for(country_code: &str) -> (Country, Language) {
         Country::It => Language::It,
         _ => Language::En,
     };
-    (country, lang)
+    Ok((country, lang))
 }
 
 /// Arama metnini temizler: boşlukları kırpar, boşsa `None`, 200 karakterden uzunsa
@@ -76,11 +79,11 @@ impl YtMusic {
         Self::with_region(cache_dir, DEFAULT_REGION)
     }
 
-    /// Verilen ülke koduyla (`"TR"`, `"US"` ...) başlatır; arama sonuçları ve katalog o
-    /// bölgeye göre gelir. [`YtMusic::new`] `"TR"` kullanır.
+    /// Starts with the given country code (`"TR"`, `"US"`, ...); search results and the
+    /// catalog follow that region. Fails on an invalid code. [`YtMusic::new`] uses `"TR"`.
     pub fn with_region(cache_dir: &Path, country_code: &str) -> anyhow::Result<Arc<YtMusic>> {
         let secrets = SecretStore::system().map_err(|e| anyhow::anyhow!("{}", e.message))?;
-        Self::with_secrets(cache_dir, secrets, locale_for(country_code))
+        Self::with_secrets(cache_dir, secrets, locale_for(country_code)?)
     }
 
     /// Verilen anahtar deposu girdisiyle başlatır (yalnızca test/enjeksiyon; üretimde
@@ -92,7 +95,7 @@ impl YtMusic {
         Self::with_secrets(
             cache_dir,
             SecretStore::new(entry),
-            locale_for(DEFAULT_REGION),
+            locale_for(DEFAULT_REGION)?,
         )
     }
 
@@ -123,7 +126,7 @@ impl YtMusic {
         self.visitor.lock().ok().and_then(|v| v.clone())
     }
 
-    /// Etkin bölge (ana sayfa listeleri gibi yerler için).
+    /// Active region (used by home charts).
     pub(crate) fn country(&self) -> Country {
         self.locale.0
     }
@@ -174,11 +177,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn locale_defaults_and_fallback() {
-        assert_eq!(locale_for("TR"), (Country::Tr, Language::Tr));
-        assert_eq!(locale_for(" tr "), (Country::Tr, Language::Tr));
-        assert_eq!(locale_for("US"), (Country::Us, Language::En));
-        assert_eq!(locale_for("zzzz"), (Country::Tr, Language::Tr));
+    fn locale_defaults_and_errors() {
+        assert_eq!(locale_for("TR").unwrap(), (Country::Tr, Language::Tr));
+        assert_eq!(locale_for(" tr ").unwrap(), (Country::Tr, Language::Tr));
+        assert_eq!(locale_for("US").unwrap(), (Country::Us, Language::En));
+        assert!(locale_for("zzzz").is_err());
+        assert!(locale_for("").is_err());
         assert_eq!(DEFAULT_REGION, "TR");
     }
 }

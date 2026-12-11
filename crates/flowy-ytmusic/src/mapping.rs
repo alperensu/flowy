@@ -49,23 +49,89 @@ pub fn map_track(t: &TrackItem) -> Track {
     }
 }
 
-/// Karşılaştırma anahtarı: küçük harf, yalnız harf/rakam (Türkçe `İ`/`I` dahil).
-fn norm_key(s: &str) -> String {
+/// Folds Turkish letters to ASCII (`ı/İ/I/i` -> `i`, `ş`, `ğ`, `ü`, `ö`, `ç`), lowercases and
+/// keeps only letters and digits.
+fn fold(s: &str) -> String {
     s.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .filter(|c| *c != '\u{307}')
+        .filter_map(|c| {
+            let c = match c {
+                'ı' | 'İ' | 'I' => 'i',
+                'ş' | 'Ş' => 's',
+                'ğ' | 'Ğ' => 'g',
+                'ü' | 'Ü' => 'u',
+                'ö' | 'Ö' => 'o',
+                'ç' | 'Ç' => 'c',
+                c => c,
+            };
+            c.is_alphanumeric()
+                .then(|| c.to_lowercase().next().unwrap_or(c))
+        })
         .collect()
+}
+
+fn is_feat(s: &str) -> bool {
+    let l = s.to_lowercase();
+    ["feat", "ft.", "featuring"].iter().any(|k| l.contains(k))
+}
+
+/// Drops bracketed groups that carry a featuring credit, e.g. `Song (feat. X)`.
+fn strip_feat_brackets(s: &str) -> String {
+    let mut out = String::new();
+    let mut group = String::new();
+    let mut close = None;
+    for c in s.chars() {
+        match (close, c) {
+            (None, '(') => (close, group) = (Some(')'), String::new()),
+            (None, '[') => (close, group) = (Some(']'), String::new()),
+            (None, '{') => (close, group) = (Some('}'), String::new()),
+            (None, c) => out.push(c),
+            (Some(cl), c) if c == cl => {
+                if !is_feat(&group) {
+                    out.push(' ');
+                    out.push_str(&group);
+                    out.push(' ');
+                }
+                close = None;
+            }
+            (Some(_), c) => group.push(c),
+        }
+    }
+    out.push_str(&group); // unclosed bracket: keep its text
+    out
+}
+
+/// Title key: bracketed and trailing "feat./ft." credits removed, Turkish-folded.
+fn title_key(s: &str) -> String {
+    let s = strip_feat_brackets(s);
+    let lower = s.to_lowercase();
+    let cut = [" feat.", " feat ", " ft.", " ft ", " featuring "]
+        .iter()
+        .filter_map(|k| lower.find(k))
+        .min();
+    match cut {
+        Some(i) if s.is_char_boundary(i) => fold(&s[..i]),
+        _ => fold(&s),
+    }
+}
+
+/// Artist key: a trailing " - Topic" (auto-generated channels) is removed.
+fn artist_key(s: &str) -> String {
+    let t = s.trim();
+    let t = t
+        .strip_suffix(" - Topic")
+        .or_else(|| t.strip_suffix(" - topic"))
+        .unwrap_or(t);
+    fold(t)
 }
 
 fn title_artist_key(t: &Track) -> Option<String> {
     let artist = t.artists.first()?;
-    let (title, artist) = (norm_key(&t.title), norm_key(&artist.name));
+    let (title, artist) = (title_key(&t.title), artist_key(&artist.name));
     (!title.is_empty() && !artist.is_empty()).then(|| format!("{title}|{artist}"))
 }
 
-/// Şarkı sonuçlarının ardına video sonuçlarını ekler. Aynı video kimliği ya da şarkı
-/// sürümüyle aynı (başlık + ilk sanatçı) olan videolar atılır; sıra korunur.
+/// Appends video results after the song results. Videos with a repeated video id, or with
+/// the same (title, first artist) key as an earlier entry, are dropped; order is kept.
 pub fn merge_tracks(songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
     let mut ids: std::collections::HashSet<String> = songs.iter().map(|t| t.id.clone()).collect();
     let mut keys: std::collections::HashSet<String> =
@@ -83,6 +149,32 @@ pub fn merge_tracks(songs: Vec<Track>, videos: Vec<Track>) -> Vec<Track> {
         out.push(v);
     }
     out
+}
+
+/// Combines the song and video outcomes of one search. A failed category is skipped and the
+/// other is still returned; `Auth` errors take priority; both failing yields the first error.
+pub fn combine_track_results(
+    songs: Result<Vec<Track>, ProviderError>,
+    videos: Result<Vec<Track>, ProviderError>,
+) -> Result<Vec<Track>, ProviderError> {
+    match (songs, videos) {
+        (Ok(s), Ok(v)) => Ok(merge_tracks(s, v)),
+        (Ok(s), Err(e)) | (Err(e), Ok(s)) if e.kind == ErrorKind::Auth => {
+            let _ = s;
+            Err(e)
+        }
+        (Ok(s), Err(_)) => Ok(s),
+        (Err(_), Ok(v)) => Ok(v),
+        (Err(a), Err(b)) => Err(if b.kind == ErrorKind::Auth { b } else { a }),
+    }
+}
+
+/// Error to report when some categories failed: an `Auth` error wins over any other.
+pub fn pick_error(a: Option<ProviderError>, b: ProviderError) -> ProviderError {
+    match a {
+        Some(a) if a.kind == ErrorKind::Auth || b.kind != ErrorKind::Auth => a,
+        _ => b,
+    }
 }
 
 pub fn map_album_item(a: &AlbumItem) -> AlbumSummary {
