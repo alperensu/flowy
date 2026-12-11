@@ -1,0 +1,285 @@
+//! Listened-time tracking and `record_listen` emission by the controller, driven by a fake
+//! monotonic clock.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use common::*;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flowy_audio::{PlaybackState, PlayerCommand, PlayerEvent};
+use flowy_core::{AppCommand, Controller, ControllerHandle, CoreEvent, QueueSource};
+use flowy_store::{ListeningStats, STATS_ENABLED_KEY, StatsRange, Store};
+
+struct Rig {
+    handle: ControllerHandle,
+    events: Receiver<CoreEvent>,
+    player: Sender<PlayerEvent>,
+    sink: Arc<RecordingSink>,
+    store: Store,
+    clock: Arc<AtomicU64>,
+}
+
+fn rig_with_store(store: Store) -> Rig {
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let c = clock.clone();
+    let (handle, events) = Controller::new_with_sink_and_clock(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+        Arc::new(move || c.load(Ordering::SeqCst)),
+    );
+    Rig {
+        handle,
+        events,
+        player,
+        sink,
+        store,
+        clock,
+    }
+}
+
+fn rig() -> Rig {
+    rig_with_store(Store::open_in_memory().unwrap())
+}
+
+impl Rig {
+    fn play(&self, ids: &[&str]) {
+        self.handle.send(AppCommand::PlayContext {
+            tracks: ids.iter().map(|i| track(i)).collect(),
+            start: 0,
+            source: QueueSource::Search,
+        });
+        self.sink
+            .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    }
+
+    fn wait_event(&self, what: &str, pred: impl Fn(&CoreEvent) -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(e) if pred(&e) => return,
+                Ok(_) => {}
+                Err(_) => panic!("timed out waiting for {what}"),
+            }
+        }
+    }
+
+    /// Sends an engine state change and waits until the controller has applied it.
+    fn state(&self, s: PlaybackState) {
+        self.player.send(PlayerEvent::State(s)).unwrap();
+        self.wait_event(
+            "state",
+            |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == s),
+        );
+    }
+
+    /// Sends an engine event without a UI echo, then a position marker to know it was applied.
+    fn engine(&self, ev: PlayerEvent, marker_ms: u64) {
+        self.player.send(ev).unwrap();
+        self.player
+            .send(PlayerEvent::Position {
+                ms: marker_ms,
+                duration_ms: Some(200_000),
+            })
+            .unwrap();
+        self.wait_event(
+            "marker",
+            |e| matches!(e, CoreEvent::Position { ms, .. } if *ms == marker_ms),
+        );
+    }
+
+    fn advance(&self, ms: u64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    fn wait_now_playing(&self, id: &str) {
+        self.wait_event(
+            "now playing",
+            |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == id)),
+        );
+    }
+
+    fn stats(&self) -> ListeningStats {
+        self.store
+            .listening_stats(StatsRange::all_time(flowy_store::unix_now_ms() + 60_000, 0))
+            .unwrap()
+    }
+}
+
+#[test]
+fn next_records_a_skip_with_the_listened_time() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(12_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    let st = r.stats();
+    assert_eq!(st.total_events, 1);
+    assert_eq!(st.total_listened_ms, 12_000);
+    assert_eq!((st.skipped, st.counted_plays), (1, 0));
+    assert_eq!(st.top_tracks.len(), 0);
+}
+
+#[test]
+fn paused_and_buffering_time_is_excluded_and_natural_end_completes() {
+    let r = rig();
+    r.play(&["a"]);
+    r.state(PlaybackState::Playing);
+    r.advance(20_000);
+    r.state(PlaybackState::Paused);
+    r.advance(100_000); // paused: not counted
+    r.state(PlaybackState::Playing);
+    r.advance(5_000);
+    r.engine(PlayerEvent::Buffering(true), 1);
+    r.advance(30_000); // stalled: not counted
+    r.engine(PlayerEvent::Buffering(false), 2);
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "stopped",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
+    );
+    let st = r.stats();
+    assert_eq!(st.total_listened_ms, 25_000);
+    // Completed counts even under 30 s.
+    assert_eq!((st.counted_plays, st.skipped), (1, 0));
+    assert_eq!(st.top_tracks[0].track_id, "a");
+}
+
+#[test]
+fn seeking_adds_no_time() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(10_000);
+    r.handle.send(AppCommand::Seek(150_000));
+    r.sink
+        .wait_for("seek", |c| matches!(c, PlayerCommand::Seek(150_000)));
+    r.advance(25_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    let st = r.stats();
+    assert_eq!(st.total_listened_ms, 35_000);
+    assert_eq!(
+        (st.counted_plays, st.skipped),
+        (1, 0),
+        "skipped after 30 s counts"
+    );
+}
+
+#[test]
+fn time_before_the_engine_confirms_the_load_is_not_counted() {
+    let r = rig();
+    r.sink.set_auto_ack(None);
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.state(PlaybackState::Playing); // still the previous engine track
+    r.advance(40_000);
+    r.engine(PlayerEvent::LoadStarted, 1);
+    r.advance(6_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    assert_eq!(r.stats().total_listened_ms, 6_000);
+}
+
+#[test]
+fn private_session_records_nothing_but_normal_mode_does() {
+    // Positive control: the same sequence without private mode records one listen.
+    let run = |private_at_start: bool, private_mid: bool| -> u64 {
+        let r = rig();
+        if private_at_start {
+            r.handle.send(AppCommand::SetPrivateSession(true));
+        }
+        r.play(&["a", "b"]);
+        r.state(PlaybackState::Playing);
+        r.advance(60_000);
+        if private_mid {
+            // Briefly private during the track taints the whole instance.
+            r.handle.send(AppCommand::SetPrivateSession(true));
+            r.handle.send(AppCommand::SetPrivateSession(false));
+        }
+        r.handle.send(AppCommand::Next);
+        r.wait_now_playing("b");
+        r.stats().total_events
+    };
+    assert_eq!(run(false, false), 1);
+    assert_eq!(run(true, false), 0);
+    assert_eq!(run(false, true), 0);
+}
+
+#[test]
+fn disabled_stats_record_nothing() {
+    let store = Store::open_in_memory().unwrap();
+    store.set(STATS_ENABLED_KEY, &false).unwrap();
+    let r = rig_with_store(store);
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(60_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    assert_eq!(r.store.listen_event_count().unwrap(), 0);
+}
+
+#[test]
+fn engine_error_records_an_error_listen() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(15_000);
+    r.player.send(PlayerEvent::Error("boom".into())).unwrap();
+    r.wait_now_playing("b");
+    let st = r.stats();
+    assert_eq!(st.total_events, 1);
+    // Ended by an error: neither a skip nor a counted play at 15 s.
+    assert_eq!((st.skipped, st.counted_plays), (0, 0));
+}
+
+#[test]
+fn shutdown_flushes_the_current_listen_as_stopped() {
+    let r = rig();
+    r.play(&["a"]);
+    r.state(PlaybackState::Playing);
+    r.advance(10_000);
+    r.handle.send(AppCommand::Shutdown);
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match r
+            .events
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            Ok(_) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => panic!("controller did not stop"),
+        }
+    }
+    let st = r.stats();
+    assert_eq!(st.total_events, 1);
+    assert_eq!(st.total_listened_ms, 10_000);
+    assert_eq!((st.skipped, st.counted_plays), (0, 0));
+}
+
+#[test]
+fn listens_under_five_seconds_are_ignored() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(4_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    assert_eq!(r.store.listen_event_count().unwrap(), 0);
+}

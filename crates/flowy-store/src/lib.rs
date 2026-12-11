@@ -4,12 +4,23 @@ mod cache;
 mod history;
 mod images;
 mod library;
+mod listening;
 mod schema;
 mod settings;
+mod stats;
 mod taste;
 
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
+pub use listening::{
+    COUNTED_LISTEN_MS, EndedReason, ListenArtist, ListenEvent, MIN_LISTEN_MS, RETENTION_MS,
+    STATS_ENABLED_KEY, local_utc_offset_min, unix_now_ms,
+};
+pub use stats::{
+    AlbumStat, ArtistStat, Comparison, DayStat, FirstListen, ListeningStats, LocalDate,
+    MonthSummary, PersonalityKind, PersonalityLabel, RepeatDay, StatsPreset, StatsRange, Streak,
+    TrackStat, YearSummary, month_name_tr, weekday_name_tr,
+};
 pub use taste::{TasteProfile, normalize_name};
 
 use std::path::Path;

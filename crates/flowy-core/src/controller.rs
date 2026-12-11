@@ -10,9 +10,10 @@ use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
     ProviderResult, Track, with_timeout,
 };
-use flowy_store::Store;
+use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SleepState, SleepTimer};
 use crate::state::{AppCommand, CoreEvent, NowPlaying};
@@ -131,6 +132,11 @@ pub struct Controller {
     engine_ready: bool,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
+    /// Mirrors the engine's buffering flag.
+    buffering: bool,
+    /// The current track instance for the listening statistics.
+    listen: Option<ListenSession>,
+    clock: ListenClock,
 }
 
 struct Wiring {
@@ -163,7 +169,29 @@ impl Controller {
         events: Receiver<PlayerEvent>,
         store: Store,
     ) -> (ControllerHandle, Receiver<CoreEvent>) {
-        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store);
+        Self::new_with_sink_and_clock(
+            meta,
+            audio_src,
+            lyrics,
+            sink,
+            events,
+            store,
+            monotonic_clock(),
+        )
+    }
+
+    /// Like [`Controller::new_with_sink`] with an injected monotonic clock (milliseconds)
+    /// for listened-time tracking; used by tests.
+    pub fn new_with_sink_and_clock(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+        clock: ListenClock,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store, clock);
         std::thread::Builder::new()
             .name("flowy-core".into())
             .spawn(move || {
@@ -186,7 +214,15 @@ impl Controller {
         events: Receiver<PlayerEvent>,
         store: Store,
     ) -> (ControllerHandle, Receiver<CoreEvent>) {
-        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store);
+        let (w, handle, rx) = Self::wire(
+            meta,
+            audio_src,
+            lyrics,
+            sink,
+            events,
+            store,
+            monotonic_clock(),
+        );
         tokio::spawn(w.run());
         (handle, rx)
     }
@@ -198,6 +234,7 @@ impl Controller {
         sink: Arc<dyn AudioSink>,
         events: Receiver<PlayerEvent>,
         store: Store,
+        clock: ListenClock,
     ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
@@ -244,6 +281,9 @@ impl Controller {
             radio_epoch: 0,
             engine_ready: false,
             last_active: PlaybackState::Playing,
+            buffering: false,
+            listen: None,
+            clock,
         };
         (
             Wiring {
@@ -272,8 +312,8 @@ impl Wiring {
             let deadline = core.sleep.deadline();
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
+                    Some(AppCommand::Shutdown) | None => break,
                     Some(c) => core.on_command(c),
-                    None => break,
                 },
                 Some(ev) = player_rx.recv() => core.on_player(ev),
                 Some(i) = internal_rx.recv() => core.on_internal(i),
@@ -287,7 +327,10 @@ impl Wiring {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
             }
+            core.sync_listen();
         }
+        // Quit (Shutdown or every handle dropped): flush the in-progress listen.
+        core.finish_listen(EndedReason::Stopped);
     }
 }
 
@@ -343,12 +386,14 @@ impl Controller {
                 if start >= tracks.len() {
                     return;
                 }
+                self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(tracks, start, source);
                 self.skips = 0;
                 self.enter_current(true);
             }
             AppCommand::PlayTrack(t) => {
+                self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
                 self.skips = 0;
@@ -363,6 +408,7 @@ impl Controller {
                 self.queue_mutated();
             }
             AppCommand::Next => {
+                self.finish_listen(EndedReason::Skipped);
                 self.skips = 0;
                 self.advance();
             }
@@ -370,6 +416,7 @@ impl Controller {
                 if self.position_ms > PREV_RESTART_MS {
                     self.sink.send(PlayerCommand::Seek(0));
                 } else if self.queue.prev().is_some() {
+                    self.finish_listen(EndedReason::Skipped);
                     self.skips = 0;
                     self.enter_current(true);
                 } else {
@@ -411,6 +458,9 @@ impl Controller {
             AppCommand::ToggleLike(t) => self.toggle_like(t),
             AppCommand::SetPrivateSession(on) => {
                 self.private_session = on;
+                if on && let Some(s) = &mut self.listen {
+                    s.private = true;
+                }
                 self.emit_now_playing();
             }
             AppCommand::SetSleepTimer(t) => self.set_sleep(t),
@@ -426,6 +476,8 @@ impl Controller {
                 self.queue.clear_upcoming();
                 self.queue_mutated();
             }
+            // Handled by the run loop.
+            AppCommand::Shutdown => {}
         }
     }
 
@@ -512,6 +564,15 @@ impl Controller {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
+        // Normally already flushed with a precise reason by the caller.
+        self.finish_listen(EndedReason::Skipped);
+        self.listen = Some(ListenSession {
+            track: track.clone(),
+            started_at_ms: flowy_store::unix_now_ms(),
+            utc_offset_min: flowy_store::local_utc_offset_min(),
+            acc: ListenAccumulator::default(),
+            private: self.private_session,
+        });
         self.track_gen += 1;
         self.load_gen += 1;
         self.position_ms = 0;
@@ -597,6 +658,7 @@ impl Controller {
     }
 
     fn on_unplayable(&mut self) {
+        self.finish_listen(EndedReason::Error);
         self.skips += 1;
         if self.skips >= MAX_SKIPS {
             self.toast("Çalınabilir şarkı bulunamadı");
@@ -683,7 +745,8 @@ impl Controller {
                 // the next track normally.
                 self.preload_key = None;
             }
-            PlayerEvent::Buffering(_) | PlayerEvent::DeviceChanged => {}
+            PlayerEvent::Buffering(on) => self.buffering = on,
+            PlayerEvent::DeviceChanged => {}
         }
     }
 
@@ -709,6 +772,41 @@ impl Controller {
         });
     }
 
+    /// Updates the listened-time accumulator from the current playback state.
+    fn sync_listen(&mut self) {
+        let running = self.state == PlaybackState::Playing && !self.buffering && self.engine_ready;
+        let now = (self.clock)();
+        if let Some(s) = &mut self.listen {
+            s.acc.set_running(running, now);
+        }
+    }
+
+    /// Ends the current listen instance and records it (unless private, disabled or too
+    /// short). Idempotent: a second call finds no session.
+    fn finish_listen(&mut self, reason: EndedReason) {
+        let Some(s) = self.listen.take() else {
+            return;
+        };
+        if s.private || self.private_session {
+            return;
+        }
+        let duration = s.track.duration_ms.or(self.duration_ms);
+        let listened = s.listened_ms((self.clock)(), duration);
+        if listened < flowy_store::MIN_LISTEN_MS {
+            return;
+        }
+        let mut ev = ListenEvent::from_track(
+            &s.track,
+            listened,
+            s.started_at_ms,
+            reason,
+            s.utc_offset_min,
+        );
+        ev.duration_ms = duration;
+        // Synchronous like the other store writes; this runs on the core thread, not the UI's.
+        let _ = self.store.record_listen(ev);
+    }
+
     fn maybe_record(&mut self) {
         if self.recorded || self.private_session {
             return;
@@ -725,6 +823,7 @@ impl Controller {
     }
 
     fn on_track_ended(&mut self) {
+        self.finish_listen(EndedReason::Completed);
         if self.sleep == SleepState::EndOfTrack {
             self.sleep = SleepState::Off;
             self.sink.send(PlayerCommand::Pause);
@@ -786,6 +885,8 @@ impl Controller {
                         self.on_unplayable()
                     }
                     Err(_) => {
+                        // A failed re-resolve after stream expiry ends a partly heard track.
+                        self.finish_listen(EndedReason::Error);
                         // Do not leave the previous track playing under the new title; the new
                         // track stays selected so Play retries.
                         self.sink.send(PlayerCommand::Stop);

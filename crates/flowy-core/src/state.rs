@@ -32,6 +32,10 @@ pub enum AppCommand {
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     ClearUpcoming,
+    /// Flushes the in-progress listen to the statistics and stops the controller loop.
+    /// Send on app quit, then drain the `CoreEvent` receiver until it disconnects (with a
+    /// short timeout) so the final write completes.
+    Shutdown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
