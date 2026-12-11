@@ -252,6 +252,12 @@ fn main() {
         Ok(ui) => ui,
         Err(e) => {
             warn(format!("pencere oluşturulamadı: {e}"));
+            if !light {
+                // Gerçek OpenGL başlatma hatası: sonraki açılışlar doğrudan yazılım çizimiyle.
+                if let Err(e) = store.set(keys::GL_FAILED, &true) {
+                    warn(format!("ayar kaydedilemedi ({}): {e:#}", keys::GL_FAILED));
+                }
+            }
             if !light && relaunch_software() {
                 return;
             }
@@ -282,9 +288,12 @@ fn main() {
     if store_error {
         with_shell(|sh| sh.show_toast("Veritabanı açılamadı, ayarlar kaydedilmeyecek"));
     }
-    if switched || fallback_run {
-        // GL bu makinede çalışmadı: sonraki açılışlar doğrudan yazılım çizimiyle başlar.
+    if switched {
+        // OpenGL arka ucu seçilemedi: sonraki açılışlar doğrudan yazılım çizimiyle başlar.
+        // (`--software-fallback` ile yeniden başlatmada bayrağı yeniden başlatan süreç yazar.)
         persist(&store_tx, keys::GL_FAILED, true);
+    }
+    if switched || fallback_run {
         with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
     }
     schedule_backdrop(ui.as_weak(), backdrop, |res| {

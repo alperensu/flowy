@@ -209,7 +209,8 @@ pub struct Shell {
     bg_has_image: bool,
     /// Son zemin geçişinin başladığı an; geçiş sürerken gelen görüntü bekletilir.
     bg_flip_at: Option<Instant>,
-    bg_pending: Option<Image>,
+    /// Bekletilen zemin ve ait olduğu şarkı anahtarı.
+    bg_pending: Option<(String, Image)>,
     volume_throttle: VolumeThrottle,
     position_throttle: PositionThrottle,
     position_second: Option<u64>,
@@ -519,24 +520,27 @@ impl Shell {
                 s.set_has_cover(true);
                 ui.global::<Theme>().set_accent(rgb(res.accent));
             }
-            ImageKind::Background => self.show_background(img),
+            ImageKind::Background => self.show_background(res.key, img),
         }
     }
 
     /// Boştaki katmana yazıp çevirir (400 ms çapraz geçiş). Bir geçiş sürerken gelen görüntü
     /// o geçiş bitince uygulanır; arada yalnız en son görüntü tutulur. Böylece yarı görünür bir
     /// katmanın içeriği hiç birden değişmez.
-    fn show_background(&mut self, img: Image) {
+    fn show_background(&mut self, key: String, img: Image) {
         if let Some(at) = self.bg_flip_at {
             let elapsed = at.elapsed();
             if elapsed < BG_FADE {
                 let first = self.bg_pending.is_none();
-                self.bg_pending = Some(img);
+                self.bg_pending = Some((key, img));
                 if first {
                     slint::Timer::single_shot(BG_FADE - elapsed, || {
                         with_shell(|sh| {
-                            if let Some(img) = sh.bg_pending.take() {
-                                sh.show_background(img);
+                            // Bekleyen zemin başka bir şarkıya aitse atılır.
+                            if let Some((key, img)) = sh.bg_pending.take()
+                                && key == sh.key
+                            {
+                                sh.show_background(key, img);
                             }
                         })
                     });
