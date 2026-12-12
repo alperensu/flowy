@@ -165,6 +165,12 @@ fn wire_window_buttons(ui: &AppWindow) {
     let w = ui.as_weak();
     s.on_window_close(move || {
         if let Some(ui) = w.upgrade() {
+            // Windows'ta X düğmesi sistem düğmesiyle aynı yoldan (WM_CLOSE) gider: tepsiye
+            // küçültme politikası tek yerde (system/shell.rs) uygulanır.
+            #[cfg(windows)]
+            if system::request_close(ui.window()) {
+                return;
+            }
             ui.window()
                 .dispatch_event(slint::platform::WindowEvent::CloseRequested);
         }
