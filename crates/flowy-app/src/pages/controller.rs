@@ -246,6 +246,8 @@ pub struct PagesCtl {
     chords: ChordsPanel,
     /// Arayüze en son yazılan şerit sırası (konum olayları yalnız değişince yazar).
     chords_published_index: i32,
+    /// Şeridin şu an arayüzde olan sayfası (çok uzun parçalarda şerit kayar).
+    chords_strip_page: usize,
 }
 
 thread_local! {
@@ -479,6 +481,7 @@ impl PagesCtl {
             lyric_position: 0,
             chords: ChordsPanel::default(),
             chords_published_index: -2,
+            chords_strip_page: 0,
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
@@ -2615,18 +2618,24 @@ impl PagesCtl {
         )));
         n.set_chord_strip(vec_model(
             self.chords
-                .strip(instrument)
+                .strip(instrument, self.lyric_position)
                 .into_iter()
                 .map(SharedString::from)
                 .collect(),
         ));
         n.set_chord_key_text(self.chords.key_text().into());
         self.chords_published_index = -2;
+        self.chords_strip_page = self.chords.strip_page(self.lyric_position);
         self.sync_chords_position();
     }
 
     /// Çalma konumuna göre şerit sırası ve diyagram (yalnız akor değişince yazılır).
     fn sync_chords_position(&mut self) {
+        if self.chords.strip_page(self.lyric_position) != self.chords_strip_page {
+            // Konum şeridin sayfasını aştı: yeni sayfayı yaz (o da konumu eşitler).
+            self.publish_chords();
+            return;
+        }
         let index = self.chords.index_at(self.lyric_position);
         if index == self.chords_published_index {
             return;
@@ -2847,7 +2856,7 @@ impl PagesCtl {
         self.refresh_preset(&ui);
     }
 
-    fn refresh_preset(&self, ui: &AppWindow) {
+    fn refresh_preset(&mut self, ui: &AppWindow) {
         if self.batch.borrow().is_some() {
             return;
         }
@@ -2861,6 +2870,13 @@ impl PagesCtl {
             prefs.background_px = perf.effective(light).background_px();
             sh.set_prefs(prefs);
         });
+        // Pil tasarrufu hazır ayarına girilip çıkılınca açık Enstrüman bölümü de uyum sağlar.
+        if self.chords_enabled()
+            && self.now_track.is_some()
+            && self.chords_battery_saver() != (self.chords.phase == Phase::BatterySaver)
+        {
+            self.request_chords();
+        }
     }
 
     fn set_preload(&mut self, on: bool) {

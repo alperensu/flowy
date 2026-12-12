@@ -98,44 +98,84 @@ fn runs(path: &[u8]) -> Vec<(u8, usize)> {
 }
 
 /// En kısa süreden kısa koşuları komşularına katar (önce en kısa, eşitte önceki komşu).
+///
+/// Bağlı liste + yığın ile O(n log n): her adımda tüm koşuları taramak (O(n²)) saatler süren
+/// gürültülü karışımlarda dakikalarca sürerdi. Sonuç, kısa koşuyu tarayarak seçen ilk
+/// sürümle aynıdır (testte karşılaştırılır).
 pub fn enforce_min_duration(path: &[u8], hop_ms: f64, min_ms: u64) -> Vec<(u8, usize)> {
-    let mut r = runs(path);
-    loop {
-        if r.len() < 2 {
-            return r;
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    const NIL: usize = usize::MAX;
+    let r = runs(path);
+    let len = r.len();
+    if len < 2 {
+        return r;
+    }
+    let short = |n: usize| (n as f64 * hop_ms) < min_ms as f64;
+    let state: Vec<u8> = r.iter().map(|&(s, _)| s).collect();
+    let mut count: Vec<usize> = r.iter().map(|&(_, n)| n).collect();
+    let mut prev: Vec<usize> = (0..len).map(|i| i.wrapping_sub(1)).collect();
+    prev[0] = NIL;
+    let mut next: Vec<usize> = (1..=len).collect();
+    next[len - 1] = NIL;
+    let mut alive = vec![true; len];
+    let mut alive_count = len;
+    // (kare sayısı, sıra) en küçük önce; eski kayıtlar çekilirken ayıklanır.
+    let mut heap: BinaryHeap<Reverse<(usize, usize)>> = (0..len)
+        .filter(|&i| short(count[i]))
+        .map(|i| Reverse((count[i], i)))
+        .collect();
+    while alive_count >= 2 {
+        let Some(Reverse((n, i))) = heap.pop() else {
+            break;
+        };
+        if !alive[i] || count[i] != n {
+            continue;
         }
-        let short = r
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, n))| (*n as f64 * hop_ms) < min_ms as f64)
-            .min_by_key(|(_, (_, n))| *n)
-            .map(|(i, _)| i);
-        let Some(i) = short else { return r };
-        let (_, n) = r[i];
-        let target = match (i.checked_sub(1), (i + 1 < r.len()).then_some(i + 1)) {
-            (Some(p), Some(q)) => {
-                if r[q].1 > r[p].1 {
+        let (p, q) = (prev[i], next[i]);
+        let target = match (p != NIL, q != NIL) {
+            (true, true) => {
+                if count[q] > count[p] {
                     q
                 } else {
                     p
                 }
             }
-            (Some(p), None) => p,
-            (None, Some(q)) => q,
-            (None, None) => return r,
+            (true, false) => p,
+            (false, true) => q,
+            (false, false) => break,
         };
-        r[target].1 += n;
-        r.remove(i);
-        // Komşular aynı akorsa birleşir.
-        let mut merged: Vec<(u8, usize)> = Vec::with_capacity(r.len());
-        for (s, n) in r.drain(..) {
-            match merged.last_mut() {
-                Some((p, m)) if *p == s => *m += n,
-                _ => merged.push((s, n)),
-            }
+        count[target] += n;
+        alive[i] = false;
+        alive_count -= 1;
+        if p != NIL {
+            next[p] = q;
         }
-        r = merged;
+        if q != NIL {
+            prev[q] = p;
+        }
+        let mut survivor = target;
+        // Komşular aynı akorsa birleşir (önceki olan kalır).
+        if p != NIL && q != NIL && state[p] == state[q] {
+            count[p] += count[q];
+            alive[q] = false;
+            alive_count -= 1;
+            let after = next[q];
+            next[p] = after;
+            if after != NIL {
+                prev[after] = p;
+            }
+            survivor = p;
+        }
+        if short(count[survivor]) {
+            heap.push(Reverse((count[survivor], survivor)));
+        }
     }
+    (0..len)
+        .filter(|&i| alive[i])
+        .map(|i| (state[i], count[i]))
+        .collect()
 }
 
 pub fn state_chord(s: u8) -> Chord {
@@ -250,5 +290,79 @@ mod tests {
         assert_eq!(k.tonic.index(), 0);
         assert_eq!(k.mode, Mode::Major);
         assert!(detect_key(&[0.0; 12]).is_none());
+    }
+
+    /// İlk (O(n²), tarayarak seçen) sürüm: yığınlı sürümün doğruluk ölçütü.
+    fn enforce_min_duration_reference(path: &[u8], hop_ms: f64, min_ms: u64) -> Vec<(u8, usize)> {
+        let mut r = runs(path);
+        loop {
+            if r.len() < 2 {
+                return r;
+            }
+            let short = r
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, n))| (*n as f64 * hop_ms) < min_ms as f64)
+                .min_by_key(|(_, (_, n))| *n)
+                .map(|(i, _)| i);
+            let Some(i) = short else { return r };
+            let (_, n) = r[i];
+            let target = match (i.checked_sub(1), (i + 1 < r.len()).then_some(i + 1)) {
+                (Some(p), Some(q)) => {
+                    if r[q].1 > r[p].1 {
+                        q
+                    } else {
+                        p
+                    }
+                }
+                (Some(p), None) => p,
+                (None, Some(q)) => q,
+                (None, None) => return r,
+            };
+            r[target].1 += n;
+            r.remove(i);
+            let mut merged: Vec<(u8, usize)> = Vec::with_capacity(r.len());
+            for (s, n) in r.drain(..) {
+                match merged.last_mut() {
+                    Some((p, m)) if *p == s => *m += n,
+                    _ => merged.push((s, n)),
+                }
+            }
+            r = merged;
+        }
+    }
+
+    #[test]
+    fn min_duration_matches_the_reference_on_random_paths() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = move |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for round in 0..300 {
+            let len = 1 + rnd(400) as usize;
+            let states = 2 + rnd(5);
+            let mut path = Vec::with_capacity(len);
+            while path.len() < len {
+                let s = rnd(states) as u8;
+                let run = 1 + rnd(if round % 2 == 0 { 3 } else { 9 }) as usize;
+                path.extend(std::iter::repeat_n(s, run));
+            }
+            let fast = enforce_min_duration(&path, 185.76, 500);
+            let slow = enforce_min_duration_reference(&path, 185.76, 500);
+            assert_eq!(fast, slow, "round {round}: {path:?}");
+        }
+    }
+
+    #[test]
+    fn min_duration_is_fast_on_a_hostile_path() {
+        // Saatler süren gürültü: her kare ayrı koşu (O(n²) sürümde dakikalar sürerdi).
+        let path: Vec<u8> = (0..200_000u32).map(|i| (i % 7) as u8).collect();
+        let started = std::time::Instant::now();
+        let r = enforce_min_duration(&path, 185.76, 500);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        assert_eq!(r.iter().map(|&(_, n)| n).sum::<usize>(), path.len());
     }
 }

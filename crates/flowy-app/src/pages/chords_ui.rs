@@ -7,7 +7,8 @@ use flowy_chords::voicings::{self, Instrument};
 use flowy_chords::{Analysis, Chord, Key, PitchClass};
 use flowy_core::ChordsState;
 
-/// Şeritte en çok bu kadar akor etiketi gösterilir (çok uzun parçalarda bellek sınırı).
+/// Şeritte aynı anda en çok bu kadar akor etiketi bulunur (çok uzun parçalarda bellek sınırı).
+/// Daha uzun parçalarda şerit sayfa sayfa kayar: konumun bölümü hangi sayfadaysa o gösterilir.
 const MAX_STRIP: usize = 1500;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,7 +80,9 @@ impl ChordsPanel {
 
     /// Çekirdekten gelen olay; başka şarkıya aitse yok sayılır. Değiştiyse `true`.
     pub fn apply_core(&mut self, key: &str, state: &ChordsState) -> bool {
-        if key != self.track_key {
+        // Boşta (bölüm kapalı) ya da pil tasarrufundayken gelen olay, iptalden hemen önce yola
+        // çıkmış eski bir iletidir: durumu bozmasın.
+        if key != self.track_key || matches!(self.phase, Phase::Idle | Phase::BatterySaver) {
             return false;
         }
         self.phase = match state {
@@ -114,23 +117,31 @@ impl ChordsPanel {
         display::shape(chord, self.transpose, instrument, self.capo)
     }
 
-    /// Şeritteki etiketler (çalınacak şekil adları), bölüm sırasıyla.
-    pub fn strip(&self, instrument: Instrument) -> Vec<String> {
+    /// Çalma konumundaki bölümün şerit sayfası (her sayfa `MAX_STRIP` bölüm).
+    pub fn strip_page(&self, pos_ms: u64) -> usize {
+        self.analysis()
+            .and_then(|a| a.index_at(pos_ms))
+            .map_or(0, |i| i / MAX_STRIP)
+    }
+
+    /// Şeritteki etiketler (çalınacak şekil adları): konumun sayfasındaki bölümler.
+    pub fn strip(&self, instrument: Instrument, pos_ms: u64) -> Vec<String> {
         let Some(a) = self.analysis() else {
             return Vec::new();
         };
         a.segments
             .iter()
+            .skip(self.strip_page(pos_ms) * MAX_STRIP)
             .take(MAX_STRIP)
             .map(|s| self.shape(s.chord, instrument).name())
             .collect()
     }
 
-    /// Çalma konumundaki bölümün şerit sırası (-1: yok).
+    /// Çalma konumundaki bölümün, şeridin gösterilen sayfasındaki sırası (-1: yok).
     pub fn index_at(&self, pos_ms: u64) -> i32 {
         self.analysis()
             .and_then(|a| a.index_at(pos_ms))
-            .map_or(-1, |i| i.min(MAX_STRIP - 1) as i32)
+            .map_or(-1, |i| (i % MAX_STRIP) as i32)
     }
 
     pub fn diagram(&self, pos_ms: u64, instrument: Instrument) -> Diagram {
@@ -237,6 +248,7 @@ mod tests {
     fn ready() -> ChordsPanel {
         let mut p = ChordsPanel::default();
         p.track_changed("yt:1");
+        p.phase = Phase::Analyzing(0.0);
         assert!(p.apply_core("yt:1", &ChordsState::Ready(analysis())));
         p
     }
@@ -245,8 +257,9 @@ mod tests {
     fn events_for_other_tracks_are_ignored() {
         let mut p = ChordsPanel::default();
         p.track_changed("a");
+        p.phase = Phase::Analyzing(0.0);
         assert!(!p.apply_core("b", &ChordsState::NeedsCache));
-        assert_eq!(p.phase, Phase::Idle);
+        assert_eq!(p.phase, Phase::Analyzing(0.0));
         assert!(p.apply_core("a", &ChordsState::Progress(0.4)));
         assert_eq!(p.phase.code(), 1);
         assert!(p.apply_core("a", &ChordsState::NeedsCache));
@@ -254,22 +267,33 @@ mod tests {
     }
 
     #[test]
+    fn late_core_events_do_not_revive_a_closed_or_battery_saver_panel() {
+        let mut p = ChordsPanel::default();
+        p.track_changed("a");
+        assert!(!p.apply_core("a", &ChordsState::Progress(0.5)));
+        assert_eq!(p.phase, Phase::Idle);
+        p.phase = Phase::BatterySaver;
+        assert!(!p.apply_core("a", &ChordsState::Failed));
+        assert_eq!(p.phase, Phase::BatterySaver);
+    }
+
+    #[test]
     fn strip_follows_position_and_transpose() {
         let mut p = ready();
         let g = Instrument::Guitar;
-        assert_eq!(p.strip(g), ["Am", "F", "C", "G"]);
+        assert_eq!(p.strip(g, 0), ["Am", "F", "C", "G"]);
         assert_eq!(p.index_at(0), 0);
         assert_eq!(p.index_at(2500), 1);
         assert_eq!(p.index_at(99_999), 3);
         p.step_transpose(1);
         p.step_transpose(1);
-        assert_eq!(p.strip(g), ["Bm", "G", "D", "A"]);
+        assert_eq!(p.strip(g, 0), ["Bm", "G", "D", "A"]);
         assert_eq!(p.key_text(), "Ton: B minör");
         p.set_capo(2);
-        assert_eq!(p.strip(g), ["Am", "F", "C", "G"]);
+        assert_eq!(p.strip(g, 0), ["Am", "F", "C", "G"]);
         // Kapo yalnız gitarda.
-        assert_eq!(p.strip(Instrument::Piano), ["Bm", "G", "D", "A"]);
-        assert_eq!(p.strip(Instrument::Ukulele), ["Bm", "G", "D", "A"]);
+        assert_eq!(p.strip(Instrument::Piano, 0), ["Bm", "G", "D", "A"]);
+        assert_eq!(p.strip(Instrument::Ukulele, 0), ["Bm", "G", "D", "A"]);
     }
 
     #[test]
@@ -289,7 +313,7 @@ mod tests {
         assert_eq!(p.capo, 0);
         p.track_changed("yt:2");
         assert_eq!((p.transpose, p.capo, p.phase.code()), (0, 0, 0));
-        assert!(p.strip(Instrument::Guitar).is_empty());
+        assert!(p.strip(Instrument::Guitar, 0).is_empty());
     }
 
     #[test]
@@ -320,6 +344,7 @@ mod tests {
     fn no_chord_has_no_diagram() {
         let mut p = ChordsPanel::default();
         p.track_changed("k");
+        p.phase = Phase::Analyzing(0.0);
         let a = Arc::new(Analysis {
             segments: vec![ChordSegment {
                 start_ms: 0,
@@ -332,6 +357,40 @@ mod tests {
         p.apply_core("k", &ChordsState::Ready(a));
         assert!(!p.diagram(0, Instrument::Guitar).has);
         assert_eq!(p.key_text(), "");
-        assert_eq!(p.strip(Instrument::Guitar), ["N.C."]);
+        assert_eq!(p.strip(Instrument::Guitar, 0), ["N.C."]);
+    }
+
+    #[test]
+    fn strip_pages_follow_position_beyond_the_label_limit() {
+        let total = MAX_STRIP * 2 + 10;
+        let segments: Vec<ChordSegment> = (0..total as u64)
+            .map(|i| ChordSegment {
+                start_ms: i * 1000,
+                end_ms: (i + 1) * 1000,
+                chord: Chord::new(PitchClass::new((i % 12) as i32), Quality::Maj),
+            })
+            .collect();
+        let mut p = ChordsPanel::default();
+        p.track_changed("k");
+        p.phase = Phase::Analyzing(0.0);
+        let a = Arc::new(Analysis {
+            segments,
+            key: None,
+            duration_ms: total as u64 * 1000,
+        });
+        p.apply_core("k", &ChordsState::Ready(a));
+        let g = Instrument::Guitar;
+        assert_eq!(p.strip(g, 0).len(), MAX_STRIP);
+        assert_eq!(p.strip_page(0), 0);
+        assert_eq!(p.index_at(1499 * 1000), 1499);
+        // 1500. bölüm: ikinci sayfanın başı, vurgu artık donmuyor.
+        let pos = MAX_STRIP as u64 * 1000 + 3500;
+        assert_eq!(p.strip_page(pos), 1);
+        assert_eq!(p.index_at(pos), 3);
+        assert_eq!(p.strip(g, pos).len(), MAX_STRIP);
+        let last = (total as u64 - 1) * 1000;
+        assert_eq!(p.strip_page(last), 2);
+        assert_eq!(p.strip(g, last).len(), 10);
+        assert_eq!(p.index_at(last), 9);
     }
 }

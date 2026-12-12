@@ -23,17 +23,35 @@ pub(crate) fn analyze_file(
     mut on_progress: impl FnMut(f32),
 ) -> Result<Option<Analysis>, String> {
     let mut analyzer: Option<ChordAnalyzer> = None;
+    let mut first_rate = 0u32;
+    let mut rate_changed = false;
     let finished = decode_mono(path, cancel, |mono, rate, progress| {
+        if analyzer.is_some() && rate != first_rate {
+            // Çözümleyici ilk hızla kuruldu; sonrası yanlış zaman ekseni verirdi.
+            rate_changed = true;
+            return false;
+        }
+        first_rate = rate;
         let a = analyzer.get_or_insert_with(|| ChordAnalyzer::new(rate));
         a.push(mono);
         on_progress(progress);
         true
     })
     .map_err(|e| e.to_string())?;
-    if !finished {
+    if rate_changed {
+        return Err("örnekleme hızı akış ortasında değişti".to_string());
+    }
+    if !finished || cancel.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    Ok(analyzer.map(ChordAnalyzer::finish))
+    finish_analysis(analyzer)
+}
+
+/// Çözme bitti: hiç örnek gelmediyse (paketsiz ya da yalnız üst veri taşıyan dosya) başarısızlık.
+fn finish_analysis(analyzer: Option<ChordAnalyzer>) -> Result<Option<Analysis>, String> {
+    analyzer
+        .map(|a| Some(a.finish()))
+        .ok_or_else(|| "dosyada çözülebilir ses örneği yok".to_string())
 }
 
 pub(crate) fn stored(store: &Store, provider: &str, track_id: &str) -> Option<Analysis> {
@@ -76,12 +94,17 @@ fn run(job: Job) {
     };
     send(ChordsState::Progress(0.0));
     let mut last = 0.0f32;
-    let result = analyze_file(&job.path, &job.cancel, |p| {
-        if p - last >= PROGRESS_STEP {
-            last = p;
-            send(ChordsState::Progress(p.min(0.99)));
-        }
-    });
+    // Bozuk bir paket çözücüde paniğe yol açabilir: iş parçacığı sessizce ölüp ilerleme ekranı
+    // takılı kalmasın, `Failed` gitsin.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        analyze_file(&job.path, &job.cancel, |p| {
+            if p - last >= PROGRESS_STEP {
+                last = p;
+                send(ChordsState::Progress(p.min(0.99)));
+            }
+        })
+    }))
+    .unwrap_or_else(|_| Err("çözücü çöktü".to_string()));
     match result {
         Ok(Some(analysis)) => {
             if let Some(json) = flowy_chords::to_json(&analysis)
@@ -122,6 +145,16 @@ mod tests {
         assert!(seen.windows(2).all(|w| w[0] <= w[1]));
         // 440 Hz: A perde sınıfı baskın, gitar/ukulele tablosunda karşılığı olan bir akor.
         assert_eq!(a.segments[0].start_ms, 0);
+    }
+
+    #[test]
+    fn a_file_without_any_samples_is_a_failure_not_a_silent_cancel() {
+        assert!(finish_analysis(None).is_err());
+        assert!(
+            finish_analysis(Some(ChordAnalyzer::new(44_100)))
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
