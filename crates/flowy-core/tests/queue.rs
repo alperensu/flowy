@@ -272,3 +272,17 @@ fn undo_does_not_bring_back_a_row_that_is_now_playing() {
     q.restore_upcoming(&items, false); // replayed stale undo
     assert_eq!(ids(&q.upcoming()), ["y"]);
 }
+
+#[test]
+fn undo_still_works_for_a_row_played_before_it_was_deleted() {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 3, 0); // t0 playing; upcoming t1 t2
+    assert_eq!(q.next().map(|t| t.id), Some("t1".to_string()));
+    assert_eq!(q.prev().map(|t| t.id), Some("t0".to_string()));
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
+    let items = q.describe_removal(&[0]);
+    q.remove_upcoming_group(&[0]);
+    assert_eq!(ids(&q.upcoming()), ["t2"]);
+    q.restore_upcoming(&items, true);
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
+}
