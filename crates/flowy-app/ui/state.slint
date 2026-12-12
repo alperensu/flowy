@@ -455,6 +455,19 @@ export global SettingsState {
     in-out property <bool> preload: true;
     callback set-preload(bool);
     callback set-light-mode(bool);
+    // Oyun modu (src/game.rs): 0 Otomatik, 1 Her zaman açık, 2 Kapalı.
+    in-out property <int> game-mode: 0;
+    in-out property <bool> game-pause-downloads: true;
+    in-out property <[string]> game-list;
+    in-out property <[string]> game-exclude;
+    // Canlı durum: "Şu an: oyun algılandı (game.exe)" / "Oyun yok" (Rust yazar).
+    in-out property <string> game-status: "Oyun yok";
+    callback set-game-mode(int);
+    callback set-game-pause-downloads(bool);
+    callback add-game();
+    callback remove-game(int);
+    callback add-game-exclude();
+    callback remove-game-exclude(int);
     callback reset-gl();
     callback restart();
     callback set-private(bool);

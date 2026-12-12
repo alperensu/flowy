@@ -289,6 +289,22 @@ impl ImageCache {
         format!("{hex}_{suffix}")
     }
 
+    /// Drops every decoded image held in memory (game mode). Disk files stay; the next
+    /// request reads them back lazily. Returns the bytes released.
+    pub fn clear_memory(&self) -> usize {
+        let mut m = self.mem.lock().unwrap_or_else(|e| e.into_inner());
+        let freed = m.bytes;
+        m.map = HashMap::new();
+        m.order = VecDeque::new();
+        m.bytes = 0;
+        freed
+    }
+
+    /// Bytes of decoded images held in memory.
+    pub fn memory_bytes(&self) -> usize {
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).bytes
+    }
+
     fn mem_get(&self, key: &str) -> Option<Arc<RgbaImage>> {
         self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(key)
     }

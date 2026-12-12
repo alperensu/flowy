@@ -455,6 +455,55 @@ fn download_pause_resume_finish_offline_and_remove() {
     assert!(r.media.audio_cache().complete_len(&stem).is_none());
 }
 
+fn wait_row(r: &Rig, id: &str, st: DownloadState) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.store.download_get("fake", id).map(|row| row.state) != Some(st) {
+        assert!(Instant::now() < end, "timed out waiting for {id} {st:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn hold_requeues_running_downloads_and_keeps_user_pauses() {
+    let r = rig();
+    let body: Vec<u8> = mp4((0..(CHUNK as usize * 2 + 7))
+        .map(|i| (i % 251) as u8)
+        .collect());
+    let gate = Arc::new(AtomicBool::new(true));
+    let (base, stop) = serve(body.clone(), gate.clone());
+    for id in ["h1", "h2"] {
+        r.audio.results.lock().unwrap().insert(
+            id.into(),
+            Ok(vec![local_stream(&base, id, body.len(), 128_000)]),
+        );
+    }
+    let (t1, t2) = (track("h1"), track("h2"));
+    r.handle.send(AppCommand::DownloadTrack(t1.clone()));
+    r.handle.send(AppCommand::DownloadTrack(t2.clone()));
+    wait_row(&r, "h1", DownloadState::Downloading);
+    wait_row(&r, "h2", DownloadState::Downloading);
+    // The user pauses h2; then game mode holds everything while both requests hang.
+    r.handle.send(AppCommand::PauseDownloads(Some(t2.clone())));
+    r.handle.send(AppCommand::HoldDownloads(true));
+    gate.store(false, Ordering::SeqCst);
+    wait_row(&r, "h1", DownloadState::Queued);
+    wait_row(&r, "h2", DownloadState::Paused);
+    // Nothing starts while held.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        r.store.download_get("fake", "h1").unwrap().state,
+        DownloadState::Queued
+    );
+    // Release: the held download continues, the user's pause stays.
+    r.handle.send(AppCommand::HoldDownloads(false));
+    wait_row(&r, "h1", DownloadState::Done);
+    assert_eq!(
+        r.store.download_get("fake", "h2").unwrap().state,
+        DownloadState::Paused
+    );
+    stop.store(true, Ordering::SeqCst);
+}
+
 #[test]
 fn failed_download_retries_with_backoff_then_fails_and_resumes() {
     let dir = tempfile::tempdir().unwrap();

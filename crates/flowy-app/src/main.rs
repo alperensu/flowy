@@ -557,7 +557,9 @@ fn start_core(
             handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
             handle.send(AppCommand::SetNormalize(normalize));
             handle.send(AppCommand::SetPreload(
-                load_ui_prefs(&store).perf.preload_mode(),
+                load_ui_prefs(&store)
+                    .perf
+                    .effective_preload_mode(flowy_app::game::engaged()),
             ));
             if demo.is_none() {
                 restore_queue(&store, &handle);
@@ -947,6 +949,8 @@ fn main() {
         with_pages(|p| p.set_data_dir(dir));
     }
     with_pages(|p| p.set_thumbs(thumbs));
+    flowy_app::game::init_config(flowy_app::game::Config::load(&store));
+    with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {

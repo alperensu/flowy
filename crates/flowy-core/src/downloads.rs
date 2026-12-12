@@ -46,6 +46,8 @@ const STOP_NONE: u8 = 0;
 const STOP_PAUSE: u8 = 1;
 const STOP_CANCEL: u8 = 2;
 const STOP_SHUTDOWN: u8 = 3;
+/// Held (game mode): the job goes back to the queue and starts again on release.
+const STOP_HOLD: u8 = 4;
 
 struct Job {
     stop: AtomicBool,
@@ -56,6 +58,18 @@ impl Job {
     fn stop(&self, reason: u8) {
         self.reason.store(reason, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops the job unless it is already stopping for another reason (a user pause or a
+    /// cancel must not turn into a hold).
+    fn stop_if_running(&self, reason: u8) {
+        if self
+            .reason
+            .compare_exchange(STOP_NONE, reason, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            self.stop.store(true, Ordering::SeqCst);
+        }
     }
 }
 
@@ -87,6 +101,8 @@ struct Inner {
     wake: Condvar,
     wake_flag: Mutex<bool>,
     shutdown: AtomicBool,
+    /// While set no download or repair starts; in-memory only (never persisted).
+    held: AtomicBool,
     backoff: Vec<Duration>,
     /// Finished downloads whose file looks broken: a fresh copy replaces it once complete.
     repairs: Mutex<VecDeque<Track>>,
@@ -152,6 +168,7 @@ impl DownloadManager {
             wake: Condvar::new(),
             wake_flag: Mutex::new(false),
             shutdown: AtomicBool::new(false),
+            held: AtomicBool::new(false),
             backoff,
             repairs: Mutex::new(VecDeque::new()),
         });
@@ -344,6 +361,27 @@ impl DownloadManager {
         }
     }
 
+    /// Holds (`true`) or releases all download work. Unlike [`Self::pause`] nothing the user
+    /// sees as paused changes: running downloads go back to the queue (and keep their
+    /// progress), nothing new starts, and on release the queue simply continues. Rows the
+    /// user paused or that failed stay as they were. Not persisted: a restart releases it.
+    pub fn hold(&self, on: bool) {
+        if self.inner.held.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        if on {
+            for job in self.jobs() {
+                job.stop_if_running(STOP_HOLD);
+            }
+        }
+        self.notify();
+    }
+
+    /// Whether downloads are held (see [`Self::hold`]).
+    pub fn held(&self) -> bool {
+        self.inner.held.load(Ordering::SeqCst)
+    }
+
     /// Stops the workers (running downloads resume at the next start).
     pub fn shutdown(&self) {
         self.inner.shutdown.store(true, Ordering::SeqCst);
@@ -374,6 +412,19 @@ impl DownloadManager {
 }
 
 impl Inner {
+    /// Sleeps until woken (new work, hold change, shutdown) or `IDLE_WAKE` passes.
+    fn idle_wait(&self) {
+        let mut flag = self.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
+        if !*flag {
+            flag = self
+                .wake
+                .wait_timeout(flag, IDLE_WAKE)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+        *flag = false;
+    }
+
     fn toast(&self, msg: &str) {
         let _ = self.events.send(CoreEvent::Toast(msg.to_string()));
     }
@@ -449,6 +500,10 @@ fn worker(inner: Arc<Inner>) {
         return;
     };
     while !inner.shutdown.load(Ordering::SeqCst) {
+        if inner.held.load(Ordering::SeqCst) {
+            inner.idle_wait();
+            continue;
+        }
         let repair = inner
             .repairs
             .lock()
@@ -459,15 +514,7 @@ fn worker(inner: Arc<Inner>) {
             continue;
         }
         let Some(track) = inner.store.download_claim_next() else {
-            let mut flag = inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
-            if !*flag {
-                flag = inner
-                    .wake
-                    .wait_timeout(flag, IDLE_WAKE)
-                    .map(|(g, _)| g)
-                    .unwrap_or_else(|e| e.into_inner().0);
-            }
-            *flag = false;
+            inner.idle_wait();
             continue;
         };
         let key = track_key(&track);
@@ -535,6 +582,12 @@ fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job
                 let _ = inner
                     .store
                     .download_set_state(p, id, DownloadState::Queued, None);
+            }
+            STOP_HOLD => {
+                let _ = inner
+                    .store
+                    .download_set_state(p, id, DownloadState::Queued, None);
+                inner.emit_current(track);
             }
             // Cancel: the row is already gone; drop the partial file once it is released.
             _ => {

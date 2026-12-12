@@ -319,6 +319,91 @@ pub fn tray_tooltip(artists: &[&str], title: &str) -> String {
     truncate_utf16(&text, TRAY_TIP_MAX_UNITS)
 }
 
+/// İpucuna ek koyar (oyun modu " · Oyun modu"); önce metin kısaltılır, ek her zaman sığar.
+pub fn tray_tooltip_with_suffix(tip: &str, suffix: &str) -> String {
+    let room = TRAY_TIP_MAX_UNITS.saturating_sub(suffix.encode_utf16().count());
+    format!("{}{suffix}", truncate_utf16(tip, room))
+}
+
+/// `.exe` seçtirir (Windows dosya açma penceresi). Pencere ayrı bir iş parçacığında açılır,
+/// arayüz döngüsü beklemez; sonuç (iptalde `None`) `done` ile o iş parçacığından bildirilir.
+/// İş parçacığı başlatılamazsa `false`.
+pub fn pick_exe(
+    window: &slint::Window,
+    title: &str,
+    done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
+) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
+        let title = title.to_string();
+        std::thread::Builder::new()
+            .name("flowy-file-dialog".into())
+            .spawn(move || done(pick_exe_blocking(owner, &title)))
+            .is_ok()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, title, done);
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pick_exe_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog, IFileOpenDialog,
+        SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+
+    // SAFETY: bu iş parçacığında COM tek iş parçacıklı daire olarak açılır ve aynı iş
+    // parçacığında kapatılır; dizgiler (HSTRING) çağrılar boyunca yaşar; dönen yol
+    // CoTaskMemFree ile bir kez bırakılır.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let result = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
+            let dlg: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let name = HSTRING::from("Programlar (*.exe)");
+            let spec = HSTRING::from("*.exe");
+            dlg.SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: PCWSTR(name.as_ptr()),
+                pszSpec: PCWSTR(spec.as_ptr()),
+            }])?;
+            dlg.SetTitle(&HSTRING::from(title))?;
+            let opts = dlg.GetOptions()?;
+            dlg.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
+            let owner = (owner != 0).then_some(HWND(owner as _));
+            if dlg.Show(owner).is_err() {
+                // İptal (ERROR_CANCELLED) ya da açılamadı.
+                return Ok(None);
+            }
+            let item = dlg.GetResult()?;
+            let raw = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = raw.to_string();
+            CoTaskMemFree(Some(raw.0 as *const _));
+            Ok(path.ok().map(std::path::PathBuf::from))
+        })();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        match result {
+            Ok(p) => p,
+            Err(e) => {
+                crate::warn(format!("dosya seçici açılamadı: {e}"));
+                None
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyAction {
     PlayPause,
@@ -599,6 +684,15 @@ mod tests {
         let t = tray_tooltip(&["A"], &long);
         assert_eq!(t.encode_utf16().count(), TRAY_TIP_MAX_UNITS);
         assert!(t.ends_with('…'));
+        // Oyun modu eki her zaman sığar, metin önce kısalır.
+        let long = "a".repeat(300);
+        let tip = tray_tooltip_with_suffix(&long, crate::game::TRAY_SUFFIX);
+        assert!(tip.ends_with(" · Oyun modu"));
+        assert!(tip.encode_utf16().count() <= TRAY_TIP_MAX_UNITS);
+        assert_eq!(
+            tray_tooltip_with_suffix("Flowy", crate::game::TRAY_SUFFIX),
+            "Flowy · Oyun modu"
+        );
         // Vekil çifti (2 birim) bölünmez.
         let emoji = "😀".repeat(100);
         let t = truncate_utf16(&emoji, 127);

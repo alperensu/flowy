@@ -173,6 +173,8 @@ pub struct ImageResult {
 #[derive(Clone)]
 pub struct ImageLoader {
     tx: Sender<Job>,
+    /// İş parçacığında kurulan önbellek (oyun modunda belleği bırakmak için).
+    cache: Arc<std::sync::OnceLock<Arc<ImageCache>>>,
 }
 
 impl ImageLoader {
@@ -188,10 +190,13 @@ impl ImageLoader {
         let (ttx, trx) = bounded::<ThumbJob>(THUMB_QUEUE);
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
+        let slot = Arc::new(std::sync::OnceLock::new());
+        let slot2 = slot.clone();
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
                 let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(disk_limit));
+                let _ = slot2.set(cache.clone());
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
                     let (cache, trx, tgen, on_thumb) =
@@ -203,12 +208,18 @@ impl ImageLoader {
                 run(&cache, &rx, &on_done);
             });
         (
-            ImageLoader { tx },
+            ImageLoader { tx, cache: slot },
             ThumbLoader {
                 tx: ttx,
                 generation,
             },
         )
+    }
+
+    /// Bellekteki çözülmüş görselleri bırakır (diskteki kopyalar kalır, tembelce okunur).
+    /// Bırakılan bayt sayısı.
+    pub fn drop_memory(&self) -> usize {
+        self.cache.get().map_or(0, |c| c.clear_memory())
     }
 
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {

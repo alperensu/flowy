@@ -325,6 +325,9 @@ pub struct Shell {
     volume_throttle: VolumeThrottle,
     position_throttle: PositionThrottle,
     position_second: Option<u64>,
+    /// Oyun modu: konum ve kapak/zemin geçişleri arayüze yazılmaz (son değer tutulur).
+    quiet: bool,
+    quiet_position: Option<(u64, Option<u64>)>,
     prefs: ShellPrefs,
     /// Sessize alma çalmayı duraklattı: ses açılınca sürdürülür.
     paused_by_mute: bool,
@@ -387,6 +390,8 @@ impl Shell {
             volume_throttle: VolumeThrottle::default(),
             position_throttle: PositionThrottle::default(),
             position_second: None,
+            quiet: false,
+            quiet_position: None,
             prefs: ShellPrefs::default(),
             paused_by_mute: false,
             playing: false,
@@ -480,6 +485,61 @@ impl Shell {
         }
     }
 
+    fn show_position(&mut self, ms: u64, duration_ms: Option<u64>) {
+        let update_bar = self.position_throttle.should_update(ms);
+        let second = ms / 1000;
+        let update_text = self.position_second != Some(second);
+        if update_text {
+            self.position_second = Some(second);
+        }
+        self.state(|s| {
+            // Yalnız değişen özellikler yazılır: bulanık çalar çubuğu gereksiz yere
+            // yeniden çizilmesin.
+            if update_bar {
+                s.set_position_ms(ms.min(i32::MAX as u64) as i32);
+            }
+            if update_text {
+                s.set_position_text(format_ms(ms));
+            }
+            if let Some(d) = duration_ms {
+                let mut now = s.get_now();
+                let d32 = d.min(i32::MAX as u64) as i32;
+                if now.has_track && now.duration_ms != d32 {
+                    now.duration_ms = d32;
+                    now.duration_text = format_ms(d);
+                    s.set_now(now);
+                }
+            }
+        });
+    }
+
+    /// Oyun modu: gerekmeyen yeniden çizimler durur (çalar çubuğu konumu, kapak ve zemin
+    /// geçişleri). Kapanınca son konum ve bekleyen geçişler uygulanır. Sistem medya denetimleri
+    /// (`system::apply`) etkilenmez.
+    pub fn set_quiet(&mut self, on: bool) {
+        if self.quiet == on {
+            return;
+        }
+        self.quiet = on;
+        if on {
+            self.bg_timer.stop();
+            self.cover_timer.stop();
+            return;
+        }
+        if let Some((ms, duration_ms)) = self.quiet_position.take() {
+            self.position_throttle.reset();
+            self.show_position(ms, duration_ms);
+        }
+        if !self.minimized {
+            self.flush_pending();
+        }
+    }
+
+    /// Bellekteki çözülmüş görselleri bırakır (oyun modu). Bırakılan bayt.
+    pub fn drop_image_memory(&self) -> usize {
+        self.images.as_ref().map_or(0, ImageLoader::drop_memory)
+    }
+
     /// Bekleyen geçişler (eski şarkıya aitse atılır).
     fn flush_pending(&mut self) {
         if let Some((key, img, accent)) = self.cover_pending.take()
@@ -506,6 +566,11 @@ impl Shell {
     }
 
     pub fn show_toast(&mut self, text: &str) {
+        // Oyun sırasında bildirim gösterilmez (oyunun üstünde çizim ve dikkat dağıtma yok).
+        if crate::game::engaged() {
+            crate::warn(format!("oyun modu: bildirim gösterilmedi: {text}"));
+            return;
+        }
         self.toast_seq += 1;
         let seq = self.toast_seq;
         self.state(|s| {
@@ -772,31 +837,13 @@ impl Shell {
         match ev {
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
             CoreEvent::Position { ms, duration_ms } => {
-                let update_bar = self.position_throttle.should_update(ms);
-                let second = ms / 1000;
-                let update_text = self.position_second != Some(second);
-                if update_text {
-                    self.position_second = Some(second);
+                if self.quiet {
+                    // Süre bilgisi kaybolmasın: son bilinen süre tutulur.
+                    let keep = self.quiet_position.and_then(|(_, d)| d);
+                    self.quiet_position = Some((ms, duration_ms.or(keep)));
+                } else {
+                    self.show_position(ms, duration_ms);
                 }
-                self.state(|s| {
-                    // Yalnız değişen özellikler yazılır: bulanık çalar çubuğu gereksiz yere
-                    // yeniden çizilmesin.
-                    if update_bar {
-                        s.set_position_ms(ms.min(i32::MAX as u64) as i32);
-                    }
-                    if update_text {
-                        s.set_position_text(format_ms(ms));
-                    }
-                    if let Some(d) = duration_ms {
-                        let mut now = s.get_now();
-                        let d32 = d.min(i32::MAX as u64) as i32;
-                        if now.has_track && now.duration_ms != d32 {
-                            now.duration_ms = d32;
-                            now.duration_text = format_ms(d);
-                            s.set_now(now);
-                        }
-                    }
-                });
             }
             CoreEvent::QueueChanged {
                 tracks,
@@ -914,6 +961,7 @@ impl Shell {
         });
         self.position_throttle.reset();
         self.position_second = Some(0);
+        self.quiet_position = None;
         match np.track.as_ref() {
             Some(t) => self.request_images(&key, t, fullscreen),
             None => {
@@ -1015,7 +1063,7 @@ impl Shell {
             let elapsed = at.elapsed();
             if elapsed < bg_fade() {
                 self.cover_pending = Some((key, img, accent));
-                if !self.minimized {
+                if !self.minimized && !self.quiet {
                     self.cover_timer.start(
                         slint::TimerMode::SingleShot,
                         bg_fade().saturating_sub(elapsed),
@@ -1050,7 +1098,7 @@ impl Shell {
             if elapsed < bg_fade() {
                 self.bg_pending = Some((key, img));
                 // Küçültülmüşken zamanlayıcı kurulmaz: pencere geri gelince uygulanır.
-                if !self.minimized {
+                if !self.minimized && !self.quiet {
                     self.bg_timer.start(
                         slint::TimerMode::SingleShot,
                         bg_fade().saturating_sub(elapsed),
