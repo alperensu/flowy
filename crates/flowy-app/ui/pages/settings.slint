@@ -394,6 +394,10 @@ component EqBand inherits Rectangle {
                 enabled: root.enabled;
                 radius: 7px;
                 other(e) => {
+                    // Ctrl+ok genel kısayoldur (ses, sonraki/önceki): bant tüketmez.
+                    if e.modifiers.control {
+                        return reject;
+                    }
                     let step = e.modifiers.shift ? 3.0 : 0.5;
                     let v = e.text == Key.UpArrow || e.text == Key.RightArrow ? root.value + step
                         : e.text == Key.DownArrow || e.text == Key.LeftArrow ? root.value - step

@@ -317,3 +317,21 @@ fn header_play_pauses_own_source() {
             .is_some()
     );
 }
+
+/// Ekolayzer bandı Ctrl+ok'u tüketmemeli: genel kısayol (ses, sonraki/önceki) bant odaktayken
+/// de çalışsın. Bant odağı başsız testte kurulamadığından kaynak sözleşmesi denetlenir.
+#[test]
+fn eq_band_rejects_ctrl_keys_before_handling_arrows() {
+    const SETTINGS: &str = include_str!("../ui/pages/settings.slint");
+    let band = SETTINGS
+        .split("component EqBand")
+        .nth(1)
+        .expect("EqBand bileşeni");
+    let other = band.split("other(e) =>").nth(1).expect("EqBand other()");
+    let guard = other
+        .find("if e.modifiers.control")
+        .expect("Ctrl koruması");
+    let first_arrow = other.find("Key.UpArrow").expect("ok tuşu işleme");
+    assert!(guard < first_arrow, "Ctrl reddi ok işlemeden önce olmalı");
+    assert!(other[guard..first_arrow].contains("return reject"));
+}
