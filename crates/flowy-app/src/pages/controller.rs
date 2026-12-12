@@ -3240,6 +3240,10 @@ impl PagesCtl {
                 if let Some(ui) = p.ui() {
                     ui.global::<SettingsState>().set_sleep(0);
                 }
+                if p.home_show_generic {
+                    p.home_show_generic = false;
+                    p.rerender_home();
+                }
                 p.load_settings();
                 p.restart_needed();
                 toast("Ayarlar varsayılana döndü");
