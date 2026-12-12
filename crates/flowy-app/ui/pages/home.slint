@@ -186,7 +186,13 @@ export component HomePage inherits Rectangle {
             vertical-stretch: 1;
             VerticalLayout {
                 padding-bottom: Theme.sp-24;
+                spacing: Theme.sp-32;
                 Onboarding { }
+                // Seçim beklerken ülkede popüler şarkılar.
+                for shelf in HomeState.shelves: ShelfView {
+                    title: shelf.title;
+                    items: shelf.items;
+                }
             }
         }
 

@@ -565,6 +565,10 @@ pub fn shelf_from_albums(albums: Vec<AlbumSummary>) -> Option<HomeShelf> {
 /// Genel ana sayfanın parçaları (bkz. `YtMusic::generic_home_parts`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GenericHome {
+    /// Ülkede en çok dinlenen şarkılar (listeler yoksa yedek aramadan).
+    pub popular: Vec<Track>,
+    /// Ülke rafı başlığı ("Türkiye'de popüler").
+    pub popular_title: String,
     /// Bölgenin yeni çıkan albüm ve single'ları.
     pub new_albums: Vec<AlbumSummary>,
     /// Ülke listeleri rafları (en çok dinlenenler, yükselenler, listeler, sanatçılar).
@@ -572,24 +576,32 @@ pub struct GenericHome {
 }
 
 /// Ülke listelerini raflara çevirir (en çok dinlenenler, yükselenler, listeler, sanatçılar).
-pub fn shelves_from_charts(c: &MusicCharts) -> Vec<HomeShelf> {
+/// `place`: bulunma hâlinde ülke adı ("Türkiye'de").
+pub fn shelves_from_charts(c: &MusicCharts, place: &str) -> Vec<HomeShelf> {
+    let mut v = vec![];
+    v.extend(shelf(
+        &format!("{place} en çok dinlenenler"),
+        c.top_tracks
+            .iter()
+            .map(|t| MediaItem::Track(map_track(t)))
+            .collect(),
+    ));
+    v.extend(chart_extra_shelves(c, place));
+    v
+}
+
+/// En çok dinlenenler dışındaki liste rafları (o liste ana sayfada ayrı ülke rafıdır).
+pub fn chart_extra_shelves(c: &MusicCharts, place: &str) -> Vec<HomeShelf> {
     [
         shelf(
-            "Türkiye'de en çok dinlenenler",
-            c.top_tracks
-                .iter()
-                .map(|t| MediaItem::Track(map_track(t)))
-                .collect(),
-        ),
-        shelf(
-            "Türkiye'de yükselenler",
+            &format!("{place} yükselenler"),
             c.trending_tracks
                 .iter()
                 .map(|t| MediaItem::Track(map_track(t)))
                 .collect(),
         ),
         shelf(
-            "Türkiye listeleri",
+            "Popüler listeler",
             c.playlists
                 .iter()
                 .map(|p| MediaItem::Playlist(map_playlist_item(p)))

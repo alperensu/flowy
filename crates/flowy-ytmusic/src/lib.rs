@@ -8,6 +8,7 @@ mod import_api;
 pub mod mapping;
 mod metadata;
 pub mod nodes;
+pub mod region;
 mod stream;
 mod tv_library;
 

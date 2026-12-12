@@ -68,9 +68,44 @@ impl YtMusic {
     pub async fn generic_home(&self) -> ProviderResult<Vec<HomeShelf>> {
         let g = self.generic_home_parts().await?;
         let mut shelves = vec![];
+        if !g.popular.is_empty() {
+            shelves.push(HomeShelf {
+                title: g.popular_title,
+                items: g.popular.into_iter().map(MediaItem::Track).collect(),
+            });
+        }
         shelves.extend(shelf_from_albums(g.new_albums));
         shelves.extend(g.charts);
         Ok(shelves)
+    }
+
+    /// Ülkede popüler şarkılar (ilk açılış seçicisinin altında): ülke listeleri, yoksa yedek
+    /// arama. Bir istek; yalnız listeler alınamazsa iki istek daha.
+    pub async fn popular_tracks(&self) -> ProviderResult<Vec<Track>> {
+        let charts = self
+            .run(self.query().music_charts(Some(self.country())))
+            .await;
+        let primary = charts.map(|c| c.top_tracks.iter().map(map_track).collect());
+        with_fallback(primary, || Box::pin(self.popular_by_search())).await
+    }
+
+    /// Yedek: "<Ülke> top 50" çalma listesi araması, ilk listenin ilk sayfası.
+    async fn popular_by_search(&self) -> ProviderResult<Vec<Track>> {
+        let q = crate::region::fallback_query(self.region_code());
+        let r = self
+            .run(self.query().music_search_playlists(&q, false))
+            .await?;
+        let Some(p) = r.items.items.first() else {
+            return Ok(vec![]);
+        };
+        let pl = self.run(self.query().music_playlist(&p.id)).await?;
+        Ok(pl
+            .tracks
+            .items
+            .iter()
+            .take(POPULAR_LIMIT)
+            .map(map_track)
+            .collect())
     }
 
     /// [`YtMusic::generic_home`]'un parçaları ayrı ayrı: yeni çıkanlar (kişisel sıralama
@@ -82,18 +117,34 @@ impl YtMusic {
             self.run(q.music_new_albums()),
             self.run(q.music_charts(Some(self.country())))
         );
-        let mut out = GenericHome::default();
+        let region = self.region_code();
+        let place = crate::region::place(region);
+        let mut out = GenericHome {
+            popular_title: crate::region::popular_title(region),
+            ..GenericHome::default()
+        };
         let mut first_err = None;
         match new {
             Ok(a) => out.new_albums = a.iter().map(map_album_item).collect(),
             Err(e) => first_err = Some(e),
         }
-        match charts {
-            Ok(c) => out.charts = shelves_from_charts(&c),
+        let primary = match charts {
+            Ok(c) => {
+                out.charts = chart_extra_shelves(&c, place);
+                Ok(c.top_tracks.iter().map(map_track).collect())
+            }
+            Err(e) => Err(e),
+        };
+        match with_fallback(primary, || Box::pin(self.popular_by_search())).await {
+            Ok(p) => out.popular = p,
             Err(e) => first_err = first_err.or(Some(e)),
         }
         match first_err {
-            Some(e) if out.new_albums.is_empty() && out.charts.is_empty() => Err(e),
+            Some(e)
+                if out.new_albums.is_empty() && out.charts.is_empty() && out.popular.is_empty() =>
+            {
+                Err(e)
+            }
             _ => Ok(out),
         }
     }
@@ -297,5 +348,70 @@ impl MetadataProvider for YtMusic {
             .run(self.query().music_radio_track(seed_track_id))
             .await?;
         Ok(r.items.iter().map(map_track).collect())
+    }
+}
+
+/// Ülke rafındaki en çok şarkı.
+const POPULAR_LIMIT: usize = 50;
+
+/// Birincil sonuç boş ya da hatalıysa yedeği dener. Yedek de başarısızsa birincil hata
+/// (ya da boş sonuç) döner; yedek yalnız gerektiğinde çağrılır.
+pub(crate) async fn with_fallback<T, F, Fut>(
+    primary: ProviderResult<Vec<T>>,
+    fallback: F,
+) -> ProviderResult<Vec<T>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ProviderResult<Vec<T>>>,
+{
+    match primary {
+        Ok(v) if !v.is_empty() => Ok(v),
+        Ok(v) => Ok(fallback().await.unwrap_or(v)),
+        Err(e) => fallback().await.map_err(|_| e),
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    fn err() -> ProviderError {
+        ProviderError::new(ErrorKind::Network, "liste yok")
+    }
+
+    #[tokio::test]
+    async fn charts_first_then_search_fallback() {
+        let called = std::cell::Cell::new(0);
+        let fb = |v: ProviderResult<Vec<u8>>| {
+            let called = &called;
+            move || {
+                called.set(called.get() + 1);
+                async move { v }
+            }
+        };
+        // Listeler var: yedek çağrılmaz.
+        assert_eq!(
+            with_fallback(Ok(vec![1]), fb(Ok(vec![9]))).await.unwrap(),
+            [1]
+        );
+        assert_eq!(called.get(), 0);
+        // Listeler boş ya da hatalı: yedek.
+        assert_eq!(
+            with_fallback(Ok(vec![]), fb(Ok(vec![9]))).await.unwrap(),
+            [9]
+        );
+        assert_eq!(
+            with_fallback(Err(err()), fb(Ok(vec![9]))).await.unwrap(),
+            [9]
+        );
+        // İkisi de yok: boş sonuç ya da asıl hata.
+        assert!(
+            with_fallback(Ok(vec![]), fb(Err(err())))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(with_fallback(Err(err()), fb(Err(err()))).await.is_err());
+        assert_eq!(called.get(), 4);
     }
 }

@@ -440,7 +440,11 @@ fn start_core(
     let _ = std::thread::Builder::new()
         .name("flowy-startup".into())
         .spawn(move || {
-            let yt = match YtMusic::new(&ytmusic_dir) {
+            // Bölge Windows ayarından; geçersiz ya da okunamazsa varsayılan (TR).
+            let region = flowy_ytmusic::region::resolve_region(system::user_country().as_deref());
+            let yt = match YtMusic::with_region(&ytmusic_dir, &region)
+                .or_else(|_| YtMusic::new(&ytmusic_dir))
+            {
                 Ok(yt) => yt,
                 Err(e) => {
                     warn(format!("YouTube Music başlatılamadı: {e:#}"));

@@ -151,11 +151,7 @@ pub fn taste_artists(
             })
             .collect(),
     );
-    let weight: f64 = top
-        .iter()
-        .filter(|t| !hidden.contains(t.id.as_deref(), &t.name))
-        .map(|t| t.score)
-        .sum();
+    let weight = history_weight(top, hidden);
     let acc = visible(account_artists(account));
     let seeds = visible(
         seeds
@@ -525,6 +521,28 @@ pub struct HomeRaw {
     /// İlk açılışta seçilen tohum sanatçılar (türler dahil): "Yeni çıkanlar"da benzer
     /// sanatçılarla aynı katmanda sayılır.
     pub seeds: Vec<SeedArtist>,
+    /// Ülkede en çok dinlenen şarkılar ve rafın başlığı ("Türkiye'de popüler").
+    pub popular: Vec<Track>,
+    pub popular_title: String,
+    /// Gizlenmemiş yerel geçmişin toplam puanı (bkz. [`HISTORY_FULL_WEIGHT`]).
+    pub history_weight: f64,
+}
+
+/// Geçmiş bu puanın altındayken (yaklaşık 10 dinleme) ve bağlı hesap rafı yokken ülke rafı
+/// en üstte durur; sonra kişisel rafların ardına iner.
+pub const POPULAR_TOP_UNTIL: f64 = HISTORY_FULL_WEIGHT / 2.0;
+
+/// Ülke rafı en üstte mi: ilk kurulum, "Geç" ya da yalnız tohum seçimi (geçmiş az, hesap yok).
+pub fn popular_first(raw: &HomeRaw) -> bool {
+    raw.account.is_empty() && raw.history_weight < POPULAR_TOP_UNTIL
+}
+
+/// Geçmişin toplam puanı, gizlenen sanatçılar hariç.
+pub fn history_weight(top: &[TopArtist], hidden: &ArtistSet) -> f64 {
+    top.iter()
+        .filter(|t| !hidden.contains(t.id.as_deref(), &t.name))
+        .map(|t| t.score)
+        .sum()
 }
 
 /// "Yeni çıkanlar" rafı: sanatçı sayfalarından gelen yayınlar ve bölgenin yeni çıkanları
@@ -641,10 +659,13 @@ pub fn allowed_artists(raw: &HomeRaw) -> ArtistSet {
     s
 }
 
-/// Sağlayıcı raflarını sıralar: hesap rafları, kişisel raflar, sonra genel raflar
-/// (`show_generic` kapalıyken yakınlık süzgecinden geçmiş, açıkken ham). Gizlenen
-/// sanatçıların öğeleri her rafta düşer.
+/// Sağlayıcı raflarını sıralar: hesap rafları, kişisel raflar, ülke rafı, sonra genel raflar
+/// (`show_generic` kapalıyken yakınlık süzgecinden geçmiş, açıkken ham). İlk kurulumda
+/// (bkz. [`popular_first`]) ülke rafı en üsttedir. Ülke rafı yakınlık süzgecine girmez.
+/// Gizlenen sanatçıların öğeleri her rafta düşer.
 pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> Vec<HomeShelf> {
+    let popular: Vec<MediaItem> = raw.popular.iter().cloned().map(MediaItem::Track).collect();
+    let top = popular_first(raw);
     let mut out = Vec::new();
     let mut push = |title: &str, items: Vec<MediaItem>| {
         let items: Vec<MediaItem> = filtered(&items, |m| !is_hidden(m, hidden));
@@ -655,6 +676,9 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
             });
         }
     };
+    if top {
+        push(&raw.popular_title, popular.clone());
+    }
     for s in &raw.account {
         push(&s.title, s.items.clone());
     }
@@ -683,6 +707,9 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
             .map(MediaItem::Playlist)
             .collect(),
     );
+    if !top {
+        push(&raw.popular_title, popular);
+    }
     if show_generic {
         for s in &raw.charts {
             push(&s.title, s.items.clone());
@@ -1175,6 +1202,78 @@ mod tests {
         assert_eq!(out[0].title, SHELF_NEW);
         assert_eq!(out[0].items.len(), 4);
         assert_eq!(out[1].items.len(), 4);
+    }
+
+    fn popular_raw(weight: f64) -> HomeRaw {
+        HomeRaw {
+            popular: vec![
+                track("p1", ("Y", "Yerli")),
+                track("p2", ("K", "Kürtçe Sanatçı")),
+            ],
+            popular_title: "Türkiye'de popüler".into(),
+            history_weight: weight,
+            ..raw_with_taste()
+        }
+    }
+
+    #[test]
+    fn popular_shelf_tops_first_run_then_moves_down() {
+        let titles = |raw: &HomeRaw| -> Vec<String> {
+            compose_remote(raw, &ArtistSet::default(), false)
+                .into_iter()
+                .map(|s| s.title)
+                .collect()
+        };
+        // İlk kurulum / "Geç" / yalnız tohum: en üstte.
+        let fresh = titles(&popular_raw(0.0));
+        assert_eq!(fresh[0], "Türkiye'de popüler");
+        // Geçmiş birikti: kişisel rafların ardında, genel listelerden önce, yine var.
+        let returning = titles(&popular_raw(POPULAR_TOP_UNTIL + 1.0));
+        assert_eq!(
+            returning,
+            [
+                SHELF_NEW,
+                SHELF_RELATED,
+                "Türkiye'de popüler",
+                "Türkiye'de en çok dinlenenler"
+            ]
+        );
+        // Bağlı hesap rafları varsa geçmiş olmasa da kişisel raflar önce.
+        let mut acc = popular_raw(0.0);
+        acc.account = vec![HomeShelf {
+            title: "Beğendiğin şarkılar".into(),
+            items: vec![MediaItem::Track(track("l", ("A", "Ana")))],
+        }];
+        assert!(!popular_first(&acc));
+        assert_eq!(titles(&acc)[0], "Beğendiğin şarkılar");
+    }
+
+    #[test]
+    fn popular_shelf_skips_affinity_filter_but_drops_hidden() {
+        let raw = popular_raw(0.0);
+        let mut hidden = ArtistSet::default();
+        hidden.insert(Some("K"), "Kürtçe Sanatçı");
+        let out = compose_remote(&raw, &hidden, false);
+        // "Yerli" zevk profilinde yok ama ülke rafında kalır; gizlenen düşer.
+        assert_eq!(track_ids(&out[0]), ["p1"]);
+        // Liste alınamadıysa (boş) raf hiç çıkmaz, diğer raflar sürer.
+        let none = HomeRaw {
+            popular: vec![],
+            ..popular_raw(0.0)
+        };
+        assert!(
+            compose_remote(&none, &hidden, false)
+                .iter()
+                .all(|s| s.title != "Türkiye'de popüler")
+        );
+    }
+
+    #[test]
+    fn history_weight_ignores_hidden_artists() {
+        let mut hidden = ArtistSet::default();
+        hidden.insert(Some("h0"), "Geçmiş 0");
+        let w = history_weight(&[weighted(0, 30.0), weighted(1, 2.0)], &hidden);
+        assert_eq!(w, 2.0);
     }
 
     #[test]

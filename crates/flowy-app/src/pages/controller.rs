@@ -22,8 +22,8 @@ use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{
     ArtistSet, GENRES, HomeRaw, MAX_GENRE_SEARCHES, SeedArtist, ShelfVm, TOP_ARTIST_DAYS,
     TOP_ARTIST_LIMIT, compose_remote, dedup_recent, fetch_artist_pages, fetch_ids,
-    hidden_after_load, home_shelves, merge_seeds, needs_onboarding, onboard_after_fetch,
-    personal_feed, primary_artist, taste_artists, visible_recent,
+    hidden_after_load, history_weight, home_shelves, merge_seeds, needs_onboarding,
+    onboard_after_fetch, personal_feed, primary_artist, taste_artists, visible_recent,
 };
 use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
@@ -238,6 +238,9 @@ pub struct PagesCtl {
     home_refetch: bool,
     /// Son başarısız ağ yüklemesi: kısa süre içinde sayfaya dönüşte yeniden istenmez.
     home_failed_at: Option<std::time::Instant>,
+    /// İlk açılış seçicisi gösteriliyor: sayfaya dönüş onu yeniden kurmaz (yalnız "Devam
+    /// et", "Geç" ya da "Yeniden dene" yükler).
+    home_picker: bool,
     /// Ana sayfa kartı (`tür|kimlik`) → gizlenecek ana sanatçı (kimlik, ad).
     home_card_artists: HashMap<String, (Option<String>, String)>,
     /// İlk açılış seçicisi: son sanatçı araması, seçilenler ve arama nesli.
@@ -423,8 +426,10 @@ async fn build_home_raw(
             Vec::new()
         }
     };
-    let (account, generic) = tokio::join!(account, yt.generic_home_parts());
+    // Kutulanır: iç içe istek gelecekleri büyük, meta iş parçacığının yığını küçük.
+    let (account, generic) = tokio::join!(Box::pin(account), Box::pin(yt.generic_home_parts()));
     let (taste, _) = taste_artists(&top, &account, &seeds, &hidden);
+    let weight = history_weight(&top, &hidden);
     let pages = fetch_artist_pages(fetch_ids(&taste), |id| {
         let yt = yt.clone();
         async move { yt.artist(&id).await }
@@ -446,6 +451,9 @@ async fn build_home_raw(
         new_albums: generic.new_albums,
         charts: generic.charts,
         seeds,
+        popular: generic.popular,
+        popular_title: generic.popular_title,
+        history_weight: weight,
     })
 }
 
@@ -533,6 +541,7 @@ impl PagesCtl {
             home_pref_gen: 0,
             home_refetch: false,
             home_failed_at: None,
+            home_picker: false,
             home_card_artists: HashMap::new(),
             seed_results: Vec::new(),
             seed_picked: Vec::new(),
@@ -930,9 +939,10 @@ impl PagesCtl {
         let backoff = self
             .home_failed_at
             .is_some_and(|t| t.elapsed() < HOME_FAIL_BACKOFF);
-        if self.home_loading {
+        if self.home_loading || (self.home_picker && !force) {
             return;
         }
+        self.home_picker = false;
         if (fresh || backoff) && !force {
             // Öneriler taze; yalnız yerel "Son çalınanlar" ya da gizlenenler değişmiş olabilir.
             self.store(|st| {
@@ -1001,7 +1011,14 @@ impl PagesCtl {
             let hidden_set = ArtistSet::from_hidden(&hidden);
             meta.clone().spawn(async move {
                 let yt = meta.yt.clone();
-                let raw = guarded(build_home_raw(yt, top, seeds, hidden_set, has_account)).await;
+                let raw = guarded(Box::pin(build_home_raw(
+                    yt,
+                    top,
+                    seeds,
+                    hidden_set,
+                    has_account,
+                )))
+                .await;
                 post_pages(move |p| {
                     p.home_loaded(recent, hidden, show_generic, gen_at_start, fallback, raw)
                 });
@@ -1160,6 +1177,7 @@ impl PagesCtl {
 
     fn home_onboarding(&mut self, hidden: Vec<flowy_store::HiddenArtist>, show_generic: bool) {
         self.home_loading = false;
+        self.home_picker = true;
         self.home_hidden = hidden;
         self.home_show_generic = show_generic;
         let Some(ui) = self.ui() else { return };
@@ -1168,6 +1186,55 @@ impl PagesCtl {
         h.set_finishing(false);
         self.sync_seed_models();
         h.set_status(4);
+        // Seçicinin altında ülkede popüler şarkılar (bir istek; listeler yoksa yedek arama).
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let title = flowy_ytmusic::region::popular_title(yt.region_code());
+            let res = guarded(async move { yt.popular_tracks().await }).await;
+            post_pages(move |p| match res {
+                Ok(tracks) => p.picker_popular(title, tracks),
+                Err(e) => warn(format!("ülkede popüler şarkılar alınamadı: {e}")),
+            });
+        });
+    }
+
+    /// Seçici hâlâ açıksa altına ülke rafını koyar (gizlenen sanatçılar hariç).
+    fn picker_popular(&mut self, title: String, tracks: Vec<Track>) {
+        if !self.home_picker {
+            return;
+        }
+        let hidden = ArtistSet::from_hidden(&self.home_hidden);
+        let tracks: Vec<Track> = visible_recent(&tracks, &hidden)
+            .into_iter()
+            .take(super::home::SHELF_LIMIT)
+            .collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let shelf = flowy_plugin_api::HomeShelf {
+            title,
+            items: tracks
+                .iter()
+                .cloned()
+                .map(flowy_plugin_api::MediaItem::Track)
+                .collect(),
+        };
+        self.card_tracks.clear();
+        self.home_card_artists.clear();
+        for (i, t) in tracks.iter().enumerate() {
+            self.card_tracks.insert(track_key(t), (tracks.clone(), i));
+            if let Some(a) = primary_artist(&flowy_plugin_api::MediaItem::Track(t.clone())) {
+                self.home_card_artists
+                    .insert(format!("track|{}", track_key(t)), a);
+            }
+        }
+        if let Some(ui) = self.ui() {
+            ui.global::<HomeState>()
+                .set_shelves(shelves_model(home_shelves(&[], &[shelf])));
+        }
     }
 
     fn sync_seed_models(&self) {

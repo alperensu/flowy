@@ -64,6 +64,8 @@ pub struct YtMusic {
     pub(crate) auth_lock: tokio::sync::Mutex<()>,
     pub(crate) nodes: Arc<NodeMemory>,
     locale: (Country, Language),
+    /// Bölgenin iki harfli kodu ("TR"); ana sayfa başlıkları ve yedek arama için.
+    region: String,
     /// Son panik sonrası yenileme anı (hız sınırı için).
     pub(crate) last_rebuild: Mutex<Option<std::time::Instant>>,
     /// Panik sonrası yapılan yenileme sayısı.
@@ -98,7 +100,13 @@ impl YtMusic {
     /// catalog follow that region. Fails on an invalid code. [`YtMusic::new`] uses `"TR"`.
     pub fn with_region(cache_dir: &Path, country_code: &str) -> anyhow::Result<Arc<YtMusic>> {
         let secrets = SecretStore::system().map_err(|e| anyhow::anyhow!("{}", e.message))?;
-        Self::with_secrets(cache_dir, secrets, locale_for(country_code)?)
+        let locale = locale_for(country_code)?;
+        Self::with_secrets(
+            cache_dir,
+            secrets,
+            locale,
+            country_code.trim().to_ascii_uppercase(),
+        )
     }
 
     /// Verilen anahtar deposu girdisiyle başlatır (yalnızca test/enjeksiyon; üretimde
@@ -111,6 +119,7 @@ impl YtMusic {
             cache_dir,
             SecretStore::new(entry),
             locale_for(DEFAULT_REGION)?,
+            DEFAULT_REGION.to_string(),
         )
     }
 
@@ -118,6 +127,7 @@ impl YtMusic {
         cache_dir: &Path,
         secrets: SecretStore,
         locale: (Country, Language),
+        region: String,
     ) -> anyhow::Result<Arc<YtMusic>> {
         let secrets = Arc::new(secrets);
         let (rp, storage) = build_rustypipe(cache_dir, &secrets, locale)?;
@@ -135,6 +145,7 @@ impl YtMusic {
             auth_lock: tokio::sync::Mutex::new(()),
             nodes: Arc::new(NodeMemory::new()),
             locale,
+            region,
             last_rebuild: Mutex::new(None),
             rebuilds: AtomicU64::new(0),
         }))
@@ -164,6 +175,11 @@ impl YtMusic {
     /// Active region (used by home charts).
     pub(crate) fn country(&self) -> Country {
         self.locale.0
+    }
+
+    /// Bölgenin iki harfli kodu ("TR").
+    pub fn region_code(&self) -> &str {
+        &self.region
     }
 
     pub(crate) fn language(&self) -> Language {
