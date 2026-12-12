@@ -74,6 +74,7 @@ impl Rig {
                 .send(PlayerEvent::Position {
                     ms,
                     duration_ms: Some(100_000),
+                    seek_gen: 0,
                 })
                 .unwrap();
             ms += 1000;
@@ -264,6 +265,7 @@ fn history_is_recorded_after_half_of_a_short_track() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(20_000),
+                seek_gen: 0,
             })
             .unwrap();
         ms += 1000;
@@ -299,6 +301,7 @@ fn seeking_does_not_count_as_listening() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(1_000_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -356,6 +359,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 5_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -368,6 +372,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 1_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -545,6 +550,7 @@ fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
         .send(PlayerEvent::Position {
             ms: 0,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| matches!(e, CoreEvent::Position { ms: 0, .. }));
@@ -604,6 +610,7 @@ fn old_track_positions_do_not_reset_the_skip_cap() {
             .send(PlayerEvent::Position {
                 ms: ms * 100,
                 duration_ms: Some(100_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -697,6 +704,7 @@ fn end_of_track_timer_set_after_preload_drops_it_and_stops_after_the_track() {
     r.sink.wait_for("stop after current", |c| {
         matches!(c, PlayerCommand::SetStopAfterCurrent(true))
     });
+    // (The rig's sink answers like the engine: `PreloadFailed`, no crossfade was running.)
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
@@ -728,6 +736,7 @@ fn rapid_double_next_with_a_single_buffering_event_still_delivers_events() {
         .send(PlayerEvent::Position {
             ms: 7_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("position of c", |e| {

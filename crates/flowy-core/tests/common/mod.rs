@@ -45,16 +45,29 @@ pub fn stream(url: &str, codec: AudioCodec) -> AudioStream {
 pub struct RecordingSink {
     pub cmds: Mutex<Vec<PlayerCommand>>,
     /// Emulates the engine: answers every `Load` with `LoadStarted` (before recording it,
-    /// so the ack is already queued when a test sees the Load).
+    /// so the ack is already queued when a test sees the Load), and the end-of-track mode
+    /// (`SetStopAfterCurrent(true)`) with `PreloadFailed` unless `crossfading` is set.
     pub ack: Mutex<Option<crossbeam_channel::Sender<flowy_audio::PlayerEvent>>>,
+    /// Emulated engine state: the next track is crossfading in (it is kept).
+    pub crossfading: std::sync::atomic::AtomicBool,
 }
 
 impl AudioSink for RecordingSink {
     fn send(&self, cmd: PlayerCommand) {
-        if matches!(cmd, PlayerCommand::Load { .. })
-            && let Some(tx) = self.ack.lock().unwrap().as_ref()
-        {
-            let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
+        if let Some(tx) = self.ack.lock().unwrap().as_ref() {
+            match cmd {
+                PlayerCommand::Load { .. } => {
+                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
+                }
+                PlayerCommand::SetStopAfterCurrent(true)
+                    if !self.crossfading.load(std::sync::atomic::Ordering::Relaxed) =>
+                {
+                    let _ = tx.send(flowy_audio::PlayerEvent::PreloadFailed(
+                        "stop after the current track".into(),
+                    ));
+                }
+                _ => {}
+            }
         }
         self.cmds.lock().unwrap().push(cmd);
     }

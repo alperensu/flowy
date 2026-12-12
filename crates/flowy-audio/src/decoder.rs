@@ -21,7 +21,7 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
-use crate::silence::{SilenceTrim, TRIM_LOOKAHEAD_SECS, TrimFormat};
+use crate::silence::{SilenceTrim, TrimFormat};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
@@ -563,7 +563,7 @@ struct Queue {
     eof: bool,
     failure: Option<DecodeError>,
     stop: bool,
-    /// Leading/trailing silence trimming state (used while `Pipe::skip_silence` is set).
+    /// Leading silence trimming state (used while `Pipe::skip_silence` is set).
     trim: SilenceTrim,
     /// Leading frames dropped by the trimmer and not yet added to the read position.
     skipped_frames: u64,
@@ -573,7 +573,7 @@ struct Pipe {
     st: Mutex<Queue>,
     cv: Condvar,
     /// Back-pressure: the worker stops decoding while this many samples are queued
-    /// (two seconds of audio; longer while trimming silence).
+    /// (two seconds of audio, with or without silence trimming).
     cap: AtomicUsize,
     skip_silence: AtomicBool,
 }
@@ -613,15 +613,6 @@ impl Pipe {
         drop(g);
         self.cv.notify_all();
     }
-
-    fn effective_cap(&self) -> usize {
-        let cap = self.cap.load(Ordering::Relaxed);
-        if self.skip_silence.load(Ordering::Relaxed) {
-            cap / 2 * TRIM_LOOKAHEAD_SECS
-        } else {
-            cap
-        }
-    }
 }
 
 fn panic_error() -> DecodeError {
@@ -650,9 +641,9 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 pipe.cv.notify_all();
                 continue;
             }
-            // Held-back silence is bounded by the trimmer (10 s lead cap, 10 s hold) and
-            // does not count here, so the queue always reaches the full lookahead.
-            if !g.eof && g.q.len() < pipe.effective_cap() {
+            // The leading silence the trimmer holds (at most 10 s, once per track) does not
+            // count here, so a long silent intro cannot stall decoding.
+            if !g.eof && g.q.len() < pipe.cap.load(Ordering::Relaxed) {
                 break;
             }
             g = pipe.cv.wait(g).unwrap();
@@ -674,8 +665,8 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 if pipe.skip_silence.load(Ordering::Relaxed) {
                     let mut skipped = g.trim.process(&mut out, fmt);
                     if !more {
-                        // Whatever silence is still held back is the end of the track.
-                        skipped += g.trim.finish(&mut out, fmt).0;
+                        // A track that is silent from the start.
+                        skipped += g.trim.finish(&mut out, fmt);
                     }
                     g.skipped_frames += skipped;
                 } else {
@@ -854,23 +845,6 @@ impl TrackSource {
             .saturating_add(self.frames_out.saturating_mul(1000) / self.dev_rate as u64)
     }
 
-    /// Where the track really ends (ms) once trailing silence was cut: known only with
-    /// skip-silence on and the whole stream decoded; `None` otherwise.
-    pub fn effective_end_ms(&self) -> Option<u64> {
-        if !self.pipe.skip_silence.load(Ordering::Relaxed) {
-            return None;
-        }
-        let g = self.pipe.st.lock().unwrap();
-        if !(g.eof && g.seek.is_none() && g.failure.is_none()) {
-            return None;
-        }
-        // Leading frames dropped but not yet counted by `read` still lie ahead of the reader.
-        let frames = (g.q.len() / self.dev_ch) as u64 + g.skipped_frames;
-        let queued_ms = frames * 1000 / self.dev_rate as u64;
-        let end = self.position_ms() + queued_ms;
-        Some(self.duration_ms.map_or(end, |d| d.min(end)))
-    }
-
     /// Requests a seek; returns immediately. Failures surface later through `take_failure`.
     pub fn seek_ms(&mut self, ms: u64) {
         self.request(ms, None);
@@ -940,20 +914,11 @@ impl FrameSource for TrackSource {
     }
 
     fn remaining_frames(&self) -> Option<u64> {
-        let by_duration = self.duration_ms.map(|d| {
+        self.duration_ms.map(|d| {
             d.saturating_sub(self.position_ms())
                 .saturating_mul(self.dev_rate as u64)
                 / 1000
-        });
-        if self.pipe.skip_silence.load(Ordering::Relaxed) {
-            // Trailing silence may have been cut: once decoding is complete the queue is exact.
-            let g = self.pipe.st.lock().unwrap();
-            if g.eof && g.seek.is_none() && g.failure.is_none() {
-                let queued = (g.q.len() / self.dev_ch) as u64;
-                return Some(by_duration.map_or(queued, |d| d.min(queued)));
-            }
-        }
-        by_duration
+        })
     }
 
     fn take_failure(&mut self) -> Option<SourceFailure> {

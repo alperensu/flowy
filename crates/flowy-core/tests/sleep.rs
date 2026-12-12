@@ -156,6 +156,7 @@ async fn thirty_seconds_of_playback_resets_the_expiry_counter() {
         tx.send(flowy_audio::PlayerEvent::Position {
             ms,
             duration_ms: Some(300_000),
+            seek_gen: 0,
         })
         .unwrap();
     }
@@ -334,11 +335,17 @@ async fn fade_length_is_clamped_and_persisted() {
 }
 
 fn pos(tx: &crossbeam_channel::Sender<PlayerEvent>, ms: u64) {
+    pos_gen(tx, ms, 0);
+}
+
+/// A position from the engine's `seek_gen`-th seek.
+fn pos_gen(tx: &crossbeam_channel::Sender<PlayerEvent>, ms: u64, seek_gen: u64) {
     send(
         tx,
         PlayerEvent::Position {
             ms,
             duration_ms: Some(200_000),
+            seek_gen,
         },
     );
 }
@@ -429,19 +436,72 @@ async fn end_of_track_timer_armed_inside_the_window_fades_over_what_is_left() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn end_of_track_fade_uses_the_trimmed_end() {
-    let (_h, sink, tx) = eot_rig().await;
-    pos(&tx, 170_000);
+async fn end_of_track_timer_set_during_a_crossfade_applies_to_the_incoming_track() {
+    let (h, ev, sink, tx) = core_with_player();
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b", "c"]));
     settle().await;
-    // Skip-silence cut the last 15 s: the track really ends at 185 s.
-    send(&tx, PlayerEvent::EffectiveEnd { end_ms: 185_000 });
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    pos(&tx, 185_000);
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 15_000,
+        },
+    );
     settle().await;
-    assert_eq!(fade_outs(&sink), [(15_000, 15_000, false)]);
-    // The end moving again re-positions the running fade.
-    pos(&tx, 171_000);
-    send(&tx, PlayerEvent::EffectiveEnd { end_ms: 181_000 });
+    assert_eq!(
+        count(&sink, |c| matches!(c, PlayerCommand::Preload { .. })),
+        1
+    );
+    // b is crossfading in when the timer is set: the engine keeps it (no PreloadFailed).
+    sink.crossfading
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    pos(&tx, 195_000);
     settle().await;
-    assert_eq!(fade_outs(&sink).last(), Some(&(10_000, 15_000, false)));
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    pos(&tx, 196_000);
+    settle().await;
+    assert!(
+        fade_outs(&sink).is_empty(),
+        "the outgoing track is not faded: the timer is for b"
+    );
+    // a ends: b plays on (already in the engine, no reload), the timer now counts b.
+    while ev.try_recv().is_ok() {}
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    sink.crossfading
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 0);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, CoreEvent::SleepTimerChanged(Some(_)))),
+        "{evs:?}"
+    );
+    assert!(evs.iter().any(|e| matches!(e, CoreEvent::NowPlaying(n)
+        if n.track.as_ref().is_some_and(|t| t.id == "b"))));
+    // No preload for c while the timer runs.
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 15_000,
+        },
+    );
+    pos(&tx, 190_000);
+    settle().await;
+    assert_eq!(
+        count(&sink, |c| matches!(c, PlayerCommand::Preload { .. })),
+        1
+    );
+    assert_eq!(fade_outs(&sink), [(10_000, 20_000, false)]);
+    // b ends: now the timer stops playback.
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    assert_paused_then_restored(&sink);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -466,6 +526,7 @@ async fn end_of_track_timer_without_a_known_duration_just_stops() {
         .send(flowy_audio::PlayerEvent::Position {
             ms: 5_000,
             duration_ms: None,
+            seek_gen: 0,
         })
         .unwrap();
     player_tx
@@ -490,10 +551,14 @@ async fn a_small_forward_seek_in_the_fade_window_repositions_the_fade() {
     pos(&tx, 199_000);
     settle().await;
     assert_eq!(fade_outs(&sink).last(), Some(&(1_000, 20_000, false)));
-    // An explicit user seek is always a jump, however small.
+    // A seek is always a jump, however small: the engine's seek generation tells. A stale
+    // position from before the seek (old generation) does not count as the jump.
     h.send(AppCommand::Seek(199_300));
     settle().await;
-    pos(&tx, 199_300);
+    pos_gen(&tx, 199_050, 0);
+    settle().await;
+    assert_eq!(fade_outs(&sink).len(), 2, "stale position: no resend");
+    pos_gen(&tx, 199_300, 1);
     settle().await;
     assert_eq!(fade_outs(&sink).last(), Some(&(700, 20_000, false)));
 }
@@ -570,8 +635,32 @@ async fn cancelling_the_end_of_track_timer_requests_the_preload_again() {
     assert_eq!(preloads(&sink), 2);
 }
 
-/// The trimmed end must be known before the longest fade (and crossfade) begins.
-const _: () = assert!(
-    flowy_audio::silence::TRIM_LOOKAHEAD_SECS as u32 > flowy_core::SLEEP_FADE_MAX_SECS
-        && flowy_audio::silence::TRIM_LOOKAHEAD_SECS > 15
-);
+#[tokio::test(start_paused = true)]
+async fn a_quick_timer_set_and_cancel_preloads_only_once() {
+    let audio = FakeAudio::new();
+    audio.delay("b", Duration::from_secs(2));
+    let (h, _ev, sink, tx) = spawn_core(audio);
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        },
+    );
+    settle().await;
+    // The first resolution of b is still running when the timer is set and cancelled.
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(None));
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    settle().await;
+    assert_eq!(
+        count(&sink, |c| matches!(c, PlayerCommand::Preload { .. })),
+        1,
+        "{:?}",
+        sink.snapshot()
+    );
+}

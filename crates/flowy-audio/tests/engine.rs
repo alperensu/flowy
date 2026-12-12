@@ -187,7 +187,7 @@ fn every_load_emits_load_started() {
 
 #[test]
 #[ignore = "needs an audio output device"]
-fn stop_after_current_drops_a_crossfade_already_in_the_ring() {
+fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
     let body = fixture();
     let srv = serve(body.clone(), Behavior::Normal);
     let (handle, rx) = AudioEngine::start(EngineConfig::default()).expect("start engine");
@@ -199,6 +199,9 @@ fn stop_after_current_drops_a_crossfade_already_in_the_ring() {
         start_ms: 0,
         autoplay: true,
     });
+    // Preload once the current track plays (as the core does after NearEnd): a preload that
+    // finishes opening first would otherwise be taken as the current track.
+    assert!(wait_for(&rx, 10, |e| matches!(e, PlayerEvent::Position { .. })).is_some());
     handle.send(PlayerCommand::Preload { stream: s() });
     // The 5 s tone crossfades over its last 3 s: at 2.6 s heard the next track is mixed in.
     assert!(
@@ -209,19 +212,30 @@ fn stop_after_current_drops_a_crossfade_already_in_the_ring() {
         )
         .is_some()
     );
+    // A second preload never replaces the track that is crossfading in.
+    handle.send(PlayerCommand::Preload { stream: s() });
+    assert!(wait_for(&rx, 2, |e| matches!(e, PlayerEvent::PreloadFailed(_))).is_some());
     handle.send(PlayerCommand::SetStopAfterCurrent(true));
-    let mut ended = false;
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut ended = 0;
+    let mut incoming_heard = false;
+    let mut stopped = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
-            Ok(PlayerEvent::TrackEnded) => ended = true,
-            Ok(PlayerEvent::State(PlaybackState::Stopped)) if ended => break,
-            Ok(PlayerEvent::Position { ms, .. }) => {
-                assert!(ms >= 2000, "the next track is playing (position {ms})");
+            Ok(PlayerEvent::TrackEnded) => ended += 1,
+            Ok(PlayerEvent::State(PlaybackState::Stopped)) => {
+                stopped = true;
+                break;
             }
+            Ok(PlayerEvent::Position { .. }) if ended == 1 => {
+                incoming_heard = true;
+            }
+            Ok(PlayerEvent::PreloadFailed(m)) => panic!("the incoming track was dropped: {m}"),
             Ok(_) => {}
             Err(_) => break,
         }
     }
-    assert!(ended, "the current track did not end");
+    assert!(incoming_heard, "the incoming track did not keep playing");
+    assert_eq!(ended, 2, "both tracks end");
+    assert!(stopped, "playback stops after the incoming track");
 }

@@ -72,30 +72,56 @@ fn without_skip_silence_the_padding_is_kept() {
 }
 
 #[test]
-fn skip_silence_trims_the_start_and_the_end_only() {
+fn skip_silence_trims_only_the_start() {
     let (mut s, _srv) = open(true, 0);
     let all = read_all(&mut s);
-    // Only the 2 s tone remains (AAC edges blur it by a few ms).
-    assert!((secs(&all) - 2.0).abs() < 0.1, "{}", secs(&all));
-    // The first and last 20 ms windows are audible.
+    // The 2 s tone and the 2 s silence after it remain (AAC edges blur it by a few ms).
+    assert!((secs(&all) - 4.0).abs() < 0.1, "{}", secs(&all));
+    // The first 20 ms window is audible; the trailing silence plays.
     let w = 882 * 2;
     assert!(!is_silent(&all[..w]));
-    assert!(!is_silent(&all[all.len() - w..]));
-    // The skipped lead-in still counts in the position (lyrics stay in sync): ~4 s at the end.
+    assert!(
+        all[all.len() - 44_100..]
+            .iter()
+            .all(|x| x.abs() <= SILENCE_PEAK)
+    );
+    // The skipped lead-in still counts in the position (lyrics stay in sync): the track
+    // ends at its full duration.
     let pos = s.position_ms();
-    assert!((3900..=4100).contains(&pos), "{pos}");
-    // Trailing silence is reflected in the remaining length once decoding is done.
+    assert!((5900..=6100).contains(&pos), "{pos}");
     assert_eq!(s.remaining_frames(), Some(0));
 }
 
 #[test]
 fn skip_silence_does_not_trim_after_a_seek_into_the_track() {
-    // Starting at 500 ms (inside the leading silence): nothing is trimmed at the start.
+    // Starting at 500 ms (inside the leading silence): nothing is trimmed.
     let (mut s, _srv) = open(true, 500);
     let all = read_all(&mut s);
     assert!(all[..2000].iter().all(|x| x.abs() <= SILENCE_PEAK));
-    // The end is still trimmed: 1.5 s silence + 2 s tone.
-    assert!((secs(&all) - 3.5).abs() < 0.1, "{}", secs(&all));
+    assert!((secs(&all) - 5.5).abs() < 0.1, "{}", secs(&all));
+}
+
+#[test]
+fn skip_silence_keeps_the_normal_decode_ahead() {
+    // The PCM queue stays at the ~2 s back-pressure limit (plus at most the 1.5 s of
+    // leading silence the trimmer may release), with or without the setting.
+    let limit = (44_100 * 2) as f64 * 3.6;
+    for skip in [true, false] {
+        let (mut s, _srv) = open(skip, 0);
+        let mut buf = vec![0.0f32; 2048];
+        let t = Instant::now();
+        while !s.finished() {
+            assert!(
+                (s.queue_capacity() as f64) < limit,
+                "skip={skip}: {} samples",
+                s.queue_capacity()
+            );
+            if s.read(&mut buf) == 0 {
+                assert!(t.elapsed() < Duration::from_secs(20), "decode stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
 }
 
 #[test]
@@ -109,27 +135,6 @@ fn a_quiet_intro_at_minus_55_dbfs_plays_in_full() {
     let db = 20.0 * intro_peak.log10();
     assert!((-58.0..=-52.0).contains(&db), "intro peak {db} dBFS");
     assert_eq!(s.position_ms() / 100, 40);
-}
-
-#[test]
-fn effective_end_reflects_the_trimmed_tail() {
-    let (mut s, _srv) = open(true, 0);
-    assert_eq!(s.duration_ms().map(|d| d / 100), Some(60));
-    // Read until the decoder has reached the end.
-    let mut buf = vec![0.0f32; 2048];
-    let t = Instant::now();
-    let end = loop {
-        if let Some(e) = s.effective_end_ms() {
-            break e;
-        }
-        s.read(&mut buf);
-        assert!(t.elapsed() < Duration::from_secs(20));
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    assert!((3900..=4100).contains(&end), "{end}");
-    let (mut off, _srv2) = open(false, 0);
-    read_all(&mut off);
-    assert_eq!(off.effective_end_ms(), None);
 }
 
 /// CPU cost of the equalizer. Run with

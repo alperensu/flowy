@@ -39,7 +39,9 @@ pub enum PlayerCommand {
     SetNormalize(bool),
     /// Equalizer curve; flat means bypass. Changes are smoothed.
     SetEqualizer(EqParams),
-    /// Trim silence (below −50 dBFS) at the start and the end of tracks.
+    /// "Şarkı başındaki sessizliği atla": cuts the silence at the very start of a track
+    /// (≥1.5 s, at most 10 s; peak ≤ −70 dBFS and RMS ≤ −80 dBFS). Nothing after the first
+    /// audible moment is touched, so durations and track ends stay as reported.
     SetSkipSilence(bool),
     /// Sleep timer: fades the output to silence (the user's volume is untouched). The fade
     /// is `total_ms` long and positioned so that `left_ms` of playback remain; sending it
@@ -54,6 +56,11 @@ pub enum PlayerCommand {
     CancelFade,
     /// End-of-track sleep timer: no next track is mixed in (the preload slot is cleared and
     /// further `Preload`s fail with `PreloadFailed`); playback stops at the end.
+    ///
+    /// Turning it on emits `PreloadFailed` when the next slot was emptied (also when it was
+    /// already empty). The one exception is a crossfade already in progress: the incoming
+    /// track is then effectively the current one, it keeps playing, nothing is emitted and
+    /// the stop applies at *its* end (the outgoing track is neither flushed nor re-opened).
     SetStopAfterCurrent(bool),
     Stop,
 }
@@ -71,6 +78,9 @@ pub enum PlayerEvent {
     Position {
         ms: u64,
         duration_ms: Option<u64>,
+        /// Bumped by every seek (also one requested while loading): a position with a newer
+        /// generation than the last one seen is the first after a jump.
+        seek_gen: u64,
     },
     NearEnd {
         remaining_ms: u64,
@@ -91,11 +101,6 @@ pub enum PlayerEvent {
     PreloadFailed(String),
     /// A `FadeOut` with `pause_when_done` reached silence and the engine paused.
     FadeFinished,
-    /// With skip-silence on: the current track really ends here (ms), earlier than its
-    /// duration because trailing silence was cut. Sent once per track when known.
-    EffectiveEnd {
-        end_ms: u64,
-    },
 }
 
 #[derive(Clone)]
@@ -191,8 +196,8 @@ struct Engine {
     fade_tick: Instant,
     pause_after_fade: bool,
     stop_after_current: bool,
-    /// Effective end already announced for the current track.
-    effective_end_sent: Option<u64>,
+    /// Seek generation carried by `Position` events.
+    seek_gen: u64,
     token_counter: u64,
     current_token: u64,
     next_token: u64,
@@ -238,7 +243,7 @@ impl Engine {
             fade_tick: Instant::now(),
             pause_after_fade: false,
             stop_after_current: false,
-            effective_end_sent: None,
+            seek_gen: 0,
             token_counter: 0,
             current_token: 0,
             next_token: 0,
@@ -368,7 +373,6 @@ impl Engine {
                 self.next_token = 0;
                 self.flush_output();
                 self.near_end_sent = false;
-                self.effective_end_sent = None;
                 self.loading_current = true;
                 self.load_autoplay = autoplay;
                 self.load_start_ms = start_ms;
@@ -378,6 +382,12 @@ impl Engine {
             PlayerCommand::Preload { .. } if self.stop_after_current => {
                 self.emit(PlayerEvent::PreloadFailed(
                     "stop after the current track".into(),
+                ));
+            }
+            PlayerCommand::Preload { .. } if self.mixer.is_fading() => {
+                // The next track is already crossfading in: never replace it mid-fade.
+                self.emit(PlayerEvent::PreloadFailed(
+                    "a crossfade is in progress".into(),
                 ));
             }
             PlayerCommand::Preload { stream } => {
@@ -462,19 +472,19 @@ impl Engine {
         }
     }
 
-    /// Makes sure nothing of the next track is heard: drops the preload slot and also audio
-    /// of the next track that was already mixed into the output ring.
+    /// End-of-track timer: makes sure nothing of the next track is heard. Drops the preload
+    /// slot and also audio of the next track already mixed into the output ring, and reports
+    /// it with `PreloadFailed`. A running crossfade is left alone: its incoming track is
+    /// effectively the current one and the stop applies at its end.
     fn drop_next_track(&mut self) {
-        self.next_token = 0;
         if self.mixer.is_fading() {
-            // A crossfade is running: the ring holds the mix. Go back to what the listener
-            // hears of the current track and continue it alone.
-            let heard = self.heard_position().map(|h| h.0);
-            self.mixer.cancel_crossfade();
-            if let Some(ms) = heard {
-                self.seek(ms);
-            }
-        } else if !self.ends.is_empty() {
+            return;
+        }
+        self.next_token = 0;
+        self.emit(PlayerEvent::PreloadFailed(
+            "stop after the current track".into(),
+        ));
+        if !self.ends.is_empty() {
             // The mixer already switched to the next track, the listener has not reached it
             // yet: drop it and end the heard track now (its last ≤0.3 s are skipped).
             let pending = self.ends.len();
@@ -485,7 +495,6 @@ impl Engine {
                 self.emit(PlayerEvent::TrackEnded);
             }
             self.near_end_sent = false;
-            self.effective_end_sent = None;
             self.set_state(PlaybackState::Stopped);
         } else {
             self.mixer.set_next(None);
@@ -493,6 +502,7 @@ impl Engine {
     }
 
     fn seek(&mut self, ms: u64) {
+        self.seek_gen += 1;
         if self.loading_current {
             self.load_start_ms = ms;
             return;
@@ -506,7 +516,6 @@ impl Engine {
         }
         self.flush_output();
         self.near_end_sent = false;
-        self.effective_end_sent = None;
         self.set_buffering(true);
         self.emit_position();
     }
@@ -546,7 +555,6 @@ impl Engine {
                     }
                     self.mixer.set_current(Some(src));
                     self.near_end_sent = false;
-                    self.effective_end_sent = None;
                     self.set_state(if self.load_autoplay {
                         PlaybackState::Playing
                     } else {
@@ -683,7 +691,6 @@ impl Engine {
             self.ends.pop_front();
             self.emit(PlayerEvent::TrackEnded);
             self.near_end_sent = false;
-            self.effective_end_sent = None;
             if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
                 self.set_state(PlaybackState::Stopped);
             }
@@ -730,22 +737,14 @@ impl Engine {
 
     fn emit_position(&mut self) {
         if let Some((ms, duration_ms)) = self.heard_position() {
-            self.emit(PlayerEvent::Position { ms, duration_ms });
+            self.emit(PlayerEvent::Position {
+                ms,
+                duration_ms,
+                seek_gen: self.seek_gen,
+            });
             self.last_position = Instant::now();
-            // Trailing silence cut: the real end is earlier than the duration.
-            let effective = self.mixer.current().and_then(|c| c.effective_end_ms());
-            if let Some(end_ms) = effective
-                && self.effective_end_sent != Some(end_ms)
-            {
-                self.effective_end_sent = Some(end_ms);
-                self.emit(PlayerEvent::EffectiveEnd { end_ms });
-            }
-            let end = match (effective, duration_ms) {
-                (Some(e), Some(d)) => Some(e.min(d)),
-                (e, d) => e.or(d),
-            };
             if !self.near_end_sent
-                && let Some(d) = end
+                && let Some(d) = duration_ms
                 && d.saturating_sub(ms) <= self.cfg.near_end_ms as u64
                 && self.state == PlaybackState::Playing
             {

@@ -140,13 +140,12 @@ pub struct Controller {
     /// Set while an equalizer change waits to be saved.
     eq_save_at: Option<tokio::time::Instant>,
     skip_silence: bool,
-    /// Where the current track really ends after skip-silence cut its tail (ms).
-    effective_end_ms: Option<u64>,
     /// The sleep timer stopped playback: nothing may start playing by itself (late stream
     /// results, skips past unplayable tracks, expiry reloads) until the user plays again.
     sleep_stopped: bool,
-    /// The user asked for a seek: the next position is a jump (sleep fade re-positioning).
-    seek_pending: bool,
+    /// Seek generation of the last engine position: a newer one marks a jump (sleep fade
+    /// re-positioning), whatever its size.
+    seek_gen: u64,
 
     /// Bumped for every new current track (guards lyrics and preloads).
     track_gen: u64,
@@ -319,9 +318,8 @@ impl Controller {
             eq: EqSettings::default(),
             eq_save_at: None,
             skip_silence: false,
-            effective_end_ms: None,
             sleep_stopped: false,
-            seek_pending: false,
+            seek_gen: 0,
             track_gen: 0,
             load_gen: 0,
             position_ms: 0,
@@ -461,9 +459,6 @@ impl Controller {
         ) {
             // The user plays again: the sleep-timer stop no longer applies.
             self.sleep_stopped = false;
-        }
-        if matches!(cmd, AppCommand::Seek(_) | AppCommand::Prev) {
-            self.seek_pending = true;
         }
         match cmd {
             AppCommand::PlayContext {
@@ -836,8 +831,13 @@ impl Controller {
             self.sink.send(PlayerCommand::SetStopAfterCurrent(false));
         }
         self.sleep = next;
-        if was_eot && !self.sleep.is_end_of_track() && self.near_end_seen {
-            // The preload dropped for the timer is needed again.
+        if was_eot
+            && !self.sleep.is_end_of_track()
+            && self.near_end_seen
+            && self.preload_key.is_none()
+        {
+            // The preload dropped for the timer is needed again (a fresh request: results of
+            // earlier ones are stale).
             self.request_preload();
         }
         match self.sleep {
@@ -848,17 +848,20 @@ impl Controller {
             }
             SleepState::EndOfTrack { .. } => {
                 if !was_eot {
-                    // No next track is mixed in; a pending preload no longer counts.
+                    // The engine drops its next track and answers `PreloadFailed`, unless that
+                    // track is already crossfading in: then the timer applies to it (see
+                    // `on_track_ended`). Preload results still in flight are stale.
                     self.sink.send(PlayerCommand::SetStopAfterCurrent(true));
-                    self.preload_key = None;
+                    self.preload_epoch += 1;
                 }
                 let left = self
-                    .track_end_ms()
+                    .duration_ms
+                    .filter(|d| *d > 0)
                     .map(|d| d.saturating_sub(self.position_ms))
                     .unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
                 // Already inside the fade window: start now.
-                self.end_of_track_fade(self.position_ms, self.position_ms);
+                self.end_of_track_fade(self.position_ms, self.position_ms, false);
             }
         }
     }
@@ -905,29 +908,25 @@ impl Controller {
         self.emit(CoreEvent::SleepTimerChanged(None));
     }
 
-    /// Where the current track ends as heard: the duration, or earlier when skip-silence
-    /// cut its tail.
-    fn track_end_ms(&self) -> Option<u64> {
-        let d = self.duration_ms.filter(|d| *d > 0);
-        match (d, self.effective_end_ms) {
-            (Some(d), Some(e)) => Some(d.min(e)),
-            (d, e) => d.or(e),
-        }
-    }
-
     /// End-of-track timer: fade out over the last seconds of the track, as heard. `prev` is
-    /// the previous position: a jump means a seek, and the fade is re-positioned.
-    fn end_of_track_fade(&mut self, prev: u64, ms: u64) {
+    /// the previous position; `jumped` (a new seek generation), a step back or a large step
+    /// means a seek, and the fade is re-positioned.
+    fn end_of_track_fade(&mut self, prev: u64, ms: u64, jumped: bool) {
         let SleepState::EndOfTrack { fade_total_ms } = self.sleep else {
             return;
         };
-        let Some(end) = self.track_end_ms() else {
+        if self.preload_key.is_some() {
+            // The engine still holds a next track: either its `PreloadFailed` answer to the
+            // timer is on the way (it re-arms this), or that track is crossfading in and the
+            // timer applies to it instead.
+            return;
+        }
+        let Some(end) = self.duration_ms.filter(|d| *d > 0) else {
             return;
         };
         let left = end.saturating_sub(ms);
-        // Positions arrive every ~100 ms: a larger step (or a user seek) is a jump.
-        let seeked =
-            std::mem::take(&mut self.seek_pending) || ms < prev || ms - prev > SEEK_JUMP_MS;
+        // Positions arrive every ~100 ms: a larger step is a jump too.
+        let seeked = jumped || ms < prev || ms - prev > SEEK_JUMP_MS;
         match fade_total_ms {
             None => {
                 let fade_ms = self.fade_ms();
@@ -989,7 +988,6 @@ impl Controller {
         if self.sleep.is_end_of_track() {
             self.cancel_sleep_fade();
         }
-        self.effective_end_ms = None;
         self.listen = Some(ListenSession {
             track: track.clone(),
             started_at_ms: flowy_store::unix_now_ms(),
@@ -1059,10 +1057,13 @@ impl Controller {
         });
     }
 
-    fn request_preload(&self) {
+    /// Resolves the next track for the engine's preload slot. Every request supersedes the
+    /// ones still in flight (their results are dropped), so one `NearEnd` preloads once.
+    fn request_preload(&mut self) {
         if self.sleep.is_end_of_track() {
             return;
         }
+        self.preload_epoch += 1;
         let Some(next) = self.queue.peek_next() else {
             return;
         };
@@ -1118,7 +1119,6 @@ impl Controller {
             && matches!(
                 ev,
                 PlayerEvent::Position { .. }
-                    | PlayerEvent::EffectiveEnd { .. }
                     | PlayerEvent::NearEnd { .. }
                     | PlayerEvent::TrackEnded
                     | PlayerEvent::StreamExpired { .. }
@@ -1135,7 +1135,11 @@ impl Controller {
                 }
                 self.emit_now_playing();
             }
-            PlayerEvent::Position { ms, duration_ms } => self.on_position(ms, duration_ms),
+            PlayerEvent::Position {
+                ms,
+                duration_ms,
+                seek_gen,
+            } => self.on_position(ms, duration_ms, seek_gen),
             PlayerEvent::NearEnd { .. } => {
                 self.near_end_seen = true;
                 if self.preload_key.is_none() {
@@ -1185,6 +1189,8 @@ impl Controller {
                 // The engine's next slot is empty; the current track is fine. TrackEnded loads
                 // the next track normally.
                 self.preload_key = None;
+                // End-of-track timer: the engine dropped the next track, the fade may start.
+                self.end_of_track_fade(self.position_ms, self.position_ms, false);
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
             PlayerEvent::DeviceChanged => {}
@@ -1194,26 +1200,13 @@ impl Controller {
                     self.on_sleep_fired();
                 }
             }
-            PlayerEvent::EffectiveEnd { end_ms } => {
-                self.effective_end_ms = Some(end_ms);
-                // The end moved earlier: re-position a running end-of-track fade.
-                if let SleepState::EndOfTrack {
-                    fade_total_ms: Some(total),
-                } = self.sleep
-                {
-                    let left = end_ms.saturating_sub(self.position_ms);
-                    if left > 0 {
-                        self.send_eot_fade(left, total.max(left));
-                    }
-                } else {
-                    self.end_of_track_fade(self.position_ms, self.position_ms);
-                }
-            }
         }
     }
 
-    fn on_position(&mut self, ms: u64, duration_ms: Option<u64>) {
+    fn on_position(&mut self, ms: u64, duration_ms: Option<u64>, seek_gen: u64) {
         let prev = self.position_ms;
+        let jumped = seek_gen != self.seek_gen;
+        self.seek_gen = seek_gen;
         // Real playback progress ends a run of failed tracks.
         self.skips = 0;
         if ms >= self.last_pos && ms - self.last_pos <= MAX_LISTEN_STEP_MS {
@@ -1229,7 +1222,7 @@ impl Controller {
             self.duration_ms = duration_ms;
         }
         self.maybe_record();
-        self.end_of_track_fade(prev, ms);
+        self.end_of_track_fade(prev, ms, jumped);
         self.emit(CoreEvent::Position {
             ms,
             duration_ms: self.duration_ms,
@@ -1296,6 +1289,19 @@ impl Controller {
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
         if self.sleep.is_end_of_track() {
+            let next = self.queue.peek_next();
+            if next
+                .as_ref()
+                .is_some_and(|t| self.preload_key.as_deref() == Some(track_key(t).as_str()))
+            {
+                // The timer was set during the crossfade into this track: the engine kept it
+                // playing and the timer applies to its end instead.
+                self.queue.next();
+                self.enter_current(false);
+                let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
+                self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                return;
+            }
             let fading = self.sleep.is_fading();
             self.clear_sleep();
             self.sleep_stopped = true;
@@ -1304,19 +1310,12 @@ impl Controller {
                 self.sink.send(PlayerCommand::CancelFade);
             }
             self.emit(CoreEvent::SleepTimerChanged(None));
-            // The next track becomes current but is not loaded; Play loads it. If a preload had
-            // already been sent, the engine swapped to it and holds it paused.
-            let preloaded = self
-                .queue
-                .peek_next()
-                .is_some_and(|t| self.preload_key.as_deref() == Some(track_key(&t).as_str()));
-            if self.queue.next().is_some() {
+            // The next track becomes current but is not loaded (the engine dropped it and
+            // stopped); Play loads it.
+            if next.is_some() {
+                self.queue.next();
                 self.enter_current(false);
-                self.state = if preloaded {
-                    PlaybackState::Paused
-                } else {
-                    PlaybackState::Stopped
-                };
+                self.state = PlaybackState::Stopped;
                 self.emit_now_playing();
             }
             return;
@@ -1384,6 +1383,7 @@ impl Controller {
             }
             Internal::Preload { epoch, key, result } => {
                 if epoch != self.preload_epoch
+                    || self.preload_key.as_deref() == Some(key.as_str())
                     || self.queue.peek_next().map(|t| track_key(&t)).as_deref()
                         != Some(key.as_str())
                 {
