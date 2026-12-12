@@ -1100,7 +1100,7 @@ impl Flow {
     /// "Kalanları kopyala" basıldı: kopya bekleniyor.
     pub fn append_wait(&mut self) -> bool {
         match (&self.phase, &mut self.created) {
-            (Phase::Created, Some(c)) if c.offer && c.result.is_none() && !c.appending => {
+            (Phase::Created, Some(c)) if c.can_append() => {
                 c.waiting = true;
                 true
             }
@@ -1127,7 +1127,6 @@ impl Flow {
         c.notice = None;
         c.pre_skipped = skipped;
         if rest.ids.is_empty() {
-            c.offer = false;
             c.result = Some(AppendResult { added: 0, skipped });
             return false;
         }
@@ -1156,13 +1155,13 @@ impl Flow {
     }
 
     /// Ekleme bitti: sonuç ekranına dönülür.
-    pub fn finish_append(&mut self, added: usize, skipped_now: usize) {
+    pub fn finish_append(&mut self, plan: AppendPlan) {
         if let Some(c) = self.created.as_mut() {
             c.appending = false;
-            c.offer = false;
+            c.known = plan.known;
             c.result = Some(AppendResult {
-                added,
-                skipped: c.pre_skipped + skipped_now,
+                added: plan.to_add.len(),
+                skipped: c.pre_skipped + plan.skipped,
             });
         }
         self.review = None;
@@ -1217,19 +1216,26 @@ fn list_track_key(t: &Track) -> String {
 pub struct Known {
     ids: std::collections::HashSet<String>,
     keys: std::collections::HashSet<String>,
+    unidentified_keys: std::collections::HashSet<String>,
 }
 
 impl Known {
     pub fn from_pairs(pairs: &[(flowy_import::SourceTrack, Track)]) -> Known {
         let mut k = Known::default();
         for (s, t) in pairs {
-            if let Some(id) = &s.spotify_id {
-                k.ids.insert(id.clone());
-            }
-            k.keys.insert(source_key(s));
-            k.keys.insert(list_track_key(t));
+            k.record(s, t);
         }
         k
+    }
+
+    fn record(&mut self, source: &flowy_import::SourceTrack, track: &Track) {
+        let keys = [source_key(source), list_track_key(track)];
+        if let Some(id) = &source.spotify_id {
+            self.ids.insert(id.clone());
+        } else {
+            self.unidentified_keys.extend(keys.iter().cloned());
+        }
+        self.keys.extend(keys);
     }
 
     /// Kopyalanan bağlantılardan bilinen kimlikleri çıkarır; (kalan, atlanan sayısı).
@@ -1246,13 +1252,13 @@ impl Known {
 pub struct AppendPlan {
     pub to_add: Vec<Track>,
     pub skipped: usize,
+    known: Known,
 }
 
 /// Daha önce listeye girmiş şarkıyı atlar. Karşılaştırma seçilen YouTube sürümüne
 /// göredir: aynı kaynak şarkının iki farklı sürümü de eklenir; yalnız aynı sürümün
 /// (provider + kimlik) grup içinde tekrarı elenir. Spotify kimliği bilinen şarkı kimlikle
-/// ayrılır; ad + sanatçı anahtarı yalnız kimliği olmayan şarkılar (ya da kimlik bilgisi
-/// hiç yoksa) için kullanılır, böylece aynı adlı farklı şarkılar atlanmaz.
+/// ayrılır. Taraflardan birinin Spotify kimliği yoksa ad + sanatçı anahtarı kullanılır.
 pub fn plan_append(
     known: &Known,
     existing: &[Track],
@@ -1267,14 +1273,19 @@ pub fn plan_append(
     let mut plan = AppendPlan {
         to_add: vec![],
         skipped: 0,
+        known: known.clone(),
     };
     for (s, t) in pairs {
         let by_id = s
             .spotify_id
             .as_ref()
             .is_some_and(|id| known.ids.contains(id));
-        let by_name = (s.spotify_id.is_none() || known.ids.is_empty())
-            && (keys.contains(&source_key(s)) || keys.contains(&list_track_key(t)));
+        let fallback = if s.spotify_id.is_none() || known.ids.is_empty() {
+            &keys
+        } else {
+            &known.unidentified_keys
+        };
+        let by_name = fallback.contains(&source_key(s)) || fallback.contains(&list_track_key(t));
         let same_version = yt.contains(&(t.provider.clone(), t.id.clone()));
         if by_id || by_name || same_version {
             plan.skipped += 1;
@@ -1282,6 +1293,7 @@ pub fn plan_append(
         }
         yt.insert((t.provider.clone(), t.id.clone()));
         plan.to_add.push(t.clone());
+        plan.known.record(s, t);
     }
     plan
 }
@@ -1332,6 +1344,10 @@ impl CreatedList {
         }
     }
 
+    fn can_append(&self) -> bool {
+        self.offer && !self.appending
+    }
+
     /// (başlık, açıklama) metni.
     pub fn text(&self) -> (String, String) {
         let title = format!("“{}” listesi oluşturuldu", self.name);
@@ -1347,7 +1363,7 @@ impl CreatedList {
             None => format!("{} şarkı eklendi.", self.added),
         };
         let body = match self.notice {
-            Some(n) if self.result.is_none() => format!("{body}\n\n{n}"),
+            Some(n) => format!("{body}\n\n{n}"),
             _ => body,
         };
         (title, body)
@@ -1495,7 +1511,7 @@ struct ImportCtl {
     /// Koşan eşleştirmenin iptal tutamacı (kuşağıyla).
     abort: Option<(u64, tokio::task::AbortHandle)>,
     inspect_timer: slint::Timer,
-    /// Bir önizleme çalındı: pencere kapanınca kullanıcının kuyruğu geri yüklenir.
+    /// Bir önizleme çalındı: sonuçlardan ayrılınca kullanıcının kuyruğu geri yüklenir.
     previewing: bool,
     /// Eşleştirmede ad alanına yazılan kaynak adı; kullanıcı değiştirdiyse yeniden yazılmaz.
     auto_name: SharedString,
@@ -1768,6 +1784,7 @@ impl ImportCtl {
     /// Liste oluşturuldu. Spotify sınırına takıldıysa sonuç ekranı kalanları sunar.
     fn created(&mut self, created: CreatedList) {
         if created.offer {
+            self.end_preview();
             self.flow.finish_create(created);
             self.render();
         } else {
@@ -1795,7 +1812,6 @@ impl ImportCtl {
             p.store_job(move |st| {
                 let existing = st.playlist_tracks(id).unwrap_or_default();
                 let plan = plan_append(&known, &existing, &pairs);
-                let added = plan.to_add.len();
                 let done = if plan.to_add.is_empty() {
                     Ok(())
                 } else {
@@ -1804,9 +1820,9 @@ impl ImportCtl {
                 match done {
                     Ok(()) => {
                         guard.disarm();
-                        let skipped = plan.skipped;
                         post_ctl(move |c| {
-                            c.flow.finish_append(added, skipped);
+                            c.end_preview();
+                            c.flow.finish_append(plan);
                             if let Some(ui) = c.ui() {
                                 clear_rows(&ui.global::<ImportState>());
                             }
@@ -2113,6 +2129,7 @@ impl ImportCtl {
         if self.flow.phase != Phase::Review {
             return;
         }
+        self.end_preview();
         self.flow.restart();
         if let Some(ui) = self.ui() {
             clear_rows(&ui.global::<ImportState>());
@@ -2345,7 +2362,7 @@ impl ImportCtl {
                 let (title, body) = c.text();
                 s.set_created_title(ui_text(&title));
                 s.set_created_body(ui_text(&body));
-                s.set_created_offer(c.offer && c.result.is_none() && !c.appending);
+                s.set_created_offer(c.can_append());
                 s.set_created_waiting(c.waiting);
                 s.set_appending(c.appending);
             }
@@ -3253,6 +3270,29 @@ mod tests {
         assert_eq!(p.click(3, 0), PreviewAction::Pause);
     }
 
+    #[test]
+    fn restarting_review_clears_preview_before_reusing_row_indices() {
+        let mut ctl = ImportCtl {
+            ui: slint::Weak::default(),
+            flow: Flow::default(),
+            importer: None,
+            abort: None,
+            inspect_timer: slint::Timer::default(),
+            previewing: true,
+            auto_name: SharedString::new(),
+            preview: PreviewTracker::default(),
+        };
+        ctl.flow.phase = Phase::Review;
+        assert_eq!(ctl.preview.click(0, 0), PreviewAction::Start);
+        assert_eq!(ctl.preview.click(0, 0), PreviewAction::Pause);
+
+        ctl.restart();
+
+        assert!(!ctl.previewing);
+        assert_eq!(ctl.preview.view(), (-1, -1, false));
+        assert_eq!(ctl.preview.click(0, 0), PreviewAction::Start);
+    }
+
     // --- Pano ve ekleme ---
 
     #[test]
@@ -3327,6 +3367,23 @@ mod tests {
     }
 
     #[test]
+    fn append_matches_names_for_previously_unidentified_tracks_in_a_mixed_list() {
+        let first = [
+            pair(Some("id1"), "Intro", "Sanatçı", "y1"),
+            pair(None, "Şarkı", "Sanatçı", "y2"),
+        ];
+        let known = Known::from_pairs(&first);
+        let existing = [first[0].1.clone(), first[1].1.clone()];
+        let batch = [
+            pair(Some("id2"), "Şarkı", "Sanatçı", "y3"),
+            pair(Some("id3"), "Intro", "Sanatçı", "y4"),
+        ];
+        let plan = plan_append(&known, &existing, &batch);
+        assert_eq!(ids(&plan.to_add), vec!["y4"]);
+        assert_eq!(plan.skipped, 1);
+    }
+
+    #[test]
     fn append_adds_every_selected_version_of_the_same_source_song() {
         let known = Known::default();
         let one = pair(Some("idA"), "Song", "Art", "v1");
@@ -3392,10 +3449,12 @@ mod tests {
     }
 
     #[test]
-    fn capped_import_offers_the_rest_and_reports_counts() {
+    fn capped_import_accepts_repeated_partial_copies_and_tracks_added_ids() {
         let a = "4aawyAB9vmqN3uQ7FjRGTy";
         let b = "37i9dQZF1DXcBWIGoYBM5M";
-        let known = Known::from_pairs(&[pair(Some(a), "X", "Y", "y1")]);
+        let c = "2takcwOaAZWiXQijPHIx7B";
+        let first = pair(Some(a), "X", "Y", "y1");
+        let known = Known::from_pairs(std::slice::from_ref(&first));
         let mut f = Flow::default();
         f.finish_create(CreatedList::new(7, "Liste".into(), 100, known, true));
         assert_eq!(f.phase.step(), 3);
@@ -3414,23 +3473,19 @@ mod tests {
         assert!(!f.append_prepare(&known_only));
         let r = f.created.as_ref().unwrap().result.unwrap();
         assert_eq!((r.added, r.skipped), (0, 1));
-        // Yeni şarkılar varsa eşleştirmeye hazır.
-        let mut f = Flow::default();
-        f.finish_create(CreatedList::new(
-            7,
-            "Liste".into(),
-            100,
-            Known::default(),
-            true,
-        ));
-        f.append_wait();
+        assert!(f.append_wait());
         let both = TrackLinks {
             ids: vec![a.into(), b.into()],
             ..TrackLinks::default()
         };
         assert!(f.append_prepare(&both));
         assert!(f.is_appending() && f.begin_match().is_some());
-        f.finish_append(1, 1);
+        let plan = plan_append(
+            &f.created.as_ref().unwrap().known,
+            &[first.1],
+            &[pair(Some(b), "Yeni", "Y", "y2")],
+        );
+        f.finish_append(plan);
         let r = f.created.as_ref().unwrap().result.unwrap();
         assert_eq!((r.added, r.skipped), (1, 1));
         assert_eq!(f.phase, Phase::Created);
@@ -3442,6 +3497,14 @@ mod tests {
                 .1
                 .contains("1 şarkı eklendi, 1 şarkı")
         );
+        assert!(f.append_wait());
+        let next_copy = TrackLinks {
+            ids: vec![a.into(), b.into(), c.into()],
+            ..TrackLinks::default()
+        };
+        assert!(f.append_prepare(&next_copy));
+        assert_eq!(f.pasted.as_ref().unwrap().ids, vec![c]);
+        assert_eq!(f.created.as_ref().unwrap().pre_skipped, 2);
     }
 
     #[test]

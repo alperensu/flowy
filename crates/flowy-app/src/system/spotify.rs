@@ -93,6 +93,32 @@ struct Arm {
     baseline: u32,
 }
 
+/// Tek pano okuması sürer; bu sıradaki bildirimler en yeni okumada birleşir.
+#[derive(Default)]
+struct ClipboardReads {
+    running: bool,
+    pending: Option<(Arm, u32)>,
+}
+
+impl ClipboardReads {
+    fn start(&mut self, arm: Arm, attempt: u32) -> bool {
+        if self.running {
+            // Bir kopya bildirimi bekliyorsa eski bir yeniden deneme onun yerine geçmesin.
+            if attempt == 0 || self.pending.is_none() {
+                self.pending = Some((arm, attempt));
+            }
+            return false;
+        }
+        self.running = true;
+        true
+    }
+
+    fn finish(&mut self) -> Option<(Arm, u32)> {
+        self.running = false;
+        self.pending.take()
+    }
+}
+
 #[derive(Default)]
 struct Capture(Option<Arm>);
 
@@ -155,6 +181,9 @@ struct Watch {
 
 thread_local! {
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+    static CLIPBOARD_READS: RefCell<ClipboardReads> = const {
+        RefCell::new(ClipboardReads { running: false, pending: None })
+    };
 }
 
 pub(super) fn install(ui: &AppWindow, hwnd: HWND, dismissed: bool) {
@@ -334,29 +363,57 @@ pub(super) fn queue_clipboard_update() {
     }
 }
 
-fn clipboard_updated(arm: Arm, attempt: u32) {
-    let Some(ui) = crate::sh_ui() else { return };
+fn clipboard_target(arm: Arm) -> Option<AppWindow> {
+    let active = WATCH.with_borrow(|slot| {
+        let watch = slot.as_ref()?;
+        watch.capture.active(Instant::now())
+    });
+    if active != Some(arm) {
+        return None;
+    }
     // Yazılmış girdi ya da gözden geçirilen sonuçlar ezilmesin; dinleme açık kalır.
-    if !flowy_app::pages::import::clipboard_acceptable(&ui) {
+    crate::sh_ui().filter(flowy_app::pages::import::clipboard_acceptable)
+}
+
+fn clipboard_updated(arm: Arm, attempt: u32) {
+    if clipboard_target(arm).is_none()
+        || !CLIPBOARD_READS.with_borrow_mut(|reads| reads.start(arm, attempt))
+    {
         return;
     }
-    let Some(hwnd) = WATCH.with_borrow(|slot| {
-        let watch = slot.as_ref()?;
-        (watch.capture.active(Instant::now()) == Some(arm)).then_some(watch.hwnd)
-    }) else {
-        return;
-    };
-    let text = match read_unicode(hwnd, arm.baseline) {
-        Read::Busy => {
-            if let Retry::Again(next) = retry_step(attempt, true) {
-                slint::Timer::single_shot(OPEN_RETRY_EVERY, move || clipboard_updated(arm, next));
+    // Pano sahibinden gecikmeli biçim beklemek arayüz iş parçacığını durdurmasın.
+    if std::thread::Builder::new()
+        .spawn(move || {
+            let read = read_unicode(arm.baseline);
+            let _ = slint::invoke_from_event_loop(move || clipboard_read_done(arm, attempt, read));
+        })
+        .is_err()
+    {
+        warn("Spotify aktarımı için pano okuma iş parçacığı açılamadı");
+        clipboard_read_done(arm, attempt, Read::Skip);
+    }
+}
+
+fn clipboard_read_done(arm: Arm, attempt: u32, read: Read) {
+    let pending = CLIPBOARD_READS.with_borrow_mut(ClipboardReads::finish);
+    if let Some(ui) = clipboard_target(arm) {
+        match read {
+            Read::Busy if pending.is_none() => {
+                if let Retry::Again(next) = retry_step(attempt, true) {
+                    Timer::single_shot(OPEN_RETRY_EVERY, move || clipboard_updated(arm, next));
+                }
             }
-            return;
+            Read::Text(text) => apply_clipboard_text(&ui, arm, &text),
+            _ => {}
         }
-        Read::Skip => return,
-        Read::Text(text) => text,
-    };
-    let Some(input) = clipboard_import(&text) else {
+    }
+    if let Some((arm, attempt)) = pending {
+        clipboard_updated(arm, attempt);
+    }
+}
+
+fn apply_clipboard_text(ui: &AppWindow, arm: Arm, text: &str) {
+    let Some(input) = clipboard_import(text) else {
         let state = ui.global::<ImportState>();
         state.set_spotify_note(NOT_DETECTED.into());
         if !(state.get_open() && state.get_step() == 0) {
@@ -366,10 +423,6 @@ fn clipboard_updated(arm: Arm, attempt: u32) {
         }
         return;
     };
-    // Pano sahibinin gecikmeli verisi işlenirken pencere iletileri çalışmış olabilir.
-    if !flowy_app::pages::import::clipboard_acceptable(&ui) {
-        return;
-    }
     let accepted = WATCH.with_borrow_mut(|slot| {
         let Some(watch) = slot.as_mut() else {
             return false;
@@ -408,27 +461,43 @@ impl Drop for LockedData {
     }
 }
 
+fn history_allows_monitoring(value: &[u8]) -> bool {
+    value.starts_with(&1u32.to_le_bytes())
+}
+
 /// Parola yöneticilerinin koyduğu "izleme dışı" pano biçimleri.
 fn excluded_from_monitoring() -> bool {
-    // SAFETY: yalnız biçim kaydı ve varlık sorgusu; pano açıkken çağrılır.
+    // SAFETY: pano açık. Geçmiş biçimi HGLOBAL içinde bir DWORD taşır; bellek kilitli
+    // tutulur ve yalnız GlobalSize ile doğrulanan ilk dört bayt okunur.
     unsafe {
-        [
-            windows_sys::w!("ExcludeClipboardContentFromMonitorProcessing"),
-            windows_sys::w!("CanIncludeInClipboardHistory"),
-        ]
-        .into_iter()
-        .any(|name| {
-            let format = RegisterClipboardFormatW(name);
-            format != 0 && IsClipboardFormatAvailable(format) != 0
-        })
+        let exclude = RegisterClipboardFormatW(windows_sys::w!(
+            "ExcludeClipboardContentFromMonitorProcessing"
+        ));
+        if exclude != 0 && IsClipboardFormatAvailable(exclude) != 0 {
+            return true;
+        }
+        let history = RegisterClipboardFormatW(windows_sys::w!("CanIncludeInClipboardHistory"));
+        if history == 0 || IsClipboardFormatAvailable(history) == 0 {
+            return false;
+        }
+        let data = GetClipboardData(history);
+        if data.is_null() || GlobalSize(data) < size_of::<u32>() {
+            return true;
+        }
+        let ptr = GlobalLock(data).cast::<u8>();
+        if ptr.is_null() {
+            return true;
+        }
+        let _lock = LockedData(data);
+        !history_allows_monitoring(std::slice::from_raw_parts(ptr, size_of::<u32>()))
     }
 }
 
-fn read_unicode(hwnd: HWND, baseline: u32) -> Read {
-    // SAFETY: pano UI iş parçacığında açılır. CF_UNICODETEXT bir HGLOBAL verir; kilit
+fn read_unicode(baseline: u32) -> Read {
+    // SAFETY: pano aynı iş parçacığında açılıp kapanır. CF_UNICODETEXT bir HGLOBAL verir; kilit
     // açıkken yalnız GlobalSize ile doğrulanmış aralık okunur ve NUL dışarı taşınmaz.
     unsafe {
-        if OpenClipboard(hwnd) == 0 {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
             return Read::Busy;
         }
         let _clipboard = OpenedClipboard;
@@ -523,6 +592,36 @@ mod tests {
         assert_eq!(reads, OPEN_ATTEMPTS);
         assert_eq!(retry_step(0, false), Retry::Done);
         assert_eq!(retry_step(OPEN_ATTEMPTS - 1, true), Retry::Done);
+    }
+
+    #[test]
+    fn clipboard_reads_coalesce_while_a_worker_is_busy() {
+        let now = Instant::now();
+        let mut capture = Capture::default();
+        capture.arm(now, 1);
+        let old = capture.active(now).unwrap();
+        let mut reads = ClipboardReads::default();
+        assert!(reads.start(old, 0));
+        assert!(!reads.start(old, 0));
+
+        capture.disarm();
+        capture.arm(now, 2);
+        let current = capture.active(now).unwrap();
+        assert!(!reads.start(current, 0));
+        assert!(!reads.start(current, 1));
+        assert!(!capture.consume(now, old));
+        assert_eq!(reads.finish(), Some((current, 0)));
+        assert!(reads.start(current, 0));
+        assert_eq!(reads.finish(), None);
+    }
+
+    #[test]
+    fn clipboard_history_requires_an_explicit_dword_one() {
+        assert!(history_allows_monitoring(&1u32.to_le_bytes()));
+        assert!(!history_allows_monitoring(&0u32.to_le_bytes()));
+        assert!(!history_allows_monitoring(&2u32.to_le_bytes()));
+        assert!(!history_allows_monitoring(&[1, 0, 0]));
+        assert!(!history_allows_monitoring(&[]));
     }
 
     #[test]
