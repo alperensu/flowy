@@ -6,6 +6,7 @@ mod account_library;
 pub mod controller;
 pub mod detail;
 pub mod home;
+pub mod home_filter;
 pub mod import;
 pub mod library;
 mod lyrics;

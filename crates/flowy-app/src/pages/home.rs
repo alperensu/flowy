@@ -526,6 +526,52 @@ pub struct HomeRaw {
     pub popular_title: String,
     /// Gizlenmemiş yerel geçmişin toplam puanı (bkz. [`HISTORY_FULL_WEIGHT`]).
     pub history_weight: f64,
+    /// Yerel geçmişteki sanatçılar: öneri süzgecinden muaf (geçmişin götürdüğü yer).
+    pub history_artists: Vec<TasteArtist>,
+}
+
+/// Öneri süzgecinden muaf sanatçılar: yerel geçmiş.
+pub fn exempt_artists(raw: &HomeRaw) -> ArtistSet {
+    let mut s = ArtistSet::default();
+    for a in &raw.history_artists {
+        s.insert(a.id.as_deref(), &a.name);
+    }
+    s
+}
+
+/// Kişisel olmayan rafta önerilebilir mi: sanatçısı geçmişte varsa her zaman; yoksa
+/// siyasi, taraftar, vaaz ve emeksiz kanal içeriği değilse (bkz. `home_filter`).
+pub fn recommendable(m: &MediaItem, exempt: &ArtistSet) -> bool {
+    item_artists(m)
+        .iter()
+        .any(|(id, name)| exempt.contains(*id, name))
+        || super::home_filter::classify(m).is_none()
+}
+
+/// Süzgeç rafı [`MIN_FILTERED_ITEMS`] altına düşürdüyse, raf temiz ülke listesinden
+/// (zaten süzülmüş) tamamlanır; süzülmemiş genel havuz asla kullanılmaz.
+pub fn backfill(mut items: Vec<MediaItem>, pool: &[MediaItem]) -> Vec<MediaItem> {
+    if items.len() >= MIN_FILTERED_ITEMS {
+        return items;
+    }
+    for m in pool {
+        if items.len() >= MIN_FILTERED_ITEMS {
+            break;
+        }
+        if !items.contains(m) {
+            items.push(m.clone());
+        }
+    }
+    items
+}
+
+/// Ülkede popüler şarkılardan önerilebilir olanlar (ilk açılış rafı ve ana sayfa).
+pub fn clean_popular(tracks: &[Track], exempt: &ArtistSet) -> Vec<Track> {
+    tracks
+        .iter()
+        .filter(|t| recommendable(&MediaItem::Track((*t).clone()), exempt))
+        .cloned()
+        .collect()
 }
 
 /// Geçmiş bu puanın altındayken (yaklaşık 10 dinleme) ve bağlı hesap rafı yokken ülke rafı
@@ -579,6 +625,7 @@ pub fn rank_new_releases(
             .any(|x| set.contains(x.id.as_deref(), &x.name))
     };
     let mut seen = HashSet::new();
+    let exempt = exempt_artists(raw);
     let mut cands: Vec<(u8, usize, AlbumSummary)> = Vec::new();
     for (i, a) in raw
         .feed
@@ -597,11 +644,18 @@ pub fn rank_new_releases(
         } else {
             2
         };
+        // Kendi sanatçıları (geçmiş ve hesap) kişisel; diğerleri öneri süzgecinden geçer.
+        if tier > 0 && !recommendable(&MediaItem::Album(a.clone()), &exempt) {
+            continue;
+        }
         cands.push((tier, i, a.clone()));
     }
     cands.sort_by_key(|(tier, i, a)| {
         let year = if *tier < 2 { a.year.unwrap_or(0) } else { 0 };
-        (*tier, std::cmp::Reverse(year), *i)
+        // Dolguda resmî sanatçı sayfasına bağlı yayınlar genel yükleyicilerden önce.
+        let generic_uploader =
+            *tier == 2 && !super::home_filter::has_official_artist(&MediaItem::Album(a.clone()));
+        (*tier, generic_uploader, std::cmp::Reverse(year), *i)
     });
     let personal = cands.iter().filter(|(t, ..)| *t < 2).count();
     let no_taste = own.is_empty() && near.is_empty();
@@ -664,7 +718,34 @@ pub fn allowed_artists(raw: &HomeRaw) -> ArtistSet {
 /// (bkz. [`popular_first`]) ülke rafı en üsttedir. Ülke rafı yakınlık süzgecine girmez.
 /// Gizlenen sanatçıların öğeleri her rafta düşer.
 pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> Vec<HomeShelf> {
-    let popular: Vec<MediaItem> = raw.popular.iter().cloned().map(MediaItem::Track).collect();
+    let exempt = exempt_artists(raw);
+    let popular: Vec<MediaItem> = clean_popular(&raw.popular, &exempt)
+        .into_iter()
+        .filter(|t| {
+            !t.artists
+                .iter()
+                .any(|a| hidden.contains(a.id.as_deref(), &a.name))
+        })
+        .map(MediaItem::Track)
+        .collect();
+    // Bölge listeleri: önce öneri süzgeci; raf en azın altına düştüyse temiz ülke
+    // listesinden tamamlanır.
+    let charts: Vec<HomeShelf> = raw
+        .charts
+        .iter()
+        .filter_map(|s| {
+            let clean = filtered(&s.items, |m| recommendable(m, &exempt));
+            let items = if clean.len() < s.items.len() {
+                backfill(clean, &popular)
+            } else {
+                clean
+            };
+            (!items.is_empty()).then(|| HomeShelf {
+                title: s.title.clone(),
+                items,
+            })
+        })
+        .collect();
     let top = popular_first(raw);
     let mut out = Vec::new();
     let mut push = |title: &str, items: Vec<MediaItem>| {
@@ -711,11 +792,11 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
         push(&raw.popular_title, popular);
     }
     if show_generic {
-        for s in &raw.charts {
+        for s in &charts {
             push(&s.title, s.items.clone());
         }
     } else {
-        out.extend(affinity_filter(&raw.charts, &allowed_artists(raw), hidden));
+        out.extend(affinity_filter(&charts, &allowed_artists(raw), hidden));
     }
     out
 }
@@ -1202,6 +1283,132 @@ mod tests {
         assert_eq!(out[0].title, SHELF_NEW);
         assert_eq!(out[0].items.len(), 4);
         assert_eq!(out[1].items.len(), 4);
+    }
+
+    #[test]
+    fn sensitive_and_low_effort_releases_are_not_recommended() {
+        // Yeni kullanıcı: geçmiş yok, "Geç" seçildi.
+        let raw = HomeRaw {
+            new_albums: vec![
+                album("chant", Some(("GS", "Grup Seyran")), None),
+                album("lab", Some(("AL", "Alya Music Lab")), None),
+                album("march", Some(("X", "Ülkü Ocakları")), None),
+                album("kurdish", Some(("AY", "Aynur Doğan")), None),
+                album("love", Some(("SV", "Şivan Perwer")), None),
+            ],
+            ..HomeRaw::default()
+        };
+        let mut chant = raw.new_albums[0].clone();
+        chant.title = "Lêxa Amed Spor".into();
+        let mut march = raw.new_albums[2].clone();
+        march.title = "Ülkücü Marşı".into();
+        let mut love = raw.new_albums[4].clone();
+        love.title = "Ez Te Hez Dikim".into();
+        let raw = HomeRaw {
+            new_albums: vec![
+                chant,
+                raw.new_albums[1].clone(),
+                march,
+                raw.new_albums[3].clone(),
+                love,
+            ],
+            ..raw
+        };
+        let ids: Vec<String> = rank_new_releases(&raw, &ArtistSet::default(), false)
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        // Kürtçe aşk şarkısı ve Kürtçe sanatçı kalır; tribün bestesi, siyasi marş ve
+        // "music lab" kanalı düşer. Genel liste ayarı açık olsa da aynı.
+        assert_eq!(ids, ["kurdish", "love"]);
+        assert_eq!(
+            rank_new_releases(&raw, &ArtistSet::default(), true).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn history_artists_are_exempt_from_the_filter() {
+        let mut chant = album("chant", Some(("GS", "Grup Seyran")), None);
+        chant.title = "Lêxa Amed Spor".into();
+        let raw = HomeRaw {
+            new_albums: vec![chant],
+            popular: vec![track("t", ("GS", "Grup Seyran"))],
+            popular_title: "Türkiye'de popüler".into(),
+            history_artists: vec![TasteArtist {
+                id: Some("GS".into()),
+                name: "Grup Seyran".into(),
+            }],
+            ..HomeRaw::default()
+        };
+        // Kullanıcı bu sanatçıyı dinlemiş: geçmişin götürdüğü yerde görünür.
+        assert_eq!(
+            rank_new_releases(&raw, &ArtistSet::default(), false).len(),
+            1
+        );
+        let none = HomeRaw {
+            history_artists: vec![],
+            ..raw
+        };
+        assert!(rank_new_releases(&none, &ArtistSet::default(), false).is_empty());
+    }
+
+    #[test]
+    fn search_results_are_never_filtered() {
+        let mut chant = track("c", ("GS", "Grup Seyran"));
+        chant.title = "Lêxa Amed Spor".into();
+        let r = flowy_plugin_api::SearchResults {
+            tracks: vec![chant],
+            albums: vec![],
+            artists: vec![summary("AL", "Alya Music Lab")],
+            playlists: vec![],
+        };
+        let tabs = super::super::search::search_tabs(&r, |_| false);
+        assert_eq!(tabs.tracks.len(), 1);
+        assert_eq!(tabs.artists.len(), 1);
+    }
+
+    #[test]
+    fn filtered_chart_shelf_is_backfilled_from_clean_country_chart() {
+        let named = |id: &str, title: &str, artist: (&str, &str)| {
+            let mut t = track(id, artist);
+            t.title = title.into();
+            MediaItem::Track(t)
+        };
+        let raw = HomeRaw {
+            charts: vec![HomeShelf {
+                title: "Türkiye'de yükselenler".into(),
+                items: vec![
+                    named("ok", "Kırgınım", ("B", "Blok3")),
+                    named("c1", "Lêxa Amed Spor", ("GS", "Grup Seyran")),
+                    named("c2", "Galatasaray Marşı", ("GS", "Grup Seyran")),
+                ],
+            }],
+            popular: vec![
+                track("p1", ("M", "Mabel Matiz")),
+                {
+                    let mut t = track("pc", ("FB", "Tribün"));
+                    t.title = "Fenerbahçe Taraftar Bestesi".into();
+                    t
+                },
+                track("p2", ("E", "Ezhel")),
+            ],
+            popular_title: "Türkiye'de popüler".into(),
+            ..HomeRaw::default()
+        };
+        let out = compose_remote(&raw, &ArtistSet::default(), true);
+        let shelf = out
+            .iter()
+            .find(|s| s.title == "Türkiye'de yükselenler")
+            .unwrap();
+        // İki tribün bestesi düştü; raf temiz ülke listesinden 3'e tamamlandı, süzülmemiş
+        // havuzdaki taraftar bestesi gelmedi.
+        assert_eq!(track_ids(shelf), ["ok", "p1", "p2"]);
+        let popular = out
+            .iter()
+            .find(|s| s.title == "Türkiye'de popüler")
+            .unwrap();
+        assert_eq!(track_ids(popular), ["p1", "p2"]);
     }
 
     fn popular_raw(weight: f64) -> HomeRaw {

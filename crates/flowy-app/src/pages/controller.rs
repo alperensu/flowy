@@ -430,6 +430,14 @@ async fn build_home_raw(
     let (account, generic) = tokio::join!(Box::pin(account), Box::pin(yt.generic_home_parts()));
     let (taste, _) = taste_artists(&top, &account, &seeds, &hidden);
     let weight = history_weight(&top, &hidden);
+    let history_artists: Vec<super::home::TasteArtist> = top
+        .iter()
+        .filter(|t| !hidden.contains(t.id.as_deref(), &t.name))
+        .map(|t| super::home::TasteArtist {
+            id: t.id.clone(),
+            name: t.name.clone(),
+        })
+        .collect();
     let pages = fetch_artist_pages(fetch_ids(&taste), |id| {
         let yt = yt.clone();
         async move { yt.artist(&id).await }
@@ -454,6 +462,7 @@ async fn build_home_raw(
         popular: generic.popular,
         popular_title: generic.popular_title,
         history_weight: weight,
+        history_artists,
     })
 }
 
@@ -1207,7 +1216,9 @@ impl PagesCtl {
             return;
         }
         let hidden = ArtistSet::from_hidden(&self.home_hidden);
-        let tracks: Vec<Track> = visible_recent(&tracks, &hidden)
+        // İlk açılışta geçmiş yok: öneri süzgeci muafiyetsiz uygulanır.
+        let clean = super::home::clean_popular(&tracks, &ArtistSet::default());
+        let tracks: Vec<Track> = visible_recent(&clean, &hidden)
             .into_iter()
             .take(super::home::SHELF_LIMIT)
             .collect();
