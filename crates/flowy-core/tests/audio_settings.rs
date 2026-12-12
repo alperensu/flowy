@@ -143,6 +143,34 @@ fn band_edits_become_the_custom_curve_and_survive_preset_switches() {
 }
 
 #[test]
+fn reset_returns_to_the_default_off_and_flat_and_clears_the_custom_curve() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetEqBand {
+        band: 3,
+        gain_db: 5.0,
+    });
+    next_settings(&ev);
+    h.send(AppCommand::SetEqPreset("rock".into()));
+    h.send(AppCommand::SetEqEnabled(false));
+    next_settings(&ev);
+    let s = next_settings(&ev);
+    assert!(!s.eq.enabled);
+    assert_ne!(s.eq.custom, EqParams::FLAT);
+
+    h.send(AppCommand::ResetEq);
+    let s = next_settings(&ev);
+    assert_eq!(s.eq, EqSettings::default());
+    assert!(!s.eq.enabled);
+    assert!(eq_commands(&sink).last().unwrap().is_flat());
+    // Seçilen "Özel" artık eski eğriyi geri getirmez.
+    h.send(AppCommand::SetEqPreset(CUSTOM_PRESET_ID.into()));
+    assert!(next_settings(&ev).eq.curve().is_flat());
+    let want = EqSettings::custom(EqParams::FLAT);
+    wait_saved(&store, |e| *e == want);
+}
+
+#[test]
 fn saved_settings_are_restored_on_startup() {
     let store = Store::open_in_memory().unwrap();
     {

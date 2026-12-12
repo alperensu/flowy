@@ -893,6 +893,10 @@ impl Controller {
                     self.apply_eq();
                 }
             }
+            AppCommand::ResetEq => {
+                self.eq = EqSettings::default();
+                self.apply_eq();
+            }
             AppCommand::SetEqBand { band, gain_db } => {
                 if band < EQ_BANDS {
                     let mut curve = self.eq.curve();

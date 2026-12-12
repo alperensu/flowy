@@ -119,7 +119,8 @@ export component Slider inherits Rectangle {
             if e.kind == PointerEventKind.down {
                 root.drag-value = max(0, min(1, self.mouse-x / root.width));
                 root.moved(root.drag-value);
-            } else if e.kind == PointerEventKind.up {
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                // İptal (odak kaybı, dokunma iptali) de bırakmadır: son değer kaybolmasın.
                 root.released(root.drag-value);
             }
         }

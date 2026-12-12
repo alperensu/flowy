@@ -433,6 +433,33 @@ export global FeedbackState {
     callback never();
 }
 
+// Ayarlar > Ses: ekolayzer ve sessizliği atla (Rust: src/audio_ui.rs).
+export global AudioState {
+    in-out property <bool> eq-enabled;
+    // Seçicideki dizin: hazır ayarlar sırayla, en sonda "Özel".
+    in-out property <int> preset-index: 0;
+    in-out property <[string]> presets;
+    in-out property <[string]> band-labels;
+    in-out property <[float]> bands;
+    in-out property <[string]> band-texts;
+    in-out property <float> band-min: -12;
+    in-out property <float> band-max: 12;
+    in-out property <float> preamp: 0;
+    in-out property <string> preamp-text: "0 dB";
+    in-out property <float> preamp-min: -12;
+    in-out property <float> preamp-max: 6;
+    // Frekans yanıtı eğrisi (SVG yol komutları, 400x80 kutu).
+    in-out property <string> curve;
+    in-out property <bool> skip-silence;
+    callback set-eq-enabled(bool);
+    callback select-preset(int);
+    // (bant, dB, bırakıldı)
+    callback band-changed(int, float, bool);
+    callback preamp-changed(float, bool);
+    callback reset-eq();
+    callback set-skip-silence(bool);
+}
+
 export global SettingsState {
     in-out property <float> crossfade: 0;
     in-out property <string> crossfade-text: "Kapalı";
