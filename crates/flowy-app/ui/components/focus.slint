@@ -27,7 +27,7 @@ export component KeyFocus inherits FocusScope {
 
     focus-on-click: false;
     key-pressed(e) => {
-        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || (e.text == " " && (ModalState.open || root.space-activates))) {
+        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || (e.text == " " && (ModalState.open || (root.space-activates && !e.repeat)))) {
             root.activate();
             return accept;
         }

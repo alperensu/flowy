@@ -180,12 +180,14 @@ mod imp {
         }
         let (dpi, s) = scale(hwnd);
         let (x, y, width) = (pt.x as f32 / s, pt.y as f32 / s, rc.right as f32 / s);
-        if buttons_only {
-            return layout.button_zone(x, y, width, false);
-        }
         // SAFETY: geçerli pencere tutamacı.
         let maximized = unsafe { IsZoomed(hwnd) } != 0;
-        Some(layout.hit_zone(x, y, width, frame_y(dpi) as f32 / s, maximized))
+        let border = frame_y(dpi) as f32 / s;
+        if buttons_only {
+            // Sistem zaten boyutlandırma bölgesi döndürdü: şerit düğmelerden önce gelir.
+            return layout.button_zone(x, y, width, !maximized && y < border);
+        }
+        Some(layout.hit_zone(x, y, width, border, maximized))
     }
 
     fn call_old(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -571,6 +573,20 @@ mod tests {
         assert_eq!(hit(92.0, 20.0, false), Zone::Caption);
         // Düğmenin üstündeki ve altındaki şerit de sürüklemedir.
         assert_eq!(hit(28.0, 36.0, false), Zone::Caption);
+    }
+
+    #[test]
+    fn buttons_only_path_lets_the_resize_band_win() {
+        // WM_NCHITTEST sistem HTTOP* döndürdüğünde yalnız düğme bölgesi sorulur.
+        let zone = |x, y, band| LAYOUT.button_zone(x, y, W, band);
+        // Şerit içinde geri/ileri düğmesi yutmaz (sistem boyutlandırması korunur).
+        assert_eq!(zone(10.0, 7.0, true), None);
+        assert_eq!(zone(28.0, 7.0, true), None);
+        // Şerit dışında ya da büyütülmüşken düğme istemcidir.
+        assert_eq!(zone(28.0, 10.0, false), Some(Zone::Client));
+        assert_eq!(zone(28.0, 7.0, false), Some(Zone::Client));
+        // Büyüt düğmesi şeritte bile Snap Layouts için kalır.
+        assert_eq!(zone(W - 70.0, 7.0, true), Some(Zone::Max));
     }
 
     #[test]

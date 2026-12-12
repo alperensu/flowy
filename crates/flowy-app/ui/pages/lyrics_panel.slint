@@ -27,6 +27,7 @@ export component LyricsPanel inherits Rectangle {
         }
         root.follow = true;
         let ms = NowState.line-times[i];
+        AppState.external-seek-tick += 1;
         AppState.seek(AppState.now.duration-ms > 0 ? min(ms, AppState.now.duration-ms) : ms);
         root.recenter(true);
     }

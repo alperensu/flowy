@@ -223,10 +223,24 @@ mod tests {
         if !ping.exists() {
             return;
         }
+        /// Test süreci önceliğini (assert paniklese bile) geri yükler.
+        struct Restore(u32);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                // SAFETY: kendi süreç tutamağı (sahte tutamak).
+                unsafe {
+                    let _ = SetPriorityClass(
+                        GetCurrentProcess(),
+                        windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(self.0),
+                    );
+                }
+            }
+        }
         // SAFETY: kendi süreç tutamağı (sahte tutamak) ve çocuğun sorgu tutamağı.
         let (before, child_class) = unsafe {
             let me = GetCurrentProcess();
             let before = GetPriorityClass(me);
+            let _restore = Restore(before);
             SetPriorityClass(me, BELOW_NORMAL_PRIORITY_CLASS).unwrap();
             let mut child = spawn(ping, vec!["-n".into(), "4".into(), "127.0.0.1".into()]).unwrap();
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, child.id()).unwrap();

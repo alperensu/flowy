@@ -194,6 +194,8 @@ export global AppState {
     callback next();
     callback prev();
     callback seek(int);
+    // Konum çubuğu ya da güftenin atlaması her seferinde artar: kısayolun bekleyen sarma hedefi düşer.
+    in-out property <int> external-seek-tick: 0;
     callback set-volume(float);
     callback commit-volume(float);
     callback toggle-mute();

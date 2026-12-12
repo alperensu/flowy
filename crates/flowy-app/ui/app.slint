@@ -101,6 +101,10 @@ export component AppWindow inherits Window {
     changed any-modal => { ModalState.open = self.any-modal; }
     // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
     property <int> seek-pending-ms: -1;
+    property <int> external-seek-tick: AppState.external-seek-tick;
+    changed external-seek-tick => { root.seek-pending-ms = -1; }
+    property <string> seek-track-key: AppState.now.track-key;
+    changed seek-track-key => { root.seek-pending-ms = -1; }
     seek-pending-timer := Timer {
         interval: 600ms;
         running: root.seek-pending-ms >= 0;
