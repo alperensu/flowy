@@ -628,3 +628,24 @@ fn lost_file_of_a_finished_download_queues_it_again() {
     // The pinned row stays until a new file is in.
     assert!(r.store.audio_cache_get(&stem).is_some_and(|c| c.pinned));
 }
+
+#[test]
+fn device_error_leaves_a_cached_file_alone() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::Error(format!(
+            "{}: no output",
+            flowy_audio::DEVICE_ERROR_PREFIX
+        )))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let stem = CacheKey::new("fake", "a", "140").stem();
+    assert!(r.media.audio_cache().complete_len(&stem).is_some());
+    assert!(r.store.audio_cache_get(&stem).is_some());
+    assert_eq!(r.audio.calls_for("a"), 0);
+}

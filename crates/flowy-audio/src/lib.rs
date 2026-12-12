@@ -10,7 +10,8 @@ pub mod range_reader;
 
 pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};
 pub use engine::{
-    AudioEngine, AudioHandle, EngineConfig, PlaybackState, PlayerCommand, PlayerEvent,
+    AudioEngine, AudioHandle, DEVICE_ERROR_PREFIX, EngineConfig, PlaybackState, PlayerCommand,
+    PlayerEvent,
 };
 pub use flowy_plugin_api::{NoRewrite, UrlRewriter};
 pub use range_reader::{RangeError, RangeReader, shared_client};

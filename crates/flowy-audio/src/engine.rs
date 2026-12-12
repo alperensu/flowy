@@ -65,6 +65,10 @@ pub enum PlaybackState {
     Paused,
 }
 
+/// Start of the [`PlayerEvent::Error`] message when the output device failed (the source
+/// itself is fine).
+pub const DEVICE_ERROR_PREFIX: &str = "audio device unavailable";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
     State(PlaybackState),
@@ -543,7 +547,7 @@ impl Engine {
                 }
             }
             Err(e) => {
-                self.emit(PlayerEvent::Error(format!("audio device unavailable: {e}")));
+                self.emit(PlayerEvent::Error(format!("{DEVICE_ERROR_PREFIX}: {e}")));
                 self.device_retry_at = Some(Instant::now() + DEVICE_RETRY);
             }
         }

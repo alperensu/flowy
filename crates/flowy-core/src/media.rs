@@ -263,6 +263,20 @@ impl MediaCache {
         }
     }
 
+    /// False while `stem` holds a corrupt file that is still open: it must then be played and
+    /// downloaded without the cache. Retries the deletion first.
+    pub fn usable(&self, stem: &str) -> bool {
+        let mut bad = self.bad.lock().unwrap_or_else(|e| e.into_inner());
+        if !bad.contains(stem) {
+            return true;
+        }
+        if self.cache.remove(stem) {
+            bad.remove(stem);
+            return true;
+        }
+        false
+    }
+
     /// The complete cached file of `t`, if any (checked on disk, not only in the index: right
     /// size and an audio container header).
     pub fn lookup(&self, t: &Track) -> Option<CacheHit> {

@@ -555,6 +555,10 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         return Attempt::Fail(MSG_UNAVAILABLE);
     };
     let key = CacheKey::new(p, id, &format_of(&stream.url));
+    if !inner.media.usable(&key.stem()) {
+        // A corrupt file is still open (playing): try again once it is released.
+        return Attempt::Retry(MSG_NETWORK);
+    }
     let entry = inner.media.audio_cache().entry(&key);
     entry.set_loudness(stream.loudness_db);
     let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);

@@ -9,7 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::cache::{CacheKey, format_of};
-use flowy_audio::{AudioHandle, PlaybackState, PlayerCommand, PlayerEvent, UrlRewriter};
+use flowy_audio::{
+    AudioHandle, DEVICE_ERROR_PREFIX, PlaybackState, PlayerCommand, PlayerEvent, UrlRewriter,
+};
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
     ProviderError, ProviderResult, Track, with_timeout,
@@ -902,8 +904,10 @@ impl Controller {
             .is_some_and(|t| t.elapsed() < OFFLINE_RECHECK)
     }
 
+    /// Short while offline is known; the full timeout again after [`OFFLINE_RECHECK`], so a
+    /// slow but working connection is not mistaken for none for long.
     fn resolve_timeout(&self) -> Duration {
-        if self.offline_since.is_some() {
+        if self.known_offline() {
             OFFLINE_RESOLVE_TIMEOUT
         } else {
             RESOLVE_TIMEOUT
@@ -917,10 +921,10 @@ impl Controller {
 
     /// Cache key of a resolved stream when played tracks are cached.
     fn cache_key(&self, track: &Track, stream: &AudioStream) -> Option<CacheKey> {
-        self.media
-            .as_ref()
-            .filter(|m| m.enabled())
-            .map(|_| CacheKey::new(&track.provider, &track.id, &format_of(&stream.url)))
+        let m = self.media.as_ref().filter(|m| m.enabled())?;
+        let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
+        // A corrupt file that is still open would be read again: play without the cache.
+        m.usable(&key.stem()).then_some(key)
     }
 
     fn send_load(&mut self, track: &Track, stream: AudioStream, start_ms: u64, autoplay: bool) {
@@ -1229,10 +1233,13 @@ impl Controller {
                     });
                 });
             }
-            PlayerEvent::Error(_) => {
-                // A complete cache file that fails to decode is corrupt: drop it and fetch the
-                // track again instead of skipping it on every play.
-                if let Some((k, key)) = self.disk_load.take()
+            PlayerEvent::Error(msg) => {
+                // A complete cache file that fails to open or decode is corrupt: drop it and
+                // fetch the track again instead of skipping it on every play. A device error
+                // says nothing about the file.
+                let device = msg.starts_with(DEVICE_ERROR_PREFIX);
+                if !device
+                    && let Some((k, key)) = self.disk_load.take()
                     && let Some(track) = self.queue.current().cloned()
                     && track_key(&track) == k
                     && let Some(m) = self.media.clone()
