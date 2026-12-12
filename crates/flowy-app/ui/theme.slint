@@ -17,7 +17,8 @@ export global Settings {
     // Mica/Acrylic pencere zemini etkin mi (pencere saydam çizilir).
     in-out property <bool> backdrop-active: false;
     // Etkin hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli). Rust yazar: kayıtlı
-    // seviye, Windows "animasyonları göster" kapalıysa ve izleniyorsa sıfıra indirilir.
+    // seviye, Windows "animasyonları göster" kapalıysa ve izleniyorsa en çok Sade'ye indirilir
+    // (Kapalı yalnız hafif modda ya da kullanıcı seçince).
     in-out property <int> motion-level: 2;
     // Yazı boyutu ölçeği (0.9–1.2).
     in-out property <float> text-scale: 1.0;

@@ -47,7 +47,7 @@ pub mod keys {
     pub const WINDOW_STATE: &str = "ui.window_state";
     /// `u8` 0..=3: kayıtlı hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli).
     pub const MOTION_LEVEL: &str = "motion.level";
-    /// `bool`, varsayılan açık: Windows "animasyonları göster" kapalıysa "Kapalı".
+    /// `bool`, varsayılan açık: Windows "animasyonları göster" kapalıysa en çok "Sade".
     pub const MOTION_FOLLOW_SYSTEM: &str = "motion.follow_system";
     /// `bool`, varsayılan açık: çalan şarkının kapağından bulanık pencere zemini.
     pub const COVER_BACKGROUND: &str = "ui.cover_background";

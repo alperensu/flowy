@@ -157,6 +157,19 @@ fn hot_paths_do_not_read_the_animation_clock() {
 }
 
 #[test]
+fn opening_main_from_the_mini_player_clears_the_minimized_flag() {
+    // Tepsiye gizlenmiş pencere `SW_SHOW` ile döner ve `Resized` üretmez: bayrağı `show_main` sıfırlar.
+    let src = include_str!("../src/window.rs");
+    let show_main = src.split("pub fn show_main").skip(1);
+    assert_eq!(show_main.clone().count(), 2);
+    for body in show_main {
+        let body = body.split("\n}\n").next().unwrap();
+        assert!(body.contains("set_minimized(false)"), "{body}");
+    }
+    assert!(src.matches("sh.set_minimized(false)").count() >= 2);
+}
+
+#[test]
 fn mini_player_is_always_on_top_from_its_first_show() {
     assert!(include_str!("../ui/shell/mini_player.slint").contains("always-on-top: true"));
     assert!(!include_str!("../src/mini_player.rs").contains("set_window_level"));

@@ -17,6 +17,11 @@ use crate::{keys, prefs};
 const VERSION: u32 = 2;
 const PLAYLIST_VERSION: u32 = 1;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+/// İçe aktarmada kabul edilen en büyük ses önbelleği (varsayılan 2 GiB).
+const CACHE_MAX_IMPORT_BYTES: i64 = 64 * 1024 * 1024 * 1024;
+/// Güvenlikle ilgili olduğu için dosyadan alınmayan tercihler: dışa aktarılır ama içe aktarma
+/// bunları değiştirmez ve silmez (bir dosya otomatik güncellemeyi sessizce kapatamaz).
+const IMPORT_KEEPS_LOCAL: &[&str] = &[crate::update::AUTO_KEY];
 static PICKING: AtomicBool = AtomicBool::new(false);
 
 /// Bir ayarın içe aktarmada kabul edilen değer biçimi.
@@ -50,6 +55,21 @@ impl Rule {
             Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
                 .is_ok_and(|eq| eq.clone().sanitized() == eq),
         }
+    }
+
+    /// Denetimden geçen değerin saklanacak biçimi: yapılı değerler yeniden serileştirilir, böylece
+    /// dosyadaki bilinmeyen iç içe alanlar veritabanına geçmez.
+    fn normalized(self, v: &Value) -> Value {
+        let again = match self {
+            Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
+                .ok()
+                .and_then(|eq| serde_json::to_value(eq).ok()),
+            Rule::Display => serde_json::from_value::<DisplayPrefs>(v.clone())
+                .ok()
+                .and_then(|d| serde_json::to_value(d).ok()),
+            _ => None,
+        };
+        again.unwrap_or_else(|| v.clone())
     }
 }
 
@@ -97,7 +117,10 @@ const ENTRIES: &[(&str, Rule)] = &[
     (crate::update::AUTO_KEY, Rule::Bool),
     (keys::CLOSE_TO_TRAY, Rule::Bool),
     (keys::GLOBAL_HOTKEYS, Rule::Bool),
-    (flowy_store::CACHE_MAX_BYTES_KEY, Rule::Int(0, 1 << 40)),
+    (
+        flowy_store::CACHE_MAX_BYTES_KEY,
+        Rule::Int(0, CACHE_MAX_IMPORT_BYTES),
+    ),
     (
         flowy_store::CACHE_PREFETCH_KEY,
         Rule::OneOf(&["off", "next", "next2"]),
@@ -116,6 +139,11 @@ const ENTRIES: &[(&str, Rule)] = &[
 struct SettingsFile {
     version: u32,
     settings: BTreeMap<String, Value>,
+}
+
+/// Dosyadan gelen anahtar adı günlüğe ve hataya kısaltılıp denetim karakterleri kaçırılarak girer.
+fn shown_key(key: &str) -> String {
+    format!("{:?}", key.chars().take(64).collect::<String>())
 }
 
 impl SettingsFile {
@@ -144,8 +172,12 @@ impl SettingsFile {
                 .iter()
                 .find(|(k, _)| k == key)
                 .map(|(_, rule)| *rule)
-                .with_context(|| format!("Bilinmeyen ayar: {key}"))?;
-            ensure!(rule.accepts(value), "Ayar dosyasında geçersiz değer: {key}");
+                .with_context(|| format!("Bilinmeyen ayar: {}", shown_key(key)))?;
+            ensure!(
+                rule.accepts(value),
+                "Ayar dosyasında geçersiz değer: {}",
+                shown_key(key)
+            );
         }
         Ok(())
     }
@@ -153,10 +185,14 @@ impl SettingsFile {
     /// Tüm tercihleri tek işlemde değiştirir: dosyada olmayanlar silinir (varsayılan).
     fn write_store(&self, store: &Store) -> anyhow::Result<()> {
         self.validate()?;
-        let scope: Vec<&str> = ENTRIES.iter().map(|(k, _)| *k).collect();
-        let entries: Vec<(&str, Value)> = ENTRIES
-            .iter()
-            .filter_map(|(k, _)| self.settings.get(*k).map(|v| (*k, v.clone())))
+        let imported = || {
+            ENTRIES
+                .iter()
+                .filter(|(k, _)| !IMPORT_KEEPS_LOCAL.contains(k))
+        };
+        let scope: Vec<&str> = imported().map(|(k, _)| *k).collect();
+        let entries: Vec<(&str, Value)> = imported()
+            .filter_map(|(k, rule)| self.settings.get(*k).map(|v| (*k, rule.normalized(v))))
             .collect();
         store.replace_settings(&scope, &entries)
     }
@@ -293,10 +329,11 @@ pub(crate) fn select_file(
     if PICKING.swap(true, Ordering::AcqRel) {
         return;
     }
+    let owner = owner_window();
     if let Err(e) = std::thread::Builder::new()
         .name("flowy-file-picker".into())
         .spawn(move || {
-            let selected = pick(write, ext, suggestion);
+            let selected = pick(write, ext, suggestion, owner);
             PICKING.store(false, Ordering::Release);
             done(selected);
         })
@@ -306,8 +343,21 @@ pub(crate) fn select_file(
     }
 }
 
+/// Çağıran (UI) iş parçacığının etkin penceresi: dosya penceresinin sahibi olur, böylece ana
+/// pencerenin arkasında kalmaz ve ana pencere diyalog açıkken devre dışı olur.
 #[cfg(windows)]
-fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathBuf>> {
+fn owner_window() -> isize {
+    // SAFETY: yalnız çağıran iş parçacığının etkin pencere tutamacını okur.
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() as isize }
+}
+
+#[cfg(not(windows))]
+fn owner_window() -> isize {
+    0
+}
+
+#[cfg(windows)]
+fn pick(write: bool, ext: &str, suggestion: &str, owner: isize) -> anyhow::Result<Option<PathBuf>> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
@@ -325,6 +375,7 @@ fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathB
     }
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner as _,
         lpstrFilter: filter.as_ptr(),
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
@@ -358,7 +409,7 @@ fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathB
 }
 
 #[cfg(not(windows))]
-fn pick(_: bool, _: &str, _: &str) -> anyhow::Result<Option<PathBuf>> {
+fn pick(_: bool, _: &str, _: &str, _: isize) -> anyhow::Result<Option<PathBuf>> {
     bail!("Yerel dosya seçimi Windows gerektirir")
 }
 
@@ -510,6 +561,41 @@ mod tests {
         let big = dir.path().join("big.json");
         std::fs::write(&big, vec![b' '; (MAX_SETTINGS_BYTES + 1) as usize]).unwrap();
         assert!(import_settings(&big, &store).is_err());
+    }
+
+    #[test]
+    fn import_keeps_auto_update_clamps_cache_and_drops_unknown_nested_fields() {
+        let store = Store::open_in_memory().unwrap();
+        store.set(crate::update::AUTO_KEY, &true).unwrap();
+        let (_dir, path, good) = exported(&store);
+        // Dosya otomatik güncellemeyi kapatsa da yerel değer korunur.
+        let mut c = good.clone();
+        c["settings"][crate::update::AUTO_KEY] = false.into();
+        c["settings"][flowy_store::CACHE_MAX_BYTES_KEY] = (1u64 << 30).into();
+        let mut eq =
+            serde_json::to_value(flowy_audio::EqSettings::from_preset("rock").unwrap()).unwrap();
+        eq["fazladan"] = "x".into();
+        c["settings"][flowy_store::keys::AUDIO_EQ] = eq;
+        std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
+        import_settings(&path, &store).unwrap();
+        assert_eq!(store.get::<bool>(crate::update::AUTO_KEY), Some(true));
+        assert_eq!(
+            store.get::<u64>(flowy_store::CACHE_MAX_BYTES_KEY),
+            Some(1 << 30)
+        );
+        let stored: Value = store.get(flowy_store::keys::AUDIO_EQ).unwrap();
+        assert!(stored.get("fazladan").is_none());
+        // Aşırı büyük önbellek sınırı dosyayı reddettirir.
+        c["settings"][flowy_store::CACHE_MAX_BYTES_KEY] = (1u64 << 40).into();
+        std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
+        assert!(import_settings(&path, &store).is_err());
+    }
+
+    #[test]
+    fn logged_key_names_are_truncated_and_escaped() {
+        let long = format!("a\nb{}", "x".repeat(200));
+        let shown = shown_key(&long);
+        assert!(shown.len() < 80 && !shown.contains('\n'));
     }
 
     #[test]

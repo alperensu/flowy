@@ -65,11 +65,15 @@ pub fn show_main(window: &slint::Window) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
+    // `SW_SHOW` boyutu değiştirmediği için `Resized` gelmez: tepsiye gizlenirken yazılan
+    // "simge durumunda" bayrağı burada sıfırlanmazsa animasyonlar ve zemin zamanlayıcıları durur.
+    crate::bridge::with_shell(|sh| sh.set_minimized(false));
 }
 
 #[cfg(not(windows))]
 pub fn show_main(window: &slint::Window) {
     window.set_minimized(false);
+    crate::bridge::with_shell(|sh| sh.set_minimized(false));
 }
 
 /// Zemin efektini uygular. Pencere arka planı (Slint `Settings.backdrop-active`) gösterimden

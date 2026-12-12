@@ -2459,6 +2459,9 @@ impl Controller {
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
             PlayerEvent::DeviceChanged => {}
+            PlayerEvent::DeviceFallback => {
+                self.toast("Seçili ses aygıtı açılamadı; Windows varsayılan çıkışı kullanılıyor");
+            }
             PlayerEvent::FadeFinished => {
                 // The minutes fade reached silence and the engine paused: the timer is done.
                 if self.sleep.is_minutes() && self.sleep.is_fading() {

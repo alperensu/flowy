@@ -4434,6 +4434,8 @@ impl PagesCtl {
                     let prefs = load_ui_prefs(st);
                     let crossfade = st.get(CROSSFADE_KEY).unwrap_or(0);
                     let normalize = st.get(NORMALIZE_KEY).unwrap_or(false);
+                    let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
+                    let hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
                     let flowy_bar = crate::titlebar::uses_flowy_bar(
                         st.get::<String>(keys::TITLEBAR).as_deref(),
                     );
@@ -4462,9 +4464,14 @@ impl PagesCtl {
                         p.publish_chords();
                         p.request_chords();
                         // Ses (ekolayzer, sessizliği atla, uyku solması) çekirdekte durur; ana
-                        // sayfa, gizlilik, oyun modu ve önbellek anahtarları kullanıldıkça
-                        // depodan okunur, sayfa değerleri de şimdi tazelenir.
+                        // sayfa, gizlilik ve oyun modu anahtarları kullanıldıkça depodan
+                        // okunur, sayfa değerleri de şimdi tazelenir.
                         p.send(AppCommand::ReloadAudioSettings);
+                        // Tepsi, genel kısayollar ve önbellek sınırı açılışta okunduğu için
+                        // içe aktarmada ayrıca uygulanır (medya denetimleri yeniden başlatınca).
+                        crate::window::set_close_to_tray(close_to_tray);
+                        crate::window::set_global_hotkeys(hotkeys);
+                        p.send(AppCommand::EnforceCacheLimit);
                         p.load_settings();
                         toast("Ayarlar içe aktarıldı");
                     });

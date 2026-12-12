@@ -1485,7 +1485,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "transfer-settings";
                         eyebrow: root.eyebrow(8);
                         label: "Ayarları taşı";
-                        hint: "Görünüm, hareket ve temel oynatma tercihlerini JSON dosyasına kaydet veya dosyadan yükle.";
+                        hint: "Görünüm, hareket, ses, gizlilik, oyun modu, önbellek ve tepsi tercihlerini JSON dosyasına kaydet veya yükle. Yüklerken dosyada olmayan tercihler varsayılana döner; otomatik güncelleme ayarı değişmez.";
                         PillButton {
                             text: "Dışa aktar";
                             clicked => { SettingsState.transfer-settings(true); }

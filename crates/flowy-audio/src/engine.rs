@@ -154,6 +154,8 @@ pub enum PlayerEvent {
         at_ms: u64,
     },
     DeviceChanged,
+    /// The chosen output device could not be opened; the system default plays instead.
+    DeviceFallback,
     /// Playback of the current track failed; the engine is stopped.
     Error(String),
     /// The preload `id` was refused (a crossfade is running, or the end-of-track stop is
@@ -304,6 +306,8 @@ struct Engine {
     headless: bool,
     device_retry_at: Option<Instant>,
     device_resume_ms: Option<u64>,
+    /// The preferred device the listener was last told could not be opened (one notice each).
+    fallback_told: Option<String>,
     /// The output the user asked for (`None`: system default).
     output_device: Option<String>,
     /// The output the stream really plays on (`None`: system default, also when the preferred
@@ -386,6 +390,7 @@ impl Engine {
             headless: false,
             device_retry_at: None,
             device_resume_ms: None,
+            fallback_told: None,
             mixer,
             buf: Vec::new(),
             state: PlaybackState::Stopped,
@@ -420,7 +425,23 @@ impl Engine {
         let _ = self.ev_tx.send(e);
     }
 
+    /// Tells the listener once when the chosen output could not be opened and the system default
+    /// plays instead.
+    fn note_device_fallback(&mut self) {
+        let Some(wanted) = self.output_device.clone() else {
+            self.fallback_told = None;
+            return;
+        };
+        if self.opened_device.as_deref() == Some(wanted.as_str()) {
+            self.fallback_told = None;
+        } else if self.out.is_some() && self.fallback_told.as_deref() != Some(wanted.as_str()) {
+            self.fallback_told = Some(wanted);
+            self.emit(PlayerEvent::DeviceFallback);
+        }
+    }
+
     fn run(mut self) {
+        self.note_device_fallback();
         loop {
             let mut idle = true;
             loop {
@@ -997,6 +1018,7 @@ impl Engine {
                 let (rate, ch) = (out.rate, out.channels);
                 self.opened_device = out.device_id.clone();
                 self.out = Some(out);
+                self.note_device_fallback();
                 self.device_retry_at = None;
                 self.device_resume_ms = None;
                 self.produced = 0;
