@@ -45,6 +45,7 @@ export component AppWindow inherits Window {
     animate side-w { duration: Theme.anim-med; easing: Motion.ease; }
     property <length> top-h: root.height - root.bar-h - 3 * root.inset;
     property <length> content-x: root.inset + root.side-w + root.inset;
+    property <bool> shortcuts-help-open: false;
 
     // Klavye kısayolları: Ctrl+K hızlı arama, Esc menüyü kapatır. Odak bir metin kutusundayken
     // de çalışır (yakalama aşaması).
@@ -55,7 +56,7 @@ export component AppWindow inherits Window {
     // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
     // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
     function restore-focus() {
-        if PaletteState.open || DialogState.open || MenuState.open || ImportState.open {
+        if PaletteState.open || DialogState.open || MenuState.open || ImportState.open || root.shortcuts-help-open {
             return;
         }
         if AppState.page == Page.search {
@@ -64,6 +65,7 @@ export component AppWindow inherits Window {
             shortcuts.focus();
         }
     }
+    changed shortcuts-help-open => { if !self.shortcuts-help-open { root.restore-focus(); } }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
@@ -86,6 +88,23 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         capture-key-pressed(e) => {
+            // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
+            // klavyede "/" Shift+7 olduğundan Ctrl+Shift+7 de ("7" veya "&" metniyle) kabul edilir.
+            if (e.text == Key.F1 && !e.modifiers.control && !e.modifiers.alt)
+                || (e.modifiers.control && !e.modifiers.alt
+                    && (e.text == "/" || e.text == "\u{1f}" || e.text == "?"
+                        || (e.modifiers.shift && (e.text == "7" || e.text == "&")))) {
+                if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open {
+                    root.shortcuts-help-open = !root.shortcuts-help-open;
+                }
+                return accept;
+            }
+            if root.shortcuts-help-open {
+                if e.text == Key.Escape || e.text == Key.Return || e.text == " " {
+                    root.shortcuts-help-open = false;
+                }
+                return accept;
+            }
             // Ctrl basılıyken metin bazı sistemlerde denetim karakteri (U+000B) gelir.
             if e.modifiers.control && (e.text == "k" || e.text == "K" || e.text == "\u{b}") {
                 // Aktarma penceresi açıkken palet açılmaz (tek modal).
@@ -281,6 +300,71 @@ export component AppWindow inherits Window {
             y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
             text: AppState.toast-text;
             shown: AppState.toast-shown;
+        }
+
+        if root.shortcuts-help-open: Rectangle {
+            width: root.width;
+            height: root.height;
+            background: #00000080;
+            TouchArea {
+                clicked => { root.shortcuts-help-open = false; }
+            }
+            FocusScope {
+                init => { self.focus(); }
+                panel := Rectangle {
+                    width: 480px;
+                    height: help.preferred-height;
+                    x: (root.width - self.width) / 2;
+                    y: (root.height - self.height) / 2;
+                    border-radius: Theme.r-panel;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    background: Theme.bg;
+                    accessible-role: groupbox;
+                    accessible-label: "Klavye kısayolları";
+                    TouchArea { }
+                    help := VerticalLayout {
+                        padding: Theme.sp-24;
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: "Klavye kısayolları";
+                            color: Theme.text;
+                            font-size: Theme.fs-20;
+                            font-weight: 600;
+                        }
+                        for entry in [
+                            { keys: "Ctrl + K", action: "Hızlı aramayı aç veya kapat" },
+                            { keys: "F1 / Ctrl + /", action: "Kısayolları aç veya kapat" },
+                            { keys: "Esc", action: "Açık menüyü veya pencereyi kapat" },
+                            { keys: "Enter / Boşluk", action: "Odaktaki düğmeyi çalıştır" },
+                            { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },
+                            { keys: "Menü / Shift + F10", action: "Odaktaki öğenin menüsünü aç" },
+                            { keys: "Alt + ↑ / ↓", action: "Odaktaki kuyruk öğesini taşı" },
+                            { keys: "Delete / Backspace", action: "Odaktaki kuyruk öğesini kaldır" },
+                        ]: HorizontalLayout {
+                            spacing: Theme.sp-12;
+                            Text {
+                                text: entry.keys;
+                                width: 154px;
+                                color: Theme.text;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: entry.action;
+                                color: Theme.text-2;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            PillButton {
+                                text: "Kapat";
+                                primary: true;
+                                clicked => { root.shortcuts-help-open = false; }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

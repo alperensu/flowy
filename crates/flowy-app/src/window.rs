@@ -33,6 +33,17 @@ pub enum BackdropResult {
     Failed(String),
 }
 
+#[cfg(windows)]
+pub fn win32_hwnd(window: &slint::Window) -> Option<windows::Win32::Foundation::HWND> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+
+    window.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as _)),
+        _ => None,
+    })?
+}
+
 /// Zemin efektini uygular. Pencere arka planı (Slint `Settings.backdrop-active`) gösterimden
 /// önce saydam yapılmış olmalıdır.
 pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult {

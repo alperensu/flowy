@@ -1,6 +1,9 @@
 // Windows'ta konsol penceresi açılmasın (release).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod system;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -215,6 +218,8 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 post_pages(move |p| p.set_handle(h2));
                 let handle = handle.clone();
                 post(move |sh| {
+                    #[cfg(windows)]
+                    system::set_handle(handle.clone());
                     sh.handle = Some(handle);
                     if let Some(ui) = sh_ui() {
                         ui.global::<AppState>().set_core_ready(true);
@@ -231,7 +236,11 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             // Olay pompası: her olay UI iş parçacığında uygulanır. Olay döngüsü bittiyse
             // (kapanış) olaylar atılır, çekirdek kapanana kadar kanal boşaltılır.
             while let Ok(ev) = events.recv() {
-                let _ = slint::invoke_from_event_loop(move || with_shell(|sh| sh.apply(ev)));
+                let _ = slint::invoke_from_event_loop(move || {
+                    #[cfg(windows)]
+                    system::apply(&ev);
+                    with_shell(|sh| sh.apply(ev));
+                });
             }
             drop(done_tx);
         });
@@ -496,7 +505,13 @@ fn main() {
     if switched || fallback_run {
         with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
     }
+    #[cfg(windows)]
+    system::prepare(dirs.images);
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
+        #[cfg(windows)]
+        if let Some(ui) = sh_ui() {
+            system::attach(ui.window());
+        }
         if let BackdropResult::Failed(e) = res {
             warn(format!("pencere zemini uygulanamadı: {e}"));
             if let Some(ui) = sh_ui() {
@@ -506,6 +521,8 @@ fn main() {
     });
 
     let run = ui.run();
+    #[cfg(windows)]
+    system::shutdown();
     on_exit();
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));
