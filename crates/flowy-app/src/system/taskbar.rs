@@ -32,14 +32,30 @@ pub(super) struct Taskbar {
     list: ITaskbarList3,
     hook: Rc<Hook>,
     added: bool,
+    icons: Option<IconSet>,
+    last: Option<(Buttons, u8)>,
+}
+
+/// Tema rengi başına bir kez üretilen düğme simgeleri.
+struct IconSet {
+    color: u8,
+    previous: Icon,
+    play: Icon,
+    pause: Icon,
+    next: Icon,
+}
+
+fn create_list() -> Result<ITaskbarList3> {
+    // SAFETY: kabuk COM sınıfı, aynı iş parçacığında başlatılmış STA'da oluşturulur.
+    let list: ITaskbarList3 =
+        unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
+    unsafe { list.HrInit()? };
+    Ok(list)
 }
 
 impl Taskbar {
     pub(super) fn new(hwnd: HWND) -> Result<Self> {
-        // SAFETY: kabuk COM sınıfı, aynı iş parçacığında başlatılmış STA'da oluşturulur.
-        let list: ITaskbarList3 =
-            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
-        unsafe { list.HrInit()? };
+        let list = create_list()?;
         // SAFETY: sabit, NUL sonlu Windows ileti adı.
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) };
         if taskbar_created == 0 {
@@ -62,7 +78,18 @@ impl Taskbar {
             list,
             hook,
             added: false,
+            icons: None,
+            last: None,
         })
+    }
+
+    /// Explorer yeniden başlayınca (TaskbarButtonCreated) eski COM nesnesi ölür: yenisini
+    /// oluştur ve düğmeleri baştan ekle.
+    pub(super) fn recreate(&mut self) -> Result<()> {
+        self.list = create_list()?;
+        self.added = false;
+        self.last = None;
+        Ok(())
     }
 
     pub(super) fn refresh(&mut self, state: Buttons) -> Result<()> {
@@ -70,27 +97,30 @@ impl Taskbar {
             return Ok(());
         }
         let color = taskbar_icon_color();
+        if self.added && self.last == Some((state, color)) {
+            return Ok(());
+        }
         let playing = state == Buttons::Pause;
-        let glyphs = [
-            Glyph::Previous,
-            if playing { Glyph::Pause } else { Glyph::Play },
-            Glyph::Next,
-        ];
-        let icons = [
-            Icon::new(glyphs[0], color)?,
-            Icon::new(glyphs[1], color)?,
-            Icon::new(glyphs[2], color)?,
-        ];
+        if self.icons.as_ref().is_none_or(|set| set.color != color) {
+            self.icons = Some(IconSet {
+                color,
+                previous: Icon::new(Glyph::Previous, color)?,
+                play: Icon::new(Glyph::Play, color)?,
+                pause: Icon::new(Glyph::Pause, color)?,
+                next: Icon::new(Glyph::Next, color)?,
+            });
+        }
+        let icons = self.icons.as_ref().expect("simgeler yukarıda oluşturuldu");
         let enabled = state != Buttons::Disabled;
         let buttons = [
-            button(PREVIOUS, "Önceki", &icons[0], enabled),
+            button(PREVIOUS, "Önceki", &icons.previous, enabled),
             button(
                 TOGGLE,
                 if playing { "Duraklat" } else { "Oynat" },
-                &icons[1],
+                if playing { &icons.pause } else { &icons.play },
                 enabled,
             ),
-            button(NEXT, "Sonraki", &icons[2], enabled),
+            button(NEXT, "Sonraki", &icons.next, enabled),
         ];
         // SAFETY: HWND ve simgeler çağrı boyunca canlıdır; görev çubuğu simgeleri kopyalar.
         // Explorer yeniden başlarsa eski düğme kümesini artık güncelleyemeyiz; tekrar ekle.
@@ -101,6 +131,7 @@ impl Taskbar {
             self.list.ThumbBarAddButtons(self.hwnd, &buttons)?;
         }
         self.added = true;
+        self.last = Some((state, color));
         Ok(())
     }
 }
@@ -108,9 +139,12 @@ impl Taskbar {
 impl Drop for Taskbar {
     fn drop(&mut self) {
         // SAFETY: aynı iş parçacığı ve SetWindowSubclass'a verilen Rc payı.
-        if self.hook.attached.get()
-            && !unsafe { detach(self.hwnd, &self.hook, Rc::as_ptr(&self.hook)) }
-        {
+        let data = Rc::as_ptr(&self.hook);
+        if self.hook.attached.get() && !unsafe { detach(self.hwnd, &self.hook, data) } {
+            // Kayıt bulunamadı (pencere önceden yok edildi): callback artık bu payı görmez.
+            self.hook.attached.set(false);
+            // SAFETY: SetWindowSubclass'a verilen pay, kayıt yokken tam bir kez geri alınır.
+            unsafe { drop(Rc::from_raw(data)) };
             warn("görev çubuğu pencere kancası kaldırılamadı");
         }
     }
@@ -153,10 +187,10 @@ unsafe extern "system" fn subclass(
                     std::panic::catch_unwind(|| warn("görev çubuğu pencere kancası kaldırılamadı"));
                 return Some(result);
             }
-        } else if msg == hook.taskbar_created
-            || matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE)
-        {
-            post_taskbar_refresh();
+        } else if msg == hook.taskbar_created {
+            post_taskbar_refresh(true);
+        } else if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE) {
+            post_taskbar_refresh(false);
         } else if msg == WM_COMMAND && ((wparam.0 >> 16) & 0xffff) as u32 == THBN_CLICKED {
             let action = match (wparam.0 & 0xffff) as u32 {
                 PREVIOUS => Action::Previous,

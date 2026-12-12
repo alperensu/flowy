@@ -130,9 +130,14 @@ fn post_action(action: Action) {
     });
 }
 
-fn post_taskbar_refresh() {
-    let _ = slint::invoke_from_event_loop(|| {
-        with_integration(Integration::refresh_taskbar);
+fn post_taskbar_refresh(recreate: bool) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_integration(|integration| {
+            if recreate {
+                integration.recreate_taskbar();
+            }
+            integration.refresh_taskbar();
+        });
     });
 }
 
@@ -202,6 +207,14 @@ impl Integration {
             now.state == PlaybackState::Playing,
             force,
         );
+    }
+
+    fn recreate_taskbar(&mut self) {
+        if let Some(taskbar) = &mut self.taskbar
+            && let Err(e) = taskbar.recreate()
+        {
+            warn(format!("görev çubuğu nesnesi yeniden oluşturulamadı: {e}"));
+        }
     }
 
     fn refresh_taskbar(&mut self) {

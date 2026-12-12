@@ -88,8 +88,12 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         capture-key-pressed(e) => {
-            // Windows Ctrl+/ tuşunu U+001F olarak da iletebilir.
-            if e.modifiers.control && !e.modifiers.alt && (e.text == "/" || e.text == "\u{1f}") {
+            // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
+            // klavyede "/" Shift+7 olduğundan Ctrl+Shift+7 de ("7" veya "&" metniyle) kabul edilir.
+            if (e.text == Key.F1 && !e.modifiers.control && !e.modifiers.alt)
+                || (e.modifiers.control && !e.modifiers.alt
+                    && (e.text == "/" || e.text == "\u{1f}" || e.text == "?"
+                        || (e.modifiers.shift && (e.text == "7" || e.text == "&")))) {
                 if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open {
                     root.shortcuts-help-open = !root.shortcuts-help-open;
                 }
@@ -330,7 +334,7 @@ export component AppWindow inherits Window {
                         }
                         for entry in [
                             { keys: "Ctrl + K", action: "Hızlı aramayı aç veya kapat" },
-                            { keys: "Ctrl + /", action: "Kısayolları aç veya kapat" },
+                            { keys: "F1 / Ctrl + /", action: "Kısayolları aç veya kapat" },
                             { keys: "Esc", action: "Açık menüyü veya pencereyi kapat" },
                             { keys: "Enter / Boşluk", action: "Odaktaki düğmeyi çalıştır" },
                             { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },

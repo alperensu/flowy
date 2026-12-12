@@ -1,10 +1,9 @@
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use flowy_app::{
     images::{COVER_PX, LARGE_PX},
+    pages::{DISPLAY_MAX_CHARS, safe_text},
     warn,
 };
 use flowy_audio::PlaybackState;
@@ -21,13 +20,12 @@ use windows::Media::{
 };
 use windows::Storage::Streams::{IRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::Foundation::{E_FAIL, HWND};
-use windows::Win32::System::Com::{STGM_READ, STGM_SHARE_DENY_NONE};
 use windows::Win32::System::WinRT::{
     BSOS_DEFAULT, CreateRandomAccessStreamOverStream, ISystemMediaTransportControlsInterop,
     RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize,
 };
-use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
-use windows::core::{HSTRING, PCWSTR, Result, factory};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::core::{HSTRING, Result, factory};
 
 use super::{Action, post_action};
 
@@ -63,12 +61,12 @@ struct Metadata {
 impl From<&Track> for Metadata {
     fn from(track: &Track) -> Self {
         Self {
-            title: track.title.clone(),
-            artist: track.artist_line(),
+            title: safe_text(&track.title, DISPLAY_MAX_CHARS),
+            artist: safe_text(&track.artist_line(), DISPLAY_MAX_CHARS),
             album: track
                 .album
                 .as_ref()
-                .map_or_else(String::new, |a| a.name.clone()),
+                .map_or_else(String::new, |a| safe_text(&a.name, DISPLAY_MAX_CHARS)),
             cover_url: track
                 .best_thumbnail(COVER_PX)
                 .map(|thumb| thumb.url.clone()),
@@ -270,7 +268,8 @@ fn cover_reference(
     images: &Path,
     metadata: &Metadata,
 ) -> Result<Option<RandomAccessStreamReference>> {
-    // ImageCache'in diskteki standart anahtarı: sha256(url)_size.webp.
+    // ImageCache'in diskteki standart anahtarı: sha256(url)_size.webp. WebP kodeği sistemde
+    // olmayabilir; bu yüzden uygulamanın kendi çözücüsüyle bellekte PNG'ye çevrilir.
     for (url, size) in [
         (metadata.large_cover_url.as_deref(), LARGE_PX),
         (metadata.cover_url.as_deref(), COVER_PX),
@@ -279,7 +278,7 @@ fn cover_reference(
         let digest = Sha256::digest(url.as_bytes());
         let path = images.join(format!("{digest:x}_{size}.webp"));
         if path.is_file() {
-            match local_cover(path.as_os_str()) {
+            match local_cover(&path) {
                 Ok(stream) => return Ok(Some(stream)),
                 Err(e) => warn(format!("önbellekteki Windows medya kapağı açılamadı: {e}")),
             }
@@ -299,21 +298,23 @@ fn cover_reference(
     .transpose()
 }
 
-fn local_cover(path: &OsStr) -> Result<RandomAccessStreamReference> {
-    let path: Vec<u16> = path.encode_wide().chain([0]).collect();
-    // SAFETY: NUL sonlu yol yalnız okuma için açılır; WinRT akışı COM akışının sahipliğini paylaşır.
-    let stream = unsafe {
-        SHCreateStreamOnFileEx(
-            PCWSTR(path.as_ptr()),
-            (STGM_READ | STGM_SHARE_DENY_NONE).0,
-            0,
-            false,
-            None,
-        )
-    }?;
+fn local_cover(path: &Path) -> Result<RandomAccessStreamReference> {
+    let png = webp_to_png(path).map_err(|e| windows::core::Error::new(E_FAIL, e))?;
+    // SAFETY: bellek akışı baytları kopyalar; WinRT akışı COM akışının sahipliğini paylaşır.
+    let stream = unsafe { SHCreateMemStream(Some(&png)) }
+        .ok_or_else(|| windows::core::Error::from(E_FAIL))?;
     let stream: IRandomAccessStream =
         unsafe { CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT) }?;
     RandomAccessStreamReference::CreateFromStream(&stream)
+}
+
+fn webp_to_png(path: &Path) -> std::result::Result<Vec<u8>, String> {
+    let image = image::open(path).map_err(|e| e.to_string())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(png.into_inner())
 }
 
 #[cfg(test)]
@@ -364,6 +365,41 @@ mod tests {
         track.thumbnails.clear();
         assert_eq!(Metadata::from(&track).album, "");
         assert_eq!(Metadata::from(&track).cover_url, None);
+    }
+
+    #[test]
+    fn caps_and_sanitizes_display_strings() {
+        let track = Track {
+            provider: "test".into(),
+            id: "1".into(),
+            title: format!("a\u{202E}b\0c{}", "x".repeat(1000)),
+            artists: vec![],
+            album: Some(AlbumRef {
+                id: "a".into(),
+                name: "\u{2066}Alb\u{7}üm".into(),
+            }),
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+        };
+        let meta = Metadata::from(&track);
+        assert_eq!(meta.title.chars().count(), DISPLAY_MAX_CHARS);
+        assert!(meta.title.starts_with("abc"));
+        assert_eq!(meta.album, "Albüm");
+    }
+
+    #[test]
+    fn converts_cached_webp_to_png_in_memory() {
+        let dir = std::env::temp_dir().join(format!("flowy-cover-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.webp");
+        image::RgbaImage::new(4, 4)
+            .save_with_format(&path, image::ImageFormat::WebP)
+            .unwrap();
+        let png = webp_to_png(&path).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        assert!(webp_to_png(&dir.join("yok.webp")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
