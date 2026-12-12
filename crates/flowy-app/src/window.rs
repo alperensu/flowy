@@ -36,11 +36,12 @@ pub enum BackdropResult {
 /// Zemin efektini uygular. Pencere arka planı (Slint `Settings.backdrop-active`) gösterimden
 /// önce saydam yapılmış olmalıdır.
 pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult {
-    if kind == Backdrop::None {
-        return BackdropResult::Applied;
-    }
     if !window.has_winit_window() {
         return BackdropResult::NotReady;
+    }
+    hide_caption_brand(window);
+    if kind == Backdrop::None {
+        return BackdropResult::Applied;
     }
     let res = window.with_winit_window(|w| {
         #[cfg(target_os = "windows")]
@@ -64,6 +65,60 @@ pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult 
         None => BackdropResult::NotReady,
     }
 }
+
+/// Yerel başlık çubuğundaki simgeyi ve başlık metnini çizdirmez (kenar çubuğunda marka zaten
+/// var). Pencere başlığı ("Flowy") değişmez: görev çubuğu, Alt+Tab ve erişilebilirlik kullanır;
+/// küçült/büyüt/kapat düğmeleri, sürükleme ve yaslama etkilenmez.
+#[cfg(target_os = "windows")]
+fn hide_caption_brand(window: &slint::Window) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::Controls::{
+        SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateIcon, ICON_SMALL, SendMessageW, WM_SETICON,
+    };
+    window.with_winit_window(|w| {
+        let Ok(handle) = w.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(h) = handle.as_raw() else {
+            return;
+        };
+        let opts = WTA_OPTIONS {
+            dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
+            dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
+        };
+        // SAFETY: geçerli pencere tutamacı ve doğru boyutta WTA_OPTIONS.
+        unsafe {
+            SetWindowThemeAttribute(
+                h.hwnd.get() as _,
+                WTA_NONCLIENT,
+                &opts as *const _ as *const _,
+                std::mem::size_of::<WTA_OPTIONS>() as u32,
+            );
+            // Başlıktaki küçük simge NODRAWICON ile gizlenmiyor: saydam 16x16 küçük simge ata
+            // (görev çubuğu ve Alt+Tab büyük simgeyi kullanır, o değişmez).
+            let and_mask = [0xFFu8; 32];
+            let xor_mask = [0u8; 16 * 16 * 4];
+            let icon = CreateIcon(
+                std::ptr::null_mut(),
+                16,
+                16,
+                1,
+                32,
+                and_mask.as_ptr(),
+                xor_mask.as_ptr(),
+            );
+            if !icon.is_null() {
+                SendMessageW(h.hwnd.get() as _, WM_SETICON, ICON_SMALL as _, icon as _);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_caption_brand(_window: &slint::Window) {}
 
 /// İlk deneme olay döngüsü başlar başlamaz, sonra her karede (~16 ms), en çok ~3 sn.
 const RETRY: Duration = Duration::from_millis(16);
@@ -95,9 +150,6 @@ pub fn schedule_backdrop<C: ComponentHandle + 'static>(
                 r => done(r),
             }
         });
-    }
-    if kind == Backdrop::None {
-        return;
     }
     attempt(weak, kind, 0, Box::new(done));
 }
