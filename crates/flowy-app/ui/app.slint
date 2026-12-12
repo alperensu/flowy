@@ -29,9 +29,10 @@ import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
+import { Drag, DragGhost, DropZone } from "components/drag.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
-export { AutoScroll }
+export { AutoScroll, Drag }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 
@@ -64,6 +65,7 @@ export component AppWindow inherits Window {
     changed modal-mask => {
         AutoScroll.modal-open = self.modal-mask != 0;
         AutoScroll.cancel-session();
+        Drag.cancel();
     }
 
     public pure function autoscroll-over-queue(x: length, y: length) -> bool {
@@ -115,19 +117,25 @@ export component AppWindow inherits Window {
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
         AutoScroll.cancel-session();
+        Drag.cancel();
         if !self.drawer-open { root.restore-focus(); }
     }
     property <bool> fullscreen: NowState.fullscreen;
-    changed fullscreen => { AutoScroll.cancel-session(); }
+    changed fullscreen => {
+        AutoScroll.cancel-session();
+        Drag.cancel();
+    }
     // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
     changed page => {
         AutoScroll.cancel-session();
+        Drag.cancel();
         if self.page != Page.search { root.restore-focus(); }
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
         AutoScroll.cancel-session();
+        Drag.cancel();
         if self.page != Page.search { root.restore-focus(); }
     }
 
@@ -405,6 +413,18 @@ export component AppWindow inherits Window {
             narrow: root.narrow;
         }
 
+        // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
+        if Drag.active && !NowState.fullscreen: DropZone {
+            x: root.inset;
+            y: root.height - root.bar-h - root.inset;
+            width: root.width - 2 * root.inset;
+            height: root.bar-h;
+            radius: Theme.r-panel;
+            enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+            owner: "player";
+            target: "player";
+        }
+
         if NowState.fullscreen: FullscreenLyrics {
             x: 0;
             y: 0;
@@ -490,6 +510,12 @@ export component AppWindow inherits Window {
             x: 0;
             y: 0;
             width: root.width;
+        }
+
+        // Sürüklenen öğenin hayaleti: imlecin sağ altında, pencere içinde kalır.
+        if Drag.active: DragGhost {
+            x: Math.max(4px, Math.min(Drag.x + 14px, root.width - self.width - 4px));
+            y: Math.max(4px, Math.min(Drag.y + 14px, root.height - self.height - 4px));
         }
 
         if root.shortcuts-help-open: Rectangle {

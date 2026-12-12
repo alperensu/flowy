@@ -133,7 +133,12 @@ fn watch_minimized(ui: &AppWindow) {
     let weak = ui.as_weak();
     // Slint pencere başına tek winit olay kaydı tutar: orta tuş kaydırma da buradan geçer.
     let autoscroll = flowy_app::autoscroll::Driver::new(ui);
+    // Sürükle-bırak da pencere düzeyinde izlenir (sürüklerken Esc yalnız sürüklemeyi iptal eder).
+    let drag = flowy_app::drag::Driver::new(ui);
     ui.window().on_winit_window_event(move |window, event| {
+        if let EventResult::PreventDefault = drag.handle(window, event) {
+            return EventResult::PreventDefault;
+        }
         if let EventResult::PreventDefault = autoscroll.handle(window, event) {
             return EventResult::PreventDefault;
         }

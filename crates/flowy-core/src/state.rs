@@ -36,6 +36,9 @@ pub enum AppCommand {
     PlayTrack(Track),
     AddNext(Track),
     AddLast(Track),
+    /// Whole batch in one queue update (a dropped collection), keeping the given order.
+    AddNextMany(Vec<Track>),
+    AddLastMany(Vec<Track>),
     Next,
     Prev,
     TogglePlay,

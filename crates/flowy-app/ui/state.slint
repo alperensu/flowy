@@ -172,6 +172,8 @@ export global AppState {
     // Kenar çubuğu ve kuyruk
     // Kenar çubuğu kitaplığı: önce sabitlenenler, sonra öteki yerel listeler (tek kaydırma).
     in-out property <[SidebarItem]> library;
+    // `library`nin baştaki sabitlenmiş satır sayısı; kalanlar sürüklenerek sıralanır.
+    in-out property <int> library-pinned;
     in-out property <[QueueItem]> queue;
     in-out property <int> queue-model-tick;
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
@@ -407,6 +409,8 @@ export global DetailState {
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
     in-out property <bool> local;
+    // Yerel liste Eklenme sırasında: satırlar sürüklenerek yeniden sıralanır.
+    in-out property <bool> reorderable;
     in-out property <bool> selectable;
     in-out property <[bool]> selected;
     in-out property <int> selected-count;

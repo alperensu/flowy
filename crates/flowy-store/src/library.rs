@@ -103,6 +103,48 @@ impl Store {
         Ok(())
     }
 
+    /// Likes several tracks in one transaction and returns only those this call actually
+    /// added (not already liked, each once), in `tracks` order. An undo built from the result
+    /// removes nothing that was liked before or by a concurrent call.
+    pub fn like_new(&self, tracks: &[Track]) -> anyhow::Result<Vec<Track>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut added = Vec::new();
+        for track in tracks {
+            let json = serde_json::to_string(track)?;
+            let n = tx.execute(
+                "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
+                params![track.provider, track.id, json, now],
+            )?;
+            if n == 1 {
+                added.push(track.clone());
+            }
+        }
+        tx.commit()?;
+        drop(conn);
+        if !added.is_empty() {
+            self.invalidate_taste();
+        }
+        Ok(added)
+    }
+
+    /// Removes the given tracks from the liked list in one transaction: all or none.
+    pub fn unlike_many(&self, tracks: &[Track]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for t in tracks {
+            tx.execute(
+                "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
+                params![t.provider, t.id],
+            )?;
+        }
+        tx.commit()?;
+        drop(conn);
+        self.invalidate_taste();
+        Ok(())
+    }
+
     pub fn unlike(&self, provider: &str, id: &str) -> anyhow::Result<()> {
         self.conn().execute(
             "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
@@ -185,6 +227,60 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         add_to_playlist_in(&tx, id, tracks, now)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Like [`Store::add_to_playlist`], and returns the positions given to the new rows (in
+    /// `tracks` order), so the addition can be undone with [`Store::remove_playlist_entries`].
+    pub fn append_to_playlist(&self, id: i64, tracks: &[Track]) -> anyhow::Result<Vec<i64>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let positions = add_to_playlist_in(&tx, id, tracks, now)?;
+        tx.commit()?;
+        Ok(positions.collect())
+    }
+
+    /// Reorders a playlist by handing its existing position keys out again: `order` lists the
+    /// current positions in the wanted display order, and the entry named by `order[k]` gets the
+    /// k-th smallest position. The set of positions stays the same, so the next insertion key and
+    /// pending undo restores keep working. Fails without change when `order` is not a permutation
+    /// of the playlist's current positions (the list changed since the caller read it).
+    pub fn reorder_playlist(&self, id: i64, order: &[i64]) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current = {
+            let mut stmt = tx.prepare(
+                "SELECT position FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+            )?;
+            stmt.query_map([id], |r| r.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut wanted = order.to_vec();
+        wanted.sort_unstable();
+        if wanted != current {
+            bail!("liste sıralamadan önce değişti: {id}");
+        }
+        // Two passes so no intermediate state collides with the (playlist, position) key:
+        // first every row moves to a negative slot, then each takes its final position.
+        tx.execute(
+            "UPDATE playlist_tracks SET position = -position - 1 WHERE playlist_id = ?1",
+            params![id],
+        )?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE playlist_tracks SET position = ?1 WHERE playlist_id = ?2 AND position = ?3",
+            )?;
+            for (&old, &new) in order.iter().zip(&current) {
+                stmt.execute(params![new, id, -old - 1])?;
+            }
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -330,12 +426,41 @@ impl Store {
         self.playlists_sorted(LibrarySort::Recent)
     }
 
+    /// Playlists in sidebar order. Until the user drags them into an order they follow
+    /// [`LibrarySort::Recent`]; after that the saved order holds, and playlists created later
+    /// (no saved place yet) come first, newest on top.
+    pub fn sidebar_playlists(&self) -> anyhow::Result<Vec<LocalPlaylist>> {
+        self.playlists_ordered(
+            "p.sidebar_order IS NOT NULL, p.sidebar_order ASC, p.updated_at DESC, p.id DESC",
+        )
+    }
+
+    /// Saves the sidebar order: `ids` top to bottom. Playlists missing from `ids` keep no
+    /// saved place (they show first). Unknown ids are ignored.
+    pub fn set_sidebar_order(&self, ids: &[i64]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE playlists SET sidebar_order = NULL", [])?;
+        {
+            let mut stmt = tx.prepare("UPDATE playlists SET sidebar_order = ?1 WHERE id = ?2")?;
+            for (k, id) in ids.iter().enumerate() {
+                stmt.execute(params![i64::try_from(k)?, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn playlists_sorted(&self, sort: LibrarySort) -> anyhow::Result<Vec<LocalPlaylist>> {
         let order = match sort {
             LibrarySort::Recent => "p.updated_at DESC, p.id DESC",
             LibrarySort::Alphabetical => "p.name COLLATE NOCASE ASC, p.id ASC",
             LibrarySort::Created => "p.created_at DESC, p.id DESC",
         };
+        self.playlists_ordered(order)
+    }
+
+    fn playlists_ordered(&self, order: &str) -> anyhow::Result<Vec<LocalPlaylist>> {
         let sql = format!(
             "SELECT p.id, p.name, p.folder,
                     (SELECT COUNT(*) FROM playlist_tracks t WHERE t.playlist_id = p.id),
@@ -464,7 +589,7 @@ pub(crate) fn add_to_playlist_in(
     id: i64,
     tracks: &[Track],
     now: i64,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<std::ops::Range<i64>> {
     let exists: Option<i64> = tx
         .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |r| {
             r.get(0)
@@ -508,7 +633,7 @@ pub(crate) fn add_to_playlist_in(
         "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
         params![now, id],
     )?;
-    Ok(())
+    Ok(start..next)
 }
 
 /// Remembers tracks the user took out of `playlist_id` when it is a local copy of an

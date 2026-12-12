@@ -8,6 +8,7 @@ pub mod backend;
 pub mod bridge;
 pub mod connections;
 pub mod diag;
+pub mod drag;
 pub mod game;
 pub mod images;
 pub mod meta;

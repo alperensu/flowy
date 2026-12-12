@@ -7,6 +7,7 @@
 
 mod crash_ctl;
 mod dl_ctl;
+mod drag_ctl;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -139,6 +140,11 @@ enum DialogCtx {
     DeleteDownloads,
     /// "Flowy geçen sefer çöktü/dondu": bekleyen rapor dosyaları.
     CrashReport(Vec<std::path::PathBuf>),
+    /// Büyük sürükle-bırak eklemesi onayı (`drag_ctl.rs`).
+    BigAdd {
+        add: drag_ctl::Add,
+        tracks: Vec<Track>,
+    },
 }
 
 struct LocalPlaylistView {
@@ -330,6 +336,8 @@ pub struct PagesCtl {
     chords_published_index: i32,
     /// Şeridin şu an arayüzde olan sayfası (çok uzun parçalarda şerit kayar).
     chords_strip_page: usize,
+    /// Sürükle-bırak: başlarken alınan yük (bırakınca uygulanır).
+    drag: Option<drag_ctl::DragPayload>,
 }
 
 thread_local! {
@@ -768,6 +776,7 @@ impl PagesCtl {
             chords: ChordsPanel::default(),
             chords_published_index: -2,
             chords_strip_page: 0,
+            drag: None,
         }
     }
 
@@ -2478,6 +2487,7 @@ impl PagesCtl {
         d.set_can_smart(false);
         d.set_smart_shuffle(false);
         d.set_selectable(false);
+        d.set_reorderable(false);
         self.local_view = None;
         self.clear_playlist_selection();
         d.set_can_pin(false);
@@ -3105,6 +3115,8 @@ impl PagesCtl {
         let d = ui.global::<DetailState>();
         d.set_sort_field(view.sort.field as i32);
         d.set_sort_descending(view.sort.descending);
+        // Satırlar yalnız Eklenme sırasında sürüklenerek sıralanır (diğer sıralamalar türetilmiş).
+        let reorderable = matches!(view.sort.field, SortField::Added);
         let sorted = sorted_entries(&view.entries, view.sort);
         view.positions = sorted.iter().map(|entry| entry.position).collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
@@ -3116,6 +3128,9 @@ impl PagesCtl {
         );
         let id = self.route.1.clone();
         self.show_detail(Page::Playlist, &id, vm);
+        if let Some(ui) = self.ui() {
+            ui.global::<DetailState>().set_reorderable(reorderable);
+        }
         self.publish_playlist_selection();
     }
 
@@ -3956,6 +3971,11 @@ impl PagesCtl {
                 self.crash_dialog_send(paths);
                 return;
             }
+            DialogCtx::BigAdd { add, tracks } => {
+                self.dialog_close();
+                self.apply_add_confirmed(add, tracks);
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -3989,6 +4009,7 @@ impl PagesCtl {
                 | DialogCtx::ResetSettings
                 | DialogCtx::DeleteDownloads
                 | DialogCtx::CrashReport(_)
+                | DialogCtx::BigAdd { .. }
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -4804,6 +4825,7 @@ pub fn restart_app() {
 }
 
 fn wire(ui: &AppWindow) {
+    drag_ctl::wire(ui);
     let pg = ui.global::<crate::Pages>();
     pg.on_want_art(|url, px| with_pages(|p| p.want_art(url, px, false)));
     pg.on_want_art_sticky(|url, px| with_pages(|p| p.want_art(url, px, true)));

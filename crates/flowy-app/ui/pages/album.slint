@@ -280,6 +280,9 @@ export component TrackListPage inherits Rectangle {
                 show-plays: !root.narrow && DetailState.has-plays;
                 selectable: DetailState.selectable;
                 selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
+                reorderable: DetailState.reorderable;
+                clip-top: lv.absolute-position.y;
+                clip-bottom: lv.absolute-position.y + lv.visible-height;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }

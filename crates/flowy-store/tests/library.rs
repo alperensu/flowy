@@ -21,6 +21,26 @@ fn like_unlike_and_order() {
 }
 
 #[test]
+fn like_new_returns_only_what_this_call_added() {
+    let s = Store::open_in_memory().unwrap();
+    s.like(&track("a")).unwrap();
+    // "a" was liked before and "b" is repeated in the batch: only "b" and "c" are new, once each.
+    let added = s
+        .like_new(&[track("a"), track("b"), track("b"), track("c")])
+        .unwrap();
+    let ids: Vec<_> = added.into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, ["b", "c"]);
+    // A second identical call adds nothing, so an undo built from it removes nothing.
+    assert!(s.like_new(&[track("b"), track("c")]).unwrap().is_empty());
+    let liked: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(liked, ["c", "b", "a"]);
+    // Undo removes exactly what was added, in one go.
+    s.unlike_many(&[track("b"), track("c")]).unwrap();
+    let liked: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(liked, ["a"]);
+}
+
+#[test]
 fn playlist_lifecycle() {
     let s = Store::open_in_memory().unwrap();
     let id = s.create_playlist("Yol", None).unwrap();
@@ -187,4 +207,94 @@ fn playlist_head_and_liked_count() {
     s.like(&track("a")).unwrap();
     s.like(&track("b")).unwrap();
     assert_eq!(s.liked_count().unwrap(), 2);
+}
+
+fn ids(s: &Store, id: i64) -> Vec<String> {
+    s.playlist_tracks(id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect()
+}
+
+#[test]
+fn append_returns_positions_that_undo_the_addition() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("Yol", None).unwrap();
+    s.add_to_playlist(id, &[track("a")]).unwrap();
+    let added = s.append_to_playlist(id, &[track("b"), track("c")]).unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(ids(&s, id), ["a", "b", "c"]);
+    s.remove_playlist_entries(id, &added, None).unwrap();
+    assert_eq!(ids(&s, id), ["a"]);
+    assert!(s.append_to_playlist(id + 99, &[track("x")]).is_err());
+}
+
+#[test]
+fn reorder_permutes_positions_and_keeps_the_key_set() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("Yol", None).unwrap();
+    s.add_to_playlist(id, &[track("a"), track("b"), track("c"), track("d")])
+        .unwrap();
+    let before: Vec<i64> = s
+        .playlist_entries(id)
+        .unwrap()
+        .iter()
+        .map(|e| e.position)
+        .collect();
+    // d, a, b, c
+    let order = [before[3], before[0], before[1], before[2]];
+    s.reorder_playlist(id, &order).unwrap();
+    assert_eq!(ids(&s, id), ["d", "a", "b", "c"]);
+    let after: Vec<i64> = s
+        .playlist_entries(id)
+        .unwrap()
+        .iter()
+        .map(|e| e.position)
+        .collect();
+    assert_eq!(after, before);
+    // A stale order (missing or unknown positions) changes nothing.
+    assert!(s.reorder_playlist(id, &before[..3]).is_err());
+    assert!(s.reorder_playlist(id, &[99, 98, 97, 96]).is_err());
+    assert_eq!(ids(&s, id), ["d", "a", "b", "c"]);
+    // New rows still go to the end after a reorder.
+    s.add_to_playlist(id, &[track("e")]).unwrap();
+    assert_eq!(ids(&s, id), ["d", "a", "b", "c", "e"]);
+}
+
+#[test]
+fn sidebar_order_is_saved_and_new_playlists_show_first() {
+    let t = Arc::new(AtomicI64::new(100));
+    let clock = t.clone();
+    let s = Store::open_in_memory()
+        .unwrap()
+        .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    let a = s.create_playlist("A", None).unwrap();
+    t.store(200, Ordering::SeqCst);
+    let b = s.create_playlist("B", None).unwrap();
+    t.store(300, Ordering::SeqCst);
+    let c = s.create_playlist("C", None).unwrap();
+    let names = || -> Vec<String> {
+        s.sidebar_playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    };
+    // No saved order: recent first.
+    assert_eq!(names(), ["C", "B", "A"]);
+    s.set_sidebar_order(&[a, c, b]).unwrap();
+    assert_eq!(names(), ["A", "C", "B"]);
+    // Editing a playlist no longer moves it.
+    t.store(400, Ordering::SeqCst);
+    s.add_to_playlist(b, &[track("x")]).unwrap();
+    assert_eq!(names(), ["A", "C", "B"]);
+    t.store(500, Ordering::SeqCst);
+    s.create_playlist("D", None).unwrap();
+    assert_eq!(names(), ["D", "A", "C", "B"]);
+    // The library sort is unaffected.
+    assert_eq!(
+        s.playlists_sorted(LibrarySort::Recent).unwrap()[1].name,
+        "B"
+    );
 }

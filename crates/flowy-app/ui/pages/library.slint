@@ -6,6 +6,7 @@ import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
+import { Drag } from "../components/drag.slint";
 
 component SpotifyImportCard inherits Rectangle {
     property <bool> help;
@@ -85,7 +86,19 @@ component DownloadRow inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { DownloadsState.open(root.index); }
+        // Sürükleme bırakması tıklama sayılmaz.
+        clicked => {
+            if !Drag.blocks-click {
+                DownloadsState.open(root.index);
+            }
+        }
+        // Şarkı ya da koleksiyon bir listeye, kuyruğa veya çalar çubuğuna sürüklenir.
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Drag.arm("download", "downloads", root.index, root.item.title, root.item.subtitle, root.item.art);
+                Drag.source-id = root.item.id;
+            }
+        }
     }
 
     HorizontalLayout {

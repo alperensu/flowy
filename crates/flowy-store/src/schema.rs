@@ -236,17 +236,52 @@ const MIGRATIONS: &[&str] = &[
     ",
 ];
 
+/// Columns added outside the numbered migrations, each only when missing. Branches that add a
+/// numbered migration at the same time would otherwise claim the same `user_version`, and a
+/// database written by one would skip the other's change; this step does not depend on the
+/// version, so any order of arrival converges to the same schema.
+///
+/// RULE: no numbered migration may ever add a column listed here (`playlists.sidebar_order`).
+/// `ensure_columns` has already added it on databases that ran this code, so the migration's
+/// `ALTER TABLE ... ADD COLUMN` would fail with "duplicate column name" and the database could
+/// not be upgraded. A later migration that needs the column must not re-add it.
+const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
+    // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
+    // saved place, the playlist follows the recent order above the ordered ones.
+    ("playlists", "sidebar_order", "INTEGER"),
+];
+
+/// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
+/// second process opening the same database waits for the write lock instead of racing.
+fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
+    for (table, column, ty) in ENSURED_COLUMNS {
+        let present = tx
+            .prepare(&format!("PRAGMA table_info({table})"))?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|name| name == column);
+        if !present {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
-    let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    // One IMMEDIATE transaction for the version check, the numbered migrations and the ensured
+    // columns: concurrent openers serialize on it.
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let current: usize = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if current > MIGRATIONS.len() {
         anyhow::bail!("veritabanı daha yeni bir Flowy sürümüne ait");
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i + 1)?;
-        tx.commit()?;
     }
+    ensure_columns(&tx)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -323,5 +358,105 @@ mod tests {
         .unwrap();
         // Re-running is a no-op.
         migrate(&mut conn).unwrap();
+    }
+
+    fn sidebar_order(conn: &Connection) -> (String, Option<i64>) {
+        conn.query_row("SELECT name, sidebar_order FROM playlists", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn sidebar_order_is_added_to_an_existing_db_and_keeps_playlists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in MIGRATIONS {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", MIGRATIONS.len())
+                .unwrap();
+            conn.execute(
+                "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let (name, order) = sidebar_order(&conn);
+        assert_eq!((name.as_str(), order), ("Yol", None));
+        migrate(&mut conn).unwrap();
+        // The column is usable.
+        conn.execute("UPDATE playlists SET sidebar_order = 3", [])
+            .unwrap();
+    }
+
+    #[test]
+    fn sidebar_order_does_not_depend_on_the_schema_version() {
+        // A database whose user_version was advanced by another branch's migration (one the
+        // numbered list here lacks yet) must still get the column, and re-running is a no-op.
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute("ALTER TABLE playlists DROP COLUMN sidebar_order", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
+        migrate(&mut conn).unwrap();
+    }
+
+    /// Schema version of the released 0.2.3 (migrations 0..=10; 10 adds `yt_playlist_removed`).
+    const RELEASED_0_2_3: usize = 11;
+
+    #[test]
+    fn a_0_2_3_database_upgrades_without_a_new_numbered_migration() {
+        // 0.2.4 adds no numbered migration: `sidebar_order` comes from `ensure_columns`. A
+        // renumbered or duplicated migration would change this count.
+        assert_eq!(MIGRATIONS.len(), RELEASED_0_2_3);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            // The database exactly as 0.2.3 leaves it: same migrations, same version, no
+            // `sidebar_order` column.
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            for sql in &MIGRATIONS[..RELEASED_0_2_3] {
+                tx.execute_batch(sql).unwrap();
+            }
+            tx.pragma_update(None, "user_version", RELEASED_0_2_3)
+                .unwrap();
+            tx.commit().unwrap();
+            conn.execute(
+                "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'Yol', 1, 1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO yt_playlist_removed (playlist_id, provider, video_id) VALUES (1, 'p', 'v')",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let v: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, RELEASED_0_2_3);
+        assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
+        let removed: i64 = conn
+            .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(removed, 1);
+        // Opening again changes nothing.
+        migrate(&mut conn).unwrap();
+        assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
     }
 }

@@ -25,6 +25,8 @@ export component ArtistPage inherits Rectangle {
 
     if DetailState.status == 1: AutoFlickable {
         content-height: body.preferred-height;
+        // Fareyle basılı kaydırma kapalı: şarkılar ve kartlar sürüklenir.
+        mouse-drag-pan-enabled: false;
 
         // Kapak renginde başlık zemini: başlığı ve iki çip grubunu (dinleyici + senin dinlemen)
         // birlikte sarar; çipler dar pencerede alt satıra insede alt kenar onların altında kalır.

@@ -230,6 +230,30 @@ impl Queue {
         self.manual.push_back((id, t));
     }
 
+    /// `tracks` go to the front of the manual part, in the given order (one revision bump).
+    pub fn add_next_many(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        for t in tracks.into_iter().rev() {
+            let id = self.fresh_id();
+            self.manual.push_front((id, t));
+        }
+    }
+
+    /// `tracks` go to the end of the manual part, in the given order (one revision bump).
+    pub fn add_last_many(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        for t in tracks {
+            let id = self.fresh_id();
+            self.manual.push_back((id, t));
+        }
+    }
+
     fn pos_of(&self, idx: usize) -> Option<usize> {
         self.order.iter().position(|&i| i == idx)
     }
@@ -524,7 +548,9 @@ impl Queue {
         let manual = self.manual.len();
         let context = self.order.len().saturating_sub(self.next_ctx);
         let total = manual + context;
-        if from == to
+        // A lone row dropped where it is stays put; a block can still move when `to == from`
+        // (the other selected rows gather around the grabbed one).
+        if (indices.len() == 1 && from == to)
             || to >= total
             || indices.last().is_some_and(|&end| end >= total)
             || indices.windows(2).any(|pair| pair[0] >= pair[1])

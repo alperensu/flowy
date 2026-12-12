@@ -53,6 +53,42 @@ fn group_move_keeps_selection_order_across_the_manual_boundary() {
 }
 
 #[test]
+fn group_move_gathers_the_block_even_when_the_grabbed_row_keeps_its_index() {
+    // a b c d e with b and d selected: grabbing d and dropping it right after itself gathers
+    // the block around d (a c b d e); d stays at index 3, so `from == to`.
+    let mut q = Queue::new();
+    ctx(&mut q, 6, 0);
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2", "t3", "t4", "t5"]);
+    q.move_upcoming_group(&[1, 3], 3, 3);
+    assert_eq!(ids(&q.upcoming()), ["t1", "t3", "t2", "t4", "t5"]);
+    // A single row dropped on itself is still a no-op.
+    let before = ids(&q.upcoming());
+    q.move_upcoming_group(&[2], 2, 2);
+    assert_eq!(ids(&q.upcoming()), before);
+}
+
+#[test]
+fn batch_adds_keep_order_and_bump_the_revision_once() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.add_last(track("m0"));
+    let rev = q.revision();
+    q.add_last_many(vec![track("l1"), track("l2")]);
+    assert_eq!(q.revision(), rev + 1);
+    let rev = q.revision();
+    q.add_next_many(vec![track("n1"), track("n2")]);
+    assert_eq!(q.revision(), rev + 1);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["n1", "n2", "m0", "l1", "l2", "t1", "t2"]
+    );
+    let rev = q.revision();
+    q.add_last_many(vec![]);
+    q.add_next_many(vec![]);
+    assert_eq!(q.revision(), rev);
+}
+
+#[test]
 fn repeat_one_returns_the_same_track() {
     let mut q = Queue::new();
     ctx(&mut q, 3, 0);

@@ -6,6 +6,7 @@ import { LikedTile } from "../components/cards.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
+import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -81,11 +82,13 @@ component LibraryRowBody inherits Rectangle {
     in property <bool> active;
     in property <bool> compact;
     callback clicked;
+    // Sol tuş basışı: sürükleme hazırlığı (yalnız sıralanabilir satırda, LibraryRow).
+    callback pressed-left;
     property <length> thumb: root.compact ? 40px : 48px;
 
     height: root.thumb + 12px;
     border-radius: 8px;
-    background: root.active ? Theme.pressed : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent));
+    background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? ", sabitlendi" : "");
@@ -185,8 +188,16 @@ component LibraryRowBody inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // Sürükleme bırakması tıklama sayılmaz.
+        clicked => {
+            if !Drag.blocks-click {
+                root.clicked();
+            }
+        }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pressed-left();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.open-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
             }
@@ -225,6 +236,18 @@ component LibraryRow inherits Rectangle {
     in property <bool> active;
     in property <bool> compact;
     in property <bool> gap;
+    // Sabitlenmemiş listeler sürükleyerek sıralanır: `index` sıralanan bölümdeki sıra
+    // (sabitlenenler sayılmaz), `count` o bölümün satır sayısı.
+    in property <int> index: -1;
+    in property <bool> reorder: false;
+    in property <int> count: 0;
+    // Kaydırılan listenin görünür bandı (DropZone `clip-top`/`clip-bottom`).
+    in property <length> clip-top: -100000px;
+    in property <length> clip-bottom: 100000px;
+    // Şarkı, kart ya da kuyruk satırı bırakılabilir (yerel liste ya da beğenilenler).
+    property <bool> accepts: root.item.kind == "playlist" || root.item.kind == "liked";
+    property <bool> moving: root.reorder && Drag.moving("sidebar", root.index, false);
+    property <bool> shifted: root.reorder && Drag.shifted("sidebar", root.index);
     callback clicked;
     property <length> gap-h: root.gap ? 13px : 0px;
     height: body.height + root.gap-h;
@@ -236,13 +259,60 @@ component LibraryRow inherits Rectangle {
         height: 1px;
         background: #ffffff14;
     }
+
+    if root.shifted && Drag.gap == root.index: DropLine {
+        x: 8px;
+        y: root.gap-h + DragGap.size / 2 - 1px;
+        width: root.width - 16px;
+    }
+
+    if root.reorder && Drag.active && Drag.target == "gap" && Drag.target-id == "sidebar"
+        && Drag.gap == root.count && root.index == root.count - 1: DropLine {
+        x: 8px;
+        y: root.height - 2px;
+        width: root.width - 16px;
+    }
+
     body := LibraryRowBody {
-        y: root.gap-h;
+        y: root.gap-h + (root.shifted ? DragGap.size : 0px);
+        animate y { duration: Motion.fast; easing: Motion.ease; }
         width: root.width;
+        opacity: root.moving ? 0.4 : 1;
         item: root.item;
         active: root.active;
         compact: root.compact;
         clicked => { root.clicked(); }
+        pressed-left => {
+            if root.reorder {
+                Drag.arm("sidebar", "sidebar", root.index, root.item.title, root.item.subtitle, root.item.art);
+                Drag.source-id = root.item.id;
+            }
+        }
+    }
+
+    // Bırakma: listeye ekle (bütün satır vurgulanır) ya da kenar çubuğu sırası (aralık).
+    if Drag.active && root.accepts: DropZone {
+        y: root.gap-h;
+        width: root.width;
+        height: body.height;
+        enabled: Drag.kind != "sidebar";
+        owner: (root.reorder ? "side-" : "pin-") + root.item.id;
+        target: root.item.kind == "liked" ? "liked" : "playlist";
+        target-id: root.item.id;
+        target-name: root.item.title;
+    }
+    if Drag.active && root.reorder: DropZone {
+        y: root.gap-h;
+        width: root.width;
+        height: body.height;
+        enabled: Drag.kind == "sidebar";
+        clip-top: root.clip-top;
+        clip-bottom: root.clip-bottom;
+        owner: "side-gap-" + root.index;
+        target: "gap";
+        target-id: "sidebar";
+        row-index: root.index;
+        highlight: false;
     }
 }
 
@@ -348,11 +418,17 @@ export component Sidebar inherits GlassPanel {
                 clicked => { ImportState.show(""); }
             }
         }
-        ListView {
+        side-list := ListView {
             vertical-stretch: 1;
             for item[i] in AppState.library: LibraryRow {
                 item: item;
                 compact: root.compact;
+                // Sabitlenenler üstte ve sıralanmaz; kalan yerel listeler sürüklenerek sıralanır.
+                reorder: i >= AppState.library-pinned && item.kind == "playlist";
+                index: i - AppState.library-pinned;
+                count: AppState.library.length - AppState.library-pinned;
+                clip-top: side-list.absolute-position.y;
+                clip-bottom: side-list.absolute-position.y + side-list.visible-height;
                 gap: i > 0 && !item.pinned && AppState.library[i - 1].pinned;
                 active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked") && AppState.page == Page.playlist));
                 clicked => {
