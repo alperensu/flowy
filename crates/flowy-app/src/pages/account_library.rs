@@ -187,15 +187,20 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             }
         };
         let caps = yt.capabilities();
+        let failed = error;
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let state = ui.global::<AccountState>();
             let cancelled = state.get_cancelling();
             state.set_code("".into());
             state.set_verification_url("".into());
             set_caps(&ui, caps);
-            state.set_message(if cancelled { "" } else { error.unwrap_or("") }.into());
+            state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
             state.set_signing_in(false);
             state.set_cancelling(false);
+            // Giriş az önce başarıyla bittiyse aktarma penceresini kendiliğinden aç.
+            if !cancelled && failed.is_none() && state.get_signed_in() {
+                state.invoke_show_library();
+            }
         });
     });
 }

@@ -395,13 +395,41 @@ export component SettingsPage inherits Rectangle {
                 if AccountState.code != "": VerticalLayout {
                     spacing: Theme.sp-8;
                     padding-bottom: Theme.sp-12;
-                    Text {
-                        text: AccountState.code;
-                        color: Theme.text;
-                        font-size: Theme.fs-28;
-                        font-weight: 700;
-                        accessible-role: text;
-                        accessible-label: "Giriş kodu " + AccountState.code;
+                    HorizontalLayout {
+                        spacing: Theme.sp-12;
+                        alignment: start;
+                        Rectangle {
+                            width: code-input.preferred-width;
+                            height: code-input.preferred-height;
+                            code-input := TextInput {
+                                text: AccountState.code;
+                                read-only: true;
+                                color: Theme.text;
+                                font-size: Theme.fs-28;
+                                font-weight: 700;
+                                single-line: true;
+                                accessible-role: text;
+                                accessible-label: "Giriş kodu " + AccountState.code;
+                                changed text => { AccountState.code-copied = false; }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    code-input.select-all();
+                                    code-input.copy();
+                                    AccountState.code-copied = true;
+                                }
+                            }
+                        }
+                        AccountButton {
+                            text: AccountState.code-copied ? "Kopyalandı" : "Kopyala";
+                            label: "Giriş kodunu panoya kopyala";
+                            clicked => {
+                                code-input.select-all();
+                                code-input.copy();
+                                AccountState.code-copied = true;
+                            }
+                        }
                     }
                     HorizontalLayout {
                         alignment: start;
