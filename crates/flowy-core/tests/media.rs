@@ -80,10 +80,8 @@ impl Rig {
             .audio_cache()
             .entry(&CacheKey::new("fake", id, "140"));
         e.init_total(body.len() as u64).unwrap();
-        let mut idx = 0;
-        for c in body.chunks(CHUNK as usize) {
-            e.write_chunk(idx, c).unwrap();
-            idx += 1;
+        for (idx, c) in body.chunks(CHUNK as usize).enumerate() {
+            e.write_chunk(idx as u64, c).unwrap();
         }
         assert!(e.is_complete());
     }

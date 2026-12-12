@@ -216,7 +216,11 @@ impl Shared {
 
     /// [`Shared::fetch`] with the default overall wait.
     pub(crate) fn fetch_now(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
-        self.fetch(start, end_inclusive, std::time::Instant::now() + DEFAULT_WAIT)
+        self.fetch(
+            start,
+            end_inclusive,
+            std::time::Instant::now() + DEFAULT_WAIT,
+        )
     }
 
     fn trust(&self, url: &str) {
