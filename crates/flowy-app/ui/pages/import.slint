@@ -61,6 +61,11 @@ export global ImportState {
     in-out property <int> n-matched;
     in-out property <int> n-uncertain;
     in-out property <int> n-missing;
+    // Yeniden denenebilir (Spotify sınırı / ağ hatası) şarkı sayısı ve sekme özeti.
+    in-out property <int> n-retry;
+    in-out property <string> missing-summary;
+    // Spotify hız sınırı bekletiyor: "Spotify bekletiyor, 30 sn…" (boşsa yok).
+    in-out property <string> wait-text;
     in-out property <int> n-undecided;
     in-out property <int> n-final;
     in-out property <string> create-hint;
@@ -75,6 +80,7 @@ export global ImportState {
     callback submit();
     callback cancel();
     callback restart();
+    callback retry-failed();
     callback pick(int, int);
     callback accept-all();
     callback preview(int, int);
@@ -784,6 +790,13 @@ export component ImportDialog inherits Rectangle {
                             }
                         }
                     }
+                    if ImportState.wait-text != "": Text {
+                        text: ImportState.wait-text;
+                        font-size: Theme.fs-13;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
                     Rectangle { height: Theme.sp-8; }
                     HorizontalLayout {
                         alignment: center;
@@ -818,11 +831,17 @@ export component ImportDialog inherits Rectangle {
                             clicked => { ImportState.tab = 1; }
                         }
                         Chip {
-                            text: "Bulunamadı (" + ImportState.n-missing + ")";
+                            text: "Eşleşmeyenler (" + ImportState.n-missing + ")";
                             selected: ImportState.tab == 2;
                             clicked => { ImportState.tab = 2; }
                         }
                         Rectangle { horizontal-stretch: 1; }
+                        if ImportState.tab == 2 && ImportState.n-retry > 0: ActionButton {
+                            icon: @image-url("../icons/repeat.svg");
+                            text: "Tekrar dene (" + ImportState.n-retry + ")";
+                            accessible-label: "Başarısız şarkıları tekrar dene";
+                            clicked => { ImportState.retry-failed(); }
+                        }
                         if ImportState.tab == 1 && ImportState.n-uncertain > 0: ActionButton {
                             icon: @image-url("../icons/list-plus.svg");
                             text: root.small ? "En iyi tahminler" : "Hepsini en iyi tahminle kabul et";
@@ -830,6 +849,13 @@ export component ImportDialog inherits Rectangle {
                             enabled: ImportState.n-undecided > 0;
                             clicked => { ImportState.accept-all(); }
                         }
+                    }
+
+                    if ImportState.tab == 2 && ImportState.missing-summary != "": Text {
+                        text: ImportState.missing-summary;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
                     }
 
                     if ImportState.tab == 1 && ImportState.n-uncertain > 0: Text {
@@ -893,7 +919,7 @@ export component ImportDialog inherits Rectangle {
                             for r in ImportState.missing: MissingRow { item: r; }
                         }
                         if (ImportState.tab == 0 && ImportState.n-matched == 0) || (ImportState.tab == 1 && ImportState.n-uncertain == 0) || (ImportState.tab == 2 && ImportState.n-missing == 0): Text {
-                            text: ImportState.tab == 0 ? "Kesin eşleşen şarkı yok." : ImportState.tab == 1 ? "Emin olunamayan şarkı yok." : "Bulunamayan şarkı yok.";
+                            text: ImportState.tab == 0 ? "Kesin eşleşen şarkı yok." : ImportState.tab == 1 ? "Emin olunamayan şarkı yok." : "Eşleşmeyen şarkı yok.";
                             font-size: Theme.fs-13;
                             color: Theme.text-3;
                             horizontal-alignment: center;
