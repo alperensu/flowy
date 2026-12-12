@@ -17,13 +17,13 @@ use windows::Win32::UI::Shell::{
     SetWindowSubclass, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON,
-    IDI_APPLICATION, IMAGE_ICON, IsIconic, IsWindow, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXSMICON,
-    SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION,
-    WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE,
-    WM_WINDOWPOSCHANGED,
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, GetSystemMetrics,
+    GetWindowThreadProcessId, HICON, IDI_APPLICATION, IMAGE_ICON, IsIconic, IsWindow,
+    LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY,
+    WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_WINDOWPOSCHANGED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -37,8 +37,10 @@ const NIN_KEYSELECT: u32 = 0x401;
 const VOLUME_STEP: f32 = 0.05;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-/// İkinci başlatma bu kayıtlı iletiyle ilk örneği öne getirir.
-pub(super) static SHOW_EXISTING: AtomicU32 = AtomicU32::new(0);
+/// Ana pencere (ikinci başlatma etkinleştirmesi için); 0 = henüz yok.
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Etkinleştirme istendi ama henüz uygulanmadı.
+pub(super) static ACTIVATE_PENDING: AtomicBool = AtomicBool::new(false);
 /// Bildirim alanı simgesi gerçekten eklendi (yoksa pencere asla gizlenmez).
 static TRAY_OK: AtomicBool = AtomicBool::new(false);
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -109,6 +111,8 @@ impl Shell {
             shell.add_tray();
         }
         placement::track(hwnd);
+        MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        post(apply_pending_activation);
         shell
     }
 
@@ -306,11 +310,6 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             }
             Some(LRESULT(0))
         }
-        m if m != 0 && m == SHOW_EXISTING.load(Ordering::Relaxed) => {
-            let raw = hwnd.0 as isize;
-            post(move || restore(HWND(raw as _)));
-            Some(LRESULT(0))
-        }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
             post(|| with_integration(|i| i.readd_tray()));
             None
@@ -340,10 +339,29 @@ fn first_time_notice() {
     });
 }
 
+/// İkinci başlatma isteği bekliyorsa ana pencereyi gösterir (pencere hazır değilse bekler).
+pub(super) fn apply_pending_activation() {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw != 0 && ACTIVATE_PENDING.swap(false, Ordering::Relaxed) {
+        restore(HWND(raw as _));
+    }
+}
+
+/// HWND bu sürecin canlı penceresi mi (ertelenen tutamaç yeniden kullanılmış olabilir).
+fn owned_window(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: yalnız sorgu; geçersiz HWND için 0 döner.
+    unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && GetWindowThreadProcessId(hwnd, Some(&mut pid)) != 0
+            && pid == std::process::id()
+    }
+}
+
 pub(super) fn restore(hwnd: HWND) {
     // SAFETY: HWND ertelenmiş çağrıda ölmüş olabilir; IsWindow ile doğrulanır.
     unsafe {
-        if !IsWindow(Some(hwnd)).as_bool() {
+        if !owned_window(hwnd) {
             return;
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -391,7 +409,7 @@ fn show_menu(hwnd: HWND) {
     };
     // SAFETY: menü bu işlevde oluşturulup yok edilir; HWND ertelenmişti, IsWindow ile doğrulanır.
     unsafe {
-        if !IsWindow(Some(hwnd)).as_bool() {
+        if !owned_window(hwnd) {
             MENU_OPEN.store(false, Ordering::Relaxed);
             return;
         }
