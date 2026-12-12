@@ -44,8 +44,9 @@ pub fn is_allowed(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-/// Longest `Retry-After` waited out inside one import; a longer request stops the job.
-pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// `Retry-After` values are clamped by the pasted-link reader (see `read.rs`); kept as
+/// the documented upper bound of one wait there.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(120);
 
 /// Response of [`get_page`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +179,7 @@ mod tests {
     fn retry_after_seconds_capped() {
         use std::time::{SystemTime, UNIX_EPOCH};
         assert_eq!(retry_after(Some("7")), Some(Duration::from_secs(7)));
-        // Not capped here: a long wait stops the job instead.
+        // Not capped here: the reader clamps its waits.
         assert_eq!(retry_after(Some("3600")), Some(Duration::from_secs(3600)));
         // HTTP-date form: 2015-10-21 07:28:00 UTC.
         let date = "Wed, 21 Oct 2015 07:28:00 GMT";
