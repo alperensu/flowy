@@ -9,6 +9,7 @@ pub mod fade;
 pub mod gain;
 pub mod mixer;
 pub mod output;
+pub mod pcm;
 pub mod range_reader;
 pub mod realtime;
 pub mod silence;

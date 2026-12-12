@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 crossbeam-channel.workspace = true
 flowy-audio = { path = "../flowy-audio" }
+flowy-chords = { path = "../flowy-chords" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
 rand.workspace = true

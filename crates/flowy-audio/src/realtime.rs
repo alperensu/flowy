@@ -40,12 +40,30 @@ pub fn boost_current_thread() -> Boost {
     }
 }
 
+/// Çağıran iş parçacığını arka plan işi (analiz) için düşük önceliğe alır; çalmayı ve
+/// arayüzü hiçbir zaman geciktirmez. Windows dışında etkisizdir.
+pub fn lower_current_thread_priority() -> bool {
+    #[cfg(windows)]
+    {
+        win::lower_priority()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use windows_sys::Win32::System::Threading::{
         AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
-        THREAD_PRIORITY_TIME_CRITICAL,
+        THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_TIME_CRITICAL,
     };
+
+    pub fn lower_priority() -> bool {
+        // SAFETY: GetCurrentThread sahte tutamak döndürür; kapatılması gerekmez.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) != 0 }
+    }
 
     pub fn register_pro_audio() -> bool {
         let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();

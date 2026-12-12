@@ -205,6 +205,11 @@ impl MediaCache {
         self.cache.clone()
     }
 
+    /// Path of the complete cache file of `key` (call after [`MediaCache::lookup`]).
+    pub fn complete_file(&self, key: &CacheKey) -> std::path::PathBuf {
+        self.cache.complete_path(&key.stem())
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

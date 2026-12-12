@@ -2,6 +2,7 @@
 //!
 //! The UI talks to the core only through [`ControllerHandle`] and [`CoreEvent`].
 
+mod chords;
 mod controller;
 mod downloads;
 mod listen;
@@ -32,5 +33,5 @@ pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, track_key};
 pub use shuffle::{shuffle_less_repetition, shuffle_spread};
 pub use sleep::{SLEEP_FADE_DEFAULT_SECS, SLEEP_FADE_MAX_SECS, SLEEP_FADE_MIN_SECS, SleepTimer};
 pub use state::{
-    AppCommand, AudioSettings, CoreEvent, DownloadUpdate, NowPlaying, PreloadMode, QueueSnapshot,
+    AppCommand, AudioSettings, ChordsState, CoreEvent, DownloadUpdate, NowPlaying, PreloadMode, QueueSnapshot,
 };

@@ -130,6 +130,11 @@ impl AudioCache {
         &self.dir
     }
 
+    /// Path of the complete file of `stem` (it may not exist).
+    pub fn complete_path(&self, stem: &str) -> PathBuf {
+        self.path(stem, "m4a")
+    }
+
     fn path(&self, stem: &str, ext: &str) -> PathBuf {
         self.dir.join(format!("{stem}.{ext}"))
     }

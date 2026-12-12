@@ -878,7 +878,7 @@ impl Shell {
             }
             CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
             // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
-            CoreEvent::AudioSettings(_) => {}
+            CoreEvent::AudioSettings(_) | CoreEvent::Chords { .. } => {}
         }
     }
 

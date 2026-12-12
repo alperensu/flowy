@@ -207,6 +207,27 @@ pub struct TrackDecoder {
 impl TrackDecoder {
     pub fn open(reader: RangeReader, hints: DurationHints) -> Result<Self, DecodeError> {
         let expired = reader.expired_flag();
+        Self::open_media(Box::new(reader), expired, hints)
+    }
+
+    /// Opens a complete local audio file (no network, no cache entry).
+    pub fn open_file(path: &std::path::Path) -> Result<Self, DecodeError> {
+        let file = std::fs::File::open(path)?;
+        catch_unwind(AssertUnwindSafe(|| {
+            Self::open_media(
+                Box::new(file),
+                Arc::new(AtomicBool::new(false)),
+                DurationHints::default(),
+            )
+        }))
+        .unwrap_or_else(|_| Err(panic_error()))
+    }
+
+    fn open_media(
+        media: Box<dyn symphonia::core::io::MediaSource>,
+        expired: Arc<AtomicBool>,
+        hints: DurationHints,
+    ) -> Result<Self, DecodeError> {
         let with_flag = |e: SymError| {
             if expired.load(Ordering::SeqCst) {
                 DecodeError::Expired
@@ -214,7 +235,7 @@ impl TrackDecoder {
                 map_sym(e)
             }
         };
-        let mss = MediaSourceStream::new(Box::new(reader), Default::default());
+        let mss = MediaSourceStream::new(media, Default::default());
         let mut hint = Hint::new();
         hint.mime_type("audio/mp4");
         let format = symphonia::default::get_probe()

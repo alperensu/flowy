@@ -264,6 +264,8 @@ pub struct Controller {
     disk_full_notice: Option<Instant>,
     /// When the current load started and where it is served from (timing log).
     ttfa: Option<(Instant, &'static str)>,
+    /// Cancel flag of the running chord analysis.
+    chords_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Disk cache and downloads for [`Controller::new_with_media`].
@@ -520,6 +522,7 @@ impl Controller {
             preload_disk: None,
             disk_full_notice: None,
             ttfa: None,
+            chords_cancel: None,
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -600,6 +603,42 @@ fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
 }
 
 impl Controller {
+    /// Chords of `track` from the store, else from its complete cached file in the background.
+    fn analyze_chords(&mut self, track: Option<Track>) {
+        if let Some(c) = self.chords_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let Some(track) = track else { return };
+        let key = track_key(&track);
+        let state = |state| CoreEvent::Chords {
+            key: key.clone(),
+            state,
+        };
+        if let Some(a) = crate::chords::stored(&self.store, &track.provider, &track.id) {
+            self.emit(state(crate::state::ChordsState::Ready(Arc::new(a))));
+            return;
+        }
+        let path = self
+            .media
+            .as_ref()
+            .and_then(|m| m.lookup(&track).map(|hit| m.complete_file(&hit.key)));
+        let Some(path) = path else {
+            self.emit(state(crate::state::ChordsState::NeedsCache));
+            return;
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.chords_cancel = Some(cancel.clone());
+        crate::chords::spawn(crate::chords::Job {
+            key: key.clone(),
+            provider: track.provider.clone(),
+            track_id: track.id.clone(),
+            path,
+            store: self.store.clone(),
+            events: self.events.clone(),
+            cancel,
+        });
+    }
+
     fn emit(&self, ev: CoreEvent) {
         let _ = self.events.send(ev);
     }
@@ -731,6 +770,7 @@ impl Controller {
                 }
             },
             AppCommand::Seek(ms) => self.seek(ms),
+            AppCommand::AnalyzeChords(t) => self.analyze_chords(t),
             AppCommand::SetVolume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.sink.send(PlayerCommand::SetVolume(self.volume));

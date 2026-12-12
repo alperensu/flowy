@@ -167,6 +167,17 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
     ",
+    // 5: chord analysis results per track (JSON; see chords.rs). Derived data: safe to drop.
+    "
+    CREATE TABLE chord_analysis (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    );
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
