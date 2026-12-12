@@ -216,6 +216,10 @@ export component ChordsView inherits Rectangle {
         action: "Tekrar dene";
         activate => { NowState.retry-chords(); }
     }
+    if NowState.chords-state == 6: Notice {
+        text: "Oyun modunda akor analizi yapılmaz";
+        hint: "Oyundan çıkınca ya da Flowy'ye dönünce akorlar çıkarılır.";
+    }
     if NowState.chords-state == 0: Notice {
         text: "Çalan şarkı yok";
     }

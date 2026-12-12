@@ -646,8 +646,18 @@ impl PagesCtl {
     /// Söz vurgusu gibi konuma bağlı yeniden çizimleri durdurur / son konumu uygular.
     pub fn game_quiet(&mut self, on: bool) {
         self.game_quiet = on;
-        if !on {
+        if on {
+            // Süren akor çözümlemesi oyun boyunca durur (hazır sonuç korunur).
+            if matches!(self.chords.phase, Phase::Analyzing(_)) {
+                self.request_chords();
+            }
+        } else {
             self.sync_lyric_position();
+            if self.chords.phase == Phase::GameMode {
+                self.request_chords();
+            } else {
+                self.sync_chords_position();
+            }
         }
     }
 
@@ -3438,6 +3448,11 @@ impl PagesCtl {
         let track = self.now_track.clone();
         let saver = self.chords_battery_saver();
         match (track, self.chords_enabled()) {
+            // Oyun modunda akor çözümlemesi yapılmaz; oyundan çıkınca `game_quiet` yeniden ister.
+            (Some(_), true) if crate::game::engaged() => {
+                self.send_quiet(AppCommand::AnalyzeChords(None));
+                self.chords.phase = Phase::GameMode;
+            }
             (Some(_), true) if saver => {
                 self.send_quiet(AppCommand::AnalyzeChords(None));
                 self.chords.phase = Phase::BatterySaver;

@@ -20,6 +20,8 @@ pub enum Phase {
     NeedsCache,
     Failed,
     BatterySaver,
+    /// Oyun modu kısıtları uygulanıyor: çözümleme oyundan çıkınca sürer.
+    GameMode,
 }
 
 impl Phase {
@@ -32,6 +34,7 @@ impl Phase {
             Phase::NeedsCache => 3,
             Phase::Failed => 4,
             Phase::BatterySaver => 5,
+            Phase::GameMode => 6,
         }
     }
 }
@@ -82,7 +85,10 @@ impl ChordsPanel {
     pub fn apply_core(&mut self, key: &str, state: &ChordsState) -> bool {
         // Boşta (bölüm kapalı) ya da pil tasarrufundayken gelen olay, iptalden hemen önce yola
         // çıkmış eski bir iletidir: durumu bozmasın.
-        if key != self.track_key || matches!(self.phase, Phase::Idle | Phase::BatterySaver) {
+        if key != self.track_key || matches!(
+                self.phase,
+                Phase::Idle | Phase::BatterySaver | Phase::GameMode
+            ) {
             return false;
         }
         self.phase = match state {
@@ -275,6 +281,9 @@ mod tests {
         p.phase = Phase::BatterySaver;
         assert!(!p.apply_core("a", &ChordsState::Failed));
         assert_eq!(p.phase, Phase::BatterySaver);
+        p.phase = Phase::GameMode;
+        assert!(!p.apply_core("a", &ChordsState::Progress(0.5)));
+        assert_eq!(p.phase, Phase::GameMode);
     }
 
     #[test]
