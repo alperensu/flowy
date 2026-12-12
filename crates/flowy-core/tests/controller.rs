@@ -1830,7 +1830,10 @@ fn smart_shuffle_works_in_every_context_and_follows_the_next_one() {
     r.play_smart_in(QueueSource::Liked);
     r.wait_recs();
     r.handle.send(AppCommand::PlayContext {
-        tracks: ["p", "q", "r", "s", "t", "u"].into_iter().map(track).collect(),
+        tracks: ["p", "q", "r", "s", "t", "u"]
+            .into_iter()
+            .map(track)
+            .collect(),
         start: 0,
         source: QueueSource::Album("other".into()),
     });

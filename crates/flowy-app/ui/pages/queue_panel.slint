@@ -230,14 +230,33 @@ component QueueRow inherits Rectangle {
                 }
 
                 if root.item.recommended: Rectangle {
-                    width: 64px;
+                    // "Listeye ekle" yalnız yerel çalma listesinde (öneri kalıcı eklenebilsin diye).
+                    // Düğmeler satırın sağında yer kaplamaz (dar çekmecede başlık kısalmasın): üzerine
+                    // gelince metnin üstünde küçük bir hap olarak açılır.
+                    width: 0px;
                     opacity: row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
+                    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    Rectangle {
+                        x: -self.width - Theme.sp-4;
+                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        height: parent.height;
+                        border-radius: self.height / 2;
+                        background: #1d1e24f2;
+                    }
                     HorizontalLayout {
-                        alignment: end;
+                        x: -self.width - Theme.sp-4;
+                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        height: parent.height;
+                        padding: 2px;
                         spacing: Theme.sp-4;
+                        alignment: end;
                         add := IconButton {
                             icon: @image-url("../icons/plus.svg");
                             icon-size: 16px;
+                            visible: AppState.now.can-add-rec;
+                            enabled: AppState.now.can-add-rec;
+                            tab-stop: AppState.now.can-add-rec;
+                            width: AppState.now.can-add-rec ? 32px : 0px;
                             label: "Listeye ekle";
                             clicked => {
                                 if self.focused { kf.focus(); }
@@ -362,6 +381,17 @@ export component QueuePanel inherits VerticalLayout {
                 activate => { AppState.queue-clear(); }
             }
         }
+    }
+
+    // Akıllı karıştırmanın satır içi ipucu: öneriler arka planda hazırlanır, çevrimdışıyken ya da
+    // öneri gelmezse sessizce normal karıştırmaya düşülür.
+    if AppState.now.smart-status != 0: Text {
+        text: AppState.now.smart-status == 1 ? "✦ Öneriler hazırlanıyor…" : "Öneri alınamadı, normal karıştırma";
+        font-size: Theme.fs-12;
+        color: AppState.now.smart-status == 1 ? Theme.accent : Theme.text-3;
+        overflow: elide;
+        accessible-role: text;
+        accessible-label: self.text;
     }
 
     // Sürüklerken imleç listenin üst/alt kenarına yaklaşınca liste kayar; sürüklenen satır

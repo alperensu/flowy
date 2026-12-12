@@ -107,13 +107,6 @@ export component DetailHeader inherits Rectangle {
                     enabled: DetailState.tracks.length > 1;
                     clicked => { DetailState.shuffle-all(); }
                 }
-                if DetailState.can-smart: ActionButton {
-                    icon: @image-url("../icons/sparkles.svg");
-                    text: root.compact ? "" : "Akıllı karıştırma";
-                    active: DetailState.smart-shuffle;
-                    accessible-label: DetailState.smart-shuffle ? "Akıllı karıştırmayı kapat" : "Akıllı karıştırmayı aç";
-                    clicked => { DetailState.toggle-smart-shuffle(); }
-                }
                 if DetailState.dl-visible: ActionButton {
                     icon: DetailState.dl-state == 2 ? @image-url("../icons/circle-check.svg")
                         : DetailState.dl-state == 3 ? @image-url("../icons/pause.svg")

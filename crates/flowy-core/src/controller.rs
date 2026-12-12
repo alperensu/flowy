@@ -1226,7 +1226,8 @@ impl Controller {
 
     /// A new queue context: smart shuffle stays as the user chose it.
     fn smart_context_changed(&mut self) {
-        self.queue.set_smart(self.smart_pref && self.queue.shuffle());
+        self.queue
+            .set_smart(self.smart_pref && self.queue.shuffle());
         self.smart_reset();
     }
 

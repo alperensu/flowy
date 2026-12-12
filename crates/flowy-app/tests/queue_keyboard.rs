@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use flowy_app::{AppState, AppWindow, Pages, QueueItem, Settings};
+use flowy_app::{AppState, AppWindow, NowPlayingView, Pages, QueueItem, Settings};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, WindowAdapter, WindowEvent, update_timers_and_animations};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, SharedString, VecModel};
@@ -25,6 +25,11 @@ fn tab_reaches_both_actions_from_a_focused_recommendation_row() {
         recommended: true,
         ..Default::default()
     }])));
+    // Yerel çalma listesi: "Listeye ekle" düğmesi de var.
+    state.set_now(NowPlayingView {
+        can_add_rec: true,
+        ..Default::default()
+    });
     state.set_queue_open(true);
 
     let actions = Rc::new(RefCell::new(Vec::new()));

@@ -61,6 +61,8 @@ pub mod keys {
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
+    /// `bool`, varsayılan açık: oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içerir.
+    pub const SMART_SHUFFLE: &str = "player.smart_shuffle";
     /// Son kuyruk (JSON, `bridge::SavedQueue`); kapanışta yazılır.
     pub const LAST_QUEUE: &str = "player.last_queue";
     /// `"on" | "off"`, varsayılan açık. Önceki sürümde bool olarak kaydedilirdi.
@@ -103,6 +105,7 @@ pub mod keys {
         TITLEBAR,
         PRELOAD,
         RESTORE_QUEUE,
+        SMART_SHUFFLE,
         PAUSE_ON_MUTE,
         VOLUME_STEP,
         CHORDS_PANEL,

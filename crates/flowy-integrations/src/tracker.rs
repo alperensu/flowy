@@ -164,6 +164,8 @@ pub(crate) mod tests {
             private_session: private,
             source: None,
             recommended: false,
+            smart: false,
+            smart_status: flowy_core::SmartStatus::Idle,
         }
     }
 

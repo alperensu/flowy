@@ -41,6 +41,8 @@ fn np(track: Option<Track>, liked: bool) -> NowPlaying {
         private_session: false,
         source: None,
         recommended: false,
+        smart: false,
+        smart_status: flowy_core::SmartStatus::Idle,
     }
 }
 

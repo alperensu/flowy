@@ -95,7 +95,13 @@ impl SmartStatus {
 /// The status after a refill decision: `inflight` a batch is on its way, `offline` the
 /// connection is known to be down, `pending` recommendations already wait in the queue,
 /// `failed` the last batch brought nothing.
-pub fn smart_status(smart_active: bool, inflight: bool, offline: bool, pending: usize, failed: bool) -> SmartStatus {
+pub fn smart_status(
+    smart_active: bool,
+    inflight: bool,
+    offline: bool,
+    pending: usize,
+    failed: bool,
+) -> SmartStatus {
     if !smart_active || pending > 0 {
         SmartStatus::Idle
     } else if offline || failed {
@@ -138,7 +144,12 @@ pub fn pick_seeds(
             }
         }
     }
-    for t in frequent_tracks(history, 5).iter().cycle().skip(round).take(5) {
+    for t in frequent_tracks(history, 5)
+        .iter()
+        .cycle()
+        .skip(round)
+        .take(5)
+    {
         let before = out.len();
         push(t, &mut out);
         if out.len() > before {
@@ -164,7 +175,7 @@ pub fn frequent_tracks(history: &[Track], limit: usize) -> Vec<Track> {
         }
     }
     // Stable sort: equal counts keep their first-seen (most recent) order.
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
     counts.into_iter().take(limit).map(|(_, _, t)| t).collect()
 }
 
@@ -255,7 +266,12 @@ mod tests {
         let ids: Vec<&str> = out.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["n1", "n2"]);
         // Kept ones are now "seen": the next batch cannot offer them again.
-        let again = filter_recommendations(vec![vec![t("n1"), t("n3")]], &[], &HashSet::new(), &mut seen);
+        let again = filter_recommendations(
+            vec![vec![t("n1"), t("n3")]],
+            &[],
+            &HashSet::new(),
+            &mut seen,
+        );
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].id, "n3");
     }
@@ -344,7 +360,10 @@ mod tests {
     #[test]
     fn frequent_tracks_orders_by_count_then_recency() {
         let hist = [t("a"), t("b"), t("b"), t("c"), t("a"), t("b")];
-        let ids: Vec<String> = frequent_tracks(&hist, 2).into_iter().map(|x| x.id).collect();
+        let ids: Vec<String> = frequent_tracks(&hist, 2)
+            .into_iter()
+            .map(|x| x.id)
+            .collect();
         assert_eq!(ids, ["b", "a"]);
     }
 
@@ -381,10 +400,22 @@ mod tests {
         // Recommendations in place: no hint even offline.
         assert_eq!(smart_status(true, false, true, 2, false), SmartStatus::Idle);
         // Offline or an empty answer: plain shuffle plus the unavailable hint.
-        assert_eq!(smart_status(true, false, true, 0, false), SmartStatus::Unavailable);
-        assert_eq!(smart_status(true, false, false, 0, true), SmartStatus::Unavailable);
+        assert_eq!(
+            smart_status(true, false, true, 0, false),
+            SmartStatus::Unavailable
+        );
+        assert_eq!(
+            smart_status(true, false, false, 0, true),
+            SmartStatus::Unavailable
+        );
         // Fetching: loading hint.
-        assert_eq!(smart_status(true, true, false, 0, false), SmartStatus::Loading);
-        assert_eq!(smart_status(true, false, false, 0, false), SmartStatus::Idle);
+        assert_eq!(
+            smart_status(true, true, false, 0, false),
+            SmartStatus::Loading
+        );
+        assert_eq!(
+            smart_status(true, false, false, 0, false),
+            SmartStatus::Idle
+        );
     }
 }
