@@ -25,10 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_ACTIVATE, WM_APPCOMMAND, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CONTEXTMENU,
-    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL,
-    WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WM_XBUTTONDOWN,
-    WM_XBUTTONUP,
+    TrackPopupMenu, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APPCOMMAND, WM_CLIPBOARDUPDATE, WM_CLOSE,
+    WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY,
+    WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
+    WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -292,6 +292,12 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
                 flowy_app::bridge::post(move |sh| sh.set_minimized(hidden));
             }
             post(spotify::refresh_detection);
+            None
+        }
+        WM_ACTIVATEAPP => {
+            // Odak bilgisi kendi iletimizden gelir (algılayıcıya bağlı değil).
+            let active = wparam.0 != 0;
+            post(move || super::game::own_focus(active));
             None
         }
         WM_CLIPBOARDUPDATE => {

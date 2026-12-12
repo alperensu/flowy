@@ -1,5 +1,6 @@
 // Flowy dinlenme sayacı: bağımlılıksız modül Worker'ı.
-// Bağlamalar: DB (D1, flowy-sayac), SINIR / SINIR_YAZ / SINIR_GERI (Rate Limiting: okuma, yazma, geri bildirim).
+// Bağlamalar: DB (D1, flowy-sayac), SINIR / SINIR_YAZ / SINIR_GERI (Rate Limiting: okuma, yazma, geri bildirim
+// ve çökme raporu).
 // Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
@@ -18,11 +19,23 @@ export const GUNLUK_YAZIM_BUTCESI = 60000;
 export const MALIYET_SANATCI = 2;
 export const MALIYET_SARKI = 5;
 export const MALIYET_GERI = 3;
+export const MALIYET_COKME = 4;
+// Çökme/donma raporu: gövde en çok 40 KB; alanlar istemcinin kırptığı sınırlarla.
+const COKME_GOVDE_SINIRI = 40 * 1024;
+const COKME_ALAN = 16 * 1024;
+const COKME_ILETI = 4000;
+const COKME_OS = 100;
+const COKME_ILK_SATIR = 200;
+/** İstemcinin gönderdiği sürümlü onay beyanı; yoksa ya da farklıysa rapor kabul edilmez. */
+export const COKME_ONAY = 'cokme-v1';
+// Günlük toplam çökme raporu üst sınırı. `env.GUNLUK_COKME` ile değişir.
+export const GUNLUK_COKME = 300;
 // Discord'a saatte en çok bu kadar geri bildirim iletilir (fazlası yalnız saklanır).
 export const DISCORD_SAATLIK = 20;
 const DISCORD_METIN = 1000;
 // Her kova kendi bağlamasını kullanır (sınırlar bağlama başına tanımlanır).
-const KOVA_BAGLAMA = { oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI' };
+// Çökme raporu geri bildirimle aynı (düşük) bağlamayı, ayrı bir anahtar önekiyle kullanır.
+const KOVA_BAGLAMA = { oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI', cokme: 'SINIR_GERI' };
 
 const sayi = (deger, varsayilan) => (Number(deger) > 0 ? Math.floor(Number(deger)) : varsayilan);
 
@@ -194,8 +207,24 @@ export function discordKacir(metin) {
   return metin.replace(/[\\*_~`|>[\]()#<@:]/g, '\\$&');
 }
 
-/** Saatlik küresel üst sınır içinde kalıyorsa Discord'a iletir; aksi halde yalnız saklanmış kalır. */
-async function discordaIlet(env, simdi, fetcher, kayit) {
+/** Geri bildirimin Discord embed'i. */
+function geriBildirimEmbed(kayit) {
+  const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('');
+  return {
+    title: 'Flowy geri bildirimi',
+    description: metin ? discordKacir(metin) : '(metin yok)',
+    fields: [
+      { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
+      { name: 'Sürüm', value: kayit.surum, inline: true },
+    ],
+  };
+}
+
+/**
+ * Saatlik küresel üst sınır içinde kalıyorsa Discord'a iletir; aksi halde yalnız saklanmış kalır.
+ * Geri bildirim ve çökme özetleri aynı saatlik bütçeyi (`discord:<saat>`) paylaşır.
+ */
+async function discordaIlet(env, simdi, fetcher, embedKur) {
   if (!env.DISCORD_WEBHOOK) return;
   try {
     const saat = simdi.toISOString().slice(0, 13);
@@ -203,20 +232,7 @@ async function discordaIlet(env, simdi, fetcher, kayit) {
       .bind(`discord:${saat}`, 1, sayi(env.DISCORD_SAATLIK, DISCORD_SAATLIK), gunBul(simdi))
       .run();
     if (meta.changes === 0) return;
-    const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('');
-    const govde = {
-      allowed_mentions: { parse: [] },
-      embeds: [
-        {
-          title: 'Flowy geri bildirimi',
-          description: metin ? discordKacir(metin) : '(metin yok)',
-          fields: [
-            { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
-            { name: 'Sürüm', value: kayit.surum, inline: true },
-          ],
-        },
-      ],
-    };
+    const govde = { allowed_mentions: { parse: [] }, embeds: [await embedKur()] };
     await fetcher(env.DISCORD_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -252,7 +268,85 @@ async function geriBildirimEkle(request, env, simdi, fetcher, ctx) {
     return yanit(429, { hata: 'Bugünlük sınıra ulaşıldı' }, { 'Retry-After': '3600' });
   }
   // Yanıt Discord'u beklemez; iletim arka planda (waitUntil) yapılır.
-  const iletim = discordaIlet(env, simdi, fetcher, kayit);
+  const iletim = discordaIlet(env, simdi, fetcher, () => geriBildirimEmbed(kayit));
+  if (ctx?.waitUntil) ctx.waitUntil(iletim);
+  else await iletim;
+  return yanit(204);
+}
+
+const metinMi = (d, sinir) => typeof d === 'string' && [...d].length <= sinir;
+
+/** Çökme raporunu doğrular; geçerliyse kayıt, değilse null. */
+export function cokmeDogrula(veri) {
+  if (!veri || typeof veri !== 'object' || Array.isArray(veri)) return null;
+  const { version, os, kind, message, backtrace = '', log_tail = '', consent } = veri;
+  // Sunucu tarafı onay denetimi: kullanıcı onayını belirten sürümlü beyan zorunludur (beyan
+  // gerçek tıklamayı tek başına kanıtlamaz; onaysız ya da eski istemcileri eler).
+  if (consent !== COKME_ONAY) return null;
+  if (typeof version !== 'string' || !SURUM.test(version)) return null;
+  if (kind !== 'cokme' && kind !== 'donma') return null;
+  if (!metinMi(os, COKME_OS) || !metinMi(message, COKME_ILETI)) return null;
+  if (!metinMi(backtrace, COKME_ALAN) || !metinMi(log_tail, COKME_ALAN)) return null;
+  const ilk = (message.split('\n').find((s) => s.trim()) ?? '').trim();
+  return {
+    surum: version,
+    os,
+    tur: kind,
+    ilkSatir: [...ilk].slice(0, COKME_ILK_SATIR).join('') || '(ileti yok)',
+    ileti: message,
+    yigin: backtrace,
+    gunluk: log_tail,
+  };
+}
+
+/** Çökme özeti embed'i: sürüm, tür, iletinin ilk satırı ve bugünkü aynı rapor sayısı. */
+function cokmeEmbed(kayit, sayi) {
+  return {
+    title: kayit.tur === 'donma' ? 'Flowy donma raporu' : 'Flowy çökme raporu',
+    description: discordKacir(kayit.ilkSatir),
+    fields: [
+      { name: 'Sürüm', value: discordKacir(kayit.surum), inline: true },
+      { name: 'Tür', value: kayit.tur, inline: true },
+      { name: 'Bugün', value: String(sayi), inline: true },
+    ],
+  };
+}
+
+async function cokmeEkle(request, env, simdi, fetcher, ctx) {
+  const bayt = await govdeOku(request, COKME_GOVDE_SINIRI);
+  if (bayt === null) return yanit(413, { hata: 'Gövde çok büyük' });
+  let veri;
+  try {
+    veri = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bayt));
+  } catch {
+    return yanit(400, { hata: 'Geçersiz JSON' });
+  }
+  const kayit = cokmeDogrula(veri);
+  if (!kayit) return yanit(400, { hata: 'Geçersiz rapor' });
+  const gun = gunBul(simdi);
+  // Günlük çökme bütçesi (atomik), sonra küresel yazım bütçesi.
+  const { meta: gunluk } = await env.DB.prepare(HARCA)
+    .bind(`cokme:${gun}`, 1, sayi(env.GUNLUK_COKME, GUNLUK_COKME), gun)
+    .run();
+  if (gunluk.changes === 0) {
+    return yanit(429, { hata: 'Bugünlük sınıra ulaşıldı' }, { 'Retry-After': '3600' });
+  }
+  if (!(await butceHarca(env, simdi, MALIYET_COKME))) return kapasite();
+  await env.DB.prepare(
+    'INSERT INTO cokme (surum, os, tur, ilk_satir, ileti, yigin, gunluk, tarih) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)',
+  )
+    .bind(kayit.surum, kayit.os, kayit.tur, kayit.ilkSatir, kayit.ileti, kayit.yigin, kayit.gunluk, simdi.toISOString())
+    .run();
+  const yarin = gunBul(new Date(simdi.getTime() + 86_400_000));
+  const embedKur = async () => {
+    const satir = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM cokme WHERE surum = ?1 AND tur = ?2 AND ilk_satir = ?3 AND tarih >= ?4 AND tarih < ?5',
+    )
+      .bind(kayit.surum, kayit.tur, kayit.ilkSatir, gun, yarin)
+      .first();
+    return cokmeEmbed(kayit, Number(satir?.n ?? 1));
+  };
+  const iletim = discordaIlet(env, simdi, fetcher, embedKur);
   if (ctx?.waitUntil) ctx.waitUntil(iletim);
   else await iletim;
   return yanit(204);
@@ -308,7 +402,7 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
   const sanatci = /^\/v1\/sanatci\/([^/]+)$/.exec(pathname);
   const sarki = /^\/v1\/sarki\/([^/]+)$/.exec(pathname);
   let kural;
-  if (pathname === '/v1/dinleme' || pathname === '/v1/geri-bildirim') kural = 'POST';
+  if (pathname === '/v1/dinleme' || pathname === '/v1/geri-bildirim' || pathname === '/v1/cokme') kural = 'POST';
   else if (sanatci || sarki || pathname === '/v1/sarkilar') kural = 'GET';
   else return yanit(404, { hata: 'Bulunamadı' });
 
@@ -320,7 +414,9 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
     return yanit(415, { hata: 'Content-Type application/json olmalı' });
   }
   const geri = pathname === '/v1/geri-bildirim';
-  const sinir = await sinirDurumu(env, request, geri ? 'geri' : kural === 'POST' ? 'yaz' : 'oku');
+  const cokme = pathname === '/v1/cokme';
+  const kova = geri ? 'geri' : cokme ? 'cokme' : kural === 'POST' ? 'yaz' : 'oku';
+  const sinir = await sinirDurumu(env, request, kova);
   if (sinir === 'asildi') {
     return yanit(429, { hata: 'Çok fazla istek' }, { 'Retry-After': '60' });
   }
@@ -329,6 +425,7 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
   }
   try {
     if (geri) return await geriBildirimEkle(request, env, simdi, fetcher, ctx);
+    if (cokme) return await cokmeEkle(request, env, simdi, fetcher, ctx);
     if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
     if (sarki) return await sarkiOku(sarki[1], env, simdi);
     if (pathname === '/v1/sarkilar') return await sarkilarOku(url, env, simdi);
@@ -340,7 +437,8 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
 }
 
 /**
- * Haftalık cron: eski dinleme geçmişini, geri bildirimi ve günlük kota/bütçe satırlarını budar.
+ * Haftalık cron: eski dinleme geçmişini, geri bildirimi, 14 günden eski çökme raporlarını ve
+ * günlük kota/bütçe satırlarını budar.
  * `sarki_dinleme` budanmaz: "tüm zamanlar" toplamı kalıcıdır (büyümesi günlük yeni şarkı
  * kotasıyla sınırlıdır).
  */
@@ -348,9 +446,13 @@ export async function temizle(env, simdi = new Date()) {
   const sinir = new Date(Date.UTC(simdi.getUTCFullYear(), simdi.getUTCMonth() - 13, 1));
   const bugun = gunBul(simdi);
   const geriSiniri = new Date(simdi.getTime() - 180 * 86_400_000).toISOString();
+  // En kötü durumda (günde 300 × ~36 KB) 14 gün ~150 MB: sayaçla aynı D1 veritabanının
+  // sınırı içinde kalır.
+  const cokmeSiniri = new Date(simdi.getTime() - 14 * 86_400_000).toISOString();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ayBul(sinir)),
     env.DB.prepare('DELETE FROM geri_bildirim WHERE tarih < ?1').bind(geriSiniri),
+    env.DB.prepare('DELETE FROM cokme WHERE tarih < ?1').bind(cokmeSiniri),
     env.DB.prepare('DELETE FROM yeni_sarki_gunluk WHERE gun < ?1').bind(bugun),
     env.DB.prepare('DELETE FROM yeni_sanatci_gunluk WHERE gun < ?1').bind(bugun),
     env.DB.prepare('DELETE FROM butce WHERE gun < ?1').bind(bugun),

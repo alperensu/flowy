@@ -7,12 +7,14 @@ pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
 pub mod connections;
+pub mod diag;
 pub mod game;
 pub mod images;
 pub mod meta;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+pub mod reports;
 pub mod restart;
 mod selection;
 pub mod titlebar;
@@ -73,6 +75,8 @@ pub mod keys {
     pub const CHORDS_PANEL: &str = "lyrics.chords_panel";
     /// `u8` 0..=2: varsayılan enstrüman (gitar, ukulele, piyano).
     pub const CHORDS_INSTRUMENT: &str = "lyrics.chords_instrument";
+    /// `"ask" | "always" | "never"`, varsayılan `"ask"`: çökme/donma raporlarını gönderme.
+    pub const CRASH_REPORTS: &str = "privacy.crash_reports";
 
     /// `bool`, varsayılan kapalı: ana sayfada genel (bölge) raflar süzülmeden gösterilir.
     pub const HOME_SHOW_GENERIC: &str = "home.show_generic";
@@ -109,6 +113,7 @@ pub mod keys {
         CHORDS_INSTRUMENT,
         HOME_SHOW_GENERIC,
         HOME_PERSONALIZE,
+        CRASH_REPORTS,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
@@ -122,9 +127,10 @@ pub mod keys {
 /// `Store` iş parçacığında sırayla çalışan iş.
 pub type StoreJob = Box<dyn FnOnce(&flowy_store::Store) + Send>;
 
-/// Uyarı kaydı (stderr). Kullanıcıya gösterilmez; sunucu metni yalnız burada görünür.
+/// Uyarı kaydı (dosya günlüğü, `diag`). Kullanıcıya gösterilmez; sunucu metni yalnız burada
+/// görünür. Kullanıcı klasörü ve gizli değerler günlüğe yazılmadan önce maskelenir.
 pub fn warn(msg: impl std::fmt::Display) {
-    eprintln!("[uyarı] flowy: {msg}");
+    diag::log("uyarı", msg);
 }
 
 /// Veri klasörleri.
@@ -133,6 +139,8 @@ pub struct DataDirs {
     pub db: std::path::PathBuf,
     pub images: std::path::PathBuf,
     pub ytmusic: std::path::PathBuf,
+    /// Dosya günlüğü, çökme ve donma raporları.
+    pub logs: std::path::PathBuf,
 }
 
 /// `FLOWY_DATA_DIR` verilmişse her şey onun altında; yoksa veritabanı
@@ -147,11 +155,13 @@ pub fn data_dirs(
             db: d.join("flowy.db"),
             images: d.join("images"),
             ytmusic: d.join("ytmusic"),
+            logs: d.join("logs"),
         },
         None => DataDirs {
             db: roaming.join("Flowy").join("flowy.db"),
             images: local.join("Flowy").join("images"),
             ytmusic: local.join("Flowy").join("ytmusic"),
+            logs: local.join("Flowy").join("logs"),
         },
     }
 }

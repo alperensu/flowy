@@ -11,7 +11,8 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Her kova kendi sınırını taşır (IP başına): okuma 30/60 sn, yazma 10/60 sn, geri bildirim 3/60 sn.
+  // Her kova kendi sınırını taşır (IP başına): okuma 30/60 sn, yazma 10/60 sn, geri bildirim ve çökme raporu 3/60 sn
+  // (aynı bağlama, ayrı anahtar öneki).
   "ratelimits": [
     { "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "SINIR_YAZ", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
@@ -26,6 +27,7 @@
     "GUNLUK_YENI_SARKI": "2000",
     "GUNLUK_YENI_SANATCI": "2000",
     "GUNLUK_GERI_BILDIRIM": "500",
+    "GUNLUK_COKME": "300",
     "DISCORD_SAATLIK": "20"
   }
 }

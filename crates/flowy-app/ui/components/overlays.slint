@@ -232,6 +232,58 @@ export component Dialog inherits Rectangle {
                     color: Theme.text-2;
                     wrap: word-wrap;
                 }
+                if DialogState.check-label != "": Rectangle {
+                    height: check-row.preferred-height;
+                    accessible-role: checkbox;
+                    accessible-label: DialogState.check-label;
+                    accessible-checkable: true;
+                    accessible-checked: DialogState.checked;
+                    accessible-action-default => { DialogState.checked = !DialogState.checked; }
+                    check-row := HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 4px;
+                                border-width: 1px;
+                                border-color: DialogState.checked ? Theme.accent : Theme.glass-border;
+                                background: DialogState.checked ? Theme.accent : transparent;
+                                if DialogState.checked: Text {
+                                    text: "✓";
+                                    color: Theme.bg;
+                                    font-size: Theme.fs-13;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Text {
+                            text: DialogState.check-label;
+                            font-size: Theme.fs-13;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { DialogState.checked = !DialogState.checked; }
+                    }
+                }
+                if DialogState.link-label != "": Text {
+                    text: DialogState.link-label;
+                    font-size: Theme.fs-13;
+                    color: Theme.accent;
+                    accessible-role: button;
+                    accessible-label: DialogState.link-label;
+                    accessible-action-default => { DialogState.link(); }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { DialogState.link(); }
+                    }
+                }
                 if DialogState.input: TextField {
                     placeholder: "Ad";
                     text <=> DialogState.text;

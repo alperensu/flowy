@@ -357,6 +357,13 @@ impl ImageLoader {
         self.cache.get().map_or(0, |c| c.clear_memory())
     }
 
+    /// `drop_memory`nin başka bir iş parçacığında çağrılabilen hali (oyun modu girişinde
+    /// önbellek kilidi arayüz iş parçacığında beklenmesin).
+    pub fn memory_releaser(&self) -> impl Fn() -> usize + Send + 'static {
+        let cache = Arc::clone(&self.cache);
+        move || cache.get().map_or(0, |c| c.clear_memory())
+    }
+
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {
         let _ = self.tx.send(Job {
             key: key.to_string(),

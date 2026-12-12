@@ -1319,6 +1319,27 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-counter(v); }
                         }
                     }
+                    if SettingsState.shown("crash-reports", 6): Row {
+                        sid: "crash-reports";
+                        eyebrow: root.eyebrow(6);
+                        label: "Çökme raporlarını gönder";
+                        hint: "Flowy çöker ya da donarsa sürüm, Windows sürümü, hata iletisi ve son günlük satırları geliştiriciye gider. Kullanıcı klasörün ve hesap bilgilerin gönderilmez; bellek dökümleri yalnız bu bilgisayarda kalır.";
+                        Chip {
+                            text: "Sor";
+                            selected: SettingsState.crash-reports == 0;
+                            clicked => { SettingsState.set-crash-reports(0); }
+                        }
+                        Chip {
+                            text: "Her zaman";
+                            selected: SettingsState.crash-reports == 1;
+                            clicked => { SettingsState.set-crash-reports(1); }
+                        }
+                        Chip {
+                            text: "Asla";
+                            selected: SettingsState.crash-reports == 2;
+                            clicked => { SettingsState.set-crash-reports(2); }
+                        }
+                    }
                     if SettingsState.shown("history", 6): Row {
                         sid: "history";
                         eyebrow: root.eyebrow(6);
@@ -1460,7 +1481,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "game-mode";
                         eyebrow: root.eyebrow(10);
                         label: "Oyun modu";
-                        hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun ya da listedeki bir oyun açılınca kendiliğinden açılır. ") + "Oyun sırasında animasyonlar durur, bellek boşaltılır ve Flowy düşük öncelikte çalışır; müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
+                        hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. ") + "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
                         Chip {
                             text: "Otomatik";
                             selected: SettingsState.game-mode == 0;
