@@ -139,6 +139,11 @@ enum Internal {
         epoch: u64,
         lyrics: Option<Lyrics>,
     },
+    /// A cache file became complete (chord analysis waits for it).
+    CacheComplete {
+        provider: String,
+        track_id: String,
+    },
     RetryResolve {
         epoch: u64,
         track: Track,
@@ -266,6 +271,8 @@ pub struct Controller {
     ttfa: Option<(Instant, &'static str)>,
     /// Cancel flag of the running chord analysis.
     chords_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Track whose analysis answered `NeedsCache`: started when its cache file completes.
+    chords_waiting: Option<Track>,
 }
 
 /// Disk cache and downloads for [`Controller::new_with_media`].
@@ -455,6 +462,16 @@ impl Controller {
             }
             d
         });
+        if let Some(m) = &media {
+            let tx = internal_tx.clone();
+            m.media
+                .set_complete_hook(Box::new(move |provider, track_id| {
+                    let _ = tx.send(Internal::CacheComplete {
+                        provider: provider.to_string(),
+                        track_id: track_id.to_string(),
+                    });
+                }));
+        }
         let core = Controller {
             queue_revision: 0,
             queue_undos: VecDeque::new(),
@@ -523,6 +540,7 @@ impl Controller {
             disk_full_notice: None,
             ttfa: None,
             chords_cancel: None,
+            chords_waiting: None,
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -608,6 +626,7 @@ impl Controller {
         if let Some(c) = self.chords_cancel.take() {
             c.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        self.chords_waiting = None;
         let Some(track) = track else { return };
         let key = track_key(&track);
         let state = |state| CoreEvent::Chords {
@@ -623,6 +642,7 @@ impl Controller {
             .as_ref()
             .and_then(|m| m.lookup(&track).map(|hit| m.complete_file(&hit.key)));
         let Some(path) = path else {
+            self.chords_waiting = Some(track.clone());
             self.emit(state(crate::state::ChordsState::NeedsCache));
             return;
         };
@@ -2447,6 +2467,15 @@ impl Controller {
                     let key = self.cache_key(&track, &stream);
                     self.memo_put(&track, stream.clone());
                     self.sink.send(PlayerCommand::Prefetch { stream, key });
+                }
+            }
+            Internal::CacheComplete { provider, track_id } => {
+                if let Some(t) = self
+                    .chords_waiting
+                    .clone()
+                    .filter(|t| t.provider == provider && t.id == track_id)
+                {
+                    self.analyze_chords(Some(t));
                 }
             }
             Internal::Lyrics { epoch, lyrics } => {

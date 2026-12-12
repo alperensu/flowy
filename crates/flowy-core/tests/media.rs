@@ -1033,3 +1033,50 @@ fn chords_are_analysed_from_the_complete_cache_file_only() {
             .is_some()
     );
 }
+
+#[test]
+fn chords_start_by_themselves_when_the_cache_file_completes() {
+    use flowy_core::ChordsState;
+    let r = rig();
+    r.handle
+        .send(AppCommand::AnalyzeChords(Some(track("auto"))));
+    loop {
+        if let CoreEvent::Chords {
+            state: ChordsState::NeedsCache,
+            ..
+        } = r
+            .events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("olay")
+        {
+            break;
+        }
+    }
+    // Komut yok: dosya tamamlanınca analiz kendiliğinden başlar.
+    let body = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../flowy-audio/tests/fixtures/tone_44k.m4a"),
+    )
+    .unwrap();
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "auto", "140"));
+    e.init_total(body.len() as u64).unwrap();
+    for (idx, c) in body.chunks(CHUNK as usize).enumerate() {
+        e.write_chunk(idx as u64, c).unwrap();
+    }
+    loop {
+        if let CoreEvent::Chords {
+            state: ChordsState::Ready(a),
+            ..
+        } = r
+            .events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("Ready bekleniyordu")
+        {
+            assert!(!a.segments.is_empty());
+            break;
+        }
+    }
+}

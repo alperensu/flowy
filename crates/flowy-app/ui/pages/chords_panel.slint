@@ -311,7 +311,8 @@ export component ChordsView inherits Rectangle {
                 }
             }
 
-            if NowState.chord-instrument == 0: HorizontalLayout {
+            // Kapo: geniş panelde 0–7 çipleri, dar panelde −/+ adımlayıcı.
+            if NowState.chord-instrument == 0 && root.width >= 480px: HorizontalLayout {
                 alignment: center;
                 spacing: Theme.sp-4;
                 Text {
@@ -325,6 +326,37 @@ export component ChordsView inherits Rectangle {
                     accessible-label: c == 0 ? "Kapo yok" : "Kapo " + c + ". perde";
                     selected: NowState.chord-capo == c;
                     clicked => { NowState.set-capo(c); }
+                }
+            }
+            if NowState.chord-instrument == 0 && root.width < 480px: HorizontalLayout {
+                alignment: center;
+                spacing: Theme.sp-8;
+                Text {
+                    text: "Kapo";
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    text: "−";
+                    accessible-label: "Kapoyu bir perde aşağı";
+                    enabled: NowState.chord-capo > 0;
+                    clicked => { NowState.set-capo(NowState.chord-capo - 1); }
+                }
+                Text {
+                    text: NowState.chord-capo == 0 ? "Yok" : "" + NowState.chord-capo;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: max(44px, self.preferred-width);
+                }
+                ActionButton {
+                    text: "+";
+                    accessible-label: "Kapoyu bir perde yukarı";
+                    enabled: NowState.chord-capo < 7;
+                    clicked => { NowState.set-capo(NowState.chord-capo + 1); }
                 }
             }
         }
