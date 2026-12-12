@@ -320,3 +320,34 @@ impl LyricsProvider for FakeLyrics {
         Ok(Some(Lyrics::Plain("la".into())))
     }
 }
+
+/// Metadata provider whose radio has nothing to offer.
+pub struct EmptyRadioMeta;
+
+#[async_trait]
+impl MetadataProvider for EmptyRadioMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, _: &str) -> ProviderResult<Vec<Track>> {
+        Ok(vec![])
+    }
+}

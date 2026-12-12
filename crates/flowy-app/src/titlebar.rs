@@ -361,8 +361,15 @@ mod imp {
         let Some(hwnd) = hwnd_of(window) else {
             return Ok(false);
         };
-        let old = replace_proc(hwnd, wndproc as *const () as isize)?;
-        OLD_PROC.store(old, Ordering::Relaxed);
+        // Çalışırken kapatılıp yeniden açılabilir: yordam bir kez takılır, `uninstall` yalnız
+        // düzeni kaldırır (yordam sistem işlevine iletir).
+        let old = if OLD_PROC.load(Ordering::Relaxed) != 0 {
+            OLD_PROC.load(Ordering::Relaxed)
+        } else {
+            let old = replace_proc(hwnd, wndproc as *const () as isize)?;
+            OLD_PROC.store(old, Ordering::Relaxed);
+            old
+        };
         LAYOUT.with(|l| l.set(Some(layout)));
         if let Err(e) = refresh_frame(hwnd) {
             // Kurulum geri alınamasa bile yordam sistem işlevine doğrudan iletir.
@@ -379,9 +386,85 @@ mod imp {
         Ok(true)
     }
 
+    /// Flowy üst barını kaldırır: Windows başlık çubuğu geri gelir. Yaslama, kapatma ve
+    /// tepsiye küçültme Windows'un kendi iletileriyle (WM_CLOSE) çalışmayı sürdürür.
+    pub fn uninstall(window: &slint::Window) -> std::io::Result<()> {
+        if LAYOUT.with(Cell::get).is_none() {
+            return Ok(());
+        }
+        LAYOUT.with(|l| l.set(None));
+        NOTIFY.with(|n| *n.borrow_mut() = None);
+        MAX_HOVER.store(false, Ordering::Relaxed);
+        MAX_PRESSED.store(false, Ordering::Relaxed);
+        match hwnd_of(window) {
+            Some(hwnd) => refresh_frame(hwnd),
+            None => Ok(()),
+        }
+    }
+
     pub fn toggle_maximize(window: &slint::Window) {
         if let Some(h) = hwnd_of(window) {
             toggle_maximize_hwnd(h);
+        }
+    }
+}
+
+/// Flowy üst barını pencere hazır olunca (en çok ~3 sn) kurar; kurulamazsa Windows başlık
+/// çubuğu kalır ve içerik eski yerine döner.
+pub fn schedule_install(weak: slint::Weak<crate::AppWindow>, tries: u32) {
+    use slint::ComponentHandle;
+    let delay = if tries == 0 {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_millis(16)
+    };
+    slint::Timer::single_shot(delay, move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = ui.as_weak();
+        let g = ui.global::<crate::Settings>();
+        let result = install(
+            ui.window(),
+            Layout {
+                bar_h: g.get_tb_h(),
+                btn_w: g.get_tb_btn_w(),
+                btn_h: g.get_tb_btn_h(),
+                gap: g.get_tb_gap(),
+                margin: g.get_tb_margin(),
+            },
+            Box::new(move |s| {
+                if let Some(ui) = target.upgrade() {
+                    let g = ui.global::<crate::Settings>();
+                    g.set_maximized(s.maximized);
+                    g.set_max_hover(s.max_hover);
+                    g.set_max_pressed(s.max_pressed);
+                }
+            }),
+        );
+        match result {
+            Ok(true) => return,
+            Ok(false) if tries < 180 => return schedule_install(weak, tries + 1),
+            Ok(false) => crate::warn("Flowy üst barı için pencere hazır olmadı"),
+            Err(e) => crate::warn(format!("Flowy üst barı kurulamadı: {e}")),
+        }
+        g.set_titlebar(false);
+    });
+}
+
+/// Üst bar stilini çalışırken değiştirir: `flowy` true ise Flowy düğmeleri, değilse Windows
+/// başlık çubuğu. Yeniden başlatma gerekmez.
+pub fn apply_live(ui: &crate::AppWindow, flowy: bool) {
+    use slint::ComponentHandle;
+    let g = ui.global::<crate::Settings>();
+    if flowy {
+        g.set_titlebar(true);
+        schedule_install(ui.as_weak(), 0);
+    } else {
+        g.set_titlebar(false);
+        g.set_maximized(false);
+        g.set_max_hover(false);
+        g.set_max_pressed(false);
+        if let Err(e) = uninstall(ui.window()) {
+            crate::warn(format!("Windows başlık çubuğu geri yüklenemedi: {e}"));
         }
     }
 }
@@ -395,7 +478,7 @@ pub struct BarState {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{install, toggle_maximize};
+pub use imp::{install, toggle_maximize, uninstall};
 
 #[cfg(not(target_os = "windows"))]
 pub fn install(
@@ -404,6 +487,11 @@ pub fn install(
     _on_state: Box<dyn Fn(BarState)>,
 ) -> std::io::Result<bool> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn uninstall(_window: &slint::Window) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]

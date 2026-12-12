@@ -10,6 +10,7 @@ pub mod meta;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+pub mod restart;
 mod selection;
 pub mod titlebar;
 pub mod update;

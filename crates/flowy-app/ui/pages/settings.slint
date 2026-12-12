@@ -361,31 +361,6 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            if SettingsState.restart-needed: Rectangle {
-                border-radius: Theme.r-card;
-                background: Theme.accent.with-alpha(0.14);
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.4);
-                HorizontalLayout {
-                    padding: Theme.sp-12;
-                    padding-left: Theme.sp-16;
-                    spacing: Theme.sp-12;
-                    Text {
-                        text: "Bazı değişiklikler yeniden başlatınca uygulanacak.";
-                        font-size: Theme.fs-13;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
-                    }
-                    PillButton {
-                        text: "Şimdi yeniden başlat";
-                        primary: true;
-                        clicked => { SettingsState.restart(); }
-                    }
-                }
-            }
-
             // --- Performans hazır ayarları ---
             VerticalLayout {
                 spacing: 2px;
@@ -634,7 +609,7 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(0);
                         label: "Pencere zemini";
                         // Zemin uygulanamadıysa (Windows 10 gibi) etkin olan düz zemin gösterilir.
-                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : SettingsState.backdrop-failed ? "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor." : "Windows 11 Mica veya Acrylic. Yeniden başlatınca uygulanır.";
+                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : SettingsState.backdrop-failed ? "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor." : "Windows 11 Mica veya Acrylic.";
                         Chip {
                             text: "Kapalı";
                             selected: SettingsState.backdrop == 0 || SettingsState.backdrop-failed;
@@ -655,7 +630,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "titlebar";
                         eyebrow: root.eyebrow(0);
                         label: "Üst bar";
-                        hint: "Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu. Yeniden başlatınca uygulanır.";
+                        hint: "Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu.";
                         Chip {
                             text: "Flowy";
                             selected: SettingsState.titlebar == 0;
@@ -865,7 +840,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "image-cache";
                         eyebrow: root.eyebrow(4);
                         label: "Görsel önbellek boyutu";
-                        hint: "Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar. Disk sınırı yeniden başlatınca uygulanır.";
+                        hint: "Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar.";
                         for p[i] in ["Küçük · 64 MB", "Orta · 300 MB", "Büyük · 1 GB"]: Chip {
                             text: p;
                             selected: SettingsState.image-cache == i;
@@ -1008,7 +983,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "render";
                         eyebrow: root.eyebrow(7);
                         label: "Çizim";
-                        hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda görsel efektler kapalıdır. Yeniden başlatma ister." : "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Yeniden başlatma ister.";
+                        hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda görsel efektler kapalıdır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur." : "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.";
                         Chip {
                             text: "OpenGL";
                             selected: !SettingsState.light-mode;

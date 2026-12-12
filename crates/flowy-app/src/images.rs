@@ -256,6 +256,7 @@ pub struct ImageResult {
 #[derive(Clone)]
 pub struct ImageLoader {
     tx: Sender<Job>,
+    limits: Sender<u64>,
 }
 
 impl ImageLoader {
@@ -270,6 +271,7 @@ impl ImageLoader {
     ) -> (ImageLoader, ThumbLoader) {
         let (tx, rx) = unbounded::<Job>();
         let (ttx, trx) = bounded::<ThumbJob>(THUMB_QUEUE);
+        let (limits, limit_rx) = unbounded();
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
         let scale_milli = Arc::new(AtomicU32::new(1000));
@@ -277,7 +279,13 @@ impl ImageLoader {
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
-                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(disk_limit));
+                let cache = ImageCache::new(dir, MEM_LIMIT);
+                let first = limit_rx.try_iter().last().unwrap_or(disk_limit);
+                let cache = Arc::new(cache.with_disk_limit(first));
+                let prune_cache = cache.clone();
+                let _ = std::thread::Builder::new()
+                    .name("flowy-image-prune".into())
+                    .spawn(move || apply_disk_limits(&prune_cache, limit_rx));
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
                     let (cache, trx, tgen, on_thumb, tscale) = (
@@ -294,7 +302,7 @@ impl ImageLoader {
                 run(&cache, &rx, &on_done);
             });
         (
-            ImageLoader { tx },
+            ImageLoader { tx, limits },
             ThumbLoader {
                 tx: ttx,
                 generation,
@@ -303,12 +311,24 @@ impl ImageLoader {
         )
     }
 
+    /// Disk sınırını arka planda uygular; aşıldıysa en eski görseller silinir.
+    pub fn set_disk_limit(&self, bytes: u64) {
+        let _ = self.limits.send(bytes);
+    }
+
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {
         let _ = self.tx.send(Job {
             key: key.to_string(),
             url: url.to_string(),
             kind,
         });
+    }
+}
+
+/// Tek iş parçacığı biriken sınır değişikliklerinden yalnız sonuncusunu uygular.
+fn apply_disk_limits(cache: &ImageCache, limits: Receiver<u64>) {
+    while let Ok(first) = limits.recv() {
+        cache.set_disk_limit(limits.try_iter().last().unwrap_or(first));
     }
 }
 
@@ -557,5 +577,19 @@ mod tests {
         assert!(img.pixels().all(|p| p[3] == 255));
         round_corners(&mut img, 100);
         assert_eq!(img.get_pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn last_queued_disk_limit_wins() {
+        let path = std::env::temp_dir().join(format!("flowy-image-limit-{}", std::process::id()));
+        let cache = ImageCache::new(path, MEM_LIMIT);
+        let (tx, rx) = unbounded();
+        tx.send(100).unwrap();
+        tx.send(10_000).unwrap();
+        drop(tx);
+
+        apply_disk_limits(&cache, rx);
+
+        assert_eq!(cache.disk_limit(), 10_000);
     }
 }

@@ -44,6 +44,7 @@ use crate::images::ThumbLoader;
 use crate::meta::{Meta, guarded};
 use crate::prefs::{ImageCacheSize, Preset};
 use crate::selection::Selection;
+use crate::window::{Backdrop, BackdropResult};
 use crate::{
     AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
     MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
@@ -206,6 +207,10 @@ pub struct PagesCtl {
     palette_gen: u64,
     search_timer: slint::Timer,
     palette_timer: slint::Timer,
+    /// Çizim arka ucu ayarı değişince 600 ms sonra otomatik yeniden başlatır.
+    restart_timer: slint::Timer,
+    restart_gate: crate::restart::RestartGate,
+    restart_clock: std::time::Instant,
     home_loaded: Option<std::time::Instant>,
     home_loading: bool,
     /// Son başarılı ana sayfa yanıtı: önbellek tazeyken "Son çalınanlar" yeniden kurulurken kullanılır.
@@ -443,6 +448,9 @@ impl PagesCtl {
             palette_gen: 0,
             search_timer: slint::Timer::default(),
             palette_timer: slint::Timer::default(),
+            restart_timer: slint::Timer::default(),
+            restart_gate: crate::restart::RestartGate::new(false),
+            restart_clock: std::time::Instant::now(),
             home_loaded: None,
             home_loading: false,
             home_remote: Vec::new(),
@@ -1474,6 +1482,8 @@ impl PagesCtl {
         d.set_has_art(false);
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
+        d.set_can_smart(false);
+        d.set_smart_shuffle(false);
         d.set_selectable(false);
         self.local_view = None;
         self.clear_playlist_selection();
@@ -1678,6 +1688,25 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
+        // Akıllı karıştırma yalnız yerel çalma listelerinde (öneri kalıcı eklenebilsin diye).
+        let smart_key = match &self.detail_source {
+            Some(QueueSource::Playlist(k)) if local => Some(k.clone()),
+            _ => None,
+        };
+        d.set_can_smart(smart_key.is_some());
+        if let Some(key) = smart_key {
+            let seq = self.route_gen;
+            self.store(move |st| {
+                let on = st.smart_shuffle(&key).unwrap_or(false);
+                post_pages(move |p| {
+                    if seq == p.route_gen
+                        && let Some(ui) = p.ui()
+                    {
+                        ui.global::<DetailState>().set_smart_shuffle(on);
+                    }
+                });
+            });
+        }
         d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         d.set_eyebrow(vm.eyebrow.into());
@@ -1769,6 +1798,24 @@ impl PagesCtl {
             start: index,
             source,
         });
+    }
+
+    /// Yerel listede "Akıllı karıştırma"yı açar/kapatır; çekirdek kaydeder ve çalan listeye uygular.
+    fn toggle_smart_shuffle(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let Some(QueueSource::Playlist(key)) = self.detail_source.clone() else {
+            return;
+        };
+        if !d.get_can_smart() {
+            return;
+        }
+        let on = !d.get_smart_shuffle();
+        d.set_smart_shuffle(on);
+        self.send(AppCommand::SetSmartShuffle { playlist: key, on });
+        if on && !ui.global::<AppState>().get_now().shuffle {
+            toast("Akıllı karıştırma açık: karıştırma açıkken öneriler eklenir");
+        }
     }
 
     fn toggle_pin(&mut self) {
@@ -2624,6 +2671,12 @@ impl PagesCtl {
                     }
                 }
             }
+            CoreEvent::PlaylistChanged { playlist } => {
+                // Öneri listeye eklendi: açık liste sayfası yenilenir.
+                if self.route.0 == Page::Playlist && self.route.1 == *playlist {
+                    self.reload_detail();
+                }
+            }
             CoreEvent::Lyrics(l) => {
                 self.lyrics.on_event(l.clone());
                 self.apply_lyrics();
@@ -2685,8 +2738,8 @@ impl PagesCtl {
         });
     }
 
-    /// Hazır ayarı uygular: alt ayarları yazar ve kaydeder. Pencere zemini değiştiyse yeniden
-    /// başlatma istenir; görsel önbelleğin disk sınırı bir sonraki açılışta uygulanır.
+    /// Hazır ayarı uygular: alt ayarları yazar, kaydeder ve hepsini hemen uygular (pencere
+    /// zemini ve görsel önbelleğin disk sınırı dahil); yeniden başlatma gerekmez.
     fn apply_preset(&mut self, preset: Preset) {
         let Some(ui) = self.ui() else { return };
         let Some(v) = preset.values() else {
@@ -2703,9 +2756,8 @@ impl PagesCtl {
         ui.global::<Settings>().set_transparency(v.transparency);
         self.persist(keys::TRANSPARENCY, v.transparency);
         if old.backdrop != v.backdrop {
-            ui.global::<SettingsState>().set_backdrop(v.backdrop);
+            self.set_backdrop_live(&ui, v.backdrop);
             self.persist(keys::BACKDROP, backdrop_value(v.backdrop).to_string());
-            self.restart_needed();
         }
         self.set_cover_bg(v.cover_background);
         self.set_image_cache(v.image_cache);
@@ -2763,6 +2815,8 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         ui.global::<SettingsState>().set_image_cache(size.index());
         self.art.set_limit(size.ui_bytes());
+        // Disk sınırı hemen uygulanır; aşıldıysa en eski kapaklar silinir.
+        with_shell(|sh| sh.set_image_disk_limit(size.disk_bytes()));
         self.persist(keys::IMAGE_CACHE, size.as_str().to_string());
         self.refresh_preset(&ui);
     }
@@ -2789,10 +2843,15 @@ impl PagesCtl {
                 return;
             }
             let prefs = load_ui_prefs(st);
+            let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
+            let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 apply_ui_prefs(&ui, &prefs);
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
+                with_shell(|sh| sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes()));
+                p.set_backdrop_live(&ui, prefs.perf.backdrop);
+                p.set_titlebar_live(&ui, 0);
                 let sp = shell_prefs(&prefs, ui.global::<Settings>().get_light_mode());
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
@@ -2803,7 +2862,9 @@ impl PagesCtl {
                     ui.global::<SettingsState>().set_sleep(0);
                 }
                 p.load_settings();
-                p.restart_needed();
+                // Hafif mod varsayılana döndüyse (gerekirse) kısa bir bekleyişten sonra yeniden
+                // başlar; diğer her şey canlı uygulandı.
+                p.renderer_changed(light, gl_failed);
                 toast("Ayarlar varsayılana döndü");
             });
         });
@@ -2870,10 +2931,66 @@ impl PagesCtl {
         });
     }
 
-    fn restart_needed(&self) {
-        if let Some(ui) = self.ui() {
-            ui.global::<SettingsState>().set_restart_needed(true);
+    /// Pencere zemini çalışırken değişir (yeniden başlatma yok).
+    fn set_backdrop_live(&mut self, ui: &AppWindow, index: i32) {
+        ui.global::<SettingsState>().set_backdrop(index);
+        let kind = Backdrop::parse(backdrop_value(index));
+        let light = ui.global::<Settings>().get_light_mode()
+            || ui.global::<SettingsState>().get_light_mode();
+        if light {
+            // Hafif mod (yazılım çizimi) zemin efektini kullanmaz.
+            return;
         }
+        let transparent = match crate::window::apply_backdrop_live(ui.window(), kind) {
+            BackdropResult::Applied => {
+                ui.global::<SettingsState>().set_backdrop_failed(false);
+                kind != Backdrop::None
+            }
+            BackdropResult::NotReady => false,
+            BackdropResult::Failed(e) => {
+                warn(format!("pencere zemini uygulanamadı: {e}"));
+                ui.global::<SettingsState>().set_backdrop_failed(true);
+                false
+            }
+        };
+        ui.global::<Settings>().set_backdrop_active(transparent);
+    }
+
+    /// Üst bar stili çalışırken değişir: 0 Flowy düğmeleri, 1 Windows başlık çubuğu.
+    fn set_titlebar_live(&mut self, ui: &AppWindow, index: i32) {
+        ui.global::<SettingsState>().set_titlebar(index);
+        crate::titlebar::apply_live(ui, index != 1);
+    }
+
+    /// Çizim arka ucu (hafif mod / OpenGL) ayarı değişti. Yalnız bu ayar yeniden başlatma ister:
+    /// hiçbir şey sorulmaz, değişiklikten 600 ms sonra (ardışık basışlar tek sayılır, eski değere
+    /// dönülürse hiç) uygulama kendini yeniden başlatır.
+    fn renderer_changed(&mut self, light: bool, gl_failed: bool) {
+        self.restart_gate
+            .change(light || gl_failed, self.restart_clock.elapsed());
+        if !self.restart_gate.pending() {
+            self.restart_timer.stop();
+            return;
+        }
+        self.restart_timer.start(
+            slint::TimerMode::SingleShot,
+            crate::restart::RESTART_DEBOUNCE,
+            || with_pages(|p| p.fire_restart()),
+        );
+    }
+
+    fn fire_restart(&mut self) {
+        if !self.restart_gate.due(self.restart_clock.elapsed()) {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        toast("Yeniden başlatılıyor…");
+        ui.global::<SettingsState>().invoke_restart();
+    }
+
+    /// Açılışta çalışan çizim arka ucu (hafif mod ya da OpenGL geri düşüşü = yazılım).
+    pub fn set_renderer_baseline(&mut self, software: bool) {
+        self.restart_gate = crate::restart::RestartGate::new(software);
     }
 
     fn clear_cache(&self) {
@@ -2901,7 +3018,7 @@ impl PagesCtl {
 }
 
 /// Uygulamayı aynı bağımsız değişkenlerle yeniden başlatır (`--software-fallback` ve
-/// `--demo-play` hariç) ve bu süreci kapatır.
+/// `--demo-play` hariç) ve bu süreci kapatır. Yeni süreç açılamazsa pencere açık kalır.
 pub fn restart_app() {
     // "Kapatınca kur" bekliyorsa kurulum şimdi yapılır ve yardımcı uygulamayı yeniden açar.
     if crate::update::restart_via_installer() {
@@ -2923,21 +3040,28 @@ pub fn restart_app() {
         }
         args.push(a);
     }
-    // Yeni süreç, bu süreç kuyruğu kaydedip bekleyen ayar yazılarını bitirdikten sonra
-    // (main::on_exit) açılır: önceki oturumun kaydını okumaz.
-    *RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()) = Some((exe, args));
+    // Yeni süreç eski pid'in bitmesini bekleyip kilidi alır (restart.rs).
+    let mut resume = false;
+    with_shell(|sh| resume = sh.is_playing());
+    let args = crate::restart::relaunch_args(args, std::process::id(), resume);
+    // Yeni süreç hemen açılır ama `--yeniden-baslat <pid>` ile bu sürecin bitmesini bekler:
+    // kuyruk ve ayarlar bu süreç kapanırken yazılır, yeni süreç sonrasını okur.
+    let mut child = match crate::restart::spawn(&exe, args) {
+        Ok(c) => c,
+        Err(e) => {
+            crate::warn(format!("yeniden başlatılamadı: {e}"));
+            toast("Yeniden başlatılamadı");
+            return;
+        }
+    };
+    crate::restart::set_restarting(true);
     if slint::quit_event_loop().is_err() {
-        RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take();
+        crate::restart::set_restarting(false);
+        // Bu süreç kapanmayacak: bekleyen yeni süreç ikinci örnek olmasın.
+        let _ = child.kill();
+        let _ = child.wait();
         toast("Yeniden başlatılamadı");
     }
-}
-
-type Relaunch = (std::path::PathBuf, Vec<String>);
-static RELAUNCH: std::sync::Mutex<Option<Relaunch>> = std::sync::Mutex::new(None);
-
-/// Kapanışta açılacak yeni süreç (Ayarlar'dan yeniden başlatma), varsa.
-pub fn take_relaunch() -> Option<Relaunch> {
-    RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
 fn wire(ui: &AppWindow) {
@@ -3098,6 +3222,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
+    d.on_toggle_smart_shuffle(|| with_pages(|p| p.toggle_smart_shuffle()));
     d.on_retry(|| {
         with_pages(|p| {
             if !p.retry_core() {
@@ -3191,42 +3316,46 @@ fn wire(ui: &AppWindow) {
     st.on_set_backdrop(|i| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
-                ui.global::<SettingsState>().set_backdrop(i);
+                p.set_backdrop_live(&ui, i);
                 p.refresh_preset(&ui);
             }
             p.persist(keys::BACKDROP, backdrop_value(i).to_string());
-            p.restart_needed();
         })
     });
     st.on_set_preload(|on| with_pages(|p| p.set_preload(on)));
     st.on_set_titlebar(|i| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
-                ui.global::<SettingsState>().set_titlebar(i);
+                p.set_titlebar_live(&ui, i);
             }
             p.persist(
                 keys::TITLEBAR,
                 if i == 1 { "windows" } else { "flowy" }.to_string(),
             );
-            p.restart_needed();
         })
     });
     st.on_set_light_mode(|on| {
         with_pages(|p| {
+            let mut gl_failed = false;
             if let Some(ui) = p.ui() {
-                ui.global::<SettingsState>().set_light_mode(on);
+                let st = ui.global::<SettingsState>();
+                st.set_light_mode(on);
+                gl_failed = st.get_gl_failed();
             }
             p.persist(keys::LIGHT_MODE, on);
-            p.restart_needed();
+            p.renderer_changed(on, gl_failed);
         })
     });
     st.on_reset_gl(|| {
         with_pages(|p| {
+            let mut light = false;
             if let Some(ui) = p.ui() {
-                ui.global::<SettingsState>().set_gl_failed(false);
+                let st = ui.global::<SettingsState>();
+                st.set_gl_failed(false);
+                light = st.get_light_mode();
             }
             p.persist(keys::GL_FAILED, false);
-            p.restart_needed();
+            p.renderer_changed(light, false);
         })
     });
     st.on_set_private(|on| {

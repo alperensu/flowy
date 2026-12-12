@@ -68,6 +68,19 @@ pub enum AppCommand {
     SetSkipSilence(bool),
     /// Asks for a `CoreEvent::AudioSettings` with the current values (send once at startup).
     RequestAudioSettings,
+    /// Smart shuffle on or off for a playlist (`playlist` as in `QueueSource::Playlist`, e.g.
+    /// `local:3`). Persisted per playlist; applies at once when that playlist is playing.
+    SetSmartShuffle {
+        playlist: String,
+        on: bool,
+    },
+    /// Adds a recommendation from the displayed queue revision to its local playlist.
+    AcceptRecommendation {
+        revision: u64,
+        index: usize,
+    },
+    /// "Bunu önerme": removes a recommended track from the queue and never suggests it again.
+    RejectRecommendation(Track),
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     /// Removes rows of the queue as of `revision`; `op_id` (chosen by the caller) names the
@@ -157,6 +170,8 @@ pub struct NowPlaying {
     /// Where the queue came from (album, playlist...); `None` when nothing is queued.
     /// The UI compares it with the open page to make its play button pause/resume.
     pub source: Option<QueueSource>,
+    /// The track is a smart-shuffle recommendation ("Öneri").
+    pub recommended: bool,
 }
 
 // `NowPlaying` is the largest variant; events are moved once per change, boxing it would only
@@ -175,6 +190,13 @@ pub enum CoreEvent {
         tracks: Vec<Track>,
         manual: usize,
         revision: u64,
+        /// Row for row: is the upcoming track a smart-shuffle recommendation?
+        recommended: Vec<bool>,
+    },
+    /// Tracks were added to a local playlist outside the playlist page (a recommendation was
+    /// accepted); `playlist` is its key, e.g. `local:3`.
+    PlaylistChanged {
+        playlist: String,
     },
     /// The `RemoveUpcomingGroup` named `op_id` was applied and removed `count` rows; it can
     /// be undone once with `RestoreUpcomingGroup`.

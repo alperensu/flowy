@@ -18,6 +18,8 @@ export struct NowPlayingView {
     liked: bool,
     playing: bool,
     shuffle: bool,
+    // Akıllı karıştırmanın önerdiği parça ("✦ Öneri").
+    recommended: bool,
     // 0 kapalı, 1 tümü, 2 tek şarkı
     repeat: int,
     volume: float,
@@ -39,6 +41,8 @@ export struct QueueItem {
     artists: [ArtistLink],
     art: image,
     art-url: string,
+    // Akıllı karıştırma önerisi ("✦ Öneri"): satırda "Listeye ekle" ve "Bunu önerme" vardır.
+    recommended: bool,
 }
 
 // Şarkı satırı (tablolar, arama sonuçları, kuyruk). `art` tembel yüklenir: satır görünür
@@ -171,6 +175,8 @@ export global AppState {
     callback go-back();
     callback queue-move(int, int);
     callback queue-remove(int);
+    callback queue-accept-recommendation(int);
+    callback queue-reject-recommendation(int);
     callback queue-clear();
     callback queue-select(int, bool, bool);
     callback queue-select-all();
@@ -317,6 +323,10 @@ export global DetailState {
     in-out property <int> sort-field;
     in-out property <bool> sort-descending;
     in-out property <bool> can-radio;
+    // Akıllı karıştırma: yerel çalma listelerinde karıştır düğmesinin yanında açılır.
+    in-out property <bool> can-smart;
+    in-out property <bool> smart-shuffle;
+    callback toggle-smart-shuffle();
     // Sayfanın kaynağı şu an kuyrukta (çalıyor ya da duraklatılmış): "Çal" düğmesi
     // duraklat/devam eder.
     in-out property <bool> source-active;
@@ -389,12 +399,11 @@ export global SettingsState {
     in-out property <bool> normalize;
     in-out property <bool> light-mode;
     in-out property <int> backdrop: 0;
-    // Üst bar: 0 Flowy, 1 Windows (yeniden başlatınca).
+    // Üst bar: 0 Flowy, 1 Windows (hemen uygulanır).
     in-out property <int> titlebar: 0;
     in-out property <bool> gl-failed;
     // Seçili Mica/Acrylic zemini bu oturumda uygulanamadı (düz zemin etkin).
     in-out property <bool> backdrop-failed;
-    in-out property <bool> restart-needed;
     in-out property <bool> private-session;
     in-out property <bool> search-personalize: true;
     in-out property <int> sleep: 0;

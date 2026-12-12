@@ -56,6 +56,7 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
         repeat: repeat_index(np.repeat),
         volume: np.volume,
         liked: np.liked,
+        recommended: np.recommended,
         duration_text: format_ms(0),
         ..Default::default()
     };
@@ -290,6 +291,8 @@ pub struct Shell {
     queue_revision: u64,
     queue_tracks: Vec<Track>,
     queue_manual: usize,
+    /// Sıradakiler satır satır: akıllı karıştırma önerisi mi.
+    queue_recommended: Vec<bool>,
     /// Gönderilmiş toplu silmelerin işlem kimlikleri. "Geri al" yalnız çekirdeğin o işlem için
     /// `QueueRemoved` onayıyla gösterilir; `QueueRemoveRejected` kimliği atar.
     pending_queue_ops: std::collections::HashSet<u64>,
@@ -361,6 +364,7 @@ impl Shell {
             queue_revision: 0,
             queue_tracks: Vec::new(),
             queue_manual: 0,
+            queue_recommended: Vec::new(),
             pending_queue_ops: std::collections::HashSet::new(),
             next_queue_op: 0,
             ui: ui.as_weak(),
@@ -395,6 +399,13 @@ impl Shell {
             cover_accent: DEFAULT_ACCENT,
         };
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
+    }
+
+    /// Görsel önbelleğinin disk sınırını canlı değiştirir.
+    pub fn set_image_disk_limit(&self, bytes: u64) {
+        if let Some(images) = &self.images {
+            images.set_disk_limit(bytes);
+        }
     }
 
     pub fn set_images(&mut self, loader: ImageLoader) {
@@ -738,6 +749,36 @@ impl Shell {
         self.send(AppCommand::SetRepeat(next_repeat(cur)));
     }
 
+    /// Çalma sürüyor mu (yeniden başlatmadan sonra sürdürmek için).
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Kuyruktaki önerilen satır `index`: listeye kalıcı ekler.
+    pub fn accept_recommendation(&self, index: usize) {
+        if self.queue_recommended.get(index) == Some(&true) {
+            self.send(AppCommand::AcceptRecommendation {
+                revision: self.queue_revision,
+                index,
+            });
+        }
+    }
+
+    /// Kuyruktaki önerilen satır `index`: kuyruktan çıkarır ve bir daha önermez.
+    pub fn reject_recommendation(&self, index: usize) {
+        if let Some(t) = self.recommended_at(index) {
+            self.send(AppCommand::RejectRecommendation(t));
+        }
+    }
+
+    fn recommended_at(&self, index: usize) -> Option<Track> {
+        if self.queue_recommended.get(index).copied() == Some(true) {
+            self.queue_tracks.get(index).cloned()
+        } else {
+            None
+        }
+    }
+
     pub fn toggle_shuffle(&self) {
         let cur = self.state(|s| s.get_now().shuffle).unwrap_or(false);
         self.send(AppCommand::SetShuffle(!cur));
@@ -803,6 +844,7 @@ impl Shell {
                 tracks,
                 manual,
                 revision,
+                recommended,
             } => {
                 self.queue_size = tracks.len();
                 self.queue_revision = revision;
@@ -815,10 +857,13 @@ impl Shell {
                 }
                 self.queue_manual = manual.min(tracks.len());
                 self.queue_tracks = tracks.clone();
+                self.queue_recommended = recommended.clone();
                 self.clear_queue_selection();
                 let items: Vec<QueueItem> = tracks
                     .iter()
-                    .map(|t| QueueItem {
+                    .enumerate()
+                    .map(|(i, t)| QueueItem {
+                        recommended: recommended.get(i).copied().unwrap_or(false),
                         title: crate::pages::ui_text(&t.title),
                         artist: crate::pages::ui_text(&t.artist_line()),
                         artists: crate::pages::artist_links(&t.artists),
@@ -859,6 +904,8 @@ impl Shell {
                 self.undo_toasts.retain(|t| t.queue_op != Some(op_id));
                 self.publish_undo_toast();
             }
+            // Sayfalar tarafında (pages::controller).
+            CoreEvent::PlaylistChanged { .. } => {}
             CoreEvent::LikedChanged { key, liked } => {
                 self.state(|s| {
                     let mut now = s.get_now();

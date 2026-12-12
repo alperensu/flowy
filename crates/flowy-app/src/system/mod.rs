@@ -100,9 +100,25 @@ pub(super) fn single_instance(data_dir_override: bool) -> bool {
     !single::enforce(data_dir_override) || single::acquire()
 }
 
-/// Kendini yeniden başlatmadan önce kilidi bırakır.
-pub(super) fn release_single_instance() {
-    single::release();
+/// `--yeniden-baslat <pid>` ile açılan süreç: eski sürecin bitmesini bekler, sonra tek örnek
+/// kilidini yeniden deneyerek alır. Devir başarısızsa çağıran açılışı durdurur.
+pub(super) fn handover_after_restart(old_pid: u32, data_dir_override: bool) -> bool {
+    let r = flowy_app::restart::handover(
+        |t| single::wait_for_process_exit(old_pid, t),
+        || !single::enforce(data_dir_override) || single::try_acquire_quiet(),
+        std::thread::sleep,
+    );
+    if r.locked {
+        return true;
+    }
+    if !r.old_exited {
+        warn("yeniden başlatma: eski süreç 10 sn içinde kapanmadı");
+    } else {
+        warn("yeniden başlatma: tek örnek kilidi alınamadı");
+    }
+    // Sessizce çıkma: var olan örneği öne getir (ona haber verir) ve çık; kilit bu arada
+    // boşaldıysa normal açılışa devam et.
+    single_instance(data_dir_override)
 }
 
 /// Özel başlık çubuğunun kapat düğmesi: pencereye WM_CLOSE gönderir, böylece tepsiye küçültme

@@ -10,6 +10,7 @@ mod listening;
 mod schema;
 mod scrobble_queue;
 mod settings;
+mod smart;
 mod stats;
 mod taste;
 mod worker;

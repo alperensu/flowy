@@ -115,7 +115,7 @@ pub struct ImageCache {
     dir: PathBuf,
     allowed_hosts: Vec<String>,
     allow_http: bool,
-    disk_limit: u64,
+    disk_limit: AtomicU64,
     writes: AtomicU64,
     gate: DecodeGate,
     failed: Mutex<HashMap<String, Instant>>,
@@ -132,7 +132,7 @@ impl ImageCache {
                 .map(|h| h.to_string())
                 .collect(),
             allow_http: false,
-            disk_limit: DEFAULT_DISK_LIMIT,
+            disk_limit: AtomicU64::new(DEFAULT_DISK_LIMIT),
             writes: AtomicU64::new(0),
             gate: DecodeGate {
                 free: Mutex::new(MAX_CONCURRENT_DECODES),
@@ -157,13 +157,23 @@ impl ImageCache {
     }
 
     /// Sets the disk budget in bytes (default 300 MiB). A smaller budget prunes right away.
-    pub fn with_disk_limit(mut self, bytes: u64) -> ImageCache {
-        let shrink = bytes < self.disk_limit;
-        self.disk_limit = bytes;
+    pub fn with_disk_limit(self, bytes: u64) -> ImageCache {
+        let shrink = bytes < self.disk_limit();
+        self.disk_limit.store(bytes, Ordering::Relaxed);
         if shrink {
             let _ = self.prune_disk();
         }
         self
+    }
+
+    /// Changes the disk budget of a running cache and evicts down to it right away.
+    pub fn set_disk_limit(&self, bytes: u64) {
+        self.disk_limit.store(bytes, Ordering::Relaxed);
+        let _ = self.prune_disk();
+    }
+
+    pub fn disk_limit(&self) -> u64 {
+        self.disk_limit.load(Ordering::Relaxed)
     }
 
     /// Allows plain `http://` URLs (and redirects to them). Off by default;
@@ -203,10 +213,11 @@ impl ImageCache {
                 files.push((modified, meta.len(), entry.path()));
             }
         }
-        if total > self.disk_limit {
+        let limit = self.disk_limit();
+        if total > limit {
             files.sort_by_key(|(modified, _, _)| *modified);
             for (_, len, path) in files {
-                if total <= self.disk_limit {
+                if total <= limit {
                     break;
                 }
                 if std::fs::remove_file(&path).is_ok() {

@@ -66,6 +66,12 @@ export component NowPlayingPage inherits Rectangle {
                     color: Theme.text;
                     overflow: elide;
                 }
+                if AppState.now.recommended: Text {
+                    text: "✦ Öneri";
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.accent;
+                }
                 ArtistLinks {
                     artists: AppState.now.artists;
                     fallback: AppState.now.artist;

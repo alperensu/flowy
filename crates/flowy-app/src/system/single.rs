@@ -11,7 +11,8 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, ResetEvent, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateMutexW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, ResetEvent, SetEvent,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::PCWSTR;
@@ -123,12 +124,52 @@ pub(super) fn acquire() -> bool {
     }
 }
 
-/// Yeniden başlatmadan önce (yazılım çizimi) kilidi bırakır.
-pub(super) fn release() {
-    let h = HELD.swap(0, Ordering::Relaxed);
-    if h != 0 {
-        // SAFETY: CreateMutexW'nin döndürdüğü tutamaç, bir kez kapatılır.
-        let _ = unsafe { CloseHandle(HANDLE(h as _)) };
+/// Yeniden başlatma devrinde kilidi sessizce dener: kilit başkasındaysa ilk örneği uyarmaz
+/// (`SetEvent` yok), tutamacı bırakır ve `false` döner.
+pub(super) fn try_acquire_quiet() -> bool {
+    let (event, _) = activation_event();
+    let name = wide(MUTEX_NAME);
+    // SAFETY: NUL sonlu sabit ad; GetLastError hemen ardından okunur.
+    let (handle, exists) = unsafe {
+        let h = CreateMutexW(None, false, PCWSTR(name.as_ptr()));
+        (h, GetLastError() == ERROR_ALREADY_EXISTS)
+    };
+    match handle {
+        Ok(h) if exists => {
+            // SAFETY: az önce açılan kendi mutex tutamacımız.
+            let _ = unsafe { CloseHandle(h) };
+        }
+        Ok(h) => {
+            HELD.store(h.0 as isize, Ordering::Relaxed);
+            if let Some(event) = event {
+                listen(event);
+            }
+            return true;
+        }
+        Err(e) => {
+            warn(format!("tek örnek kilidi alınamadı: {e}"));
+            // Çakışma değil, API hatası: acquire() gibi açılışı engelleme.
+            return true;
+        }
+    }
+    if let Some(event) = event {
+        // SAFETY: dinlemeye başlamadan önce açtığımız kendi olay tutamacımız.
+        let _ = unsafe { CloseHandle(event) };
+    }
+    false
+}
+
+/// `pid` süreci en çok `timeout` içinde bitti mi (ya da hiç açılamadı: yok sayılır)?
+pub(super) fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
+    // SAFETY: yalnız SYNCHRONIZE hakkıyla açılan tutamaç, bir kez kapatılır.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return true;
+        };
+        let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+        let r = WaitForSingleObject(h, ms);
+        let _ = CloseHandle(h);
+        r == WAIT_OBJECT_0
     }
 }
 

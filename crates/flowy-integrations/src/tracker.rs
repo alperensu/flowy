@@ -162,6 +162,7 @@ pub(crate) mod tests {
             liked: false,
             private_session: private,
             source: None,
+            recommended: false,
         }
     }
 

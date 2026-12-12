@@ -39,6 +39,7 @@ fn np(track: Option<Track>, liked: bool) -> NowPlaying {
         liked,
         private_session: false,
         source: None,
+        recommended: false,
     }
 }
 

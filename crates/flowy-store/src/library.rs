@@ -170,6 +170,10 @@ impl Store {
                 format!("playlist.sort.{id}")
             ],
         )?;
+        tx.execute(
+            "DELETE FROM smart_shuffle WHERE playlist_key = ?1",
+            params![format!("local:{id}")],
+        )?;
         tx.commit()?;
         Ok(())
     }
