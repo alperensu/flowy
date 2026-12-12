@@ -240,3 +240,35 @@ fn undo_with_duplicate_tracks_anchors_on_the_exact_neighbour() {
     q.restore_upcoming(&items, false);
     assert_eq!(q.upcoming().len(), 6);
 }
+
+#[test]
+fn restoring_a_snapshot_never_reuses_entry_ids() {
+    let mut q = Queue::with_seed(1);
+    q.add_last(track("a"));
+    q.add_last(track("b"));
+    let snapshot = q.clone();
+    q.add_last(track("p")); // preview-time ids move the counter on
+    q.add_last(track("x"));
+    let floor = q.next_entry_id();
+    q = snapshot;
+    q.raise_entry_id_floor(floor);
+    q.add_last(track("y"));
+    q.add_last(track("z"));
+    let all = q.upcoming_ids();
+    let unique: std::collections::HashSet<_> = all.iter().collect();
+    assert_eq!(unique.len(), all.len());
+    assert!(all[2] >= floor && all[3] >= floor);
+}
+
+#[test]
+fn undo_does_not_bring_back_a_row_that_is_now_playing() {
+    let mut q = Queue::with_seed(1);
+    q.add_last(track("x"));
+    q.add_last(track("y"));
+    let items = q.describe_removal(&[0]);
+    q.remove_upcoming_group(&[0]);
+    q.restore_upcoming(&items, true); // x is back and plays now
+    assert_eq!(q.next().map(|t| t.id), Some("x".to_string()));
+    q.restore_upcoming(&items, false); // replayed stale undo
+    assert_eq!(ids(&q.upcoming()), ["y"]);
+}

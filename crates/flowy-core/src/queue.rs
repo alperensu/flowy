@@ -65,6 +65,9 @@ pub struct Queue {
     ids: Vec<u64>,
     /// Next stable entry id; ids are never reused within a queue.
     next_id: u64,
+    /// Entry ids that left the upcoming list by being played (current or history); an undo
+    /// must not bring those back.
+    played: HashSet<u64>,
     /// Context indices the user removed from the upcoming list; kept out of rebuilt orders.
     removed: HashSet<usize>,
     history: Vec<(Track, Option<usize>)>,
@@ -101,6 +104,7 @@ impl Queue {
             manual: VecDeque::new(),
             ids: vec![],
             next_id: 0,
+            played: HashSet::new(),
             removed: HashSet::new(),
             history: vec![],
             repeat: RepeatMode::Off,
@@ -144,6 +148,7 @@ impl Queue {
         self.ids = tracks.iter().map(|_| self.fresh_id()).collect();
         self.tracks = tracks;
         self.cur = Some(self.tracks[start].clone());
+        self.played.insert(self.ids[start]);
         self.cur_idx = Some(start);
         self.rebuild_order(Some(start));
     }
@@ -172,6 +177,17 @@ impl Queue {
             None => self.next_ctx = 0,
         }
         self.order = perm;
+    }
+
+    /// Next entry id to be handed out.
+    pub fn next_entry_id(&self) -> u64 {
+        self.next_id
+    }
+
+    /// Makes sure ids below `floor` are never handed out again (after swapping in a saved
+    /// queue whose counter is behind).
+    pub fn raise_entry_id_floor(&mut self, floor: u64) {
+        self.next_id = self.next_id.max(floor);
     }
 
     fn fresh_id(&mut self) -> u64 {
@@ -218,13 +234,16 @@ impl Queue {
         {
             return Some(c.clone());
         }
-        let (track, idx) = if let Some((_, t)) = self.manual.pop_front() {
+        let (track, idx) = if let Some((id, t)) = self.manual.pop_front() {
+            self.played.insert(id);
             (t, None)
         } else if let Some(&i) = self.order.get(self.next_ctx) {
             self.next_ctx += 1;
+            self.played.insert(self.ids[i]);
             (self.tracks[i].clone(), Some(i))
         } else if self.repeat == RepeatMode::All && !self.order.is_empty() {
             let i = self.order[0];
+            self.played.insert(self.ids[i]);
             self.next_ctx = 1;
             (self.tracks[i].clone(), Some(i))
         } else {
@@ -382,7 +401,7 @@ impl Queue {
         let mut last: Option<(Option<u64>, usize)> = None;
         for item in items {
             let ids = self.upcoming_ids();
-            if ids.contains(&item.id) {
+            if ids.contains(&item.id) || self.played.contains(&item.id) {
                 continue;
             }
             let manual_len = self.manual.len();

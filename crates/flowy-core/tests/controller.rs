@@ -857,6 +857,40 @@ fn confirmed_bulk_delete_undoes_once() {
     assert_eq!(ids, ["z", "b", "c", "d"]);
 }
 
+#[test]
+fn preview_drops_pending_undo_records() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::AddLast(track("m")));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.handle.send(AppCommand::EndPreview);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match r.events.recv_timeout(left).expect("queue with z") {
+            CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "z") => {
+                let ids: Vec<_> = tracks.iter().map(|t| t.id.as_str()).collect();
+                assert_eq!(ids, ["z", "b", "c"]);
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();

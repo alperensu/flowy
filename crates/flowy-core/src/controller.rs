@@ -525,6 +525,7 @@ impl Controller {
                 self.start_radio(seed)
             }
             AppCommand::Preview(t) => {
+                self.queue_undos.clear();
                 if self.preview.is_none() {
                     self.preview = Some(PreviewSnapshot {
                         queue: self.queue.clone(),
@@ -636,7 +637,10 @@ impl Controller {
         self.radio_epoch += 1;
         self.skips = 0;
         self.sink.send(PlayerCommand::Stop);
+        self.queue_undos.clear();
+        let floor = self.queue.next_entry_id();
         self.queue = snap.queue;
+        self.queue.raise_entry_id_floor(floor);
         let Some(track) = self.queue.current().cloned() else {
             self.listen = None;
             self.track_gen += 1;
