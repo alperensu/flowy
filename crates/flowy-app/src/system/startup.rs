@@ -51,6 +51,9 @@ pub(super) fn enabled() -> bool {
     let Some(value) = stored() else {
         return false;
     };
+    if !is_flowy_command(&value) {
+        return false;
+    }
     if let Ok(mut now) = command() {
         now.pop();
         if should_repair(&value, &now) {
@@ -64,12 +67,19 @@ pub(super) fn enabled() -> bool {
 /// işaret ediyorsa yenilenir. Başka bir programı (ya da başka bir adı) gösteren "Flowy" girdisi
 /// sessizce ele geçirilmez.
 fn should_repair(stored: &[u16], now: &[u16]) -> bool {
-    fn file_name(command: &[u16]) -> String {
-        let text = String::from_utf16_lossy(command);
-        let path = text.trim().trim_matches('"');
-        path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
-    }
-    stored != now && !file_name(stored).is_empty() && file_name(stored) == file_name(now)
+    stored != now && is_flowy_command(stored) && is_flowy_command(now)
+}
+
+fn is_flowy_command(command: &[u16]) -> bool {
+    let text = String::from_utf16_lossy(command);
+    let command = text.trim_start();
+    let executable = if let Some(quoted) = command.strip_prefix('"') {
+        quoted.split_once('"').map_or("", |(path, _)| path)
+    } else {
+        command.split_whitespace().next().unwrap_or("")
+    };
+    let basename = executable.rsplit(['\\', '/']).next().unwrap_or("");
+    basename.eq_ignore_ascii_case("flowy.exe")
 }
 
 pub(super) fn set(on: bool) -> anyhow::Result<()> {
@@ -88,6 +98,9 @@ pub(super) fn set(on: bool) -> anyhow::Result<()> {
         }
         .ok()?;
     } else {
+        if !stored().is_some_and(|value| is_flowy_command(&value)) {
+            return Ok(());
+        }
         // SAFETY: the key and value names are static UTF-16 strings.
         let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) };
         if status != ERROR_FILE_NOT_FOUND {
@@ -99,7 +112,7 @@ pub(super) fn set(on: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::should_repair;
+    use super::{is_flowy_command, should_repair};
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -113,5 +126,19 @@ mod tests {
         assert!(!should_repair(&now, &now));
         assert!(!should_repair(&w(r#""C:\Baska\Program.exe" /x"#), &now));
         assert!(!should_repair(&w(""), &now));
+    }
+
+    #[test]
+    fn identifies_only_the_first_executable_token() {
+        assert!(!is_flowy_command(&w(
+            r#""C:\Other\tool.exe" "C:\x\Flowy.exe""#
+        )));
+        assert!(is_flowy_command(&w(
+            r#""C:\Users\a\AppData\Local\Flowy\Flowy.exe""#
+        )));
+        assert!(is_flowy_command(&w(
+            r"C:\Users\a\AppData\Local\Flowy\Flowy.exe --startup"
+        )));
+        assert!(!is_flowy_command(&w("")));
     }
 }
