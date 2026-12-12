@@ -9,6 +9,7 @@ mod lastfm;
 mod listenbrainz;
 mod model;
 mod secrets;
+mod sender;
 mod service;
 mod tracker;
 
@@ -16,7 +17,7 @@ pub use discord::{Activity, valid_app_id};
 pub use http::{HttpClient, HttpError, HttpRequest, HttpResponse, ReqwestClient};
 pub use lastfm::{AuthRequest as LastfmAuthRequest, api_sig as lastfm_api_sig};
 pub use model::{Scrobble, ScrobbleTrack, backoff_secs};
-pub use secrets::{KeyringSecrets, MemorySecrets, SecretStore};
+pub use secrets::{KeyringSecrets, MemorySecrets, SecretError, SecretStore};
 pub use service::{
     DiscordLink, DiscordStatus, IntegrationStatus, Integrations, LinkState, ProviderStatus,
 };

@@ -10,11 +10,22 @@ pub const ACCOUNT_LISTENBRAINZ: &str = "listenbrainz";
 pub const ACCOUNT_LASTFM_SECRET: &str = "lastfm-secret";
 pub const ACCOUNT_LASTFM_SESSION: &str = "lastfm-session";
 
+/// Anahtar deposu okuma hatası. İkisi de kaydın yok olduğu anlamına GELMEZ (bekleyen
+/// işler silinmez); fark yalnızca yeniden deneme biçimidir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretError {
+    /// Geçici (depo meşgul, servis yok): geri çekilmeyle yeniden denenir.
+    Unavailable,
+    /// Erişim reddedildi/kilitli: yeniden okumak işletim sistemi istemini yeniden
+    /// açabilir. Kullanıcı ayarlardan bir işlem yapana (`refresh`/`set_*`/`clear_*`)
+    /// kadar yeniden denenmez.
+    Denied,
+}
+
 pub trait SecretStore: Send + Sync {
     fn get(&self, account: &str) -> Option<String>;
-    /// `Ok(None)`: kayıt yok. `Err`: depo okunamadı (geçici olabilir; kaydın yok olduğu
-    /// anlamına GELMEZ, bekleyen işler silinmemeli).
-    fn get_checked(&self, account: &str) -> Result<Option<String>, String> {
+    /// `Ok(None)`: kayıt yok. `Err`: depo okunamadı (bkz. [`SecretError`]).
+    fn get_checked(&self, account: &str) -> Result<Option<String>, SecretError> {
         Ok(self.get(account))
     }
     fn set(&self, account: &str, value: &str) -> Result<(), String>;
@@ -33,13 +44,13 @@ impl SecretStore for KeyringSecrets {
             .filter(|s| !s.is_empty())
     }
 
-    fn get_checked(&self, account: &str) -> Result<Option<String>, String> {
-        let e = keyring::Entry::new(KEYRING_SERVICE, account)
-            .map_err(|_| "anahtar deposu okunamadı".to_string())?;
+    fn get_checked(&self, account: &str) -> Result<Option<String>, SecretError> {
+        let e =
+            keyring::Entry::new(KEYRING_SERVICE, account).map_err(|_| SecretError::Unavailable)?;
         match e.get_password() {
             Ok(p) => Ok(Some(p).filter(|s| !s.is_empty())),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err("anahtar deposu okunamadı".to_string()),
+            Err(err) => Err(classify(&err)),
         }
     }
 
@@ -53,6 +64,21 @@ impl SecretStore for KeyringSecrets {
         if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, account) {
             let _ = e.delete_credential();
         }
+    }
+}
+
+/// Okuma hatasını sınıflandırır. Windows Kimlik Bilgisi Yöneticisi istem göstermez: hep
+/// geçici. macOS'ta kullanıcının "Reddet"/iptal yanıtı (errSecUserCanceled,
+/// errSecAuthFailed) `PlatformFailure` olarak gelir ve koddan ayırt edilemez; yeniden
+/// okumak istemi yeniden açabileceğinden macOS'ta her hata ret sayılır. Linux Secret
+/// Service'te kapatılan istem ve kilitli koleksiyon `NoStorageAccess` olur.
+fn classify(err: &keyring::Error) -> SecretError {
+    if cfg!(windows) {
+        SecretError::Unavailable
+    } else if cfg!(target_os = "macos") || matches!(err, keyring::Error::NoStorageAccess(_)) {
+        SecretError::Denied
+    } else {
+        SecretError::Unavailable
     }
 }
 

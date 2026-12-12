@@ -80,6 +80,21 @@ impl Store {
         })
     }
 
+    /// Opens a second, independent connection to the same database file (same clock), so
+    /// a background thread does not share this handle's mutex. `None` for in-memory
+    /// databases (callers then fall back to `clone()`).
+    pub fn reopen(&self) -> Option<Store> {
+        let path = self.conn().path().map(str::to_string)?;
+        if path.is_empty() {
+            return None;
+        }
+        let conn = Connection::open(&path).ok()?;
+        conn.pragma_update(None, "journal_mode", "WAL").ok()?;
+        Self::init(conn)
+            .ok()
+            .map(|s| s.with_clock(self.clock.clone()))
+    }
+
     /// Replaces the clock (used for TTLs and timestamps).
     pub fn with_clock(mut self, clock: Clock) -> Store {
         self.clock = clock;

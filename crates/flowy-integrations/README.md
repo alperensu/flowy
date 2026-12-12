@@ -77,22 +77,47 @@ açıkken her dinleme 2 satır olduğundan etkin sınır 5 000 dinleme; aşılı
 50'lik gruplar. Her satır hesabı kararlı KULLANICI ADIYLA (ListenBrainz `validate-token` kullanıcı adı,
 Last.fm oturum kullanıcı adı; ayarlarda `scrobble.*.user`) taşır. Aynı kullanıcı için
 yeni belirteç/oturum girmek kuyruğu korur; yalnızca FARKLI kullanıcı bağlanınca veya açık
-`clear_*` çağrılınca eski satırlar silinir. Anahtar deposu okuma hatası geçicidir: kimlik
-bilgileri ve kuyruk korunur. Başarısızlıkta 30 sn * 2^deneme (en çok 6 saat) geri
-çekilme uygulanır ve sağlayıcının kalan kuyruğu da aynı süre ertelenir. Kimlik reddedilirse
-(401, Last.fm 4/9/10/13/26) gönderim durur ama yeni dinlemeler kuyruğa girmeye devam eder.
-Kalıcı ret (400) alan grup ikiye bölünerek bulunur, yalnızca kötü kayıt atılır (günlüğe
-sadece sağlayıcı adı yazılır; tek kötü kayıtta ~2·log2 n istek, en kötü durumda 2n-1).
-Bir boşaltma turu en çok 15 istek / 15 sn sürer, kalanı birkaç sn sonraki tura kalır
-(Discord ve olaylar bloklanmaz). Üst üste 5 ret ve hiç başarı yoksa sağlayıcı 1 saat
-ertelenir (bellekte; satır silinmez, yeni dinlemeler kuyruğa girmeye devam eder).
-Boşaltma, bekleyen bir mesaj varsa bir istekten sonra durur; sonraki tur turun bitişinden
-~2 sn (bütçe dolduysa) ya da 30 sn sonradır. `listened_at` olayın gerçek zamanından gelir.
-Anahtar deposu okunamazsa dinlemeler ayardaki kullanıcı adı altında kuyruğa girer ve 5 sn'de
-bir yeniden denenir.
+`clear_*` çağrılınca eski satırlar silinir. `listened_at` olayın gerçek zamanından gelir.
 
-ListenBrainz hız sınırı: istekler arası en az 1 sn; `X-RateLimit-Remaining: 0` ve 429'da
-`X-RateLimit-Reset-In`/`Retry-After` uygulanır (10 sn'den uzun beklemeler uyumadan ertelenir).
+### Gönderim iş parçacıkları
+
+Motor iş parçacığı (olaylar, Discord, ayarlar) HİÇ HTTP beklemez: tamamlanan dinlemeyi
+kuyruğa yazar ve ilgili göndericiyi uyandırır. Her sağlayıcının (ListenBrainz, Last.fm)
+kendi gönderici iş parçacığı vardır; HTTP istemcisinin ve gönderimin sahibi odur, kuyruğu
+SQLite'tan kendi bağlantısıyla okur (`Store::reopen`; bellek içi veritabanında paylaşılan
+tutamaç) ve motordan yalnızca kısa denetim mesajları alır (hedef = hesap + kimlik bilgisi tek
+anlık görüntü, "çalıyor", uyan, kapan). 100 ms'lik konum olayları göndericiye hiç ulaşmaz;
+bu yüzden gönderimi aç bırakamaz ya da kesemez.
+
+- Hız: istekler arası en az 1 sn (iki sağlayıcı için de). ListenBrainz'te
+  `X-RateLimit-Remaining: 0` ve 429'da `X-RateLimit-Reset-In`/`Retry-After` uygulanır;
+  gönderici bu beklemeleri uyumadan (mesaj beklerken) yapar.
+- "Çalıyor" bildirimi en son gelen geçerlidir ve sıradaki kuyruk grubundan önce gider
+  (60 sn'den eskiyse atılır; ağ hatasından sonra 30 sn atlanır).
+- Geçici hata: 30 sn * 2^deneme (en çok 6 saat) geri çekilme; sağlayıcının kalan kuyruğu da
+  aynı süre ertelenir (satırlara yazılır).
+- Kimlik reddedilirse (401, Last.fm 4/9/10/13/26) gönderim durur ama yeni dinlemeler kuyruğa
+  girmeye devam eder.
+- Kalıcı ret (400): grup yarıya bölünerek kötü kayıt bulunur, yalnızca o atılır (günlüğe sadece
+  sağlayıcı adı yazılır). Bölme durumu göndericidedir ve hiçbir olay onu kesmez; her ret grubu
+  küçültür, her başarı satır siler: ilerleme kesindir (tek kötü kayıtta ~2·log2 n istek).
+- Arada hiç başarı olmadan üst üste 5 tekli ret: sorun sistematiktir, sağlayıcı 1 saat
+  ertelenir. Erteleme satırlara yazılır (yeniden başlatma atlatmaz); satır silinmez, yeni
+  dinlemeler kuyruğa girmeye devam eder. Hesap değişince bölme/erteleme durumu sıfırlanır.
+
+### Anahtar deposu okuma hataları
+
+Okuma hatası kaydın yok olduğu anlamına gelmez: kimlik bilgileri ve kuyruk korunur,
+dinlemeler ayardaki kullanıcı adı altında kuyruğa girer. Belirteç/oturum ve kullanıcı adı tek
+kilit altında birlikte yazılır ve okunur.
+
+- Geçici hata (Windows'ta her hata; Linux'ta servis hatası): 5 sn'den başlayıp ikiye katlanan,
+  en çok 10 dk aralıkla yeniden okunur; başarı ya da `refresh()` sıfırlar.
+- Ret/kilit (macOS'ta her hata, çünkü "Reddet" yanıtı koddan ayırt edilemez; Linux'ta
+  kapatılan istem/kilitli koleksiyon): yeniden okumak işletim sistemi istemini yeniden
+  açabileceğinden zamanlı yeniden deneme YAPILMAZ. Kullanıcı ayarlardan bir işlem yapınca
+  (`refresh()`/`set_*`/`clear_*`) bir kez yeniden okunur. Durum iletisi "Anahtar deposuna
+  erişim reddedildi; ayarlardan yeniden deneyin" olur.
 
 ## Durum (`status()`)
 
@@ -101,9 +126,10 @@ Motor iş parçacığı onu ~2 sn'de bir ve `refresh()` sonrası yeniler.
 
 ## Kapanış ve sürüm geri alma
 
-- `Drop` en çok ~2 sn bekler; motor o anda ağ isteğindeyse Discord temizliği gönderilemeyebilir
-  (süreç çıkınca boru kapanır, Discord etkinliği kendisi siler). Gönderilmiş ama silinememiş
-  bir grup sonraki açılışta aynı `listened_at` ile yeniden gider; sağlayıcılar tekilleştirir.
+- `Drop` en çok ~2 sn bekler: motor göndericilere ve Discord'a kapan der, hepsini birlikte en
+  çok 1,5 sn bekler. Ağ isteğinde takılı bir gönderici bırakılır (süreç çıkınca biter).
+  Gönderilmiş ama silinememiş bir grup sonraki açılışta aynı `listened_at` ile yeniden gider;
+  sağlayıcılar tekilleştirir.
 - Göç 4 `PRAGMA user_version=4` yazar (3. göç `onbellek` dalına ayrılmış yer tutucudur). Daha eski bir Flowy sürümüne dönülürse veritabanını
   "daha yeni sürüm" diye açmaz. Geri alma: `DROP TABLE scrobble_queue; PRAGMA user_version=3;`
   (önce veritabanı yedeği alın). Birleştirmede başka bir dal da 4. göçü de eklediyse numaralar

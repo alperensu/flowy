@@ -75,9 +75,25 @@ impl ListenBrainz {
     }
 
     #[cfg(test)]
-    pub(crate) fn without_pacing(mut self) -> Self {
-        self.min_gap = Duration::ZERO;
+    pub(crate) fn without_pacing(self) -> Self {
+        self.with_min_gap(Duration::ZERO)
+    }
+
+    /// İstekler arası en az bekleme (gönderici kendi aralığını buna eşitler).
+    pub(crate) fn with_min_gap(mut self, gap: Duration) -> Self {
+        self.min_gap = gap;
         self
+    }
+
+    /// Hız sınırı başlıklarına göre bir sonraki isteğe kalan süre. Gönderici bunu uyumadan
+    /// (mesaj beklerken) bekler; böylece `wait_turn` neredeyse hiç uyumaz.
+    pub(crate) fn ready_in(&self) -> Duration {
+        self.next_ok
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map_or(Duration::ZERO, |t| {
+                t.saturating_duration_since(Instant::now())
+            })
     }
 
     fn auth(token: &str) -> Vec<(String, String)> {
