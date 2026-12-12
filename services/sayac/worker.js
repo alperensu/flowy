@@ -1,9 +1,10 @@
 // Flowy dinlenme sayacı: bağımlılıksız modül Worker'ı.
-// Bağlamalar: DB (D1, flowy-sayac), SINIR (Rate Limiting, isteğe bağlı).
+// Bağlamalar: DB (D1, flowy-sayac), SINIR (Rate Limiting).
 // Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
 const SARKI = /^[A-Za-z0-9_-]{11}$/;
+const sarkiKimligi = (id) => typeof id === 'string' && id.length === 11 && SARKI.test(id);
 const GOVDE_SINIRI = 1024;
 const TOPLU_SINIR = 50;
 const GERI_GOVDE_SINIRI = 12 * 1024;
@@ -15,6 +16,7 @@ export const GUNLUK_GERI_BILDIRIM = 500;
 // Sanatçı başına günlük artış sınırı (istemciden bağımsız sezgisel koruma). Sınır aşılınca
 // istek yine 204 döner ama sayaç artmaz. `env.GUNLUK_SINIR` ile değiştirilebilir.
 export const GUNLUK_SINIR = 2000;
+export const GUNLUK_YENI_SARKI = 2000;
 
 // Atomik UPSERT: aynı (sanatçı, ay) satırı hem aylık toplamı hem bugünkü adedi tutar.
 // SQLite'ta SET sağ tarafı güncelleme öncesi değerleri okur.
@@ -24,9 +26,11 @@ export const UPSERT =
   'adet = adet + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
   'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
   'gun = ?3';
-// Şarkı satırı: tüm zamanlar toplamı + güncel ayın adedi + günlük sınır, tek satırda.
+// Mevcut şarkılar yeni satır kotasını kullanmaz. INSERT tetikleyicisi kotayı aynı işlemde tüketir.
 export const SARKI_UPSERT =
-  'INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun, gun_adet) VALUES (?1, 1, ?2, 1, ?3, 1) ' +
+  'INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun, gun_adet) SELECT ?1, 1, ?2, 1, ?3, 1 ' +
+  'WHERE EXISTS (SELECT 1 FROM sarki_dinleme WHERE sarki = ?1) ' +
+  'OR COALESCE((SELECT adet FROM yeni_sarki_gunluk WHERE gun = ?3), 0) < ?5 ' +
   'ON CONFLICT(sarki) DO UPDATE SET ' +
   'toplam = toplam + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
   'ay_adet = CASE WHEN ay != ?2 THEN (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) ' +
@@ -83,12 +87,11 @@ async function govdeOku(request, sinir) {
 }
 
 /**
- * Hız sınırı sonucu: 'tamam' | 'asildi' | 'ariza'. Bağlama tanımlıysa ve hata verirse
- * istek reddedilir (kapalı davranış). Bağlama hiç yoksa sınır uygulanmaz; dağıtımda
- * SINIR zorunludur (README).
+ * Bağlama arızalıysa istek reddedilir. Bağlama yoksa yalnızca GET ve açıkça
+ * yerel geliştirme için işaretlenmiş yazımlar kabul edilir.
  */
 async function sinirDurumu(env, request, kova) {
-  if (!env.SINIR) return 'tamam';
+  if (!env.SINIR) return request.method === 'GET' || env.YEREL_GELISTIRME === '1' ? 'tamam' : 'ariza';
   // IP yalnızca bu isteğin geçici anahtarıdır; hiçbir yere yazılmaz. Okuma ve yazma
   // ayrı kovalardadır: sayfa gezmek dinleme bildirimini düşürmez.
   const anahtar = `${kova}:${request.headers.get('CF-Connecting-IP') || 'bilinmiyor'}`;
@@ -115,7 +118,7 @@ async function dinlemeEkle(request, env, simdi) {
   }
   // Şarkı isteğe bağlıdır (eski istemciler yalnız sanatçı yollar); varsa 11 karakterlik video kimliği.
   const sarki = veri.sarki;
-  if (sarki !== undefined && (typeof sarki !== 'string' || !SARKI.test(sarki))) {
+  if (sarki !== undefined && !sarkiKimligi(sarki)) {
     return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
   }
   const gunluk = Number(env.GUNLUK_SINIR) > 0 ? Number(env.GUNLUK_SINIR) : GUNLUK_SINIR;
@@ -125,8 +128,9 @@ async function dinlemeEkle(request, env, simdi) {
   if (sarki === undefined) {
     await sanatciIfade.run();
   } else {
-    // Sanatçı ve şarkı birlikte, tek atomik toplu işlemde artar.
-    await env.DB.batch([sanatciIfade, env.DB.prepare(SARKI_UPSERT).bind(sarki, ay, gun, gunluk)]);
+    // Yeni şarkı kotası dolduğunda bile sanatçı dinlemesi sayılır.
+    const sarkiIfade = env.DB.prepare(SARKI_UPSERT).bind(sarki, ay, gun, gunluk, GUNLUK_YENI_SARKI);
+    await env.DB.batch([sanatciIfade, sarkiIfade]);
   }
   return yanit(204);
 }
@@ -182,19 +186,16 @@ async function geriBildirimEkle(request, env, simdi, fetcher) {
   const kayit = geriBildirimDogrula(veri);
   if (!kayit) return yanit(400, { hata: 'Geçersiz geri bildirim' });
   const tarih = simdi.toISOString();
-  const bugun = await env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM geri_bildirim WHERE tarih >= ?1',
+  const yarin = gunBul(new Date(simdi.getTime() + 86_400_000));
+  const { meta } = await env.DB.prepare(
+    'INSERT INTO geri_bildirim (puan, metin, surum, tarih) SELECT ?1, ?2, ?3, ?4 ' +
+      'WHERE (SELECT COUNT(*) FROM geri_bildirim WHERE tarih >= ?5 AND tarih < ?6) < ?7',
   )
-    .bind(gunBul(simdi))
-    .first();
-  if (bugun && Number(bugun.n) >= GUNLUK_GERI_BILDIRIM) {
+    .bind(kayit.puan, kayit.metin, kayit.surum, tarih, gunBul(simdi), yarin, GUNLUK_GERI_BILDIRIM)
+    .run();
+  if (meta.changes === 0) {
     return yanit(429, { hata: 'Bugünlük sınıra ulaşıldı' }, { 'Retry-After': '3600' });
   }
-  await env.DB.prepare(
-    'INSERT INTO geri_bildirim (puan, metin, surum, tarih) VALUES (?1, ?2, ?3, ?4)',
-  )
-    .bind(kayit.puan, kayit.metin, kayit.surum, tarih)
-    .run();
   await discordaIlet(env, fetcher, kayit);
   return yanit(204);
 }
@@ -216,7 +217,7 @@ async function sarkiSayilari(env, idler, ay) {
 }
 
 async function sarkiOku(id, env, simdi) {
-  if (!SARKI.test(id)) return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
+  if (!sarkiKimligi(id)) return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
   const ay = ayBul(simdi);
   const sayi = (await sarkiSayilari(env, [id], ay))[id] ?? { dinlenme: 0, toplam: 0 };
   return yanit(200, { ay, ...sayi }, { 'Cache-Control': 'public, max-age=300' });
@@ -225,7 +226,7 @@ async function sarkiOku(id, env, simdi) {
 async function sarkilarOku(url, env, simdi) {
   const ham = (url.searchParams.get('idler') ?? '').split(',').filter(Boolean);
   const idler = [...new Set(ham)];
-  if (idler.length === 0 || idler.length > TOPLU_SINIR || !idler.every((i) => SARKI.test(i))) {
+  if (idler.length === 0 || idler.length > TOPLU_SINIR || !idler.every(sarkiKimligi)) {
     return yanit(400, { hata: 'Geçersiz şarkı listesi' });
   }
   const ay = ayBul(simdi);
@@ -298,10 +299,15 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
   }
 }
 
-/** Haftalık cron: 13 aydan eski satırları siler (tablo sınırsız büyümesin). */
+/** Haftalık cron: dinleme geçmişini ve eski şarkı kotası satırlarını budar. */
 export async function temizle(env, simdi = new Date()) {
   const sinir = new Date(Date.UTC(simdi.getUTCFullYear(), simdi.getUTCMonth() - 13, 1));
-  await env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ayBul(sinir)).run();
+  const ay = ayBul(sinir);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ay),
+    env.DB.prepare('DELETE FROM sarki_dinleme WHERE ay < ?1').bind(ay),
+    env.DB.prepare('DELETE FROM yeni_sarki_gunluk WHERE gun < ?1').bind(gunBul(simdi)),
+  ]);
 }
 
 export default {

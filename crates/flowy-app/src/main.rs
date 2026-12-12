@@ -901,6 +901,7 @@ fn main() {
         store_tx.clone(),
         dirs.images.clone(),
         prefs.perf.image_cache.ui_bytes(),
+        store.counter_enabled(),
     );
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();

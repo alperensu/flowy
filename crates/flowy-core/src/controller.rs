@@ -2207,6 +2207,7 @@ impl Controller {
         );
         ev.duration_ms = duration;
         let counted = ev.counts();
+        let prepared_at = Instant::now();
         let target = counted
             .then(|| {
                 crate::listen::counter_target(
@@ -2225,6 +2226,7 @@ impl Controller {
             self.emit(CoreEvent::ListenCounted {
                 artist_id,
                 track_id,
+                prepared_at,
             });
         }
     }

@@ -126,7 +126,13 @@ impl ArtistStatsVm {
         )];
         if let Some(p) = &self.personal {
             if let Some(t) = &p.top_track {
-                personal.push(chip("Senin en çok dinlediğin şarkı", Some(t.clone())));
+                personal.push(chip(
+                    &format!(
+                        "Senin en çok dinlediğin şarkı · son {} gün",
+                        flowy_store::ARTIST_TOP_WINDOW_DAYS
+                    ),
+                    Some(t.clone()),
+                ));
             }
             if let Some(d) = p.first_listen {
                 personal.push(chip("İlk dinlemen", Some(d.label())));
@@ -425,5 +431,9 @@ mod audience_tests {
         assert_eq!(personal.len(), 2);
         assert!(personal.iter().all(|c| c.label.starts_with("Senin")));
         assert_eq!(personal[0].value.as_deref(), Some("7"));
+        assert_eq!(
+            personal[1].label,
+            "Senin en çok dinlediğin şarkı · son 90 gün"
+        );
     }
 }

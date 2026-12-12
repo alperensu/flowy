@@ -319,6 +319,30 @@ export component FeedbackDialog inherits Rectangle {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { FeedbackState.set-rating(i + 1); }
                         }
+                        KeyFocus {
+                            init => { if i == 0 { self.focus(); } }
+                            radius: 20px;
+                            activate => { FeedbackState.set-rating(i + 1); }
+                            // 1-5 doğrudan puan verir; sol/sağ ok puanı bir azaltır/artırır.
+                            other(e) => {
+                                if e.modifiers.alt || e.modifiers.control {
+                                    return reject;
+                                }
+                                if e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" {
+                                    FeedbackState.set-rating(Math.round(e.text.to-float()));
+                                    return accept;
+                                }
+                                if e.text == Key.RightArrow {
+                                    FeedbackState.set-rating(min(5, max(FeedbackState.rating, 0) + 1));
+                                    return accept;
+                                }
+                                if e.text == Key.LeftArrow {
+                                    FeedbackState.set-rating(max(1, FeedbackState.rating - 1));
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
                     }
                 }
                 TextField {

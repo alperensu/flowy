@@ -1,5 +1,7 @@
 //! Command and event types spoken between the UI and the core.
 
+use std::time::Instant;
+
 use flowy_audio::{EqSettings, PlaybackState};
 use flowy_plugin_api::{Lyrics, Track};
 use flowy_store::{CollectionKind, DownloadState};
@@ -207,11 +209,11 @@ pub enum CoreEvent {
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),
     /// A listen counted in the local history and may be reported to the Flowy-wide listen
-    /// counter (all gates passed); carries only the artist's YouTube channel id and the song's
-    /// video id (when it is one).
+    /// counter. `prepared_at` lets the sender discard events after a change in consent.
     ListenCounted {
         artist_id: String,
         track_id: Option<String>,
+        prepared_at: Instant,
     },
 }
 

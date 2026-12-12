@@ -1,10 +1,13 @@
 //! Flowy-wide listen counter (Cloudflare Worker in `services/sayac`). Only a YouTube
-//! channel id ever leaves the machine: no account, IP-derived value, track or cookie.
+//! channel id and optional video id are sent for a listen.
 //! One allowlisted host, 5 s timeout, no redirects, no retry loop.
 
-use std::sync::OnceLock;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, redirect};
 use serde::Deserialize;
@@ -18,9 +21,96 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Pending reports kept in memory while one is in flight; later ones are dropped.
 pub const QUEUE_CAP: usize = 50;
 /// One pending listen report: artist channel id and the optional song video id.
-type Report = (String, Option<String>);
+type Report = (CounterPermit, String, Option<String>);
 const RESPONSE_CAP: usize = 4 * 1024;
 pub const FEEDBACK_TEXT_MAX: usize = 2000;
+
+/// Tied to a single uninterrupted period of consent outside a private session.
+#[derive(Clone)]
+pub struct CounterPermit(Arc<Instant>);
+
+impl CounterPermit {
+    pub fn is_current(&self) -> bool {
+        COUNTER_ACCESS.is_current(self)
+    }
+}
+
+#[derive(Default)]
+struct CounterAccess(Mutex<Option<CounterPermit>>);
+
+static COUNTER_ACCESS: CounterAccess = CounterAccess(Mutex::new(None));
+
+impl CounterAccess {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<CounterPermit>> {
+        self.0.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    fn set_allowed(&self, allowed: bool) {
+        let mut current = self.lock();
+        if allowed {
+            current.get_or_insert_with(|| CounterPermit(Arc::new(Instant::now())));
+        } else {
+            *current = None;
+        }
+    }
+
+    fn is_current(&self, permit: &CounterPermit) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(&current.0, &permit.0))
+    }
+
+    fn permit_for(&self, prepared_at: Instant) -> Option<CounterPermit> {
+        self.lock()
+            .as_ref()
+            .filter(|permit| prepared_at >= *permit.0)
+            .cloned()
+    }
+
+    async fn start<T>(
+        &self,
+        permit: &CounterPermit,
+        request: impl Future<Output = T>,
+    ) -> Option<T> {
+        let mut request = pin!(request);
+        let mut started = false;
+        poll_fn(|cx| {
+            if started {
+                return request.as_mut().poll(cx).map(Some);
+            }
+            // Order revocation and the first poll of a request under the same lock.
+            let current = self.lock();
+            if !current
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(&current.0, &permit.0))
+            {
+                return Poll::Ready(None);
+            }
+            started = true;
+            request.as_mut().poll(cx).map(Some)
+        })
+        .await
+    }
+}
+
+pub fn set_allowed(allowed: bool) {
+    COUNTER_ACCESS.set_allowed(allowed);
+}
+
+pub fn permit() -> Option<CounterPermit> {
+    COUNTER_ACCESS.lock().clone()
+}
+
+async fn send(
+    permit: &CounterPermit,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ImportError> {
+    COUNTER_ACCESS
+        .start(permit, async move { request.send().await })
+        .await
+        .ok_or_else(|| ImportError::Network("sayaç izni kapalı".into()))?
+        .map_err(net)
+}
 
 /// A YouTube channel id: `UC` plus 22 URL-safe base64 characters.
 pub fn is_channel_id(id: &str) -> bool {
@@ -84,19 +174,22 @@ fn net(_: reqwest::Error) -> ImportError {
     ImportError::Network("sayaca ulaşılamadı".into())
 }
 
-async fn post_listen(client: &Client, id: &str, song: Option<&str>) -> Result<(), ImportError> {
+async fn post_listen(
+    permit: &CounterPermit,
+    client: &Client,
+    id: &str,
+    song: Option<&str>,
+) -> Result<(), ImportError> {
     let (url, body) = (listen_url(), body_for(id, song).ok_or_else(bad_id)?);
     if !is_allowed(&url) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
     }
-    let resp = client
+    let request = client
         .post(url)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body)
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .map_err(net)?;
+        .timeout(TIMEOUT);
+    let resp = send(permit, request).await?;
     if resp.status().is_success() {
         Ok(())
     } else {
@@ -110,10 +203,13 @@ fn bad_id() -> ImportError {
 
 /// Queues one listen report and returns at once. Invalid ids and a full queue (50) drop
 /// the report; a failed request is dropped too (no retry).
-pub fn submit(artist_id: &str, song_id: Option<&str>) {
+pub fn submit(artist_id: &str, song_id: Option<&str>, prepared_at: Instant) {
     if !is_channel_id(artist_id) {
         return;
     }
+    let Some(permit) = COUNTER_ACCESS.permit_for(prepared_at) else {
+        return;
+    };
     static TX: OnceLock<Option<SyncSender<Report>>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
         let (tx, rx) = sync_channel::<Report>(QUEUE_CAP);
@@ -127,15 +223,15 @@ pub fn submit(artist_id: &str, song_id: Option<&str>) {
                     return;
                 };
                 let Ok(client) = client() else { return };
-                while let Ok((id, song)) = rx.recv() {
-                    let _ = rt.block_on(post_listen(&client, &id, song.as_deref()));
+                while let Ok((permit, id, song)) = rx.recv() {
+                    let _ = rt.block_on(post_listen(&permit, &client, &id, song.as_deref()));
                 }
             });
         worker.ok().map(|_| tx)
     });
     if let Some(tx) = tx
         && let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) =
-            tx.try_send((artist_id.to_owned(), song_id.map(str::to_owned)))
+            tx.try_send((permit, artist_id.to_owned(), song_id.map(str::to_owned)))
     {
         // Dropped on purpose.
     }
@@ -229,25 +325,24 @@ fn parse_songs(body: &[u8]) -> Option<std::collections::HashMap<String, SongCoun
 
 /// Flowy-wide counts for up to 50 songs in one request. Songs without any listen are absent.
 pub async fn song_counts(
+    permit: &CounterPermit,
     ids: &[String],
 ) -> Result<std::collections::HashMap<String, SongCount>, ImportError> {
     let url = songs_url(ids).ok_or_else(bad_id)?;
     if !is_allowed(&url) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
     }
-    let body = get_capped(url).await?;
+    let body = get_capped(permit, url).await?;
     parse_songs(&body).ok_or_else(|| ImportError::Parse("sayaç yanıtı okunamadı".into()))
 }
 
-async fn get_capped(url: Url) -> Result<Vec<u8>, ImportError> {
-    let mut resp = client()
+async fn get_capped(permit: &CounterPermit, url: Url) -> Result<Vec<u8>, ImportError> {
+    let request = client()
         .map_err(net)?
         .get(url)
         .header(reqwest::header::ACCEPT, "application/json")
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .map_err(net)?;
+        .timeout(TIMEOUT);
+    let mut resp = send(permit, request).await?;
     if !resp.status().is_success() {
         return Err(ImportError::Network("sayaç yanıtı başarısız".into()));
     }
@@ -274,19 +369,20 @@ fn parse_count(body: &[u8]) -> Option<u64> {
 
 /// This month's Flowy-wide listen count of a channel. `Ok(None)` when the service answers
 /// with something unusable.
-pub async fn month_count(channel_id: &str) -> Result<Option<u64>, ImportError> {
+pub async fn month_count(
+    permit: &CounterPermit,
+    channel_id: &str,
+) -> Result<Option<u64>, ImportError> {
     let url = artist_url(channel_id).ok_or_else(bad_id)?;
     if !is_allowed(&url) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
     }
     let client = client().map_err(net)?;
-    let mut resp = client
+    let request = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/json")
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .map_err(net)?;
+        .timeout(TIMEOUT);
+    let mut resp = send(permit, request).await?;
     if !resp.status().is_success() {
         return Err(ImportError::Network("sayaç yanıtı başarısız".into()));
     }
@@ -305,6 +401,34 @@ mod tests {
     use super::*;
 
     const ID: &str = "UCabcdefghijklmnopqrstuv";
+
+    #[tokio::test]
+    async fn revoking_consent_drops_prepared_and_queued_counter_requests() {
+        let access = CounterAccess::default();
+        assert!(access.permit_for(Instant::now()).is_none());
+        access.set_allowed(true);
+        let prepared_at = Instant::now();
+        let old = access.permit_for(prepared_at).unwrap();
+        access.set_allowed(true);
+        assert!(access.is_current(&old));
+        access.set_allowed(false);
+        assert!(!access.is_current(&old));
+        assert!(access.permit_for(prepared_at).is_none());
+        access.set_allowed(true);
+        assert!(
+            access
+                .permit_for(*old.0 - Duration::from_nanos(1))
+                .is_none()
+        );
+        assert_eq!(
+            access
+                .start(&old, async { panic!("eski istek başladı") })
+                .await,
+            None::<()>
+        );
+        let new = access.permit_for(Instant::now()).unwrap();
+        assert_eq!(access.start(&new, async { 1 }).await, Some(1));
+    }
 
     #[test]
     fn only_the_counter_host_is_allowed() {
@@ -340,7 +464,7 @@ mod tests {
             assert!(body_for(bad, None).is_none(), "{bad}");
             assert!(artist_url(bad).is_none(), "{bad}");
         }
-        submit("geçersiz", None);
+        submit("geçersiz", None, Instant::now());
     }
 
     #[test]

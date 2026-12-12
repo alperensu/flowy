@@ -15,8 +15,8 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 
 | Ad | Tür | Not |
 |----|-----|-----|
-| `DB` | D1 | veritabanı adı `flowy-sayac`, şema `schema.sql` |
-| `SINIR` | Rate Limiting (`ratelimit`) | **Dağıtımda zorunlu.** `namespace_id` 1001, `simple: { limit: 30, period: 60 }`; anahtar `oku:`/`yaz:` + `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama tanımlı olup hata verirse istekler 503 ile reddedilir (kapalı davranış); bağlama hiç yoksa Worker sınırsız çalışır, bu yalnız yerel geliştirme içindir. |
+| `DB` | D1 | veritabanı adı `flowy-sayac`, şema `migrations/` (wrangler d1 migrations) |
+| `SINIR` | Rate Limiting (`ratelimit`) | **Dağıtımda zorunlu.** `namespace_id` 1001, `simple: { limit: 30, period: 60 }`; anahtar `oku:`/`yaz:` + `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama tanımlı olup hata verirse istekler 503 ile reddedilir (kapalı davranış); bağlama hiç yoksa yazma uçları (`POST`) 503 ile reddedilir; yalnız yerel geliştirmede `YEREL_GELISTIRME=1` değişkeniyle açılır. |
 | `GUNLUK_SINIR` | değişken (isteğe bağlı) | Sanatçı başına günlük artış üst sınırı, varsayılan 2000. Aşılınca istek 204 döner ama sayaç artmaz. |
 
 Örnek `wrangler.jsonc` parçası:
@@ -33,12 +33,12 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 }
 ```
 
-Gizlilik için `observability` kapalı tutulmalı (Workers Logs istek yolunu ve IP'yi kaydeder). Haftalık cron, 13 aydan eski aylık satırları siler.
+Gizlilik için `observability` kapalı tutulmalı (Workers Logs istek yolunu ve IP'yi kaydeder). Haftalık cron, 13 aydan eski aylık ve şarkı satırlarını ve eski günlük kota satırlarını siler. Yeni şarkı satırı sayısı küresel olarak günde 2000 ile sınırlıdır; yalnız geçerli 11 karakterlik kimlikler sayılır.
 
 ## Kurulum ve test
 
 ```
-wrangler d1 execute flowy-sayac --remote --file services/sayac/schema.sql
+wrangler d1 migrations apply flowy-sayac --remote   # migrations/ klasörü; önceki şemadan da yükseltir
 wrangler deploy
 node --test services/sayac
 ```

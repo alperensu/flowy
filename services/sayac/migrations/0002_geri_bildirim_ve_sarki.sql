@@ -1,14 +1,3 @@
--- Flowy dinlenme sayacı (D1 veritabanı: flowy-sayac). Yalnız sanatçı kimliği ve ay başına toplam.
--- Kullanıcı, IP, cihaz ya da şarkı bilgisi saklanmaz.
-CREATE TABLE IF NOT EXISTS dinleme (
-  sanatci  TEXT NOT NULL,            -- YouTube kanal kimliği (UC + 22 karakter)
-  ay       TEXT NOT NULL,            -- sunucu saatiyle UTC, YYYY-MM
-  adet     INTEGER NOT NULL DEFAULT 0,
-  gun      TEXT NOT NULL DEFAULT '', -- son artışın günü (UTC, YYYY-MM-DD)
-  gun_adet INTEGER NOT NULL DEFAULT 0, -- o günkü artış sayısı (günlük sınır için)
-  PRIMARY KEY (sanatci, ay)
-) WITHOUT ROWID;
-
 -- Uygulama içi geri bildirim: puan (1-5), isteğe bağlı metin ve sürüm. IP ya da kullanıcı
 -- aracısı saklanmaz.
 CREATE TABLE IF NOT EXISTS geri_bildirim (
@@ -29,3 +18,16 @@ CREATE TABLE IF NOT EXISTS sarki_dinleme (
   gun      TEXT NOT NULL DEFAULT '', -- son artışın günü (UTC)
   gun_adet INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS sarki_dinleme_ay ON sarki_dinleme(ay);
+
+-- UTC günü başına ilk kez eklenen şarkı satırı sayısı.
+CREATE TABLE IF NOT EXISTS yeni_sarki_gunluk (
+  gun  TEXT PRIMARY KEY,
+  adet INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS yeni_sarki_say AFTER INSERT ON sarki_dinleme
+BEGIN
+  INSERT INTO yeni_sarki_gunluk (gun, adet) VALUES (NEW.gun, 1)
+  ON CONFLICT(gun) DO UPDATE SET adet = adet + 1;
+END;
