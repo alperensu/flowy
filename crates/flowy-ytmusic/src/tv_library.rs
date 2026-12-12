@@ -333,7 +333,7 @@ where
     let limit = max_items.min(MAX_ITEMS);
     let mut page = parser::tracks(first, limit);
     let mut tracks = std::mem::take(&mut page.items);
-    let first_recognized = page.recognized;
+    let first_empty = page.empty_confirmed || (limit == 0 && page.recognized);
     let mut complete = !page.truncated;
     let mut seen = HashSet::new();
     if !tracks.is_empty() {
@@ -363,8 +363,8 @@ where
             progress(tracks.len());
         }
     }
-    // A recognized but empty list is an empty list, not an unsupported response.
-    if tracks.is_empty() && !first_recognized {
+    // Only an explicitly empty container is an empty list; anything unparsed is unsupported.
+    if tracks.is_empty() && !first_empty {
         return Err(empty_error());
     }
     let mut summary = parser::playlist_header(first, id).unwrap_or_else(|| PlaylistSummary {

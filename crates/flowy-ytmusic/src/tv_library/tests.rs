@@ -243,19 +243,55 @@ async fn library_keeps_lists_after_a_later_error_and_names_the_reason() {
 }
 
 #[tokio::test]
-async fn recognized_but_empty_playlist_is_empty_not_unsupported() {
-    let empty = collect_playlist(
-        &json!({"contents":{"playlistVideoListRenderer":{"contents":[]}}}),
-        "LM",
-        20,
-        deadline(),
-        |_| async { panic!("No continuation expected") },
-        &mut |_| {},
-    )
-    .await
-    .unwrap();
+async fn only_an_explicitly_empty_container_is_an_empty_list() {
+    async fn run(value: Value) -> ProviderResult<FullPlaylist> {
+        collect_playlist(
+            &value,
+            "LM",
+            20,
+            deadline(),
+            |_| async { panic!("No continuation expected") },
+            &mut |_| {},
+        )
+        .await
+    }
+    let empty = run(json!({"contents":{"playlistVideoListRenderer":{"contents":[]}}}))
+        .await
+        .unwrap();
     assert!(empty.playlist.tracks.is_empty());
     assert!(empty.complete);
+
+    let alert = run(json!({
+        "alerts":[{"alertRenderer":{"type":"ERROR"}}],
+        "contents":{"playlistVideoListRenderer":{"contents":[]}}
+    }))
+    .await
+    .unwrap_err();
+    assert_eq!(alert.kind, ErrorKind::NotFound);
+    assert!(liked_fallback_error(&alert));
+
+    let lockup = run(json!({"contents":{"playlistVideoListRenderer":{"contents":[
+        {"lockupViewModel":{"contentId":"abcdefghij1"}}
+    ]}}}))
+    .await
+    .unwrap_err();
+    assert_eq!(lockup.kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn fallback_walk_skips_recommendation_and_non_video_grids() {
+    let page = parser::tracks(
+        &json!({"sections":[
+            {"shelfRenderer":{"title":{"simpleText":"Önerilen videolar"},"content":{"gridRenderer":{"items":[
+                video_tile("abcdefghij1", "Öneri")]}}}},
+            {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+                {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","contentId":"PLx","title":"Liste"}}]}}}},
+            {"shelfRenderer":{"title":{"simpleText":"Liste"},"content":{"gridRenderer":{"items":[
+                video_tile("abcdefghij2", "Ana")]}}}}
+        ]}),
+        10,
+    );
+    assert_eq!(ids(&page), ["abcdefghij2"]);
 }
 
 #[test]

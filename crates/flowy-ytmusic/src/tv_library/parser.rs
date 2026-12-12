@@ -391,6 +391,9 @@ fn ui_text(value: &str) -> String {
 
 pub(super) struct TrackPage {
     pub(super) items: Vec<Track>,
+    /// Positive evidence of an empty list: a playlist-specific container with an
+    /// empty `contents` array, no continuation and no alert/error anywhere.
+    pub(super) empty_confirmed: bool,
     pub(super) continuation: Option<String>,
     pub(super) recognized: bool,
     pub(super) truncated: bool,
@@ -441,6 +444,64 @@ pub(super) fn library_page(root: &Value) -> LibraryPage {
     page
 }
 
+fn has_alert(root: &Value) -> bool {
+    let mut found = false;
+    walk(root, &mut |key, _| {
+        found |= matches!(
+            key,
+            "alertRenderer" | "messageRenderer" | "alerts" | "error" | "errors"
+        );
+        !found
+    });
+    found
+}
+
+fn title_marks_recommendations(item: &Value) -> bool {
+    let mut titles = vec![text(&item["title"])];
+    for pointer in [
+        "/header/shelfHeaderRenderer/title",
+        "/headerRenderer/shelfHeaderRenderer/title",
+        "/header/gridHeaderRenderer/title",
+        "/headerRenderer/title",
+        "/header/title",
+    ] {
+        titles.push(item.pointer(pointer).and_then(text));
+    }
+    titles.into_iter().flatten().any(|title| {
+        let title = title.to_lowercase();
+        [
+            "recommend",
+            "related",
+            "suggest",
+            "similar",
+            "öner",
+            "ilgili",
+            "benzer",
+        ]
+        .iter()
+        .any(|word| title.contains(word))
+    })
+}
+
+fn grid_has_video_items(grid: &Value) -> bool {
+    grid["items"].as_array().is_some_and(|items| {
+        items.iter().any(|item| {
+            item.get("playlistVideoRenderer").is_some()
+                || item.get("playlistPanelVideoRenderer").is_some()
+                || item.get("gridVideoRenderer").is_some()
+                || item.get("videoRenderer").is_some()
+                || item["tileRenderer"]["contentType"].as_str() == Some("TILE_CONTENT_TYPE_VIDEO")
+        })
+    })
+}
+
+/// A grid is the main section only with playlist-video items and no recommendation title.
+fn main_grid(grid: &Value, shelf: Option<&Value>) -> bool {
+    grid_has_video_items(grid)
+        && !title_marks_recommendations(grid)
+        && !shelf.is_some_and(title_marks_recommendations)
+}
+
 fn main_playlist_containers(root: &Value) -> Vec<&Value> {
     fn find<'a>(value: &'a Value, containers: &mut Vec<&'a Value>) {
         let Value::Object(fields) = value else {
@@ -459,9 +520,9 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
                     | "playlistPanelRenderer"
                     | "playlistPanelContinuation"
                     | "gridContinuation"
-                    | "gridRenderer"
                     | "continuationItems"
-            ) {
+            ) || (key == "gridRenderer" && main_grid(value, None))
+            {
                 containers.push(value);
             } else if !matches!(
                 key.as_str(),
@@ -477,9 +538,25 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
     containers
 }
 
+fn explicit_empty_container(root: &Value) -> bool {
+    let mut empty = false;
+    walk(root, &mut |key, item| {
+        if matches!(
+            key,
+            "playlistVideoListRenderer" | "playlistPanelRenderer" | "playlistVideoListContinuation"
+        ) && item["contents"].as_array().is_some_and(Vec::is_empty)
+        {
+            empty = true;
+        }
+        !empty
+    });
+    empty
+}
+
 pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
     let mut page = TrackPage {
         items: Vec::new(),
+        empty_confirmed: false,
         continuation: None,
         recognized: false,
         truncated: false,
@@ -514,7 +591,9 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
             | "horizontalListRenderer"
             | "reelShelfRenderer" => false,
             // A shelf is the main section only when it wraps a grid.
-            "shelfRenderer" => item.pointer("/content/gridRenderer").is_some(),
+            "shelfRenderer" => item
+                .pointer("/content/gridRenderer")
+                .is_some_and(|grid| main_grid(grid, Some(item))),
             "continuationItemRenderer" => {
                 if page.continuation.is_none() {
                     page.continuation = continuation(
@@ -537,6 +616,11 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
         });
     }
     page.recognized |= page.continuation.is_some() || !page.items.is_empty();
+    page.empty_confirmed = !fallback
+        && page.items.is_empty()
+        && page.continuation.is_none()
+        && !has_alert(root)
+        && explicit_empty_container(root);
     page
 }
 
