@@ -452,9 +452,16 @@ impl PagesCtl {
         self.store(job);
     }
 
-    /// Tek şarkıyı hemen çalar (aktarma önizlemesi).
-    pub fn play_track(&self, t: Track) {
-        self.send(AppCommand::PlayTrack(t));
+    /// Aktarma önizlemesi: ilk önizlemede kuyruk saklanır, önizleme istatistiğe sayılmaz.
+    pub fn preview_track(&self, t: Track) {
+        self.send(AppCommand::Preview(t));
+    }
+
+    /// Önizleme bitti: saklanan kuyruk kaldığı yerde, duraklatılmış döner.
+    pub fn end_preview(&self) {
+        if let Some(h) = &self.handle {
+            h.send(AppCommand::EndPreview);
+        }
     }
 
     /// Aktarılan liste oluşturuldu: kütüphane ve kenar çubuğu yenilenir, listeye gidilir.

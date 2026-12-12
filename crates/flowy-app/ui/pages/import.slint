@@ -65,6 +65,8 @@ export global ImportState {
     in-out property <string> create-error;
     in-out property <string> name;
     in-out property <bool> creating;
+    // Sonuç adımında kapatma onayı açık ("Eşleştirme sonuçları silinsin mi?").
+    in-out property <bool> confirm-close;
     callback show(string);
     callback close();
     callback edited(string);
@@ -456,7 +458,8 @@ component StepDot inherits HorizontalLayout {
     }
 }
 
-// Aktarma penceresi: ortada cam modal. Esc eşleştirmede iptal eder, diğer adımlarda kapatır.
+// Aktarma penceresi: ortada cam modal. Esc eşleştirmede iptal eder, bağlantı adımında kapatır;
+// sonuç adımında emeği silmemek için hiçbir şey yapmaz (kapatma yalnız X ve onayla).
 export component ImportDialog inherits Rectangle {
     background: #00000080;
     property <bool> small: root.width < 1000px;
@@ -475,9 +478,12 @@ export component ImportDialog inherits Rectangle {
     keys := FocusScope {
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
-                if ImportState.step == 1 {
+                if ImportState.confirm-close {
+                    ImportState.confirm-close = false;
+                    keys.focus();
+                } else if ImportState.step == 1 {
                     ImportState.cancel();
-                } else if !ImportState.creating {
+                } else if ImportState.step == 0 {
                     ImportState.close();
                 }
                 return accept;
@@ -531,7 +537,14 @@ export component ImportDialog inherits Rectangle {
                             icon: @image-url("../icons/x.svg");
                             label: "Kapat";
                             enabled: !ImportState.creating;
-                            clicked => { ImportState.close(); }
+                            clicked => {
+                                // Sonuçlar emek ister: önce onay.
+                                if ImportState.step == 2 {
+                                    ImportState.confirm-close = true;
+                                } else {
+                                    ImportState.close();
+                                }
+                            }
                         }
                     }
                   }
@@ -915,6 +928,60 @@ export component ImportDialog inherits Rectangle {
                         font-size: Theme.fs-12;
                         color: ImportState.create-error != "" ? #ffb4ab : Theme.text-3;
                         overflow: elide;
+                    }
+                }
+            }
+
+            // Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan "Vazgeç".
+            if ImportState.confirm-close && ImportState.step == 2: Rectangle {
+                background: #000000a0;
+                border-radius: panel.border-radius;
+                TouchArea { }
+                Rectangle {
+                    width: min(380px, parent.width - 32px);
+                    height: confirm-col.preferred-height;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    background: #26272ef8;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: #ffffff1f;
+                    accessible-role: AccessibleRole.groupbox;
+                    accessible-label: "Eşleştirme sonuçları silinsin mi?";
+                    confirm-col := VerticalLayout {
+                        padding: Theme.sp-24;
+                        spacing: Theme.sp-12;
+                        Text {
+                            text: "Eşleştirme sonuçları silinsin mi?";
+                            font-size: Theme.fs-15;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.";
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: Theme.sp-8;
+                            ActionButton {
+                                icon: @image-url("../icons/chevron-left.svg");
+                                text: "Vazgeç";
+                                clicked => {
+                                    ImportState.confirm-close = false;
+                                    keys.focus();
+                                }
+                            }
+                            ActionButton {
+                                primary: true;
+                                icon: @image-url("../icons/trash-2.svg");
+                                text: "Sil ve kapat";
+                                clicked => { ImportState.close(); }
+                            }
+                        }
                     }
                 }
             }

@@ -33,9 +33,61 @@ pub const OFFLINE_YT: &str = "YouTube Music'e şu an ulaşılamıyor; birazdan t
 /// Spotify'a ulaşılamıyor (liste okunurken ağ hatası).
 pub const OFFLINE_SPOTIFY: &str = "Spotify'a şu an ulaşılamıyor; birazdan tekrar dene.";
 
-/// Yapıştırılan metin aktarılabilir bir liste bağlantısı mı (palet ve otomatik inceleme).
+/// Yapıştırılan metin aktarılabilir bir liste bağlantısı mı.
 pub fn is_import_link(text: &str) -> bool {
     parse_link(text).is_ok()
+}
+
+/// Spotify kısa paylaşım bağlantısı (spotify.link, spoti.fi): aktarılamaz ama pencere
+/// açılır ve tam bağlantının nasıl alınacağını söyler.
+pub fn is_short_link(text: &str) -> bool {
+    matches!(parse_link(text), Err(ImportError::Unsupported(m)) if m == SHORT_LINK_MESSAGE)
+}
+
+/// Palet "Bu listeyi aktar" satırını sunar mı.
+pub fn offers_import(text: &str) -> bool {
+    is_import_link(text) || is_short_link(text)
+}
+
+/// Yazarken otomatik inceleme başlasın mı: bağlantı tam olmalı (yarım YouTube kimliğiyle
+/// ağa gidilmez). Kısa bağlantı ağa gitmeden yerel açıklamayı gösterir. Enter / düğme her
+/// geçerli bağlantıyı inceler.
+pub fn ready_to_inspect(text: &str) -> bool {
+    match parse_link(text) {
+        Ok(flowy_import::ImportLink::YouTubePlaylist(id)) => youtube_list_complete(&id),
+        Ok(_) => true,
+        Err(ImportError::Unsupported(m)) => m == SHORT_LINK_MESSAGE,
+        Err(_) => false,
+    }
+}
+
+/// Bilinen YouTube liste kimliği biçimlerinin tam uzunlukları.
+fn youtube_list_complete(id: &str) -> bool {
+    let n = id.len();
+    if id.starts_with("RDCLAK5uy_") {
+        n == 43
+    } else if id.starts_with("OLAK5uy_") {
+        n == 41
+    } else if id.starts_with("PL") {
+        // Güncel 34, eski (16 onaltılık) 18 karakter.
+        n == 34 || n == 18
+    } else {
+        // UU / FL / UULF… kanal listeleri.
+        n == 24 || n == 26
+    }
+}
+
+/// Günlüğe yazılacak hata türü: bağlantı ya da kimlik içermez.
+fn error_kind(e: &ImportError) -> &'static str {
+    match e {
+        ImportError::InvalidUrl(_) => "geçersiz bağlantı",
+        ImportError::Unsupported(_) => "desteklenmeyen bağlantı",
+        ImportError::NotFound => "bulunamadı",
+        ImportError::Network(_) => "ağ",
+        ImportError::Parse(_) => "ayrıştırma",
+        ImportError::Provider(_) => "sağlayıcı",
+        ImportError::Cancelled => "iptal",
+    }
 }
 
 /// Bağlantı Spotify'a mı ait (hata metni hangi servisi anacak).
@@ -407,7 +459,7 @@ impl Flow {
         self.seq += 1;
         self.source = None;
         self.phase = Phase::Empty;
-        if is_import_link(url) {
+        if ready_to_inspect(url) {
             UrlChange::Link
         } else {
             UrlChange::NotLink
@@ -624,7 +676,36 @@ struct ImportCtl {
     /// Koşan eşleştirmenin iptal tutamacı (kuşağıyla).
     abort: Option<(u64, tokio::task::AbortHandle)>,
     inspect_timer: slint::Timer,
+    /// Bir önizleme çalındı: pencere kapanınca kullanıcının kuyruğu geri yüklenir.
+    previewing: bool,
+    /// Eşleştirmede ad alanına yazılan kaynak adı; kullanıcı değiştirdiyse yeniden yazılmaz.
+    auto_name: SharedString,
 }
+
+/// Liste oluşturma sonucu bildirmeden biterse (iş paniği, depo kuyruğu kapalı, iş hiç
+/// gönderilemedi) "Oluşturuluyor…" takılı kalmasın: düşürülünce hata gösterilir.
+struct CreateGuard {
+    armed: bool,
+}
+
+impl CreateGuard {
+    /// İş sonucunu kendisi bildirdi. Kapanış koruyucuyu bütün olarak yakalasın diye
+    /// değerle alır (alan atamasında yalnız alan yakalanır, koruma hemen düşerdi).
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CreateGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            post_ctl(|c| c.create_failed());
+        }
+    }
+}
+
+/// Liste kaydedilemedi.
+pub const CREATE_FAILED: &str = "Liste oluşturulamadı; tekrar dene.";
 
 thread_local! {
     static CTL: RefCell<Option<ImportCtl>> = const { RefCell::new(None) };
@@ -675,6 +756,8 @@ pub fn install(ui: &AppWindow) {
             importer: None,
             abort: None,
             inspect_timer: slint::Timer::default(),
+            previewing: false,
+            auto_name: SharedString::new(),
         })
     });
     let s = ui.global::<ImportState>();
@@ -744,7 +827,9 @@ impl ImportCtl {
             self.flow.reset();
             s.set_text(SharedString::new());
             s.set_name(SharedString::new());
+            self.auto_name = SharedString::new();
             s.set_tab(0);
+            s.set_confirm_close(false);
         }
         s.set_open(true);
         s.set_focus_seq(s.get_focus_seq() + 1);
@@ -765,13 +850,23 @@ impl ImportCtl {
         self.abort_running();
         self.inspect_timer.stop();
         self.flow.reset();
+        self.end_preview();
+        self.auto_name = SharedString::new();
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
             s.set_open(false);
+            s.set_confirm_close(false);
             s.set_text(SharedString::new());
             s.set_name(SharedString::new());
             clear_rows(&s);
             ui.global::<AppState>().invoke_restore_focus();
+        }
+    }
+
+    /// Önizleme yapıldıysa kullanıcının kuyruğu kaldığı yerde, duraklatılmış döner.
+    fn end_preview(&mut self) {
+        if std::mem::take(&mut self.previewing) {
+            with_pages(|p| p.end_preview());
         }
     }
 
@@ -841,7 +936,7 @@ impl ImportCtl {
                 Err(_) => Err(ImportError::Network("inceleme görevi durdu".into())),
             };
             if let Err(e) = &r {
-                crate::warn(format!("liste incelenemedi: {e}"));
+                crate::warn(format!("liste incelenemedi ({})", error_kind(e)));
             }
             post_ctl(move |c| {
                 if c.flow.inspect_done(seq, r) {
@@ -871,7 +966,13 @@ impl ImportCtl {
                 .as_ref()
                 .map(|s| s.title.clone())
                 .unwrap_or_default();
-            s.set_name(ui_text(&title));
+            let title = ui_text(&title);
+            // Kullanıcının yazdığı ad yeniden eşleştirmede ezilmez.
+            let cur = s.get_name();
+            if cur.trim().is_empty() || cur == self.auto_name {
+                s.set_name(title.clone());
+            }
+            self.auto_name = title;
             s.set_tab(0);
         }
         self.render();
@@ -922,7 +1023,7 @@ impl ImportCtl {
                 Err(_) => Err(ImportError::Network("aktarma görevi durdu".into())),
             };
             if let Err(e) = &r {
-                crate::warn(format!("aktarma başarısız: {e}"));
+                crate::warn(format!("aktarma başarısız ({})", error_kind(e)));
             }
             post_ctl(move |c| c.on_done(seq, r));
         });
@@ -1034,7 +1135,8 @@ impl ImportCtl {
             .as_ref()
             .and_then(|r| r.track(usize::try_from(item).ok()?, usize::try_from(cand).ok()?));
         if let Some(t) = t {
-            with_pages(|p| p.play_track(t));
+            self.previewing = true;
+            with_pages(|p| p.preview_track(t));
         }
     }
 
@@ -1057,6 +1159,8 @@ impl ImportCtl {
         }
         self.render();
         let n = tracks.len();
+        // İş çalışmadan düşerse (gönderilemedi, panik) koruma hatayı gösterir.
+        let guard = CreateGuard { armed: true };
         with_pages(move |p| {
             p.store_job(move |st| {
                 let res = st.create_playlist(&name, None).and_then(|id| {
@@ -1070,27 +1174,35 @@ impl ImportCtl {
                     }
                 });
                 match res {
-                    Ok(id) => post_pages(move |p| {
-                        with_ctl(|c| {
+                    Ok(id) => {
+                        guard.disarm();
+                        post_ctl(|c| {
                             c.flow.phase = Phase::Review;
                             c.close();
                         });
-                        p.open_created_playlist(id, &name, n);
-                    }),
+                        post_pages(move |p| p.open_created_playlist(id, &name, n));
+                    }
                     Err(e) => {
+                        // Ayrıntı yerel depo hatasıdır (bağlantı içermez).
                         crate::warn(format!("aktarılan liste kaydedilemedi: {e:#}"));
-                        post_ctl(|c| {
-                            c.flow.create_failed();
-                            if let Some(ui) = c.ui() {
-                                ui.global::<ImportState>()
-                                    .set_create_error("Liste kaydedilemedi; tekrar dene.".into());
-                            }
-                            c.render();
-                        });
+                        // Koruma düşünce hatayı gösterir.
                     }
                 }
             })
         });
+    }
+
+    /// Oluşturma başarısız: düğmeler ve kapatma yeniden açılır, sakin bir hata gösterilir.
+    fn create_failed(&mut self) {
+        if self.flow.phase != Phase::Creating {
+            return;
+        }
+        self.flow.create_failed();
+        if let Some(ui) = self.ui() {
+            ui.global::<ImportState>()
+                .set_create_error(CREATE_FAILED.into());
+        }
+        self.render();
     }
 
     fn render_progress(&self) {
@@ -1307,6 +1419,62 @@ mod tests {
             "https://example.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
         ] {
             assert!(!is_import_link(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn auto_inspect_waits_for_a_complete_list_id() {
+        let full = "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+        assert!(ready_to_inspect(full));
+        // Yazılmakta olan (yarım) kimlik ağa gitmez; Enter yine inceler.
+        let partial = "https://www.youtube.com/playlist?list=PLFgquLnL59alC";
+        assert!(is_import_link(partial));
+        assert!(!ready_to_inspect(partial));
+        assert!(ready_to_inspect(
+            "https://music.youtube.com/playlist?list=OLAK5uy_kXZDLz6hTdF7zRY1ZZ4VTYGEZsZ7FxLWQ"
+        ));
+        assert!(ready_to_inspect(
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        ));
+        assert!(!ready_to_inspect(
+            "https://open.spotify.com/playlist/37i9dQZF1DX"
+        ));
+        let mut f = Flow::default();
+        assert_eq!(f.set_url(partial), UrlChange::NotLink);
+        assert_eq!(f.set_url(full), UrlChange::Link);
+    }
+
+    #[test]
+    fn short_links_open_the_dialog_with_a_calm_message() {
+        for short in ["https://spotify.link/AbCdEf", "spoti.fi/3xYz"] {
+            assert!(is_short_link(short), "{short}");
+            assert!(offers_import(short), "{short}");
+            assert!(ready_to_inspect(short), "{short}");
+            let (row, _) = super::super::palette_import_item(short).unwrap();
+            assert!(row.subtitle.starts_with("Spotify"));
+        }
+        // Kısa bağlantı ağa gitmeden yerel açıklamaya düşer.
+        let mut f = Flow::default();
+        assert_eq!(f.set_url("https://spotify.link/AbCdEf"), UrlChange::Link);
+        assert_eq!(f.begin_inspect(), None);
+        assert!(matches!(&f.phase, Phase::Failed(m) if m.contains("open.spotify.com")));
+        assert!(!offers_import("https://example.com/x"));
+    }
+
+    #[test]
+    fn logged_error_kinds_carry_no_link() {
+        let url = "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+        for e in [
+            ImportError::InvalidUrl(url.into()),
+            ImportError::Unsupported(url.into()),
+            ImportError::NotFound,
+            ImportError::Network(format!("error sending request for url ({url})")),
+            ImportError::Parse(url.into()),
+            ImportError::Provider(url.into()),
+            ImportError::Cancelled,
+        ] {
+            let k = error_kind(&e);
+            assert!(!k.contains("http") && !k.contains("PLFg"), "{k}");
         }
     }
 

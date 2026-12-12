@@ -545,11 +545,11 @@ pub enum PaletteTarget {
 /// Palet metni bir çalma listesi bağlantısıysa tek satırlık "Bu listeyi aktar" önerisi.
 pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
     let url = text.trim();
-    if !import::is_import_link(url) {
+    if !import::offers_import(url) {
         return None;
     }
     let lower = url.to_ascii_lowercase();
-    let service = if lower.contains("spotify") {
+    let service = if lower.contains("spotify") || import::is_short_link(url) {
         "Spotify"
     } else if lower.contains("music.youtube") {
         "YouTube Music"

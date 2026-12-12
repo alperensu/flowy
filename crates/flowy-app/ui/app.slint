@@ -55,7 +55,7 @@ export component AppWindow inherits Window {
     // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
     // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
     function restore-focus() {
-        if PaletteState.open || DialogState.open || MenuState.open {
+        if PaletteState.open || DialogState.open || MenuState.open || ImportState.open {
             return;
         }
         if AppState.page == Page.search {
@@ -88,6 +88,10 @@ export component AppWindow inherits Window {
         capture-key-pressed(e) => {
             // Ctrl basılıyken metin bazı sistemlerde denetim karakteri (U+000B) gelir.
             if e.modifiers.control && (e.text == "k" || e.text == "K" || e.text == "\u{b}") {
+                // Aktarma penceresi açıkken palet açılmaz (tek modal).
+                if ImportState.open {
+                    return accept;
+                }
                 if PaletteState.open {
                     PaletteState.close();
                 } else {
