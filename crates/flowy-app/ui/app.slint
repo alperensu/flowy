@@ -49,22 +49,35 @@ export component AppWindow inherits Window {
     // de çalışır (yakalama aşaması).
     forward-focus: shortcuts;
 
-    // Odak geri verme: katmanlar kapanınca ve rota değişince odak kök alana döner.
-    // Ara sayfası açılışta kendi kutusunu odaklar; ona dokunulmaz.
+    // Odak geri verme: katmanlar kapanınca ve rota değişince odak geri alınır. Yalnız
+    // palet, iletişim kutusu ve menü üçü de kapalıyken: menüden açılan iletişim kutusu
+    // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
+    // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
+    function restore-focus() {
+        if PaletteState.open || DialogState.open || MenuState.open {
+            return;
+        }
+        if AppState.page == Page.search {
+            SearchState.focus-seq += 1;
+        } else {
+            shortcuts.focus();
+        }
+    }
     property <int> focus-root-tick: AppState.focus-root-tick;
-    changed focus-root-tick => { shortcuts.focus(); }
+    changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
-    changed palette-open => { if !self.palette-open { shortcuts.focus(); } }
+    changed palette-open => { if !self.palette-open { root.restore-focus(); } }
     property <bool> menu-open: MenuState.open;
-    changed menu-open => { if !self.menu-open { shortcuts.focus(); } }
+    changed menu-open => { if !self.menu-open { root.restore-focus(); } }
     property <bool> dialog-open: DialogState.open;
-    changed dialog-open => { if !self.dialog-open { shortcuts.focus(); } }
+    changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
-    changed drawer-open => { if !self.drawer-open { shortcuts.focus(); } }
+    changed drawer-open => { if !self.drawer-open { root.restore-focus(); } }
+    // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
-    changed page => { if self.page != Page.search { shortcuts.focus(); } }
+    changed page => { if self.page != Page.search { root.restore-focus(); } }
     property <string> route-id: AppState.route-id;
-    changed route-id => { if self.page != Page.search { shortcuts.focus(); } }
+    changed route-id => { if self.page != Page.search { root.restore-focus(); } }
 
     shortcuts := FocusScope {
         x: 0;
