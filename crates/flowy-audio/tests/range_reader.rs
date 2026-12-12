@@ -280,3 +280,51 @@ fn stalled_server_times_out_instead_of_blocking_forever() {
     assert!(t.elapsed() < std::time::Duration::from_secs(2));
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
 }
+
+/// Rewrites/failovers leaving the stream policy (https `*.googlevideo.com` or the stream's own
+/// host) are ignored: the reader neither uses nor trusts them.
+struct Hostile;
+
+impl UrlRewriter for Hostile {
+    fn rewrite(&self, _url: &str) -> String {
+        "https://evil.example.com/a.m4a".into()
+    }
+    fn failover(&self, _url: &str) -> Option<String> {
+        Some("https://evil.example.com/b.m4a".into())
+    }
+    fn remember(&self, _from: &str, _to: &str) {}
+}
+
+#[test]
+fn hostile_rewrite_is_ignored_and_original_url_is_used() {
+    let body = pattern(100_000);
+    let srv = serve(body.clone(), Behavior::Normal);
+    let mut r = RangeReader::new(
+        default_client(),
+        stream(srv.url("/a.m4a"), Some(body.len() as u64)),
+        Arc::new(Hostile),
+    )
+    .unwrap();
+    let mut got = Vec::new();
+    r.read_to_end(&mut got).unwrap();
+    assert!(got == body);
+}
+
+#[test]
+fn hostile_failover_is_refused_and_errors_carry_no_url() {
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut r = RangeReader::new(
+        default_client(),
+        stream(format!("http://{dead}/a.m4a?sig=SECRET"), Some(1000)),
+        Arc::new(Hostile),
+    )
+    .unwrap();
+    let mut buf = [0u8; 16];
+    let err = r.read(&mut buf).unwrap_err().to_string();
+    assert!(!err.contains("://"), "{err}");
+    assert!(!err.contains("SECRET"), "{err}");
+    assert!(!err.contains("evil"), "{err}");
+}

@@ -1,6 +1,6 @@
 //! Canlı gecikme probu (teşhis): çözüm, ilk Range okuması ve çözücü açılışı ayrı ayrı.
 //! `cargo test -p flowy-app --test probe_latency -- --ignored --nocapture`
-//! `PROBE_URLS=<dosya>` verilirse akış adresleri curl karşılaştırması için oraya yazılır.
+//! `PROBE_URLS=<dosya>` verilirse akış adreslerinin yalnız ana makine + yolu oraya yazılır.
 use std::io::{Read, Seek, SeekFrom};
 use std::time::Instant;
 
@@ -32,7 +32,11 @@ async fn latency_probe() {
         }
     }
     if let Ok(p) = std::env::var("PROBE_URLS") {
-        let urls: Vec<&str> = resolved.iter().map(|(_, s, _)| s.url.as_str()).collect();
+        // Yalnız ana makine + yol: imzalı sorgu (ip=, sig=) dosyaya yazılmaz.
+        let urls: Vec<&str> = resolved
+            .iter()
+            .map(|(_, s, _)| s.url.split(['?', '#']).next().unwrap_or(""))
+            .collect();
         std::fs::write(p, urls.join("\n")).unwrap();
     }
     let rw = yt.url_rewriter();
