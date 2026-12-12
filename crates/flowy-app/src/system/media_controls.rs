@@ -350,6 +350,7 @@ mod tests {
                 })
                 .collect(),
             explicit: false,
+            view_count: None,
         };
         assert_eq!(
             Metadata::from(&track),
@@ -381,6 +382,7 @@ mod tests {
             duration_ms: None,
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         };
         let meta = Metadata::from(&track);
         assert_eq!(meta.title.chars().count(), DISPLAY_MAX_CHARS);

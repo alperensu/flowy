@@ -43,6 +43,7 @@ fn track(id: &str, title: &str) -> Track {
         duration_ms: Some(185_000),
         thumbnails: vec![thumb(60), thumb(120), thumb(544)],
         explicit: false,
+        view_count: None,
     }
 }
 
@@ -148,6 +149,13 @@ fn track_row_maps_fields() {
     assert_eq!(row.duration, "3:05");
     // 72 px satır görseli: 120 px olan seçilir.
     assert_eq!(row.art_url, "https://i.ytimg.com/120.jpg");
+    // Unknown play count: the "Dinlenme" cell stays empty (never a guessed number).
+    assert_eq!(row.plays, "");
+    let mut known = track("a", "Gidiyorum");
+    known.view_count = Some(1_234_567);
+    assert_eq!(track_row(&known, 1, false).plays, "1,2 Mn");
+    known.view_count = Some(845_123);
+    assert_eq!(track_row(&known, 1, false).plays, "845 B");
 }
 
 // --- Bağlam menüsü ---

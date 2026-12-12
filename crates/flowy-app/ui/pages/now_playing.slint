@@ -1,6 +1,6 @@
 import { Theme, Motion } from "../theme.slint";
 import { NowState, AppState, Page } from "../state.slint";
-import { EmptyState } from "../components/page_parts.slint";
+import { EmptyState, SkeletonBar } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
 
@@ -79,6 +79,25 @@ export component NowPlayingPage inherits Rectangle {
                         enabled: artist-ta.enabled;
                         radius: 4px;
                         activate => { AppState.navigate(Page.artist, AppState.now.artist-id); }
+                    }
+                }
+                // Sabit yükseklikli satır: sayılar sonradan gelse de yerleşim kaymaz.
+                Rectangle {
+                    height: 20px;
+                    accessible-role: text;
+                    accessible-label: NowState.stats-loading ? "Dinlenme sayıları yükleniyor" : NowState.stats-line;
+                    if NowState.stats-loading: SkeletonBar {
+                        x: 0px;
+                        y: 4px;
+                        width: 190px;
+                        height: 12px;
+                    }
+                    if !NowState.stats-loading && NowState.stats-line != "": Text {
+                        text: NowState.stats-line;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
                 if NowState.album != "": Text {

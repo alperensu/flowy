@@ -42,6 +42,8 @@ export struct TrackRow {
     artist: string,
     album: string,
     duration: string,
+    // Herkese açık dinlenme sayısı (kompakt, ör. "1,2 Mn"); bilinmiyorsa boş.
+    plays: string,
     explicit: bool,
     liked: bool,
     art: image,
@@ -304,6 +306,8 @@ export global DetailState {
     in-out property <[TrackRow]> tracks;
     // Şarkılardan en az birinin albümü var (yoksa albüm sütunu gizlenir).
     in-out property <bool> has-album;
+    // Şarkılardan en az birinin dinlenme sayısı biliniyor ("Dinlenme" sütunu).
+    in-out property <bool> has-plays;
     in-out property <[Shelf]> shelves;
     // Sanatçı sayfası: herkesin sayıları (YouTube, Spotify, Flowy) ve kullanıcının kendi sayıları.
     in-out property <[StatChip]> audience;
@@ -357,6 +361,9 @@ export global NowState {
     in-out property <bool> has-art;
     in-out property <string> album;
     in-out property <string> album-id;
+    // "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12" (yalnız bilinenler); yüklenirken iskelet.
+    in-out property <string> stats-line;
+    in-out property <bool> stats-loading;
 }
 
 export global MenuState {

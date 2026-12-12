@@ -17,6 +17,8 @@ const BASE_URL: &str = "https://flowy-sayac.alperensu.workers.dev";
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Pending reports kept in memory while one is in flight; later ones are dropped.
 pub const QUEUE_CAP: usize = 50;
+/// One pending listen report: artist channel id and the optional song video id.
+type Report = (String, Option<String>);
 const RESPONSE_CAP: usize = 4 * 1024;
 pub const FEEDBACK_TEXT_MAX: usize = 2000;
 
@@ -24,6 +26,14 @@ pub const FEEDBACK_TEXT_MAX: usize = 2000;
 pub fn is_channel_id(id: &str) -> bool {
     id.len() == 24
         && id.starts_with("UC")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A YouTube video id: exactly 11 URL-safe base64 characters.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -46,8 +56,17 @@ fn artist_url(id: &str) -> Option<Url> {
         .then(|| Url::parse(&format!("{BASE_URL}/v1/sanatci/{id}")).expect("sabit adres"))
 }
 
-fn body_for(id: &str) -> Option<String> {
-    is_channel_id(id).then(|| format!(r#"{{"sanatci":"{id}"}}"#))
+fn body_for(artist: &str, song: Option<&str>) -> Option<String> {
+    if !is_channel_id(artist) {
+        return None;
+    }
+    match song {
+        Some(song) if is_video_id(song) => {
+            Some(format!(r#"{{"sanatci":"{artist}","sarki":"{song}"}}"#))
+        }
+        // An invalid song id is dropped; the artist still counts.
+        _ => Some(format!(r#"{{"sanatci":"{artist}"}}"#)),
+    }
 }
 
 fn client() -> reqwest::Result<Client> {
@@ -65,8 +84,8 @@ fn net(_: reqwest::Error) -> ImportError {
     ImportError::Network("sayaca ulaşılamadı".into())
 }
 
-async fn post_listen(client: &Client, id: &str) -> Result<(), ImportError> {
-    let (url, body) = (listen_url(), body_for(id).ok_or_else(bad_id)?);
+async fn post_listen(client: &Client, id: &str, song: Option<&str>) -> Result<(), ImportError> {
+    let (url, body) = (listen_url(), body_for(id, song).ok_or_else(bad_id)?);
     if !is_allowed(&url) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
     }
@@ -91,13 +110,13 @@ fn bad_id() -> ImportError {
 
 /// Queues one listen report and returns at once. Invalid ids and a full queue (50) drop
 /// the report; a failed request is dropped too (no retry).
-pub fn submit(artist_id: &str) {
+pub fn submit(artist_id: &str, song_id: Option<&str>) {
     if !is_channel_id(artist_id) {
         return;
     }
-    static TX: OnceLock<Option<SyncSender<String>>> = OnceLock::new();
+    static TX: OnceLock<Option<SyncSender<Report>>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
-        let (tx, rx) = sync_channel::<String>(QUEUE_CAP);
+        let (tx, rx) = sync_channel::<Report>(QUEUE_CAP);
         let worker = std::thread::Builder::new()
             .name("flowy-sayac".into())
             .spawn(move || {
@@ -108,15 +127,15 @@ pub fn submit(artist_id: &str) {
                     return;
                 };
                 let Ok(client) = client() else { return };
-                while let Ok(id) = rx.recv() {
-                    let _ = rt.block_on(post_listen(&client, &id));
+                while let Ok((id, song)) = rx.recv() {
+                    let _ = rt.block_on(post_listen(&client, &id, song.as_deref()));
                 }
             });
         worker.ok().map(|_| tx)
     });
     if let Some(tx) = tx
         && let Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) =
-            tx.try_send(artist_id.to_owned())
+            tx.try_send((artist_id.to_owned(), song_id.map(str::to_owned)))
     {
         // Dropped on purpose.
     }
@@ -159,6 +178,87 @@ pub async fn send_feedback(rating: u8, text: &str, version: &str) -> Result<(), 
     } else {
         Err(ImportError::Network("geri bildirim gönderilemedi".into()))
     }
+}
+
+/// Flowy-wide listens of one song: this month and all time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SongCount {
+    pub month: u64,
+    pub total: u64,
+}
+
+pub const SONG_BATCH_MAX: usize = 50;
+
+fn songs_url(ids: &[String]) -> Option<Url> {
+    if ids.is_empty() || ids.len() > SONG_BATCH_MAX || !ids.iter().all(|i| is_video_id(i)) {
+        return None;
+    }
+    Url::parse(&format!("{BASE_URL}/v1/sarkilar?idler={}", ids.join(","))).ok()
+}
+
+#[derive(Deserialize)]
+struct SongsBody {
+    sarkilar: std::collections::HashMap<String, SongEntry>,
+}
+
+#[derive(Deserialize)]
+struct SongEntry {
+    dinlenme: u64,
+    toplam: u64,
+}
+
+fn parse_songs(body: &[u8]) -> Option<std::collections::HashMap<String, SongCount>> {
+    let parsed: SongsBody = serde_json::from_slice(body).ok()?;
+    Some(
+        parsed
+            .sarkilar
+            .into_iter()
+            .filter(|(id, _)| is_video_id(id))
+            .map(|(id, e)| {
+                (
+                    id,
+                    SongCount {
+                        month: e.dinlenme,
+                        total: e.toplam,
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Flowy-wide counts for up to 50 songs in one request. Songs without any listen are absent.
+pub async fn song_counts(
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, SongCount>, ImportError> {
+    let url = songs_url(ids).ok_or_else(bad_id)?;
+    if !is_allowed(&url) {
+        return Err(ImportError::Network("izin verilmeyen adres".into()));
+    }
+    let body = get_capped(url).await?;
+    parse_songs(&body).ok_or_else(|| ImportError::Parse("sayaç yanıtı okunamadı".into()))
+}
+
+async fn get_capped(url: Url) -> Result<Vec<u8>, ImportError> {
+    let mut resp = client()
+        .map_err(net)?
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .map_err(net)?;
+    if !resp.status().is_success() {
+        return Err(ImportError::Network("sayaç yanıtı başarısız".into()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(net)? {
+        if body.len() + chunk.len() > 16 * 1024 {
+            return Err(ImportError::Parse("yanıt çok büyük".into()));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 #[derive(Deserialize)]
@@ -223,12 +323,24 @@ mod tests {
 
     #[test]
     fn body_has_only_the_channel_id_and_bad_ids_are_refused() {
-        assert_eq!(body_for(ID).unwrap(), format!(r#"{{"sanatci":"{ID}"}}"#));
+        assert_eq!(
+            body_for(ID, None).unwrap(),
+            format!(r#"{{"sanatci":"{ID}"}}"#)
+        );
+        assert_eq!(
+            body_for(ID, Some("dQw4w9WgXcQ")).unwrap(),
+            format!(r#"{{"sanatci":"{ID}","sarki":"dQw4w9WgXcQ"}}"#)
+        );
+        // A malformed song id never reaches the body.
+        assert_eq!(
+            body_for(ID, Some("x\"y")).unwrap(),
+            format!(r#"{{"sanatci":"{ID}"}}"#)
+        );
         for bad in ["", "x", "UCabc\"}{\"a\":\"b", "UCabcdefghijklmnopqrstu/"] {
-            assert!(body_for(bad).is_none(), "{bad}");
+            assert!(body_for(bad, None).is_none(), "{bad}");
             assert!(artist_url(bad).is_none(), "{bad}");
         }
-        submit("geçersiz");
+        submit("geçersiz", None);
     }
 
     #[test]
@@ -250,5 +362,31 @@ mod tests {
         assert!(feedback_body(3, "", "").is_none());
         assert!(feedback_body(3, "", "a b").is_none());
         assert!(feedback_body(3, "", &"1".repeat(21)).is_none());
+    }
+
+    #[test]
+    fn song_requests_and_answers_are_validated() {
+        let ids = vec!["dQw4w9WgXcQ".to_string(), "abc_DEF-123".to_string()];
+        let url = songs_url(&ids).unwrap();
+        assert!(is_allowed(&url));
+        assert_eq!(url.query(), Some("idler=dQw4w9WgXcQ,abc_DEF-123"));
+        assert!(songs_url(&[]).is_none());
+        assert!(songs_url(&["kisa".to_string()]).is_none());
+        assert!(songs_url(&["dQw4w9WgXc,&".to_string()]).is_none());
+        assert!(songs_url(&vec!["dQw4w9WgXcQ".to_string(); 51]).is_none());
+        let parsed = parse_songs(
+            br#"{"ay":"2026-12","sarkilar":{"dQw4w9WgXcQ":{"dinlenme":3,"toplam":10},"kotu id":{"dinlenme":1,"toplam":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed["dQw4w9WgXcQ"],
+            SongCount {
+                month: 3,
+                total: 10
+            }
+        );
+        assert!(parse_songs(b"{}").is_none());
+        assert!(parse_songs(b"<html>").is_none());
     }
 }

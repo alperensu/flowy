@@ -29,6 +29,9 @@ pub struct Track {
     pub duration_ms: Option<u64>,
     pub thumbnails: Vec<Thumbnail>,
     pub explicit: bool,
+    /// Public play/view count shown by the provider; `None` when it is not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

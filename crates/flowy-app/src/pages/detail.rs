@@ -54,6 +54,21 @@ pub fn audience_text(count: Option<u64>) -> String {
     count.map_or_else(|| "—".into(), compact_audience)
 }
 
+/// "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12": only the known numbers (zero counts as unknown
+/// for the Flowy and personal parts). Empty when nothing is known.
+pub fn now_stats_line(youtube: Option<u64>, flowy: Option<u64>, mine: Option<u64>) -> String {
+    let nonzero = |n: Option<u64>| n.filter(|n| *n > 0);
+    let parts: Vec<String> = [
+        ("YouTube", youtube.filter(|n| *n > 0).map(compact_audience)),
+        ("Flowy", nonzero(flowy).map(grouped_count)),
+        ("Sen", nonzero(mine).map(grouped_count)),
+    ]
+    .into_iter()
+    .filter_map(|(label, v)| v.map(|v| format!("{label}: {v}")))
+    .collect();
+    parts.join(" · ")
+}
+
 /// Exact count with Turkish thousands dots: "12.345".
 pub fn grouped_count(count: u64) -> String {
     let digits = count.to_string();
@@ -356,6 +371,21 @@ mod audience_tests {
             assert_eq!(compact_audience(count), text);
         }
         assert_eq!(audience_text(None), "—");
+    }
+
+    #[test]
+    fn now_stats_line_hides_unknown_parts() {
+        assert_eq!(
+            now_stats_line(Some(1_234_567), Some(340), Some(12)),
+            "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12"
+        );
+        assert_eq!(
+            now_stats_line(None, Some(12_345), Some(3)),
+            "Flowy: 12.345 · Sen: 3"
+        );
+        assert_eq!(now_stats_line(Some(845_123), None, None), "YouTube: 845 B");
+        assert_eq!(now_stats_line(Some(0), Some(0), Some(0)), "");
+        assert_eq!(now_stats_line(None, None, None), "");
     }
 
     #[test]

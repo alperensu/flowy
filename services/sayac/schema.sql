@@ -19,3 +19,13 @@ CREATE TABLE IF NOT EXISTS geri_bildirim (
   tarih TEXT NOT NULL              -- UTC ISO 8601
 );
 CREATE INDEX IF NOT EXISTS geri_bildirim_tarih ON geri_bildirim(tarih);
+
+-- Şarkı başına (YouTube video kimliği) tüm zamanlar toplamı ve güncel ayın adedi; tek satır.
+CREATE TABLE IF NOT EXISTS sarki_dinleme (
+  sarki    TEXT PRIMARY KEY,         -- YouTube video kimliği (11 karakter)
+  toplam   INTEGER NOT NULL DEFAULT 0,
+  ay       TEXT NOT NULL,            -- ay_adet'in ait olduğu ay (UTC, YYYY-MM)
+  ay_adet  INTEGER NOT NULL DEFAULT 0,
+  gun      TEXT NOT NULL DEFAULT '', -- son artışın günü (UTC)
+  gun_adet INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;

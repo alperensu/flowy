@@ -6,6 +6,8 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 
 - `POST /v1/dinleme` gövde `{"sanatci":"UC..."}` (en çok 1 KB). Ay istemciden alınmaz, sunucu saatiyle UTC `YYYY-MM` olarak belirlenir. Atomik UPSERT yapar, `204` döner.
 - `GET /v1/sanatci/<kimlik>` bu ayın sayısını `{"ay":"2026-12","dinlenme":42}` olarak döner (`Cache-Control: public, max-age=300`).
+- `POST /v1/dinleme` gövdesi isteğe bağlı `"sarki"` (11 karakterlik YouTube video kimliği) de taşıyabilir: sanatçıyla birlikte, tek toplu işlemde artar. Yanlış biçim `400`.
+- `GET /v1/sarki/<video kimliği>` → `{"ay":"2026-12","dinlenme":bu ay,"toplam":tüm zamanlar}`; `GET /v1/sarkilar?idler=a,b,...` (en çok 50) aynı bilgiyi toplu verir (`{"ay","sarkilar":{kimlik:{dinlenme,toplam}}}`, hiç dinlenmemiş şarkılar yer almaz). Hepsi `Cache-Control: public, max-age=300`.
 - `POST /v1/geri-bildirim` gövde `{"puan":1-5,"metin":"≤2000 karakter (isteğe bağlı)","surum":"≤20 karakter"}`. D1 `geri_bildirim` tablosuna yazar, `204` döner; IP ve kullanıcı aracısı saklanmaz. Kendi hız kovası (`geri:`) ve günde en çok 500 kayıt sınırı vardır. `DISCORD_WEBHOOK` adlı Worker gizlisi tanımlıysa kısa bir embed oradan da iletilir (adres kodda yer almaz: `wrangler secret put DISCORD_WEBHOOK`).
 - Diğer yollar `404`, diğer yöntemler `405`. CORS başlığı gönderilmez (masaüstü istemci).
 

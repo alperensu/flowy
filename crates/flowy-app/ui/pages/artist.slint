@@ -61,6 +61,7 @@ export component ArtistPage inherits Rectangle {
             }
             if DetailState.tracks.length > 0: VerticalLayout {
                 TableHeader {
+                    show-plays: !root.narrow && DetailState.has-plays;
                     show-album: !root.narrow && DetailState.has-album;
                 }
                 Rectangle { height: Theme.sp-8; }
@@ -69,6 +70,7 @@ export component ArtistPage inherits Rectangle {
                     list: "detail";
                     index: i;
                     count: DetailState.tracks.length;
+                    show-plays: !root.narrow && DetailState.has-plays;
                     show-album: !root.narrow && DetailState.has-album;
                 }
             }

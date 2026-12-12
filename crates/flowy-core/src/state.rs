@@ -207,9 +207,11 @@ pub enum CoreEvent {
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),
     /// A listen counted in the local history and may be reported to the Flowy-wide listen
-    /// counter (all gates passed); carries only the artist's YouTube channel id.
+    /// counter (all gates passed); carries only the artist's YouTube channel id and the song's
+    /// video id (when it is one).
     ListenCounted {
         artist_id: String,
+        track_id: Option<String>,
     },
 }
 

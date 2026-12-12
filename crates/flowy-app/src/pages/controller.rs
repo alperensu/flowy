@@ -233,6 +233,8 @@ pub struct PagesCtl {
     prompt_timer: slint::Timer,
     session_start: std::time::Instant,
     feedback_prompt: bool,
+    now_stats_gen: u64,
+    now_mine: Option<u64>,
     prompt_job: bool,
     lib_folder: Option<i64>,
     now_track: Option<Track>,
@@ -292,6 +294,10 @@ fn toast_owned(msg: String) {
 
 fn spotify_cache_key(channel_id: &str) -> String {
     format!("artist-stats:spotify:{channel_id}")
+}
+
+fn song_cache_key(video_id: &str) -> String {
+    format!("song-stats:flowy:{video_id}")
 }
 
 fn flowy_cache_key(channel_id: &str) -> String {
@@ -478,6 +484,8 @@ impl PagesCtl {
             prompt_timer: slint::Timer::default(),
             session_start: std::time::Instant::now(),
             feedback_prompt: false,
+            now_stats_gen: 0,
+            now_mine: None,
             prompt_job: false,
             lib_folder: None,
             now_track: None,
@@ -1707,6 +1715,7 @@ impl PagesCtl {
         d.set_meta(vm.meta.into());
         d.set_artist_id(vm.artist_id.into());
         d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
+        d.set_has_plays(vm.tracks.iter().any(|t| t.view_count.is_some()));
         d.set_tracks(vec_model(rows));
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
@@ -2562,6 +2571,98 @@ impl PagesCtl {
         }
     }
 
+    // --- Çalan şarkının dinlenme sayıları ---
+
+    /// "YouTube · Flowy · Sen" satırı: YouTube sayısı şarkıyla gelir, kişisel sayı yerel
+    /// geçmişten, Flowy sayısı onaydan sonra ve yalnız çevrimiçi/gizli olmayan oturumda ağdan.
+    fn start_now_stats(&mut self, track: Option<&Track>) {
+        self.now_stats_gen += 1;
+        let gen_ = self.now_stats_gen;
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_stats_loading(false);
+        let Some(t) = track else {
+            n.set_stats_line(SharedString::new());
+            return;
+        };
+        let youtube = t.view_count;
+        n.set_stats_line(super::detail::now_stats_line(youtube, None, None).into());
+        let private = ui.global::<SettingsState>().get_private_session();
+        let offline = private || self.handle.as_ref().is_some_and(|h| h.known_offline());
+        let (provider, id) = (t.provider.clone(), t.id.clone());
+        self.store(move |st| {
+            let mine = st
+                .track_play_counts(&provider, std::slice::from_ref(&id))
+                .ok()
+                .and_then(|m| m.get(&id).copied());
+            // Without the user's consent the Flowy counter is never contacted.
+            let net = st.counter_enabled() && flowy_import::counter::is_video_id(&id);
+            let cached = net
+                .then(|| st.cache_get(&song_cache_key(&id)))
+                .flatten()
+                .map(|v| v.parse::<u64>().ok());
+            post_pages(move |p| {
+                p.now_stats_loaded(gen_, id, youtube, mine, net && !offline, cached);
+            });
+        });
+    }
+
+    fn now_stats_loaded(
+        &mut self,
+        gen_: u64,
+        id: String,
+        youtube: Option<u64>,
+        mine: Option<u64>,
+        may_fetch: bool,
+        cached: Option<Option<u64>>,
+    ) {
+        if gen_ != self.now_stats_gen {
+            return;
+        }
+        self.now_mine = mine;
+        let flowy = cached.flatten();
+        self.publish_now_stats(youtube, flowy, false);
+        if cached.is_some() || !may_fetch {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        self.publish_now_stats(youtube, None, true);
+        meta.spawn(async move {
+            let res = flowy_import::counter::song_counts(std::slice::from_ref(&id)).await;
+            // Songs without any listen are absent: that is a known zero.
+            let total = res.ok().map(|m| m.get(&id).map_or(0, |c| c.total));
+            post_pages(move |p| p.now_stats_fetched(gen_, id, youtube, total));
+        });
+    }
+
+    fn now_stats_fetched(
+        &mut self,
+        gen_: u64,
+        id: String,
+        youtube: Option<u64>,
+        total: Option<u64>,
+    ) {
+        if let Some(n) = total {
+            let key = song_cache_key(&id);
+            self.store(move |st| {
+                let _ = st.cache_put(&key, &n.to_string(), 600);
+            });
+        }
+        if gen_ != self.now_stats_gen {
+            return;
+        }
+        self.publish_now_stats(youtube, total, false);
+    }
+
+    fn publish_now_stats(&self, youtube: Option<u64>, flowy: Option<u64>, loading: bool) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_stats_loading(loading);
+        n.set_stats_line(super::detail::now_stats_line(youtube, flowy, self.now_mine).into());
+    }
+
     // --- Geri bildirim ---
 
     fn refresh_feedback_offline(&self) {
@@ -2942,6 +3043,7 @@ impl PagesCtl {
                 if key != self.now_key {
                     self.now_key = key;
                     self.now_track = np.track.clone();
+                    self.start_now_stats(np.track.as_ref());
                     self.load_lyric_offset();
                     if np.track.is_some() {
                         self.lyrics.track_changed();

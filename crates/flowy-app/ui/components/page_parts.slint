@@ -236,7 +236,7 @@ export component SkeletonCard inherits Rectangle {
 }
 
 // Parıltılı yer tutucu çubuk.
-component SkeletonBar inherits Rectangle {
+export component SkeletonBar inherits Rectangle {
     border-radius: Math.min(self.height / 2, 8px);
     background: #ffffff0d;
     clip: true;
@@ -480,6 +480,7 @@ export component TableHeader inherits Rectangle {
     in property <bool> show-album: true;
     in property <bool> show-number: true;
     in property <bool> show-art: true;
+    in property <bool> show-plays: false;
     height: 32px;
 
     HorizontalLayout {
@@ -521,6 +522,14 @@ export component TableHeader inherits Rectangle {
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
+        }
+        if root.show-plays: Text {
+            width: 64px;
+            text: "Dinlenme";
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
         }
         Rectangle { width: 32px; }
         Rectangle {
@@ -573,6 +582,7 @@ export component TrackTableRow inherits Rectangle {
     in property <int> count;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
+    in property <bool> show-plays: false;
     in property <bool> selectable;
     in property <bool> selected;
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
@@ -747,6 +757,16 @@ export component TrackTableRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
+        }
+
+        if root.show-plays: Text {
+            width: 64px;
+            text: root.track.plays;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
         }
 
         Rectangle {

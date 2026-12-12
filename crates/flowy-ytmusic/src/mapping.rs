@@ -46,6 +46,7 @@ pub fn map_track(t: &TrackItem) -> Track {
         duration_ms: t.duration.map(|s| u64::from(s) * 1000),
         thumbnails: map_thumbs(&t.cover),
         explicit: false,
+        view_count: t.view_count,
     }
 }
 

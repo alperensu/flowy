@@ -3,7 +3,9 @@
 // Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
+const SARKI = /^[A-Za-z0-9_-]{11}$/;
 const GOVDE_SINIRI = 1024;
+const TOPLU_SINIR = 50;
 const GERI_GOVDE_SINIRI = 12 * 1024;
 const SURUM = /^[0-9A-Za-z.+_-]{1,20}$/;
 const METIN_SINIRI = 2000;
@@ -22,6 +24,16 @@ export const UPSERT =
   'adet = adet + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
   'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
   'gun = ?3';
+// Şarkı satırı: tüm zamanlar toplamı + güncel ayın adedi + günlük sınır, tek satırda.
+export const SARKI_UPSERT =
+  'INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun, gun_adet) VALUES (?1, 1, ?2, 1, ?3, 1) ' +
+  'ON CONFLICT(sarki) DO UPDATE SET ' +
+  'toplam = toplam + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
+  'ay_adet = CASE WHEN ay != ?2 THEN (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) ' +
+  'ELSE ay_adet + (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) END, ' +
+  'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
+  'gun = ?3, ay = ?2';
+
 export const OKU = 'SELECT adet FROM dinleme WHERE sanatci = ?1 AND ay = ?2';
 
 /** Ay her zaman sunucu saatinden türetilir (UTC, YYYY-MM); istemciden ay kabul edilmez. */
@@ -101,8 +113,21 @@ async function dinlemeEkle(request, env, simdi) {
   if (typeof id !== 'string' || !KANAL.test(id)) {
     return yanit(400, { hata: 'Geçersiz sanatçı kimliği' });
   }
+  // Şarkı isteğe bağlıdır (eski istemciler yalnız sanatçı yollar); varsa 11 karakterlik video kimliği.
+  const sarki = veri.sarki;
+  if (sarki !== undefined && (typeof sarki !== 'string' || !SARKI.test(sarki))) {
+    return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
+  }
   const gunluk = Number(env.GUNLUK_SINIR) > 0 ? Number(env.GUNLUK_SINIR) : GUNLUK_SINIR;
-  await env.DB.prepare(UPSERT).bind(id, ayBul(simdi), gunBul(simdi), gunluk).run();
+  const ay = ayBul(simdi);
+  const gun = gunBul(simdi);
+  const sanatciIfade = env.DB.prepare(UPSERT).bind(id, ay, gun, gunluk);
+  if (sarki === undefined) {
+    await sanatciIfade.run();
+  } else {
+    // Sanatçı ve şarkı birlikte, tek atomik toplu işlemde artar.
+    await env.DB.batch([sanatciIfade, env.DB.prepare(SARKI_UPSERT).bind(sarki, ay, gun, gunluk)]);
+  }
   return yanit(204);
 }
 
@@ -174,6 +199,41 @@ async function geriBildirimEkle(request, env, simdi, fetcher) {
   return yanit(204);
 }
 
+/** Şarkıların bu ay ve tüm zamanlar sayıları; hiç dinlenmemiş şarkı sonuçta yer almaz. */
+async function sarkiSayilari(env, idler, ay) {
+  const yer = idler.map((_, i) => `?${i + 2}`).join(', ');
+  const { results } = await env.DB.prepare(
+    'SELECT sarki, toplam, CASE WHEN ay = ?1 THEN ay_adet ELSE 0 END AS dinlenme ' +
+      `FROM sarki_dinleme WHERE sarki IN (${yer})`,
+  )
+    .bind(ay, ...idler)
+    .all();
+  const harita = {};
+  for (const satir of results ?? []) {
+    harita[satir.sarki] = { dinlenme: Number(satir.dinlenme), toplam: Number(satir.toplam) };
+  }
+  return harita;
+}
+
+async function sarkiOku(id, env, simdi) {
+  if (!SARKI.test(id)) return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
+  const ay = ayBul(simdi);
+  const sayi = (await sarkiSayilari(env, [id], ay))[id] ?? { dinlenme: 0, toplam: 0 };
+  return yanit(200, { ay, ...sayi }, { 'Cache-Control': 'public, max-age=300' });
+}
+
+async function sarkilarOku(url, env, simdi) {
+  const ham = (url.searchParams.get('idler') ?? '').split(',').filter(Boolean);
+  const idler = [...new Set(ham)];
+  if (idler.length === 0 || idler.length > TOPLU_SINIR || !idler.every((i) => SARKI.test(i))) {
+    return yanit(400, { hata: 'Geçersiz şarkı listesi' });
+  }
+  const ay = ayBul(simdi);
+  return yanit(200, { ay, sarkilar: await sarkiSayilari(env, idler, ay) }, {
+    'Cache-Control': 'public, max-age=300',
+  });
+}
+
 async function sanatciOku(id, env, simdi) {
   if (!KANAL.test(id)) return yanit(400, { hata: 'Geçersiz sanatçı kimliği' });
   const ay = ayBul(simdi);
@@ -206,11 +266,13 @@ async function onbellekli(request, uret) {
 }
 
 export async function handle(request, env, simdi = new Date(), fetcher = globalThis.fetch) {
-  const { pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname } = url;
   const sanatci = /^\/v1\/sanatci\/([^/]+)$/.exec(pathname);
+  const sarki = /^\/v1\/sarki\/([^/]+)$/.exec(pathname);
   let kural;
   if (pathname === '/v1/dinleme' || pathname === '/v1/geri-bildirim') kural = 'POST';
-  else if (sanatci) kural = 'GET';
+  else if (sanatci || sarki || pathname === '/v1/sarkilar') kural = 'GET';
   else return yanit(404, { hata: 'Bulunamadı' });
 
   if (request.method !== kural) {
@@ -227,6 +289,8 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
   try {
     if (geri) return await geriBildirimEkle(request, env, simdi, fetcher);
     if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
+    if (sarki) return await onbellekli(request, () => sarkiOku(sarki[1], env, simdi));
+    if (pathname === '/v1/sarkilar') return await onbellekli(request, () => sarkilarOku(url, env, simdi));
     return await onbellekli(request, () => sanatciOku(sanatci[1], env, simdi));
   } catch {
     // Ayrıntı loglanmaz: istek bilgisi sızdırmamak için.

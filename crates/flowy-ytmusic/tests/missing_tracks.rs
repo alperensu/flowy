@@ -140,6 +140,7 @@ async fn diagnose_missing_tracks() {
             duration_ms: None,
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         };
         match yt.resolve_streams(&tr).await {
             Ok(s) => {

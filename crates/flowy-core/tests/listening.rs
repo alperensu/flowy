@@ -424,7 +424,7 @@ fn counted_reports(store: Store, channel: Option<&str>, private: bool, ms: u64) 
             .events
             .recv_timeout(end.saturating_duration_since(Instant::now()))
         {
-            Ok(CoreEvent::ListenCounted { artist_id }) => reports.push(artist_id),
+            Ok(CoreEvent::ListenCounted { artist_id, .. }) => reports.push(artist_id),
             Ok(CoreEvent::NowPlaying(n)) if n.track.as_ref().is_some_and(|t| t.id == "b") => break,
             Ok(_) => {}
             Err(_) => panic!("timed out"),
@@ -432,7 +432,7 @@ fn counted_reports(store: Store, channel: Option<&str>, private: bool, ms: u64) 
     }
     r.settle();
     reports.extend(r.events.try_iter().filter_map(|e| match e {
-        CoreEvent::ListenCounted { artist_id } => Some(artist_id),
+        CoreEvent::ListenCounted { artist_id, .. } => Some(artist_id),
         _ => None,
     }));
     reports

@@ -511,6 +511,7 @@ impl Queue {
         }
         self.touch();
 
+        #[allow(clippy::large_enum_variant)] // short-lived local, boxing would only add allocations
         enum Entry {
             Manual(u64, Track),
             Context(usize),

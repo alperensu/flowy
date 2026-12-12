@@ -151,6 +151,7 @@ mod tests {
                 duration_ms: None,
                 thumbnails: Vec::new(),
                 explicit: false,
+                view_count: None,
             },
         }
     }

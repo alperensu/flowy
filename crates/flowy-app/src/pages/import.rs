@@ -1548,6 +1548,7 @@ mod tests {
             duration_ms: Some(200_000),
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         }
     }
 

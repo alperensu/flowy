@@ -41,6 +41,20 @@ fn map_track_basic() {
 }
 
 #[test]
+fn map_track_carries_the_view_count_only_when_the_provider_gave_one() {
+    let mut j = track_json();
+    let t: TrackItem = serde_json::from_value(j.clone()).unwrap();
+    assert_eq!(
+        map_track(&t).view_count,
+        None,
+        "bilinmeyen sayı tahmin edilmez"
+    );
+    j["view_count"] = json!(1_234_567);
+    let t: TrackItem = serde_json::from_value(j).unwrap();
+    assert_eq!(map_track(&t).view_count, Some(1_234_567));
+}
+
+#[test]
 fn map_track_without_duration() {
     let mut j = track_json();
     j["duration"] = json!(null);

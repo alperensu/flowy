@@ -14,6 +14,17 @@ function sahteDb() {
   db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
   return {
     sqlite: db,
+    async batch(ifadeler) {
+      db.exec('BEGIN');
+      try {
+        for (const i of ifadeler) db.prepare(i.sql).run(...i.args);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      return ifadeler.map(() => ({ success: true }));
+    },
     prepare(sql) {
       return {
         bind(...args) {
@@ -25,6 +36,11 @@ function sahteDb() {
             async first() {
               return db.prepare(sql).get(...args) ?? null;
             },
+            async all() {
+              return { results: db.prepare(sql).all(...args) };
+            },
+            sql,
+            args,
           };
         },
       };
@@ -313,4 +329,70 @@ test('DISCORD_WEBHOOK varsa kısa bir embed iletilir; yoksa hiçbir şey çağr�
   const bozuk = async () => { throw new Error('ağ'); };
   assert.equal((await handle(geri({ puan: 1, surum: '1' }), env, ARALIK, bozuk)).status, 204);
   assert.equal(geriSatirlari(env.DB).length, 3);
+});
+
+const VIDEO = 'dQw4w9WgXcQ';
+const sarkiSatiri = (db, id) => db.sqlite.prepare('SELECT * FROM sarki_dinleme WHERE sarki = ?').get(id);
+
+test('şarkı kimliği doğrulanır: yanlış biçim 400, yazım yapılmaz', async () => {
+  const env = { DB: sahteDb() };
+  for (const kotu of ['kisa', 'dQw4w9WgXcQQ', 'dQw4w9WgXc!', '', 42, null, ['dQw4w9WgXcQ']]) {
+    const r = await handle(post({ sanatci: ID, sarki: kotu }), env, ARALIK);
+    assert.equal(r.status, 400, JSON.stringify(kotu));
+  }
+  assert.equal(satirSayisi(env.DB), 0);
+  assert.equal(sarkiSatiri(env.DB, 'kisa'), undefined);
+});
+
+test('şarkı sanatçıyla birlikte artar; şarkısız istek yalnız sanatçıyı artırır', async () => {
+  const env = { DB: sahteDb() };
+  assert.equal((await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK)).status, 204);
+  assert.equal((await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK)).status, 204);
+  assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
+  assert.equal(adet(env.DB, ID, '2026-12'), 3);
+  const satir = sarkiSatiri(env.DB, VIDEO);
+  assert.equal(satir.toplam, 2);
+  assert.equal(satir.ay_adet, 2);
+  // Yeni ayda ay sayısı sıfırdan başlar, tüm zamanlar korunur.
+  await handle(post({ sanatci: ID, sarki: VIDEO }), env, OCAK);
+  const yeni = sarkiSatiri(env.DB, VIDEO);
+  assert.equal(yeni.toplam, 3);
+  assert.equal(yeni.ay_adet, 1);
+  assert.equal(yeni.ay, '2027-01');
+});
+
+test('GET /v1/sarki/<id> bu ay ve tüm zamanları döner; bilinmeyen şarkı sıfır', async () => {
+  const env = { DB: sahteDb() };
+  await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK);
+  await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK);
+  const r = await handle(new Request(`${URL_BASE}/v1/sarki/${VIDEO}`), env, ARALIK);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('Cache-Control'), 'public, max-age=300');
+  assert.deepEqual(await r.json(), { ay: '2026-12', dinlenme: 2, toplam: 2 });
+  const yeniAy = await handle(new Request(`${URL_BASE}/v1/sarki/${VIDEO}`), env, OCAK);
+  assert.deepEqual(await yeniAy.json(), { ay: '2027-01', dinlenme: 0, toplam: 2 });
+  const yok = await handle(new Request(`${URL_BASE}/v1/sarki/AAAAAAAAAAA`), env, ARALIK);
+  assert.deepEqual(await yok.json(), { ay: '2026-12', dinlenme: 0, toplam: 0 });
+  assert.equal((await handle(new Request(`${URL_BASE}/v1/sarki/kisa`), env, ARALIK)).status, 400);
+});
+
+test('GET /v1/sarkilar toplu sorgu: doğrulama, yalnız bilinenler, en çok 50', async () => {
+  const env = { DB: sahteDb() };
+  await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK);
+  const al = (q) => handle(new Request(`${URL_BASE}/v1/sarkilar?idler=${q}`), env, ARALIK);
+  const r = await al(`${VIDEO},AAAAAAAAAAA,${VIDEO}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ay: '2026-12', sarkilar: { [VIDEO]: { dinlenme: 1, toplam: 1 } } });
+  assert.equal((await al('')).status, 400);
+  assert.equal((await al(`${VIDEO},kisa`)).status, 400);
+  const elli = Array.from({ length: 50 }, (_, i) => String(i).padStart(11, 'a')).join(',');
+  assert.equal((await al(elli)).status, 200);
+  assert.equal((await al(`${elli},bbbbbbbbbbb`)).status, 400);
+});
+
+test('şarkı günlük sınırı: aşılınca toplam artmaz', async () => {
+  const env = { DB: sahteDb(), GUNLUK_SINIR: '2' };
+  for (let i = 0; i < 4; i++) await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK);
+  assert.equal(sarkiSatiri(env.DB, VIDEO).toplam, 2);
+  assert.equal(adet(env.DB, ID, '2026-12'), 2);
 });

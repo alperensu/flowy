@@ -2207,21 +2207,25 @@ impl Controller {
         );
         ev.duration_ms = duration;
         let counted = ev.counts();
-        let artist = counted
+        let target = counted
             .then(|| {
-                crate::listen::counter_artist(
+                crate::listen::counter_target(
                     self.private_session,
                     self.known_offline(),
                     self.store.counter_enabled(),
                     &s.track.artists,
+                    &s.track.id,
                 )
             })
             .flatten();
         // Synchronous like the other store writes; this runs on the core thread, not the UI's.
         if matches!(self.store.record_listen(ev), Ok(true))
-            && let Some(artist_id) = artist
+            && let Some((artist_id, track_id)) = target
         {
-            self.emit(CoreEvent::ListenCounted { artist_id });
+            self.emit(CoreEvent::ListenCounted {
+                artist_id,
+                track_id,
+            });
         }
     }
 

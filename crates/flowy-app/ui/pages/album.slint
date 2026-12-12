@@ -230,6 +230,7 @@ export component TrackListPage inherits Rectangle {
             }
             if i == 0 && DetailState.local: LocalPlaylistActions {}
             if i == 0: TableHeader {
+                show-plays: !root.narrow && DetailState.has-plays;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }
@@ -239,6 +240,7 @@ export component TrackListPage inherits Rectangle {
                 list: "detail";
                 index: i;
                 count: DetailState.tracks.length;
+                show-plays: !root.narrow && DetailState.has-plays;
                 selectable: DetailState.selectable;
                 selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;

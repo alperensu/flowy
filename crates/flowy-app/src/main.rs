@@ -555,6 +555,7 @@ fn start_core(
                     duration_ms: None,
                     thumbnails: Vec::new(),
                     explicit: false,
+                    view_count: None,
                 }];
                 tracks.extend(store.downloaded_tracks().unwrap_or_default());
                 handle.send(AppCommand::PlayContext {
