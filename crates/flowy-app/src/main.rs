@@ -380,9 +380,34 @@ fn relaunch_software() -> bool {
     std::process::Command::new(exe).args(args).spawn().is_ok()
 }
 
+#[cfg(debug_assertions)]
+fn probe_yt_library() {
+    // The diagnostic never prints panic payloads, provider messages or paths.
+    std::panic::set_hook(Box::new(|_| {}));
+    let Ok(yt) = YtMusic::new(&resolve_dirs().ytmusic) else {
+        eprintln!("setup error=Internal");
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        eprintln!("setup error=Internal");
+        return;
+    };
+    if let Err(e) = runtime.block_on(yt.probe_tv_library()) {
+        eprintln!("setup error={:?}", e.kind);
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
+    if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-yt-library") {
+        #[cfg(debug_assertions)]
+        probe_yt_library();
+        return;
+    }
     #[cfg(not(debug_assertions))]
     install_panic_hook();
     // `--apply-update` ile başlatıldıysa güncellemeyi uygular ve çıkar; yoksa hemen döner.

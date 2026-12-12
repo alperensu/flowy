@@ -23,8 +23,9 @@ use super::controller::with_pages;
 use super::{DISPLAY_MAX_CHARS, safe_text};
 
 const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekrar dene.";
-const LIBRARY_REQUIRED: &str = "Cihaz koduyla giriş oynatmayı açar. Kitaplığa erişmek için bir YouTube Music web oturumu gerekir.";
-const LIBRARY_SESSION_ERROR: &str = "YouTube Music kitaplık oturumu geçersiz veya süresi dolmuş.";
+const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
+const LIBRARY_SESSION_ERROR: &str =
+    "YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.";
 const LIKED_ID: &str = "LM";
 const LIKED_TITLE: &str = "Beğendiğin şarkılar";
 
@@ -321,10 +322,12 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
         dialog.set_retry(true);
         return;
     };
-    if !meta.yt.capabilities().library {
+    let caps = meta.yt.capabilities();
+    if !caps.library && !caps.authenticated_playback {
         dialog.set_message(LIBRARY_REQUIRED.into());
         return;
     }
+    let cookie_library = caps.library;
     dialog.set_message("Kitaplık okunuyor…".into());
     dialog.set_phase(AccountLibraryPhase::Loading);
     let stop = cancel.start();
@@ -344,12 +347,17 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
                 (vec![], "Kitaplık okuma iptal edildi.", true)
             } else {
                 match result {
-                    Some(Ok(lists)) => (library_rows(lists), "", false),
+                    Some(Ok(lists)) => (library_rows(lists, cookie_library), "", false),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
                         (vec![], LIBRARY_SESSION_ERROR, false)
                     }
+                    Some(Err(e)) if !cookie_library && e.kind == ErrorKind::NotFound => (
+                        library_rows(vec![], false),
+                        "YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı.",
+                        true,
+                    ),
                     Some(Err(e)) => (
-                        library_rows(vec![]),
+                        library_rows(vec![], cookie_library),
                         account_error(e.kind, "Çalma listeleri alınamadı."),
                         true,
                     ),
@@ -379,7 +387,16 @@ fn import_row(ui: &AppWindow, index: i32, cancel: &Cancel, store: Sender<StoreJo
         dialog.set_message(READY_ERROR.into());
         return;
     };
-    dialog.set_message("Şarkılar alınıyor…".into());
+    let cookie_library = meta.yt.capabilities().library;
+    let item_label = if cookie_library { "şarkı" } else { "öğe" };
+    dialog.set_message(
+        if cookie_library {
+            "Şarkılar alınıyor…"
+        } else {
+            "Liste içeriği alınıyor…"
+        }
+        .into(),
+    );
     dialog.set_phase(AccountLibraryPhase::Fetching);
     let stop = cancel.start();
     let weak = ui.as_weak();
@@ -392,7 +409,7 @@ fn import_row(ui: &AppWindow, index: i32, cancel: &Cancel, store: Sender<StoreJo
             let _ = progress_ui.upgrade_in_event_loop(move |ui| {
                 let dialog = ui.global::<AccountLibraryState>();
                 if dialog.get_phase() == AccountLibraryPhase::Fetching {
-                    dialog.set_message(format!("{n} şarkı alındı…").into());
+                    dialog.set_message(format!("{n} {item_label} alındı…").into());
                 }
             });
         };
@@ -410,20 +427,36 @@ fn import_row(ui: &AppWindow, index: i32, cancel: &Cancel, store: Sender<StoreJo
                 return;
             }
             match result {
-                Some(Ok(full)) => save_import(&ui, title, full, store),
+                Some(Ok(full)) => {
+                    let title = if id == LIKED_ID && full.playlist.summary.id == "LL" {
+                        "Beğenilen videolar".to_owned()
+                    } else {
+                        title
+                    };
+                    save_import(&ui, title, full, store, item_label);
+                }
                 Some(Err(e)) if e.kind == ErrorKind::Auth => {
                     dialog.set_rows(ModelRc::default());
                     dialog.set_retry(false);
                     finish_import(&ui, LIBRARY_SESSION_ERROR);
                 }
-                Some(Err(e)) => finish_import(&ui, account_error(e.kind, "Şarkılar alınamadı.")),
+                Some(Err(e)) if !cookie_library && e.kind == ErrorKind::NotFound => {
+                    finish_import(&ui, "YouTube TV bu listede aktarılabilecek içerik döndürmedi.");
+                }
+                Some(Err(e)) => finish_import(&ui, account_error(e.kind, "Liste içeriği alınamadı.")),
                 None => finish_import(&ui, "Aktarım iptal edildi."),
             }
         });
     });
 }
 
-fn save_import(ui: &AppWindow, title: String, full: FullPlaylist, store: Sender<StoreJob>) {
+fn save_import(
+    ui: &AppWindow,
+    title: String,
+    full: FullPlaylist,
+    store: Sender<StoreJob>,
+    item_label: &'static str,
+) {
     if full.playlist.tracks.is_empty() {
         finish_import(ui, "Listede aktarılabilecek şarkı bulunamadı.");
         return;
@@ -441,7 +474,7 @@ fn save_import(ui: &AppWindow, title: String, full: FullPlaylist, store: Sender<
             Ok(name) => {
                 with_pages(|p| p.reload_library_and_sidebar());
                 with_shell(|sh| {
-                    sh.show_toast(&format!("“{name}” listesi oluşturuldu ({n} şarkı)"))
+                    sh.show_toast(&format!("“{name}” listesi oluşturuldu ({n} {item_label})"))
                 });
                 finish_import(
                     &ui,
@@ -485,11 +518,20 @@ fn account_error(kind: ErrorKind, fallback: &'static str) -> &'static str {
     }
 }
 
-fn library_rows(lists: Vec<PlaylistSummary>) -> Vec<AccountLibraryRow> {
+fn library_rows(lists: Vec<PlaylistSummary>, cookie_library: bool) -> Vec<AccountLibraryRow> {
     let mut seen = HashSet::from([LIKED_ID.to_string()]);
+    if !cookie_library {
+        seen.insert("LL".to_string());
+    }
+    let item_label = if cookie_library { "şarkı" } else { "öğe" };
     let liked = AccountLibraryRow {
         id: LIKED_ID.into(),
-        title: LIKED_TITLE.into(),
+        title: if cookie_library {
+            LIKED_TITLE
+        } else {
+            "Beğenilenler"
+        }
+        .into(),
         detail: "".into(),
     };
     std::iter::once(liked)
@@ -502,7 +544,7 @@ fn library_rows(lists: Vec<PlaylistSummary>) -> Vec<AccountLibraryRow> {
                 title: playlist_name(&p.title).into(),
                 detail: p
                     .track_count
-                    .map(|n| format!("{n} şarkı"))
+                    .map(|n| format!("{n} {item_label}"))
                     .unwrap_or_default()
                     .into(),
             })
@@ -567,17 +609,24 @@ mod tests {
             thumbnails: vec![],
             track_count,
         };
-        let rows = library_rows(vec![
-            list("LM", None),
-            list("PL1", Some(0)),
-            list("PL1", Some(7)),
-            list("PL2", None),
-        ]);
+        let rows = library_rows(
+            vec![
+                list("LM", None),
+                list("PL1", Some(0)),
+                list("PL1", Some(7)),
+                list("PL2", None),
+            ],
+            true,
+        );
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].title, LIKED_TITLE);
         assert_eq!(rows[1].title, "Konser");
         assert_eq!(rows[1].detail, "0 şarkı");
         assert!(rows[2].detail.is_empty());
+        let tv_rows = library_rows(vec![list("LL", Some(12)), list("PL1", Some(3))], false);
+        assert_eq!(tv_rows.len(), 2);
+        assert_eq!(tv_rows[0].title, "Beğenilenler");
+        assert_eq!(tv_rows[1].detail, "3 öğe");
     }
 
     #[test]

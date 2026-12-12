@@ -9,6 +9,7 @@ pub mod mapping;
 mod metadata;
 pub mod nodes;
 mod stream;
+mod tv_library;
 
 pub use auth::{AccountCaps, DeviceCode, KeyringStorage, filter_cookies};
 pub use client::{DEFAULT_REGION, YtMusic, normalize_query};

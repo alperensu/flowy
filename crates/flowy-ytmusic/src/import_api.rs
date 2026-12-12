@@ -54,7 +54,7 @@ impl YtMusic {
             .await
     }
 
-    /// Fetches a library playlist including private lists. `LM` is the liked songs list.
+    /// Fetches a library playlist including private lists. `LM` can fall back to `LL` on TV.
     /// Reports the number of fetched tracks after each page.
     pub async fn account_playlist_full(
         &self,
@@ -62,8 +62,13 @@ impl YtMusic {
         max_items: usize,
         progress: impl FnMut(usize),
     ) -> ProviderResult<FullPlaylist> {
-        if !self.capabilities().library {
-            return Err(no_library());
+        let caps = self.capabilities();
+        if !caps.library {
+            return if caps.authenticated_playback {
+                self.tv_account_playlist(id, max_items, progress).await
+            } else {
+                Err(no_library())
+            };
         }
         let result = self
             .playlist_pages(self.query().authenticated(), id, max_items, true, progress)

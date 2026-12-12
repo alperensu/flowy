@@ -202,6 +202,7 @@ export component AccountLibraryDialog inherits Rectangle {
                     spacing: Theme.sp-8;
                     if AccountLibraryState.retry && root.idle: AccountButton {
                         text: "Tekrar dene";
+                        label: "Hesabımdaki listeleri yeniden yükle";
                         selected: root.focus-index == 1;
                         clicked => { AccountLibraryState.reload(); }
                     }
