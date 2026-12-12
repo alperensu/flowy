@@ -879,6 +879,7 @@ impl Shell {
             // Satırlar, düğmeler ve kütüphane listesi sayfalarda (pages::controller) güncellenir.
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::DownloadCollectionsChanged
             | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
             CoreEvent::AudioSettings(_) => {}

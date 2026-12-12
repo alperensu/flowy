@@ -553,6 +553,13 @@ impl Wiring {
             let minutes = core.sleep.is_minutes();
             let wake = core.sleep.wake(core.sleep_fade());
             let save_at = core.eq_save_at;
+            // Offline mode lapses [`OFFLINE_RECHECK`] after the last network failure: tell
+            // the UI then, not only at the next resolve.
+            let offline_end = core
+                .offline_reported
+                .then_some(core.offline_since)
+                .flatten()
+                .map(|t| tokio::time::Instant::from_std(t + OFFLINE_RECHECK));
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -574,6 +581,12 @@ impl Wiring {
                 }, if save_at.is_some() => core.save_eq(),
                 // Re-sent every second (also while paused, when it stands still) so the UI's
                 // local countdown stays in step with played time.
+                _ = async {
+                    match offline_end {
+                        Some(d) => tokio::time::sleep_until(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if offline_end.is_some() => core.sync_offline(),
                 _ = tick.tick(), if minutes => {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
@@ -1527,7 +1540,7 @@ impl Controller {
 
     /// Tells the UI when offline mode starts or ends (dims tracks that are not downloaded).
     fn sync_offline(&mut self) {
-        let offline = self.offline_since.is_some();
+        let offline = self.known_offline();
         if offline != self.offline_reported {
             self.offline_reported = offline;
             self.emit(CoreEvent::OfflineChanged(offline));

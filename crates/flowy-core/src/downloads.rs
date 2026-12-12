@@ -242,6 +242,10 @@ impl DownloadManager {
         for t in tracks {
             self.emit_row(&t.provider, &t.id);
         }
+        let _ = self
+            .inner
+            .events
+            .send(CoreEvent::DownloadCollectionsChanged);
         self.notify();
     }
 
@@ -274,6 +278,11 @@ impl DownloadManager {
                 self.remove(&r.track);
             }
         }
+        // Tracks shared with another collection stay, so no per-track event may follow.
+        let _ = self
+            .inner
+            .events
+            .send(CoreEvent::DownloadCollectionsChanged);
     }
 
     /// Pauses one download, or all of them (`None`).
@@ -411,6 +420,14 @@ impl Inner {
     fn forget_files(&self, row: &DownloadRow) {
         if let Some(stem) = &row.stem {
             self.media.drop_file(stem);
+        } else if let Ok(all) = self.store.audio_cache_all() {
+            // Not finished (paused, failed, queued): the partial file and its map go too.
+            // A running worker's cancel path would do this, a paused one never reaches it.
+            for r in all {
+                if r.provider == row.track.provider && r.track_id == row.track.id {
+                    self.media.drop_file(&r.stem);
+                }
+            }
         }
         if let Some(images) = &self.images {
             for (url, px) in self.covers(&row.track) {

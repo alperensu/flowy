@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
-use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
+use flowy_core::{AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -1566,6 +1566,49 @@ impl PagesCtl {
                 }
             }
         }
+        // İndirilmiş albüm / uzak liste: şarkı listesi yerel kayıttan gelir; çevrimdışıyken
+        // (ya da ağ hazır değilken) ağa hiç gidilmez, ağ hatasında da yerel liste açılır.
+        let dl_kind = match (page, PlaylistRoute::parse(id)) {
+            (Page::Album, _) => Some(CollectionKind::Album),
+            (Page::Playlist, Some(PlaylistRoute::Remote(_))) => Some(CollectionKind::Playlist),
+            _ => None,
+        };
+        if let Some(kind) = dl_kind {
+            let prefer_local = self.dl.offline || self.meta.is_none();
+            let id = id.to_string();
+            self.store(move |st| {
+                let local = st.download_collection_detail(kind, &id);
+                post_pages(move |p| p.load_detail_net(seq, page, id, local, prefer_local));
+            });
+            return;
+        }
+        self.load_detail_net(seq, page, id.to_string(), None, false);
+    }
+
+    /// Ağdan yükleme; `local` indirilmiş koleksiyonun yerel kaydıdır (varsa).
+    fn load_detail_net(
+        &mut self,
+        seq: u64,
+        page: Page,
+        id: String,
+        local: Option<(String, Vec<Track>)>,
+        prefer_local: bool,
+    ) {
+        if seq != self.route_gen || self.route.0 != page {
+            return;
+        }
+        let eyebrow = if page == Page::Album {
+            "Albüm"
+        } else {
+            "Çalma listesi"
+        };
+        // Görünüm modeli Send değil: iş parçacığına ham kayıt gider, model UI'da kurulur.
+        let fallback = local.filter(|(_, t)| !t.is_empty());
+        if prefer_local && let Some((title, t)) = fallback.clone() {
+            self.detail_waiting = false;
+            self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+            return;
+        }
         let Some(meta) = self.meta.clone() else {
             // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
             self.detail_waiting = true;
@@ -1582,7 +1625,6 @@ impl PagesCtl {
             return;
         };
         self.detail_waiting = false;
-        let id = id.to_string();
         meta.clone().spawn(async move {
             // Görünüm modeli (slint türleri, Send değil) UI iş parçacığında kurulur.
             let (yt, key) = (meta.yt.clone(), id.clone());
@@ -1609,7 +1651,12 @@ impl PagesCtl {
                     }
                     p.detail_loaded(seq, page, vm);
                 }
-                Err(e) => p.detail_failed(seq, &e),
+                Err(e) => match fallback {
+                    Some((title, t)) => {
+                        p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                    }
+                    None => p.detail_failed(seq, &e),
+                },
             });
         });
     }
@@ -2691,6 +2738,7 @@ impl PagesCtl {
             }
             CoreEvent::DownloadChanged(_)
             | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::DownloadCollectionsChanged
             | CoreEvent::OfflineChanged(_) => self.dl_core_event(ev),
             _ => {}
         }

@@ -426,6 +426,39 @@ impl Store {
         Ok(rows)
     }
 
+    /// A downloaded collection read from the local store alone: its title and its tracks in
+    /// collection order (those with a download row), so it opens offline. `None` when the
+    /// collection was not recorded as downloaded.
+    pub fn download_collection_detail(
+        &self,
+        kind: CollectionKind,
+        id: &str,
+    ) -> Option<(String, Vec<Track>)> {
+        let conn = self.conn();
+        let title: String = conn
+            .query_row(
+                "SELECT title FROM download_collections WHERE kind = ?1 AND id = ?2",
+                params![kind.as_str(), id],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()??;
+        let mut st = conn
+            .prepare(
+                "SELECT d.json FROM download_collection_tracks m JOIN downloads d
+                     ON d.provider = m.provider AND d.track_id = m.track_id
+                 WHERE m.kind = ?1 AND m.id = ?2 ORDER BY m.position",
+            )
+            .ok()?;
+        let tracks = st
+            .query_map(params![kind.as_str(), id], |r| r.get::<_, String>(0))
+            .ok()?
+            .flatten()
+            .filter_map(|j| serde_json::from_str::<Track>(&j).ok())
+            .collect();
+        Some((title, tracks))
+    }
+
     /// True if the collection was recorded as downloaded.
     pub fn download_collection_exists(&self, kind: CollectionKind, id: &str) -> bool {
         self.conn()

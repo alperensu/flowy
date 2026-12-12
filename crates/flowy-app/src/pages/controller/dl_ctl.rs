@@ -101,6 +101,7 @@ impl PagesCtl {
                 self.dl.tracker.remove(key);
                 self.dl_mark(key);
             }
+            CoreEvent::DownloadCollectionsChanged => self.refresh_lib_view(),
             CoreEvent::OfflineChanged(off) if self.dl.offline != *off => {
                 self.dl.offline = *off;
                 if let Some(ui) = self.ui() {
@@ -579,10 +580,24 @@ impl PagesCtl {
     }
 
     pub(super) fn confirm_delete_downloads(&mut self) {
-        if self.dl.tracker.is_empty() {
-            toast("Silinecek indirme yok");
+        if !self.dl.tracker.is_empty() {
+            self.open_delete_downloads_dialog();
             return;
         }
+        // Şarkısı kalmamış koleksiyon kayıtları da silinecek içeriktir.
+        self.store(|st| {
+            let any = st.download_collections().is_ok_and(|c| !c.is_empty());
+            post_pages(move |p| {
+                if any {
+                    p.open_delete_downloads_dialog();
+                } else {
+                    toast("Silinecek indirme yok");
+                }
+            });
+        });
+    }
+
+    fn open_delete_downloads_dialog(&mut self) {
         self.open_dialog(
             DialogCtx::DeleteDownloads,
             "İndirilenleri sil",
