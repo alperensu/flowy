@@ -1,0 +1,281 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use flowy_app::warn;
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass, THB_FLAGS, THB_ICON,
+    THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THUMBBUTTON, TaskbarList,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconFromResourceEx, DestroyIcon, HICON, IMAGE_FLAGS, RegisterWindowMessageW, WM_COMMAND,
+    WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+};
+use windows::core::{Error, Result, w};
+
+use super::{Action, Buttons, post_action, post_taskbar_refresh};
+
+const SUBCLASS_ID: usize = 1;
+const PREVIOUS: u32 = 0x6110;
+const TOGGLE: u32 = 0x6111;
+const NEXT: u32 = 0x6112;
+
+struct Hook {
+    attached: Cell<bool>,
+    taskbar_created: u32,
+}
+
+pub(super) struct Taskbar {
+    hwnd: HWND,
+    list: ITaskbarList3,
+    hook: Rc<Hook>,
+    added: bool,
+}
+
+impl Taskbar {
+    pub(super) fn new(hwnd: HWND) -> Result<Self> {
+        // SAFETY: kabuk COM sınıfı, aynı iş parçacığında başlatılmış STA'da oluşturulur.
+        let list: ITaskbarList3 =
+            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
+        unsafe { list.HrInit()? };
+        // SAFETY: sabit, NUL sonlu Windows ileti adı.
+        let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) };
+        if taskbar_created == 0 {
+            return Err(Error::from_thread());
+        }
+        let hook = Rc::new(Hook {
+            attached: Cell::new(true),
+            taskbar_created,
+        });
+        let data = Rc::into_raw(hook.clone());
+        // SAFETY: pencereyi oluşturan iş parçacığındayız. Alt sınıf kendi Rc payını tutar.
+        if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID, data as usize) }.as_bool()
+        {
+            // SAFETY: kayıt başarısız oldu, callback bu payı hiçbir zaman görmeyecek.
+            unsafe { drop(Rc::from_raw(data)) };
+            return Err(Error::new(E_FAIL, "SetWindowSubclass başarısız oldu"));
+        }
+        Ok(Self {
+            hwnd,
+            list,
+            hook,
+            added: false,
+        })
+    }
+
+    pub(super) fn refresh(&mut self, state: Buttons) -> Result<()> {
+        if !self.hook.attached.get() {
+            return Ok(());
+        }
+        let color = taskbar_icon_color();
+        let playing = state == Buttons::Pause;
+        let glyphs = [
+            Glyph::Previous,
+            if playing { Glyph::Pause } else { Glyph::Play },
+            Glyph::Next,
+        ];
+        let icons = [
+            Icon::new(glyphs[0], color)?,
+            Icon::new(glyphs[1], color)?,
+            Icon::new(glyphs[2], color)?,
+        ];
+        let enabled = state != Buttons::Disabled;
+        let buttons = [
+            button(PREVIOUS, "Önceki", &icons[0], enabled),
+            button(
+                TOGGLE,
+                if playing { "Duraklat" } else { "Oynat" },
+                &icons[1],
+                enabled,
+            ),
+            button(NEXT, "Sonraki", &icons[2], enabled),
+        ];
+        // SAFETY: HWND ve simgeler çağrı boyunca canlıdır; görev çubuğu simgeleri kopyalar.
+        // Explorer yeniden başlarsa eski düğme kümesini artık güncelleyemeyiz; tekrar ekle.
+        unsafe {
+            if self.added && self.list.ThumbBarUpdateButtons(self.hwnd, &buttons).is_ok() {
+                return Ok(());
+            }
+            self.list.ThumbBarAddButtons(self.hwnd, &buttons)?;
+        }
+        self.added = true;
+        Ok(())
+    }
+}
+
+impl Drop for Taskbar {
+    fn drop(&mut self) {
+        // SAFETY: aynı iş parçacığı ve SetWindowSubclass'a verilen Rc payı.
+        if self.hook.attached.get()
+            && !unsafe { detach(self.hwnd, &self.hook, Rc::as_ptr(&self.hook)) }
+        {
+            warn("görev çubuğu pencere kancası kaldırılamadı");
+        }
+    }
+}
+
+unsafe fn detach(hwnd: HWND, hook: &Hook, data: *const Hook) -> bool {
+    // SAFETY: çağıran, pencere iş parçacığında kayıtlı alt sınıfı ve ona ait Rc'yi sağlıyor.
+    if unsafe { RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID) }.as_bool() {
+        hook.attached.set(false);
+        // SAFETY: RemoveWindowSubclass başarılı ve kayıt payı tam bir kez geri alınıyor.
+        unsafe { drop(Rc::from_raw(data)) };
+        true
+    } else {
+        false
+    }
+}
+
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    let result = std::panic::catch_unwind(|| {
+        let data = data as *const Hook;
+        // SAFETY: comctl32 kayıtlı alt sınıfın Rc payını geçirir. Yerel pay, kaldırma
+        // sırasında da veriyi canlı tutar.
+        unsafe { Rc::increment_strong_count(data) };
+        let hook = unsafe { Rc::from_raw(data) };
+        if msg == WM_NCDESTROY {
+            if !unsafe { detach(hwnd, &hook, data) } {
+                // Alt sınıf kayıtları HWND ile birlikte yok edilir. Sonraki
+                // alt sınıflar bu iletiyi işlerken yerel Rc hâlâ canlı kalsın.
+                hook.attached.set(false);
+                let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+                unsafe { drop(Rc::from_raw(data)) };
+                let _ =
+                    std::panic::catch_unwind(|| warn("görev çubuğu pencere kancası kaldırılamadı"));
+                return Some(result);
+            }
+        } else if msg == hook.taskbar_created
+            || matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE)
+        {
+            post_taskbar_refresh();
+        } else if msg == WM_COMMAND && ((wparam.0 >> 16) & 0xffff) as u32 == THBN_CLICKED {
+            let action = match (wparam.0 & 0xffff) as u32 {
+                PREVIOUS => Action::Previous,
+                TOGGLE => Action::Toggle,
+                NEXT => Action::Next,
+                _ => return None,
+            };
+            post_action(action);
+            return Some(LRESULT(0));
+        }
+        None
+    });
+    if let Ok(Some(result)) = result {
+        return result;
+    }
+    if result.is_err() {
+        let _ = std::panic::catch_unwind(|| warn("görev çubuğu iletisi işlenemedi"));
+    }
+    // SAFETY: pencerenin işlenmeyen iletileri comctl32'nin sonraki yordamına iletilir.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+fn button(id: u32, tip: &str, icon: &Icon, enabled: bool) -> THUMBBUTTON {
+    let mut tip_buffer = [0; 260];
+    for (dst, unit) in tip_buffer.iter_mut().take(259).zip(tip.encode_utf16()) {
+        *dst = unit;
+    }
+    THUMBBUTTON {
+        dwMask: THB_FLAGS | THB_ICON | THB_TOOLTIP,
+        iId: id,
+        iBitmap: 0,
+        hIcon: icon.0,
+        szTip: tip_buffer,
+        dwFlags: if enabled { THBF_ENABLED } else { THBF_DISABLED },
+    }
+}
+
+fn taskbar_icon_color() -> u8 {
+    let mut light = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: kayıt defteri yolu sabit; değer, boyutu bildirilen yerel DWORD'a yazılır.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut light as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if result.is_ok() && light != 0 {
+        32
+    } else {
+        245
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Previous,
+    Play,
+    Pause,
+    Next,
+}
+
+impl Glyph {
+    fn contains(self, x: usize, y: usize) -> bool {
+        let slope = y.abs_diff(7).min(y.abs_diff(8));
+        match self {
+            Self::Play => (3..=12).contains(&x) && x + 2 * slope <= 12,
+            Self::Pause => (3..=12).contains(&y) && ((4..=6).contains(&x) || (9..=11).contains(&x)),
+            Self::Next => {
+                (3..=12).contains(&y)
+                    && ((2..=10).contains(&x) && x + 2 * slope <= 10 || (11..=12).contains(&x))
+            }
+            Self::Previous => Self::Next.contains(15 - x, y),
+        }
+    }
+}
+
+struct Icon(HICON);
+
+impl Icon {
+    fn new(glyph: Glyph, color: u8) -> Result<Self> {
+        const SIDE: usize = 16;
+        const HEADER: usize = 40;
+        const PIXELS: usize = SIDE * SIDE * 4;
+        const MASK_ROW: usize = 4;
+        let mut bitmap = [0u8; HEADER + PIXELS + SIDE * MASK_ROW];
+        bitmap[0..4].copy_from_slice(&(HEADER as u32).to_le_bytes());
+        bitmap[4..8].copy_from_slice(&(SIDE as i32).to_le_bytes());
+        bitmap[8..12].copy_from_slice(&((2 * SIDE) as i32).to_le_bytes());
+        bitmap[12..14].copy_from_slice(&1u16.to_le_bytes());
+        bitmap[14..16].copy_from_slice(&32u16.to_le_bytes());
+        bitmap[HEADER + PIXELS..].fill(0xff);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                if glyph.contains(x, y) {
+                    let row = SIDE - 1 - y;
+                    let offset = HEADER + (row * SIDE + x) * 4;
+                    bitmap[offset..offset + 4].copy_from_slice(&[color, color, color, 255]);
+                    bitmap[HEADER + PIXELS + row * MASK_ROW + x / 8] &= !(0x80 >> (x % 8));
+                }
+            }
+        }
+        // SAFETY: tampon, alt satırdan başlayan 32 bit BGRA DIB ve 1 bit AND maskesi içerir.
+        unsafe {
+            CreateIconFromResourceEx(&bitmap, true, 0x0003_0000, 16, 16, IMAGE_FLAGS(0)).map(Self)
+        }
+    }
+}
+
+impl Drop for Icon {
+    fn drop(&mut self) {
+        // SAFETY: bu sarmalayıcı kendi paylaşımsız HICON değerinin tek sahibidir.
+        if let Err(e) = unsafe { DestroyIcon(self.0) } {
+            warn(format!("görev çubuğu simgesi serbest bırakılamadı: {e}"));
+        }
+    }
+}

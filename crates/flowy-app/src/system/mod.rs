@@ -1,0 +1,240 @@
+//! Windows kabuğu ile oynatma denetleyicisi arasındaki bağlantı.
+
+mod media_controls;
+mod taskbar;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use flowy_app::{warn, window::win32_hwnd};
+use flowy_audio::PlaybackState;
+use flowy_core::{AppCommand, ControllerHandle, CoreEvent, NowPlaying, track_key};
+
+use media_controls::{Apartment, MediaControls};
+use taskbar::Taskbar;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Buttons {
+    #[default]
+    Disabled,
+    Play,
+    Pause,
+}
+
+impl Buttons {
+    fn for_playback(has_track: bool, state: PlaybackState) -> Self {
+        match (has_track, state) {
+            (false, _) => Self::Disabled,
+            (true, PlaybackState::Playing) => Self::Pause,
+            (true, _) => Self::Play,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Play,
+    Pause,
+    Toggle,
+    Previous,
+    Next,
+    Seek(u64),
+}
+
+#[derive(Default)]
+struct Integration {
+    media: Option<MediaControls>,
+    taskbar: Option<Taskbar>,
+    handle: Option<ControllerHandle>,
+    now: Option<NowPlaying>,
+    position: u64,
+    duration: Option<u64>,
+    images: PathBuf,
+    // WinRT/COM nesnelerinden sonra bırakılır.
+    apartment: Option<Apartment>,
+}
+
+thread_local! {
+    static INTEGRATION: RefCell<Option<Integration>> = const { RefCell::new(None) };
+}
+
+fn with_integration(f: impl FnOnce(&mut Integration)) {
+    INTEGRATION.with_borrow_mut(|slot| {
+        if let Some(integration) = slot {
+            f(integration);
+        }
+    });
+}
+
+pub(super) fn prepare(images: PathBuf) {
+    INTEGRATION.with_borrow_mut(|slot| {
+        *slot = Some(Integration {
+            images,
+            ..Integration::default()
+        });
+    });
+}
+
+pub(super) fn attach(window: &slint::Window) {
+    let Some(hwnd) = win32_hwnd(window) else {
+        warn("Windows medya denetimleri için pencere bulunamadı");
+        return;
+    };
+    with_integration(|integration| {
+        match Apartment::enter() {
+            Ok(apartment) => integration.apartment = Some(apartment),
+            Err(e) => {
+                warn(format!("Windows medya altyapısı başlatılamadı: {e}"));
+                return;
+            }
+        }
+        match MediaControls::new(hwnd) {
+            Ok(media) => integration.media = Some(media),
+            Err(e) => warn(format!("Windows medya denetimleri başlatılamadı: {e}")),
+        }
+        match Taskbar::new(hwnd) {
+            Ok(taskbar) => integration.taskbar = Some(taskbar),
+            Err(e) => warn(format!("görev çubuğu denetimleri başlatılamadı: {e}")),
+        }
+        integration.publish_now();
+        integration.refresh_taskbar();
+    });
+}
+
+pub(super) fn shutdown() {
+    let integration = INTEGRATION.with_borrow_mut(Option::take);
+    drop(integration);
+}
+
+pub(super) fn set_handle(handle: ControllerHandle) {
+    with_integration(|integration| integration.handle = Some(handle));
+}
+
+pub(super) fn apply(event: &CoreEvent) {
+    with_integration(|integration| match event {
+        CoreEvent::NowPlaying(now) => integration.on_now(now),
+        CoreEvent::Position { ms, duration_ms } => {
+            integration.position = *ms;
+            if duration_ms.is_some() {
+                integration.duration = *duration_ms;
+            }
+            integration.publish_timeline(false);
+        }
+        _ => {}
+    });
+}
+
+fn post_action(action: Action) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_integration(|integration| integration.command(action));
+    });
+}
+
+fn post_taskbar_refresh() {
+    let _ = slint::invoke_from_event_loop(|| {
+        with_integration(Integration::refresh_taskbar);
+    });
+}
+
+impl Integration {
+    fn buttons(&self) -> Buttons {
+        self.now.as_ref().map_or(Buttons::Disabled, |now| {
+            Buttons::for_playback(now.track.is_some(), now.state)
+        })
+    }
+
+    fn command(&self, action: Action) {
+        let Some(handle) = &self.handle else { return };
+        let buttons = self.buttons();
+        if buttons == Buttons::Disabled {
+            return;
+        }
+        let command = match action {
+            Action::Play if buttons == Buttons::Play => AppCommand::TogglePlay,
+            Action::Pause if buttons == Buttons::Pause => AppCommand::TogglePlay,
+            Action::Play | Action::Pause => return,
+            Action::Toggle => AppCommand::TogglePlay,
+            Action::Previous => AppCommand::Prev,
+            Action::Next => AppCommand::Next,
+            Action::Seek(ms) => {
+                let Some(duration) = self.duration else {
+                    return;
+                };
+                AppCommand::Seek(ms.min(duration))
+            }
+        };
+        handle.send(command);
+    }
+
+    fn on_now(&mut self, now: &NowPlaying) {
+        let before = self.now.as_ref();
+        let old_track = before.and_then(|n| n.track.as_ref());
+        let track_changed = old_track.map(track_key) != now.track.as_ref().map(track_key);
+        let metadata_changed = old_track != now.track.as_ref();
+        let status_changed = before.is_none_or(|n| n.state != now.state);
+        if track_changed {
+            self.position = 0;
+            self.duration = now.track.as_ref().and_then(|t| t.duration_ms);
+        }
+        if metadata_changed || status_changed {
+            let before_buttons = self.buttons();
+            self.now = Some(now.clone());
+            self.publish_now();
+            if before_buttons != self.buttons() {
+                self.refresh_taskbar();
+            }
+        }
+    }
+
+    fn publish_now(&mut self) {
+        if let Some(media) = &mut self.media {
+            media.publish(self.now.as_ref(), &self.images);
+        }
+        self.publish_timeline(true);
+    }
+
+    fn publish_timeline(&mut self, force: bool) {
+        let Some(media) = &mut self.media else { return };
+        let Some(now) = &self.now else { return };
+        media.timeline(
+            self.position,
+            self.duration,
+            now.state == PlaybackState::Playing,
+            force,
+        );
+    }
+
+    fn refresh_taskbar(&mut self) {
+        let buttons = self.buttons();
+        if let Some(taskbar) = &mut self.taskbar
+            && let Err(e) = taskbar.refresh(buttons)
+        {
+            warn(format!("görev çubuğu düğmeleri güncellenemedi: {e}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taskbar_buttons_follow_current_track_and_state() {
+        assert_eq!(
+            Buttons::for_playback(false, PlaybackState::Stopped),
+            Buttons::Disabled
+        );
+        assert_eq!(
+            Buttons::for_playback(true, PlaybackState::Stopped),
+            Buttons::Play
+        );
+        assert_eq!(
+            Buttons::for_playback(true, PlaybackState::Paused),
+            Buttons::Play
+        );
+        assert_eq!(
+            Buttons::for_playback(true, PlaybackState::Playing),
+            Buttons::Pause
+        );
+    }
+}
