@@ -1582,9 +1582,12 @@ dependencies = [
  "reqwest",
  "rtrb",
  "rubato",
+ "sha2 0.10.9",
  "symphonia",
+ "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1598,6 +1601,9 @@ dependencies = [
  "flowy-plugin-api",
  "flowy-store",
  "rand 0.9.5",
+ "rusqlite",
+ "tempfile",
+ "tiny_http",
  "tokio",
 ]
 

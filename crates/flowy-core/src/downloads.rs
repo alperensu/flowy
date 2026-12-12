@@ -1,0 +1,731 @@
+//! Explicit downloads for offline play: a persistent queue (in the store), two worker threads,
+//! retries with backoff, pause / resume / cancel. A finished download is a complete, pinned
+//! cache entry plus the track metadata and pinned cover images.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use crossbeam_channel::Sender;
+use flowy_audio::cache::{CacheKey, FileCheck, FillError, fetch_to_cache, format_of};
+use flowy_audio::{RangeError, UrlRewriter, shared_client};
+use flowy_plugin_api::{
+    AudioCodec, AudioProvider, AudioStream, ErrorKind, Track, best_thumbnail, with_timeout,
+};
+use flowy_store::{CollectionKind, DownloadRow, DownloadState, ImageCache, Store};
+
+use crate::media::{DownloadQuality, MediaCache, REPAIR_SUFFIX};
+use crate::queue::track_key;
+use crate::state::{CoreEvent, DownloadUpdate};
+
+/// Downloads running at the same time.
+pub const DOWNLOAD_CONCURRENCY: usize = 2;
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Delay before each retry of a failed attempt.
+const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(6),
+    Duration::from_secs(15),
+];
+/// Cover sizes the UI asks for (row art, now-playing cover, large art) and the background.
+const PIN_SIZES: [u32; 3] = [72, 128, 800];
+const BACKGROUND_SOURCE_PX: u32 = 400;
+const IDLE_WAKE: Duration = Duration::from_secs(30);
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+/// How long a repaired copy waits for the old file to be released (× `BUSY_WAIT`).
+const REPAIR_SWAP_TRIES: u32 = 24;
+
+pub const MSG_DISK_FULL: &str = "Disk dolu";
+const MSG_UNAVAILABLE: &str = "Bu şarkı indirilemiyor";
+const MSG_NETWORK: &str = "İndirilemedi, bağlantını kontrol et";
+const MSG_DISK: &str = "İndirme diske yazılamadı";
+
+const STOP_NONE: u8 = 0;
+const STOP_PAUSE: u8 = 1;
+const STOP_CANCEL: u8 = 2;
+const STOP_SHUTDOWN: u8 = 3;
+
+struct Job {
+    stop: AtomicBool,
+    reason: AtomicU8,
+}
+
+impl Job {
+    fn stop(&self, reason: u8) {
+        self.reason.store(reason, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The `(url, size)` pairs the UI requests from the image cache for a track (`None` size =
+/// blurred background). Pinned covers must use exactly these keys to be found offline.
+pub type CoverUrls = Arc<dyn Fn(&Track) -> Vec<(String, Option<u32>)> + Send + Sync>;
+
+/// Default cover keys: the best thumbnail for each size the UI uses.
+fn default_cover_urls(t: &Track) -> Vec<(String, Option<u32>)> {
+    let mut v: Vec<(String, Option<u32>)> = PIN_SIZES
+        .iter()
+        .filter_map(|&px| best_thumbnail(&t.thumbnails, px).map(|th| (th.url.clone(), Some(px))))
+        .collect();
+    if let Some(th) = best_thumbnail(&t.thumbnails, BACKGROUND_SOURCE_PX) {
+        v.push((th.url.clone(), None));
+    }
+    v
+}
+
+struct Inner {
+    cover_urls: Mutex<Option<CoverUrls>>,
+    store: Store,
+    media: Arc<MediaCache>,
+    provider: Arc<dyn AudioProvider>,
+    rewriter: Arc<dyn UrlRewriter>,
+    images: Option<ImageCache>,
+    events: Sender<CoreEvent>,
+    running: Mutex<HashMap<String, Arc<Job>>>,
+    wake: Condvar,
+    wake_flag: Mutex<bool>,
+    shutdown: AtomicBool,
+    backoff: Vec<Duration>,
+    /// Finished downloads whose file looks broken: a fresh copy replaces it once complete.
+    repairs: Mutex<VecDeque<Track>>,
+}
+
+/// Handle to the download workers; cheap to clone.
+#[derive(Clone)]
+pub struct DownloadManager {
+    inner: Arc<Inner>,
+}
+
+/// What a single attempt ended with.
+enum Attempt {
+    Done,
+    Stopped,
+    Retry(&'static str),
+    Fail(&'static str),
+    /// The file is busy (a corrupt copy is still open): wait without using up a retry.
+    Busy,
+}
+
+impl DownloadManager {
+    /// Starts the workers. Downloads interrupted by a quit are queued again.
+    pub fn start(
+        store: Store,
+        media: Arc<MediaCache>,
+        provider: Arc<dyn AudioProvider>,
+        rewriter: Arc<dyn UrlRewriter>,
+        images_dir: Option<PathBuf>,
+        events: Sender<CoreEvent>,
+    ) -> DownloadManager {
+        Self::start_with_backoff(
+            store,
+            media,
+            provider,
+            rewriter,
+            images_dir,
+            events,
+            BACKOFF.to_vec(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn start_with_backoff(
+        store: Store,
+        media: Arc<MediaCache>,
+        provider: Arc<dyn AudioProvider>,
+        rewriter: Arc<dyn UrlRewriter>,
+        images_dir: Option<PathBuf>,
+        events: Sender<CoreEvent>,
+        backoff: Vec<Duration>,
+    ) -> DownloadManager {
+        let _ = store.downloads_requeue_running();
+        let inner = Arc::new(Inner {
+            cover_urls: Mutex::new(None),
+            store,
+            media,
+            provider,
+            rewriter,
+            images: images_dir.map(|d| ImageCache::new(d, 8 * 1024 * 1024)),
+            events,
+            running: Mutex::new(HashMap::new()),
+            wake: Condvar::new(),
+            wake_flag: Mutex::new(false),
+            shutdown: AtomicBool::new(false),
+            backoff,
+            repairs: Mutex::new(VecDeque::new()),
+        });
+        // A finished download whose file turned out lost or corrupt is downloaded again.
+        let weak = Arc::downgrade(&inner);
+        inner.media.set_requeue_hook(Box::new(move |provider, id| {
+            if let Some(inner) = weak.upgrade() {
+                if let Some(r) = inner.store.download_get(provider, id) {
+                    inner.emit(&r);
+                }
+                *inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                inner.wake.notify_all();
+            }
+        }));
+        let weak = Arc::downgrade(&inner);
+        inner.media.set_repair_hook(Box::new(move |provider, id| {
+            if let Some(inner) = weak.upgrade()
+                && let Some(r) = inner.store.download_get(provider, id)
+            {
+                let mut q = inner.repairs.lock().unwrap_or_else(|e| e.into_inner());
+                if !q.iter().any(|t| track_key(t) == track_key(&r.track)) {
+                    q.push_back(r.track);
+                }
+                drop(q);
+                *inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                inner.wake.notify_all();
+            }
+        }));
+        for i in 0..DOWNLOAD_CONCURRENCY {
+            let inner = inner.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("flowy-download-{i}"))
+                .spawn(move || worker(inner));
+        }
+        DownloadManager { inner }
+    }
+
+    /// Sets how cover image keys are derived (the app passes its own URL helpers).
+    pub fn set_cover_urls(&self, f: CoverUrls) {
+        *self
+            .inner
+            .cover_urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    fn notify(&self) {
+        *self
+            .inner
+            .wake_flag
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = true;
+        self.inner.wake.notify_all();
+    }
+
+    fn emit_row(&self, provider: &str, id: &str) {
+        if let Some(r) = self.inner.store.download_get(provider, id) {
+            self.inner.emit(&r);
+        }
+    }
+
+    pub fn download_track(&self, t: &Track) {
+        match self.inner.store.download_enqueue(t) {
+            Ok(_) => {
+                self.emit_row(&t.provider, &t.id);
+                self.notify();
+            }
+            Err(_) => self.inner.toast("İndirme kuyruğa eklenemedi"),
+        }
+    }
+
+    pub fn download_collection(
+        &self,
+        kind: CollectionKind,
+        id: &str,
+        title: &str,
+        tracks: &[Track],
+    ) {
+        if self
+            .inner
+            .store
+            .download_collection_add(kind, id, title, tracks)
+            .is_err()
+        {
+            self.inner.toast("İndirme kuyruğa eklenemedi");
+            return;
+        }
+        for t in tracks {
+            self.emit_row(&t.provider, &t.id);
+        }
+        self.notify();
+    }
+
+    /// Removes a download (running or finished): stops it, unpins and deletes its file.
+    pub fn remove(&self, t: &Track) {
+        let key = track_key(t);
+        if let Some(job) = self.job(&key) {
+            job.stop(STOP_CANCEL);
+        }
+        let row = self
+            .inner
+            .store
+            .download_remove(&t.provider, &t.id)
+            .ok()
+            .flatten();
+        if let Some(row) = row {
+            self.inner.forget_files(&row);
+        }
+        let _ = self.inner.events.send(CoreEvent::DownloadRemoved { key });
+    }
+
+    /// Removes a downloaded collection; its tracks that belong to no other downloaded
+    /// collection are removed too.
+    pub fn remove_collection(&self, kind: CollectionKind, id: &str) {
+        let Ok(orphans) = self.inner.store.download_collection_remove(kind, id) else {
+            return;
+        };
+        for (p, tid) in orphans {
+            if let Some(r) = self.inner.store.download_get(&p, &tid) {
+                self.remove(&r.track);
+            }
+        }
+    }
+
+    /// Pauses one download, or all of them (`None`).
+    pub fn pause(&self, t: Option<&Track>) {
+        let st = &self.inner.store;
+        match t {
+            Some(t) => {
+                if let Some(job) = self.job(&track_key(t)) {
+                    job.stop(STOP_PAUSE);
+                } else if st
+                    .download_get(&t.provider, &t.id)
+                    .is_some_and(|r| r.state == DownloadState::Queued)
+                {
+                    let _ = st.download_set_state(&t.provider, &t.id, DownloadState::Paused, None);
+                    self.emit_row(&t.provider, &t.id);
+                }
+            }
+            None => {
+                for t in st
+                    .download_move_all(DownloadState::Queued, DownloadState::Paused)
+                    .unwrap_or_default()
+                {
+                    self.emit_row(&t.provider, &t.id);
+                }
+                for job in self.jobs() {
+                    job.stop(STOP_PAUSE);
+                }
+            }
+        }
+    }
+
+    /// Resumes (or retries) one download, or all paused and failed ones (`None`).
+    pub fn resume(&self, t: Option<&Track>) {
+        let st = &self.inner.store;
+        let tracks = match t {
+            Some(t) => st
+                .download_get(&t.provider, &t.id)
+                .filter(|r| matches!(r.state, DownloadState::Paused | DownloadState::Failed))
+                .map(|r| vec![r.track])
+                .unwrap_or_default(),
+            None => {
+                let mut v = st
+                    .download_move_all(DownloadState::Paused, DownloadState::Queued)
+                    .unwrap_or_default();
+                v.extend(
+                    st.download_move_all(DownloadState::Failed, DownloadState::Queued)
+                        .unwrap_or_default(),
+                );
+                v
+            }
+        };
+        for t in &tracks {
+            let _ = st.download_enqueue(t);
+            self.emit_row(&t.provider, &t.id);
+        }
+        self.notify();
+    }
+
+    /// Cancels a download that is not finished (same as removing it).
+    pub fn cancel(&self, t: &Track) {
+        if self
+            .inner
+            .store
+            .download_get(&t.provider, &t.id)
+            .is_some_and(|r| r.state != DownloadState::Done)
+        {
+            self.remove(t);
+        }
+    }
+
+    /// Stops the workers (running downloads resume at the next start).
+    pub fn shutdown(&self) {
+        self.inner.shutdown.store(true, Ordering::SeqCst);
+        for job in self.jobs() {
+            job.stop(STOP_SHUTDOWN);
+        }
+        self.notify();
+    }
+
+    fn job(&self, key: &str) -> Option<Arc<Job>> {
+        self.inner
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    fn jobs(&self) -> Vec<Arc<Job>> {
+        self.inner
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect()
+    }
+}
+
+impl Inner {
+    fn toast(&self, msg: &str) {
+        let _ = self.events.send(CoreEvent::Toast(msg.to_string()));
+    }
+
+    fn covers(&self, t: &Track) -> Vec<(String, Option<u32>)> {
+        let f = self
+            .cover_urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match f {
+            Some(f) => f(t),
+            None => default_cover_urls(t),
+        }
+    }
+
+    fn emit(&self, r: &DownloadRow) {
+        let _ = self.events.send(CoreEvent::DownloadChanged(DownloadUpdate {
+            key: track_key(&r.track),
+            track: r.track.clone(),
+            state: r.state,
+            bytes_done: r.bytes_done,
+            bytes_total: r.bytes_total,
+            error: r.error.clone(),
+        }));
+    }
+
+    fn emit_current(&self, t: &Track) {
+        if let Some(r) = self.store.download_get(&t.provider, &t.id) {
+            self.emit(&r);
+        }
+    }
+
+    /// Unpins and deletes what a removed download kept on disk.
+    fn forget_files(&self, row: &DownloadRow) {
+        if let Some(stem) = &row.stem {
+            self.media.drop_file(stem);
+        }
+        if let Some(images) = &self.images {
+            for (url, px) in self.covers(&row.track) {
+                images.unpin(&url, px);
+            }
+        }
+    }
+
+    /// Waits up to `d`, returning early (true) when the job was stopped.
+    fn sleep_or_stop(&self, job: &Job, d: Duration) -> bool {
+        let end = std::time::Instant::now() + d;
+        while std::time::Instant::now() < end {
+            if job.stop.load(Ordering::SeqCst) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        job.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// Best: the highest-bitrate AAC stream; saver: the lowest.
+fn pick(streams: Vec<AudioStream>, q: DownloadQuality) -> Option<AudioStream> {
+    let aac = streams.into_iter().filter(|s| s.codec == AudioCodec::Aac);
+    match q {
+        DownloadQuality::Best => aac.max_by_key(|s| s.bitrate),
+        DownloadQuality::Saver => aac.min_by_key(|s| s.bitrate),
+    }
+}
+
+fn worker(inner: Arc<Inner>) {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    while !inner.shutdown.load(Ordering::SeqCst) {
+        let repair = inner
+            .repairs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        if let Some(t) = repair {
+            run_repair(&inner, &rt, &t);
+            continue;
+        }
+        let Some(track) = inner.store.download_claim_next() else {
+            let mut flag = inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
+            if !*flag {
+                flag = inner
+                    .wake
+                    .wait_timeout(flag, IDLE_WAKE)
+                    .map(|(g, _)| g)
+                    .unwrap_or_else(|e| e.into_inner().0);
+            }
+            *flag = false;
+            continue;
+        };
+        let key = track_key(&track);
+        let job = Arc::new(Job {
+            stop: AtomicBool::new(false),
+            reason: AtomicU8::new(STOP_NONE),
+        });
+        inner
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), job.clone());
+        inner.emit_current(&track);
+        run_job(&inner, &rt, &track, &job);
+        inner
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
+    }
+}
+
+fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) {
+    let mut attempt = 0;
+    let done_bytes = || {
+        inner
+            .store
+            .download_get(&track.provider, &track.id)
+            .map_or(0, |r| r.bytes_done)
+    };
+    let outcome = loop {
+        let before = done_bytes();
+        match attempt_once(inner, rt, track, job) {
+            Attempt::Retry(msg) if attempt < inner.backoff.len() => {
+                // An attempt that got further than the last one starts the retry count over.
+                if done_bytes() > before {
+                    attempt = 0;
+                }
+                if inner.sleep_or_stop(job, inner.backoff[attempt]) {
+                    break Attempt::Stopped;
+                }
+                attempt += 1;
+                let _ = msg;
+            }
+            Attempt::Busy => {
+                if inner.sleep_or_stop(job, BUSY_WAIT) {
+                    break Attempt::Stopped;
+                }
+            }
+            Attempt::Retry(msg) => break Attempt::Fail(msg),
+            other => break other,
+        }
+    };
+    let (p, id) = (&track.provider, &track.id);
+    match outcome {
+        Attempt::Done | Attempt::Busy => {}
+        Attempt::Stopped => match job.reason.load(Ordering::SeqCst) {
+            STOP_PAUSE => {
+                let _ = inner
+                    .store
+                    .download_set_state(p, id, DownloadState::Paused, None);
+                inner.emit_current(track);
+            }
+            STOP_SHUTDOWN => {
+                let _ = inner
+                    .store
+                    .download_set_state(p, id, DownloadState::Queued, None);
+            }
+            // Cancel: the row is already gone; drop the partial file once it is released.
+            _ => {
+                if let Some(hit) = inner.store.audio_cache_find(p, id).or_else(|| {
+                    inner
+                        .store
+                        .audio_cache_all()
+                        .ok()?
+                        .into_iter()
+                        .find(|r| &r.provider == p && &r.track_id == id && !r.complete)
+                }) {
+                    inner.media.drop_file(&hit.stem);
+                }
+            }
+        },
+        Attempt::Fail(msg) | Attempt::Retry(msg) => {
+            let _ = inner
+                .store
+                .download_set_state(p, id, DownloadState::Failed, Some(msg));
+            inner.emit_current(track);
+        }
+    }
+}
+
+fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) -> Attempt {
+    if job.stop.load(Ordering::SeqCst) {
+        return Attempt::Stopped;
+    }
+    let (p, id) = (&track.provider, &track.id);
+    // Already cached completely (e.g. played to the end before): just pin it.
+    if let Some(hit) = inner.media.lookup(track) {
+        return finish(inner, track, &hit.key, hit.bytes);
+    }
+    let provider = inner.provider.clone();
+    let t2 = track.clone();
+    let resolved = rt.block_on(async move {
+        match tokio::spawn(async move {
+            with_timeout(RESOLVE_TIMEOUT, provider.resolve_streams(&t2)).await
+        })
+        .await
+        {
+            Ok(r) => r.map_err(|e| e.kind),
+            Err(_) => Err(ErrorKind::Internal),
+        }
+    });
+    let streams = match resolved {
+        Ok(s) => s,
+        Err(ErrorKind::NotFound | ErrorKind::Unavailable | ErrorKind::Auth) => {
+            return Attempt::Fail(MSG_UNAVAILABLE);
+        }
+        Err(_) => return Attempt::Retry(MSG_NETWORK),
+    };
+    let Some(stream) = pick(streams, inner.media.download_quality()) else {
+        return Attempt::Fail(MSG_UNAVAILABLE);
+    };
+    let key = CacheKey::new(p, id, &format_of(&stream.url));
+    if inner.media.bad_still_open(&key.stem()) {
+        // A corrupt file is still open (playing): try again once it is released.
+        return Attempt::Busy;
+    }
+    let entry = inner.media.audio_cache().entry(&key);
+    entry.set_loudness(stream.loudness_db);
+    let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
+    let res = fetch_to_cache(
+        shared_client(),
+        &stream,
+        inner.rewriter.clone(),
+        &entry,
+        &job.stop,
+        &mut |done, total| {
+            let _ = inner.store.download_progress(p, id, done, Some(total));
+            if last_emit.elapsed() >= Duration::from_millis(250) || done == total {
+                last_emit = std::time::Instant::now();
+                inner.emit_current(track);
+            }
+        },
+    );
+    match res {
+        Ok(total) => finish(inner, track, &key, total),
+        Err(FillError::Cancelled) => Attempt::Stopped,
+        Err(e) if e.is_disk_full() => Attempt::Fail(MSG_DISK_FULL),
+        Err(FillError::Disk(_)) => Attempt::Fail(MSG_DISK),
+        Err(FillError::Range(RangeError::Http(c))) if (400..500).contains(&c) && c != 429 => {
+            // A rejected URL (e.g. 400 from a stale node): resolve again.
+            Attempt::Retry(MSG_NETWORK)
+        }
+        Err(FillError::Range(_)) => Attempt::Retry(MSG_NETWORK),
+    }
+}
+
+/// Downloads a fresh copy of a finished download whose file looks broken. The old file stays
+/// pinned and in place until the new one is complete and checks valid; then one rename (same
+/// format) or a re-pin (other format) swaps them. A failure leaves everything as it was.
+fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
+    let (p, id) = (&track.provider, &track.id);
+    let Some(row) = inner.store.download_get(p, id) else {
+        return;
+    };
+    let (DownloadState::Done, Some(old)) = (row.state, row.stem.clone()) else {
+        return;
+    };
+    let provider = inner.provider.clone();
+    let t2 = track.clone();
+    let resolved = rt.block_on(async move {
+        tokio::spawn(
+            async move { with_timeout(RESOLVE_TIMEOUT, provider.resolve_streams(&t2)).await },
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+    });
+    let Some(stream) = resolved.and_then(|s| pick(s, inner.media.download_quality())) else {
+        return;
+    };
+    let format = format_of(&stream.url);
+    let fresh = CacheKey::new(p, id, &format);
+    let same = fresh.stem() == old;
+    let key = if same {
+        CacheKey::new(p, id, &format!("{format}{REPAIR_SUFFIX}"))
+    } else {
+        fresh
+    };
+    let stem = key.stem();
+    let entry = inner.media.audio_cache().entry(&key);
+    entry.set_loudness(stream.loudness_db);
+    let stop = AtomicBool::new(false);
+    let total = match fetch_to_cache(
+        shared_client(),
+        &stream,
+        inner.rewriter.clone(),
+        &entry,
+        &stop,
+        &mut |_, _| {},
+    ) {
+        Ok(t) if inner.media.audio_cache().check_complete(&stem, t) == FileCheck::Valid => t,
+        _ => {
+            drop(entry);
+            inner.media.discard(&stem);
+            return;
+        }
+    };
+    if !same {
+        // The open entry keeps the new copy out of eviction until it is pinned.
+        let pinned = matches!(inner.store.download_finish(p, id, &stem, total), Ok(true));
+        drop(entry);
+        if pinned {
+            inner.media.drop_replaced(&old);
+            inner.emit_current(track);
+        } else {
+            inner.media.discard(&stem);
+        }
+        return;
+    }
+    // The open entry keeps the copy out of eviction until the rename.
+    for _ in 0..REPAIR_SWAP_TRIES {
+        match inner.media.finish_repair(&stem, &old, total) {
+            Ok(()) => {
+                let _ = inner.store.download_finish(p, id, &old, total);
+                inner.emit_current(track);
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if inner.shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(BUSY_WAIT);
+            }
+            Err(_) => break,
+        }
+    }
+    drop(entry);
+    inner.media.discard(&stem);
+}
+
+fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
+    let stem = key.stem();
+    match inner
+        .store
+        .download_finish(&track.provider, &track.id, &stem, bytes)
+    {
+        Ok(true) => {}
+        // Removed while finishing: the file stays as ordinary cache.
+        Ok(false) => return Attempt::Stopped,
+        Err(_) => return Attempt::Fail(MSG_DISK),
+    }
+    // Covers for offline display (best effort: a missing cover never fails the download).
+    if let Some(images) = &inner.images {
+        for (url, px) in inner.covers(track) {
+            let _ = images.pin(&url, px);
+        }
+    }
+    inner.emit_current(track);
+    Attempt::Done
+}

@@ -21,7 +21,7 @@ use flowy_app::{
     warn,
 };
 use flowy_audio::{AudioEngine, EngineConfig};
-use flowy_core::{AppCommand, Controller, ControllerHandle, QueueSource};
+use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions, QueueSource};
 use flowy_lrclib::LrcLib;
 use flowy_plugin_api::MetadataProvider;
 use flowy_store::Store;
@@ -152,8 +152,71 @@ fn demo_query() -> Option<String> {
         .and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Gizli geliştirme bayrağı (dağıtım derlemesinde yok sayılır).
+fn demo_flag(name: &str) -> bool {
+    cfg!(debug_assertions) && std::env::args().any(|a| a == name)
+}
+
+/// `--demo-download "sorgu"`: aramanın ilk 5 şarkısını liste olarak indirir (ölçüm için).
+fn demo_download_query() -> Option<String> {
+    if cfg!(not(debug_assertions)) {
+        return None;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    args.iter()
+        .position(|a| a == "--demo-download")
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// İndirilen şarkının kapakları: arayüzün görsel önbelleğinden istediği adres ve boyutların
+/// aynısı (çevrimdışıyken aynı anahtarla bulunsun diye).
+fn cover_urls(t: &flowy_plugin_api::Track) -> Vec<(String, Option<u32>)> {
+    use flowy_app::pages::{LARGE_ART_PX, NOW_ART_PX, ROW_ART_PX};
+    let mut v = vec![
+        (
+            flowy_app::pages::row_art_url(t).to_string(),
+            Some(ROW_ART_PX),
+        ),
+        (
+            flowy_app::pages::large_art_url(&t.thumbnails),
+            Some(LARGE_ART_PX),
+        ),
+    ];
+    if let Some(th) = t.best_thumbnail(flowy_app::images::COVER_PX) {
+        v.push((th.url.clone(), Some(flowy_app::images::COVER_PX)));
+    }
+    if let Some(th) = t.best_thumbnail(400) {
+        v.push((th.url.clone(), None));
+    }
+    let (now, fallback) = flowy_app::pages::now_art_urls(&t.thumbnails);
+    v.push((now, Some(NOW_ART_PX)));
+    if let Some(f) = fallback {
+        v.push((f, Some(NOW_ART_PX)));
+    }
+    v.retain(|(u, _)| !u.is_empty());
+    v
+}
+
+/// Ses önbelleği (`<veri>/audio-cache`); açılamazsa önbelleksiz çalınır.
+fn open_media(store: &Store, images_dir: &std::path::Path) -> Option<Arc<MediaCache>> {
+    let dir = images_dir.parent()?.join("audio-cache");
+    match MediaCache::open(dir, store.clone()) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            warn(format!("ses önbelleği açılamadı: {e}"));
+            None
+        }
+    }
+}
+
 /// Arka ucu (YouTube Music, ses motoru, sözler, denetleyici) ayrı iş parçacığında kurar.
-fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
+fn start_core(
+    store: Store,
+    volume: f32,
+    ytmusic_dir: PathBuf,
+    media: Option<Arc<MediaCache>>,
+    images_dir: PathBuf,
+) {
     let _ = std::thread::Builder::new()
         .name("flowy-startup".into())
         .spawn(move || {
@@ -182,6 +245,7 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             }
             let config = EngineConfig {
                 rewriter: yt.url_rewriter(),
+                cache: media.as_ref().map(|m| m.audio_cache()),
                 position_interval_ms: 100,
                 near_end_ms: 15_000,
             };
@@ -194,19 +258,37 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 }
             };
             let store_for_core = store.clone();
-            let (handle, events) = Controller::new(
-                yt.clone(),
-                yt.clone(),
-                Arc::new(LrcLib::new()),
-                audio,
-                player_events,
-                store_for_core,
-            );
+            let (handle, events) = match media {
+                Some(media) => Controller::new_with_media(
+                    yt.clone(),
+                    yt.clone(),
+                    Arc::new(LrcLib::new()),
+                    Arc::new(audio),
+                    player_events,
+                    store_for_core,
+                    MediaOptions {
+                        media,
+                        rewriter: yt.url_rewriter(),
+                        images_dir: Some(images_dir),
+                        cover_urls: Some(Arc::new(cover_urls)),
+                    },
+                ),
+                None => Controller::new(
+                    yt.clone(),
+                    yt.clone(),
+                    Arc::new(LrcLib::new()),
+                    audio,
+                    player_events,
+                    store_for_core,
+                ),
+            };
             let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
             let demo = demo_query();
+            let demo_offline = demo_flag("--demo-offline");
+            let demo_dl = demo_download_query();
             // Demo (ölçüm/ekran görüntüsü) her zaman kısık seste çalar.
-            handle.send(AppCommand::SetVolume(if demo.is_some() {
+            handle.send(AppCommand::SetVolume(if demo.is_some() || demo_offline {
                 volume.min(0.15)
             } else {
                 volume
@@ -230,6 +312,30 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 let handle = handle.clone();
                 let yt = yt.clone();
                 meta.spawn(async move { demo_play(yt, handle, &q).await });
+            }
+            if let Some(q) = demo_dl {
+                let handle = handle.clone();
+                let yt = yt.clone();
+                meta.spawn(async move { demo_download(yt, handle, &q).await });
+            }
+            if demo_offline {
+                // Önce indirilmemiş bir şarkı (çevrimdışıyken atlanmalı), sonra indirilenler.
+                let mut tracks = vec![flowy_plugin_api::Track {
+                    provider: "ytmusic".into(),
+                    id: "jNQXAC9IVRw".into(),
+                    title: "İndirilmemiş şarkı".into(),
+                    artists: Vec::new(),
+                    album: None,
+                    duration_ms: None,
+                    thumbnails: Vec::new(),
+                    explicit: false,
+                }];
+                tracks.extend(store.downloaded_tracks().unwrap_or_default());
+                handle.send(AppCommand::PlayContext {
+                    tracks,
+                    start: 0,
+                    source: QueueSource::Search,
+                });
             }
             let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(0);
             *CORE_DONE.lock().unwrap_or_else(|p| p.into_inner()) = Some(done_rx);
@@ -268,6 +374,23 @@ async fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
             warn(format!("demo araması başarısız: {e}"));
             post(|sh| sh.show_toast("Demo araması başarısız"));
         }
+    }
+}
+
+/// Demo indirmesi: aramanın ilk 5 şarkısı tek liste olarak indirilir.
+async fn demo_download(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
+    let q = q.to_string();
+    match flowy_app::meta::guarded(async move { yt.search(&q).await }).await {
+        Ok(res) if !res.tracks.is_empty() => {
+            let tracks: Vec<_> = res.tracks.into_iter().take(5).collect();
+            handle.send(AppCommand::DownloadCollection {
+                kind: flowy_core::CollectionKind::Playlist,
+                id: "demo".into(),
+                title: "Demo indirme".into(),
+                tracks,
+            });
+        }
+        _ => warn("demo indirme araması başarısız"),
     }
 }
 
@@ -519,20 +642,48 @@ fn main() {
         post(move |sh| sh.set_sidebar(pinned, lists));
     }));
 
+    // Without the real database the cache index is empty: the cache stays off rather than
+    // treating every cached and downloaded file as unknown.
+    let media = if store_error {
+        None
+    } else {
+        open_media(&store, &dirs.images)
+    };
     {
-        let (store, dir) = (store.clone(), dirs.ytmusic.clone());
+        let (store, dir, media, images) = (
+            store.clone(),
+            dirs.ytmusic.clone(),
+            media.clone(),
+            dirs.images.clone(),
+        );
         with_pages(|p| {
             p.set_core_retry(std::rc::Rc::new(move || {
-                start_core(store.clone(), volume, dir.clone())
+                start_core(
+                    store.clone(),
+                    volume,
+                    dir.clone(),
+                    media.clone(),
+                    images.clone(),
+                )
             }))
         });
     }
     #[cfg(windows)]
     let store_for_system = store.clone();
-    start_core(store, volume, dirs.ytmusic.clone());
+    start_core(
+        store,
+        volume,
+        dirs.ytmusic.clone(),
+        media,
+        dirs.images.clone(),
+    );
 
     if store_error {
-        with_shell(|sh| sh.show_toast("Veritabanı açılamadı, ayarlar kaydedilmeyecek"));
+        with_shell(|sh| {
+            sh.show_toast(
+                "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
+            )
+        });
     }
     if switched {
         // OpenGL arka ucu seçilemedi: sonraki açılışlar doğrudan yazılım çizimiyle başlar.

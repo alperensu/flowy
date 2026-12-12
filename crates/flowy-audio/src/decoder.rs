@@ -18,15 +18,24 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
+use crate::cache::CacheEntry;
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
+
+/// Start of an engine error message caused by reading (disk or network), not by the data:
+/// such a failure says nothing about whether a cached file is corrupt.
+pub const IO_ERROR_PREFIX: &str = "io:";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
     /// The stream URL expired (HTTP 403/410) while reading.
     #[error("stream URL expired")]
     Expired,
+    /// Reading the source failed (I/O), the data itself may be fine.
+    #[error("io: {0}")]
+    Io(String),
+    /// The data could not be demuxed or decoded (format error).
     #[error("{0}")]
     Other(String),
 }
@@ -36,7 +45,7 @@ impl From<io::Error> for DecodeError {
         if is_expired(&e) {
             DecodeError::Expired
         } else {
-            DecodeError::Other(e.to_string())
+            DecodeError::Io(e.to_string())
         }
     }
 }
@@ -508,7 +517,7 @@ impl Decoding {
             self.dec = (self.reopen)()?;
         }
         match self.dec.seek(ms) {
-            Err(DecodeError::Other(_)) => {
+            Err(DecodeError::Other(_) | DecodeError::Io(_)) => {
                 self.dec = (self.reopen)()?;
                 self.dec.seek(ms)
             }
@@ -648,15 +657,33 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
+        Self::open_cached(
+            client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, None,
+        )
+    }
+
+    /// Like [`TrackSource::open`], reading through (and filling) a disk cache entry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_cached(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        dev_rate: u32,
+        dev_ch: usize,
+        start_ms: u64,
+        normalize: bool,
+        cache: Option<Arc<CacheEntry>>,
+    ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
-                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize,
+                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, cache,
             )
         }))
         .unwrap_or_else(|_| Err(panic_error()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_inner(
         client: reqwest::blocking::Client,
         stream: AudioStream,
@@ -665,6 +692,7 @@ impl TrackSource {
         dev_ch: usize,
         start_ms: u64,
         normalize: bool,
+        cache: Option<Arc<CacheEntry>>,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
@@ -673,7 +701,12 @@ impl TrackSource {
             (Some(len), br) if br > 0 => Some(len.saturating_mul(8000) / br as u64),
             _ => None,
         };
-        let mut reader = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+        let mut reader = RangeReader::with_cache(
+            client.clone(),
+            stream.clone(),
+            rewriter.clone(),
+            cache.clone(),
+        )?;
         let mut head = Vec::new();
         reader.by_ref().take(256 * 1024).read_to_end(&mut head)?;
         reader.seek(SeekFrom::Start(0))?;
@@ -683,7 +716,12 @@ impl TrackSource {
         };
         let dec = TrackDecoder::open(reader, hints)?;
         let reopen = Box::new(move || {
-            let r = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+            let r = RangeReader::with_cache(
+                client.clone(),
+                stream.clone(),
+                rewriter.clone(),
+                cache.clone(),
+            )?;
             TrackDecoder::open(r, hints)
         });
         let duration_ms = dec.duration_ms;
@@ -840,8 +878,8 @@ impl FrameSource for TrackSource {
             DecodeError::Expired => SourceFailure::Expired {
                 at_ms: self.position_ms(),
             },
-            DecodeError::Other(m) => {
-                SourceFailure::Other(format!("{m} (at {} ms)", self.position_ms()))
+            e @ (DecodeError::Other(_) | DecodeError::Io(_)) => {
+                SourceFailure::Other(format!("{e} (at {} ms)", self.position_ms()))
             }
         })
     }

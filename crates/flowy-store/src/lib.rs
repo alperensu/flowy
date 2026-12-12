@@ -1,6 +1,8 @@
 //! Local data store (SQLite) and image cache.
 
+mod audio_cache;
 mod cache;
+mod downloads;
 mod history;
 mod images;
 mod library;
@@ -11,6 +13,11 @@ mod stats;
 mod taste;
 mod worker;
 
+pub use audio_cache::{
+    CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
+    DOWNLOADS_QUALITY_KEY,
+};
+pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
 pub use listening::{
@@ -41,6 +48,8 @@ pub struct Store {
     taste: Arc<Mutex<taste::TasteCache>>,
     /// Single-flight guard for cold taste computations.
     taste_flight: Arc<Mutex<()>>,
+    /// Backed by a database file (not the in-memory fallback used when the file failed).
+    persistent: bool,
 }
 
 fn system_clock() -> Clock {
@@ -59,14 +68,20 @@ impl Store {
         }
         let conn = Connection::open(path).context("veritabanı açılamadı")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        Self::init(conn)
+        Self::init(conn, true)
     }
 
     pub fn open_in_memory() -> anyhow::Result<Store> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, false)
     }
 
-    fn init(mut conn: Connection) -> anyhow::Result<Store> {
+    /// True when the store is a database file. Disk cleanup that trusts the index (deleting
+    /// files without a row) runs only then: an empty fallback index must never wipe the cache.
+    pub fn is_persistent(&self) -> bool {
+        self.persistent
+    }
+
+    fn init(mut conn: Connection, persistent: bool) -> anyhow::Result<Store> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         schema::migrate(&mut conn)?;
@@ -75,6 +90,7 @@ impl Store {
             clock: system_clock(),
             taste: Arc::default(),
             taste_flight: Arc::default(),
+            persistent,
         })
     }
 

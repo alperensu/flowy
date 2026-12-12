@@ -454,6 +454,13 @@ impl Shell {
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
             // Sözler sayfalar tarafında (pages::controller).
             CoreEvent::Lyrics(_) => {}
+            // İndirme hatası (ör. "Disk dolu") kullanıcıya bildirilir; ilerleme sayfalarda.
+            CoreEvent::DownloadChanged(u) if u.state == flowy_core::DownloadState::Failed => {
+                if let Some(msg) = &u.error {
+                    self.show_toast(msg);
+                }
+            }
+            CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
         }
     }
 

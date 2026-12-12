@@ -105,6 +105,54 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX listen_events_started_at
         ON listen_events(started_at, listened_ms, counted, ended_reason, utc_offset_min);
     ",
+    // 3: audio cache index and offline downloads (see audio_cache.rs, downloads.rs).
+    // Only audio bytes live on disk; stream URLs are never stored.
+    "
+    CREATE TABLE audio_cache (
+        stem TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        format TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        complete INTEGER NOT NULL DEFAULT 0,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        loudness_db REAL,
+        created_at INTEGER NOT NULL,
+        last_played INTEGER NOT NULL,
+        play_count INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX audio_cache_track ON audio_cache(provider, track_id);
+    CREATE TABLE downloads (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        state TEXT NOT NULL
+            CHECK (state IN ('queued', 'downloading', 'paused', 'done', 'failed')),
+        bytes_done INTEGER NOT NULL DEFAULT 0,
+        bytes_total INTEGER,
+        error TEXT,
+        stem TEXT,
+        added_at INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    );
+    CREATE TABLE download_collections (
+        kind TEXT NOT NULL CHECK (kind IN ('playlist', 'album', 'liked')),
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, id)
+    );
+    CREATE TABLE download_collection_tracks (
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (kind, id, position),
+        FOREIGN KEY (kind, id) REFERENCES download_collections(kind, id) ON DELETE CASCADE
+    );
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

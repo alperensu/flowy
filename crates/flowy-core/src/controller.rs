@@ -1,12 +1,18 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
-use flowy_audio::{AudioHandle, PlaybackState, PlayerCommand, PlayerEvent};
+use flowy_audio::cache::{CacheKey, format_of};
+use flowy_audio::decoder::IO_ERROR_PREFIX;
+use flowy_audio::{
+    AudioHandle, DEVICE_ERROR_PREFIX, PlaybackState, PlayerCommand, PlayerEvent, UrlRewriter,
+};
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
     ProviderError, ProviderResult, Track, with_timeout,
@@ -14,12 +20,21 @@ use flowy_plugin_api::{
 use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
+use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SleepState, SleepTimer};
 use crate::state::{AppCommand, CoreEvent, NowPlaying};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Resolve timeout once the connection is known to be down (also bounds a recheck).
+const OFFLINE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+/// While offline, tracks that are not cached are skipped without trying to resolve them;
+/// after this long the next one is tried again (a connectivity check).
+const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
+/// The "disk full" notice is shown at most this often.
+const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
@@ -39,6 +54,17 @@ const EXPIRY_BACKOFF: [Duration; 3] = [
 ];
 /// The expiry counter resets after this much successful playback.
 const EXPIRY_RESET_MS: u64 = 30_000;
+
+/// Prefetch of upcoming tracks starts after this much playback of the current one.
+const PREFETCH_AFTER_MS: u64 = 4000;
+/// Resolved stream URLs kept in memory (never on disk) for the next track change.
+const MEMO_MAX: usize = 8;
+/// A memoized stream URL is used only while it stays valid this much longer.
+const MEMO_MARGIN_SECS: i64 = 10 * 60;
+/// Stream URLs without an expiry are reused only this long.
+const MEMO_UNDATED: Duration = Duration::from_secs(10 * 60);
+/// Shown once per offline spell, when unavailable tracks are skipped for cached ones.
+pub const OFFLINE_SKIP_MESSAGE: &str = "Çevrimdışısın: indirilmemiş şarkılar atlanıyor";
 
 /// Error text for a provider call that panicked (see [`guarded`]).
 pub const PROVIDER_PANIC_MESSAGE: &str = "Sağlayıcı beklenmedik bir hata verdi";
@@ -87,13 +113,19 @@ impl ControllerHandle {
 enum Internal {
     Resolved {
         epoch: u64,
+        track: Track,
         start_ms: u64,
         autoplay: bool,
         result: ProviderResult<Vec<AudioStream>>,
     },
     Preload {
         epoch: u64,
-        key: String,
+        track: Track,
+        result: ProviderResult<Vec<AudioStream>>,
+    },
+    Prefetched {
+        generation: u64,
+        track: Track,
         result: ProviderResult<Vec<AudioStream>>,
     },
     Lyrics {
@@ -162,6 +194,44 @@ pub struct Controller {
     clock: ListenClock,
     /// Set while previewing (playlist import): the user's queue and position to restore.
     preview: Option<PreviewSnapshot>,
+    /// Disk audio cache (played tracks, prefetch, downloads); `None` disables all of it.
+    media: Option<Arc<MediaCache>>,
+    downloads: Option<DownloadManager>,
+    /// Resolved stream URLs by track key (memory only; dropped when close to expiry).
+    memo: HashMap<String, (AudioStream, Instant)>,
+    /// `track_gen` for which the upcoming tracks were already prefetched.
+    prefetched_gen: u64,
+    /// The offline skip message was shown (reset by the next successful resolve).
+    offline_notified: bool,
+    /// Set by a resolve that failed for lack of connection, cleared by one that worked.
+    offline_since: Option<Instant>,
+    /// Timeouts and internal errors in a row (two of them count as offline).
+    unclear_failures: u32,
+    /// When the first of those failures happened, and the tracks that failed (a track that
+    /// fails in prefetch and again in preload counts once).
+    unclear_since: Option<Instant>,
+    unclear_tracks: Vec<String>,
+    /// The current track plays from a complete cache file: `(track key, cache key)`. A decoder
+    /// error then means the file is bad: it is dropped and the track is fetched again.
+    disk_load: Option<(String, CacheKey)>,
+    /// The same for the track preloaded from the cache.
+    preload_disk: Option<(String, CacheKey)>,
+    /// When the "disk full" notice was last shown.
+    disk_full_notice: Option<Instant>,
+    /// When the current load started and where it is served from (timing log).
+    ttfa: Option<(Instant, &'static str)>,
+}
+
+/// Disk cache and downloads for [`Controller::new_with_media`].
+#[derive(Clone)]
+pub struct MediaOptions {
+    pub media: Arc<MediaCache>,
+    /// The engine's URL rewriter (node failover) for downloads.
+    pub rewriter: Arc<dyn UrlRewriter>,
+    /// Image cache directory: covers of downloaded tracks are pinned there.
+    pub images_dir: Option<PathBuf>,
+    /// The image keys the UI requests for a track (default: best thumbnail per size).
+    pub cover_urls: Option<CoverUrls>,
 }
 
 /// What `AppCommand::EndPreview` restores.
@@ -222,7 +292,44 @@ impl Controller {
         store: Store,
         clock: ListenClock,
     ) -> (ControllerHandle, Receiver<CoreEvent>) {
-        let (w, handle, rx) = Self::wire(meta, audio_src, lyrics, sink, events, store, clock);
+        Self::start_thread(meta, audio_src, lyrics, sink, events, store, clock, None)
+    }
+
+    /// Like [`Controller::new_with_sink`] with the disk cache, prefetch and downloads.
+    pub fn new_with_media(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+        media: MediaOptions,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        Self::start_thread(
+            meta,
+            audio_src,
+            lyrics,
+            sink,
+            events,
+            store,
+            monotonic_clock(),
+            Some(media),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_thread(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+        clock: ListenClock,
+        media: Option<MediaOptions>,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        let (w, handle, rx) =
+            Self::wire(meta, audio_src, lyrics, sink, events, store, clock, media);
         std::thread::Builder::new()
             .name("flowy-core".into())
             .spawn(move || {
@@ -253,11 +360,13 @@ impl Controller {
             events,
             store,
             monotonic_clock(),
+            None,
         );
         tokio::spawn(w.run());
         (handle, rx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn wire(
         meta: Arc<dyn MetadataProvider>,
         audio_src: Arc<dyn AudioProvider>,
@@ -266,6 +375,7 @@ impl Controller {
         events: Receiver<PlayerEvent>,
         store: Store,
         clock: ListenClock,
+        media: Option<MediaOptions>,
     ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
@@ -282,6 +392,20 @@ impl Controller {
                 }
             })
             .expect("spawn event bridge");
+        let downloads = media.as_ref().map(|m| {
+            let d = DownloadManager::start(
+                store.clone(),
+                m.media.clone(),
+                audio_src.clone(),
+                m.rewriter.clone(),
+                m.images_dir.clone(),
+                ev_tx.clone(),
+            );
+            if let Some(f) = &m.cover_urls {
+                d.set_cover_urls(f.clone());
+            }
+            d
+        });
         let core = Controller {
             queue: Queue::new(),
             sink,
@@ -316,6 +440,19 @@ impl Controller {
             listen: None,
             clock,
             preview: None,
+            media: media.map(|m| m.media),
+            downloads,
+            memo: HashMap::new(),
+            prefetched_gen: 0,
+            offline_notified: false,
+            offline_since: None,
+            unclear_failures: 0,
+            unclear_since: None,
+            unclear_tracks: Vec::new(),
+            disk_load: None,
+            preload_disk: None,
+            disk_full_notice: None,
+            ttfa: None,
         };
         (
             Wiring {
@@ -363,6 +500,9 @@ impl Wiring {
         }
         // Quit (Shutdown or every handle dropped): flush the in-progress listen.
         core.finish_listen(EndedReason::Stopped);
+        if let Some(d) = &core.downloads {
+            d.shutdown();
+        }
     }
 }
 
@@ -384,6 +524,9 @@ impl Controller {
     }
 
     fn toast(&self, msg: &str) {
+        if std::env::var_os("FLOWY_TIMING").is_some() {
+            eprintln!("[ölçüm] bildirim: {msg}");
+        }
         self.emit(CoreEvent::Toast(msg.to_string()));
     }
 
@@ -530,8 +673,39 @@ impl Controller {
                 self.queue.clear_upcoming();
                 self.queue_mutated();
             }
+            AppCommand::DownloadTrack(t) => self.with_downloads(|d| d.download_track(&t)),
+            AppCommand::DownloadCollection {
+                kind,
+                id,
+                title,
+                tracks,
+            } => self.with_downloads(|d| d.download_collection(kind, &id, &title, &tracks)),
+            AppCommand::RemoveDownload(t) => self.with_downloads(|d| d.remove(&t)),
+            AppCommand::RemoveCollectionDownload { kind, id } => {
+                self.with_downloads(|d| d.remove_collection(kind, &id))
+            }
+            AppCommand::PauseDownloads(t) => self.with_downloads(|d| d.pause(t.as_ref())),
+            AppCommand::ResumeDownloads(t) => self.with_downloads(|d| d.resume(t.as_ref())),
+            AppCommand::CancelDownload(t) => self.with_downloads(|d| d.cancel(&t)),
+            AppCommand::EnforceCacheLimit => {
+                if let Some(m) = &self.media {
+                    m.enforce_limit();
+                }
+            }
+            AppCommand::ClearCache => {
+                if let Some(m) = &self.media {
+                    m.clear();
+                }
+            }
             // Handled by the run loop.
             AppCommand::Shutdown => {}
+        }
+    }
+
+    fn with_downloads(&self, f: impl FnOnce(&DownloadManager)) {
+        match &self.downloads {
+            Some(d) => f(d),
+            None => self.toast("İndirme şu an kullanılamıyor"),
         }
     }
 
@@ -573,7 +747,7 @@ impl Controller {
             ms: snap.position_ms,
             duration_ms: self.duration_ms,
         });
-        self.spawn_resolve(track, snap.position_ms, false);
+        self.start_load(track, snap.position_ms, false);
     }
 
     fn start_radio(&mut self, seed: Track) {
@@ -691,26 +865,265 @@ impl Controller {
         self.emit_queue();
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
+        let preload_disk = self.preload_disk.take();
+        self.disk_load = preload_disk.filter(|(k, _)| !load && *k == track_key(&track));
         self.engine_ready = !load;
         self.expiries = 0;
         self.played_since_expiry = 0;
+        self.ttfa = Some((Instant::now(), "önyüklü"));
         if load {
-            self.spawn_resolve(track, 0, true);
+            self.start_load(track, 0, true);
         }
+    }
+
+    /// Loads `track`: straight from a complete cache file (no network at all), else with a
+    /// still-valid memoized stream URL, else after resolving one.
+    fn start_load(&mut self, track: Track, start_ms: u64, autoplay: bool) {
+        if let Some(m) = self.media.clone()
+            && let Some(hit) = m.lookup(&track)
+        {
+            self.ttfa = Some((Instant::now(), "disk"));
+            m.touch(&hit.key);
+            self.disk_load = Some((track_key(&track), hit.key.clone()));
+            self.sink.send(PlayerCommand::LoadCached {
+                stream: hit.stream(),
+                key: hit.key,
+                start_ms,
+                autoplay,
+            });
+            return;
+        }
+        self.disk_load = None;
+        if let Some(stream) = self.memo_take(&track) {
+            self.ttfa = Some((Instant::now(), "ağ, önceden çözülmüş"));
+            self.send_load(&track, stream, start_ms, autoplay);
+            return;
+        }
+        // Known to be offline: go straight to the next cached track instead of waiting for
+        // a resolve that cannot work.
+        if self.known_offline() && self.skip_to_cached() {
+            return;
+        }
+        self.ttfa = Some((Instant::now(), "ağ"));
+        self.spawn_resolve(track, start_ms, autoplay);
+    }
+
+    /// A resolve failed for lack of connection within the last [`OFFLINE_RECHECK`].
+    fn known_offline(&self) -> bool {
+        self.offline_since
+            .is_some_and(|t| t.elapsed() < OFFLINE_RECHECK)
+    }
+
+    /// Short while offline is known; the full timeout again after [`OFFLINE_RECHECK`], so a
+    /// slow but working connection is not mistaken for none for long.
+    fn resolve_timeout(&self) -> Duration {
+        if self.known_offline() {
+            OFFLINE_RESOLVE_TIMEOUT
+        } else {
+            RESOLVE_TIMEOUT
+        }
+    }
+
+    fn set_online(&mut self) {
+        self.offline_since = None;
+        self.offline_notified = false;
+        self.reset_unclear();
+    }
+
+    fn reset_unclear(&mut self) {
+        self.unclear_failures = 0;
+        self.unclear_since = None;
+        self.unclear_tracks.clear();
+    }
+
+    /// Records a failed resolve: a network error means offline at once; a timeout or an
+    /// internal error (rustypipe panics when offline) only when it happens twice in a row, so
+    /// one bad track does not hide the others for a minute.
+    ///
+    /// The count covers two different tracks within [`OFFLINE_RECHECK`]; any other kind of
+    /// error (the provider answered) starts it over.
+    fn note_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
+        match kind {
+            ErrorKind::Network => self.offline_since = Some(Instant::now()),
+            ErrorKind::Timeout | ErrorKind::Internal => {
+                if self
+                    .unclear_since
+                    .is_some_and(|t| t.elapsed() >= OFFLINE_RECHECK)
+                {
+                    self.reset_unclear();
+                }
+                let key = track_key(track);
+                if self.unclear_tracks.contains(&key) {
+                    return;
+                }
+                self.unclear_tracks.push(key);
+                self.unclear_since.get_or_insert_with(Instant::now);
+                self.unclear_failures += 1;
+                if self.unclear_failures >= 2 {
+                    self.offline_since = Some(Instant::now());
+                }
+            }
+            _ => self.reset_unclear(),
+        }
+    }
+
+    /// Cache key of a resolved stream when played tracks are cached.
+    fn cache_key(&self, track: &Track, stream: &AudioStream) -> Option<CacheKey> {
+        let m = self.media.as_ref().filter(|m| m.enabled())?;
+        let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
+        // A corrupt file that is still open would be read again: play without the cache.
+        m.usable(&key.stem()).then_some(key)
+    }
+
+    fn send_load(&mut self, track: &Track, stream: AudioStream, start_ms: u64, autoplay: bool) {
+        match self.cache_key(track, &stream) {
+            Some(key) => self.sink.send(PlayerCommand::LoadCached {
+                stream,
+                key,
+                start_ms,
+                autoplay,
+            }),
+            None => self.sink.send(PlayerCommand::Load {
+                stream,
+                start_ms,
+                autoplay,
+            }),
+        }
+    }
+
+    fn send_preload(&mut self, track: &Track, stream: AudioStream) {
+        match self.cache_key(track, &stream) {
+            Some(key) => self.sink.send(PlayerCommand::PreloadCached { stream, key }),
+            None => self.sink.send(PlayerCommand::Preload { stream }),
+        }
+        self.preload_key = Some(track_key(track));
+    }
+
+    fn memo_fresh(stream: &AudioStream, at: Instant) -> bool {
+        match stream.expires_at {
+            Some(exp) => exp - now_unix() > MEMO_MARGIN_SECS,
+            None => at.elapsed() < MEMO_UNDATED,
+        }
+    }
+
+    /// A memoized, still-valid stream of `track` (used once).
+    fn memo_take(&mut self, track: &Track) -> Option<AudioStream> {
+        let (stream, at) = self.memo.remove(&track_key(track))?;
+        Self::memo_fresh(&stream, at).then_some(stream)
+    }
+
+    fn memo_put(&mut self, track: &Track, stream: AudioStream) {
+        self.memo.retain(|_, (s, at)| Self::memo_fresh(s, *at));
+        if self.memo.len() >= MEMO_MAX
+            && let Some(oldest) = self
+                .memo
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(k, _)| k.clone())
+        {
+            self.memo.remove(&oldest);
+        }
+        self.memo.insert(track_key(track), (stream, Instant::now()));
+    }
+
+    /// Once the current track plays steadily, resolves the next track(s) and fetches their
+    /// first chunk into the cache (also warming the connection to their host).
+    fn maybe_prefetch(&mut self, ms: u64) {
+        let Some(media) = self.media.clone() else {
+            return;
+        };
+        if self.prefetched_gen == self.track_gen
+            || ms < PREFETCH_AFTER_MS
+            || self.buffering
+            || self.state != PlaybackState::Playing
+            || self.sleep == SleepState::EndOfTrack
+        {
+            return;
+        }
+        self.prefetched_gen = self.track_gen;
+        let count = media.prefetch_mode().count();
+        let current = self.queue.current().map(track_key);
+        let upcoming: Vec<Track> = self
+            .queue
+            .upcoming()
+            .into_iter()
+            .filter(|t| Some(track_key(t)) != current)
+            .take(count)
+            .collect();
+        let offline = self.known_offline();
+        let timeout = self.resolve_timeout();
+        for t in upcoming {
+            if media.lookup(&t).is_some() || offline {
+                continue;
+            }
+            if let Some((s, at)) = self.memo.get(&track_key(&t))
+                && Self::memo_fresh(s, *at)
+            {
+                let stream = s.clone();
+                let key = self.cache_key(&t, &stream);
+                self.sink.send(PlayerCommand::Prefetch { stream, key });
+                continue;
+            }
+            let src = self.audio_src.clone();
+            let tx = self.internal_tx.clone();
+            let generation = self.track_gen;
+            tokio::spawn(async move {
+                let t2 = t.clone();
+                let result =
+                    guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await })
+                        .await;
+                let _ = tx.send(Internal::Prefetched {
+                    generation,
+                    track: t,
+                    result,
+                });
+            });
+        }
+    }
+
+    /// Offline: skips ahead to the next track that is fully cached. False if there is none.
+    fn skip_to_cached(&mut self) -> bool {
+        let Some(media) = self.media.clone() else {
+            return false;
+        };
+        let mut probe = self.queue.clone();
+        let limit = probe.upcoming().len() + 1;
+        let mut found = false;
+        for _ in 0..limit {
+            match probe.skip() {
+                Some(t) if media.lookup(&t).is_some() => {
+                    found = true;
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        if !found {
+            return false;
+        }
+        self.finish_listen(EndedReason::Error);
+        if !self.offline_notified {
+            self.offline_notified = true;
+            self.toast(OFFLINE_SKIP_MESSAGE);
+        }
+        self.queue = probe;
+        self.enter_current(true);
+        true
     }
 
     fn spawn_resolve(&mut self, track: Track, start_ms: u64, autoplay: bool) {
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
+        let timeout = self.resolve_timeout();
         tokio::spawn(async move {
+            let t2 = track.clone();
             let result =
-                guarded(
-                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&track)).await },
-                )
-                .await;
+                guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await }).await;
             let _ = tx.send(Internal::Resolved {
                 epoch,
+                track,
                 start_ms,
                 autoplay,
                 result,
@@ -732,24 +1145,45 @@ impl Controller {
         });
     }
 
-    fn request_preload(&self) {
+    fn request_preload(&mut self) {
         if self.sleep == SleepState::EndOfTrack {
             return;
         }
         let Some(next) = self.queue.peek_next() else {
             return;
         };
+        if let Some(m) = self.media.clone()
+            && let Some(hit) = m.lookup(&next)
+        {
+            m.touch(&hit.key);
+            self.preload_disk = Some((track_key(&next), hit.key.clone()));
+            self.sink.send(PlayerCommand::PreloadCached {
+                stream: hit.stream(),
+                key: hit.key,
+            });
+            self.preload_key = Some(track_key(&next));
+            return;
+        }
+        if let Some(stream) = self.memo_take(&next) {
+            self.send_preload(&next, stream);
+            return;
+        }
+        if self.known_offline() {
+            return; // TrackEnded then skips to the next cached track
+        }
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.preload_epoch;
-        let key = track_key(&next);
+        let timeout = self.resolve_timeout();
         tokio::spawn(async move {
+            let t2 = next.clone();
             let result =
-                guarded(
-                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await },
-                )
-                .await;
-            let _ = tx.send(Internal::Preload { epoch, key, result });
+                guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await }).await;
+            let _ = tx.send(Internal::Preload {
+                epoch,
+                track: next,
+                result,
+            });
         });
     }
 
@@ -819,6 +1253,7 @@ impl Controller {
                 let Some(track) = self.queue.current().cloned() else {
                     return;
                 };
+                self.memo.remove(&track_key(&track));
                 self.load_gen += 1;
                 self.preload_epoch += 1;
                 self.engine_ready = false;
@@ -846,7 +1281,26 @@ impl Controller {
                     });
                 });
             }
-            PlayerEvent::Error(_) => {
+            PlayerEvent::Error(msg) => {
+                // A complete cache file that fails to open or decode is corrupt: drop it and
+                // fetch the track again instead of skipping it on every play. A device error
+                // says nothing about the file.
+                let device = msg.starts_with(DEVICE_ERROR_PREFIX);
+                if !device
+                    && let Some((k, key)) = self.disk_load.take()
+                    && let Some(track) = self.queue.current().cloned()
+                    && track_key(&track) == k
+                    && let Some(m) = self.media.clone()
+                {
+                    // Only a corrupt file is dropped; an unreadable one stays on disk.
+                    let io_error = msg.starts_with(IO_ERROR_PREFIX);
+                    m.playback_failed(&key.provider, &key.track_id, &key.stem(), io_error);
+                    self.load_gen += 1;
+                    self.engine_ready = false;
+                    let at = self.position_ms;
+                    self.start_load(track, at, true);
+                    return;
+                }
                 // The engine stopped on this track; skip it like an unplayable one.
                 if self.queue.current().is_some() {
                     self.on_unplayable();
@@ -879,6 +1333,26 @@ impl Controller {
             self.duration_ms = duration_ms;
         }
         self.maybe_record();
+        if let Some((at, source)) = self.ttfa.take()
+            && std::env::var_os("FLOWY_TIMING").is_some()
+        {
+            eprintln!(
+                "[ölçüm] ilk sese kadar {} ms ({source})",
+                at.elapsed().as_millis()
+            );
+        }
+        self.maybe_prefetch(ms);
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|m| m.audio_cache().take_disk_full())
+            && self
+                .disk_full_notice
+                .is_none_or(|t| t.elapsed() >= DISK_FULL_NOTICE_EVERY)
+        {
+            self.disk_full_notice = Some(Instant::now());
+            self.toast("Disk dolu: çalınan şarkılar önbelleğe alınamıyor");
+        }
         self.emit(CoreEvent::Position {
             ms,
             duration_ms: self.duration_ms,
@@ -983,6 +1457,7 @@ impl Controller {
         match i {
             Internal::Resolved {
                 epoch,
+                track,
                 start_ms,
                 autoplay,
                 result,
@@ -990,17 +1465,25 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind, &track);
+                }
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
-                            self.sink.send(PlayerCommand::Load {
-                                stream,
-                                start_ms,
-                                autoplay,
-                            });
+                            self.set_online();
+                            self.send_load(&track, stream, start_ms, autoplay);
                         }
                         None => self.on_unplayable(),
                     },
+                    // Offline (or the provider is unreachable): jump to the next track that
+                    // plays from the disk cache instead of stopping or skipping one by one.
+                    // `Internal` is ambiguous: rustypipe panics when offline, so it counts too.
+                    Err(e)
+                        if matches!(
+                            e.kind,
+                            ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Internal
+                        ) && self.skip_to_cached() => {}
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
                     Err(e)
@@ -1024,18 +1507,46 @@ impl Controller {
                     }
                 }
             }
-            Internal::Preload { epoch, key, result } => {
+            Internal::Preload {
+                epoch,
+                track,
+                result,
+            } => {
+                let key = track_key(&track);
                 if epoch != self.preload_epoch
                     || self.queue.peek_next().map(|t| track_key(&t)).as_deref()
                         != Some(key.as_str())
                 {
                     return;
                 }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind, &track);
+                }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
-                    self.sink.send(PlayerCommand::Preload { stream });
-                    self.preload_key = Some(key);
+                    self.set_online();
+                    self.send_preload(&track, stream);
+                }
+            }
+            Internal::Prefetched {
+                generation,
+                track,
+                result,
+            } => {
+                if generation != self.track_gen {
+                    return;
+                }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind, &track);
+                }
+                if let Ok(streams) = result
+                    && let Some(stream) = pick_stream(streams)
+                {
+                    self.set_online();
+                    let key = self.cache_key(&track, &stream);
+                    self.memo_put(&track, stream.clone());
+                    self.sink.send(PlayerCommand::Prefetch { stream, key });
                 }
             }
             Internal::Lyrics { epoch, lyrics } => {

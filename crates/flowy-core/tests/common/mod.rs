@@ -51,8 +51,10 @@ pub struct RecordingSink {
 
 impl AudioSink for RecordingSink {
     fn send(&self, cmd: PlayerCommand) {
-        if matches!(cmd, PlayerCommand::Load { .. })
-            && let Some(tx) = self.ack.lock().unwrap().as_ref()
+        if matches!(
+            cmd,
+            PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. }
+        ) && let Some(tx) = self.ack.lock().unwrap().as_ref()
         {
             let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
         }
