@@ -4,6 +4,7 @@ slint::include_modules!();
 
 pub mod backend;
 pub mod bridge;
+pub mod connections;
 pub mod images;
 pub mod meta;
 pub mod motion;

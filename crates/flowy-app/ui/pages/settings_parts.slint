@@ -1,0 +1,109 @@
+import { Theme, Motion } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { KeyFocus } from "../components/focus.slint";
+
+// Ayarlar sayfasının ortak parçaları (aç/kapa anahtarı ve ayar satırı); sayfa ve bölüm
+// dosyaları (settings_connections.slint) bunları paylaşır.
+
+// Aç/kapa anahtarı. Top yaya benzer ama taşmayan eğriyle oturur.
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.on ? Theme.accent : #ffffff24;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(!root.on); }
+    Rectangle {
+        x: root.on ? root.width - self.width - 3px : 3px;
+        animate x { duration: Motion.base; easing: Motion.spring; }
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.on ? Theme.bg : Theme.text;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+
+    KeyFocus {
+        radius: root.height / 2;
+        activate => { root.toggled(!root.on); }
+    }
+}
+
+// Ayar satırı: solda ad + açıklama, sağda denetim (çocuk). Denetim satırın yarısından genişse
+// açıklamanın altına iner (dar pencere). Aramada ilk eşleşen satır vurgulanır.
+export component Row inherits Rectangle {
+    in property <string> sid;
+    in property <string> label;
+    in property <string> hint;
+    // Aramada satırın üstünde kategori adı.
+    in property <string> eyebrow;
+    property <length> pad: 16px;
+    property <length> vpad: 14px;
+    property <length> ctl-w: ctl.preferred-width;
+    property <length> ctl-h: ctl.preferred-height;
+    property <bool> stack: root.ctl-w > (root.width - 2 * root.pad) * 0.5;
+    property <length> text-w: root.stack || root.ctl-w == 0 ? root.width - 2 * root.pad : root.width - 2 * root.pad - root.ctl-w - 20px;
+    property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
+    // Kategori değişince satırlar yeniden kurulur: sağdan kısa bir kayma ve belirme ile gelir
+    // (Hareket kapalıyken anında).
+    property <bool> entered: Motion.level == 0;
+    property <length> slide: root.entered ? 0px : 14px;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Motion.base; easing: Motion.enter; }
+    animate slide { duration: Motion.base; easing: Motion.spring; }
+
+    height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
+    border-radius: 10px;
+    background: root.hit ? Theme.accent.with-alpha(0.08) : #ffffff08;
+    border-width: 1px;
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : #ffffff0d;
+    animate background, border-color { duration: Motion.base; easing: Motion.ease; }
+
+    txt := VerticalLayout {
+        x: root.pad + root.slide;
+        y: root.stack ? root.vpad : (root.height - self.height) / 2;
+        width: root.text-w;
+        height: self.preferred-height;
+        spacing: 2px;
+        if root.eyebrow != "": Text {
+            text: root.eyebrow;
+            font-size: Theme.fs-12;
+            font-weight: 600;
+            color: Theme.accent;
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+
+    ctl := HorizontalLayout {
+        x: (root.stack ? root.pad : root.width - root.pad - self.width) + root.slide;
+        y: root.stack ? root.vpad + txt.height + 12px : (root.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.sp-4;
+        @children
+    }
+}

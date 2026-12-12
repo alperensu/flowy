@@ -293,7 +293,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 10] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -302,6 +302,7 @@ pub const CATEGORIES: [&str; 9] = [
     "Gizlilik",
     "Güncellemeler",
     "Gelişmiş",
+    "Bağlantılar",
     "Hakkında",
 ];
 
@@ -444,7 +445,61 @@ pub const ENTRIES: &[SettingEntry] = &[
     ),
     e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
     e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
-    e("about", 8, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "conn-discord",
+        8,
+        "Discord'da dinlediğimi göster",
+        "discord etkinlik rich presence spotify gibi durum profil dinlediğim şarkı görünsün bağlantı",
+    ),
+    e(
+        "conn-discord-paused",
+        8,
+        "Duraklatınca da göster",
+        "discord etkinlik duraklat",
+    ),
+    e(
+        "conn-discord-status",
+        8,
+        "Discord durumu",
+        "discord bağlı açık değil etkinlik",
+    ),
+    e(
+        "conn-discord-advanced",
+        8,
+        "Gelişmiş: kendi Discord uygulama kimliğin",
+        "discord uygulama kimliği id application özel",
+    ),
+    e(
+        "conn-lb",
+        8,
+        "ListenBrainz’e dinlediklerimi gönder",
+        "listenbrainz scrobble dinleme bağlantı",
+    ),
+    e(
+        "conn-lb-account",
+        8,
+        "ListenBrainz hesabı",
+        "listenbrainz belirteç token bağla bağlantıyı kes",
+    ),
+    e(
+        "conn-lf",
+        8,
+        "Last.fm’e dinlediklerimi gönder",
+        "lastfm last.fm scrobble dinleme bağlantı",
+    ),
+    e(
+        "conn-lf-account",
+        8,
+        "Last.fm hesabı",
+        "lastfm last.fm api anahtarı gizli anahtar bağla bağlantıyı kes",
+    ),
+    e(
+        "conn-private",
+        8,
+        "Gizli oturum (hiçbir şey gönderilmez)",
+        "gizlilik özel oturum discord scrobble gönderme",
+    ),
+    e("about", 9, "Flowy hakkında", "sürüm lisans hakkında"),
 ];
 
 /// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.
@@ -659,7 +714,7 @@ mod tests {
             assert!(e.category < CATEGORIES.len());
             assert!(!e.id.contains('|'));
         }
-        assert_eq!(hits_string(&search("oturum")), "|private|");
+        assert_eq!(hits_string(&search("oturum")), "|private|conn-private|");
     }
 
     #[test]

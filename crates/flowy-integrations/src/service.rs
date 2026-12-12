@@ -60,6 +60,12 @@ pub struct ProviderStatus {
     pub message: String,
     /// Kuyrukta bekleyen dinleme sayısı.
     pub pending: usize,
+    /// Anahtar deposunda oturum/belirteç var (ayar kapalı olsa da doğru).
+    pub linked: bool,
+    /// Gerekli anahtarlar tamam (Last.fm: API anahtarı + gizli anahtar; ListenBrainz: her zaman).
+    pub keys_ok: bool,
+    /// Sunucu kimlik bilgisini reddetti; yeniden bağlanmak gerekir.
+    pub reauth: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +82,8 @@ pub enum DiscordLink {
 pub struct DiscordStatus {
     pub state: DiscordLink,
     pub message: String,
+    /// Şu an bir şarkı etkinliği gönderilmiş durumda (gizli oturum, duraklatma vb. yoksa).
+    pub showing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +91,8 @@ pub struct IntegrationStatus {
     pub listenbrainz: ProviderStatus,
     pub lastfm: ProviderStatus,
     pub discord: DiscordStatus,
+    /// Motor ilk durumu yayımladı; `false` iken `linked`/`keys_ok` henüz bilinmiyor.
+    pub published: bool,
 }
 
 /// Motor iş parçacığının yayımladığı durum anlık görüntüsü; `status()` yalnızca bunu okur.
@@ -105,6 +115,8 @@ struct Shared {
     cred_lock: Mutex<()>,
     discord: SharedState,
     cached: Mutex<Option<Cached>>,
+    /// Son gönderilen Discord isteği bir etkinlik içeriyor mu.
+    discord_showing: AtomicBool,
 }
 
 impl Shared {
@@ -118,6 +130,7 @@ impl Shared {
             cred_lock: Mutex::new(()),
             discord: Default::default(),
             cached: Mutex::new(None),
+            discord_showing: AtomicBool::new(false),
         }
     }
 
@@ -177,12 +190,16 @@ fn read_settings(store: &Store) -> Settings {
     Settings {
         lb: b(keys::LISTENBRAINZ_ENABLED),
         lf: b(keys::LASTFM_ENABLED),
-        discord: b(keys::DISCORD_ENABLED),
-        app_id: store
-            .get::<String>(keys::DISCORD_APP_ID)
-            .unwrap_or_default()
-            .trim()
-            .to_string(),
+        discord: crate::discord_enabled_resolved(
+            store.get::<bool>(keys::DISCORD_ENABLED),
+            crate::DEFAULT_DISCORD_APP_ID,
+        ),
+        app_id: crate::resolve_discord_app_id(
+            &store
+                .get::<String>(keys::DISCORD_APP_ID)
+                .unwrap_or_default(),
+            crate::DEFAULT_DISCORD_APP_ID,
+        ),
         show_paused: b(keys::DISCORD_SHOW_WHEN_PAUSED),
     }
 }
@@ -288,6 +305,14 @@ impl Integrations {
         Self { shared, tx, done }
     }
 
+    /// Düzenli kapanış: Discord etkinliğini temizler ve iş parçacıklarını (sınırlı süre)
+    /// bekler. Başka bir iş parçacığı hâlâ bir `Arc` tutsa bile kapanış sırası garantilidir;
+    /// sonraki `Drop` hemen döner.
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(Msg::Shutdown);
+        let _ = self.done.recv_timeout(Duration::from_secs(2));
+    }
+
     /// Çekirdek olayını besler (yalnızca ilgili olaylar iletilir; ucuzdur).
     pub fn feed(&self, ev: &CoreEvent) {
         match ev {
@@ -327,25 +352,33 @@ impl Integrations {
                 state: LinkState::Disabled,
                 message: "Kapalı".into(),
                 pending: 0,
+                linked: false,
+                keys_ok: false,
+                reauth: false,
             };
             return IntegrationStatus {
+                published: false,
                 listenbrainz: off.clone(),
                 lastfm: off,
                 discord: DiscordStatus {
                     state: DiscordLink::Disabled,
                     message: "Discord etkinliği kapalı".into(),
+                    showing: false,
                 },
             };
         };
+        let showing = self.shared.discord_showing.load(Ordering::SeqCst);
         let discord = if !c.discord_enabled {
             DiscordStatus {
                 state: DiscordLink::Disabled,
                 message: "Discord etkinliği kapalı".into(),
+                showing: false,
             }
         } else if !c.app_valid {
             DiscordStatus {
                 state: DiscordLink::NotConfigured,
                 message: "Discord uygulama kimliği girilmemiş".into(),
+                showing: false,
             }
         } else {
             match *self
@@ -357,10 +390,12 @@ impl Integrations {
                 discord::LinkState::Connected => DiscordStatus {
                     state: DiscordLink::Connected,
                     message: "Discord'a bağlı".into(),
+                    showing,
                 },
                 _ => DiscordStatus {
                     state: DiscordLink::Waiting,
                     message: "Discord çalışmıyor; açılınca bağlanılacak".into(),
+                    showing: false,
                 },
             }
         };
@@ -368,6 +403,7 @@ impl Integrations {
             listenbrainz: c.lb,
             lastfm: c.lf,
             discord,
+            published: true,
         }
     }
 
@@ -483,8 +519,7 @@ impl Integrations {
 
 impl Drop for Integrations {
     fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Shutdown);
-        let _ = self.done.recv_timeout(Duration::from_secs(2));
+        self.shutdown();
     }
 }
 
@@ -792,38 +827,45 @@ impl Engine {
     fn publish(&self) {
         let sh = &self.sh;
         let s = &self.settings;
-        let mk =
-            |enabled: bool, configured: bool, denied: bool, provider: &str, msgs: [&str; 3]| {
-                let pending = sh.store.scrobble_pending(provider);
-                let (state, message) = if !enabled {
-                    (LinkState::Disabled, "Kapalı".to_string())
-                } else if !configured && denied {
-                    (
-                        LinkState::NotConfigured,
-                        "Anahtar deposuna erişim reddedildi; ayarlardan yeniden deneyin"
-                            .to_string(),
-                    )
-                } else if !configured {
-                    (LinkState::NotConfigured, msgs[0].to_string())
-                } else if sh.auth_failed(provider) {
-                    (LinkState::NeedsAuth, msgs[1].to_string())
-                } else if pending > 0 {
-                    (
-                        LinkState::Ready,
-                        format!("{} ({pending} dinleme sırada)", msgs[2]),
-                    )
-                } else {
-                    (LinkState::Ready, msgs[2].to_string())
-                };
-                ProviderStatus {
-                    state,
-                    message,
-                    pending,
-                }
+        let mk = |enabled: bool,
+                  configured: bool,
+                  keys_ok: bool,
+                  denied: bool,
+                  provider: &str,
+                  msgs: [&str; 3]| {
+            let pending = sh.store.scrobble_pending(provider);
+            let (state, message) = if !enabled {
+                (LinkState::Disabled, "Kapalı".to_string())
+            } else if !configured && denied {
+                (
+                    LinkState::NotConfigured,
+                    "Anahtar deposuna erişim reddedildi; ayarlardan yeniden deneyin".to_string(),
+                )
+            } else if !configured {
+                (LinkState::NotConfigured, msgs[0].to_string())
+            } else if sh.auth_failed(provider) {
+                (LinkState::NeedsAuth, msgs[1].to_string())
+            } else if pending > 0 {
+                (
+                    LinkState::Ready,
+                    format!("{} ({pending} dinleme sırada)", msgs[2]),
+                )
+            } else {
+                (LinkState::Ready, msgs[2].to_string())
             };
+            ProviderStatus {
+                state,
+                message,
+                pending,
+                linked: configured,
+                keys_ok,
+                reauth: sh.auth_failed(provider),
+            }
+        };
         let lb = mk(
             s.lb,
             self.creds.lb.is_some(),
+            true,
             self.lb_err == Some(SecretError::Denied),
             PROVIDER_LB,
             [
@@ -836,6 +878,7 @@ impl Engine {
         let lf = mk(
             s.lf,
             self.creds.lf.is_some(),
+            has_key,
             self.lf_err == Some(SecretError::Denied),
             PROVIDER_LF,
             [
@@ -992,6 +1035,8 @@ impl Engine {
             start,
             end,
             cover_url: c.cover.clone(),
+            // `flowy` görseli yalnız yerleşik uygulamada yüklüdür; özel kimlikte boş kalırdı.
+            fallback_image: Some(s.app_id.as_str()) == crate::DEFAULT_DISCORD_APP_ID,
         })
     }
 
@@ -1041,6 +1086,9 @@ impl Engine {
             return;
         }
         self.last_discord = Some((app_id.clone(), want.clone()));
+        self.sh
+            .discord_showing
+            .store(want.is_some(), Ordering::SeqCst);
         let _ = tx.send(discord::Msg::Set {
             app_id,
             activity: want,
@@ -1912,6 +1960,8 @@ mod tests {
     fn status_reports_turkish_states_from_cache() {
         let http = Arc::new(MockHttp::default());
         let store = Store::open_in_memory().unwrap();
+        // Yerleşik kimlik varken varsayılan açıktır; testte açıkça kapalı başlatılır.
+        store.set(keys::DISCORD_ENABLED, &false).unwrap();
         let svc = Integrations::start_with(
             store.clone(),
             http,
@@ -1924,10 +1974,35 @@ mod tests {
         assert_eq!(st.discord.state, DiscordLink::Disabled);
         store.set(keys::LASTFM_ENABLED, &true).unwrap();
         store.set(keys::DISCORD_ENABLED, &true).unwrap();
+        store.set(keys::DISCORD_APP_ID, &"abc".to_string()).unwrap();
         let st = wait_status(&svc, |s| s.lastfm.state == LinkState::NotConfigured);
         assert_eq!(st.lastfm.state, LinkState::NotConfigured);
         assert!(st.lastfm.message.contains("yapılandırılmadı"));
         assert_eq!(st.discord.state, DiscordLink::NotConfigured);
+    }
+
+    #[test]
+    fn status_reports_linked_and_keys_even_when_disabled() {
+        let http = Arc::new(MockHttp::default());
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::DISCORD_ENABLED, &false).unwrap();
+        // Kullanıcı adı ayarda kalmış ama Last.fm oturumu (anahtar deposunda) yok.
+        store
+            .set(keys::LASTFM_API_KEY, &"abcdef0123456789".to_string())
+            .unwrap();
+        store.set(keys::LASTFM_USER, &"ali".to_string()).unwrap();
+        let secrets = Arc::new(MemorySecrets::default());
+        secrets.set(ACCOUNT_LISTENBRAINZ, "tok").unwrap();
+        store
+            .set(keys::LISTENBRAINZ_USER, &"ali".to_string())
+            .unwrap();
+        let svc =
+            Integrations::start_with(store, http, secrets, Arc::new(NoDiscord), Duration::ZERO);
+        let st = wait_status(&svc, |s| s.published && s.listenbrainz.linked);
+        assert!(st.listenbrainz.linked && st.listenbrainz.keys_ok);
+        assert_eq!(st.listenbrainz.state, LinkState::Disabled);
+        // Gizli anahtar yok: anahtarlar eksik, oturum yok (kullanıcı adı bunu değiştirmez).
+        assert!(!st.lastfm.linked && !st.lastfm.keys_ok);
     }
 
     #[test]

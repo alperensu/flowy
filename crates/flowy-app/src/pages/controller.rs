@@ -475,6 +475,7 @@ impl PagesCtl {
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
         super::import::install(ui);
+        crate::connections::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
         with_pages(|p| {
             p.load_liked();

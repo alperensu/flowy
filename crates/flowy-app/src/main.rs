@@ -611,7 +611,8 @@ fn start_core(
             // Olay pompası: her olay UI iş parçacığında uygulanır. Olay döngüsü bittiyse
             // (kapanış) olaylar atılır, çekirdek kapanana kadar kanal boşaltılır.
             // İsteğe bağlı entegrasyonlar (scrobble, Discord): ayarlarla kapalı gelir.
-            let integrations = flowy_integrations::Integrations::start(store.clone());
+            let integrations = Arc::new(flowy_integrations::Integrations::start(store.clone()));
+            flowy_app::connections::set_integrations(Some(integrations.clone()));
             while let Ok(ev) = events.recv() {
                 integrations.feed(&ev);
                 let _ = slint::invoke_from_event_loop(move || {
@@ -620,6 +621,9 @@ fn start_core(
                     with_shell(|sh| sh.apply(ev));
                 });
             }
+            flowy_app::connections::set_integrations(None);
+            // Ayarlar sayfasında bir ağ işi hâlâ bir kopya tutsa bile kapanış burada biter.
+            integrations.shutdown();
             drop(integrations);
             drop(done_tx);
         });
