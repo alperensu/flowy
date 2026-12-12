@@ -2340,6 +2340,10 @@ impl PagesCtl {
 /// Uygulamayı aynı bağımsız değişkenlerle yeniden başlatır (`--software-fallback` ve
 /// `--demo-play` hariç) ve bu süreci kapatır.
 fn restart_app() {
+    // "Kapatınca kur" bekliyorsa kurulum şimdi yapılır ve yardımcı uygulamayı yeniden açar.
+    if crate::update::restart_via_installer() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else {
         toast("Yeniden başlatılamadı");
         return;

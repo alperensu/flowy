@@ -332,13 +332,15 @@ fn wire(ui: &AppWindow, store: Store) {
         if let Some(ui) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) {
             ui.global::<UpdateState>().set_auto(on);
         }
-        if let Some(sh) = SHARED.get() {
-            if sh.demo {
-                return;
-            }
-            let _ = sh.tx.send(Cmd::SetAuto(on));
-        } else if let Err(e) = store.set(AUTO_KEY, &on) {
+        if SHARED.get().is_some_and(|sh| sh.demo) {
+            return;
+        }
+        // Hemen kaydedilir: işçi uzun bir indirmedeyken uygulama kapanırsa ayar kaybolmasın.
+        if let Err(e) = store.set(AUTO_KEY, &on) {
             warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
+        }
+        if let Some(sh) = SHARED.get() {
+            let _ = sh.tx.send(Cmd::SetAuto(on));
         }
     });
     s.on_check(|| {
@@ -405,6 +407,22 @@ fn install_now() {
         );
 }
 
+/// Ayarlar'daki "Şimdi yeniden başlat" isteği. "Kapatınca kur" seçiliyse ayrı bir yeni süreç
+/// açılmaz (kurulum onu kapatabilir ve uygulama kapalı kalırdı); bunun yerine "Şimdi kur"
+/// yoluna geçilir, yardımcı kurulumdan sonra Flowy'yi yeniden açar. `true`: istek üstlenildi.
+///
+/// Kural: "Kapatınca kur" asla yeniden başlatmaz (kullanıcı çıkmayı seçti), "Şimdi kur"
+/// her zaman yeniden başlatır.
+pub fn restart_via_installer() -> bool {
+    let Some(sh) = SHARED.get() else { return false };
+    if sh.demo || !sh.on_exit.load(Ordering::SeqCst) || lock(&sh.pending).is_none() {
+        return false;
+    }
+    sh.on_exit.store(false, Ordering::SeqCst);
+    install_now();
+    true
+}
+
 /// Kapanışın ilk adımı: süren indirmeyi keser.
 pub fn begin_shutdown() {
     if let Some(sh) = SHARED.get() {
@@ -425,6 +443,7 @@ pub fn finish_shutdown() {
     let Some(inst) = lock(&sh.pending).take() else {
         return;
     };
+    // "Kapatınca kur": kullanıcı çıkmayı seçti, kurulumdan sonra yeniden açılmaz.
     match inst.launch_after_exit(InstallerUi::Passive, false) {
         Ok(launched) => *lock(&sh.launched) = Some(launched),
         Err(e) => warn(format!("kapanışta kurulum başlatılamadı: {}", e.error)),
@@ -438,7 +457,7 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
     if !flowy_update::signing_key_configured() {
         *lock(&sh.mode) = Mode::NotConfigured;
         publish(Status::NotConfigured, None);
-        return idle(&store, &rx, Status::NotConfigured);
+        return idle(&rx, Status::NotConfigured);
     }
     let updater = match Updater::new(env!("CARGO_PKG_VERSION"), &data_dir) {
         Ok(u) => u,
@@ -446,7 +465,7 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
             warn(format!("güncelleyici başlatılamadı: {e}"));
             let st = Status::Failed(error_text(&e));
             publish(st.clone(), None);
-            return idle(&store, &rx, st);
+            return idle(&rx, st);
         }
     };
     let portable = updater.install_kind() == InstallKind::Portable;
@@ -485,18 +504,16 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
 
     let mut at_startup = true;
     loop {
-        if policy.should_check(now_unix(), at_startup) && !holding_installer() {
+        if policy.should_check(now_unix(), at_startup) && !installing() {
             run_check(&updater, &store, &mut policy, portable, false);
         }
         at_startup = false;
         match rx.recv_timeout(TICK) {
             Ok(Cmd::CheckNow) => run_check(&updater, &store, &mut policy, portable, true),
             Ok(Cmd::SetAuto(on)) => {
+                // Ayar arayüz iş parçacığında kaydedildi; burada yalnız zamanlama güncellenir.
                 policy.auto_check = on;
                 policy.auto_download = on;
-                if let Err(e) = store.set(AUTO_KEY, &on) {
-                    warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
-                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -504,25 +521,54 @@ fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
     }
 }
 
-/// Güncelleyici kullanılamıyorsa yalnız ayarı kaydeder ve "Şimdi denetle"ye aynı durumu gösterir.
-fn idle(store: &Store, rx: &Receiver<Cmd>, status: Status) {
+/// Güncelleyici kullanılamıyorsa "Şimdi denetle"ye aynı durumu gösterir (ayarı arayüz kaydeder).
+fn idle(rx: &Receiver<Cmd>, status: Status) {
     while let Ok(cmd) = rx.recv() {
-        match cmd {
-            Cmd::CheckNow => publish(status.clone(), None),
-            Cmd::SetAuto(on) => {
-                if let Err(e) = store.set(AUTO_KEY, &on) {
-                    warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
-                }
-            }
+        if let Cmd::CheckNow = cmd {
+            publish(status.clone(), None);
         }
     }
 }
 
-/// İndirilmiş bir kurulum bekliyor ya da başlatıldı: yeni denetim gerekmez.
-fn holding_installer() -> bool {
-    SHARED
-        .get()
-        .is_some_and(|sh| lock(&sh.pending).is_some() || lock(&sh.launched).is_some())
+/// Kurulum başlatıldı ya da başlatılıyor: yeni denetim ve indirme yapılmaz. Yalnız indirilmiş
+/// (bekleyen) bir kurulum denetimi engellemez; daha yeni sürüm çıkarsa o indirilir.
+fn installing() -> bool {
+    SHARED.get().is_some_and(|sh| {
+        lock(&sh.launched).is_some() || matches!(*lock(&sh.status), Status::Launching(_))
+    })
+}
+
+/// Bulunan sürüm karşısında bekleyen kurulumla ne yapılacağı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingAction {
+    /// Bekleyen yok: indir.
+    Download,
+    /// Bekleyen aynı ya da daha yeni: yeniden indirme.
+    Keep,
+    /// Bekleyen daha eski: onu sil, yenisini indir.
+    Replace,
+}
+
+pub fn pending_action(
+    pending: Option<&flowy_update::Version>,
+    found: &flowy_update::Version,
+) -> PendingAction {
+    match pending {
+        None => PendingAction::Download,
+        Some(p) if p >= found => PendingAction::Keep,
+        Some(_) => PendingAction::Replace,
+    }
+}
+
+/// Bekleyen kurulum varsa onun durumu ("hazır" ya da "kapanınca kurulacak").
+fn pending_status() -> Option<Status> {
+    let sh = SHARED.get()?;
+    let v = lock(&sh.pending).as_ref()?.version().to_string();
+    Some(if sh.on_exit.load(Ordering::SeqCst) {
+        Status::InstallOnExit(v)
+    } else {
+        Status::Ready(v)
+    })
 }
 
 fn run_check(
@@ -536,12 +582,12 @@ fn run_check(
     if sh.cancel.is_cancelled() {
         return;
     }
-    if holding_installer() {
-        // Hazır kurulum varken yeniden denetleme; mevcut durumu yinele.
+    if installing() {
         let st = lock(&sh.status).clone();
         publish(st, None);
         return;
     }
+    let had_pending = pending_status();
     publish(Status::Checking, None);
     let result = updater.check();
     policy.record_check(now_unix(), result.is_ok());
@@ -570,7 +616,20 @@ fn run_check(
                 // Otomatik açıkken ya da kullanıcı "Şimdi denetle" dediğinde indirilir;
                 // otomatik kapalıyken kendiliğinden denetim zaten yapılmaz.
                 debug_assert!(policy.auto_download || manual);
-                return download(updater, &info);
+                let pending_version = lock(&sh.pending).as_ref().map(|i| i.version().clone());
+                match pending_action(pending_version.as_ref(), &info.version) {
+                    PendingAction::Keep => had_pending.unwrap_or(Status::UpToDate),
+                    action => {
+                        if action == PendingAction::Replace {
+                            let old = lock(&sh.pending).take();
+                            if let Some(old) = old {
+                                old.discard();
+                            }
+                            publish(Status::Checking, Some(false));
+                        }
+                        return download(updater, &info);
+                    }
+                }
             }
         }
         Err(UpdateError::KeyNotConfigured) => Status::NotConfigured,
@@ -578,6 +637,11 @@ fn run_check(
             warn(format!("güncelleme denetimi başarısız: {e}"));
             Status::Failed(error_text(&e))
         }
+    };
+    // Bekleyen kurulum hâlâ duruyorsa durum satırı onu göstersin (hata metni hariç).
+    let status = match (&status, pending_status()) {
+        (Status::Failed(_), _) | (_, None) => status,
+        (_, Some(p)) => p,
     };
     publish(status, None);
 }
@@ -608,7 +672,10 @@ fn download(updater: &Updater, info: &UpdateInfo) {
     match result {
         Ok(inst) => {
             *lock(&sh.pending) = Some(inst);
-            publish(Status::Ready(version), Some(true));
+            // "Kapatınca kur" seçiliyse yeni sürüm de kapanışta kurulur; bildirim gerekmez.
+            let on_exit = sh.on_exit.load(Ordering::SeqCst);
+            let status = pending_status().unwrap_or(Status::Ready(version));
+            publish(status, Some(!on_exit));
         }
         Err(UpdateError::Cancelled) => {}
         Err(e) => {
@@ -749,6 +816,25 @@ mod tests {
         assert_eq!(back.last_check_unix, Some(2_000));
         assert_eq!(back.failed_checks, 2);
         assert!(back.auto_check && back.auto_download);
+    }
+
+    #[test]
+    fn newer_release_replaces_older_pending() {
+        use flowy_update::Version;
+        let v = |s: &str| Version::parse(s).unwrap();
+        assert_eq!(pending_action(None, &v("0.1.1")), PendingAction::Download);
+        assert_eq!(
+            pending_action(Some(&v("0.1.1")), &v("0.1.1")),
+            PendingAction::Keep
+        );
+        assert_eq!(
+            pending_action(Some(&v("0.1.2")), &v("0.1.1")),
+            PendingAction::Keep
+        );
+        assert_eq!(
+            pending_action(Some(&v("0.1.1")), &v("0.2.0")),
+            PendingAction::Replace
+        );
     }
 
     #[test]

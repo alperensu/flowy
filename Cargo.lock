@@ -1545,7 +1545,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "flowy-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-import"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flowy-plugin-api",
  "flowy-ytmusic",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-lrclib"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "flowy-plugin-api",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-plugin-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "flowy-plugin-api",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "flowy-ytmusic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
