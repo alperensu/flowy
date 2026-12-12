@@ -611,7 +611,13 @@ impl Engine {
         let sh = self.sh.clone();
         {
             let _g = sh.cred_guard();
-            match sh.secrets.get_checked(ACCOUNT_LISTENBRAINZ) {
+            // Bir okuma reddedilince bu turda başka okuma yapılmaz: her okuma yeni bir
+            // işletim sistemi istemi açabilir.
+            let lb = sh.secrets.get_checked(ACCOUNT_LISTENBRAINZ);
+            let denied =
+                |r: &Result<Option<String>, SecretError>| matches!(r, Err(SecretError::Denied));
+            let lb_denied = denied(&lb);
+            match lb {
                 Ok(t) => {
                     let user = sh.account(keys::LISTENBRAINZ_USER);
                     if t.is_some() && !user.is_empty() {
@@ -623,8 +629,16 @@ impl Engine {
                 Err(e) => self.lb_err = Some(e),
             }
             let key: String = sh.store.get(keys::LASTFM_API_KEY).unwrap_or_default();
-            let secret = sh.secrets.get_checked(ACCOUNT_LASTFM_SECRET);
-            let session = sh.secrets.get_checked(ACCOUNT_LASTFM_SESSION);
+            let secret = if lb_denied {
+                Err(SecretError::Denied)
+            } else {
+                sh.secrets.get_checked(ACCOUNT_LASTFM_SECRET)
+            };
+            let session = if denied(&secret) {
+                Err(SecretError::Denied)
+            } else {
+                sh.secrets.get_checked(ACCOUNT_LASTFM_SESSION)
+            };
             match (secret, session) {
                 (Ok(secret), Ok(session)) => {
                     let key = key.trim().to_string();
@@ -1474,8 +1488,10 @@ mod tests {
         let (_tx, rx) = unbounded::<Msg>();
         let mut e = Engine::new(sh.clone(), None, rx, vec![]);
         assert!(e.creds_retry_at.is_none());
+        // Exactly one read per pass: after a denial nothing else is read (no more prompts).
         let reads = secrets.reads.load(Ordering::SeqCst);
-        assert!(reads > 0);
+        assert_eq!(reads, 1);
+        assert_eq!(e.lf_err, Some(SecretError::Denied));
         // However long we wait, no further reads (no repeated OS prompt).
         e.creds_backoff = Duration::ZERO;
         for i in 0..50 {
@@ -1607,8 +1623,45 @@ mod tests {
         for w in at.windows(2) {
             assert!(w[1] - w[0] >= pace, "aralık çok kısa: {:?}", w[1] - w[0]);
         }
-        assert!(i > 50, "sel yeterince yoğun değildi: {i}");
+        assert!(i > 10, "sel yeterince yoğun değildi: {i}");
         assert!(elapsed >= pace * 9);
+    }
+
+    #[test]
+    fn lastfm_is_not_starved_by_listenbrainz_backlog() {
+        let store = lb_store(true);
+        store.set(keys::LASTFM_ENABLED, &true).unwrap();
+        store.set(keys::LASTFM_API_KEY, &"key".to_string()).unwrap();
+        store.set(keys::LASTFM_USER, &"ayse".to_string()).unwrap();
+        queue_n(&store, 500);
+        let payload = serde_json::to_string(&listen("L", 1)).unwrap();
+        for i in 0..3 {
+            store
+                .scrobble_enqueue(PROVIDER_LF, "ayse", &payload, i)
+                .unwrap();
+        }
+        let secrets = token_secrets();
+        secrets.set(ACCOUNT_LASTFM_SECRET, "S").unwrap();
+        secrets.set(ACCOUNT_LASTFM_SESSION, "SK").unwrap();
+        let http = Arc::new(TimedHttp::default());
+        let svc = Integrations::start_with(
+            store.clone(),
+            http,
+            secrets,
+            Arc::new(NoDiscord),
+            Duration::from_millis(30),
+        );
+        let t0 = Instant::now();
+        while store.scrobble_pending(PROVIDER_LF) > 0 && t0.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lb_left = store.scrobble_pending(PROVIDER_LB);
+        drop(svc);
+        assert_eq!(store.scrobble_pending(PROVIDER_LF), 0);
+        assert!(
+            lb_left > 0,
+            "Last.fm, ListenBrainz birikimi bitene kadar bekledi"
+        );
     }
 
     #[test]

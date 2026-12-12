@@ -206,4 +206,15 @@ mod tests {
         assert_eq!(s.scrobble_pending("lb"), SCROBBLE_QUEUE_CAP);
         assert_eq!(s.scrobble_due("lb", "", 0, 1).unwrap()[0].listened_at, 1);
     }
+
+    #[test]
+    fn reopen_gives_an_independent_connection_to_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("f.db")).unwrap();
+        let other = s.reopen().expect("dosya veritabanı yeniden açılmalı");
+        assert!(!std::sync::Arc::ptr_eq(&s.conn, &other.conn));
+        s.scrobble_enqueue("lb", "a", "{}", 1).unwrap();
+        assert_eq!(other.scrobble_due("lb", "a", 10, 5).unwrap().len(), 1);
+        assert!(Store::open_in_memory().unwrap().reopen().is_none());
+    }
 }
