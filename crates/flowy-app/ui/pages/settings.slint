@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "../theme.slint";
-import { SettingsState, AppState, UpdateState } from "../state.slint";
+import { SettingsState, AppState, UpdateState, FeedbackState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -1134,6 +1134,17 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Hakkında (8) ---
+                    if SettingsState.shown("feedback", 8): Row {
+                        sid: "feedback";
+                        eyebrow: root.eyebrow(8);
+                        label: "Geri bildirim";
+                        hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
+                        PillButton {
+                            text: "Geri bildirim gönder";
+                            enabled: !FeedbackState.offline;
+                            clicked => { FeedbackState.request(); }
+                        }
+                    }
                     if SettingsState.shown("about", 8): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(8);

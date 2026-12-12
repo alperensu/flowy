@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "theme.slint";
-import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState } from "state.slint";
+import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, UpdateState } from "state.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
 import { Card } from "components/cards.slint";
@@ -21,13 +21,13 @@ import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
-import { ContextMenu, Dialog } from "components/overlays.slint";
+import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar } from "shell/titlebar.slint";
 
-export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
+export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState }
 
 export component AppWindow inherits Window {
@@ -62,7 +62,7 @@ export component AppWindow inherits Window {
     // kendi alanını odaklar, menünün kapanması onu geri almasın. Ara sayfasında odak
     // arama kutusuna, diğer sayfalarda kök kısayol alanına döner.
     function restore-focus() {
-        if PaletteState.open || DialogState.open || MenuState.open || ImportState.open || AccountLibraryState.open || root.shortcuts-help-open {
+        if PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || root.shortcuts-help-open {
             return;
         }
         if AppState.page == Page.search {
@@ -78,7 +78,7 @@ export component AppWindow inherits Window {
     changed palette-open => { if !self.palette-open { root.restore-focus(); } }
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
-    property <bool> dialog-open: DialogState.open;
+    property <bool> dialog-open: DialogState.open || FeedbackState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => { if !self.drawer-open { root.restore-focus(); } }
@@ -100,7 +100,7 @@ export component AppWindow inherits Window {
                 || (e.modifiers.control && !e.modifiers.alt
                     && (e.text == "/" || e.text == "\u{1f}" || e.text == "?"
                         || (e.modifiers.shift && (e.text == "7" || e.text == "&")))) {
-                if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open {
+                if !PaletteState.open && !DialogState.open && !FeedbackState.open && !MenuState.open && !ImportState.open {
                     root.shortcuts-help-open = !root.shortcuts-help-open;
                 }
                 return accept;
@@ -129,7 +129,7 @@ export component AppWindow inherits Window {
                 MenuState.close();
                 return accept;
             }
-            if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !ImportState.open {
+            if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
                 if NowState.fullscreen {
                     NowState.set-fullscreen(false);
                     return accept;
@@ -150,7 +150,7 @@ export component AppWindow inherits Window {
             reject
         }
         key-pressed(e) => {
-            if !MenuState.open && !PaletteState.open && !DialogState.open && !ImportState.open && !NowState.fullscreen {
+            if !MenuState.open && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     if AppState.queue-open {
                         AppState.queue-select-all();
@@ -321,12 +321,19 @@ export component AppWindow inherits Window {
             y: root.height - (NowState.fullscreen ? 0px : root.bar-h) - root.inset - self.height
                 - Theme.sp-4 - (AppState.toast-shown ? self.height : 0px);
             text: AppState.toast-undo-text;
-            shown: AppState.toast-undo-shown && !DialogState.open && !PaletteState.open && !ImportState.open;
+            shown: AppState.toast-undo-shown && !DialogState.open && !FeedbackState.open && !PaletteState.open && !ImportState.open;
             can-undo: true;
             undo => { AppState.toast-undo(); }
         }
 
         if MenuState.open: ContextMenu {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        if FeedbackState.open: FeedbackDialog {
             x: 0;
             y: 0;
             width: root.width;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import worker, { ayBul, handle, temizle } from './worker.js';
+import worker, { GUNLUK_GERI_BILDIRIM, ayBul, geriBildirimDogrula, handle, temizle } from './worker.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
 const URL_BASE = 'https://sayac.test';
@@ -234,4 +234,83 @@ test('cron temizliği 13 aydan eski satırları siler', async () => {
   assert.equal(adet(env.DB, ID, '2025-01'), undefined);
   assert.equal(adet(env.DB, ID, '2026-06'), 7);
   assert.equal(adet(env.DB, ID, '2026-12'), 9);
+});
+
+const geri = (govde, ek = {}) =>
+  new Request(`${URL_BASE}/v1/geri-bildirim`, {
+    method: 'POST',
+    body: typeof govde === 'string' ? govde : JSON.stringify(govde),
+    ...ek,
+  });
+const geriSatirlari = (db) => db.sqlite.prepare('SELECT * FROM geri_bildirim').all();
+
+test('geri bildirim doğrulaması: puan, metin ve sürüm', () => {
+  assert.deepEqual(geriBildirimDogrula({ puan: 5, surum: '0.1.1' }), { puan: 5, metin: '', surum: '0.1.1' });
+  assert.deepEqual(geriBildirimDogrula({ puan: 1, metin: '  güzel  ', surum: '1.0' }), { puan: 1, metin: 'güzel', surum: '1.0' });
+  assert.ok(geriBildirimDogrula({ puan: 3, metin: 'ş'.repeat(2000), surum: '1' }));
+  for (const kotu of [
+    null, [], 'x', {},
+    { puan: 0, surum: '1' }, { puan: 6, surum: '1' }, { puan: 2.5, surum: '1' }, { puan: '3', surum: '1' },
+    { puan: 3 }, { puan: 3, surum: '' }, { puan: 3, surum: 'x'.repeat(21) }, { puan: 3, surum: 'a b' },
+    { puan: 3, surum: '1', metin: 5 }, { puan: 3, surum: '1', metin: 'a'.repeat(2001) },
+  ]) {
+    assert.equal(geriBildirimDogrula(kotu), null, JSON.stringify(kotu));
+  }
+});
+
+test('POST /v1/geri-bildirim kaydeder, 204 döner, IP ve UA saklamaz', async () => {
+  const env = { DB: sahteDb() };
+  const r = await handle(
+    geri({ puan: 4, metin: 'Süper', surum: '0.1.1' }, { headers: { 'CF-Connecting-IP': '198.51.100.7', 'User-Agent': 'GizliUA' } }),
+    env,
+    ARALIK,
+  );
+  assert.equal(r.status, 204);
+  const satirlar = geriSatirlari(env.DB);
+  assert.equal(satirlar.length, 1);
+  assert.equal(satirlar[0].puan, 4);
+  assert.equal(satirlar[0].tarih, '2026-12-31T23:59:59.000Z');
+  const dokum = JSON.stringify(satirlar);
+  assert.equal(dokum.includes('198.51.100.7') || dokum.includes('GizliUA'), false);
+});
+
+test('geçersiz geri bildirim 400, büyük gövde 413, kayıt yok', async () => {
+  const env = { DB: sahteDb() };
+  assert.equal((await handle(geri({ puan: 9, surum: '1' }), env, ARALIK)).status, 400);
+  assert.equal((await handle(geri('{bozuk'), env, ARALIK)).status, 400);
+  assert.equal((await handle(geri({ puan: 3, surum: '1', metin: 'x'.repeat(13000) }), env, ARALIK)).status, 413);
+  assert.equal((await handle(new Request(`${URL_BASE}/v1/geri-bildirim`), env, ARALIK)).status, 405);
+  assert.equal(geriSatirlari(env.DB).length, 0);
+});
+
+test('geri bildirim kendi hız kovasını ve günlük üst sınırı kullanır', async () => {
+  const anahtarlar = [];
+  const env = { DB: sahteDb(), SINIR: { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) } };
+  await handle(geri({ puan: 5, surum: '1' }, { headers: { 'CF-Connecting-IP': '9.9.9.9' } }), env, ARALIK);
+  assert.deepEqual(anahtarlar, ['geri:9.9.9.9']);
+  env.DB.sqlite.exec(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${GUNLUK_GERI_BILDIRIM})
+     INSERT INTO geri_bildirim (puan, metin, surum, tarih) SELECT 3, '', '1', '2026-12-31T10:00:00.000Z' FROM n`,
+  );
+  assert.equal((await handle(geri({ puan: 5, surum: '1' }), env, ARALIK)).status, 429);
+});
+
+test('DISCORD_WEBHOOK varsa kısa bir embed iletilir; yoksa hiçbir şey çağrılmaz', async () => {
+  const cagrilar = [];
+  const fetcher = async (url, init) => (cagrilar.push({ url, init }), new Response(null, { status: 204 }));
+  const env = { DB: sahteDb() };
+  await handle(geri({ puan: 2, metin: '@everyone merhaba', surum: '1.2' }), env, ARALIK, fetcher);
+  assert.equal(cagrilar.length, 0);
+  env.DISCORD_WEBHOOK = 'https://discord.test/api/webhooks/gizli';
+  const r = await handle(geri({ puan: 2, metin: '@everyone merhaba', surum: '1.2' }), env, ARALIK, fetcher);
+  assert.equal(r.status, 204);
+  assert.equal(cagrilar.length, 1);
+  assert.equal(cagrilar[0].url, env.DISCORD_WEBHOOK);
+  const govde = JSON.parse(cagrilar[0].init.body);
+  assert.deepEqual(govde.allowed_mentions, { parse: [] });
+  assert.equal(govde.embeds[0].fields[0].value, '★★☆☆☆');
+  // İletim hata verse bile geri bildirim kayıtlıdır ve 204 döner.
+  const bozuk = async () => { throw new Error('ağ'); };
+  assert.equal((await handle(geri({ puan: 1, surum: '1' }), env, ARALIK, bozuk)).status, 204);
+  assert.equal(geriSatirlari(env.DB).length, 3);
 });

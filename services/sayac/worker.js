@@ -4,6 +4,11 @@
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
 const GOVDE_SINIRI = 1024;
+const GERI_GOVDE_SINIRI = 12 * 1024;
+const SURUM = /^[0-9A-Za-z.+_-]{1,20}$/;
+const METIN_SINIRI = 2000;
+// Günlük toplam geri bildirim üst sınırı (kötüye kullanıma karşı).
+export const GUNLUK_GERI_BILDIRIM = 500;
 
 // Sanatçı başına günlük artış sınırı (istemciden bağımsız sezgisel koruma). Sınır aşılınca
 // istek yine 204 döner ama sayaç artmaz. `env.GUNLUK_SINIR` ile değiştirilebilir.
@@ -101,6 +106,74 @@ async function dinlemeEkle(request, env, simdi) {
   return yanit(204);
 }
 
+/** Geri bildirimi doğrular; geçerliyse {puan, metin, surum}, değilse null. */
+export function geriBildirimDogrula(veri) {
+  if (!veri || typeof veri !== 'object' || Array.isArray(veri)) return null;
+  const { puan, metin, surum } = veri;
+  if (!Number.isInteger(puan) || puan < 1 || puan > 5) return null;
+  if (typeof surum !== 'string' || !SURUM.test(surum)) return null;
+  if (metin !== undefined && metin !== null) {
+    if (typeof metin !== 'string' || [...metin].length > METIN_SINIRI) return null;
+  }
+  return { puan, metin: (metin ?? '').trim(), surum };
+}
+
+async function discordaIlet(env, fetcher, kayit) {
+  if (!env.DISCORD_WEBHOOK) return;
+  const govde = {
+    allowed_mentions: { parse: [] },
+    embeds: [
+      {
+        title: 'Flowy geri bildirimi',
+        description: kayit.metin ? [...kayit.metin].slice(0, 1000).join('') : '(metin yok)',
+        fields: [
+          { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
+          { name: 'Sürüm', value: kayit.surum, inline: true },
+        ],
+      },
+    ],
+  };
+  try {
+    await fetcher(env.DISCORD_WEBHOOK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(govde),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch {
+    /* iletim başarısızsa geri bildirim yine de kayıtlıdır */
+  }
+}
+
+async function geriBildirimEkle(request, env, simdi, fetcher) {
+  const bayt = await govdeOku(request, GERI_GOVDE_SINIRI);
+  if (bayt === null) return yanit(413, { hata: 'Gövde çok büyük' });
+  let veri;
+  try {
+    veri = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bayt));
+  } catch {
+    return yanit(400, { hata: 'Geçersiz JSON' });
+  }
+  const kayit = geriBildirimDogrula(veri);
+  if (!kayit) return yanit(400, { hata: 'Geçersiz geri bildirim' });
+  const tarih = simdi.toISOString();
+  const bugun = await env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM geri_bildirim WHERE tarih >= ?1',
+  )
+    .bind(gunBul(simdi))
+    .first();
+  if (bugun && Number(bugun.n) >= GUNLUK_GERI_BILDIRIM) {
+    return yanit(429, { hata: 'Bugünlük sınıra ulaşıldı' }, { 'Retry-After': '3600' });
+  }
+  await env.DB.prepare(
+    'INSERT INTO geri_bildirim (puan, metin, surum, tarih) VALUES (?1, ?2, ?3, ?4)',
+  )
+    .bind(kayit.puan, kayit.metin, kayit.surum, tarih)
+    .run();
+  await discordaIlet(env, fetcher, kayit);
+  return yanit(204);
+}
+
 async function sanatciOku(id, env, simdi) {
   if (!KANAL.test(id)) return yanit(400, { hata: 'Geçersiz sanatçı kimliği' });
   const ay = ayBul(simdi);
@@ -132,18 +205,19 @@ async function onbellekli(request, uret) {
   return sonuc;
 }
 
-export async function handle(request, env, simdi = new Date()) {
+export async function handle(request, env, simdi = new Date(), fetcher = globalThis.fetch) {
   const { pathname } = new URL(request.url);
   const sanatci = /^\/v1\/sanatci\/([^/]+)$/.exec(pathname);
   let kural;
-  if (pathname === '/v1/dinleme') kural = 'POST';
+  if (pathname === '/v1/dinleme' || pathname === '/v1/geri-bildirim') kural = 'POST';
   else if (sanatci) kural = 'GET';
   else return yanit(404, { hata: 'Bulunamadı' });
 
   if (request.method !== kural) {
     return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: kural });
   }
-  const sinir = await sinirDurumu(env, request, kural === 'POST' ? 'yaz' : 'oku');
+  const geri = pathname === '/v1/geri-bildirim';
+  const sinir = await sinirDurumu(env, request, geri ? 'geri' : kural === 'POST' ? 'yaz' : 'oku');
   if (sinir === 'asildi') {
     return yanit(429, { hata: 'Çok fazla istek' }, { 'Retry-After': '60' });
   }
@@ -151,6 +225,7 @@ export async function handle(request, env, simdi = new Date()) {
     return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60' });
   }
   try {
+    if (geri) return await geriBildirimEkle(request, env, simdi, fetcher);
     if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
     return await onbellekli(request, () => sanatciOku(sanatci[1], env, simdi));
   } catch {

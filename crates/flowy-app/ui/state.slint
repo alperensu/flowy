@@ -385,6 +385,28 @@ export global DialogState {
     callback cancel();
 }
 
+// Geri bildirim penceresi (1-5 yıldız + isteğe bağlı metin).
+export global FeedbackState {
+    in-out property <bool> open;
+    in-out property <int> rating: 0;
+    in-out property <string> text;
+    // "Flowy deneyimin nasıl?" sorusu olarak açıldı: "Daha sonra" ve "Bir daha sorma" görünür.
+    in-out property <bool> prompt;
+    // Çevrimdışı: gönder düğmesi kapalı.
+    in-out property <bool> offline;
+    in-out property <bool> sending;
+    // Gönder düğmesi etkin mi (puan seçildi, çevrimdışı değil, gönderim sürmüyor).
+    public pure function can-send(rating: int, offline: bool, sending: bool) -> bool {
+        return rating >= 1 && rating <= 5 && !offline && !sending;
+    }
+    callback request();
+    callback set-rating(int);
+    callback submit();
+    callback cancel();
+    callback later();
+    callback never();
+}
+
 export global SettingsState {
     in-out property <float> crossfade: 0;
     in-out property <string> crossfade-text: "Kapalı";

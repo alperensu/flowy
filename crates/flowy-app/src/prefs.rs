@@ -435,6 +435,12 @@ pub const ENTRIES: &[SettingEntry] = &[
     e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
     e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
     e("about", 8, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "feedback",
+        8,
+        "Geri bildirim gönder",
+        "geri bildirim puan yorum öneri hata şikayet",
+    ),
 ];
 
 /// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.

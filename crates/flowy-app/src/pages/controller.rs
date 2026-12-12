@@ -45,9 +45,9 @@ use crate::meta::{Meta, guarded};
 use crate::prefs::{ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
-    MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
-    Shelf, StatChip, StoreJob, TrackRow, keys, warn,
+    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackState, HomeState,
+    LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem, PaletteState, SearchState,
+    Settings, SettingsState, Shelf, StatChip, StoreJob, TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -231,6 +231,8 @@ pub struct PagesCtl {
     menu: Option<MenuCtx>,
     dialog: Option<DialogCtx>,
     prompt_timer: slint::Timer,
+    session_start: std::time::Instant,
+    feedback_prompt: bool,
     prompt_job: bool,
     lib_folder: Option<i64>,
     now_track: Option<Track>,
@@ -474,6 +476,8 @@ impl PagesCtl {
             menu: None,
             dialog: None,
             prompt_timer: slint::Timer::default(),
+            session_start: std::time::Instant::now(),
+            feedback_prompt: false,
             prompt_job: false,
             lib_folder: None,
             now_track: None,
@@ -2504,6 +2508,7 @@ impl PagesCtl {
             || ui.global::<DialogState>().get_open()
             || ui.global::<PaletteState>().get_open()
             || ui.global::<MenuState>().get_open()
+            || ui.global::<FeedbackState>().get_open()
             || ui.global::<crate::ImportState>().get_open()
     }
 
@@ -2520,8 +2525,11 @@ impl PagesCtl {
             return;
         }
         self.prompt_job = true;
+        self.refresh_feedback_offline();
+        let age = self.session_start.elapsed();
         self.store(move |st| {
-            let prompt = super::prompts::next_prompt(st);
+            let now = flowy_store::unix_now_ms() / 1000;
+            let prompt = super::prompts::next_prompt(st, now, age);
             post_pages(move |p| {
                 p.prompt_job = false;
                 p.prompt_decided(prompt);
@@ -2536,6 +2544,7 @@ impl PagesCtl {
         }
         match prompt {
             Prompt::None => {}
+            Prompt::Feedback => self.open_feedback(true),
             Prompt::CounterConsent => {
                 self.open_dialog(
                     DialogCtx::CounterConsent,
@@ -2550,6 +2559,89 @@ impl PagesCtl {
                     ui.global::<DialogState>().set_cancel_label("Hayır".into());
                 }
             }
+        }
+    }
+
+    // --- Geri bildirim ---
+
+    fn refresh_feedback_offline(&self) {
+        let offline = self.handle.as_ref().is_some_and(|h| h.known_offline());
+        if let Some(ui) = self.ui() {
+            let f = ui.global::<FeedbackState>();
+            if f.get_offline() != offline {
+                f.set_offline(offline);
+            }
+        }
+    }
+
+    fn open_feedback(&mut self, prompt: bool) {
+        self.refresh_feedback_offline();
+        let Some(ui) = self.ui() else { return };
+        let f = ui.global::<FeedbackState>();
+        f.set_rating(0);
+        f.set_text(SharedString::new());
+        f.set_sending(false);
+        f.set_prompt(prompt);
+        f.set_open(true);
+        self.feedback_prompt = prompt;
+    }
+
+    fn close_feedback(&mut self) {
+        if let Some(ui) = self.ui() {
+            let f = ui.global::<FeedbackState>();
+            f.set_open(false);
+            f.set_sending(false);
+        }
+    }
+
+    /// Sorudan kapatma ("Daha sonra", Esc, arka plan): 30 gün sonra yeniden sorulur.
+    fn feedback_dismiss(&mut self, outcome: super::prompts::Outcome) {
+        if self.feedback_prompt {
+            self.store(move |st| {
+                super::prompts::record_outcome(st, outcome, flowy_store::unix_now_ms() / 1000);
+            });
+        }
+        self.feedback_prompt = false;
+        self.close_feedback();
+    }
+
+    fn feedback_submit(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let f = ui.global::<FeedbackState>();
+        let rating = f.get_rating();
+        if !super::prompts::can_submit(rating, f.get_offline(), f.get_sending()) {
+            return;
+        }
+        let text = super::safe_text(&f.get_text(), flowy_import::counter::FEEDBACK_TEXT_MAX);
+        f.set_sending(true);
+        // Kullanıcının açık eylemi: gizli oturum ve sayaç ayarından bağımsız. Tek seferlik,
+        // kuyruğa alınmaz ve yeniden denenmez.
+        std::thread::spawn(move || {
+            let sent = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| ())
+                .and_then(|rt| {
+                    rt.block_on(flowy_import::counter::send_feedback(
+                        rating as u8,
+                        &text,
+                        env!("CARGO_PKG_VERSION"),
+                    ))
+                    .map_err(|_| ())
+                });
+            post_pages(move |p| p.feedback_sent(sent.is_ok()));
+        });
+    }
+
+    fn feedback_sent(&mut self, ok: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<FeedbackState>().set_sending(false);
+        }
+        if ok {
+            self.feedback_dismiss(super::prompts::Outcome::Later);
+            toast("Teşekkürler! Geri bildirimin gönderildi.");
+        } else {
+            toast("Geri bildirim gönderilemedi. Bağlantını kontrol edip yeniden dene.");
         }
     }
 
@@ -3395,6 +3487,19 @@ fn wire(ui: &AppWindow) {
     let dl = ui.global::<DialogState>();
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
     dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
+    let fb = ui.global::<FeedbackState>();
+    fb.on_request(|| with_pages(|p| p.open_feedback(false)));
+    fb.on_set_rating(|n| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<FeedbackState>().set_rating(n.clamp(0, 5));
+            }
+        })
+    });
+    fb.on_submit(|| with_pages(|p| p.feedback_submit()));
+    fb.on_cancel(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::Later)));
+    fb.on_later(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::Later)));
+    fb.on_never(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::NeverAgain)));
 
     let st = ui.global::<SettingsState>();
     st.on_crossfade_moved(|v| {

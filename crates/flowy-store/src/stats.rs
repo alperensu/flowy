@@ -1391,6 +1391,16 @@ impl Store {
         Ok(stats)
     }
 
+    /// Total listened time over the retained history (one covering-index scan).
+    pub fn total_listened_ms(&self) -> anyhow::Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COALESCE(SUM(listened_ms), 0) FROM listen_events",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u64)
+    }
+
     /// Counted local plays per track id of one provider (indexed by
     /// `listen_events_identity`, bounded by the number of ids asked for).
     pub fn track_play_counts(

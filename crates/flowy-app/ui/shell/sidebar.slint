@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
-import { AppState, Page, SidebarItem } from "../state.slint";
+import { AppState, Page, SidebarItem, FeedbackState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -259,6 +259,13 @@ export component Sidebar inherits GlassPanel {
 
         if root.compact: Rectangle { vertical-stretch: 1; }
 
+        NavItem {
+            icon: @image-url("../icons/pencil.svg");
+            label: "Geri bildirim gönder";
+            compact: root.compact;
+            active: FeedbackState.open;
+            clicked => { FeedbackState.request(); }
+        }
         NavItem {
             icon: @image-url("../icons/settings.svg");
             label: "Ayarlar";

@@ -6,6 +6,7 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 
 - `POST /v1/dinleme` gövde `{"sanatci":"UC..."}` (en çok 1 KB). Ay istemciden alınmaz, sunucu saatiyle UTC `YYYY-MM` olarak belirlenir. Atomik UPSERT yapar, `204` döner.
 - `GET /v1/sanatci/<kimlik>` bu ayın sayısını `{"ay":"2026-12","dinlenme":42}` olarak döner (`Cache-Control: public, max-age=300`).
+- `POST /v1/geri-bildirim` gövde `{"puan":1-5,"metin":"≤2000 karakter (isteğe bağlı)","surum":"≤20 karakter"}`. D1 `geri_bildirim` tablosuna yazar, `204` döner; IP ve kullanıcı aracısı saklanmaz. Kendi hız kovası (`geri:`) ve günde en çok 500 kayıt sınırı vardır. `DISCORD_WEBHOOK` adlı Worker gizlisi tanımlıysa kısa bir embed oradan da iletilir (adres kodda yer almaz: `wrangler secret put DISCORD_WEBHOOK`).
 - Diğer yollar `404`, diğer yöntemler `405`. CORS başlığı gönderilmez (masaüstü istemci).
 
 ## Bağlamalar

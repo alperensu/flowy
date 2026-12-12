@@ -120,6 +120,7 @@ export component PlayButton inherits Rectangle {
 export component PillButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
+    in property <bool> enabled: true;
     callback clicked;
 
     height: 32px;
@@ -131,7 +132,9 @@ export component PillButton inherits Rectangle {
     animate background { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed ? 0.96 : 1.0;
     animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
+    accessible-enabled: root.enabled;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
 
@@ -144,11 +147,13 @@ export component PillButton inherits Rectangle {
     }
 
     ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
 
     KeyFocus {
+        enabled: root.enabled;
         radius: root.height / 2;
         activate => { root.clicked(); }
     }

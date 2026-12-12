@@ -18,6 +18,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Pending reports kept in memory while one is in flight; later ones are dropped.
 pub const QUEUE_CAP: usize = 50;
 const RESPONSE_CAP: usize = 4 * 1024;
+pub const FEEDBACK_TEXT_MAX: usize = 2000;
 
 /// A YouTube channel id: `UC` plus 22 URL-safe base64 characters.
 pub fn is_channel_id(id: &str) -> bool {
@@ -121,6 +122,45 @@ pub fn submit(artist_id: &str) {
     }
 }
 
+/// Feedback body, or `None` when the rating is outside 1..=5 or the text/version are too long.
+fn feedback_body(rating: u8, text: &str, version: &str) -> Option<String> {
+    let text = text.trim();
+    let version_ok = !version.is_empty()
+        && version.len() <= 20
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'));
+    if !(1..=5).contains(&rating) || text.chars().count() > FEEDBACK_TEXT_MAX || !version_ok {
+        return None;
+    }
+    serde_json::to_string(&serde_json::json!({ "puan": rating, "metin": text, "surum": version }))
+        .ok()
+}
+
+/// Sends one explicit feedback (never queued or retried: the user presses the button).
+pub async fn send_feedback(rating: u8, text: &str, version: &str) -> Result<(), ImportError> {
+    let body = feedback_body(rating, text, version)
+        .ok_or_else(|| ImportError::Parse("geçersiz geri bildirim".into()))?;
+    let url = Url::parse(&format!("{BASE_URL}/v1/geri-bildirim")).expect("sabit adres");
+    if !is_allowed(&url) {
+        return Err(ImportError::Network("izin verilmeyen adres".into()));
+    }
+    let resp = client()
+        .map_err(net)?
+        .post(url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .map_err(net)?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(ImportError::Network("geri bildirim gönderilemedi".into()))
+    }
+}
+
 #[derive(Deserialize)]
 struct CountBody {
     dinlenme: u64,
@@ -197,5 +237,18 @@ mod tests {
         assert_eq!(parse_count(br#"{"ay":"2026-12"}"#), None);
         assert_eq!(parse_count(b"<html>"), None);
         assert_eq!(parse_count(br#"{"dinlenme":-1}"#), None);
+    }
+
+    #[test]
+    fn feedback_body_is_validated() {
+        let ok = feedback_body(5, "  Süper  ", "0.1.1").unwrap();
+        assert_eq!(ok, r#"{"metin":"Süper","puan":5,"surum":"0.1.1"}"#);
+        assert!(feedback_body(0, "", "1").is_none());
+        assert!(feedback_body(6, "", "1").is_none());
+        assert!(feedback_body(3, &"a".repeat(2001), "1").is_none());
+        assert!(feedback_body(3, &"ş".repeat(2000), "1").is_some());
+        assert!(feedback_body(3, "", "").is_none());
+        assert!(feedback_body(3, "", "a b").is_none());
+        assert!(feedback_body(3, "", &"1".repeat(21)).is_none());
     }
 }
