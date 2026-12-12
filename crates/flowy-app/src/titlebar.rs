@@ -68,11 +68,16 @@ impl Layout {
         }
         (0..3).find_map(|i| {
             let (left, top, right, bottom) = self.button_rect(width, i);
-            (x >= left && x < right && y >= top && y < bottom).then_some(if i == 1 {
-                Zone::Max
-            } else {
-                Zone::Client
-            })
+            if !(x >= left && x < right && y >= top && y < bottom) {
+                return None;
+            }
+            match i {
+                // Büyüt düğmesi şeritte bile Snap Layouts için kalır.
+                1 => Some(Zone::Max),
+                // Kapat ve küçült: üst kenar boyutlandırma şeridi düğmeden önce gelir.
+                _ if resize_band => None,
+                _ => Some(Zone::Client),
+            }
         })
     }
 
@@ -587,6 +592,24 @@ mod tests {
         assert_eq!(zone(28.0, 7.0, false), Some(Zone::Client));
         // Büyüt düğmesi şeritte bile Snap Layouts için kalır.
         assert_eq!(zone(W - 70.0, 7.0, true), Some(Zone::Max));
+        // Kapat (i=0) ve küçült (i=2) şeritte boyutlandırmaya yol verir; şerit dışında istemci.
+        for x in [W - 30.0, W - 116.0] {
+            assert_eq!(zone(x, 7.0, true), None, "x={x}");
+            assert_eq!(zone(x, 10.0, false), Some(Zone::Client), "x={x}");
+        }
+    }
+
+    #[test]
+    fn top_edge_over_close_and_minimize_resizes() {
+        let hit = |x, y, maximized| LAYOUT.hit_zone(x, y, W, 8.0, maximized);
+        // Düğmelerin üst 2 pikseli (y 6-8) boyutlandırma şeridine aittir.
+        assert_eq!(hit(W - 30.0, 7.0, false), Zone::Top);
+        assert_eq!(hit(W - 116.0, 7.0, false), Zone::Top);
+        // Şerit altında düğme tıklanabilir kalır; büyütülmüşken şerit yoktur.
+        assert_eq!(hit(W - 30.0, 10.0, false), Zone::Client);
+        assert_eq!(hit(W - 116.0, 10.0, false), Zone::Client);
+        assert_eq!(hit(W - 30.0, 7.0, true), Zone::Client);
+        assert_eq!(hit(W - 116.0, 7.0, true), Zone::Client);
     }
 
     #[test]

@@ -81,6 +81,13 @@ impl ChordsPanel {
         self.capo = 0;
     }
 
+    /// Ayarlar sıfırlandı: oturumun enstrüman seçimi bırakılır (ayardaki varsayılan geçerli
+    /// olur) ve çözümleme durumu boşa döner; sonra `request_chords` açık/kapalıya göre kurar.
+    pub fn reset_to_prefs(&mut self) {
+        self.instrument = None;
+        self.phase = Phase::Idle;
+    }
+
     /// Çekirdekten gelen olay; başka şarkıya aitse yok sayılır. Değiştiyse `true`.
     pub fn apply_core(&mut self, key: &str, state: &ChordsState) -> bool {
         // Boşta (bölüm kapalı) ya da pil tasarrufundayken gelen olay, iptalden hemen önce yola
@@ -229,6 +236,20 @@ pub fn diagram_of(shape: Chord, instrument: Instrument) -> Diagram {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reset_to_prefs_drops_session_instrument_and_phase() {
+        let mut c = ChordsPanel {
+            instrument: Some(Instrument::Piano),
+            phase: Phase::Analyzing(0.4),
+            transpose: 2,
+            ..Default::default()
+        };
+        c.reset_to_prefs();
+        assert_eq!(c.instrument, None);
+        assert_eq!(c.phase, Phase::Idle);
+        assert_eq!(c.transpose, 2, "şarkıya ait transpoze ayar değildir");
+    }
+
     use super::*;
     use flowy_chords::{ChordSegment, Mode, Quality};
 

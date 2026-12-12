@@ -4483,6 +4483,10 @@ impl PagesCtl {
                 crate::game::update_config(move |c| *c = game);
                 p.show_game_config(&shown);
                 apply_ui_prefs(&ui, &prefs);
+                // Akor paneli varsayılana (kapalı) döndü: çekirdekteki çözümleme durur, panel
+                // ve oturum enstrüman seçimi ayarlarla eşleşir.
+                p.chords.reset_to_prefs();
+                p.request_chords();
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
                 with_shell(|sh| sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes()));
                 p.set_backdrop_live(&ui, prefs.perf.backdrop);
