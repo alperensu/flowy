@@ -537,7 +537,11 @@ fn reconcile_keeps_downloaded_files_and_skips_on_a_failed_query() {
     let t = track("dl");
     store.download_enqueue(&t).unwrap();
     let stem = CacheKey::new("fake", "dl", "140").stem();
+    store
+        .audio_cache_register(&stem, "fake", "dl", "140", 100, None)
+        .unwrap();
     store.download_finish("fake", "dl", &stem, 100).unwrap();
+    store.audio_cache_remove(&stem).unwrap();
     let downloaded = stray_file(&cache_dir, "dl");
     let orphan = stray_file(&cache_dir, "orphan");
     drop(MediaCache::open(cache_dir.clone(), store.clone()).unwrap());
@@ -937,7 +941,12 @@ fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
         DownloadState::Done
     );
 
+    while r.events.try_recv().is_ok() {}
     gate.store(false, Ordering::SeqCst);
+    // The repair is complete (index size, temp row, session block) on its Done event.
+    r.wait_event("repair finished", |e| {
+        matches!(e, CoreEvent::DownloadChanged(u) if u.track.id == "p" && u.state == DownloadState::Done)
+    });
     let end = Instant::now() + Duration::from_secs(10);
     while std::fs::read(cached_path(&r, "p")).ok().as_deref() != Some(&fresh[..]) {
         assert!(

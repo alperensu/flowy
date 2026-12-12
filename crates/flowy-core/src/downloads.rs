@@ -677,10 +677,14 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
         }
     };
     if !same {
+        // The open entry keeps the new copy out of eviction until it is pinned.
+        let pinned = matches!(inner.store.download_finish(p, id, &stem, total), Ok(true));
         drop(entry);
-        if let Ok(true) = inner.store.download_finish(p, id, &stem, total) {
+        if pinned {
             inner.media.drop_replaced(&old);
             inner.emit_current(track);
+        } else {
+            inner.media.discard(&stem);
         }
         return;
     }

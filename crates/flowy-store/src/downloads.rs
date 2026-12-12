@@ -228,10 +228,14 @@ impl Store {
             params![provider, track_id, stem, bytes as i64],
         )?;
         if n > 0 {
-            tx.execute(
+            let pinned = tx.execute(
                 "UPDATE audio_cache SET pinned = 1 WHERE stem = ?1",
                 params![stem],
             )?;
+            if pinned == 0 {
+                // No index row to pin: rolls back, the download keeps its previous file.
+                anyhow::bail!("cache row of {stem} is missing");
+            }
         }
         tx.commit()?;
         Ok(n > 0)
