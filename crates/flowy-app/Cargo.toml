@@ -18,6 +18,7 @@ crossbeam-channel.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-core = { path = "../flowy-core" }
 flowy-import = { path = "../flowy-import" }
+flowy-integrations = { path = "../flowy-integrations" }
 flowy-lrclib = { path = "../flowy-lrclib" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }

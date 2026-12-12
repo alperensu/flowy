@@ -18,6 +18,15 @@ pub(crate) fn monotonic_clock() -> ListenClock {
     Arc::new(move || start.elapsed().as_millis() as u64)
 }
 
+/// A play counts (history, scrobbles) after this much listening, or half of the track.
+pub const LISTEN_COMPLETE_MS: u64 = 30_000;
+
+/// The shared "listen complete" rule: at least 30 s, or at least half of a known duration.
+pub fn listen_complete(listened_ms: u64, duration_ms: Option<u64>) -> bool {
+    let half = duration_ms.is_some_and(|d| d > 0 && listened_ms.saturating_mul(2) >= d);
+    listened_ms >= LISTEN_COMPLETE_MS || half
+}
+
 /// Upper bound for a single instance with an unknown duration.
 const MAX_UNKNOWN_MS: u64 = 3 * 3_600_000;
 /// Slack on top of twice the duration (seeking back and listening again is

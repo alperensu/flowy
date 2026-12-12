@@ -11,7 +11,7 @@ mod sleep;
 mod state;
 
 pub use controller::{AudioSink, Controller, ControllerHandle, PROVIDER_PANIC_MESSAGE};
-pub use listen::ListenClock;
+pub use listen::{LISTEN_COMPLETE_MS, ListenClock, listen_complete};
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,
     personalize_search, personalize_search_for_query, personalize_with_store,

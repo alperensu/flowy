@@ -105,6 +105,19 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX listen_events_started_at
         ON listen_events(started_at, listened_ms, counted, ended_reason, utc_offset_min);
     ",
+    // 3: offline scrobble queue (ListenBrainz / Last.fm), see scrobble_queue.rs.
+    "
+    CREATE TABLE scrobble_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        listened_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, next_attempt_at, listened_at);
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

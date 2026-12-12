@@ -1,0 +1,183 @@
+//! Çevrimdışı scrobble kuyruğu (ListenBrainz / Last.fm). Kayıtlar kalıcıdır; gönderim
+//! başarısız olursa deneme sayısı ve sonraki deneme zamanı güncellenir (geri çekilme).
+
+use rusqlite::params;
+
+use crate::Store;
+
+/// Kuyrukta tutulan en çok bekleyen kayıt (sağlayıcı başına değil, toplam). Aşılırsa en
+/// eski kayıtlar silinir.
+pub const SCROBBLE_QUEUE_CAP: usize = 10_000;
+
+/// Kuyruktaki bir kayıt. `payload` sağlayıcıdan bağımsız JSON'dur (çağıran çözer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedScrobble {
+    pub id: i64,
+    pub provider: String,
+    pub payload: String,
+    pub listened_at: i64,
+    pub attempts: u32,
+}
+
+impl Store {
+    /// Kayıt ekler; üst sınır aşılırsa en eski kayıtları siler. Silinen sayısını döndürür.
+    pub fn scrobble_enqueue(
+        &self,
+        provider: &str,
+        payload: &str,
+        listened_at: i64,
+    ) -> anyhow::Result<usize> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO scrobble_queue (provider, payload, listened_at, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![provider, payload, listened_at, now],
+        )?;
+        let dropped = tx.execute(
+            "DELETE FROM scrobble_queue WHERE id IN (
+                 SELECT id FROM scrobble_queue ORDER BY listened_at ASC, id ASC
+                 LIMIT max(0, (SELECT count(*) FROM scrobble_queue) - ?1))",
+            params![SCROBBLE_QUEUE_CAP as i64],
+        )?;
+        tx.commit()?;
+        Ok(dropped)
+    }
+
+    /// Zamanı gelmiş kayıtlar (en eski dinleme önce), en çok `limit` tane.
+    pub fn scrobble_due(
+        &self,
+        provider: &str,
+        now: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<QueuedScrobble>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT id, provider, payload, listened_at, attempts FROM scrobble_queue
+             WHERE provider = ?1 AND next_attempt_at <= ?2
+             ORDER BY listened_at ASC, id ASC LIMIT ?3",
+        )?;
+        let rows = st.query_map(params![provider, now, limit as i64], |r| {
+            Ok(QueuedScrobble {
+                id: r.get(0)?,
+                provider: r.get(1)?,
+                payload: r.get(2)?,
+                listened_at: r.get(3)?,
+                attempts: r.get::<_, i64>(4)?.max(0) as u32,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Gönderilen (veya kalıcı olarak reddedilen) kayıtları siler.
+    pub fn scrobble_delete(&self, ids: &[i64]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM scrobble_queue WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Başarısız denemeyi kaydeder: deneme sayısını artırır, sonraki denemeyi erteler.
+    pub fn scrobble_mark_failed(&self, ids: &[i64], next_attempt_at: i64) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for id in ids {
+            tx.execute(
+                "UPDATE scrobble_queue SET attempts = attempts + 1, next_attempt_at = ?2
+                 WHERE id = ?1",
+                params![id, next_attempt_at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sağlayıcının tüm bekleyen kayıtlarını `until` anına kadar erteler (deneme sayısı
+    /// artmaz): sağlayıcıya ulaşılamıyorsa kalan kayıtlar da beklesin.
+    pub fn scrobble_defer_provider(&self, provider: &str, until: i64) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE scrobble_queue SET next_attempt_at = ?2
+             WHERE provider = ?1 AND next_attempt_at < ?2",
+            params![provider, until],
+        )?;
+        Ok(())
+    }
+
+    /// Sağlayıcının bekleyen kayıt sayısı (zamanı gelmemiş olanlar dahil).
+    pub fn scrobble_pending(&self, provider: &str) -> usize {
+        self.conn()
+            .query_row(
+                "SELECT count(*) FROM scrobble_queue WHERE provider = ?1",
+                params![provider],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0)
+    }
+
+    /// Sağlayıcının tüm bekleyen kayıtlarını siler (hesap bağlantısı kesilince).
+    pub fn scrobble_clear(&self, provider: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "DELETE FROM scrobble_queue WHERE provider = ?1",
+            params![provider],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persists_across_reopen_and_orders_by_listen_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q.db");
+        {
+            let s = Store::open(&path).unwrap();
+            s.scrobble_enqueue("lb", "{\"b\":1}", 200).unwrap();
+            s.scrobble_enqueue("lb", "{\"a\":1}", 100).unwrap();
+            s.scrobble_enqueue("lastfm", "{}", 50).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let due = s.scrobble_due("lb", 1_000, 10).unwrap();
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[0].listened_at, 100);
+        assert_eq!(s.scrobble_pending("lastfm"), 1);
+    }
+
+    #[test]
+    fn failure_defers_and_counts_attempts() {
+        let s = Store::open_in_memory().unwrap();
+        s.scrobble_enqueue("lb", "{}", 10).unwrap();
+        let id = s.scrobble_due("lb", 0, 5).unwrap()[0].id;
+        s.scrobble_enqueue("lb", "{}", 11).unwrap();
+        s.scrobble_mark_failed(&[id], 500).unwrap();
+        s.scrobble_defer_provider("lb", 500).unwrap();
+        assert!(s.scrobble_due("lb", 499, 5).unwrap().is_empty());
+        let due = s.scrobble_due("lb", 500, 5).unwrap();
+        assert_eq!(due[0].attempts, 1);
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[1].attempts, 0);
+        s.scrobble_delete(&[id]).unwrap();
+        assert_eq!(s.scrobble_pending("lb"), 1);
+    }
+
+    #[test]
+    fn cap_drops_oldest() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..SCROBBLE_QUEUE_CAP as i64 {
+            s.scrobble_enqueue("lb", "{}", i).unwrap();
+        }
+        let dropped = s
+            .scrobble_enqueue("lb", "{}", SCROBBLE_QUEUE_CAP as i64)
+            .unwrap();
+        assert_eq!(dropped, 1);
+        assert_eq!(s.scrobble_pending("lb"), SCROBBLE_QUEUE_CAP);
+        assert_eq!(s.scrobble_due("lb", 0, 1).unwrap()[0].listened_at, 1);
+    }
+}

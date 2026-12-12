@@ -1,0 +1,1052 @@
+//! Çekirdek olaylarını dinleyen, kuyruğu boşaltan ve Discord'u güncelleyen hizmet.
+
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use flowy_audio::PlaybackState;
+use flowy_core::{CoreEvent, NowPlaying};
+use flowy_plugin_api::Track;
+use flowy_store::Store;
+
+use crate::discord::{self, Activity, Connector, SharedState, SystemConnector};
+use crate::http::{HttpClient, ReqwestClient};
+use crate::lastfm::{self, Credentials, LastFm};
+use crate::listenbrainz::{self, ListenBrainz};
+use crate::model::{Outcome, Scrobble, ScrobbleTrack, backoff_secs};
+use crate::secrets::{
+    ACCOUNT_LASTFM_SECRET, ACCOUNT_LASTFM_SESSION, ACCOUNT_LISTENBRAINZ, KeyringSecrets,
+    SecretStore,
+};
+use crate::tracker::{Action, ListenTracker};
+use crate::{PROVIDER_LB, PROVIDER_LF, keys};
+
+const TICK: Duration = Duration::from_secs(1);
+const FLUSH_EVERY_SECS: i64 = 30;
+const SETTINGS_EVERY_SECS: i64 = 2;
+/// Ağ hatasından sonra en iyi çaba istekleri (çalıyor bildirimi) bu kadar atlanır.
+const NET_PAUSE_SECS: i64 = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    /// Ayar kapalı.
+    Disabled,
+    /// Açık ama bağlantı bilgisi eksik (belirteç/API anahtarı/oturum).
+    NotConfigured,
+    /// Çalışıyor.
+    Ready,
+    /// Kimlik bilgisi reddedildi; yeniden bağlanmak gerekir.
+    NeedsAuth,
+}
+
+/// Arayüzde gösterilecek sağlayıcı durumu (Türkçe `message` hazırdır).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStatus {
+    pub state: LinkState,
+    pub message: String,
+    /// Kuyrukta bekleyen dinleme sayısı.
+    pub pending: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscordLink {
+    Disabled,
+    /// `discord.app_id` boş/geçersiz.
+    NotConfigured,
+    /// Discord çalışmıyor; arka planda yeniden denenir.
+    Waiting,
+    Connected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscordStatus {
+    pub state: DiscordLink,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegrationStatus {
+    pub listenbrainz: ProviderStatus,
+    pub lastfm: ProviderStatus,
+    pub discord: DiscordStatus,
+}
+
+#[derive(Default)]
+struct Flags {
+    lb_auth_failed: bool,
+    lf_auth_failed: bool,
+}
+
+struct Shared {
+    store: Store,
+    http: Arc<dyn HttpClient>,
+    secrets: Arc<dyn SecretStore>,
+    flags: Mutex<Flags>,
+    discord: SharedState,
+}
+
+impl Shared {
+    fn flags(&self) -> MutexGuard<'_, Flags> {
+        self.flags.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn flag(&self, f: impl Fn(&Flags) -> bool) -> bool {
+        f(&self.flags())
+    }
+
+    fn lastfm_creds(&self) -> Option<(String, String)> {
+        let key: String = self.store.get(keys::LASTFM_API_KEY).unwrap_or_default();
+        let secret = self.secrets.get(ACCOUNT_LASTFM_SECRET)?;
+        (!key.trim().is_empty()).then(|| (key.trim().to_string(), secret))
+    }
+}
+
+#[derive(Clone, Default)]
+struct Settings {
+    lb: bool,
+    lf: bool,
+    discord: bool,
+    app_id: String,
+    show_paused: bool,
+}
+
+fn read_settings(store: &Store) -> Settings {
+    let b = |k: &str| store.get::<bool>(k).unwrap_or(false);
+    Settings {
+        lb: b(keys::LISTENBRAINZ_ENABLED),
+        lf: b(keys::LASTFM_ENABLED),
+        discord: b(keys::DISCORD_ENABLED),
+        app_id: store
+            .get::<String>(keys::DISCORD_APP_ID)
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        show_paused: b(keys::DISCORD_SHOW_WHEN_PAUSED),
+    }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+enum Msg {
+    NowPlaying(Box<NowPlaying>),
+    Position {
+        ms: u64,
+        duration_ms: Option<u64>,
+    },
+    /// Ayar/kimlik bilgisi değişti: hemen yenile ve kuyruğu boşalt.
+    Wake,
+    Shutdown,
+}
+
+/// Hizmetin dış yüzü. `Drop`: Discord etkinliği temizlenir, iş parçacıkları kapanır.
+pub struct Integrations {
+    shared: Arc<Shared>,
+    tx: Sender<Msg>,
+    done: Receiver<()>,
+}
+
+impl Integrations {
+    /// Gerçek HTTP, anahtar deposu ve Discord borusuyla başlatır.
+    pub fn start(store: Store) -> Self {
+        let http: Arc<dyn HttpClient> = match ReqwestClient::new() {
+            Ok(c) => Arc::new(c),
+            Err(_) => Arc::new(Unavailable),
+        };
+        Self::start_with(
+            store,
+            http,
+            Arc::new(KeyringSecrets),
+            Arc::new(SystemConnector),
+        )
+    }
+
+    pub(crate) fn start_with(
+        store: Store,
+        http: Arc<dyn HttpClient>,
+        secrets: Arc<dyn SecretStore>,
+        connector: Arc<dyn Connector>,
+    ) -> Self {
+        let discord_state: SharedState = Default::default();
+        let shared = Arc::new(Shared {
+            store,
+            http,
+            secrets,
+            flags: Mutex::default(),
+            discord: discord_state.clone(),
+        });
+        let (tx, rx) = unbounded::<Msg>();
+        let (done_tx, done) = unbounded::<()>();
+        let (dtx, dh) = discord::spawn(connector, discord_state);
+        let sh = shared.clone();
+        let _ = std::thread::Builder::new()
+            .name("flowy-integrations".into())
+            .spawn(move || {
+                let mut e = Engine::new(sh, Some(dtx));
+                e.run(&rx);
+                drop(e);
+                // Discord iş parçacığı etkinliği temizleyip çıkana kadar kısa bekle.
+                let (jtx, jrx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = dh.join();
+                    let _ = jtx.send(());
+                });
+                let _ = jrx.recv_timeout(Duration::from_millis(1500));
+                let _ = done_tx.send(());
+            });
+        Self { shared, tx, done }
+    }
+
+    /// Çekirdek olayını besler (yalnızca ilgili olaylar iletilir; ucuzdur).
+    pub fn feed(&self, ev: &CoreEvent) {
+        match ev {
+            CoreEvent::NowPlaying(np) => {
+                let _ = self.tx.send(Msg::NowPlaying(Box::new(np.clone())));
+            }
+            CoreEvent::Position { ms, duration_ms } => {
+                let _ = self.tx.send(Msg::Position {
+                    ms: *ms,
+                    duration_ms: *duration_ms,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Ayarlar veya kimlik bilgileri dışarıdan değiştiyse hemen uygulamak için.
+    pub fn refresh(&self) {
+        let _ = self.tx.send(Msg::Wake);
+    }
+
+    /// Anlık durum (arayüz için; hafif).
+    pub fn status(&self) -> IntegrationStatus {
+        let sh = &self.shared;
+        let s = read_settings(&sh.store);
+        let lb = provider_status(
+            s.lb,
+            sh.secrets.get(ACCOUNT_LISTENBRAINZ).is_some(),
+            sh.flag(|f| f.lb_auth_failed),
+            PROVIDER_LB,
+            sh,
+            [
+                "ListenBrainz belirteci girilmemiş",
+                "ListenBrainz belirteci reddedildi; yeniden girin",
+                "ListenBrainz'e scrobble gönderiliyor",
+            ],
+        );
+        let creds = sh.lastfm_creds().is_some();
+        let lf_ready = creds && sh.secrets.get(ACCOUNT_LASTFM_SESSION).is_some();
+        let lf = provider_status(
+            s.lf,
+            lf_ready,
+            sh.flag(|f| f.lf_auth_failed),
+            PROVIDER_LF,
+            sh,
+            [
+                if creds {
+                    "Last.fm hesabı bağlı değil"
+                } else {
+                    "Last.fm yapılandırılmadı: kendi API anahtarınızı ve gizli anahtarınızı girin"
+                },
+                "Last.fm oturumu reddedildi; yeniden bağlanın",
+                "Last.fm'e scrobble gönderiliyor",
+            ],
+        );
+        let discord = if !s.discord {
+            DiscordStatus {
+                state: DiscordLink::Disabled,
+                message: "Discord etkinliği kapalı".into(),
+            }
+        } else if !discord::valid_app_id(&s.app_id) {
+            DiscordStatus {
+                state: DiscordLink::NotConfigured,
+                message: "Discord uygulama kimliği girilmemiş".into(),
+            }
+        } else {
+            match *sh.discord.lock().unwrap_or_else(|e| e.into_inner()) {
+                discord::LinkState::Connected => DiscordStatus {
+                    state: DiscordLink::Connected,
+                    message: "Discord'a bağlı".into(),
+                },
+                _ => DiscordStatus {
+                    state: DiscordLink::Waiting,
+                    message: "Discord çalışmıyor; açılınca bağlanılacak".into(),
+                },
+            }
+        };
+        IntegrationStatus {
+            listenbrainz: lb,
+            lastfm: lf,
+            discord,
+        }
+    }
+
+    // ---- ListenBrainz ----------------------------------------------------------------
+
+    /// Belirteci doğrular ve anahtar deposuna yazar; kullanıcı adını döndürür.
+    /// Ağ çağrısı yapar: arayüz iş parçacığında çağırmayın.
+    pub fn set_listenbrainz_token(&self, token: &str) -> Result<String, String> {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err("Belirteç boş".into());
+        }
+        let user = ListenBrainz::new(self.shared.http.clone()).validate(token)?;
+        self.shared.secrets.set(ACCOUNT_LISTENBRAINZ, token)?;
+        self.shared.flags().lb_auth_failed = false;
+        self.refresh();
+        Ok(user)
+    }
+
+    /// Belirteci siler ve bekleyen kuyruğu temizler (başka hesaba sızmasın).
+    pub fn clear_listenbrainz(&self) {
+        self.shared.secrets.delete(ACCOUNT_LISTENBRAINZ);
+        let _ = self.shared.store.scrobble_clear(PROVIDER_LB);
+        self.shared.flags().lb_auth_failed = false;
+    }
+
+    // ---- Last.fm ---------------------------------------------------------------------
+
+    /// Kullanıcının kendi API anahtarı (ayar) ve gizli anahtarı (anahtar deposu).
+    pub fn set_lastfm_credentials(&self, api_key: &str, secret: &str) -> Result<(), String> {
+        let (k, s) = (api_key.trim(), secret.trim());
+        if k.is_empty() || s.is_empty() {
+            return Err("API anahtarı ve gizli anahtar gerekli".into());
+        }
+        self.shared.secrets.set(ACCOUNT_LASTFM_SECRET, s)?;
+        self.shared
+            .store
+            .set(keys::LASTFM_API_KEY, &k.to_string())
+            .map_err(|_| "Ayar yazılamadı".to_string())?;
+        // Eski oturum başka anahtar çiftine aitti.
+        self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
+        self.shared.flags().lf_auth_failed = false;
+        Ok(())
+    }
+
+    /// 1. adım: izin sayfası adresini döndürür; arayüz tarayıcıda açar. Ağ çağrısı yapar.
+    pub fn lastfm_begin_auth(&self) -> Result<crate::LastfmAuthRequest, String> {
+        let (key, secret) = self
+            .shared
+            .lastfm_creds()
+            .ok_or("Last.fm yapılandırılmadı: API anahtarı ve gizli anahtar girin")?;
+        LastFm::new(self.shared.http.clone()).begin_auth(&Credentials {
+            api_key: &key,
+            secret: &secret,
+        })
+    }
+
+    /// 2. adım: kullanıcı tarayıcıda onayladıktan sonra çağrılır; kullanıcı adını döndürür.
+    pub fn lastfm_finish_auth(&self, token: &str) -> Result<String, String> {
+        let (key, secret) = self
+            .shared
+            .lastfm_creds()
+            .ok_or("Last.fm yapılandırılmadı")?;
+        let (sk, user) = LastFm::new(self.shared.http.clone()).finish_auth(
+            &Credentials {
+                api_key: &key,
+                secret: &secret,
+            },
+            token,
+        )?;
+        self.shared.secrets.set(ACCOUNT_LASTFM_SESSION, &sk)?;
+        self.shared.flags().lf_auth_failed = false;
+        self.refresh();
+        Ok(user)
+    }
+
+    /// Oturumu siler ve bekleyen kuyruğu temizler (gizli anahtar kalır).
+    pub fn clear_lastfm_session(&self) {
+        self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
+        let _ = self.shared.store.scrobble_clear(PROVIDER_LF);
+        self.shared.flags().lf_auth_failed = false;
+    }
+}
+
+impl Drop for Integrations {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Msg::Shutdown);
+        let _ = self.done.recv_timeout(Duration::from_secs(2));
+    }
+}
+
+/// `msgs` = [yapılandırılmamış, yeniden kimlik doğrulama, hazır] iletileri.
+fn provider_status(
+    enabled: bool,
+    configured: bool,
+    auth_failed: bool,
+    provider: &str,
+    sh: &Shared,
+    msgs: [&str; 3],
+) -> ProviderStatus {
+    let pending = sh.store.scrobble_pending(provider);
+    let (state, message) = if !enabled {
+        (LinkState::Disabled, "Kapalı".to_string())
+    } else if !configured {
+        (LinkState::NotConfigured, msgs[0].to_string())
+    } else if auth_failed {
+        (LinkState::NeedsAuth, msgs[1].to_string())
+    } else if pending > 0 {
+        (
+            LinkState::Ready,
+            format!("{} ({pending} dinleme sırada)", msgs[2]),
+        )
+    } else {
+        (LinkState::Ready, msgs[2].to_string())
+    };
+    ProviderStatus {
+        state,
+        message,
+        pending,
+    }
+}
+
+struct Unavailable;
+impl HttpClient for Unavailable {
+    fn send(
+        &self,
+        _: &crate::http::HttpRequest,
+    ) -> Result<crate::http::HttpResponse, crate::http::HttpError> {
+        Err(crate::http::HttpError("HTTP istemcisi yok".into()))
+    }
+}
+
+// ---- Motor (iş parçacığı içi mantık; testlerde doğrudan sürülür) -----------------------
+
+struct Cur {
+    key: String,
+    title: String,
+    artists: String,
+    album: Option<String>,
+    cover: Option<String>,
+    duration_ms: Option<u64>,
+    state: PlaybackState,
+    private: bool,
+    pos_ms: u64,
+}
+
+pub(crate) struct Engine {
+    sh: Arc<Shared>,
+    tracker: ListenTracker,
+    discord: Option<mpsc::Sender<discord::Msg>>,
+    settings: Settings,
+    settings_at: i64,
+    last_flush: i64,
+    net_pause_until: i64,
+    cur: Option<Cur>,
+    last_discord: Option<(String, Option<Activity>)>,
+}
+
+fn cover_of(t: &Track) -> Option<String> {
+    t.thumbnails
+        .iter()
+        .filter(|th| th.url.starts_with("https://"))
+        .max_by_key(|th| th.width)
+        .map(|th| th.url.clone())
+}
+
+impl Engine {
+    fn new(sh: Arc<Shared>, discord: Option<mpsc::Sender<discord::Msg>>) -> Self {
+        let settings = read_settings(&sh.store);
+        Self {
+            sh,
+            tracker: ListenTracker::default(),
+            discord,
+            settings,
+            settings_at: 0,
+            last_flush: 0,
+            net_pause_until: 0,
+            cur: None,
+            last_discord: None,
+        }
+    }
+
+    fn run(&mut self, rx: &Receiver<Msg>) {
+        let now = unix_now();
+        self.refresh_settings(now, true);
+        self.flush_all(now);
+        loop {
+            match rx.recv_timeout(TICK) {
+                Ok(Msg::NowPlaying(np)) => self.on_now_playing(&np, unix_now()),
+                Ok(Msg::Position { ms, duration_ms }) => {
+                    self.on_position(ms, duration_ms, unix_now())
+                }
+                Ok(Msg::Wake) => {
+                    let now = unix_now();
+                    self.refresh_settings(now, true);
+                    self.flush_all(now);
+                }
+                Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                    if let Some(d) = &self.discord {
+                        let _ = d.send(discord::Msg::Shutdown);
+                    }
+                    return;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.tick(unix_now());
+        }
+    }
+
+    fn refresh_settings(&mut self, now: i64, force: bool) {
+        if force || now - self.settings_at >= SETTINGS_EVERY_SECS {
+            self.settings = read_settings(&self.sh.store);
+            self.settings_at = now;
+            self.sync_discord(now);
+        }
+    }
+
+    pub(crate) fn tick(&mut self, now: i64) {
+        self.refresh_settings(now, false);
+        if now - self.last_flush >= FLUSH_EVERY_SECS {
+            self.flush_all(now);
+        }
+    }
+
+    pub(crate) fn on_now_playing(&mut self, np: &NowPlaying, now: i64) {
+        match &np.track {
+            None => self.cur = None,
+            Some(t) => {
+                let key = flowy_core::track_key(t);
+                let same = self.cur.as_ref().is_some_and(|c| c.key == key);
+                let pos = if same {
+                    self.cur.as_ref().map_or(0, |c| c.pos_ms)
+                } else {
+                    0
+                };
+                self.cur = Some(Cur {
+                    key,
+                    title: t.title.clone(),
+                    artists: t
+                        .artists
+                        .iter()
+                        .map(|a| a.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    album: t.album.as_ref().map(|a| a.name.clone()),
+                    cover: cover_of(t),
+                    duration_ms: t.duration_ms.filter(|d| *d > 0),
+                    state: np.state,
+                    private: np.private_session,
+                    pos_ms: pos,
+                });
+            }
+        }
+        let actions = self.tracker.on_now_playing(np, now);
+        self.handle(actions, now);
+        self.sync_discord(now);
+    }
+
+    pub(crate) fn on_position(&mut self, ms: u64, duration_ms: Option<u64>, now: i64) {
+        if let Some(c) = &mut self.cur {
+            c.pos_ms = ms;
+            if let Some(d) = duration_ms.filter(|d| *d > 0) {
+                c.duration_ms = Some(d);
+            }
+        }
+        let actions = self.tracker.on_position(ms, duration_ms, now);
+        self.handle(actions, now);
+        if self
+            .cur
+            .as_ref()
+            .is_some_and(|c| c.state == PlaybackState::Playing)
+        {
+            self.sync_discord(now);
+        }
+    }
+
+    fn handle(&mut self, actions: Vec<Action>, now: i64) {
+        for a in actions {
+            match a {
+                Action::PlayingNow(t) => self.playing_now(&t, now),
+                Action::Listened(s) => self.enqueue(&s, now),
+            }
+        }
+    }
+
+    fn lb_ready(&self) -> Option<String> {
+        if !self.settings.lb || self.sh.flag(|f| f.lb_auth_failed) {
+            return None;
+        }
+        self.sh.secrets.get(ACCOUNT_LISTENBRAINZ)
+    }
+
+    fn lf_ready(&self) -> Option<(String, String, String)> {
+        if !self.settings.lf || self.sh.flag(|f| f.lf_auth_failed) {
+            return None;
+        }
+        let (k, s) = self.sh.lastfm_creds()?;
+        let sk = self.sh.secrets.get(ACCOUNT_LASTFM_SESSION)?;
+        Some((k, s, sk))
+    }
+
+    fn playing_now(&mut self, t: &ScrobbleTrack, now: i64) {
+        if now < self.net_pause_until {
+            return;
+        }
+        if let Some(tok) = self.lb_ready() {
+            let o = ListenBrainz::new(self.sh.http.clone()).playing_now(&tok, t);
+            self.note(PROVIDER_LB, &o, now);
+        }
+        if let Some((k, s, sk)) = self.lf_ready() {
+            let o = LastFm::new(self.sh.http.clone()).playing_now(
+                &Credentials {
+                    api_key: &k,
+                    secret: &s,
+                },
+                &sk,
+                t,
+            );
+            self.note(PROVIDER_LF, &o, now);
+        }
+    }
+
+    /// Hata sonuçlarını işler (yalnızca en iyi çaba istekleri için).
+    fn note(&mut self, provider: &str, o: &Outcome, now: i64) {
+        match o {
+            Outcome::AuthFailed => self.set_auth_failed(provider),
+            Outcome::Retry { .. } => self.net_pause_until = now + NET_PAUSE_SECS,
+            _ => {}
+        }
+    }
+
+    fn set_auth_failed(&self, provider: &str) {
+        let mut f = self.sh.flags();
+        if provider == PROVIDER_LB {
+            f.lb_auth_failed = true;
+        } else {
+            f.lf_auth_failed = true;
+        }
+    }
+
+    fn enqueue(&mut self, s: &Scrobble, now: i64) {
+        let Ok(payload) = serde_json::to_string(s) else {
+            return;
+        };
+        let mut any = false;
+        if self.lb_ready().is_some() {
+            let _ = self
+                .sh
+                .store
+                .scrobble_enqueue(PROVIDER_LB, &payload, s.listened_at);
+            any = true;
+        }
+        if self.lf_ready().is_some() {
+            let _ = self
+                .sh
+                .store
+                .scrobble_enqueue(PROVIDER_LF, &payload, s.listened_at);
+            any = true;
+        }
+        if any {
+            self.flush_all(now);
+        }
+    }
+
+    pub(crate) fn flush_all(&mut self, now: i64) {
+        self.last_flush = now;
+        if let Some(tok) = self.lb_ready() {
+            let lb = ListenBrainz::new(self.sh.http.clone());
+            self.flush(PROVIDER_LB, now, listenbrainz::BATCH, |items| {
+                lb.submit(&tok, items)
+            });
+        }
+        if let Some((k, s, sk)) = self.lf_ready() {
+            let lf = LastFm::new(self.sh.http.clone());
+            self.flush(PROVIDER_LF, now, lastfm::BATCH, |items| {
+                lf.scrobble(
+                    &Credentials {
+                        api_key: &k,
+                        secret: &s,
+                    },
+                    &sk,
+                    items,
+                )
+            });
+        }
+    }
+
+    /// Zamanı gelen kayıtları gruplar halinde gönderir; geçici hatada geri çekilir.
+    fn flush(
+        &mut self,
+        provider: &str,
+        now: i64,
+        batch: usize,
+        send: impl Fn(&[Scrobble]) -> Outcome,
+    ) {
+        loop {
+            let Ok(rows) = self.sh.store.scrobble_due(provider, now, batch) else {
+                return;
+            };
+            if rows.is_empty() {
+                return;
+            }
+            let mut ids = vec![];
+            let mut items = vec![];
+            let mut bad = vec![];
+            for r in &rows {
+                match serde_json::from_str::<Scrobble>(&r.payload) {
+                    Ok(s) => {
+                        ids.push(r.id);
+                        items.push(s);
+                    }
+                    Err(_) => bad.push(r.id),
+                }
+            }
+            let _ = self.sh.store.scrobble_delete(&bad);
+            if items.is_empty() {
+                continue;
+            }
+            match send(&items) {
+                Outcome::Ok => {
+                    let _ = self.sh.store.scrobble_delete(&ids);
+                }
+                Outcome::Retry { after_secs } => {
+                    let attempts = rows.iter().map(|r| r.attempts).max().unwrap_or(0);
+                    let wait = backoff_secs(attempts).max(after_secs.unwrap_or(0).min(6 * 3600));
+                    let until = now + wait as i64;
+                    let _ = self.sh.store.scrobble_mark_failed(&ids, until);
+                    let _ = self.sh.store.scrobble_defer_provider(provider, until);
+                    return;
+                }
+                Outcome::AuthFailed => {
+                    self.set_auth_failed(provider);
+                    return;
+                }
+                Outcome::Rejected => {
+                    if items.len() == 1 {
+                        let _ = self.sh.store.scrobble_delete(&ids);
+                    } else {
+                        // Bir kötü kayıt tüm grubu bozmasın: tek tek dene.
+                        for (id, it) in ids.iter().zip(&items) {
+                            match send(std::slice::from_ref(it)) {
+                                Outcome::Retry { .. } => {
+                                    let _ = self
+                                        .sh
+                                        .store
+                                        .scrobble_mark_failed(&[*id], now + backoff_secs(0) as i64);
+                                }
+                                Outcome::AuthFailed => {
+                                    self.set_auth_failed(provider);
+                                    return;
+                                }
+                                _ => {
+                                    let _ = self.sh.store.scrobble_delete(&[*id]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Discord ------------------------------------------------------------------
+
+    fn desired_activity(&self, now: i64) -> Option<Activity> {
+        let s = &self.settings;
+        let c = self.cur.as_ref()?;
+        if !s.discord || !discord::valid_app_id(&s.app_id) || c.private {
+            return None;
+        }
+        let (start, end) = match c.state {
+            PlaybackState::Playing => {
+                let start = now - (c.pos_ms / 1000) as i64;
+                (
+                    Some(start),
+                    c.duration_ms.map(|d| start + (d / 1000) as i64),
+                )
+            }
+            PlaybackState::Paused if s.show_paused => (None, None),
+            _ => return None,
+        };
+        Some(Activity {
+            title: c.title.clone(),
+            artists: c.artists.clone(),
+            album: c.album.clone(),
+            start,
+            end,
+            cover_url: c.cover.clone(),
+        })
+    }
+
+    fn sync_discord(&mut self, now: i64) {
+        let Some(tx) = &self.discord else { return };
+        let s = &self.settings;
+        let app_id = if s.discord && discord::valid_app_id(&s.app_id) {
+            s.app_id.clone()
+        } else {
+            String::new()
+        };
+        let want = if app_id.is_empty() {
+            None
+        } else {
+            self.desired_activity(now)
+        };
+        let same = match (&self.last_discord, &want) {
+            (Some((a, None)), None) => *a == app_id,
+            (Some((a, Some(x))), Some(y)) => *a == app_id && x.approx_eq(y),
+            _ => false,
+        };
+        // Hiç gönderilmemişken ve kapalıyken gereksiz mesaj yok.
+        if same || (self.last_discord.is_none() && want.is_none() && app_id.is_empty()) {
+            return;
+        }
+        self.last_discord = Some((app_id.clone(), want.clone()));
+        let _ = tx.send(discord::Msg::Set {
+            app_id,
+            activity: want,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::Body;
+    use crate::http::mock::MockHttp;
+    use crate::secrets::MemorySecrets;
+    use crate::tracker::tests::{np, track};
+
+    struct NoDiscord;
+    impl Connector for NoDiscord {
+        fn connect(&self) -> std::io::Result<Box<dyn discord::Pipe>> {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+
+    fn engine(http: Arc<MockHttp>, lb: bool) -> (Engine, Arc<Shared>) {
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::LISTENBRAINZ_ENABLED, &lb).unwrap();
+        let secrets = Arc::new(MemorySecrets::default());
+        secrets.set(ACCOUNT_LISTENBRAINZ, "TOKEN").unwrap();
+        let sh = Arc::new(Shared {
+            store,
+            http,
+            secrets,
+            flags: Mutex::default(),
+            discord: Default::default(),
+        });
+        (Engine::new(sh.clone(), None), sh)
+    }
+
+    fn play_secs(e: &mut Engine, secs: u64, now: i64) {
+        for s in 1..=secs {
+            e.on_position(s * 1000, None, now);
+        }
+    }
+
+    fn json_body(r: crate::http::HttpRequest) -> String {
+        match r.body {
+            Body::Json(s) => s,
+            _ => panic!("JSON bekleniyordu"),
+        }
+    }
+
+    fn queue_n(sh: &Shared, n: i64) {
+        for i in 0..n {
+            let s = Scrobble {
+                track: ScrobbleTrack {
+                    title: format!("T{i}"),
+                    artists: vec!["A".into()],
+                    album: None,
+                    duration_ms: None,
+                },
+                listened_at: 1000 + i,
+            };
+            sh.store
+                .scrobble_enqueue(
+                    PROVIDER_LB,
+                    &serde_json::to_string(&s).unwrap(),
+                    s.listened_at,
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn listen_rule_flows_to_listenbrainz_single() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), true);
+        e.on_now_playing(
+            &np(
+                Some(track("a", Some(200_000))),
+                PlaybackState::Playing,
+                false,
+            ),
+            1000,
+        );
+        assert_eq!(http.count(), 1);
+        assert!(json_body(http.req(0)).contains("playing_now"));
+        play_secs(&mut e, 29, 1030);
+        assert_eq!(http.count(), 1);
+        play_secs(&mut e, 30, 1030);
+        assert_eq!(http.count(), 2);
+        let body = json_body(http.req(1));
+        assert!(body.contains("\"single\"") && body.contains("\"listened_at\":1000"));
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+    }
+
+    #[test]
+    fn disabled_queues_nothing() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), false);
+        e.on_now_playing(
+            &np(
+                Some(track("a", Some(100_000))),
+                PlaybackState::Playing,
+                false,
+            ),
+            0,
+        );
+        play_secs(&mut e, 40, 40);
+        assert_eq!(http.count(), 0);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+    }
+
+    #[test]
+    fn offline_queue_backs_off_then_drains_in_batches() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), true);
+        queue_n(&sh, 120);
+        http.push_err();
+        e.flush_all(5000);
+        assert_eq!(http.count(), 1);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 120);
+        // Backed off: not due again until 30 s later.
+        assert!(
+            sh.store
+                .scrobble_due(PROVIDER_LB, 5029, 50)
+                .unwrap()
+                .is_empty()
+        );
+        let due = sh.store.scrobble_due(PROVIDER_LB, 5030, 50).unwrap();
+        assert_eq!(due.len(), 50);
+        assert_eq!(due[0].attempts, 1);
+        // Back online: 50 + 50 + 20.
+        e.flush_all(5030);
+        assert_eq!(http.count(), 1 + 3);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+    }
+
+    #[test]
+    fn auth_failure_pauses_and_rejected_batch_is_split() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), true);
+        queue_n(&sh, 2);
+        http.push(401, "{}");
+        e.flush_all(10);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 2);
+        assert!(sh.flag(|f| f.lb_auth_failed));
+        e.flush_all(11);
+        assert_eq!(http.count(), 1);
+        sh.flags().lb_auth_failed = false;
+        // Batch rejected (400), then item 0 rejected, item 1 accepted.
+        http.push(400, "{}");
+        http.push(400, "{}");
+        http.push(200, "{}");
+        e.flush_all(12);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+        assert_eq!(http.count(), 4);
+    }
+
+    #[test]
+    fn discord_presence_follows_playback_and_settings() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http, false);
+        let (tx, rx) = mpsc::channel();
+        e.discord = Some(tx);
+        sh.store.set(keys::DISCORD_ENABLED, &true).unwrap();
+        sh.store
+            .set(keys::DISCORD_APP_ID, &"123456789012345678".to_string())
+            .unwrap();
+        e.refresh_settings(100, true);
+        let t = np(
+            Some(track("a", Some(200_000))),
+            PlaybackState::Playing,
+            false,
+        );
+        e.on_now_playing(&t, 100);
+        let got = rx.try_iter().last().unwrap();
+        let discord::Msg::Set {
+            activity: Some(a), ..
+        } = got
+        else {
+            panic!("etkinlik bekleniyordu")
+        };
+        assert_eq!((a.start, a.end), (Some(100), Some(300)));
+        // Pause with show_when_paused=false clears.
+        e.on_now_playing(
+            &np(
+                Some(track("a", Some(200_000))),
+                PlaybackState::Paused,
+                false,
+            ),
+            105,
+        );
+        let discord::Msg::Set { activity, .. } = rx.try_iter().last().unwrap() else {
+            panic!()
+        };
+        assert!(activity.is_none());
+        // ...and shows without timestamps when enabled.
+        sh.store.set(keys::DISCORD_SHOW_WHEN_PAUSED, &true).unwrap();
+        e.refresh_settings(200, true);
+        let discord::Msg::Set {
+            activity: Some(a), ..
+        } = rx.try_iter().last().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(a.start, None);
+        // Disabling clears and releases.
+        sh.store.set(keys::DISCORD_ENABLED, &false).unwrap();
+        e.refresh_settings(300, true);
+        let discord::Msg::Set { app_id, activity } = rx.try_iter().last().unwrap() else {
+            panic!()
+        };
+        assert!(app_id.is_empty() && activity.is_none());
+    }
+
+    #[test]
+    fn status_reports_turkish_states() {
+        let http = Arc::new(MockHttp::default());
+        let store = Store::open_in_memory().unwrap();
+        let svc = Integrations::start_with(
+            store.clone(),
+            http,
+            Arc::new(MemorySecrets::default()),
+            Arc::new(NoDiscord),
+        );
+        let st = svc.status();
+        assert_eq!(st.listenbrainz.state, LinkState::Disabled);
+        assert_eq!(st.discord.state, DiscordLink::Disabled);
+        store.set(keys::LASTFM_ENABLED, &true).unwrap();
+        store.set(keys::DISCORD_ENABLED, &true).unwrap();
+        let st = svc.status();
+        assert_eq!(st.lastfm.state, LinkState::NotConfigured);
+        assert!(st.lastfm.message.contains("yapılandırılmadı"));
+        assert_eq!(st.discord.state, DiscordLink::NotConfigured);
+    }
+
+    #[test]
+    fn lastfm_not_configured_without_user_key() {
+        let http = Arc::new(MockHttp::default());
+        let store = Store::open_in_memory().unwrap();
+        let svc = Integrations::start_with(
+            store,
+            http.clone(),
+            Arc::new(MemorySecrets::default()),
+            Arc::new(NoDiscord),
+        );
+        assert!(svc.lastfm_begin_auth().is_err());
+        assert_eq!(http.count(), 0);
+        svc.set_lastfm_credentials("key", "secret").unwrap();
+        http.push(200, r#"{"token":"t"}"#);
+        let r = svc.lastfm_begin_auth().unwrap();
+        assert!(r.url.contains("token=t"));
+    }
+}
