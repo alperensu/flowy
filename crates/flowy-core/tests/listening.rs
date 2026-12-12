@@ -110,6 +110,7 @@ impl Rig {
             .send(PlayerEvent::Position {
                 ms: marker_ms,
                 duration_ms: Some(200_000),
+                seek_gen: 0,
             })
             .unwrap();
         self.wait_event(

@@ -9,7 +9,9 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
 use crate::cache::{AudioCache, CacheKey};
-use crate::decoder::{DecodeError, TrackSource};
+use crate::decoder::{DecodeError, SourceOptions, TrackSource};
+use crate::eq::{EqParams, Equalizer};
+use crate::fade::VolumeFade;
 use crate::gain::volume_curve;
 use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::Output;
@@ -27,8 +29,11 @@ pub enum PlayerCommand {
         start_ms: u64,
         autoplay: bool,
     },
+    /// Puts the next track into the preload slot (replacing what was there). `id` is the
+    /// caller's non-zero tag for this preload; every event about the slot echoes it.
     Preload {
         stream: AudioStream,
+        id: u64,
     },
     /// Like `Load`, read through the disk cache entry of `key` (needs `EngineConfig::cache`).
     /// A complete entry plays without any network request (`stream.url` is then unused).
@@ -38,10 +43,11 @@ pub enum PlayerCommand {
         start_ms: u64,
         autoplay: bool,
     },
-    /// Like `Preload`, through the disk cache.
+    /// Like `Preload`, through the disk cache (same `id` echoes).
     PreloadCached {
         stream: AudioStream,
         key: CacheKey,
+        id: u64,
     },
     /// Fetches the start of an upcoming track into the cache (or just warms the connection
     /// to its host when `key` is `None` or caching is off). Never affects playback.
@@ -58,6 +64,8 @@ pub enum PlayerCommand {
         stream: AudioStream,
         key: CacheKey,
     },
+    /// Empties the preload slots. The slot-0 preload is reported with `PreloadDropped`,
+    /// except a track already crossfading in: it is committed and kept.
     ClearPreload,
     Play,
     Pause,
@@ -69,6 +77,31 @@ pub enum PlayerCommand {
     SetVolume(f32),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
+    /// Equalizer curve; flat means bypass. Changes are smoothed.
+    SetEqualizer(EqParams),
+    /// "Şarkı başındaki sessizliği atla": cuts the silence at the very start of a track
+    /// (≥1.5 s, at most 10 s; peak ≤ −70 dBFS and RMS ≤ −80 dBFS). Nothing after the first
+    /// audible moment is touched, so durations and track ends stay as reported.
+    SetSkipSilence(bool),
+    /// Sleep timer: fades the output to silence (the user's volume is untouched). The fade
+    /// is `total_ms` long and positioned so that `left_ms` of playback remain; sending it
+    /// again (e.g. after a seek) re-positions it. With `pause_when_done` the engine pauses
+    /// itself once silent and emits `FadeFinished`; otherwise it holds silence.
+    FadeOut {
+        left_ms: u32,
+        total_ms: u32,
+        pause_when_done: bool,
+    },
+    /// Ends a fade: the gain comes back to normal over 400 ms of playback.
+    CancelFade,
+    /// End-of-track sleep timer: no next track is mixed in (the preload slot is cleared and
+    /// further `Preload`s fail with `PreloadFailed`); playback stops at the end.
+    ///
+    /// Turning it on emits `PreloadDropped` when the next slot was emptied (with id 0 when it
+    /// was already empty). The one exception is a crossfade already in progress: the incoming
+    /// track is then effectively the current one, it keeps playing, nothing is emitted and
+    /// the stop applies at *its* end (the outgoing track is neither flushed nor re-opened).
+    SetStopAfterCurrent(bool),
     Stop,
 }
 
@@ -89,12 +122,17 @@ pub enum PlayerEvent {
     Position {
         ms: u64,
         duration_ms: Option<u64>,
+        /// Bumped by every seek (also one requested while loading): a position with a newer
+        /// generation than the last one seen is the first after a jump.
+        seek_gen: u64,
     },
     /// The first position after the engine applied a tracked seek.
     PositionAfterSeek {
         id: u64,
         ms: u64,
         duration_ms: Option<u64>,
+        /// As in `Position` (the tracked seek bumped it).
+        seek_gen: u64,
     },
     NearEnd {
         remaining_ms: u64,
@@ -111,8 +149,26 @@ pub enum PlayerEvent {
     DeviceChanged,
     /// Playback of the current track failed; the engine is stopped.
     Error(String),
-    /// The preloaded (next) stream failed to open or decode; the current track is unaffected.
-    PreloadFailed(String),
+    /// The preload `id` was refused (a crossfade is running, or the end-of-track stop is
+    /// on) or its stream failed to open or decode; the current track is unaffected.
+    PreloadFailed {
+        id: u64,
+        reason: String,
+    },
+    /// The engine discarded the preload `id` itself (end-of-track stop, or a seek or device
+    /// change cancelled the crossfade into it): nothing is wrong with its stream. Id 0: the
+    /// slot was already empty.
+    PreloadDropped {
+        id: u64,
+    },
+    /// The crossfade into the preload `id` began: from now on that track is committed (a
+    /// later `Preload` is refused) until its `TrackEnded`-announced take-over or a
+    /// `PreloadDropped`.
+    CrossfadeStarted {
+        id: u64,
+    },
+    /// A `FadeOut` with `pause_when_done` reached silence and the engine paused.
+    FadeFinished,
 }
 
 #[derive(Clone)]
@@ -209,15 +265,29 @@ struct Engine {
     prime_rx: Receiver<(u64, Option<RangeReader>)>,
     primes: [Option<Priming>; 2],
     out: Option<Output>,
+    /// Tests only: no output device; positions are reported as if nothing were queued.
+    headless: bool,
     device_retry_at: Option<Instant>,
     mixer: Mixer<TrackSource>,
     buf: Vec<f32>,
     state: PlaybackState,
     volume: f32,
     normalize: bool,
+    skip_silence: bool,
+    eq: Equalizer,
+    fade: VolumeFade,
+    /// Fade gain last written to the output volume.
+    applied_fade: f32,
+    fade_tick: Instant,
+    pause_after_fade: bool,
+    stop_after_current: bool,
+    /// Seek generation carried by `Position` events.
+    seek_gen: u64,
     token_counter: u64,
     current_token: u64,
     next_token: u64,
+    /// Caller id of the track in (or opening for) the next slot; 0 when the slot is empty.
+    next_id: u64,
     loading_current: bool,
     load_autoplay: bool,
     load_start_ms: u64,
@@ -225,7 +295,9 @@ struct Engine {
     crossfade_ms: u32,
     /// Frames written to the ring since the last flush; with `ends` it dates TrackEnded events.
     produced: u64,
-    ends: VecDeque<u64>,
+    /// `(boundary, id)`: where a track ended in the ring, and the preload id that took over
+    /// there (0: none).
+    ends: VecDeque<(u64, u64)>,
     last_position: Instant,
     near_end_sent: bool,
     buffering: bool,
@@ -238,9 +310,22 @@ impl Engine {
         ev_tx: Sender<PlayerEvent>,
         out: Output,
     ) -> Self {
+        let (rate, ch) = (out.rate, out.channels);
+        Self::with_output(cfg, cmd_rx, ev_tx, Some(out), rate, ch)
+    }
+
+    fn with_output(
+        cfg: EngineConfig,
+        cmd_rx: Receiver<PlayerCommand>,
+        ev_tx: Sender<PlayerEvent>,
+        out: Option<Output>,
+        rate: u32,
+        ch: usize,
+    ) -> Self {
         let (load_tx, load_rx) = unbounded();
         let (prime_tx, prime_rx) = unbounded();
-        let mixer = Mixer::new(out.rate, out.channels);
+        let mixer = Mixer::new(rate, ch);
+        let eq = Equalizer::new(rate, ch);
         Engine {
             cfg,
             client: shared_client(),
@@ -251,16 +336,26 @@ impl Engine {
             prime_tx,
             prime_rx,
             primes: Default::default(),
-            out: Some(out),
+            out,
+            headless: false,
             device_retry_at: None,
             mixer,
             buf: Vec::new(),
             state: PlaybackState::Stopped,
             volume: 1.0,
             normalize: false,
+            skip_silence: false,
+            eq,
+            fade: VolumeFade::new(),
+            applied_fade: 1.0,
+            fade_tick: Instant::now(),
+            pause_after_fade: false,
+            stop_after_current: false,
+            seek_gen: 0,
             token_counter: 0,
             current_token: 0,
             next_token: 0,
+            next_id: 0,
             loading_current: false,
             load_autoplay: false,
             load_start_ms: 0,
@@ -308,6 +403,7 @@ impl Engine {
             }
             self.emit_ended();
             self.emit_periodic();
+            self.update_fade();
             if idle {
                 let busy =
                     self.state == PlaybackState::Playing || self.loading_current || self.buffering;
@@ -342,10 +438,30 @@ impl Engine {
         }
     }
 
+    /// Reports the track ends still queued for the device, in order: their audio is being
+    /// discarded (seek, device change), so the listener has moved past them. A `Load` or
+    /// `Stop` drops them instead: the caller already left those tracks.
+    fn report_pending_ends(&mut self) {
+        while self.ends.pop_front().is_some() {
+            self.end_heard();
+        }
+    }
+
+    /// A track end was reached for the listener (popped from `ends`): report it; with nothing
+    /// left to play the engine is stopped (Play then needs a new Load).
+    fn end_heard(&mut self) {
+        self.emit(PlayerEvent::TrackEnded);
+        self.near_end_sent = false;
+        if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
+            self.set_state(PlaybackState::Stopped);
+        }
+    }
+
     fn flush_output(&mut self) {
         if let Some(o) = &mut self.out {
             o.flush();
         }
+        self.eq.reset();
         self.produced = 0;
         self.ends.clear();
     }
@@ -368,10 +484,13 @@ impl Engine {
         self.token_counter += 1;
         let token = self.token_counter;
         let device = self.dev_format();
-        let (client, rewriter, normalize, tx) = (
+        let opts = SourceOptions {
+            normalize: self.normalize,
+            skip_silence: self.skip_silence,
+        };
+        let (client, rewriter, tx) = (
             self.client.clone(),
             self.cfg.rewriter.clone(),
-            self.normalize,
             self.load_tx.clone(),
         );
         let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
@@ -380,7 +499,7 @@ impl Engine {
         }
         std::thread::spawn(move || {
             let result = TrackSource::open_with_reader(
-                client, stream, rewriter, device, start_ms, normalize, entry, reader,
+                client, stream, rewriter, device, start_ms, opts, entry, reader,
             );
             let _ = tx.send(Loaded {
                 token,
@@ -397,6 +516,7 @@ impl Engine {
         self.mixer.set_current(None);
         self.mixer.set_next(None);
         self.next_token = 0;
+        self.next_id = 0;
         self.primes[0] = None;
         self.pending_seek = None;
         self.flush_output();
@@ -466,22 +586,62 @@ impl Engine {
         }
     }
 
+    /// Empties both preload slots silently (Load, Stop and expiry: the caller resets its own
+    /// preload records then).
     fn clear_preload(&mut self) {
         self.mixer.set_next(None);
         self.next_token = 0;
+        self.next_id = 0;
         self.primes = Default::default();
     }
 
-    /// Schedules `stream` as the next track: primed first, opened near the handover.
-    fn preload(&mut self, stream: AudioStream, key: Option<CacheKey>) {
+    /// `ClearPreload`: empties the preload slots and reports the dropped slot-0 preload with
+    /// `PreloadDropped`. A track already crossfading in is committed: it is kept (nothing is
+    /// reported) and still plays next.
+    fn clear_preload_requested(&mut self) {
+        self.primes[1] = None;
+        if self.mixer.is_fading() {
+            return;
+        }
+        self.mixer.set_next(None);
+        self.next_token = 0;
+        self.primes[0] = None;
+        let id = std::mem::take(&mut self.next_id);
+        if id != 0 {
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
+    }
+
+    /// Schedules `stream` as the next track (preload `id`): primed first, opened near the
+    /// handover. Refused while the end-of-track stop is on or a crossfade is running.
+    fn preload(&mut self, stream: AudioStream, key: Option<CacheKey>, id: u64) {
+        if self.stop_after_current {
+            self.emit(PlayerEvent::PreloadFailed {
+                id,
+                reason: "stop after the current track".into(),
+            });
+            return;
+        }
+        if self.mixer.is_fading() {
+            // The next track is already crossfading in: never replace it mid-fade.
+            self.emit(PlayerEvent::PreloadFailed {
+                id,
+                reason: "a crossfade is in progress".into(),
+            });
+            return;
+        }
         self.mixer.set_next(None);
         self.next_token = 0;
         if self.mixer.current().is_some() || self.loading_current {
+            self.next_id = id;
             self.prime(stream, key, 0);
         } else {
-            self.emit(PlayerEvent::PreloadFailed(
-                "current track already ended".into(),
-            ));
+            self.next_id = 0;
+            self.primes[0] = None;
+            self.emit(PlayerEvent::PreloadFailed {
+                id,
+                reason: "current track already ended".into(),
+            });
         }
     }
 
@@ -498,8 +658,8 @@ impl Engine {
                 start_ms,
                 autoplay,
             } => self.load(stream, Some(key), start_ms, autoplay),
-            PlayerCommand::Preload { stream } => self.preload(stream, None),
-            PlayerCommand::PreloadCached { stream, key } => self.preload(stream, Some(key)),
+            PlayerCommand::Preload { stream, id } => self.preload(stream, None, id),
+            PlayerCommand::PreloadCached { stream, key, id } => self.preload(stream, Some(key), id),
             PlayerCommand::Prefetch { stream, key } => {
                 let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
                 let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
@@ -511,8 +671,13 @@ impl Engine {
             }
             PlayerCommand::Prime { stream } => self.prime(stream, None, 1),
             PlayerCommand::PrimeCached { stream, key } => self.prime(stream, Some(key), 1),
-            PlayerCommand::ClearPreload => self.clear_preload(),
+            PlayerCommand::ClearPreload => self.clear_preload_requested(),
             PlayerCommand::Play => {
+                if self.fade.is_finished() {
+                    // Played again after a sleep fade: come back smoothly.
+                    self.fade.cancel();
+                    self.pause_after_fade = false;
+                }
                 if self.mixer.current().is_some() || self.loading_current {
                     if self.loading_current {
                         self.load_autoplay = true;
@@ -531,10 +696,37 @@ impl Engine {
             PlayerCommand::SeekTracked { ms, id } => self.seek(ms, Some(id)),
             PlayerCommand::SetVolume(v) => {
                 self.volume = v;
-                if let Some(o) = &self.out {
-                    o.shared
-                        .volume
-                        .store(volume_curve(v).to_bits(), Ordering::Relaxed);
+                self.store_volume();
+            }
+            PlayerCommand::SetEqualizer(p) => self.eq.set_params(p),
+            PlayerCommand::SetSkipSilence(on) => {
+                self.skip_silence = on;
+                if let Some(s) = self.mixer.current_mut() {
+                    s.set_skip_silence(on);
+                }
+                if let Some(s) = self.mixer.next_mut() {
+                    s.set_skip_silence(on);
+                }
+            }
+            PlayerCommand::FadeOut {
+                left_ms,
+                total_ms,
+                pause_when_done,
+            } => {
+                self.fade_tick = Instant::now();
+                self.fade.start_out(total_ms, left_ms);
+                self.pause_after_fade = pause_when_done;
+                self.store_volume();
+            }
+            PlayerCommand::CancelFade => {
+                self.fade_tick = Instant::now();
+                self.fade.cancel();
+                self.pause_after_fade = false;
+            }
+            PlayerCommand::SetStopAfterCurrent(on) => {
+                self.stop_after_current = on;
+                if on {
+                    self.drop_next_track();
                 }
             }
             PlayerCommand::SetCrossfadeMs(ms) => {
@@ -562,7 +754,52 @@ impl Engine {
         }
     }
 
+    /// End-of-track timer: makes sure nothing of the next track is heard. Drops the preload
+    /// slot and also audio of the next track already mixed into the output ring, and reports
+    /// it with `PreloadDropped`. A running crossfade is left alone: its incoming track is
+    /// effectively the current one and the stop applies at its end.
+    fn drop_next_track(&mut self) {
+        if self.mixer.is_fading() {
+            return;
+        }
+        self.next_token = 0;
+        self.primes[0] = None;
+        // The slot's track and any track that already took over in the ring (not heard yet).
+        let mut dropped: Vec<u64> = self
+            .ends
+            .iter()
+            .map(|e| e.1)
+            .filter(|&id| id != 0)
+            .collect();
+        if self.next_id != 0 {
+            dropped.push(self.next_id);
+        }
+        self.next_id = 0;
+        if dropped.is_empty() {
+            dropped.push(0);
+        }
+        for id in dropped {
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
+        if !self.ends.is_empty() {
+            // The mixer already switched to the next track, the listener has not reached it
+            // yet: drop it and end the heard track now (its last ≤0.3 s are skipped).
+            let pending = self.ends.len();
+            self.mixer.set_current(None);
+            self.mixer.set_next(None);
+            self.flush_output();
+            for _ in 0..pending {
+                self.emit(PlayerEvent::TrackEnded);
+            }
+            self.near_end_sent = false;
+            self.set_state(PlaybackState::Stopped);
+        } else {
+            self.mixer.set_next(None);
+        }
+    }
+
     fn seek(&mut self, ms: u64, id: Option<u64>) {
+        self.seek_gen += 1;
         if self.loading_current {
             self.load_start_ms = ms;
             self.pending_seek = id;
@@ -571,15 +808,30 @@ impl Engine {
         if self.mixer.current().is_none() {
             return;
         }
-        self.mixer.cancel_crossfade();
+        let dropped = self.mixer.cancel_crossfade();
         self.pending_seek = id;
         if let Some(s) = self.mixer.current_mut() {
             s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
         }
+        // Ends still queued (the mixer already moved on) come before the new position.
+        self.report_pending_ends();
         self.flush_output();
         self.near_end_sent = false;
         self.set_buffering(true);
         self.emit_position();
+        if dropped {
+            // After the new position, so the drop is judged against where playback now is.
+            let id = std::mem::take(&mut self.next_id);
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
+    }
+
+    /// Aborts a running crossfade; the dropped incoming track is reported.
+    fn cancel_crossfade(&mut self) {
+        if self.mixer.cancel_crossfade() {
+            let id = std::mem::take(&mut self.next_id);
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
     }
 
     fn set_buffering(&mut self, on: bool) {
@@ -604,6 +856,8 @@ impl Engine {
         }
         match l.result {
             Ok(mut src) => {
+                // The setting may have changed while the source was opening.
+                src.set_skip_silence(self.skip_silence);
                 let (rate, ch) = self.dev_format();
                 if src.format() != (rate, ch) {
                     let p = src.position_ms();
@@ -630,7 +884,13 @@ impl Engine {
                 self.emit(PlayerEvent::Error(e.to_string()));
                 self.set_state(PlaybackState::Stopped);
             }
-            Err(e) => self.emit(PlayerEvent::PreloadFailed(e.to_string())),
+            Err(e) => {
+                let id = std::mem::take(&mut self.next_id);
+                self.emit(PlayerEvent::PreloadFailed {
+                    id,
+                    reason: e.to_string(),
+                });
+            }
         }
     }
 
@@ -656,18 +916,16 @@ impl Engine {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
         }
-        match Output::open(
-            self.state == PlaybackState::Playing,
-            volume_curve(self.volume),
-        ) {
+        match Output::open(self.state == PlaybackState::Playing, self.output_gain()) {
             Ok(out) => {
                 let (rate, ch) = (out.rate, out.channels);
                 self.out = Some(out);
                 self.device_retry_at = None;
                 self.produced = 0;
-                self.ends.clear();
-                self.mixer.cancel_crossfade();
+                self.report_pending_ends();
+                self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
+                self.eq.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
                     let p = heard.map(|h| h.0).unwrap_or_else(|| s.position_ms());
                     s.reconfigure(rate, ch, p);
@@ -687,8 +945,11 @@ impl Engine {
     /// Position the listener actually hears: source read position minus what is still queued.
     fn heard_position(&self) -> Option<(u64, Option<u64>)> {
         let cur = self.mixer.current()?;
-        let out = self.out.as_ref()?;
-        let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
+        let queued_ms = match &self.out {
+            Some(out) => out.queued_frames() * 1000 / out.rate as u64,
+            None if self.headless => 0,
+            None => return None,
+        };
         Some((
             cur.position_ms().saturating_sub(queued_ms),
             cur.duration_ms(),
@@ -710,8 +971,28 @@ impl Engine {
             return 0;
         }
         self.buf.resize(frames * ch, 0.0);
+        let had_next = self.mixer.has_next();
         let res = self.mixer.mix(&mut self.buf);
+        if self.mixer.take_crossfade_started() && self.next_id != 0 {
+            let _ = self
+                .ev_tx
+                .send(PlayerEvent::CrossfadeStarted { id: self.next_id });
+        }
+        // Priming gate: no playable next track at the handover; reported below as
+        // `PreloadFailed` with the slot's id.
+        let missed = preload_missed(
+            &res,
+            self.mixer.current().is_some(),
+            self.next_token != 0 || self.primes[0].is_some(),
+        );
+        // The next track took over (crossfade or gapless): tag the end where it happened. An
+        // unprimed next track was dropped by the mixer instead (`missed`).
+        let mut took_over = 0;
+        if had_next && !self.mixer.has_next() && !res.next_unprimed {
+            took_over = std::mem::take(&mut self.next_id);
+        }
         let written = res.samples / ch;
+        self.eq.process(&mut self.buf[..res.samples]);
         out.write(&self.buf[..res.samples]);
         self.produced += written as u64;
         let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
@@ -721,18 +1002,17 @@ impl Engine {
             self.set_buffering(false);
         }
         for _ in 0..res.ended {
-            self.ends.push_back(self.produced);
+            self.ends
+                .push_back((self.produced, std::mem::take(&mut took_over)));
         }
-        if preload_missed(
-            &res,
-            self.mixer.current().is_some(),
-            self.next_token != 0 || self.primes[0].is_some(),
-        ) {
+        if missed {
             self.next_token = 0;
             // Keep a completed chunk available for an ordinary Load after TrackEnded.
-            self.emit(PlayerEvent::PreloadFailed(
-                "next track was not ready at handover".into(),
-            ));
+            let id = std::mem::take(&mut self.next_id);
+            self.emit(PlayerEvent::PreloadFailed {
+                id,
+                reason: "next track was not ready at handover".into(),
+            });
         }
         match res.failure {
             Some(SourceFailure::Expired { at_ms }) => {
@@ -756,16 +1036,50 @@ impl Engine {
     fn emit_ended(&mut self) {
         let Some(out) = &self.out else { return };
         let consumed = self.produced.saturating_sub(out.queued_frames());
-        while let Some(&boundary) = self.ends.front() {
+        while let Some(&(boundary, _)) = self.ends.front() {
             if consumed < boundary || self.state != PlaybackState::Playing {
                 break;
             }
             self.ends.pop_front();
-            self.emit(PlayerEvent::TrackEnded);
-            self.near_end_sent = false;
-            if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
-                self.set_state(PlaybackState::Stopped);
-            }
+            self.end_heard();
+        }
+    }
+
+    /// User volume (perceptual curve) times the sleep-timer fade.
+    fn output_gain(&self) -> f32 {
+        volume_curve(self.volume) * self.fade.gain()
+    }
+
+    fn store_volume(&mut self) {
+        self.applied_fade = self.fade.gain();
+        let g = self.output_gain();
+        if let Some(o) = &self.out {
+            o.shared.volume.store(g.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Advances the sleep fade by the playback time since the last call (it holds while
+    /// paused or buffering) and pushes the gain to the audio callback, which ramps to it.
+    fn update_fade(&mut self) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.fade_tick);
+        self.fade_tick = now;
+        if self.fade.is_idle() {
+            return;
+        }
+        if self.state == PlaybackState::Playing && !self.buffering {
+            self.fade.advance(dt.as_secs_f64() * 1000.0);
+        }
+        if self.fade.gain() != self.applied_fade {
+            self.store_volume();
+        }
+        if self.pause_after_fade && self.fade.is_finished() && self.state == PlaybackState::Playing
+        {
+            // Silent now: the pause cannot be heard.
+            self.pause_after_fade = false;
+            self.load_autoplay = false;
+            self.set_state(PlaybackState::Paused);
+            self.emit(PlayerEvent::FadeFinished);
         }
     }
 
@@ -776,8 +1090,13 @@ impl Engine {
                     id,
                     ms,
                     duration_ms,
+                    seek_gen: self.seek_gen,
                 },
-                None => PlayerEvent::Position { ms, duration_ms },
+                None => PlayerEvent::Position {
+                    ms,
+                    duration_ms,
+                    seek_gen: self.seek_gen,
+                },
             };
             self.emit(event);
             self.last_position = Instant::now();
@@ -811,8 +1130,14 @@ fn preload_missed(res: &MixResult, has_current: bool, next_pending: bool) -> boo
 }
 
 #[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_common;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decoder::SourceOptions;
+    use test_common::{Behavior, fixture, serve, stream};
 
     #[test]
     fn unprimed_next_at_the_boundary_is_a_preload_failure() {
@@ -841,5 +1166,107 @@ mod tests {
     #[test]
     fn ordinary_mixing_is_not_a_preload_failure() {
         assert!(!preload_missed(&MixResult::default(), true, true));
+    }
+
+    /// An engine without an output device, with a real (local HTTP) track as current.
+    fn headless_with_current() -> (Engine, Receiver<PlayerEvent>, test_common::TestServer) {
+        let body = fixture();
+        let srv = serve(body.clone(), Behavior::Normal);
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        let src = TrackSource::open_with(
+            shared_client(),
+            stream(srv.url("/tone.m4a"), Some(body.len() as u64)),
+            Arc::new(NoRewrite),
+            48_000,
+            2,
+            0,
+            SourceOptions {
+                normalize: false,
+                skip_silence: false,
+            },
+        )
+        .expect("open fixture");
+        e.mixer.set_current(Some(src));
+        e.state = PlaybackState::Playing;
+        (e, ev_rx, srv)
+    }
+
+    #[test]
+    fn a_seek_reports_a_pending_track_end_before_the_new_position() {
+        let (mut e, rx, _srv) = headless_with_current();
+        // The mixer already moved on to the incoming track (current); the end of the
+        // outgoing one still waits in the output ring, not heard yet.
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Seek(1_000));
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        let ended: Vec<usize> = evs
+            .iter()
+            .enumerate()
+            .filter(|(_, ev)| matches!(ev, PlayerEvent::TrackEnded))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ended.len(), 1, "{evs:?}");
+        let position = evs
+            .iter()
+            .position(|ev| matches!(ev, PlayerEvent::Position { seek_gen: 1, .. }))
+            .expect("position after the seek");
+        assert!(ended[0] < position, "{evs:?}");
+        assert!(e.ends.is_empty());
+        // Nothing is reported twice later on.
+        e.emit_ended();
+        assert!(
+            rx.try_iter()
+                .all(|ev| !matches!(ev, PlayerEvent::TrackEnded))
+        );
+    }
+
+    #[test]
+    fn a_discarded_last_track_end_stops_the_engine() {
+        // Device reopen after the last track was fully mixed: no current source, its end
+        // still queued for the lost device. Reported like a heard end, the engine stops.
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.state = PlaybackState::Playing;
+        e.ends.push_back((48_000, 0));
+        e.report_pending_ends();
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        assert_eq!(
+            evs,
+            [
+                PlayerEvent::TrackEnded,
+                PlayerEvent::State(PlaybackState::Stopped)
+            ]
+        );
+        assert_eq!(e.state, PlaybackState::Stopped);
+    }
+
+    #[test]
+    fn a_seek_reported_end_keeps_playing_the_current_track() {
+        let (mut e, rx, _srv) = headless_with_current();
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Seek(1_000));
+        assert!(
+            rx.try_iter()
+                .all(|ev| ev != PlayerEvent::State(PlaybackState::Stopped))
+        );
+        assert_eq!(e.state, PlaybackState::Playing);
+    }
+
+    #[test]
+    fn stop_drops_pending_track_ends() {
+        let (mut e, rx, _srv) = headless_with_current();
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Stop);
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        assert!(
+            !evs.iter().any(|ev| matches!(ev, PlayerEvent::TrackEnded)),
+            "{evs:?}"
+        );
+        assert!(e.ends.is_empty());
     }
 }

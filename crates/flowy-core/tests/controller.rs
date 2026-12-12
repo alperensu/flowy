@@ -76,6 +76,7 @@ impl Rig {
                 .send(PlayerEvent::Position {
                     ms,
                     duration_ms: Some(100_000),
+                    seek_gen: 0,
                 })
                 .unwrap();
             ms += 1000;
@@ -120,7 +121,7 @@ fn near_end_preloads_the_next_track() {
         .sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     match c {
-        PlayerCommand::Preload { stream } => assert_eq!(stream.url, "https://fake/b.m4a"),
+        PlayerCommand::Preload { stream, .. } => assert_eq!(stream.url, "https://fake/b.m4a"),
         _ => unreachable!(),
     }
 }
@@ -266,6 +267,7 @@ fn history_is_recorded_after_half_of_a_short_track() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(20_000),
+                seek_gen: 0,
             })
             .unwrap();
         ms += 1000;
@@ -301,6 +303,7 @@ fn seeking_does_not_count_as_listening() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(1_000_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -358,6 +361,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 5_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -371,6 +375,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 1_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -548,6 +553,7 @@ fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
         .send(PlayerEvent::Position {
             ms: 0,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| matches!(e, CoreEvent::Position { ms: 0, .. }));
@@ -573,7 +579,10 @@ fn preload_failure_does_not_skip_the_current_track() {
     r.sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     r.player
-        .send(PlayerEvent::PreloadFailed("bad".into()))
+        .send(PlayerEvent::PreloadFailed {
+            id: 1,
+            reason: "bad".into(),
+        })
         .unwrap();
     // The same ordered channel guarantees the failure was handled before TrackEnded.
     r.player.send(PlayerEvent::TrackEnded).unwrap();
@@ -607,6 +616,7 @@ fn old_track_positions_do_not_reset_the_skip_cap() {
             .send(PlayerEvent::Position {
                 ms: ms * 100,
                 duration_ms: Some(100_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -680,7 +690,7 @@ fn expiry_reload_drops_an_in_flight_preload() {
 }
 
 #[test]
-fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
+fn end_of_track_timer_set_after_preload_drops_it_and_stops_after_the_track() {
     let r = rig();
     r.play(&["a", "b"]);
     r.sink
@@ -696,13 +706,20 @@ fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
     r.wait_event("timer", |e| {
         matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
     });
+    // The engine is told not to mix in the next track (its preload slot is cleared).
+    r.sink.wait_for("stop after current", |c| {
+        matches!(c, PlayerCommand::SetStopAfterCurrent(true))
+    });
+    // (The rig's sink answers like the engine: `PreloadFailed`, no crossfade was running.)
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
-    r.wait_event("b paused", |e| {
-        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused
+    // b is selected but not loaded: Play loads it.
+    r.wait_event("b selected, stopped", |e| {
+        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped
             && n.track.as_ref().is_some_and(|t| t.id == "b"))
     });
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
 }
 
 #[test]
@@ -725,6 +742,7 @@ fn rapid_double_next_with_a_single_buffering_event_still_delivers_events() {
         .send(PlayerEvent::Position {
             ms: 7_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("position of c", |e| {
@@ -1462,6 +1480,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
         .send(PlayerEvent::Position {
             ms: 1000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("initial position", |e| {
@@ -1485,6 +1504,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
             id: first,
             ms: 34_050,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("old seek position", |e| {
@@ -1496,6 +1516,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
             id: latest,
             ms: 40_050,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("latest seek position", |e| {
@@ -1535,7 +1556,7 @@ fn preload_toggle_drops_the_pending_result_and_restarts_near_end() {
         .send(AppCommand::SetPreload(PreloadMode::FirstChunk));
     r.sink.wait_for(
         "preload after enabling",
-        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+        |c| matches!(c, PlayerCommand::Preload { stream, .. } if stream.url.ends_with("/b.m4a")),
     );
     assert_eq!(r.audio.calls_for("b"), 2);
 }
@@ -1553,7 +1574,7 @@ fn smooth_preloads_the_next_track_and_primes_the_one_after_it() {
         .unwrap();
     r.sink.wait_for(
         "preload b",
-        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+        |c| matches!(c, PlayerCommand::Preload { stream, .. } if stream.url.ends_with("/b.m4a")),
     );
     r.sink.wait_for(
         "prime c",

@@ -110,6 +110,7 @@ impl Rig {
                 .send(PlayerEvent::Position {
                     ms,
                     duration_ms: Some(100_000),
+                    seek_gen: 0,
                 })
                 .unwrap();
             ms += 1000;
@@ -301,7 +302,7 @@ fn cached_preload_counts_as_a_play() {
         .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
         .unwrap();
     r.sink.wait_for("preload b", |c| {
-        matches!(c, PlayerCommand::PreloadCached { stream, key }
+        matches!(c, PlayerCommand::PreloadCached { stream, key, .. }
             if key.track_id == "b" && stream.url.is_empty())
     });
     let stem = CacheKey::new("fake", "b", "140").stem();
