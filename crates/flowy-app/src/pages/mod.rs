@@ -10,8 +10,8 @@ pub mod import;
 pub mod library;
 mod lyrics;
 mod playlist;
-mod prompts;
 mod profile_sync;
+mod prompts;
 pub mod search;
 pub mod settings;
 
