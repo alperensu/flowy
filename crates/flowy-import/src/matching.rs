@@ -317,8 +317,12 @@ fn is_plain_subtitle(sub: &str) -> bool {
 /// Near-equal titles: same main part, and any part present on only one side is a
 /// plain subtitle.
 pub fn titles_equal(a: &TitleParts, b: &TitleParts) -> bool {
-    if a.main.is_empty() || a.main != b.main {
+    if a.main.is_empty() {
         return false;
+    }
+    if a.main != b.main {
+        // "Eyşan Unutamıyorum" and "Eyşan (Unutamıyorum)": same words, different bracket.
+        return a.core() == b.core();
     }
     let only_a = a.subs.iter().filter(|s| !b.subs.contains(s));
     let only_b = b.subs.iter().filter(|s| !a.subs.contains(s));
@@ -513,6 +517,33 @@ pub fn query_for(src: &SourceTrack) -> String {
         q.push_str(a.trim());
     }
     q
+}
+
+/// Simplified searches tried after the first query found nothing confident: the title
+/// alone (an artist spelled differently on YouTube Music then does not hide the song),
+/// and the title with every listed artist. Duplicates of `primary` are left out.
+pub fn fallback_queries(src: &SourceTrack, primary: &str) -> Vec<String> {
+    let title_only = {
+        let mut q = query_for(&SourceTrack {
+            artists: vec![],
+            ..src.clone()
+        });
+        q.truncate(q.trim_end().len());
+        q
+    };
+    let mut out = vec![];
+    let mut push = |q: String| {
+        let q = q.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !q.is_empty() && q != primary && !out.contains(&q) {
+            out.push(q);
+        }
+    };
+    push(title_only.clone());
+    if src.artists.len() > 1 {
+        let names: Vec<&str> = src.artists.iter().take(3).map(|a| a.trim()).collect();
+        push(format!("{title_only} {}", names.join(" ")));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -830,5 +861,71 @@ mod tests {
             "Şımarık Tarkan"
         );
         assert_eq!(query_for(&src("(Intro)", &["A"], 1)), "(Intro) A");
+    }
+
+    #[test]
+    fn fallback_queries_are_simpler_and_distinct() {
+        let s = src("Şımarık (Remastered) - feat. X", &["Tarkan", "Ceza"], 200);
+        let primary = query_for(&s);
+        assert_eq!(primary, "Şımarık Tarkan");
+        let f = fallback_queries(&s, &primary);
+        assert_eq!(f, vec!["Şımarık", "Şımarık Tarkan Ceza"]);
+        // One artist: only the title-only query is added; never the primary again.
+        let one = src("Dudu", &["Tarkan"], 200);
+        assert_eq!(fallback_queries(&one, &query_for(&one)), vec!["Dudu"]);
+        let none = src("Dudu", &[], 200);
+        assert!(fallback_queries(&none, &query_for(&none)).is_empty());
+    }
+
+    #[test]
+    fn same_words_in_or_out_of_brackets_are_equal_titles() {
+        assert!(confident(
+            &src("Eyşan Unutamıyorum", &["Toygar Işıklı"], 161),
+            &yt("Eyşan (Unutamıyorum)", &["Toygar Işıklı"], 160)
+        ));
+        // A different bracket content is still a different song.
+        assert!(!confident(
+            &src("Eyşan", &["Toygar Işıklı"], 161),
+            &yt("Eyşan (Remix)", &["Toygar Işıklı"], 161)
+        ));
+    }
+
+    #[test]
+    fn re_upload_with_artist_only_in_title_stays_uncertain() {
+        // Deliberate precision choice (measured on the live sample: these are mostly
+        // right but unverifiable): offered as uncertain, never silently accepted.
+        let up = score(
+            &src("Alnının Yazısı", &["Gülşen"], 224),
+            &yt("Gülsen - Alnının Yazısı", &["9191godfather"], 223),
+        );
+        assert!(!is_confident(&up) && is_plausible(&up), "{up:?}");
+        let other = score(
+            &src("Geçti O Günler", &["POI"], 222),
+            &yt("Geçti O Günler", &["Mustafa Ceceli"], 222),
+        );
+        assert!(!is_confident(&other), "{other:?}");
+    }
+
+    #[test]
+    fn precision_guards_stay_in_place() {
+        // Live / remix / sped up versions are different recordings.
+        assert!(!confident(
+            &src("Dudu", &["Tarkan"], 274),
+            &yt("Dudu (Live)", &["Tarkan"], 274)
+        ));
+        assert!(!confident(
+            &src("Dudu", &["Tarkan"], 274),
+            &yt("Dudu (Sped Up)", &["Tarkan"], 274)
+        ));
+        // Right title and artist, wrong length: uncertain at best.
+        assert!(!confident(
+            &src("Çingenem", &["Ebru Gündeş"], 172),
+            &yt("Çingenem", &["Ebru Gündeş"], 191)
+        ));
+        // feat. credits and dotted/dotless i are ignored.
+        assert!(confident(
+            &src("IŞIK", &["Sezen Aksu", "Gülşen"], 200),
+            &yt("Işık (feat. Gülşen)", &["Sezen Aksu"], 201)
+        ));
     }
 }

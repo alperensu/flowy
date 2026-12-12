@@ -1866,6 +1866,7 @@ impl Controller {
         self.preloads.clear();
         self.preload_slot = None;
         self.incoming = None;
+        self.heard_successor = None;
     }
 
     /// The preload the engine will play after the current track, if any.
@@ -1978,6 +1979,7 @@ impl Controller {
                     | PlayerEvent::Position { .. }
                     | PlayerEvent::PositionAfterSeek { .. }
                     | PlayerEvent::NearEnd { .. }
+                    | PlayerEvent::TakeOver { .. }
                     | PlayerEvent::TrackEnded
                     | PlayerEvent::StreamExpired { .. }
                     | PlayerEvent::Error(_)
@@ -2217,12 +2219,23 @@ impl Controller {
         }
     }
 
+    /// Empties the engine's next slot after a hand-over left a preload there that the core no
+    /// longer tracks (it would play although the queue may drop it).
+    fn drop_stale_slot(&mut self, stale: Option<u64>) {
+        if stale.is_some() {
+            self.sink.send(PlayerCommand::ClearPreload);
+        }
+    }
+
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
         // What the engine moved on to (gapless or crossfade), whatever the queue says now.
         // The engine names the track that took over at this end; without that (no hand-over
         // record) fall back to the engine's next slot.
         let successor = self.heard_successor.take().or_else(|| self.engine_next());
+        // A different preload the engine still holds in its next slot (the old successor's own
+        // successor): `enter_current` forgets it, so the engine is told to drop it.
+        let stale_slot = self.preload_slot.filter(|id| Some(*id) != successor);
         let moved_on = successor.and_then(|id| self.preload_track(id)).cloned();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
@@ -2231,6 +2244,7 @@ impl Controller {
                 // playing and the timer applies to its end instead.
                 self.advance_to(t);
                 self.enter_current(false);
+                self.drop_stale_slot(stale_slot);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
                 return;
@@ -2257,6 +2271,7 @@ impl Controller {
             // A preloaded track is already playing in the engine (gapless or crossfade).
             self.advance_to(t);
             self.enter_current(false);
+            self.drop_stale_slot(stale_slot);
             return;
         }
         if self.queue.peek_next().is_none() {

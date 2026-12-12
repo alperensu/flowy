@@ -927,7 +927,7 @@ fn main() {
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
-    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs)));
+    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
         prefs.perf.image_cache.disk_bytes(),

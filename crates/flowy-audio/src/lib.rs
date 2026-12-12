@@ -10,6 +10,7 @@ pub mod gain;
 pub mod mixer;
 pub mod output;
 pub mod range_reader;
+pub mod realtime;
 pub mod silence;
 
 pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};

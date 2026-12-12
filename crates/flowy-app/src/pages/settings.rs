@@ -167,7 +167,8 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
 /// Kayıtlı ve etkin hareket seviyesini arayüze ve Rust zamanlayıcılarına yazar.
 pub fn apply_motion(ui: &AppWindow, stored: u8, follow_system: bool) {
     let system = crate::motion::system_animations();
-    let level = crate::motion::effective_level(stored, follow_system, system);
+    let light = ui.global::<Settings>().get_light_mode();
+    let level = crate::motion::effective_level(stored, follow_system, system, light);
     crate::motion::set_current(level);
     ui.global::<Settings>().set_motion_level(i32::from(level));
     let s = ui.global::<SettingsState>();
@@ -214,9 +215,9 @@ pub fn perf_from_ui(ui: &AppWindow) -> PerfSettings {
 }
 
 /// Bir alt ayar değişti: hazır ayar seçimi yeniden türetilir ("Özel"e kendiliğinden geçer).
-pub fn shell_prefs(p: &UiPrefs) -> crate::bridge::ShellPrefs {
+pub fn shell_prefs(p: &UiPrefs, light: bool) -> crate::bridge::ShellPrefs {
     crate::bridge::ShellPrefs {
-        background_px: p.perf.background_px(),
+        background_px: p.perf.effective(light).background_px(),
         accent_fixed: accent_fixed(&p.accent),
         pause_on_mute: p.pause_on_mute,
     }
