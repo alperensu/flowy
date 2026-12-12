@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, discordKacir, geriBildirimDogrula, handle, temizle,
+  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, discordKacir, geriBildirimDogrula,
+  handle, temizle,
 } from './worker.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
@@ -12,7 +13,7 @@ const URL_BASE = 'https://sayac.test';
 // Wrangler gibi her migration dosyasını bir işlemde ve bir kez uygula.
 function semayiYukselt(db) {
   db.exec('CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY)');
-  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql']) {
+  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql', '0004_cokme.sql']) {
     if (db.prepare('SELECT 1 FROM d1_migrations WHERE name = ?').get(ad)) continue;
     db.exec('BEGIN');
     try {
@@ -94,7 +95,7 @@ test('üç sütunlu D1 şeması mevcut sayaçları koruyarak bir kez yükseltili
   env.GUNLUK_SINIR = '1';
   assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
   assert.equal(adet(env.DB, ID, '2026-12'), 18);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 3);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 4);
 });
 
 test('ay sunucu saatinden UTC olarak türetilir', () => {
@@ -572,7 +573,8 @@ test('yazma ve geri bildirim ayrı bağlamalar kullanır; wrangler.jsonc düşü
   const ip = { headers: { 'CF-Connecting-IP': '5.6.7.8' } };
   await handle(post({ sanatci: ID }, ip), env, ARALIK);
   await handle(geri({ puan: 5, surum: '1' }, ip), env, ARALIK);
-  assert.deepEqual(anahtarlar, ['yaz/yaz:5.6.7.8', 'geri/geri:5.6.7.8']);
+  await handle(cokmePost(RAPOR, ip), env, ARALIK);
+  assert.deepEqual(anahtarlar, ['yaz/yaz:5.6.7.8', 'geri/geri:5.6.7.8', 'geri/cokme:5.6.7.8']);
   const cfg = wranglerOku();
   const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
   assert.deepEqual(sinirlar, { SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60] });
@@ -593,8 +595,9 @@ test('wrangler.jsonc: D1, cron, observability kapalı, gizli değer ve YEREL_GEL
   assert.equal('YEREL_GELISTIRME' in cfg.vars, false);
   assert.equal(JSON.stringify(cfg).includes('DISCORD_WEBHOOK'), false);
   assert.deepEqual(readdirSync(new URL('./migrations/', import.meta.url)).sort(), [
-    '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql',
+    '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql', '0004_cokme.sql',
   ]);
+  assert.equal(cfg.vars.GUNLUK_COKME, '300');
 });
 
 const discordEnv = () => ({ ...yerelEnv(), DISCORD_WEBHOOK: 'https://discord.test/api/webhooks/gizli' });
@@ -657,4 +660,136 @@ test('cron geri bildirimi 180 günden sonra budar; şarkı toplamları ve günce
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM yeni_sanatci_gunluk').get().n, 0);
   const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN DELETE FROM dinleme WHERE ay < '2025-11'").all();
   assert.ok(plan.some((r) => String(r.detail).includes('dinleme_ay')), JSON.stringify(plan));
+});
+
+// --- Çökme raporları (/v1/cokme) ---
+
+const RAPOR = {
+  version: '0.2.3',
+  os: 'Windows 10.0.26300.1 (25H2)',
+  kind: 'cokme',
+  message: 'index out of bounds\nkonum: src/a.rs:1',
+  backtrace: '0: flowy::a\n1: flowy::b',
+  log_tail: '2026-12-12T00:00:00.000Z [uyarı] x',
+};
+
+function cokmePost(govde, ek = {}) {
+  return new Request(`${URL_BASE}/v1/cokme`, {
+    method: 'POST',
+    body: typeof govde === 'string' ? govde : JSON.stringify(govde),
+    ...ek,
+    headers: { ...JSON_BASLIK, ...(ek.headers ?? {}) },
+  });
+}
+
+const cokmeSatirlari = (db) => db.sqlite.prepare('SELECT * FROM cokme ORDER BY id').all();
+
+test('çökme raporu doğrulaması: sürüm, tür ve alan sınırları', () => {
+  assert.equal(cokmeDogrula(RAPOR).ilkSatir, 'index out of bounds');
+  assert.equal(cokmeDogrula({ ...RAPOR, kind: 'donma' }).tur, 'donma');
+  assert.equal(cokmeDogrula({ ...RAPOR, kind: 'baska' }), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, version: '1 2' }), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, os: 'x'.repeat(101) }), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, message: 'x'.repeat(4001) }), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, backtrace: 'x'.repeat(16 * 1024 + 1) }), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, log_tail: 7 }), null);
+  assert.equal(cokmeDogrula([]), null);
+  assert.equal(cokmeDogrula({ ...RAPOR, message: '\n\n  ' }).ilkSatir, '(ileti yok)');
+});
+
+test('POST /v1/cokme kaydeder, 204 döner; IP ve UA saklanmaz', async () => {
+  const env = yerelEnv();
+  const r = await handle(cokmePost(RAPOR, { headers: { 'CF-Connecting-IP': '1.2.3.4', 'User-Agent': 'Flowy' } }), env, ARALIK);
+  assert.equal(r.status, 204);
+  const [satir] = cokmeSatirlari(env.DB);
+  assert.equal(satir.surum, '0.2.3');
+  assert.equal(satir.tur, 'cokme');
+  assert.equal(satir.ilk_satir, 'index out of bounds');
+  assert.equal(satir.yigin, RAPOR.backtrace);
+  assert.equal(satir.gunluk, RAPOR.log_tail);
+  assert.equal(JSON.stringify(satir).includes('1.2.3.4'), false);
+  assert.equal(JSON.stringify(satir).includes('Flowy'), false);
+});
+
+test('çökme: JSON değilse 415, bozuksa 400, 40 KB üstü 413, kayıt yok', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(cokmePost(RAPOR, { headers: { 'Content-Type': 'text/plain' } }), env, ARALIK)).status, 415);
+  assert.equal((await handle(cokmePost('{bozuk'), env, ARALIK)).status, 400);
+  assert.equal((await handle(cokmePost({ ...RAPOR, kind: 'x' }), env, ARALIK)).status, 400);
+  const buyuk = { ...RAPOR, log_tail: 'ş'.repeat(21 * 1024) };
+  assert.equal((await handle(cokmePost(buyuk), env, ARALIK)).status, 413);
+  // 40 KB'ın altındaki en büyük meşru rapor kabul edilir.
+  const sinirda = { ...RAPOR, backtrace: 'a'.repeat(16 * 1024), log_tail: 'b'.repeat(16 * 1024), message: 'c'.repeat(4000) };
+  assert.equal((await handle(cokmePost(sinirda), env, ARALIK)).status, 204);
+  assert.equal(cokmeSatirlari(env.DB).length, 1);
+  assert.equal((await handle(new Request(`${URL_BASE}/v1/cokme`), env, ARALIK)).status, 405);
+});
+
+test('çökme günlük bütçesi GUNLUK_COKME ile sınırlıdır; ertesi gün yenilenir', async () => {
+  assert.equal(GUNLUK_COKME, 300);
+  const env = { ...yerelEnv(), GUNLUK_COKME: '2' };
+  for (let i = 0; i < 2; i++) assert.equal((await handle(cokmePost(RAPOR), env, ARALIK)).status, 204);
+  const r = await handle(cokmePost(RAPOR), env, ARALIK);
+  assert.equal(r.status, 429);
+  assert.equal(r.headers.get('Retry-After'), '3600');
+  assert.equal(cokmeSatirlari(env.DB).length, 2);
+  assert.equal((await handle(cokmePost(RAPOR), env, OCAK)).status, 204);
+});
+
+test('çökme hız sınırı geri bildirim bağlamasını kendi anahtarıyla kullanır; aşılınca 429', async () => {
+  const anahtarlar = [];
+  const env = {
+    DB: sahteDb(),
+    SINIR_GERI: { limit: async ({ key }) => (anahtarlar.push(key), { success: false }) },
+  };
+  const r = await handle(cokmePost(RAPOR, { headers: { 'CF-Connecting-IP': '9.9.9.9' } }), env, ARALIK);
+  assert.equal(r.status, 429);
+  assert.deepEqual(anahtarlar, ['cokme:9.9.9.9']);
+  assert.equal(cokmeSatirlari(env.DB).length, 0);
+});
+
+test('çökme özeti Discord\'a iletilir: sürüm, tür, ilk satır ve bugünkü sayı; saatlik sınır paylaşılır', async () => {
+  const env = { ...discordEnv(), DISCORD_SAATLIK: '3' };
+  const gonderilen = [];
+  const gonder = async (_u, init) => (gonderilen.push(JSON.parse(init.body)), new Response(null, { status: 204 }));
+  await handle(cokmePost(RAPOR), env, ARALIK, gonder);
+  await handle(cokmePost({ ...RAPOR, message: 'index out of bounds\nbaşka konum' }), env, ARALIK, gonder);
+  const [ilk, ikinci] = gonderilen.map((g) => g.embeds[0]);
+  assert.equal(ilk.title, 'Flowy çökme raporu');
+  assert.equal(ilk.description, 'index out of bounds');
+  const alan = (e, ad) => e.fields.find((f) => f.name === ad).value;
+  assert.equal(alan(ilk, 'Sürüm'), '0.2.3');
+  assert.equal(alan(ilk, 'Tür'), 'cokme');
+  assert.equal(alan(ilk, 'Bugün'), '1');
+  assert.equal(alan(ikinci, 'Bugün'), '2');
+  assert.deepEqual(gonderilen[0].allowed_mentions, { parse: [] });
+  // Yığın ve günlük Discord'a gitmez.
+  assert.equal(JSON.stringify(gonderilen).includes('flowy::a'), false);
+  // Geri bildirim ve çökme aynı saatlik bütçeyi kullanır.
+  await handle(geri({ puan: 3, surum: '1' }), env, ARALIK, gonder);
+  await handle(cokmePost({ ...RAPOR, kind: 'donma', message: '@everyone [x](y)' }), env, ARALIK, gonder);
+  assert.equal(gonderilen.length, 3);
+  assert.equal(cokmeSatirlari(env.DB).length, 3);
+  // Webhook yoksa hiçbir şey çağrılmaz.
+  const sessiz = yerelEnv();
+  let cagri = 0;
+  await handle(cokmePost(RAPOR), sessiz, ARALIK, async () => { cagri++; });
+  assert.equal(cagri, 0);
+});
+
+test('Discord çökme özeti biçimlendirmeden arındırılır', async () => {
+  const env = discordEnv();
+  const gonderilen = [];
+  const gonder = async (_u, init) => (gonderilen.push(JSON.parse(init.body)), new Response(null, { status: 204 }));
+  await handle(cokmePost({ ...RAPOR, kind: 'donma', message: '@everyone [x](https://k.example) **b**' }), env, ARALIK, gonder);
+  assert.equal(gonderilen[0].embeds[0].title, 'Flowy donma raporu');
+  assert.equal(gonderilen[0].embeds[0].description, '\\@everyone \\[x\\]\\(https\\://k.example\\) \\*\\*b\\*\\*');
+});
+
+test('cron 90 günden eski çökme raporlarını budar', async () => {
+  const env = yerelEnv();
+  env.DB.sqlite.exec(`INSERT INTO cokme (surum, os, tur, ilk_satir, ileti, tarih) VALUES
+    ('1', 'w', 'cokme', 'a', 'a', '2026-09-01T00:00:00.000Z'), ('1', 'w', 'donma', 'b', 'b', '2026-12-30T00:00:00.000Z')`);
+  await temizle(env, ARALIK);
+  assert.deepEqual(cokmeSatirlari(env.DB).map((r) => r.ilk_satir), ['b']);
 });
