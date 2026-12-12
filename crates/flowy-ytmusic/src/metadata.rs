@@ -66,24 +66,35 @@ impl YtMusic {
     /// Genel (kişisel olmayan) ana sayfa rafları: yeni çıkan albümler ve bölge listeleri.
     /// İki istek paralel; biri başarısız olursa diğerinin rafları döner.
     pub async fn generic_home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        let g = self.generic_home_parts().await?;
+        let mut shelves = vec![];
+        shelves.extend(shelf_from_albums(g.new_albums));
+        shelves.extend(g.charts);
+        Ok(shelves)
+    }
+
+    /// [`YtMusic::generic_home`]'un parçaları ayrı ayrı: yeni çıkanlar (kişisel sıralama
+    /// için albüm olarak) ve ülke listeleri rafları. İki istek paralel; yalnız ikisi de
+    /// başarısızsa hata döner.
+    pub async fn generic_home_parts(&self) -> ProviderResult<GenericHome> {
         let q = self.query();
         let (new, charts) = tokio::join!(
             self.run(q.music_new_albums()),
             self.run(q.music_charts(Some(self.country())))
         );
-        let mut shelves = vec![];
+        let mut out = GenericHome::default();
         let mut first_err = None;
         match new {
-            Ok(a) => shelves.extend(shelf_new_albums(&a)),
+            Ok(a) => out.new_albums = a.iter().map(map_album_item).collect(),
             Err(e) => first_err = Some(e),
         }
         match charts {
-            Ok(c) => shelves.extend(shelves_from_charts(&c)),
+            Ok(c) => out.charts = shelves_from_charts(&c),
             Err(e) => first_err = first_err.or(Some(e)),
         }
-        match (shelves.is_empty(), first_err) {
-            (true, Some(e)) => Err(e),
-            _ => Ok(shelves),
+        match first_err {
+            Some(e) if out.new_albums.is_empty() && out.charts.is_empty() => Err(e),
+            _ => Ok(out),
         }
     }
 

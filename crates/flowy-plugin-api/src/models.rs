@@ -39,6 +39,29 @@ pub struct AlbumSummary {
     pub artists: Vec<ArtistRef>,
     pub year: Option<u16>,
     pub thumbnails: Vec<Thumbnail>,
+    /// Yayın türü (sağlayıcı vermiyorsa ya da eski önbellekte `None`).
+    #[serde(default)]
+    pub kind: Option<AlbumKind>,
+}
+
+/// Albüm, EP ya da single.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlbumKind {
+    Album,
+    Ep,
+    Single,
+}
+
+impl AlbumKind {
+    /// Kartlarda gösterilen ad.
+    pub fn label(self) -> &'static str {
+        match self {
+            AlbumKind::Album => "Albüm",
+            AlbumKind::Ep => "EP",
+            AlbumKind::Single => "Single",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

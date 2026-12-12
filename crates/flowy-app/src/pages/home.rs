@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::future::Future;
 
 use flowy_plugin_api::{
-    AlbumSummary, Artist, ArtistRef, ArtistSummary, HomeShelf, MediaItem, PlaylistSummary,
-    ProviderResult, Track,
+    AlbumKind, AlbumSummary, Artist, ArtistRef, ArtistSummary, HomeShelf, MediaItem,
+    PlaylistSummary, ProviderResult, Track,
 };
 use flowy_store::{HiddenArtist, TopArtist, normalize_name};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,9 @@ pub const MAX_GENRE_SEARCHES: usize = 4;
 pub const MAX_SEED_ARTISTS: usize = 30;
 
 pub const SHELF_RECENT: &str = "Son çalınanlar";
-pub const SHELF_NEW: &str = "Sevdiğin sanatçılardan yeni";
+pub const SHELF_NEW: &str = "Yeni çıkanlar";
+/// "Yeni çıkanlar" rafı, kişisel öğe azsa diğer yeni çıkanlarla bu sayıya tamamlanır.
+pub const NEW_RELEASES_MIN: usize = 8;
 pub const SHELF_RELATED: &str = "Benzer sanatçılar";
 pub const SHELF_MIXES: &str = "Sana özel karışımlar";
 
@@ -393,9 +395,12 @@ pub fn personal_feed(taste: &[TasteArtist], pages: &[Artist]) -> PersonalFeed {
             let mut v: Vec<AlbumSummary> = p
                 .singles
                 .iter()
-                .chain(p.albums.iter())
-                .cloned()
-                .map(|mut a| {
+                .map(|a| (a, AlbumKind::Single))
+                .chain(p.albums.iter().map(|a| (a, AlbumKind::Album)))
+                .map(|(a, kind)| {
+                    let mut a = a.clone();
+                    // Sağlayıcı türü vermediyse sayfadaki listeden (single'lar / albümler).
+                    a.kind = a.kind.or(Some(kind));
                     // Sanatçı sayfasındaki albümlerde künye boş olabilir: sayfanın sanatçısı
                     // yazılır ki gizleme ve süzgeç çalışsın.
                     if a.artists.is_empty() {
@@ -513,8 +518,85 @@ pub struct HomeRaw {
     pub account: Vec<HomeShelf>,
     pub taste: Vec<TasteArtist>,
     pub feed: PersonalFeed,
-    /// Bölgenin genel rafları (yeni albümler, listeler).
-    pub generic: Vec<HomeShelf>,
+    /// Bölgenin yeni çıkan albüm ve single'ları ("Yeni çıkanlar" rafında kişisel sıralanır).
+    pub new_albums: Vec<AlbumSummary>,
+    /// Bölgenin liste rafları (en çok dinlenenler, yükselenler, listeler, sanatçılar).
+    pub charts: Vec<HomeShelf>,
+    /// İlk açılışta seçilen tohum sanatçılar (türler dahil): "Yeni çıkanlar"da benzer
+    /// sanatçılarla aynı katmanda sayılır.
+    pub seeds: Vec<SeedArtist>,
+}
+
+/// "Yeni çıkanlar" rafı: sanatçı sayfalarından gelen yayınlar ve bölgenin yeni çıkanları
+/// tek listede, kimliğe göre tekil, gizlenen sanatçılar hariç. Sıra:
+/// 1. kullanıcının kendi sanatçıları (geçmiş ve hesap; zevk profili eksi tohumlar),
+/// 2. benzer sanatçılar ve ilk açılışta seçilen tür/sanatçı tohumları,
+/// 3. diğer yeni çıkanlar.
+///
+/// İlk iki katman yıla göre (yeniden eskiye), üçüncüsü sağlayıcı sırasıyla. Ayar kapalıyken
+/// üçüncü katman yalnız raf [`NEW_RELEASES_MIN`] öğeye ulaşana kadar dolgu olarak eklenir;
+/// ayar açıksa ya da zevk profili hiç yoksa raf sınırına kadar hepsi gelir.
+pub fn rank_new_releases(
+    raw: &HomeRaw,
+    hidden: &ArtistSet,
+    show_generic: bool,
+) -> Vec<AlbumSummary> {
+    let mut seeds = ArtistSet::default();
+    for s in &raw.seeds {
+        seeds.insert(Some(&s.id), &s.name);
+    }
+    let mut own = ArtistSet::default();
+    for a in &raw.taste {
+        if !seeds.contains(a.id.as_deref(), &a.name) {
+            own.insert(a.id.as_deref(), &a.name);
+        }
+    }
+    let mut near = seeds;
+    for a in raw.feed.related.iter().chain(&raw.feed.related_all) {
+        near.insert(Some(&a.id), &a.name);
+    }
+    let any = |set: &ArtistSet, a: &AlbumSummary| {
+        a.artists
+            .iter()
+            .any(|x| set.contains(x.id.as_deref(), &x.name))
+    };
+    let mut seen = HashSet::new();
+    let mut cands: Vec<(u8, usize, AlbumSummary)> = Vec::new();
+    for (i, a) in raw
+        .feed
+        .new_releases
+        .iter()
+        .chain(&raw.new_albums)
+        .enumerate()
+    {
+        if a.id.trim().is_empty() || !seen.insert(a.id.clone()) || any(hidden, a) {
+            continue;
+        }
+        let tier = if any(&own, a) {
+            0
+        } else if any(&near, a) {
+            1
+        } else {
+            2
+        };
+        cands.push((tier, i, a.clone()));
+    }
+    cands.sort_by_key(|(tier, i, a)| {
+        let year = if *tier < 2 { a.year.unwrap_or(0) } else { 0 };
+        (*tier, std::cmp::Reverse(year), *i)
+    });
+    let personal = cands.iter().filter(|(t, ..)| *t < 2).count();
+    let no_taste = own.is_empty() && near.is_empty();
+    let keep = if show_generic || no_taste {
+        SHELF_LIMIT
+    } else {
+        personal.max(NEW_RELEASES_MIN)
+    };
+    cands
+        .into_iter()
+        .take(keep.min(SHELF_LIMIT))
+        .map(|(.., a)| a)
+        .collect()
 }
 
 fn filtered(items: &[MediaItem], keep: impl Fn(&MediaItem) -> bool) -> Vec<MediaItem> {
@@ -578,10 +660,8 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
     }
     push(
         SHELF_NEW,
-        raw.feed
-            .new_releases
-            .iter()
-            .cloned()
+        rank_new_releases(raw, hidden, show_generic)
+            .into_iter()
             .map(MediaItem::Album)
             .collect(),
     );
@@ -604,11 +684,11 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
             .collect(),
     );
     if show_generic {
-        for s in &raw.generic {
+        for s in &raw.charts {
             push(&s.title, s.items.clone());
         }
     } else {
-        out.extend(affinity_filter(&raw.generic, &allowed_artists(raw), hidden));
+        out.extend(affinity_filter(&raw.charts, &allowed_artists(raw), hidden));
     }
     out
 }
@@ -694,6 +774,7 @@ mod tests {
             artists: artist.map(|(i, n)| vec![ar(i, n)]).unwrap_or_default(),
             year,
             thumbnails: vec![],
+            kind: None,
         }
     }
 
@@ -977,16 +1058,16 @@ mod tests {
         assert_eq!(titles, [SHELF_NEW]);
     }
 
-    fn generic() -> Vec<HomeShelf> {
+    fn charts() -> Vec<HomeShelf> {
         vec![
             HomeShelf {
-                title: "Yeni çıkan albümler".into(),
+                title: "Türkiye'de en çok dinlenenler".into(),
                 items: vec![
-                    MediaItem::Album(album("g1", Some(("A", "Ana")), None)),
-                    MediaItem::Album(album("g2", Some(("K", "Kürtçe Sanatçı")), None)),
-                    MediaItem::Album(album("g3", Some(("R1", "Rel Bir")), None)),
-                    MediaItem::Album(album("g4", Some(("A", "Ana")), None)),
-                    MediaItem::Album(album("g5", Some(("Z", "Alakasız")), None)),
+                    MediaItem::Track(track("c1", ("A", "Ana"))),
+                    MediaItem::Track(track("c2", ("K", "Kürtçe Sanatçı"))),
+                    MediaItem::Track(track("c3", ("R1", "Rel Bir"))),
+                    MediaItem::Track(track("c4", ("A", "Ana"))),
+                    MediaItem::Track(track("c5", ("Z", "Alakasız"))),
                 ],
             },
             HomeShelf {
@@ -1000,6 +1081,16 @@ mod tests {
         ]
     }
 
+    fn new_albums() -> Vec<AlbumSummary> {
+        vec![
+            album("g1", Some(("A", "Ana")), Some(2025)),
+            album("g2", Some(("K", "Kürtçe Sanatçı")), Some(2026)),
+            album("g3", Some(("R1", "Rel Bir")), Some(2026)),
+            album("g4", Some(("A", "Ana")), Some(2026)),
+            album("g5", Some(("Z", "Alakasız")), Some(2026)),
+        ]
+    }
+
     fn raw_with_taste() -> HomeRaw {
         HomeRaw {
             taste: vec![TasteArtist {
@@ -1010,26 +1101,30 @@ mod tests {
                 related: vec![summary("R1", "Rel Bir")],
                 ..PersonalFeed::default()
             },
-            generic: generic(),
+            charts: charts(),
+            new_albums: new_albums(),
             ..HomeRaw::default()
         }
+    }
+
+    fn track_ids(s: &HomeShelf) -> Vec<String> {
+        s.items
+            .iter()
+            .map(|m| match m {
+                MediaItem::Track(t) => t.id.clone(),
+                MediaItem::Album(a) => a.id.clone(),
+                _ => String::new(),
+            })
+            .collect()
     }
 
     #[test]
     fn affinity_filter_drops_unrelated_and_small_shelves() {
         let raw = raw_with_taste();
-        let out = affinity_filter(&raw.generic, &allowed_artists(&raw), &ArtistSet::default());
-        // Albüm rafı: yalnız Ana ve benzer sanatçı kalır; liste rafı 1 öğeyle düşer.
+        let out = affinity_filter(&raw.charts, &allowed_artists(&raw), &ArtistSet::default());
+        // Liste rafı: yalnız Ana ve benzer sanatçı kalır; ikinci raf 1 öğeyle düşer.
         assert_eq!(out.len(), 1);
-        let ids: Vec<String> = out[0]
-            .items
-            .iter()
-            .map(|m| match m {
-                MediaItem::Album(a) => a.id.clone(),
-                _ => String::new(),
-            })
-            .collect();
-        assert_eq!(ids, ["g1", "g3", "g4"]);
+        assert_eq!(track_ids(&out[0]), ["c1", "c3", "c4"]);
     }
 
     #[test]
@@ -1037,7 +1132,7 @@ mod tests {
         let mut raw = raw_with_taste();
         raw.feed.related.clear();
         raw.feed.related_all = vec![summary("R1", "Rel Bir")];
-        let out = affinity_filter(&raw.generic, &allowed_artists(&raw), &ArtistSet::default());
+        let out = affinity_filter(&raw.charts, &allowed_artists(&raw), &ArtistSet::default());
         assert_eq!(out[0].items.len(), 3);
     }
 
@@ -1047,28 +1142,129 @@ mod tests {
         let off = compose_remote(&raw, &ArtistSet::default(), false);
         let on = compose_remote(&raw, &ArtistSet::default(), true);
         let titles = |v: &[HomeShelf]| v.iter().map(|s| s.title.clone()).collect::<Vec<_>>();
-        assert_eq!(titles(&off), [SHELF_RELATED, "Yeni çıkan albümler"]);
+        assert_eq!(
+            titles(&off),
+            [SHELF_NEW, SHELF_RELATED, "Türkiye'de en çok dinlenenler"]
+        );
         assert_eq!(
             titles(&on),
-            [SHELF_RELATED, "Yeni çıkan albümler", "Türkiye listeleri"]
+            [
+                SHELF_NEW,
+                SHELF_RELATED,
+                "Türkiye'de en çok dinlenenler",
+                "Türkiye listeleri"
+            ]
         );
         // Açıkken genel raflar ham: alakasız öğeler de var.
-        assert_eq!(on[1].items.len(), 5);
-        assert_eq!(on[2].items.len(), 3);
+        assert_eq!(on[2].items.len(), 5);
+        assert_eq!(on[3].items.len(), 3);
     }
 
     #[test]
     fn empty_taste_keeps_generic_but_drops_hidden() {
         // "Geç" seçildi: zevk profili yok; yalnız gizlenenler düşer.
         let raw = HomeRaw {
-            generic: generic(),
+            charts: charts(),
+            new_albums: new_albums(),
             ..HomeRaw::default()
         };
         let mut hidden = ArtistSet::default();
         hidden.insert(Some("K"), "Kürtçe Sanatçı");
         let out = compose_remote(&raw, &hidden, false);
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].title, SHELF_NEW);
         assert_eq!(out[0].items.len(), 4);
+        assert_eq!(out[1].items.len(), 4);
+    }
+
+    #[test]
+    fn new_releases_rank_own_then_similar_and_seeds_then_others() {
+        let mut raw = raw_with_taste();
+        raw.seeds = vec![seed("S", "Tohum")];
+        raw.taste.push(TasteArtist {
+            id: Some("S".into()),
+            name: "Tohum".into(),
+        });
+        // Sanatçı sayfasından (kendi sanatçısı) ve genel listede de aynı albüm: bir kez.
+        raw.feed.new_releases = vec![
+            album("own-old", Some(("A", "Ana")), Some(2024)),
+            album("g4", Some(("A", "Ana")), Some(2026)),
+        ];
+        raw.new_albums
+            .push(album("seed-new", Some(("S", "Tohum")), Some(2026)));
+        raw.new_albums
+            .extend((0..10).map(|i| album(&format!("o{i}"), Some(("Z", "Alakasız")), Some(2026))));
+        let ids: Vec<String> = rank_new_releases(&raw, &ArtistSet::default(), false)
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        // Kendi sanatçısı (yıla göre), sonra benzer ve tohum (yıla göre), sonra diğerleri
+        // sağlayıcı sırasıyla, 8'e tamamlanana kadar.
+        assert_eq!(
+            ids,
+            ["g4", "g1", "own-old", "g3", "seed-new", "g2", "g5", "o0"]
+        );
+        // Ayar açıkken hepsi (raf sınırına kadar), sıra aynı.
+        let all = rank_new_releases(&raw, &ArtistSet::default(), true);
+        assert_eq!(all.len(), 17);
+        assert_eq!(all[0].id, "g4");
+    }
+
+    #[test]
+    fn new_releases_exclude_hidden_artists_even_as_padding() {
+        let raw = raw_with_taste();
+        let mut hidden = ArtistSet::default();
+        hidden.insert(Some("K"), "Kürtçe Sanatçı");
+        hidden.insert(Some("R1"), "Rel Bir");
+        for show in [false, true] {
+            let ids: Vec<String> = rank_new_releases(&raw, &hidden, show)
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+            assert_eq!(ids, ["g4", "g1", "g5"], "show_generic={show}");
+        }
+    }
+
+    #[test]
+    fn album_cards_show_kind_and_year() {
+        let mut a = album("x", Some(("A", "Ana")), Some(2026));
+        a.kind = Some(AlbumKind::Single);
+        assert_eq!(
+            super::super::album_card(&a).subtitle.as_str(),
+            "Single · 2026 · Ana"
+        );
+        a.kind = Some(AlbumKind::Album);
+        a.year = None;
+        assert_eq!(
+            super::super::album_card(&a).subtitle.as_str(),
+            "Albüm · Ana"
+        );
+        a.kind = None;
+        assert_eq!(super::super::album_card(&a).subtitle.as_str(), "Ana");
+    }
+
+    #[test]
+    fn artist_page_releases_get_kind_from_their_list() {
+        let taste = vec![TasteArtist {
+            id: Some("A".into()),
+            name: "Ana".into(),
+        }];
+        let mut p = page("A", "Ana");
+        p.singles = vec![album("s", None, Some(2026))];
+        p.albums = vec![album("l", None, Some(2025))];
+        let f = personal_feed(&taste, &[p]);
+        let kinds: Vec<_> = f
+            .new_releases
+            .iter()
+            .map(|a| (a.id.as_str(), a.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("s", Some(AlbumKind::Single)),
+                ("l", Some(AlbumKind::Album))
+            ]
+        );
     }
 
     #[test]

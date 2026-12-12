@@ -174,11 +174,15 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
         .map(|x| x.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let subtitle = match (a.year, artists.is_empty()) {
-        (Some(y), false) => format!("{y} · {artists}"),
-        (Some(y), true) => y.to_string(),
-        (None, _) => artists,
-    };
+    // "Single · 2026 · Sanatçı": tür ve yıl biliniyorsa (sağlayıcı tam tarih vermiyor).
+    let subtitle = a
+        .kind
+        .map(|k| k.label().to_string())
+        .into_iter()
+        .chain(a.year.map(|y| y.to_string()))
+        .chain(Some(artists).filter(|s| !s.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ");
     CardItem {
         kind: "album".into(),
         id: a.id.as_str().into(),

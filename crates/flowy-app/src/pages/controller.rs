@@ -423,7 +423,7 @@ async fn build_home_raw(
             Vec::new()
         }
     };
-    let (account, generic) = tokio::join!(account, yt.generic_home());
+    let (account, generic) = tokio::join!(account, yt.generic_home_parts());
     let (taste, _) = taste_artists(&top, &account, &seeds, &hidden);
     let pages = fetch_artist_pages(fetch_ids(&taste), |id| {
         let yt = yt.clone();
@@ -436,14 +436,16 @@ async fn build_home_raw(
         Err(e) if account.is_empty() && pages.is_empty() => return Err(e),
         Err(e) => {
             warn(format!("genel ana sayfa rafları alınamadı: {e}"));
-            Vec::new()
+            flowy_ytmusic::GenericHome::default()
         }
     };
     Ok(HomeRaw {
         account,
         taste,
         feed,
-        generic,
+        new_albums: generic.new_albums,
+        charts: generic.charts,
+        seeds,
     })
 }
 

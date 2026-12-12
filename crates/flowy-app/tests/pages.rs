@@ -71,6 +71,7 @@ fn results() -> SearchResults {
             artists: vec![],
             year: Some(1991),
             thumbnails: vec![thumb(226)],
+            kind: None,
         }],
         artists: vec![
             ArtistSummary {
@@ -467,6 +468,7 @@ fn album_detail_meta() {
             }],
             year: Some(1991),
             thumbnails: vec![thumb(544)],
+            kind: None,
         },
         tracks: (0..20).map(|i| track(&i.to_string(), "t")).collect(),
     };

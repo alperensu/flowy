@@ -1,8 +1,9 @@
 //! rustypipe türlerinden `flowy-plugin-api` modellerine saf eşlemeler.
 
 use flowy_plugin_api::{
-    Album, AlbumRef, AlbumSummary, Artist, ArtistRef, ArtistSummary, ErrorKind, HomeShelf,
-    MediaItem, Playlist, PlaylistSummary, ProviderError, SearchResults, Thumbnail, Track,
+    Album, AlbumKind, AlbumRef, AlbumSummary, Artist, ArtistRef, ArtistSummary, ErrorKind,
+    HomeShelf, MediaItem, Playlist, PlaylistSummary, ProviderError, SearchResults, Thumbnail,
+    Track,
 };
 use rustypipe::error::{Error, ExtractionError};
 use rustypipe::model::{
@@ -405,6 +406,17 @@ pub fn map_album_item(a: &AlbumItem) -> AlbumSummary {
         artists: map_artist_ids(&a.artists),
         year: a.year,
         thumbnails: map_thumbs(&a.cover),
+        kind: album_kind(a.album_type),
+    }
+}
+
+/// Yayın türü; sesli kitap ve diziler için `None`.
+pub fn album_kind(t: AlbumType) -> Option<AlbumKind> {
+    match t {
+        AlbumType::Album => Some(AlbumKind::Album),
+        AlbumType::Ep => Some(AlbumKind::Ep),
+        AlbumType::Single => Some(AlbumKind::Single),
+        _ => None,
     }
 }
 
@@ -465,6 +477,7 @@ pub fn map_music_album(a: &MusicAlbum) -> Album {
         artists: map_artist_ids(&a.artists),
         year: a.year,
         thumbnails: map_thumbs(&a.cover),
+        kind: album_kind(a.album_type),
     };
     // Albüm sayfasındaki şarkılar çoğunlukla albüm ve (bazen) sanatçı bilgisi taşımaz.
     let tracks = a
@@ -539,13 +552,23 @@ fn shelf(title: &str, items: Vec<MediaItem>) -> Option<HomeShelf> {
 }
 
 pub fn shelf_new_albums(albums: &[AlbumItem]) -> Option<HomeShelf> {
+    shelf_from_albums(albums.iter().map(map_album_item).collect())
+}
+
+pub fn shelf_from_albums(albums: Vec<AlbumSummary>) -> Option<HomeShelf> {
     shelf(
         "Yeni çıkan albümler",
-        albums
-            .iter()
-            .map(|a| MediaItem::Album(map_album_item(a)))
-            .collect(),
+        albums.into_iter().map(MediaItem::Album).collect(),
     )
+}
+
+/// Genel ana sayfanın parçaları (bkz. `YtMusic::generic_home_parts`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GenericHome {
+    /// Bölgenin yeni çıkan albüm ve single'ları.
+    pub new_albums: Vec<AlbumSummary>,
+    /// Ülke listeleri rafları (en çok dinlenenler, yükselenler, listeler, sanatçılar).
+    pub charts: Vec<HomeShelf>,
 }
 
 /// Ülke listelerini raflara çevirir (en çok dinlenenler, yükselenler, listeler, sanatçılar).
