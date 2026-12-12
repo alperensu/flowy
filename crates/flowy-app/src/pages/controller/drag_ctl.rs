@@ -11,7 +11,7 @@ use super::{PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
 use crate::drag::{added_text, is_noop, moved_order, undo_order};
 use crate::meta::guarded;
-use crate::pages::downloads::LibKind;
+use crate::pages::downloads::{LibEntry, LibKind};
 use crate::pages::playlist::SortField;
 use crate::pages::{LOCAL_PREFIX, PlaylistRoute};
 use crate::{AppState, CardItem, DetailState, Drag, TrackRow, warn};
@@ -33,8 +33,10 @@ pub(super) enum DragPayload {
         tracks: Vec<Track>,
     },
     Card(CardItem),
-    Download(usize),
-    Sidebar(usize),
+    /// İndirilenler satırı: basıştaki kayıt (liste yenilense de aynı şarkı ya da koleksiyon).
+    Download(Box<LibEntry>),
+    /// Kenar çubuğundaki yerel liste (kimlik; dizin yenilemede kayar).
+    Sidebar(i64),
 }
 
 /// Bırakmanın ne yapacağı.
@@ -117,14 +119,32 @@ impl PagesCtl {
                 )
             }
             "download" => {
-                let n = match self.dl.lib.get(index) {
-                    Some(e) if e.kind == LibKind::Track => 1,
-                    Some(e) => e.members.len(),
-                    None => return false,
+                // Basıştaki satır hâlâ aynı mı (liste araya öğe eklenerek yenilenmiş olabilir)?
+                let source = d.get_source_id();
+                let Some(e) = self
+                    .dl
+                    .lib
+                    .get(index)
+                    .filter(|e| e.id.as_str() == source.as_str())
+                else {
+                    return false;
                 };
-                (DragPayload::Download(index), n, false)
+                let n = if e.kind == LibKind::Track {
+                    1
+                } else {
+                    e.members.len()
+                };
+                (DragPayload::Download(Box::new(e.clone())), n, false)
             }
-            "sidebar" => (DragPayload::Sidebar(index), 1, false),
+            "sidebar" => {
+                let source = d.get_source_id();
+                let row = ui.global::<AppState>().get_playlists().row_data(index);
+                let id = row
+                    .filter(|it| it.id.as_str() == source.as_str())
+                    .and_then(|it| it.id.as_str().strip_prefix(LOCAL_PREFIX)?.parse().ok());
+                let Some(id) = id else { return false };
+                (DragPayload::Sidebar(id), 1, false)
+            }
             _ => return false,
         };
         self.drag = Some(payload);
@@ -173,7 +193,7 @@ impl PagesCtl {
                 self.apply_add(add, tracks);
             }
             DragPayload::Card(card) => self.resolve_card(card, add),
-            DragPayload::Download(i) => self.resolve_download(i, add),
+            DragPayload::Download(entry) => self.resolve_download(*entry, add),
             DragPayload::Sidebar(_) => {}
         }
     }
@@ -193,7 +213,7 @@ impl PagesCtl {
             ("queue", DragPayload::Queue { rows, from, .. }) => {
                 with_shell(|sh| sh.drop_queue_rows(rows, from, gap));
             }
-            ("sidebar", DragPayload::Sidebar(index)) => self.reorder_sidebar(index, gap),
+            ("sidebar", DragPayload::Sidebar(id)) => self.reorder_sidebar(id, gap),
             _ => {}
         }
     }
@@ -262,15 +282,18 @@ impl PagesCtl {
         });
     }
 
-    fn reorder_sidebar(&mut self, index: usize, gap: usize) {
+    fn reorder_sidebar(&mut self, moved: i64, gap: usize) {
         let Some(ui) = self.ui() else { return };
         let model = ui.global::<AppState>().get_playlists();
         let ids: Vec<i64> = model
             .iter()
             .filter_map(|it| it.id.as_str().strip_prefix(LOCAL_PREFIX)?.parse().ok())
             .collect();
-        if ids.len() != model.row_count() || index >= ids.len() || is_noop(ids.len(), &[index], gap)
-        {
+        // Sürüklenen liste kimlikle bulunur: yenileme araya liste eklediyse dizin kaymış olur.
+        let Some(index) = ids.iter().position(|&id| id == moved) else {
+            return;
+        };
+        if ids.len() != model.row_count() || is_noop(ids.len(), &[index], gap) {
             return;
         }
         let new = moved_order(ids.len(), &[index], gap);
@@ -380,10 +403,7 @@ impl PagesCtl {
         });
     }
 
-    fn resolve_download(&mut self, index: usize, add: Add) {
-        let Some(e) = self.dl.lib.get(index).cloned() else {
-            return;
-        };
+    fn resolve_download(&mut self, e: LibEntry, add: Add) {
         match e.kind {
             LibKind::Track => {
                 if let Some(t) = e.track {
@@ -450,17 +470,25 @@ impl PagesCtl {
                     toast("Şarkılar zaten beğenilenlerde");
                     return;
                 }
-                let n = fresh.len();
                 self.store(move |st| {
-                    let liked: Vec<Track> =
-                        fresh.into_iter().filter(|t| st.like(t).is_ok()).collect();
+                    // Yalnız bu işlemin gerçekten eklediği şarkılar: geri alma başkasının
+                    // beğenisini silmez, sayı tekrarlı yükle şişmez.
+                    let added = st.like_new(&fresh);
                     post_pages(move |p| {
                         p.likes_changed();
-                        if liked.is_empty() {
-                            toast("Beğenilenlere eklenemedi");
-                            return;
-                        }
-                        let text = format!("{} şarkı beğenilenlere eklendi", liked.len().min(n));
+                        let liked = match added {
+                            Ok(liked) if liked.is_empty() => {
+                                toast("Şarkılar zaten beğenilenlerde");
+                                return;
+                            }
+                            Ok(liked) => liked,
+                            Err(e) => {
+                                warn(format!("beğenilenlere eklenemedi: {e:#}"));
+                                toast("Beğenilenlere eklenemedi");
+                                return;
+                            }
+                        };
+                        let text = format!("{} şarkı beğenilenlere eklendi", liked.len());
                         with_shell(|sh| {
                             sh.show_undo_toast(&text, move || {
                                 post_pages(move |p| {

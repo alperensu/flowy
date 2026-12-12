@@ -103,6 +103,32 @@ impl Store {
         Ok(())
     }
 
+    /// Likes several tracks in one transaction and returns only those this call actually
+    /// added (not already liked, each once), in `tracks` order. An undo built from the result
+    /// removes nothing that was liked before or by a concurrent call.
+    pub fn like_new(&self, tracks: &[Track]) -> anyhow::Result<Vec<Track>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut added = Vec::new();
+        for track in tracks {
+            let json = serde_json::to_string(track)?;
+            let n = tx.execute(
+                "INSERT OR IGNORE INTO liked (provider, id, json, liked_at) VALUES (?1, ?2, ?3, ?4)",
+                params![track.provider, track.id, json, now],
+            )?;
+            if n == 1 {
+                added.push(track.clone());
+            }
+        }
+        tx.commit()?;
+        drop(conn);
+        if !added.is_empty() {
+            self.invalidate_taste();
+        }
+        Ok(added)
+    }
+
     pub fn unlike(&self, provider: &str, id: &str) -> anyhow::Result<()> {
         self.conn().execute(
             "DELETE FROM liked WHERE provider = ?1 AND id = ?2",

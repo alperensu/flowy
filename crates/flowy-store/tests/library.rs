@@ -21,6 +21,22 @@ fn like_unlike_and_order() {
 }
 
 #[test]
+fn like_new_returns_only_what_this_call_added() {
+    let s = Store::open_in_memory().unwrap();
+    s.like(&track("a")).unwrap();
+    // "a" was liked before and "b" is repeated in the batch: only "b" and "c" are new, once each.
+    let added = s
+        .like_new(&[track("a"), track("b"), track("b"), track("c")])
+        .unwrap();
+    let ids: Vec<_> = added.into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, ["b", "c"]);
+    // A second identical call adds nothing, so an undo built from it removes nothing.
+    assert!(s.like_new(&[track("b"), track("c")]).unwrap().is_empty());
+    let liked: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(liked, ["c", "b", "a"]);
+}
+
+#[test]
 fn playlist_lifecycle() {
     let s = Store::open_in_memory().unwrap();
     let id = s.create_playlist("Yol", None).unwrap();

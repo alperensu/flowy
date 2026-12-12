@@ -118,7 +118,7 @@ export component Card inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         // Sürükleme bırakması tıklama sayılmaz.
         clicked => {
-            if !Drag.active {
+            if !Drag.blocks-click {
                 root.clicked();
             }
         }

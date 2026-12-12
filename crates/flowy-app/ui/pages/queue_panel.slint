@@ -21,6 +21,9 @@ component QueueRow inherits Rectangle {
     in property <int> index;
     in property <int> count;
     in property <bool> selected;
+    // Kaydırılan listenin görünür bandı (DropZone `clip-top`/`clip-bottom`).
+    in property <length> clip-top: -100000px;
+    in property <length> clip-bottom: 100000px;
     // Bu satır (ya da birlikte taşındığı seçim) sürükleniyor: soluk kalır.
     property <bool> dragging: Drag.moving("queue", root.index, root.selected);
     // Bırakma yeri bu satırın önünde ya da üstünde: satır aşağı kayar.
@@ -115,7 +118,7 @@ component QueueRow inherits Rectangle {
             property <bool> shift-click;
             clicked => {
                 // Sürükleme bırakması tıklama sayılmaz.
-                if Drag.active { return; }
+                if Drag.blocks-click { return; }
                 kf.focus();
                 AppState.queue-select(root.index, self.control-click, self.shift-click);
             }
@@ -240,6 +243,8 @@ component QueueRow inherits Rectangle {
         width: root.width;
         height: root.height;
         enabled: Drag.kind == "queue";
+        clip-top: root.clip-top;
+        clip-bottom: root.clip-bottom;
         in-queue: true;
         owner: "queue-row-" + root.index;
         target: "gap";
@@ -254,7 +259,7 @@ export component QueuePanel inherits VerticalLayout {
     // Kuyruk değişti (şarkı ilerledi, başka bir düzenleme): dizinler eskidi, satır sürüklemesi biter.
     property <int> model-tick: AppState.queue-model-tick;
     changed model-tick => {
-        if Drag.active && Drag.kind == "queue" {
+        if (Drag.active || Drag.armed) && Drag.kind == "queue" {
             Drag.cancel();
         }
     }
@@ -362,6 +367,8 @@ export component QueuePanel inherits VerticalLayout {
                 index: i;
                 count: AppState.queue.length;
                 selected: i < AppState.queue-selected.length && AppState.queue-selected[i];
+                clip-top: list.absolute-position.y;
+                clip-bottom: list.absolute-position.y + list.visible-height;
                 moved(from, to) => { AppState.queue-move(from, to); }
             }
         }

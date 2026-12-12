@@ -670,13 +670,13 @@ component TrackRowBody inherits Rectangle {
         property <bool> shift-click;
         clicked => {
             // Sürükleme bırakması tıklama sayılmaz.
-            if root.selectable && !Drag.active {
+            if root.selectable && !Drag.blocks-click {
                 kf.focus();
                 DetailState.select-row(root.index, self.control-click, self.shift-click);
             }
         }
         double-clicked => {
-            if Drag.active {
+            if Drag.blocks-click {
                 return;
             }
             if !root.selectable || (!self.control-click && !self.shift-click) {
@@ -964,6 +964,9 @@ export component TrackTableRow inherits Rectangle {
     in property <bool> selectable;
     in property <bool> selected;
     in property <bool> reorderable: false;
+    // Kaydırılan listenin görünür bandı (DropZone `clip-top`/`clip-bottom`).
+    in property <length> clip-top: -100000px;
+    in property <length> clip-bottom: 100000px;
     property <bool> moving: Drag.moving(root.list, root.index, root.selected);
     height: Theme.row-h;
 
@@ -1003,6 +1006,8 @@ export component TrackTableRow inherits Rectangle {
         width: root.width;
         height: root.height;
         enabled: Drag.kind == "track" && Drag.list == root.list;
+        clip-top: root.clip-top;
+        clip-bottom: root.clip-bottom;
         owner: "row-" + root.list + "-" + root.index;
         target: "gap";
         target-id: root.list;

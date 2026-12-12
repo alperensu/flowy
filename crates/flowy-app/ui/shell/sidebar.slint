@@ -81,6 +81,9 @@ component LibraryRow inherits Rectangle {
     in property <int> index: -1;
     in property <bool> reorder: false;
     in property <int> count: 0;
+    // Kaydırılan listenin görünür bandı (DropZone `clip-top`/`clip-bottom`).
+    in property <length> clip-top: -100000px;
+    in property <length> clip-bottom: 100000px;
     property <image> no-art;
     // Şarkı, kart ya da kuyruk satırı bırakılabilir (yerel liste ya da beğenilenler).
     property <bool> accepts: root.item.kind == "playlist" || root.item.kind == "liked";
@@ -137,13 +140,14 @@ component LibraryRow inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             // Sürükleme bırakması tıklama sayılmaz.
             clicked => {
-                if !Drag.active {
+                if !Drag.blocks-click {
                     root.clicked();
                 }
             }
             pointer-event(e) => {
                 if root.reorder && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     Drag.arm("sidebar", "sidebar", root.index, root.item.title, root.item.subtitle, root.no-art);
+                    Drag.source-id = root.item.id;
                 }
             }
         }
@@ -167,6 +171,8 @@ component LibraryRow inherits Rectangle {
         width: root.width;
         height: root.height;
         enabled: Drag.kind == "sidebar";
+        clip-top: root.clip-top;
+        clip-bottom: root.clip-bottom;
         owner: "side-gap-" + root.index;
         target: "gap";
         target-id: "sidebar";
@@ -307,13 +313,15 @@ export component Sidebar inherits GlassPanel {
                 height: 32px;
                 vertical-alignment: center;
             }
-            ListView {
+            side-list := ListView {
                 vertical-stretch: 1;
                 for item[i] in AppState.playlists: LibraryRow {
                     item: item;
                     index: i;
                     count: AppState.playlists.length;
                     reorder: true;
+                    clip-top: side-list.absolute-position.y;
+                    clip-bottom: side-list.absolute-position.y + side-list.visible-height;
                     active: AppState.page == Page.playlist && AppState.route-id == item.id;
                     clicked => { AppState.navigate(Page.playlist, item.id); }
                 }

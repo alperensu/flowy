@@ -524,7 +524,9 @@ impl Queue {
         let manual = self.manual.len();
         let context = self.order.len().saturating_sub(self.next_ctx);
         let total = manual + context;
-        if from == to
+        // A lone row dropped where it is stays put; a block can still move when `to == from`
+        // (the other selected rows gather around the grabbed one).
+        if (indices.len() == 1 && from == to)
             || to >= total
             || indices.last().is_some_and(|&end| end >= total)
             || indices.windows(2).any(|pair| pair[0] >= pair[1])

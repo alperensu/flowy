@@ -21,6 +21,9 @@ export global Drag {
     // Şarkı listesi kimliği ("search", "detail") ya da "queue", "sidebar".
     in-out property <string> list;
     in-out property <int> index: -1;
+    // Kaynağın kimliği (indirilenler ve kenar çubuğu: basıştaki satırın kimliği; dizin liste
+    // yenilenince başka satırı gösterebilir, başlarken kimlikle doğrulanır).
+    in-out property <string> source-id;
     in-out property <CardItem> card;
     in-out property <string> title;
     in-out property <string> subtitle;
@@ -29,6 +32,13 @@ export global Drag {
     // parçası mı (seçili satırlar birlikte taşınır ve birlikte soluklaşır).
     in-out property <int> count;
     in-out property <bool> multi;
+    // Sürükleme başladı ve eşleşen bırakma gelene kadar kaynak satır tıklama sayılmaz (Esc ile
+    // iptal edilen sürüklemenin bırakması da dahil). Rust sürüklemenin ilk karesinde yazar.
+    in-out property <bool> swallow-click;
+    out property <bool> blocks-click: self.active || self.swallow-click;
+    // Rust her karede (ve bırakmadan hemen önce) artırır: bırakma alanları hedeflerini yeniden
+    // sahiplenir; yok olan (sanal listede geri dönüştürülen) satırların sahipliği düşer.
+    in-out property <int> beat;
 
     // Hedef: son karede imlecin altındaki bırakma alanı.
     in-out property <string> owner;
@@ -50,6 +60,7 @@ export global Drag {
         self.kind = kind;
         self.list = list;
         self.index = index;
+        self.source-id = "";
         self.title = title;
         self.subtitle = subtitle;
         self.art = art;
@@ -99,10 +110,15 @@ export component DropZone inherits Rectangle {
     in property <string> target-id;
     in property <string> target-name;
     in property <int> row-index: -1;
+    // Kaydırılan bir listenin görünür bandı (pencere koordinatı): satırın bandın dışına taşan
+    // kısmı hedef sahiplenmez. Varsayılan sınırsız.
+    in property <length> clip-top: -100000px;
+    in property <length> clip-bottom: 100000px;
     // Bütün alanı vurgula (aralık kipinde çizgi satırlar tarafından çizilir).
     in property <bool> highlight: true;
     in property <length> radius: 8px;
     out property <bool> over: root.enabled && Drag.over-queue == root.in-queue
+        && Drag.y >= root.clip-top && Drag.y < root.clip-bottom
         && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
     property <int> gap: !root.over || root.row-index < 0 ? -1
         : (Drag.y - self.absolute-position.y >= self.height / 2 ? root.row-index + 1 : root.row-index);
@@ -118,6 +134,13 @@ export component DropZone inherits Rectangle {
             Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
         } else {
             Drag.release(root.owner);
+        }
+    }
+    // Her karede yeniden sahiplen (Rust önce hedefi temizler).
+    property <int> beat: Drag.beat;
+    changed beat => {
+        if root.key != "" {
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
         }
     }
     accessible-role: none;
@@ -145,7 +168,7 @@ export component DropLine inherits Rectangle {
 export component DragGhost inherits Rectangle {
     property <string> hint: Drag.target == "playlist" ? "Listeye ekle: " + Drag.target-name
         : Drag.target == "liked" ? "Beğenilenlere ekle"
-        : Drag.target == "queue" ? "Sıranın sonuna ekle"
+        : Drag.target == "queue" ? "Sıradakilerin sonuna ekle"
         : Drag.target == "player" ? "Sıradaki olarak çal"
         : Drag.target == "gap" ? "Buraya taşı" : "";
     property <bool> shown: Drag.active;

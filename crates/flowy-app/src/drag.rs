@@ -237,11 +237,42 @@ pub fn added_text(count: usize, name: &str) -> String {
 
 // --- Sürücü ---
 
+/// Art arda kaç karede sol tuş fiziksel olarak kalkık görülürse sürükleme düşer. Bırakma
+/// olayı kuyrukta beklerken tek bir kare yanlış alarm verebilir; ikincisi güvenilirdir.
+const LOST_FRAMES: u8 = 2;
+
 struct Inner {
     machine: Machine,
     weak: slint::Weak<AppWindow>,
     timer: Timer,
     cursor: (f64, f64),
+    /// Sol (asıl) fare tuşu şu an fiziksel olarak basılı mı. Fare yakalama başka bir pencereye
+    /// geçerse bırakma olayı Flowy'ye hiç ulaşmayabilir; kare zamanlayıcısı bununla doğrular.
+    button_down: fn() -> bool,
+    up_frames: u8,
+}
+
+/// Asıl fare tuşunun fiziksel durumu (tuşlar değiştirilmişse sağ fiziksel tuş).
+#[cfg(windows)]
+fn primary_button_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: parametresiz/basit Win32 sorguları, bellek paylaşmaz.
+    unsafe {
+        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        (GetAsyncKeyState(i32::from(key)) as u16) & 0x8000 != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn primary_button_down() -> bool {
+    true
 }
 
 /// winit olaylarını [`Machine`]'e bağlar ve `Drag` global'ını sürer. Pencere başına tek
@@ -256,6 +287,8 @@ impl Driver {
             weak: ui.as_weak(),
             timer: Timer::default(),
             cursor: (0.0, 0.0),
+            button_down: primary_button_down,
+            up_frames: 0,
         })));
         let weak = Rc::downgrade(&driver.0);
         ui.global::<Drag>().on_cancel(move || {
@@ -271,10 +304,15 @@ impl Driver {
         self.0.borrow().machine.is_dragging()
     }
 
-    /// Dışarıdan iptal (sayfa, pencere, kuyruk değişimi).
+    /// Dışarıdan iptal (sayfa, pencere, kuyruk değişimi). Eşik aşılmamış basış da düşer:
+    /// kaynak dizinleri eskimiş olabilir.
     pub fn cancel(&self) {
-        let was = self.0.borrow_mut().machine.cancel();
-        if was {
+        let (was, pending) = {
+            let mut inner = self.0.borrow_mut();
+            let pending = inner.machine.is_pending();
+            (inner.machine.cancel(), pending)
+        };
+        if was || pending {
             self.reset();
         }
     }
@@ -301,6 +339,9 @@ impl Driver {
                     ElementState::Pressed => {
                         if inner.machine.press(left, at) {
                             later = Some(Driver::reset);
+                        } else if left {
+                            // Yeni basış: önceki sürüklemenin tıklama bastırması bitti.
+                            later = Some(Driver::clear_swallow);
                         }
                     }
                     ElementState::Released if left => {
@@ -376,6 +417,9 @@ impl Driver {
             return;
         }
         d.set_active(true);
+        // Bu basışın bırakması (Esc ile iptal edilse de) kaynakta tıklama sayılmaz.
+        d.set_swallow_click(true);
+        self.0.borrow_mut().up_frames = 0;
         self.frame();
         let me = self.clone();
         self.0
@@ -384,9 +428,38 @@ impl Driver {
             .start(TimerMode::Repeated, FRAME, move || me.frame());
     }
 
-    /// Her kare: hayalet imleci izler, kenar kaydırma için konum yazılır.
+    /// Her kare: hayalet imleci izler, hedef yeniden çözülür, kenar kaydırma için konum yazılır.
     fn frame(&self) {
         let Some(ui) = self.ui() else { return };
+        if self.button_lost() {
+            self.0.borrow_mut().machine.cancel();
+            self.reset();
+            return;
+        }
+        let (x, y) = self.track_cursor(&ui);
+        let auto = ui.global::<AutoScroll>();
+        auto.set_drag_x(x);
+        auto.set_drag_y(y);
+        auto.set_drag_over_queue(ui.global::<Drag>().get_over_queue());
+        auto.set_drag_active(true);
+        auto.set_drag_tick(auto.get_drag_tick().wrapping_add(1));
+        self.retarget(&ui);
+    }
+
+    /// Sürükleme sürerken sol tuş art arda [`LOST_FRAMES`] karedir fiziksel olarak kalkıksa
+    /// (fare yakalama başka pencereye geçti, bırakma olayı gelmedi) `true`.
+    fn button_lost(&self) -> bool {
+        let mut inner = self.0.borrow_mut();
+        if !inner.machine.is_dragging() || (inner.button_down)() {
+            inner.up_frames = 0;
+            return false;
+        }
+        inner.up_frames += 1;
+        inner.up_frames >= LOST_FRAMES
+    }
+
+    /// Hayaleti ve imleç konumunu güncel imleçle eşitler (kuyruk katmanı dahil).
+    fn track_cursor(&self, ui: &AppWindow) -> (f32, f32) {
         let (x, y) = self.0.borrow().cursor;
         let (x, y) = (x as f32, y as f32);
         let d = ui.global::<Drag>();
@@ -400,28 +473,51 @@ impl Driver {
         if d.get_over_queue() != over_queue {
             d.set_over_queue(over_queue);
         }
-        let auto = ui.global::<AutoScroll>();
-        auto.set_drag_x(x);
-        auto.set_drag_y(y);
-        auto.set_drag_over_queue(over_queue);
-        auto.set_drag_active(true);
-        auto.set_drag_tick(auto.get_drag_tick().wrapping_add(1));
+        (x, y)
     }
 
-    /// Bırakıldı: gösterilen hedefe (son karede vurgulanan) uygulanır.
+    /// Hedefi temizleyip bırakma alanlarının güncel imleçle yeniden sahiplenmesini ister.
+    /// Konumu imleç olayı yazdığından hedef zamanlayıcıdan geri kalmasın ve yok olan alanın
+    /// sahipliği kalmasın diye her karede ve bırakmadan önce çalışır.
+    fn retarget(&self, ui: &AppWindow) {
+        let d = ui.global::<Drag>();
+        d.set_owner("".into());
+        d.set_target("".into());
+        d.set_target_id("".into());
+        d.set_target_name("".into());
+        d.set_gap(-1);
+        d.set_beat(d.get_beat().wrapping_add(1));
+    }
+
+    /// Bırakıldı: hedef son imleç konumuyla yeniden çözülür ve ona uygulanır. Kare
+    /// zamanlayıcısı beklenmez (imleç son kareden sonra hareket etmiş olabilir).
     fn drop_now(&self) {
         if let Some(ui) = self.ui() {
             let d = ui.global::<Drag>();
             if d.get_active() {
+                self.track_cursor(&ui);
+                self.retarget(&ui);
+                // Değişiklik işleyicileri (alanların yeniden sahiplenmesi) şimdi çalışsın.
+                slint::platform::update_timers_and_animations();
                 d.invoke_dropped();
             }
         }
+        self.clear_swallow();
         self.reset();
+    }
+
+    fn clear_swallow(&self) {
+        if let Some(ui) = self.ui() {
+            ui.global::<Drag>().set_swallow_click(false);
+        }
     }
 
     fn disarm(&self) {
         if let Some(ui) = self.ui() {
-            ui.global::<Drag>().set_armed(false);
+            let d = ui.global::<Drag>();
+            d.set_armed(false);
+            // Eşleşen bırakma işlendi: kaynak yine tıklanabilir.
+            d.set_swallow_click(false);
         }
     }
 
@@ -460,6 +556,8 @@ mod tests {
         ui.window().set_size(slint::PhysicalSize::new(1280, 800));
         mock_elapsed_time(Duration::from_millis(16));
         let driver = Driver::new(&ui);
+        // Gerçek fare tuşu durumu testte anlamsız: tuş basılı sayılır.
+        driver.0.borrow_mut().button_down = || true;
         let log = Rc::new(RefCell::new((0u32, Vec::new())));
         let d = ui.global::<Drag>();
         let l = log.clone();
@@ -599,6 +697,111 @@ mod tests {
     }
 
     #[test]
+    fn release_resolves_the_target_at_the_release_position_without_waiting_for_a_frame() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        press_row(&ui, &driver, (400.0, 300.0));
+        cursor(&ui, &driver, (420.0, 300.0));
+        assert!(d.get_active());
+        // Çalar çubuğuna git ve kare zamanlayıcısı çalışmadan bırak.
+        cursor(&ui, &driver, (640.0, 760.0));
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["player"]);
+
+        // Bir hedefin üstünde kareler geçsin, sonra hedefsiz bir yere gidip hemen bırak:
+        // eski hedef (çalar çubuğu) uygulanmamalı.
+        press_row(&ui, &driver, (400.0, 300.0));
+        cursor(&ui, &driver, (420.0, 300.0));
+        cursor(&ui, &driver, (640.0, 760.0));
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "player");
+        cursor(&ui, &driver, (-40.0, -40.0)); // pencere dışı
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["player", ""]);
+    }
+
+    #[test]
+    fn click_is_swallowed_after_escape_until_the_matching_release() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        assert!(!d.get_blocks_click());
+        press_row(&ui, &driver, (400.0, 300.0));
+        cursor(&ui, &driver, (420.0, 320.0));
+        assert!(matches!(driver.escape(), EventResult::PreventDefault));
+        mock_elapsed_time(Duration::ZERO);
+        assert!(!d.get_active());
+        // Basış sürüklemeye dönüştü: bırakma kaynakta tıklama sayılmamalı.
+        assert!(d.get_blocks_click());
+        left(&ui, &driver, ElementState::Released);
+        assert!(!d.get_blocks_click());
+        assert!(log.borrow().1.is_empty());
+        // Sonraki sıradan tıklama etkilenmez; sürüklenmeyen basış bastırmaz.
+        press_row(&ui, &driver, (400.0, 300.0));
+        left(&ui, &driver, ElementState::Released);
+        assert!(!d.get_blocks_click());
+    }
+
+    #[test]
+    fn a_new_press_clears_a_swallow_left_by_a_lost_release() {
+        let (ui, driver, _) = window();
+        let d = ui.global::<Drag>();
+        press_row(&ui, &driver, (400.0, 300.0));
+        cursor(&ui, &driver, (420.0, 320.0));
+        driver.handle(ui.window(), &WindowEvent::Focused(false));
+        mock_elapsed_time(Duration::ZERO);
+        assert!(d.get_blocks_click());
+        left(&ui, &driver, ElementState::Pressed);
+        assert!(!d.get_blocks_click());
+    }
+
+    static LOST_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    #[test]
+    fn lost_mouse_capture_cancels_the_drag_after_two_frames() {
+        use std::sync::atomic::Ordering;
+        let (ui, driver, log) = window();
+        driver.0.borrow_mut().button_down = || LOST_PROBE.load(Ordering::SeqCst);
+        let d = ui.global::<Drag>();
+        press_row(&ui, &driver, (400.0, 300.0));
+        cursor(&ui, &driver, (420.0, 300.0));
+        assert!(d.get_active());
+        // Tek kareli yalancı alarm (bırakma olayı kuyrukta): sürükleme sürer.
+        LOST_PROBE.store(false, Ordering::SeqCst);
+        mock_elapsed_time(FRAME);
+        assert!(d.get_active());
+        LOST_PROBE.store(true, Ordering::SeqCst);
+        mock_elapsed_time(FRAME);
+        mock_elapsed_time(FRAME);
+        assert!(d.get_active());
+        // Tuş kalktı ve bırakma olayı hiç gelmedi.
+        LOST_PROBE.store(false, Ordering::SeqCst);
+        mock_elapsed_time(FRAME);
+        mock_elapsed_time(FRAME);
+        mock_elapsed_time(FRAME);
+        LOST_PROBE.store(true, Ordering::SeqCst);
+        assert!(!d.get_active());
+        assert!(!driver.is_dragging());
+        assert!(!driver.0.borrow().timer.running());
+        assert!(log.borrow().1.is_empty());
+    }
+
+    #[test]
+    fn external_cancel_also_drops_a_pending_press() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        press_row(&ui, &driver, (400.0, 300.0));
+        assert!(d.get_armed());
+        driver.cancel();
+        assert!(!d.get_armed());
+        // Eşik aşılsa da kaynak artık sürüklenmez.
+        cursor(&ui, &driver, (450.0, 300.0));
+        assert!(!d.get_active());
+        assert_eq!(log.borrow().0, 0);
+    }
+
+    #[test]
     fn drag_starts_only_past_the_threshold() {
         let mut m = Machine::new();
         assert!(!m.press(true, (10.0, 10.0)));
@@ -685,12 +888,71 @@ mod tests {
         assert_eq!(queue_target(6, &[1, 4], 1, 6), Some(4));
         // Tutulan satır seçimde değil.
         assert_eq!(queue_target(6, &[1, 4], 2, 0), None);
-        // Çekirdeğin yerleşimiyle aynı sonucu verdiğini simüle et.
-        let (len, sel, from, gap) = (7, [0usize, 3, 5], 3usize, 7usize);
-        let to = queue_target(len, &sel, from, gap).unwrap();
-        let grabbed = sel.binary_search(&from).unwrap();
-        let start = to.saturating_sub(grabbed).min(len - sel.len());
-        assert_eq!(start, block_start(&sel, gap));
+    }
+
+    /// Gerçek kuyruk çekirdeğine uygular: dizinler sürükleme hesabıyla aynı sırayı vermeli.
+    fn queue_after_drop(len: usize, sel: &[usize], from: usize, gap: usize) -> Vec<String> {
+        use flowy_core::{Queue, QueueSource};
+        use flowy_plugin_api::Track;
+        let track = |i: usize| -> Track {
+            Track {
+                provider: "p".into(),
+                id: format!("t{i}"),
+                title: format!("T{i}"),
+                artists: vec![],
+                album: None,
+                duration_ms: None,
+                thumbnails: vec![],
+                explicit: false,
+                view_count: None,
+            }
+        };
+        let mut q = Queue::new();
+        // Çalan satır t0; yukarıdakiler len kadar sonraki şarkı.
+        q.set_context((0..=len).map(track).collect(), 0, QueueSource::Search);
+        if let Some(to) = queue_target(len, sel, from, gap) {
+            q.move_upcoming_group(sel, from, to);
+        }
+        q.upcoming().into_iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn queue_drop_matches_the_core_for_every_selection_and_gap() {
+        let len = 6;
+        // Seçim kümeleri: tek, bitişik blok, parçalı.
+        let sets: [&[usize]; 6] = [
+            &[2],
+            &[1, 2],
+            &[1, 3],
+            &[0, 3, 5],
+            &[1, 4],
+            &[0, 1, 2, 3, 4, 5],
+        ];
+        for sel in sets {
+            for &from in sel {
+                for gap in 0..=len {
+                    let want: Vec<String> = moved_order(len, sel, gap)
+                        .into_iter()
+                        .map(|i| format!("t{}", i + 1))
+                        .collect();
+                    assert_eq!(
+                        queue_after_drop(len, sel, from, gap),
+                        want,
+                        "sel={sel:?} from={from} gap={gap}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grabbed_row_keeping_its_index_still_gathers_the_block() {
+        // a b c d e: b ve d seçili, d kendi hemen sonrasına bırakılır -> a c b d e.
+        assert_eq!(queue_target(5, &[1, 3], 3, 4), Some(3));
+        assert_eq!(
+            queue_after_drop(5, &[1, 3], 3, 4),
+            ["t1", "t3", "t2", "t4", "t5"]
+        );
     }
 
     #[test]

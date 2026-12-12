@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use flowy_app::{
-    AppState, AppWindow, CardItem, DetailState, Drag, LibraryState, Page, QueueItem, SearchState,
-    Settings, SidebarItem, TrackRow,
+    AppState, AppWindow, CardItem, DetailState, Drag, LibraryState, Page, Pages, QueueItem,
+    SearchState, Settings, SidebarItem, TrackRow,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -282,6 +282,72 @@ fn drag_states_render_cleanly() {
         let d = ui.global::<Drag>();
         assert_eq!(d.get_target().as_str(), "queue", "{w}");
         render(&window, w, h, &format!("surukle-kuyruga-{w}"));
+        stop(&ui);
+    }
+
+    // 4b) Kaydırılmış kuyruk: görünür bandın dışına taşan satır kısmı hedef sahiplenmez.
+    let long: Vec<QueueItem> = (0..30)
+        .map(|i| QueueItem {
+            title: format!("Şarkı {i}").into(),
+            artist: "Sanatçı".into(),
+            ..Default::default()
+        })
+        .collect();
+    app.set_queue(model(long));
+    app.set_queue_manual(2);
+    app.set_queue_open(true);
+    for (w, h) in [(1280u32, 800u32), (1920, 1080)] {
+        window.set_size(PhysicalSize::new(w, h));
+        settle(&window, w, h);
+        let pages = ui.global::<Pages>();
+        pages.set_focus_list("queue".into());
+        // Satır satır aşağı kaydır; üst kenarda kısmen görünen bir satır oluşunca dur.
+        let mut found = None;
+        for k in 8..30 {
+            pages.set_focus_index(k);
+            pages.set_focus_pending(true);
+            pages.set_focus_tick(pages.get_focus_tick() + 1);
+            settle(&window, w, h);
+            let qr = find(&ui, "QueueRow");
+            let x = qr[0].0;
+            // Kuyruk listesi: satırlarla aynı sütundaki en dar ListView.
+            let Some(lv) = find(&ui, "ListView")
+                .into_iter()
+                .filter(|l| l.0 <= x + 1.0 && x < l.0 + l.2)
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+            else {
+                panic!("{w}: kuyruk listesi bulunamadı");
+            };
+            // Üst kenardan taşan satır: görünmeyen kısmı listenin üstünde.
+            if let Some(r) = qr
+                .iter()
+                .copied()
+                .find(|r| r.1 < lv.1 - 2.0 && r.1 + r.3 > lv.1 + 2.0)
+            {
+                found = Some((lv, r));
+                break;
+            }
+        }
+        let Some((lv, r)) = found else {
+            let qr = find(&ui, "QueueRow");
+            panic!(
+                "{w}: kısmen kaydırılmış satır oluşmadı: {qr:?} {:?}",
+                find(&ui, "ListView")
+            );
+        };
+        drag(&ui, "queue", "queue", 24, SONGS[0].0, SONGS[0].1, 1);
+        let d = ui.global::<Drag>();
+        point(&ui, r.0 + r.2 / 2.0, lv.1 - 2.0);
+        settle(&window, w, h);
+        assert_ne!(
+            d.get_target().as_str(),
+            "gap",
+            "{w}: gizli kısım hedef aldı"
+        );
+        point(&ui, r.0 + r.2 / 2.0, lv.1 + 2.0);
+        settle(&window, w, h);
+        assert_eq!(d.get_target().as_str(), "gap", "{w}");
+        render(&window, w, h, &format!("surukle-kuyruk-kaydirilmis-{w}"));
         stop(&ui);
     }
     app.set_queue_open(false);

@@ -88,7 +88,7 @@ component DownloadRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         // Sürükleme bırakması tıklama sayılmaz.
         clicked => {
-            if !Drag.active {
+            if !Drag.blocks-click {
                 DownloadsState.open(root.index);
             }
         }
@@ -96,6 +96,7 @@ component DownloadRow inherits Rectangle {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 Drag.arm("download", "downloads", root.index, root.item.title, root.item.subtitle, root.item.art);
+                Drag.source-id = root.item.id;
             }
         }
     }

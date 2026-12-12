@@ -224,12 +224,32 @@ const MIGRATIONS: &[&str] = &[
         hidden_at INTEGER NOT NULL
     );
     ",
-    // 10: sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL:
-    // no saved place, the playlist follows the recent order above the ordered ones.
-    "
-    ALTER TABLE playlists ADD COLUMN sidebar_order INTEGER;
-    ",
 ];
+
+/// Columns added outside the numbered migrations, each only when missing. Branches that add a
+/// numbered migration at the same time would otherwise claim the same `user_version`, and a
+/// database written by one would skip the other's change; this step does not depend on the
+/// version, so any order of arrival converges to the same schema.
+const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
+    // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
+    // saved place, the playlist follows the recent order above the ordered ones.
+    ("playlists", "sidebar_order", "INTEGER"),
+];
+
+fn ensure_columns(conn: &Connection) -> anyhow::Result<()> {
+    for (table, column, ty) in ENSURED_COLUMNS {
+        let present = conn
+            .prepare(&format!("PRAGMA table_info({table})"))?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|name| name == column);
+        if !present {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty};"))?;
+        }
+    }
+    Ok(())
+}
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -242,6 +262,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
         tx.commit()?;
     }
+    ensure_columns(conn)?;
     Ok(())
 }
 
@@ -313,16 +334,25 @@ mod tests {
         // Re-running is a no-op.
         migrate(&mut conn).unwrap();
     }
+
+    fn sidebar_order(conn: &Connection) -> (String, Option<i64>) {
+        conn.query_row("SELECT name, sidebar_order FROM playlists", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    }
+
     #[test]
-    fn migration_10_adds_sidebar_order_and_keeps_playlists() {
+    fn sidebar_order_is_added_to_an_existing_db_and_keeps_playlists() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
         {
             let conn = Connection::open(&path).unwrap();
-            for sql in &MIGRATIONS[..10] {
+            for sql in MIGRATIONS {
                 conn.execute_batch(sql).unwrap();
             }
-            conn.pragma_update(None, "user_version", 10).unwrap();
+            conn.pragma_update(None, "user_version", MIGRATIONS.len())
+                .unwrap();
             conn.execute(
                 "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1)",
                 [],
@@ -331,12 +361,29 @@ mod tests {
         }
         let mut conn = Connection::open(&path).unwrap();
         migrate(&mut conn).unwrap();
-        let (name, order): (String, Option<i64>) = conn
-            .query_row("SELECT name, sidebar_order FROM playlists", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .unwrap();
+        let (name, order) = sidebar_order(&conn);
         assert_eq!((name.as_str(), order), ("Yol", None));
+        migrate(&mut conn).unwrap();
+        // The column is usable.
+        conn.execute("UPDATE playlists SET sidebar_order = 3", [])
+            .unwrap();
+    }
+
+    #[test]
+    fn sidebar_order_does_not_depend_on_the_schema_version() {
+        // A database whose user_version was advanced by another branch's migration (one the
+        // numbered list here lacks yet) must still get the column, and re-running is a no-op.
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute("ALTER TABLE playlists DROP COLUMN sidebar_order", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
         migrate(&mut conn).unwrap();
     }
 }
