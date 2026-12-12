@@ -114,8 +114,16 @@ fn schedule_titlebar(weak: slint::Weak<AppWindow>, tries: u32) {
     slint::Timer::single_shot(delay, move || {
         let Some(ui) = weak.upgrade() else { return };
         let target = ui.as_weak();
-        let ok = titlebar::install(
+        let g = ui.global::<Settings>();
+        let result = titlebar::install(
             ui.window(),
+            titlebar::Layout {
+                bar_h: g.get_tb_h(),
+                btn_w: g.get_tb_btn_w(),
+                btn_h: g.get_tb_btn_h(),
+                gap: g.get_tb_gap(),
+                margin: g.get_tb_margin(),
+            },
             Box::new(move |s| {
                 if let Some(ui) = target.upgrade() {
                     let g = ui.global::<Settings>();
@@ -125,15 +133,13 @@ fn schedule_titlebar(weak: slint::Weak<AppWindow>, tries: u32) {
                 }
             }),
         );
-        if ok {
-            return;
+        match result {
+            Ok(true) => return,
+            Ok(false) if tries < 180 => return schedule_titlebar(weak, tries + 1),
+            Ok(false) => warn("Flowy üst barı için pencere hazır olmadı"),
+            Err(e) => warn(format!("Flowy üst barı kurulamadı: {e}")),
         }
-        if tries < 180 {
-            schedule_titlebar(weak, tries + 1);
-        } else {
-            warn("Flowy üst barı kurulamadı, Windows başlık çubuğu kullanılıyor");
-            ui.global::<Settings>().set_titlebar(false);
-        }
+        g.set_titlebar(false);
     });
 }
 
@@ -170,24 +176,38 @@ fn on_exit(store: &Store, store_tx: &Sender<StoreJob>) {
     save_queue(store);
     shutdown_core();
     flowy_app::update::finish_shutdown();
-    // Ayarlar'dan yeniden başlatma: bekleyen ayar yazıları bitince yeni süreç açılır.
+    // Ayarlar'dan yeniden başlatma: ayarlar `wire_restart`ta boşaltıldı; kapanış sırasında
+    // eklenen son yazılar da bitmeden yeni süreç açılmaz.
     if let Some((exe, args)) = flowy_app::pages::controller::take_relaunch() {
-        flush_store(store_tx);
-        if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
+        if !flush_store(store_tx) {
+            warn("yeniden başlatılamadı: ayar kuyruğu zamanında boşalmadı");
+        } else if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
             warn(format!("yeniden başlatılamadı: {e}"));
         }
     }
 }
 
 /// Depo işçisinin kuyruğundaki işler bitene kadar (en çok 3 sn) bekler.
-fn flush_store(store_tx: &Sender<StoreJob>) {
+fn flush_store(store_tx: &Sender<StoreJob>) -> bool {
     let (tx, rx) = crossbeam_channel::bounded::<()>(1);
     let job: StoreJob = Box::new(move |_st: &Store| {
         let _ = tx.send(());
     });
-    if store_tx.send(job).is_ok() {
-        let _ = rx.recv_timeout(Duration::from_secs(3));
-    }
+    store_tx.send(job).is_ok() && rx.recv_timeout(Duration::from_secs(3)).is_ok()
+}
+
+fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
+    ui.global::<flowy_app::SettingsState>().on_restart(move || {
+        // Bu kısa bekleme sırasında UI yeni ayar yazıları kuyruğa ekleyemez. Başarısız
+        // olursa pencere açık kalır ve kullanıcı bildirimi görür.
+        if !flush_store(&store_tx) {
+            warn("yeniden başlatma için ayar kuyruğu zamanında boşalmadı");
+            with_shell(|sh| sh.show_toast("Yeniden başlatılamadı, lütfen Flowy'yi kapatıp açın"));
+            return;
+        }
+        save_queue(&store);
+        flowy_app::pages::controller::restart_app();
+    });
 }
 
 /// Çekirdeğin kuyruk yanıtı için en fazla beklenen süre (kapanışta).
@@ -347,7 +367,7 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
             handle.send(AppCommand::SetNormalize(normalize));
             handle.send(AppCommand::SetPreload(
-                store.get(keys::PRELOAD).unwrap_or(true),
+                load_ui_prefs(&store).perf.preload_mode(),
             ));
             if demo.is_none() {
                 restore_queue(&store, &handle);
@@ -621,6 +641,9 @@ fn main() {
     with_shell(|sh| sh.set_images(loader));
 
     let store_tx = spawn_store_worker(store.clone());
+    if prefs.perf.preload && store.get::<bool>(keys::PRELOAD) == Some(false) {
+        persist(&store_tx, keys::PRELOAD, "on");
+    }
     wire_callbacks(&ui, &store_tx);
     PagesCtl::install(
         &ui,
@@ -680,6 +703,7 @@ fn main() {
         schedule_titlebar(ui.as_weak(), 0);
     }
     wire_window_buttons(&ui);
+    wire_restart(&ui, store.clone(), store_tx.clone());
 
     // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
     // güncelleme) uzasa ya da süreç zorla bitirilse de son kuyruk kaybolmaz.

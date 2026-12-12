@@ -253,7 +253,7 @@ impl SavedQueue {
 /// Görünüm ve ses tercihleri (Ayarlar'dan canlı değişir).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShellPrefs {
-    pub cover_background: bool,
+    pub background_px: Option<u32>,
     /// Sabit vurgu rengi; `None` ise kapaktan.
     pub accent_fixed: Option<(u8, u8, u8)>,
     pub pause_on_mute: bool,
@@ -262,7 +262,7 @@ pub struct ShellPrefs {
 impl Default for ShellPrefs {
     fn default() -> ShellPrefs {
         ShellPrefs {
-            cover_background: true,
+            background_px: crate::prefs::PerfSettings::default().background_px(),
             accent_fixed: None,
             pause_on_mute: false,
         }
@@ -355,12 +355,13 @@ impl Shell {
         if !prefs.pause_on_mute {
             self.paused_by_mute = false;
         }
-        if old.cover_background != prefs.cover_background {
-            if prefs.cover_background {
+        if old.background_px != prefs.background_px {
+            self.bg_pending = None;
+            if let Some(px) = prefs.background_px {
                 if let (Some(t), Some(loader)) = (self.track.clone(), &self.images)
-                    && let Some(bg) = t.best_thumbnail(400)
+                    && let Some(bg) = t.best_thumbnail(px)
                 {
-                    loader.request(&self.key, &bg.url, ImageKind::Background);
+                    loader.request(&self.key, &bg.url, ImageKind::Background(px));
                 }
             } else {
                 self.bg_has_image = false;
@@ -633,14 +634,13 @@ impl Shell {
         let Some(loader) = &self.images else { return };
         // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
         self.state(|s| s.set_has_cover(false));
-        match (
-            t.best_thumbnail(crate::images::COVER_PX),
-            t.best_thumbnail(400),
-        ) {
-            (Some(cover), Some(bg)) => {
+        match t.best_thumbnail(crate::images::COVER_PX) {
+            Some(cover) => {
                 loader.request(key, &cover.url, ImageKind::Cover);
-                if self.prefs.cover_background {
-                    loader.request(key, &bg.url, ImageKind::Background);
+                if let Some(px) = self.prefs.background_px
+                    && let Some(bg) = t.best_thumbnail(px)
+                {
+                    loader.request(key, &bg.url, ImageKind::Background(px));
                 } else {
                     self.bg_has_image = false;
                     self.bg_pending = None;
@@ -669,13 +669,18 @@ impl Shell {
         if res.key != self.key {
             return;
         }
+        if let ImageKind::Background(px) = res.kind
+            && self.prefs.background_px != Some(px)
+        {
+            return;
+        }
         let Some(ui) = self.ui.upgrade() else { return };
         let s = ui.global::<AppState>();
         let Some(buf) = res.buffer else {
             // Alınamadı: önceki şarkının vurgusu/zemini yerine varsayılanlar.
             match res.kind {
                 ImageKind::Cover => self.set_cover_accent(DEFAULT_ACCENT),
-                ImageKind::Background => {
+                ImageKind::Background(_) => {
                     self.bg_has_image = false;
                     s.set_has_bg(false);
                 }
@@ -689,10 +694,7 @@ impl Shell {
                 s.set_has_cover(true);
                 self.set_cover_accent(res.accent);
             }
-            ImageKind::Background if self.prefs.cover_background => {
-                self.show_background(res.key, img)
-            }
-            ImageKind::Background => {}
+            ImageKind::Background(_) => self.show_background(res.key, img),
         }
     }
 

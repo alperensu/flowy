@@ -105,12 +105,12 @@ export component QuickSearch inherits Rectangle {
             }
             if e.text == Key.DownArrow {
                 PaletteState.move(1);
-                list.ensure-row-visible(max(0, PaletteState.selected), ScrollBehavior.smooth);
+                list.ensure-row-visible(max(0, PaletteState.selected), Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 return accept;
             }
             if e.text == Key.UpArrow {
                 PaletteState.move(-1);
-                list.ensure-row-visible(max(0, PaletteState.selected), ScrollBehavior.smooth);
+                list.ensure-row-visible(max(0, PaletteState.selected), Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 return accept;
             }
             if e.text == Key.Return {

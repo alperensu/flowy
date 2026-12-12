@@ -97,6 +97,30 @@ impl Default for PerfSettings {
     }
 }
 
+impl PerfSettings {
+    pub fn preload_mode(&self) -> flowy_core::PreloadMode {
+        use flowy_core::PreloadMode;
+        if !self.preload {
+            return PreloadMode::Off;
+        }
+        match Preset::detect(self) {
+            Preset::Battery => PreloadMode::UrlOnly,
+            Preset::Smooth => PreloadMode::TwoTracks,
+            Preset::Balanced | Preset::Custom => PreloadMode::FirstChunk,
+        }
+    }
+
+    pub fn background_px(&self) -> Option<u32> {
+        self.cover_background.then(|| {
+            if Preset::detect(self) == Preset::Balanced {
+                320
+            } else {
+                640
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     Battery,
@@ -134,7 +158,7 @@ impl Preset {
                 backdrop: 0,
                 cover_background: false,
                 image_cache: ImageCacheSize::Small,
-                preload: false,
+                preload: true,
             }),
             Preset::Balanced => Some(PerfSettings::default()),
             Preset::Smooth => Some(PerfSettings {
@@ -161,9 +185,10 @@ impl Preset {
 /// Kartlardaki bellek ipucu: ölçülmüş çalışma kümesi (MB), yuvarlanmış.
 /// Ölçüm 12 Aralık 2026 (dalga 2): sürüm yapısı, taze veri klasörü, 1440x900 istemci alanı,
 /// üç turun ortancası; boşta Ana sayfa 25 sn, çalarken 40 sn sonra. Özel'in
-/// değeri seçimlere bağlı olduğu için ipucu yok.
+/// değeri seçimlere bağlı olduğu için ipucu yok. Dengeli, düzeltme turu 2'de (320 px bulanık
+/// zemin, ilk parça ön yüklemesi) aynı yöntemle yeniden ölçüldü.
 pub const PRESET_MEMORY_MB: [Option<(u32, u32)>; 4] =
-    [Some((108, 118)), Some((133, 149)), Some((130, 149)), None];
+    [Some((108, 118)), Some((129, 144)), Some((130, 149)), None];
 
 /// Kartta gösterilen bellek ipucu metni; ölçüm yoksa boş.
 pub fn preset_memory_hint(preset: Preset) -> String {
@@ -471,6 +496,23 @@ mod tests {
         }
         assert_eq!(Preset::Custom.values(), None);
         assert_eq!(Preset::from_index(3), Preset::Custom);
+    }
+
+    #[test]
+    fn presets_differ_in_playback_cost() {
+        use flowy_core::PreloadMode;
+        let cost = |p: Preset| {
+            let v = p.values().unwrap();
+            (v.preload_mode(), v.background_px())
+        };
+        assert_eq!(cost(Preset::Battery), (PreloadMode::UrlOnly, None));
+        assert_eq!(cost(Preset::Balanced), (PreloadMode::FirstChunk, Some(320)));
+        assert_eq!(cost(Preset::Smooth), (PreloadMode::TwoTracks, Some(640)));
+        let off = PerfSettings {
+            preload: false,
+            ..PerfSettings::default()
+        };
+        assert_eq!(off.preload_mode(), PreloadMode::Off);
     }
 
     #[test]

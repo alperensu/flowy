@@ -14,6 +14,15 @@ pub struct QueueSnapshot {
     pub position_ms: u64,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PreloadMode {
+    Off,
+    UrlOnly,
+    #[default]
+    FirstChunk,
+    TwoTracks,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     PlayContext {
@@ -43,8 +52,7 @@ pub enum AppCommand {
     /// Replies with the user's real queue (during a preview: the saved one), or `None` when
     /// nothing is queued. Used to save the queue on exit.
     SnapshotQueue(crossbeam_channel::Sender<Option<QueueSnapshot>>),
-    /// Preloading the next track near the end of the current one (on by default).
-    SetPreload(bool),
+    SetPreload(PreloadMode),
     /// Deletes the listening statistics and drops the running listen, so it cannot write
     /// pre-clear listening time back. Replies with the result.
     ClearStats(crossbeam_channel::Sender<bool>),

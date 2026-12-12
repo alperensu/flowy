@@ -648,10 +648,30 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
+        Self::open_with_reader(
+            client,
+            stream,
+            rewriter,
+            (dev_rate, dev_ch),
+            start_ms,
+            normalize,
+            None,
+        )
+    }
+
+    pub(crate) fn open_with_reader(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        device: (u32, usize),
+        start_ms: u64,
+        normalize: bool,
+        reader: Option<RangeReader>,
+    ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
-                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize,
+                client, stream, rewriter, device, start_ms, normalize, reader,
             )
         }))
         .unwrap_or_else(|_| Err(panic_error()))
@@ -661,10 +681,10 @@ impl TrackSource {
         client: reqwest::blocking::Client,
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
-        dev_rate: u32,
-        dev_ch: usize,
+        (dev_rate, dev_ch): (u32, usize),
         start_ms: u64,
         normalize: bool,
+        reader: Option<RangeReader>,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
@@ -673,7 +693,10 @@ impl TrackSource {
             (Some(len), br) if br > 0 => Some(len.saturating_mul(8000) / br as u64),
             _ => None,
         };
-        let mut reader = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+        let mut reader = match reader {
+            Some(reader) => reader,
+            None => RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?,
+        };
         let mut head = Vec::new();
         reader.by_ref().take(256 * 1024).read_to_end(&mut head)?;
         reader.seek(SeekFrom::Start(0))?;

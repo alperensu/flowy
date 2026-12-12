@@ -388,7 +388,7 @@ export component ShelfView inherits VerticalLayout {
                     if to <= 1px {
                         AppState.restore-focus();
                     }
-                    shelf.scroll-to({ x: to, y: 0px }, ScrollBehavior.smooth);
+                    shelf.scroll-to({ x: to, y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 }
             }
         }
@@ -411,7 +411,7 @@ export component ShelfView inherits VerticalLayout {
                     if to >= shelf.content-width - shelf.width - 1px {
                         AppState.restore-focus();
                     }
-                    shelf.scroll-to({ x: to, y: 0px }, ScrollBehavior.smooth);
+                    shelf.scroll-to({ x: to, y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 }
             }
         }

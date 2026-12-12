@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use common::*;
 use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::{PlaybackState, PlayerCommand, PlayerEvent};
-use flowy_core::{AppCommand, Controller, ControllerHandle, CoreEvent, QueueSource, SleepTimer};
+use flowy_core::{
+    AppCommand, Controller, ControllerHandle, CoreEvent, PreloadMode, QueueSource, SleepTimer,
+};
 use flowy_plugin_api::ErrorKind;
 use flowy_store::Store;
 
@@ -362,8 +364,9 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         matches!(e, CoreEvent::Position { ms: 5_000, .. })
     });
     r.handle.send(AppCommand::Prev);
-    r.sink
-        .wait_for("seek 0", |c| matches!(c, PlayerCommand::Seek(0)));
+    r.sink.wait_for("seek 0", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 0, .. })
+    });
     r.player
         .send(PlayerEvent::Position {
             ms: 1_000,
@@ -1124,6 +1127,114 @@ fn restore_with_an_unplayable_first_track_loads_the_next_paused() {
 }
 
 #[test]
+fn restored_queue_stays_paused_after_decoder_error_and_skips_until_play() {
+    let r = rig();
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a"), track("b"), track("c")],
+        start: 0,
+        source: QueueSource::Search,
+        position_ms: 0,
+    });
+    let load = |id| {
+        r.sink.wait_for("restore load", |c| {
+            matches!(c, PlayerCommand::Load { stream, .. } if stream.url == format!("https://fake/{id}.m4a"))
+        })
+    };
+    assert!(matches!(
+        load("a"),
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Stopped))
+        .unwrap();
+    assert!(matches!(
+        load("b"),
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+    r.handle.send(AppCommand::Next);
+    assert!(matches!(
+        load("c"),
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink
+        .wait_for("play", |c| matches!(c, PlayerCommand::Play));
+}
+
+#[test]
+fn ending_a_preview_rearms_the_restore_latch() {
+    let r = rig();
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Search,
+        position_ms: 0,
+    });
+    let load = |id: &str| {
+        r.sink.wait_for("load", |c| {
+            matches!(c, PlayerCommand::Load { stream, .. } if stream.url == format!("https://fake/{id}.m4a"))
+        })
+    };
+    assert!(matches!(
+        load("a"),
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+    r.handle.send(AppCommand::Preview(track("p")));
+    assert!(matches!(
+        load("p"),
+        PlayerCommand::Load { autoplay: true, .. }
+    ));
+    r.handle.send(AppCommand::EndPreview);
+    // The second load of "a" (after the preview) is paused too.
+    let until = Instant::now() + Duration::from_secs(5);
+    let reload = loop {
+        let loads_of_a: Vec<_> = r
+            .sink
+            .snapshot()
+            .into_iter()
+            .filter(|c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")))
+            .collect();
+        if let Some(c) = loads_of_a.get(1) {
+            break c.clone();
+        }
+        assert!(Instant::now() < until, "no reload of a");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(matches!(
+        reload,
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    assert!(matches!(
+        load("b"),
+        PlayerCommand::Load {
+            autoplay: false,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn play_pressed_while_a_restored_track_resolves_is_not_lost() {
     let audio = FakeAudio::new();
     audio.delay("a", Duration::from_millis(300));
@@ -1173,6 +1284,116 @@ fn snapshot_is_none_when_empty_and_keeps_the_real_queue_during_a_preview() {
     let s = snapshot(&r).expect("queue");
     let ids: Vec<_> = s.tracks.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["a", "b"]);
+}
+
+#[test]
+fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 1000,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("initial position", |e| {
+        matches!(e, CoreEvent::Position { ms: 1000, .. })
+    });
+    r.handle.send(AppCommand::Seek(34_000));
+    r.handle.send(AppCommand::Seek(40_000));
+    assert_eq!(snapshot(&r).unwrap().position_ms, 40_000);
+    let PlayerCommand::SeekTracked { id: first, .. } = r.sink.wait_for("first seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 34_000, .. })
+    }) else {
+        unreachable!()
+    };
+    let PlayerCommand::SeekTracked { id: latest, .. } = r.sink.wait_for("latest seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 40_000, .. })
+    }) else {
+        unreachable!()
+    };
+    r.player
+        .send(PlayerEvent::PositionAfterSeek {
+            id: first,
+            ms: 34_050,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("old seek position", |e| {
+        matches!(e, CoreEvent::Position { ms: 34_050, .. })
+    });
+    assert_eq!(snapshot(&r).unwrap().position_ms, 40_000);
+    r.player
+        .send(PlayerEvent::PositionAfterSeek {
+            id: latest,
+            ms: 40_050,
+            duration_ms: Some(100_000),
+        })
+        .unwrap();
+    r.wait_event("latest seek position", |e| {
+        matches!(e, CoreEvent::Position { ms: 40_050, .. })
+    });
+    assert_eq!(snapshot(&r).unwrap().position_ms, 40_050);
+}
+
+#[test]
+fn preload_toggle_drops_the_pending_result_and_restarts_near_end() {
+    let audio = FakeAudio::new();
+    audio.delay("b", Duration::from_millis(250));
+    let r = rig_with(audio);
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 6000 })
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while r.audio.calls_for("b") == 0 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    r.handle.send(AppCommand::SetPreload(PreloadMode::Off));
+    r.sink.wait_for("preload cleared", |c| {
+        matches!(c, PlayerCommand::ClearPreload)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Preload { .. }))
+    );
+    r.handle
+        .send(AppCommand::SetPreload(PreloadMode::FirstChunk));
+    r.sink.wait_for(
+        "preload after enabling",
+        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+    );
+    assert_eq!(r.audio.calls_for("b"), 2);
+}
+
+#[test]
+fn smooth_preloads_the_next_track_and_primes_the_one_after_it() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetPreload(PreloadMode::TwoTracks));
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 6000 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+    );
+    r.sink.wait_for(
+        "prime c",
+        |c| matches!(c, PlayerCommand::Prime { stream } if stream.url.ends_with("/c.m4a")),
+    );
+    assert_eq!(r.audio.calls_for("d"), 0);
 }
 
 #[test]

@@ -10,7 +10,7 @@ export component LyricsPanel inherits Rectangle {
     property <int> current: NowState.current;
 
     function recenter(smooth: bool) {
-        fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth ? ScrollBehavior.smooth : ScrollBehavior.instant);
+        fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth && Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
     }
 
     changed current => {

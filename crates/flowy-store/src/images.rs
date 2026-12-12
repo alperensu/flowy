@@ -334,8 +334,17 @@ impl ImageCache {
     ///
     /// The blur is a 3-pass box blur approximating a Gaussian.
     pub fn blurred_background(&self, url: &str) -> anyhow::Result<Arc<RgbaImage>> {
+        self.blurred_background_at(url, BACKGROUND_PX)
+    }
+
+    pub fn blurred_background_at(&self, url: &str, size_px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+        let size_px = size_px.clamp(1, BACKGROUND_PX);
         self.check(url)?;
-        let stem = Self::file_stem(url, "bg");
+        let stem = if size_px == BACKGROUND_PX {
+            Self::file_stem(url, "bg")
+        } else {
+            Self::file_stem(url, &format!("bg_{size_px}"))
+        };
         if let Some(img) = self.mem_get(&stem) {
             return Ok(img);
         }
@@ -345,8 +354,9 @@ impl ImageCache {
             self.mem_put(&stem, &img);
             return Ok(img);
         }
-        let source = self.get_or_fetch(url, BACKGROUND_PX)?;
-        let img = Arc::new(blur_and_darken(&source, BLUR_SIGMA, DARKEN_FACTOR));
+        let source = self.get_or_fetch(url, size_px)?;
+        let sigma = BLUR_SIGMA * size_px as f32 / BACKGROUND_PX as f32;
+        let img = Arc::new(blur_and_darken(&source, sigma, DARKEN_FACTOR));
         self.store_disk(&path, &img);
         self.mem_put(&stem, &img);
         Ok(img)

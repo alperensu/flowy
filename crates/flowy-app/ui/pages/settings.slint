@@ -401,7 +401,7 @@ export component SettingsPage inherits Rectangle {
                     index: 0;
                     title: "Pil dostu";
                     desc: "En az pil ve bellek.";
-                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkı önceden hazırlanmaz.";
+                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkının yalnız adresi hazırlanır.";
                     memory: SettingsState.preset-memory[0];
                     selected: SettingsState.preset == 0;
                     level: 0;
@@ -414,7 +414,7 @@ export component SettingsPage inherits Rectangle {
                     index: 1;
                     title: "Dengeli";
                     desc: "Çoğu bilgisayar için.";
-                    detail: "Sakin hareket, Mica zemin, kapak arka planı, orta önbellek, sıradaki şarkı önceden hazırlanır.";
+                    detail: "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.";
                     memory: SettingsState.preset-memory[1];
                     selected: SettingsState.preset == 1;
                     level: 2;
@@ -427,7 +427,7 @@ export component SettingsPage inherits Rectangle {
                     index: 2;
                     title: "Akıcı";
                     desc: "Güçlü bilgisayarlar için, en canlı görünüm.";
-                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki şarkı önceden hazırlanır.";
+                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki iki şarkı önceden hazırlanır.";
                     memory: SettingsState.preset-memory[2];
                     selected: SettingsState.preset == 2;
                     level: 3;
@@ -735,7 +735,11 @@ export component SettingsPage inherits Rectangle {
                         sid: "crossfade";
                         eyebrow: root.eyebrow(2);
                         label: "Geçiş (crossfade)";
-                        hint: "Şarkılar arasında yumuşak geçiş süresi.";
+                        hint: SettingsState.crossfade > 0 && !SettingsState.preload
+                            ? "Ön yükleme kapalıyken yumuşak geçiş devre dışı."
+                            : SettingsState.crossfade > 0 && SettingsState.preset == 0
+                                ? "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
+                                : "Şarkılar arasında yumuşak geçiş süresi.";
                         HorizontalLayout {
                             spacing: Theme.sp-12;
                             width: root.narrow ? 200px : 260px;
@@ -785,7 +789,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "preload";
                         eyebrow: root.eyebrow(2);
                         label: "Sıradaki şarkıyı önceden hazırla";
-                        hint: "Şarkı bitmeye yakın sıradakinin akışı hazırlanır, geçiş boşluksuz olur. Kapalıyken daha az ağ ve pil kullanılır.";
+                        hint: "Şarkı bitmeye yakın sıradaki hazırlanır, geçiş boşluksuz olur; ne kadarının hazırlanacağını hazır ayar belirler. Kapalıyken daha az ağ ve pil kullanılır.";
                         Toggle {
                             label: "Sıradaki şarkıyı önceden hazırla";
                             on: SettingsState.preload;

@@ -19,4 +19,4 @@ pub use personalize::{
 pub use queue::{Queue, QueueSource, RepeatMode, track_key};
 pub use shuffle::{shuffle_less_repetition, shuffle_spread};
 pub use sleep::SleepTimer;
-pub use state::{AppCommand, CoreEvent, NowPlaying, QueueSnapshot};
+pub use state::{AppCommand, CoreEvent, NowPlaying, PreloadMode, QueueSnapshot};

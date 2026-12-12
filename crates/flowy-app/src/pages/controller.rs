@@ -27,7 +27,7 @@ use super::library::{
 use super::search::{DEBOUNCE, debounce_key, search_tabs};
 use super::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_motion, apply_ui_prefs, backdrop_value, clear_dir,
-    crossfade_label, crossfade_ms, dir_size, format_bytes, load_ui_prefs, refresh_preset,
+    crossfade_label, crossfade_ms, dir_size, format_bytes, load_ui_prefs, perf_from_ui,
     shell_prefs, sleep_option,
 };
 use super::{
@@ -552,6 +552,9 @@ impl PagesCtl {
     }
 
     pub fn set_handle(&mut self, h: ControllerHandle) {
+        if let Some(ui) = self.ui() {
+            h.send(AppCommand::SetPreload(perf_from_ui(&ui).preload_mode()));
+        }
         self.handle = Some(h);
     }
 
@@ -2444,15 +2447,29 @@ impl PagesCtl {
                 warn(format!("hazır ayar kaydedilemedi: {e:#}"));
             }
         });
-        refresh_preset(&ui);
+        self.refresh_preset(&ui);
+    }
+
+    fn refresh_preset(&self, ui: &AppWindow) {
+        if self.batch.borrow().is_some() {
+            return;
+        }
+        let perf = perf_from_ui(ui);
+        ui.global::<SettingsState>()
+            .set_preset(Preset::detect(&perf).index());
+        self.send_quiet(AppCommand::SetPreload(perf.preload_mode()));
+        with_shell(|sh| {
+            let mut prefs = sh.prefs();
+            prefs.background_px = perf.background_px();
+            sh.set_prefs(prefs);
+        });
     }
 
     fn set_preload(&mut self, on: bool) {
         let Some(ui) = self.ui() else { return };
         ui.global::<SettingsState>().set_preload(on);
-        self.send_quiet(AppCommand::SetPreload(on));
-        self.persist(keys::PRELOAD, on);
-        refresh_preset(&ui);
+        self.persist(keys::PRELOAD, if on { "on" } else { "off" });
+        self.refresh_preset(&ui);
     }
 
     fn set_motion_level(&mut self, level: u8) {
@@ -2460,19 +2477,14 @@ impl PagesCtl {
         let follow = ui.global::<SettingsState>().get_motion_system();
         apply_motion(&ui, level, follow);
         self.persist(keys::MOTION_LEVEL, level);
-        refresh_preset(&ui);
+        self.refresh_preset(&ui);
     }
 
     fn set_cover_bg(&mut self, on: bool) {
         let Some(ui) = self.ui() else { return };
         ui.global::<SettingsState>().set_cover_bg(on);
-        with_shell(|sh| {
-            let mut p = sh.prefs();
-            p.cover_background = on;
-            sh.set_prefs(p);
-        });
         self.persist(keys::COVER_BACKGROUND, on);
-        refresh_preset(&ui);
+        self.refresh_preset(&ui);
     }
 
     fn set_image_cache(&mut self, size: ImageCacheSize) {
@@ -2480,7 +2492,7 @@ impl PagesCtl {
         ui.global::<SettingsState>().set_image_cache(size.index());
         self.art.set_limit(size.ui_bytes());
         self.persist(keys::IMAGE_CACHE, size.as_str().to_string());
-        refresh_preset(&ui);
+        self.refresh_preset(&ui);
     }
 
     fn search_settings(&self, q: &str) {
@@ -2513,7 +2525,7 @@ impl PagesCtl {
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
                 p.send(AppCommand::SetNormalize(false));
-                p.send(AppCommand::SetPreload(prefs.perf.preload));
+                p.send(AppCommand::SetPreload(prefs.perf.preload_mode()));
                 p.send(AppCommand::SetSleepTimer(None));
                 if let Some(ui) = p.ui() {
                     ui.global::<SettingsState>().set_sleep(0);
@@ -2618,7 +2630,7 @@ impl PagesCtl {
 
 /// Uygulamayı aynı bağımsız değişkenlerle yeniden başlatır (`--software-fallback` ve
 /// `--demo-play` hariç) ve bu süreci kapatır.
-fn restart_app() {
+pub fn restart_app() {
     // "Kapatınca kur" bekliyorsa kurulum şimdi yapılır ve yardımcı uygulamayı yeniden açar.
     if crate::update::restart_via_installer() {
         return;
@@ -2877,7 +2889,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
                 ui.global::<Settings>().set_transparency(on);
-                refresh_preset(&ui);
+                p.refresh_preset(&ui);
             }
             p.persist(keys::TRANSPARENCY, on);
         })
@@ -2886,7 +2898,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>().set_backdrop(i);
-                refresh_preset(&ui);
+                p.refresh_preset(&ui);
             }
             p.persist(keys::BACKDROP, backdrop_value(i).to_string());
             p.restart_needed();
@@ -2923,7 +2935,6 @@ fn wire(ui: &AppWindow) {
             p.restart_needed();
         })
     });
-    st.on_restart(restart_app);
     st.on_set_private(|on| {
         with_pages(|p| {
             if p.handle.is_none() {
@@ -3080,7 +3091,7 @@ fn wire(ui: &AppWindow) {
             p.open_dialog(
                 DialogCtx::ResetSettings,
                 "Ayarlar varsayılana dönsün mü?",
-                "Görünüm, hareket, performans hazır ayarı, renk, zemin, üst bar, geçiş, ses dengeleme, kişiselleştirme ve kuyruk geri yükleme ayarları ilk haline döner; açık uyku zamanlayıcısı kapanır. Kütüphane, geçmiş ve dinleme istatistikleri korunur.",
+                "Görünüm ve oynatma ayarları varsayılana döner. Varsa uyku zamanlayıcısı kapanır ve dinleme istatistiklerinin toplanması yeniden açılır. Kütüphane, geçmiş ve mevcut istatistikler korunur.",
                 false,
                 "",
                 "Varsayılana döndür",

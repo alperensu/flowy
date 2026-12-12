@@ -200,7 +200,7 @@ impl Shared {
     fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
-            match self.fetch_once(start, end_inclusive) {
+            match self.fetch_once(start, end_inclusive, false) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
                 Err(e @ RangeError::Protocol(_)) if e.to_string().contains("untrusted") => {
@@ -216,7 +216,12 @@ impl Shared {
         }
     }
 
-    fn fetch_once(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+    fn fetch_once(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        range_only: bool,
+    ) -> Result<Fetched, RangeError> {
         if let Some(full) = self.full.lock().unwrap().clone() {
             let s = (start as usize).min(full.len());
             let e = (end_inclusive as usize + 1).min(full.len());
@@ -259,6 +264,11 @@ impl Shared {
         }
         if !matches!(status, 200 | 206 | 416) {
             return Err(RangeError::Http(status));
+        }
+        if range_only && status != 206 {
+            return Err(RangeError::Protocol(
+                "prefetch requires a partial response".into(),
+            ));
         }
 
         // Remember the reachable host and keep using it for later chunks.
@@ -347,6 +357,24 @@ impl RangeReader {
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> io::Result<RangeReader> {
+        Self::open(client, stream, rewriter, false)
+    }
+
+    /// Warms only the first range, leaving decoding and read-ahead for playback.
+    pub(crate) fn prime(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+    ) -> io::Result<Self> {
+        Self::open(client, stream, rewriter, true)
+    }
+
+    fn open(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        prime: bool,
+    ) -> io::Result<Self> {
         let url = rewriter.rewrite(&stream.url);
         let shared = Arc::new(Shared {
             client,
@@ -364,10 +392,20 @@ impl RangeReader {
             Some(n) if n > MAX_STREAM_LEN => {
                 return Err(RangeError::Protocol("stream too large".into()).into());
             }
-            Some(n) => n,
+            Some(n) => {
+                if prime && n > 0 {
+                    let first = shared.fetch_once(0, (n - 1).min(CHUNK - 1), true)?;
+                    ready.insert(0, first.data);
+                }
+                n
+            }
             None => {
                 // Unknown size: the first Range response tells us the total length.
-                let f = shared.fetch(0, CHUNK - 1)?;
+                let f = if prime {
+                    shared.fetch_once(0, CHUNK - 1, true)?
+                } else {
+                    shared.fetch(0, CHUNK - 1)?
+                };
                 let total = f.total.ok_or_else(|| {
                     io::Error::from(RangeError::Protocol("unknown content length".into()))
                 })?;

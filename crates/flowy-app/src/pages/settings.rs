@@ -129,17 +129,24 @@ pub fn stored_backdrop(st: &Store) -> String {
 
 pub fn load_ui_prefs(st: &Store) -> UiPrefs {
     let d = PerfSettings::default();
+    let preload = st.get::<serde_json::Value>(keys::PRELOAD);
+    let mut perf = PerfSettings {
+        motion: st.get::<u8>(keys::MOTION_LEVEL).unwrap_or(d.motion).min(3),
+        transparency: st.get(keys::TRANSPARENCY).unwrap_or(d.transparency),
+        backdrop: backdrop_index(&stored_backdrop(st)),
+        cover_background: st.get(keys::COVER_BACKGROUND).unwrap_or(d.cover_background),
+        image_cache: ImageCacheSize::parse(
+            &st.get::<String>(keys::IMAGE_CACHE).unwrap_or_default(),
+        ),
+        preload: d.preload,
+    };
+    perf.preload = match preload.as_ref() {
+        Some(serde_json::Value::Bool(false)) => Preset::detect(&perf) == Preset::Battery,
+        Some(serde_json::Value::String(value)) => value != "off",
+        _ => d.preload,
+    };
     UiPrefs {
-        perf: PerfSettings {
-            motion: st.get::<u8>(keys::MOTION_LEVEL).unwrap_or(d.motion).min(3),
-            transparency: st.get(keys::TRANSPARENCY).unwrap_or(d.transparency),
-            backdrop: backdrop_index(&stored_backdrop(st)),
-            cover_background: st.get(keys::COVER_BACKGROUND).unwrap_or(d.cover_background),
-            image_cache: ImageCacheSize::parse(
-                &st.get::<String>(keys::IMAGE_CACHE).unwrap_or_default(),
-            ),
-            preload: st.get(keys::PRELOAD).unwrap_or(d.preload),
-        },
+        perf,
         follow_system: st.get(keys::MOTION_FOLLOW_SYSTEM).unwrap_or(true),
         accent: st
             .get::<String>(keys::ACCENT)
@@ -207,15 +214,9 @@ pub fn perf_from_ui(ui: &AppWindow) -> PerfSettings {
 }
 
 /// Bir alt ayar değişti: hazır ayar seçimi yeniden türetilir ("Özel"e kendiliğinden geçer).
-pub fn refresh_preset(ui: &AppWindow) {
-    let p = Preset::detect(&perf_from_ui(ui));
-    ui.global::<SettingsState>().set_preset(p.index());
-}
-
-/// Kabuk (`bridge::Shell`) tercihleri.
 pub fn shell_prefs(p: &UiPrefs) -> crate::bridge::ShellPrefs {
     crate::bridge::ShellPrefs {
-        cover_background: p.perf.cover_background,
+        background_px: p.perf.background_px(),
         accent_fixed: accent_fixed(&p.accent),
         pause_on_mute: p.pause_on_mute,
     }

@@ -152,7 +152,7 @@ fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     Cover,
-    Background,
+    Background(u32),
 }
 
 struct Job {
@@ -325,13 +325,13 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
         for job in std::iter::once(first).chain(rx.try_iter()) {
             match job.kind {
                 ImageKind::Cover => cover = Some(job),
-                ImageKind::Background => bg = Some(job),
+                ImageKind::Background(_) => bg = Some(job),
             }
         }
         for job in [cover, bg].into_iter().flatten() {
             let res = match job.kind {
                 ImageKind::Cover => cache.get_or_fetch(&job.url, COVER_PX),
-                ImageKind::Background => cache.blurred_background(&job.url),
+                ImageKind::Background(px) => cache.blurred_background_at(&job.url, px),
             };
             let (buffer, accent) = match res {
                 Ok(img) => {
@@ -340,7 +340,7 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
                     } else {
                         DEFAULT_ACCENT
                     };
-                    let buffer = if job.kind == ImageKind::Background {
+                    let buffer = if matches!(job.kind, ImageKind::Background(_)) {
                         let mut px = img.as_raw().clone();
                         normalize_background(&mut px);
                         SharedPixelBuffer::clone_from_slice(&px, img.width(), img.height())
