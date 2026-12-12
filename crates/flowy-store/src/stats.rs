@@ -344,6 +344,9 @@ pub struct TrackStat {
 
 /// Window of the artist page's "most played track" (the 30-day play count is inside it).
 pub const ARTIST_TOP_WINDOW_DAYS: i64 = 90;
+/// Upper bound on events examined for one artist page: far above any realistic 90-day
+/// history (about 5,500 counted plays a day), so it only guards pathological databases.
+pub const ARTIST_SCAN_ROWS: usize = 500_000;
 
 /// Personal listening history for an artist page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1340,8 +1343,9 @@ impl Store {
             |key: &str| id_key.as_deref() == Some(key) || name_key.as_deref() == Some(key);
         let range = StatsRange::last_30_days(self.now_ms(), utc_offset_min);
         let conn = self.conn();
-        // Keep the indexed time window complete: unrelated listens must not crowd
-        // out this artist's credits before matching their canonical identities.
+        // Bounded: an indexed range scan over the last `ARTIST_TOP_WINDOW_DAYS` days and
+        // at most `ARTIST_SCAN_ROWS` rows, generous enough that unrelated listens do not
+        // crowd out this artist's credits in any realistic history.
         let window_start = range
             .end_ms
             .saturating_sub(ARTIST_TOP_WINDOW_DAYS * 86_400_000)
@@ -1349,7 +1353,7 @@ impl Store {
         let mut query = conn.prepare(&format!(
             "SELECT provider, track_id, title, artists_json, started_at FROM listen_events
              WHERE started_at >= ?1 AND started_at < ?2 AND {COUNTED_SQL}
-             ORDER BY started_at DESC"
+             ORDER BY started_at DESC LIMIT {ARTIST_SCAN_ROWS}"
         ))?;
         let mut rows = query.query([window_start, range.end_ms])?;
         let mut stats = ArtistListeningStats::default();
@@ -1551,7 +1555,7 @@ mod tests {
             .prepare(&format!(
                 "EXPLAIN QUERY PLAN SELECT provider, track_id, title, artists_json, started_at
                  FROM listen_events WHERE started_at >= ?1 AND started_at < ?2 AND {COUNTED_SQL}
-                 ORDER BY started_at DESC"
+                 ORDER BY started_at DESC LIMIT {ARTIST_SCAN_ROWS}"
             ))
             .unwrap()
             .query_map([0i64, 1], |r| r.get::<_, String>(3))

@@ -190,7 +190,13 @@ async fn post_listen(
         .body(body)
         .timeout(TIMEOUT);
     let resp = send(permit, request).await?;
-    if resp.status().is_success() {
+    listen_outcome(resp.status())
+}
+
+/// 503 is the worker's "kapasite" (daily write budget spent) or a brief outage: the report
+/// is skipped silently, like any dropped report. Other failures stay errors.
+fn listen_outcome(status: reqwest::StatusCode) -> Result<(), ImportError> {
+    if status.is_success() || status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
         Ok(())
     } else {
         Err(ImportError::Network("sayaç yanıtı başarısız".into()))
@@ -401,6 +407,20 @@ mod tests {
     use super::*;
 
     const ID: &str = "UCabcdefghijklmnopqrstuv";
+
+    #[test]
+    fn capacity_503_is_a_silent_skip_but_other_failures_are_errors() {
+        use reqwest::StatusCode;
+        assert!(listen_outcome(StatusCode::NO_CONTENT).is_ok());
+        assert!(listen_outcome(StatusCode::SERVICE_UNAVAILABLE).is_ok());
+        for code in [
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert!(listen_outcome(code).is_err());
+        }
+    }
 
     #[tokio::test]
     async fn revoking_consent_drops_prepared_and_queued_counter_requests() {

@@ -1,5 +1,5 @@
 // Flowy dinlenme sayacı: bağımlılıksız modül Worker'ı.
-// Bağlamalar: DB (D1, flowy-sayac), SINIR (Rate Limiting).
+// Bağlamalar: DB (D1, flowy-sayac), SINIR / SINIR_YAZ / SINIR_GERI (Rate Limiting: okuma, yazma, geri bildirim).
 // Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
@@ -10,22 +10,41 @@ const TOPLU_SINIR = 50;
 const GERI_GOVDE_SINIRI = 12 * 1024;
 const SURUM = /^[0-9A-Za-z.+_-]{1,20}$/;
 const METIN_SINIRI = 2000;
-// Günlük toplam geri bildirim üst sınırı (kötüye kullanıma karşı).
+// Günlük toplam geri bildirim üst sınırı (kötüye kullanıma karşı). `env.GUNLUK_GERI_BILDIRIM` ile değişir.
 export const GUNLUK_GERI_BILDIRIM = 500;
+// D1 ücretsiz planı günde 100 bin satır yazımına izin verir; bunun altında kalan küresel bütçe.
+export const GUNLUK_YAZIM_BUTCESI = 60000;
+// Ücretlendirilen yazım maliyeti (satır + indeks + bütçe satırı) isteğe göre.
+export const MALIYET_SANATCI = 2;
+export const MALIYET_SARKI = 5;
+export const MALIYET_GERI = 3;
+// Discord'a saatte en çok bu kadar geri bildirim iletilir (fazlası yalnız saklanır).
+export const DISCORD_SAATLIK = 20;
+const DISCORD_METIN = 1000;
+// Her kova kendi bağlamasını kullanır (sınırlar bağlama başına tanımlanır).
+const KOVA_BAGLAMA = { oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI' };
+
+const sayi = (deger, varsayilan) => (Number(deger) > 0 ? Math.floor(Number(deger)) : varsayilan);
 
 // Sanatçı başına günlük artış sınırı (istemciden bağımsız sezgisel koruma). Sınır aşılınca
 // istek yine 204 döner ama sayaç artmaz. `env.GUNLUK_SINIR` ile değiştirilebilir.
 export const GUNLUK_SINIR = 2000;
 export const GUNLUK_YENI_SARKI = 2000;
+export const GUNLUK_YENI_SANATCI = 2000;
 
 // Atomik UPSERT: aynı (sanatçı, ay) satırı hem aylık toplamı hem bugünkü adedi tutar.
 // SQLite'ta SET sağ tarafı güncelleme öncesi değerleri okur.
+// Yeni (sanatçı, ay) satırı kotası: mevcut satırlar kotayı kullanmaz, tetikleyici yeni satırı sayar.
+// Günlük sınır dolunca DO UPDATE çalışmaz (satır yeniden yazılmaz).
 export const UPSERT =
-  'INSERT INTO dinleme (sanatci, ay, adet, gun, gun_adet) VALUES (?1, ?2, 1, ?3, 1) ' +
+  'INSERT INTO dinleme (sanatci, ay, adet, gun, gun_adet) SELECT ?1, ?2, 1, ?3, 1 ' +
+  'WHERE EXISTS (SELECT 1 FROM dinleme WHERE sanatci = ?1 AND ay = ?2) ' +
+  'OR COALESCE((SELECT adet FROM yeni_sanatci_gunluk WHERE gun = ?3), 0) < ?5 ' +
   'ON CONFLICT(sanatci, ay) DO UPDATE SET ' +
-  'adet = adet + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
-  'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
-  'gun = ?3';
+  'adet = adet + 1, ' +
+  'gun_adet = CASE WHEN gun != ?3 THEN 1 ELSE gun_adet + 1 END, ' +
+  'gun = ?3 ' +
+  'WHERE gun != ?3 OR gun_adet < ?4';
 // Mevcut şarkılar yeni satır kotasını kullanmaz. INSERT tetikleyicisi kotayı aynı işlemde tüketir.
 export const SARKI_UPSERT =
   'INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun, gun_adet) SELECT ?1, 1, ?2, 1, ?3, 1 ' +
@@ -36,7 +55,13 @@ export const SARKI_UPSERT =
   'ay_adet = CASE WHEN ay != ?2 THEN (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) ' +
   'ELSE ay_adet + (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) END, ' +
   'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
-  'gun = ?3, ay = ?2';
+  'gun = ?3, ay = ?2 ' +
+  'WHERE gun != ?3 OR gun_adet < ?4';
+
+// Küresel atomik bütçe: tek koşullu artış, değişen satır yoksa bütçe dolmuştur.
+export const HARCA =
+  'INSERT INTO butce (anahtar, adet, gun) SELECT ?1, ?2, ?4 WHERE ?2 <= ?3 ' +
+  'ON CONFLICT(anahtar) DO UPDATE SET adet = adet + ?2 WHERE adet + ?2 <= ?3';
 
 export const OKU = 'SELECT adet FROM dinleme WHERE sanatci = ?1 AND ay = ?2';
 
@@ -87,21 +112,33 @@ async function govdeOku(request, sinir) {
 }
 
 /**
- * Bağlama arızalıysa istek reddedilir. Bağlama yoksa yalnızca GET ve açıkça
- * yerel geliştirme için işaretlenmiş yazımlar kabul edilir.
+ * İlgili hız sınırı bağlaması yoksa ya da arızalıysa istek reddedilir (GET dahil);
+ * yalnızca açıkça işaretlenmiş yerel geliştirmede bağlamasız çalışılır.
  */
 async function sinirDurumu(env, request, kova) {
-  if (!env.SINIR) return request.method === 'GET' || env.YEREL_GELISTIRME === '1' ? 'tamam' : 'ariza';
-  // IP yalnızca bu isteğin geçici anahtarıdır; hiçbir yere yazılmaz. Okuma ve yazma
-  // ayrı kovalardadır: sayfa gezmek dinleme bildirimini düşürmez.
+  const baglama = env[KOVA_BAGLAMA[kova]];
+  if (!baglama) return env.YEREL_GELISTIRME === '1' ? 'tamam' : 'ariza';
+  // IP yalnızca bu isteğin geçici anahtarıdır; hiçbir yere yazılmaz. Okuma, yazma ve geri
+  // bildirim ayrı kovalardadır: sayfa gezmek dinleme bildirimini düşürmez.
   const anahtar = `${kova}:${request.headers.get('CF-Connecting-IP') || 'bilinmiyor'}`;
   try {
-    const { success } = await env.SINIR.limit({ key: anahtar });
+    const { success } = await baglama.limit({ key: anahtar });
     return success ? 'tamam' : 'asildi';
   } catch {
     return 'ariza';
   }
 }
+
+/** Küresel günlük yazım bütçesinden `maliyet` satır harcar; bütçe doluysa false. */
+async function butceHarca(env, simdi, maliyet) {
+  const gun = gunBul(simdi);
+  const { meta } = await env.DB.prepare(HARCA)
+    .bind(`yazim:${gun}`, maliyet, sayi(env.GUNLUK_YAZIM_BUTCESI, GUNLUK_YAZIM_BUTCESI), gun)
+    .run();
+  return meta.changes > 0;
+}
+
+const kapasite = () => yanit(503, { hata: 'kapasite' }, { 'Retry-After': '3600' });
 
 async function dinlemeEkle(request, env, simdi) {
   const bayt = await govdeOku(request, GOVDE_SINIRI);
@@ -121,15 +158,20 @@ async function dinlemeEkle(request, env, simdi) {
   if (sarki !== undefined && !sarkiKimligi(sarki)) {
     return yanit(400, { hata: 'Geçersiz şarkı kimliği' });
   }
-  const gunluk = Number(env.GUNLUK_SINIR) > 0 ? Number(env.GUNLUK_SINIR) : GUNLUK_SINIR;
+  if (!(await butceHarca(env, simdi, sarki === undefined ? MALIYET_SANATCI : MALIYET_SARKI))) {
+    return kapasite();
+  }
+  const gunluk = sayi(env.GUNLUK_SINIR, GUNLUK_SINIR);
   const ay = ayBul(simdi);
   const gun = gunBul(simdi);
-  const sanatciIfade = env.DB.prepare(UPSERT).bind(id, ay, gun, gunluk);
+  const sanatciIfade = env.DB
+    .prepare(UPSERT)
+    .bind(id, ay, gun, gunluk, sayi(env.GUNLUK_YENI_SANATCI, GUNLUK_YENI_SANATCI));
   if (sarki === undefined) {
     await sanatciIfade.run();
   } else {
     // Yeni şarkı kotası dolduğunda bile sanatçı dinlemesi sayılır.
-    const sarkiIfade = env.DB.prepare(SARKI_UPSERT).bind(sarki, ay, gun, gunluk, GUNLUK_YENI_SARKI);
+    const sarkiIfade = env.DB.prepare(SARKI_UPSERT).bind(sarki, ay, gun, gunluk, sayi(env.GUNLUK_YENI_SARKI, GUNLUK_YENI_SARKI));
     await env.DB.batch([sanatciIfade, sarkiIfade]);
   }
   return yanit(204);
@@ -147,22 +189,34 @@ export function geriBildirimDogrula(veri) {
   return { puan, metin: (metin ?? '').trim(), surum };
 }
 
-async function discordaIlet(env, fetcher, kayit) {
+/** Discord biçimlendirmesini ve maskeli bağlantıları etkisizleştirir (kullanıcı metni için). */
+export function discordKacir(metin) {
+  return metin.replace(/[\\*_~`|>[\]()#<@:]/g, '\\$&');
+}
+
+/** Saatlik küresel üst sınır içinde kalıyorsa Discord'a iletir; aksi halde yalnız saklanmış kalır. */
+async function discordaIlet(env, simdi, fetcher, kayit) {
   if (!env.DISCORD_WEBHOOK) return;
-  const govde = {
-    allowed_mentions: { parse: [] },
-    embeds: [
-      {
-        title: 'Flowy geri bildirimi',
-        description: kayit.metin ? [...kayit.metin].slice(0, 1000).join('') : '(metin yok)',
-        fields: [
-          { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
-          { name: 'Sürüm', value: kayit.surum, inline: true },
-        ],
-      },
-    ],
-  };
   try {
+    const saat = simdi.toISOString().slice(0, 13);
+    const { meta } = await env.DB.prepare(HARCA)
+      .bind(`discord:${saat}`, 1, sayi(env.DISCORD_SAATLIK, DISCORD_SAATLIK), gunBul(simdi))
+      .run();
+    if (meta.changes === 0) return;
+    const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('');
+    const govde = {
+      allowed_mentions: { parse: [] },
+      embeds: [
+        {
+          title: 'Flowy geri bildirimi',
+          description: metin ? discordKacir(metin) : '(metin yok)',
+          fields: [
+            { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
+            { name: 'Sürüm', value: kayit.surum, inline: true },
+          ],
+        },
+      ],
+    };
     await fetcher(env.DISCORD_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -174,7 +228,7 @@ async function discordaIlet(env, fetcher, kayit) {
   }
 }
 
-async function geriBildirimEkle(request, env, simdi, fetcher) {
+async function geriBildirimEkle(request, env, simdi, fetcher, ctx) {
   const bayt = await govdeOku(request, GERI_GOVDE_SINIRI);
   if (bayt === null) return yanit(413, { hata: 'Gövde çok büyük' });
   let veri;
@@ -185,18 +239,22 @@ async function geriBildirimEkle(request, env, simdi, fetcher) {
   }
   const kayit = geriBildirimDogrula(veri);
   if (!kayit) return yanit(400, { hata: 'Geçersiz geri bildirim' });
+  if (!(await butceHarca(env, simdi, MALIYET_GERI))) return kapasite();
   const tarih = simdi.toISOString();
   const yarin = gunBul(new Date(simdi.getTime() + 86_400_000));
   const { meta } = await env.DB.prepare(
     'INSERT INTO geri_bildirim (puan, metin, surum, tarih) SELECT ?1, ?2, ?3, ?4 ' +
       'WHERE (SELECT COUNT(*) FROM geri_bildirim WHERE tarih >= ?5 AND tarih < ?6) < ?7',
   )
-    .bind(kayit.puan, kayit.metin, kayit.surum, tarih, gunBul(simdi), yarin, GUNLUK_GERI_BILDIRIM)
+    .bind(kayit.puan, kayit.metin, kayit.surum, tarih, gunBul(simdi), yarin, sayi(env.GUNLUK_GERI_BILDIRIM, GUNLUK_GERI_BILDIRIM))
     .run();
   if (meta.changes === 0) {
     return yanit(429, { hata: 'Bugünlük sınıra ulaşıldı' }, { 'Retry-After': '3600' });
   }
-  await discordaIlet(env, fetcher, kayit);
+  // Yanıt Discord'u beklemez; iletim arka planda (waitUntil) yapılır.
+  const iletim = discordaIlet(env, simdi, fetcher, kayit);
+  if (ctx?.waitUntil) ctx.waitUntil(iletim);
+  else await iletim;
   return yanit(204);
 }
 
@@ -244,29 +302,7 @@ async function sanatciOku(id, env, simdi) {
   });
 }
 
-/** Kenar önbelleği (varsa): GET okumaları D1'e her seferinde gitmesin. */
-async function onbellekli(request, uret) {
-  const onbellek = typeof caches !== 'undefined' ? caches.default : null;
-  if (onbellek) {
-    try {
-      const bulunan = await onbellek.match(request);
-      if (bulunan) return bulunan;
-    } catch {
-      /* önbellek yoksa devam */
-    }
-  }
-  const sonuc = await uret();
-  if (onbellek && sonuc.status === 200) {
-    try {
-      await onbellek.put(request, sonuc.clone());
-    } catch {
-      /* yazılamazsa sorun değil */
-    }
-  }
-  return sonuc;
-}
-
-export async function handle(request, env, simdi = new Date(), fetcher = globalThis.fetch) {
+export async function handle(request, env, simdi = new Date(), fetcher = globalThis.fetch, ctx = undefined) {
   const url = new URL(request.url);
   const { pathname } = url;
   const sanatci = /^\/v1\/sanatci\/([^/]+)$/.exec(pathname);
@@ -279,6 +315,10 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
   if (request.method !== kural) {
     return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: kural });
   }
+  const jsonMu = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase() === 'application/json';
+  if (kural === 'POST' && !jsonMu) {
+    return yanit(415, { hata: 'Content-Type application/json olmalı' });
+  }
   const geri = pathname === '/v1/geri-bildirim';
   const sinir = await sinirDurumu(env, request, geri ? 'geri' : kural === 'POST' ? 'yaz' : 'oku');
   if (sinir === 'asildi') {
@@ -288,31 +328,38 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
     return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60' });
   }
   try {
-    if (geri) return await geriBildirimEkle(request, env, simdi, fetcher);
+    if (geri) return await geriBildirimEkle(request, env, simdi, fetcher, ctx);
     if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
-    if (sarki) return await onbellekli(request, () => sarkiOku(sarki[1], env, simdi));
-    if (pathname === '/v1/sarkilar') return await onbellekli(request, () => sarkilarOku(url, env, simdi));
-    return await onbellekli(request, () => sanatciOku(sanatci[1], env, simdi));
+    if (sarki) return await sarkiOku(sarki[1], env, simdi);
+    if (pathname === '/v1/sarkilar') return await sarkilarOku(url, env, simdi);
+    return await sanatciOku(sanatci[1], env, simdi);
   } catch {
     // Ayrıntı loglanmaz: istek bilgisi sızdırmamak için.
     return yanit(500, { hata: 'Sunucu hatası' });
   }
 }
 
-/** Haftalık cron: dinleme geçmişini ve eski şarkı kotası satırlarını budar. */
+/**
+ * Haftalık cron: eski dinleme geçmişini, geri bildirimi ve günlük kota/bütçe satırlarını budar.
+ * `sarki_dinleme` budanmaz: "tüm zamanlar" toplamı kalıcıdır (büyümesi günlük yeni şarkı
+ * kotasıyla sınırlıdır).
+ */
 export async function temizle(env, simdi = new Date()) {
   const sinir = new Date(Date.UTC(simdi.getUTCFullYear(), simdi.getUTCMonth() - 13, 1));
-  const ay = ayBul(sinir);
+  const bugun = gunBul(simdi);
+  const geriSiniri = new Date(simdi.getTime() - 180 * 86_400_000).toISOString();
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ay),
-    env.DB.prepare('DELETE FROM sarki_dinleme WHERE ay < ?1').bind(ay),
-    env.DB.prepare('DELETE FROM yeni_sarki_gunluk WHERE gun < ?1').bind(gunBul(simdi)),
+    env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ayBul(sinir)),
+    env.DB.prepare('DELETE FROM geri_bildirim WHERE tarih < ?1').bind(geriSiniri),
+    env.DB.prepare('DELETE FROM yeni_sarki_gunluk WHERE gun < ?1').bind(bugun),
+    env.DB.prepare('DELETE FROM yeni_sanatci_gunluk WHERE gun < ?1').bind(bugun),
+    env.DB.prepare('DELETE FROM butce WHERE gun < ?1').bind(bugun),
   ]);
 }
 
 export default {
-  fetch(request, env) {
-    return handle(request, env);
+  fetch(request, env, ctx) {
+    return handle(request, env, new Date(), globalThis.fetch, ctx);
   },
   async scheduled(_olay, env) {
     await temizle(env);

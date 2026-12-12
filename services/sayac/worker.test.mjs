@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, ayBul, geriBildirimDogrula, handle, temizle,
+  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, discordKacir, geriBildirimDogrula, handle, temizle,
 } from './worker.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
@@ -12,7 +12,7 @@ const URL_BASE = 'https://sayac.test';
 // Wrangler gibi her migration dosyasını bir işlemde ve bir kez uygula.
 function semayiYukselt(db) {
   db.exec('CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY)');
-  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql']) {
+  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql']) {
     if (db.prepare('SELECT 1 FROM d1_migrations WHERE name = ?').get(ad)) continue;
     db.exec('BEGIN');
     try {
@@ -74,11 +74,13 @@ const satirSayisi = (db) => db.sqlite.prepare('SELECT COUNT(*) AS n FROM dinleme
 const ARALIK = new Date('2026-12-31T23:59:59Z');
 const OCAK = new Date('2027-01-01T00:00:00Z');
 
+const JSON_BASLIK = { 'Content-Type': 'application/json' };
 const post = (govde, ek = {}) =>
   new Request(`${URL_BASE}/v1/dinleme`, {
     method: 'POST',
     body: typeof govde === 'string' ? govde : JSON.stringify(govde),
     ...ek,
+    headers: { ...JSON_BASLIK, ...(ek.headers ?? {}) },
   });
 
 test('üç sütunlu D1 şeması mevcut sayaçları koruyarak bir kez yükseltilir', async () => {
@@ -92,7 +94,7 @@ test('üç sütunlu D1 şeması mevcut sayaçları koruyarak bir kez yükseltili
   env.GUNLUK_SINIR = '1';
   assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
   assert.equal(adet(env.DB, ID, '2026-12'), 18);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 2);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 3);
 });
 
 test('ay sunucu saatinden UTC olarak türetilir', () => {
@@ -151,6 +153,7 @@ test('gövde 1 KB ile sınırlıdır', async () => {
   // Content-Length yalan söylese de akış sınırı uygulanır.
   const akis = new Request(`${URL_BASE}/v1/dinleme`, {
     method: 'POST',
+    headers: JSON_BASLIK,
     body: new ReadableStream({
       start(c) {
         c.enqueue(new TextEncoder().encode(buyuk));
@@ -190,7 +193,7 @@ test('başka yol 404, başka yöntem 405; CORS başlığı yok', async () => {
   const get = await handle(new Request(`${URL_BASE}/v1/dinleme`), env, ARALIK);
   assert.equal(get.status, 405);
   assert.equal(get.headers.get('Allow'), 'POST');
-  const del = await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`, { method: 'POST', body: '{}' }), env, ARALIK);
+  const del = await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`, { method: 'POST', body: '{}', headers: JSON_BASLIK }), env, ARALIK);
   assert.equal(del.status, 405);
   assert.equal(del.headers.get('Allow'), 'GET');
   const secenek = await handle(new Request(`${URL_BASE}/v1/dinleme`, { method: 'OPTIONS' }), env, ARALIK);
@@ -200,7 +203,7 @@ test('başka yol 404, başka yöntem 405; CORS başlığı yok', async () => {
   }
 });
 
-test('hız sınırı aşılınca 429; bağlama yoksa sınırsız çalışır', async () => {
+test('yazma hız sınırı aşılınca 429 döner ve IP saklanmaz', async () => {
   const anahtarlar = [];
   const sinir = {
     async limit({ key }) {
@@ -208,7 +211,7 @@ test('hız sınırı aşılınca 429; bağlama yoksa sınırsız çalışır', a
       return { success: anahtarlar.length <= 2 };
     },
   };
-  const env = { DB: sahteDb(), SINIR: sinir };
+  const env = { DB: sahteDb(), SINIR_YAZ: sinir };
   const istek = () => post({ sanatci: ID }, { headers: { 'CF-Connecting-IP': '203.0.113.9' } });
   assert.equal((await handle(istek(), env, ARALIK)).status, 204);
   assert.equal((await handle(istek(), env, ARALIK)).status, 204);
@@ -243,7 +246,8 @@ test('varsayılan dışa aktarım fetch sunar', async () => {
 });
 
 test('sınırlayıcı bağlaması hata verirse kapalı davranır (503), yazılmaz', async () => {
-  const env = { DB: sahteDb(), SINIR: { limit: async () => { throw new Error('arıza'); } } };
+  const bozuk = { limit: async () => { throw new Error('arıza'); } };
+  const env = { DB: sahteDb(), SINIR: bozuk, SINIR_YAZ: bozuk };
   const r = await handle(post({ sanatci: ID }), env, ARALIK);
   assert.equal(r.status, 503);
   assert.equal(satirSayisi(env.DB), 0);
@@ -253,7 +257,8 @@ test('sınırlayıcı bağlaması hata verirse kapalı davranır (503), yazılma
 
 test('okuma ve yazma ayrı hız kovalarını kullanır', async () => {
   const anahtarlar = [];
-  const env = { DB: sahteDb(), SINIR: { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) } };
+  const kayit = { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) };
+  const env = { DB: sahteDb(), SINIR: kayit, SINIR_YAZ: kayit };
   await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`, { headers: { 'CF-Connecting-IP': '1.2.3.4' } }), env, ARALIK);
   await handle(post({ sanatci: ID }, { headers: { 'CF-Connecting-IP': '1.2.3.4' } }), env, ARALIK);
   assert.deepEqual(anahtarlar, ['oku:1.2.3.4', 'yaz:1.2.3.4']);
@@ -273,7 +278,7 @@ test('sanatçı başına günlük artış sınırı aşılınca sayaç artmaz am
   assert.ok(ertesi > ayniAyYeniGun);
 });
 
-test('cron temizliği 13 aydan eski satırları siler', async () => {
+test('cron temizliği 13 aydan eski sanatçı satırlarını siler, şarkı toplamlarına dokunmaz', async () => {
   const env = yerelEnv();
   env.DB.sqlite.exec(
     `INSERT INTO dinleme (sanatci, ay, adet) VALUES ('${ID}', '2025-01', 5), ('${ID}', '2026-06', 7), ('${ID}', '2026-12', 9)`,
@@ -285,7 +290,7 @@ test('cron temizliği 13 aydan eski satırları siler', async () => {
   assert.equal(adet(env.DB, ID, '2025-01'), undefined);
   assert.equal(adet(env.DB, ID, '2026-06'), 7);
   assert.equal(adet(env.DB, ID, '2026-12'), 9);
-  assert.equal(sarkiSatiri(env.DB, 'AAAAAAAAAAA'), undefined);
+  assert.ok(sarkiSatiri(env.DB, 'AAAAAAAAAAA'));
   assert.ok(sarkiSatiri(env.DB, 'BBBBBBBBBBB'));
   assert.ok(sarkiSatiri(env.DB, 'CCCCCCCCCCC'));
   assert.deepEqual(env.DB.sqlite.prepare('SELECT gun FROM yeni_sarki_gunluk').all().map((r) => r.gun), ['2026-12-31']);
@@ -296,20 +301,24 @@ const geri = (govde, ek = {}) =>
     method: 'POST',
     body: typeof govde === 'string' ? govde : JSON.stringify(govde),
     ...ek,
+    headers: { ...JSON_BASLIK, ...(ek.headers ?? {}) },
   });
 const geriSatirlari = (db) => db.sqlite.prepare('SELECT * FROM geri_bildirim').all();
 
-test('SINIR yokken iki yazma ucu da yalnız açık yerel geliştirme izniyle çalışır', async () => {
+test('bağlama yokken yazma uçları da GET de yalnız açık yerel geliştirme izniyle çalışır', async () => {
   const env = yerelEnv();
   for (const bayrak of [undefined, '0', 'true']) {
     env.YEREL_GELISTIRME = bayrak;
     assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 503);
     assert.equal((await handle(geri({ puan: 5, surum: '1' }), env, ARALIK)).status, 503);
+    for (const yol of [`/v1/sanatci/${ID}`, `/v1/sarki/${VIDEO}`, `/v1/sarkilar?idler=${VIDEO}`]) {
+      assert.equal((await handle(new Request(URL_BASE + yol), env, ARALIK)).status, 503, yol);
+    }
   }
   assert.equal(satirSayisi(env.DB), 0);
   assert.equal(geriSatirlari(env.DB).length, 0);
-  assert.equal((await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`), env, ARALIK)).status, 200);
   env.YEREL_GELISTIRME = '1';
+  assert.equal((await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`), env, ARALIK)).status, 200);
   assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
   assert.equal((await handle(geri({ puan: 5, surum: '1' }), env, ARALIK)).status, 204);
 });
@@ -355,7 +364,7 @@ test('geçersiz geri bildirim 400, büyük gövde 413, kayıt yok', async () => 
 
 test('geri bildirim kendi hız kovasını ve günlük üst sınırı kullanır', async () => {
   const anahtarlar = [];
-  const env = { DB: sahteDb(), SINIR: { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) } };
+  const env = { DB: sahteDb(), SINIR_GERI: { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) } };
   await handle(geri({ puan: 5, surum: '1' }, { headers: { 'CF-Connecting-IP': '9.9.9.9' } }), env, ARALIK);
   assert.deepEqual(anahtarlar, ['geri:9.9.9.9']);
   env.DB.sqlite.exec(
@@ -485,4 +494,167 @@ test('şarkı günlük sınırı: aşılınca toplam artmaz', async () => {
   for (let i = 0; i < 4; i++) await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK);
   assert.equal(sarkiSatiri(env.DB, VIDEO).toplam, 2);
   assert.equal(adet(env.DB, ID, '2026-12'), 2);
+});
+
+const butceSatiri = (db, anahtar) => db.sqlite.prepare('SELECT adet FROM butce WHERE anahtar = ?').get(anahtar)?.adet;
+
+test('POST Content-Type application/json değilse 415, hiçbir şey yazılmaz', async () => {
+  const env = yerelEnv();
+  // Gövde string olduğunda başlık verilmezse Request kendiliğinden text/plain atar.
+  for (const baslik of [{ 'Content-Type': 'text/plain' }, { 'Content-Type': 'application/x-www-form-urlencoded' }, {}]) {
+    const istek = (yol) => new Request(`${URL_BASE}${yol}`, {
+      method: 'POST', body: JSON.stringify({ sanatci: ID, puan: 5, surum: '1' }), headers: baslik,
+    });
+    assert.equal((await handle(istek('/v1/dinleme'), env, ARALIK)).status, 415);
+    assert.equal((await handle(istek('/v1/geri-bildirim'), env, ARALIK)).status, 415);
+  }
+  assert.equal(satirSayisi(env.DB), 0);
+  assert.equal(geriSatirlari(env.DB).length, 0);
+  assert.equal(butceSatiri(env.DB, 'yazim:2026-12-31'), undefined);
+  const charset = post({ sanatci: ID }, { headers: { 'Content-Type': 'Application/JSON; charset=utf-8' } });
+  assert.equal((await handle(charset, env, ARALIK)).status, 204);
+});
+
+test('küresel yazım bütçesi: dolunca 503 kapasite, yazım yok, ertesi gün yenilenir', async () => {
+  // Yalnız sanatçı 2, şarkılı 5, geri bildirim 3 birim harcar; üst sınır 12.
+  const env = { ...yerelEnv(), GUNLUK_YAZIM_BUTCESI: '12' };
+  assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204); // 2
+  assert.equal((await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK)).status, 204); // 7
+  assert.equal((await handle(geri({ puan: 5, surum: '1' }), env, ARALIK)).status, 204); // 10
+  const dolu = await handle(post({ sanatci: ID, sarki: VIDEO }), env, ARALIK); // 15 > 12
+  assert.equal(dolu.status, 503);
+  assert.deepEqual(await dolu.json(), { hata: 'kapasite' });
+  assert.equal(adet(env.DB, ID, '2026-12'), 2);
+  assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204); // 12
+  assert.equal(butceSatiri(env.DB, 'yazim:2026-12-31'), 12);
+  assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 503);
+  assert.equal((await handle(geri({ puan: 4, surum: '1' }), env, ARALIK)).status, 503);
+  assert.equal(geriSatirlari(env.DB).length, 1);
+  assert.equal((await handle(post({ sanatci: ID }), env, OCAK)).status, 204);
+});
+
+test('bütçe harcaması eşzamanlı isteklerde sınırı aşmaz', async () => {
+  const env = { ...yerelEnv(), GUNLUK_YAZIM_BUTCESI: '6' };
+  const yanitlar = await Promise.all(Array.from({ length: 5 }, () => handle(post({ sanatci: ID }), env, ARALIK)));
+  assert.equal(yanitlar.filter((r) => r.status === 204).length, 3);
+  assert.equal(yanitlar.filter((r) => r.status === 503).length, 2);
+  assert.equal(butceSatiri(env.DB, 'yazim:2026-12-31'), 6);
+});
+
+test('günlük sanatçı kotası dolunca satır yeniden yazılmaz', async () => {
+  const env = { ...yerelEnv(), GUNLUK_SINIR: '2' };
+  for (let i = 0; i < 4; i++) await handle(post({ sanatci: ID }), env, ARALIK);
+  assert.equal(adet(env.DB, ID, '2026-12'), 2);
+  const once = env.DB.sqlite.prepare('SELECT total_changes() AS n').get().n;
+  await env.DB.prepare(UPSERT_SQL).bind(ID, '2026-12', '2026-12-31', 2, 2000).run();
+  assert.equal(env.DB.sqlite.prepare('SELECT total_changes() AS n').get().n, once);
+});
+
+test('yeni sanatçı satırı kotası: mevcut sanatçılar sayılır, gün değişince yenilenir', async () => {
+  const env = { ...yerelEnv(), GUNLUK_YENI_SANATCI: '2' };
+  const kimlik = (n) => `UC${String(n).padStart(22, 'a')}`;
+  for (let n = 1; n <= 4; n++) assert.equal((await handle(post({ sanatci: kimlik(n) }), env, ARALIK)).status, 204);
+  assert.equal(satirSayisi(env.DB), 2);
+  assert.equal(adet(env.DB, kimlik(3), '2026-12'), undefined);
+  await handle(post({ sanatci: kimlik(1) }), env, ARALIK);
+  assert.equal(adet(env.DB, kimlik(1), '2026-12'), 2);
+  await handle(post({ sanatci: kimlik(3) }), env, OCAK);
+  assert.equal(adet(env.DB, kimlik(3), '2027-01'), 1);
+  // Sanatçı kotası dolu olsa da şarkı satırı yine sayılır.
+  await handle(post({ sanatci: kimlik(9), sarki: VIDEO }), env, ARALIK);
+  assert.equal(sarkiSatiri(env.DB, VIDEO).toplam, 1);
+});
+
+test('yazma ve geri bildirim ayrı bağlamalar kullanır; wrangler.jsonc düşük sınırları tanımlar', async () => {
+  const anahtarlar = [];
+  const baglama = (ad) => ({ limit: async ({ key }) => (anahtarlar.push(`${ad}/${key}`), { success: true }) });
+  const env = { DB: sahteDb(), SINIR: baglama('oku'), SINIR_YAZ: baglama('yaz'), SINIR_GERI: baglama('geri') };
+  const ip = { headers: { 'CF-Connecting-IP': '5.6.7.8' } };
+  await handle(post({ sanatci: ID }, ip), env, ARALIK);
+  await handle(geri({ puan: 5, surum: '1' }, ip), env, ARALIK);
+  assert.deepEqual(anahtarlar, ['yaz/yaz:5.6.7.8', 'geri/geri:5.6.7.8']);
+  const cfg = wranglerOku();
+  const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
+  assert.deepEqual(sinirlar, { SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60] });
+});
+
+function wranglerOku() {
+  const jsonc = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+  return JSON.parse(jsonc.replace(/^\s*\/\/.*$/gm, ''));
+}
+
+test('wrangler.jsonc: D1, cron, observability kapalı, gizli değer ve YEREL_GELISTIRME yok', () => {
+  const cfg = wranglerOku();
+  assert.equal(cfg.d1_databases[0].binding, 'DB');
+  assert.equal(cfg.d1_databases[0].database_name, 'flowy-sayac');
+  assert.equal(cfg.d1_databases[0].migrations_dir, 'migrations');
+  assert.equal(cfg.observability.enabled, false);
+  assert.equal(cfg.triggers.crons.length, 1);
+  assert.equal('YEREL_GELISTIRME' in cfg.vars, false);
+  assert.equal(JSON.stringify(cfg).includes('DISCORD_WEBHOOK'), false);
+  assert.deepEqual(readdirSync(new URL('./migrations/', import.meta.url)).sort(), [
+    '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql',
+  ]);
+});
+
+const discordEnv = () => ({ ...yerelEnv(), DISCORD_WEBHOOK: 'https://discord.test/api/webhooks/gizli' });
+
+test('Discord iletimi saatlik üst sınırı aşmaz; fazlası saklanır, yeni saatte yenilenir', async () => {
+  const env = { ...discordEnv(), DISCORD_SAATLIK: '2' };
+  let iletim = 0;
+  const gonder = async () => { iletim++; return new Response(null, { status: 204 }); };
+  for (let i = 0; i < 5; i++) assert.equal((await handle(geri({ puan: 3, surum: '1' }), env, ARALIK, gonder)).status, 204);
+  assert.equal(iletim, 2);
+  assert.equal(geriSatirlari(env.DB).length, 5);
+  await handle(geri({ puan: 3, surum: '1' }), env, new Date('2027-01-01T00:00:00Z'), gonder);
+  assert.equal(iletim, 3);
+});
+
+test('Discord iletimi waitUntil ile arka planda yapılır; yanıt onu beklemez', async () => {
+  const env = discordEnv();
+  const bekleyen = [];
+  let serbest;
+  const kilit = new Promise((coz) => { serbest = coz; });
+  let cagrildi = false;
+  const gonder = async () => { cagrildi = true; await kilit; return new Response(null, { status: 204 }); };
+  const ctx = { waitUntil: (p) => bekleyen.push(p) };
+  const r = await handle(geri({ puan: 5, metin: 'merhaba', surum: '1' }), env, ARALIK, gonder, ctx);
+  assert.equal(r.status, 204);
+  assert.equal(bekleyen.length, 1);
+  serbest();
+  await Promise.all(bekleyen);
+  assert.equal(cagrildi, true);
+});
+
+test('Discord metni biçimlendirmeden arındırılır, maskeli bağlantı ve ping kapalı, uzunluk sınırlı', async () => {
+  const env = discordEnv();
+  const gonderilen = [];
+  const gonder = async (_u, init) => (gonderilen.push(JSON.parse(init.body)), new Response(null, { status: 204 }));
+  const metin = '[tıkla](https://kotu.example) **kalın** @everyone `kod` ||gizli|| <@123>';
+  await handle(geri({ puan: 1, metin, surum: '1' }), env, ARALIK, gonder);
+  const aciklama = gonderilen[0].embeds[0].description;
+  assert.equal(
+    aciklama,
+    '\\[tıkla\\]\\(https\\://kotu.example\\) \\*\\*kalın\\*\\* \\@everyone \\`kod\\` \\|\\|gizli\\|\\| \\<\\@123\\>',
+  );
+  assert.deepEqual(gonderilen[0].allowed_mentions, { parse: [] });
+  await handle(geri({ puan: 1, metin: 'ş'.repeat(1900), surum: '1' }), env, ARALIK, gonder);
+  assert.equal([...gonderilen[1].embeds[0].description].length, 1000);
+  assert.equal(discordKacir('a_b\\c'), 'a\\_b\\\\c');
+});
+
+test('cron geri bildirimi 180 günden sonra budar; şarkı toplamları ve güncel bütçe satırları kalır', async () => {
+  const env = yerelEnv();
+  env.DB.sqlite.exec(`INSERT INTO geri_bildirim (puan, metin, surum, tarih) VALUES
+    (3, '', '1', '2026-06-01T00:00:00.000Z'), (3, '', '1', '2026-07-05T00:00:00.000Z'), (3, '', '1', '2026-12-30T00:00:00.000Z')`);
+  env.DB.sqlite.exec(`INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun) VALUES ('AAAAAAAAAAA', 777, '2024-01', 3, '2024-01-31')`);
+  env.DB.sqlite.exec(`INSERT INTO butce (anahtar, adet, gun) VALUES ('yazim:2026-12-30', 5, '2026-12-30'), ('yazim:2026-12-31', 6, '2026-12-31')`);
+  env.DB.sqlite.exec(`DELETE FROM yeni_sanatci_gunluk; INSERT INTO yeni_sanatci_gunluk (gun, adet) VALUES ('2026-12-30', 1)`);
+  await temizle(env, ARALIK);
+  assert.deepEqual(geriSatirlari(env.DB).map((r) => r.tarih), ['2026-07-05T00:00:00.000Z', '2026-12-30T00:00:00.000Z']);
+  assert.equal(sarkiSatiri(env.DB, 'AAAAAAAAAAA').toplam, 777);
+  assert.deepEqual(env.DB.sqlite.prepare('SELECT anahtar FROM butce').all().map((r) => r.anahtar), ['yazim:2026-12-31']);
+  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM yeni_sanatci_gunluk').get().n, 0);
+  const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN DELETE FROM dinleme WHERE ay < '2025-11'").all();
+  assert.ok(plan.some((r) => String(r.detail).includes('dinleme_ay')), JSON.stringify(plan));
 });

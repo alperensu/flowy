@@ -1,0 +1,31 @@
+{
+  "name": "flowy-sayac",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "flowy-sayac",
+      "database_id": "cbcdff86-cb6f-433e-88fb-5aaf7ad1c71c",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Her kova kendi sınırını taşır (IP başına): okuma 30/60 sn, yazma 10/60 sn, geri bildirim 3/60 sn.
+  "ratelimits": [
+    { "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+    { "name": "SINIR_YAZ", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "SINIR_GERI", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } }
+  ],
+  "triggers": { "crons": ["0 3 * * 1"] },
+  "observability": { "enabled": false },
+  // Gizli değer yok; DISCORD_WEBHOOK `wrangler secret put` ile verilir. YEREL_GELISTIRME burada tanımlanmaz.
+  "vars": {
+    "GUNLUK_YAZIM_BUTCESI": "60000",
+    "GUNLUK_SINIR": "2000",
+    "GUNLUK_YENI_SARKI": "2000",
+    "GUNLUK_YENI_SANATCI": "2000",
+    "GUNLUK_GERI_BILDIRIM": "500",
+    "DISCORD_SAATLIK": "20"
+  }
+}

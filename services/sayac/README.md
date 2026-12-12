@@ -1,6 +1,6 @@
 # Flowy dinlenme sayacı
 
-Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloudflare Worker. Yalnızca YouTube kanal kimliği ve ay başına toplam saklanır; IP, kullanıcı aracısı, hesap ya da şarkı bilgisi saklanmaz ve loglanmaz.
+Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloudflare Worker. Yalnızca YouTube kanal kimliği ve ay başına toplam, ayrıca isteğe bağlı YouTube video (şarkı) kimliği ve şarkı başına toplam saklanır; IP, kullanıcı aracısı ve hesap saklanmaz ve loglanmaz.
 
 ## Uç noktalar
 
@@ -10,35 +10,38 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 - `GET /v1/sarki/<video kimliği>` → `{"ay":"2026-12","dinlenme":bu ay,"toplam":tüm zamanlar}`; `GET /v1/sarkilar?idler=a,b,...` (en çok 50) aynı bilgiyi toplu verir (`{"ay","sarkilar":{kimlik:{dinlenme,toplam}}}`, hiç dinlenmemiş şarkılar yer almaz). Hepsi `Cache-Control: public, max-age=300`.
 - `POST /v1/geri-bildirim` gövde `{"puan":1-5,"metin":"≤2000 karakter (isteğe bağlı)","surum":"≤20 karakter"}`. D1 `geri_bildirim` tablosuna yazar, `204` döner; IP ve kullanıcı aracısı saklanmaz. Kendi hız kovası (`geri:`) ve günde en çok 500 kayıt sınırı vardır. `DISCORD_WEBHOOK` adlı Worker gizlisi tanımlıysa kısa bir embed oradan da iletilir (adres kodda yer almaz: `wrangler secret put DISCORD_WEBHOOK`).
 - Diğer yollar `404`, diğer yöntemler `405`. CORS başlığı gönderilmez (masaüstü istemci).
+- Tüm `POST` uçları `Content-Type: application/json` ister (`415`). Küresel günlük yazım bütçesi ya da kota dolunca yazma uçları `503 {"hata":"kapasite"}` döner; istemci bunu sessizce atlar.
+
+## Sınırlar (varsayılanlar)
+
+| Sınır | Değer | Ayar |
+|-------|-------|------|
+| IP başına okuma (`SINIR`, `oku:`) | 30 / 60 sn | `wrangler.jsonc` ratelimits |
+| IP başına dinleme yazımı (`SINIR_YAZ`, `yaz:`) | 10 / 60 sn | `wrangler.jsonc` ratelimits |
+| IP başına geri bildirim (`SINIR_GERI`, `geri:`) | 3 / 60 sn | `wrangler.jsonc` ratelimits |
+| Küresel günlük D1 satır yazımı bütçesi | 60000 (ücretsiz plan tavanı 100000) | `GUNLUK_YAZIM_BUTCESI` |
+| Sanatçı başına günlük artış | 2000 | `GUNLUK_SINIR` |
+| Günde yeni şarkı satırı | 2000 | `GUNLUK_YENI_SARKI` |
+| Günde yeni (sanatçı, ay) satırı | 2000 | `GUNLUK_YENI_SANATCI` |
+| Günde geri bildirim kaydı | 500 | `GUNLUK_GERI_BILDIRIM` |
+| Saatte Discord'a iletilen geri bildirim (fazlası yalnız saklanır) | 20 | `DISCORD_SAATLIK` |
+
+Yazım bütçesi `butce` tablosunda UTC günü başına tek koşullu artışla harcanır. İstek başına maliyet: yalnız sanatçı 2, şarkılı 5, geri bildirim 3 satır (satır + indeks + bütçe satırı, en kötü durum). Bütçe dolunca hiçbir şey yazılmaz. Okumalar bütçeye girmez. Sunucu tarafı kenar önbelleği yoktur (workers.dev üzerinde işe yaramaz); `Cache-Control` başlığı yalnız istemci içindir.
 
 ## Bağlamalar
 
 | Ad | Tür | Not |
 |----|-----|-----|
 | `DB` | D1 | veritabanı adı `flowy-sayac`, şema `migrations/` (wrangler d1 migrations) |
-| `SINIR` | Rate Limiting (`ratelimit`) | **Dağıtımda zorunlu.** `namespace_id` 1001, `simple: { limit: 30, period: 60 }`; anahtar `oku:`/`yaz:` + `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama tanımlı olup hata verirse istekler 503 ile reddedilir (kapalı davranış); bağlama hiç yoksa yazma uçları (`POST`) 503 ile reddedilir; yalnız yerel geliştirmede `YEREL_GELISTIRME=1` değişkeniyle açılır. |
-| `GUNLUK_SINIR` | değişken (isteğe bağlı) | Sanatçı başına günlük artış üst sınırı, varsayılan 2000. Aşılınca istek 204 döner ama sayaç artmaz. |
+| `SINIR`, `SINIR_YAZ`, `SINIR_GERI` | Rate Limiting (`ratelimits`) | **Dağıtımda zorunlu**, namespace 1001/1002/1003. Anahtar kova adı + `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama yoksa ya da hata verirse o kovanın uçları (GET dahil) 503 ile reddedilir; yalnız yerel geliştirmede `YEREL_GELISTIRME=1` ile açılır (üretimde tanımlanmaz). |
+| `DISCORD_WEBHOOK` | gizli | isteğe bağlı; `wrangler secret put`. Geri bildirim metni Discord biçiminden arındırılıp (kaçırılarak) en çok 1000 karakter iletilir, bahsetme kapalıdır; iletim yanıtı geciktirmez (`ctx.waitUntil`). |
 
-Örnek `wrangler.jsonc` parçası:
-
-```jsonc
-{
-  "name": "flowy-sayac",
-  "main": "worker.js",
-  "compatibility_date": "2026-12-01",
-  "d1_databases": [{ "binding": "DB", "database_name": "flowy-sayac", "database_id": "<D1 kimliği>" }],
-  "ratelimits": [{ "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }],
-  "triggers": { "crons": ["0 3 * * 1"] },
-  "observability": { "enabled": false }
-}
-```
-
-Gizlilik için `observability` kapalı tutulmalı (Workers Logs istek yolunu ve IP'yi kaydeder). Haftalık cron, 13 aydan eski aylık ve şarkı satırlarını ve eski günlük kota satırlarını siler. Yeni şarkı satırı sayısı küresel olarak günde 2000 ile sınırlıdır; yalnız geçerli 11 karakterlik kimlikler sayılır.
+Yapılandırma `wrangler.jsonc` dosyasındadır (sınırlar `vars` içinde). Gizlilik için `observability` kapalıdır (Workers Logs istek yolunu ve IP'yi kaydeder). Haftalık cron, 13 aydan eski aylık sanatçı satırlarını, 180 günden eski geri bildirimi ve eski günlük kota/bütçe satırlarını siler. Şarkı satırları ve "tüm zamanlar" toplamları silinmez (büyüme günlük yeni şarkı kotasıyla sınırlıdır).
 
 ## Kurulum ve test
 
 ```
-wrangler d1 migrations apply flowy-sayac --remote   # migrations/ klasörü; önceki şemadan da yükseltir
+wrangler d1 migrations apply flowy-sayac --remote   # migrations/ klasörü, ad sırasıyla (0001, 0002, 0003)
 wrangler deploy
 node --test services/sayac
 ```
