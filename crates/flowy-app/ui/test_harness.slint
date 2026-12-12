@@ -1,0 +1,11 @@
+import { Theme } from "theme.slint";
+import { LyricsPanel } from "pages/lyrics_panel.slint";
+export { NowState } from "state.slint";
+
+// Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): sözler paneli (başlık,
+// Enstrüman sekmesi) tek başına, başsız çizim ve yerleşim ölçümü için.
+export component LyricsHarness inherits Window {
+    in property <bool> large;
+    background: Theme.bg;
+    LyricsPanel { large: root.large; }
+}
