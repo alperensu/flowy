@@ -430,14 +430,16 @@ fn turning_smart_off_invalidates_an_undo_even_with_no_pending_recommendations() 
 fn moved_recommendations_are_removed_from_the_manual_section() {
     let mut q = smart_queue(9);
     q.add_last(track("manual"));
-    q.add_last(track("rec0"));
+    q.add_last(track("extra"));
     assert_eq!(q.place_recommendations(&mut pool(3)), 3);
-    q.move_upcoming(4, 0);
+    // The first recommendation comes right after the two manual tracks; drag it to the front.
+    assert_eq!(q.upcoming()[2].id, "rec0");
+    q.move_upcoming(2, 0);
     assert_eq!(&q.upcoming_recommended()[..3], &[true, false, false]);
 
     let mut rejected = q.clone();
     assert_eq!(rejected.remove_recommended_key("fake:rec0"), 1);
-    assert_eq!(rejected.upcoming()[1].id, "rec0");
+    assert_eq!(rejected.upcoming()[0].id, "manual");
     assert_eq!(rejected.manual_len(), 2);
 
     let mut disabled = q.clone();

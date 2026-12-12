@@ -1,7 +1,7 @@
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
-import { IconButton } from "../components/buttons.slint";
+import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
 
@@ -217,14 +217,7 @@ component QueueRow inherits Rectangle {
                         // sanatçının sağında oluşur (her satırda aynı aralık).
                         alignment: start;
                         spacing: Theme.sp-4;
-                        if root.item.recommended: Text {
-                            horizontal-stretch: 0;
-                            text: "✦ Öneri";
-                            font-size: Theme.fs-12;
-                            font-weight: 600;
-                            color: Theme.accent;
-                            vertical-alignment: center;
-                        }
+                        if root.item.recommended: SmartBadge { }
                         ArtistLinks {
                             artists: root.item.artists;
                             fallback: root.item.artist;
@@ -389,10 +382,14 @@ export component QueuePanel inherits VerticalLayout {
 
     // Akıllı karıştırmanın satır içi ipucu: öneriler arka planda hazırlanır, çevrimdışıyken ya da
     // öneri gelmezse sessizce normal karıştırmaya düşülür.
-    if AppState.now.smart-status != 0: Text {
-        text: AppState.now.smart-status == 1 ? "✦ Öneriler hazırlanıyor…" : "Öneri alınamadı, normal karıştırma";
+    if AppState.now.smart-status == 1: SmartBadge {
+        text: "Öneriler hazırlanıyor…";
+        font-weight: 400;
+    }
+    if AppState.now.smart-status == 2: Text {
+        text: "Öneri alınamadı, normal karıştırma";
         font-size: Theme.fs-12;
-        color: AppState.now.smart-status == 1 ? Theme.accent : Theme.text-3;
+        color: Theme.text-3;
         overflow: elide;
         accessible-role: text;
         accessible-label: self.text;

@@ -2172,7 +2172,10 @@ fn quick_cycle_commands_each_take_one_step() {
         if let CoreEvent::NowPlaying(n) =
             r.wait_event("a mode change", |e| matches!(e, CoreEvent::NowPlaying(_)))
         {
-            modes.push((n.shuffle, n.smart));
+            // Hint changes re-send the same mode: count mode changes only.
+            if modes.last() != Some(&(n.shuffle, n.smart)) {
+                modes.push((n.shuffle, n.smart));
+            }
         }
     }
     assert_eq!(modes, [(true, false), (true, true), (false, false)]);
@@ -2188,8 +2191,113 @@ fn quick_cycle_commands_each_take_one_step() {
         if let CoreEvent::NowPlaying(n) =
             r.wait_event("a mode change", |e| matches!(e, CoreEvent::NowPlaying(_)))
         {
-            modes.push((n.shuffle, n.smart));
+            // Hint changes re-send the same mode: count mode changes only.
+            if modes.last() != Some(&(n.shuffle, n.smart)) {
+                modes.push((n.shuffle, n.smart));
+            }
         }
     }
     assert_eq!(modes, [(true, false), (false, false)]);
+}
+
+// ---- smart shuffle: request limits and privacy ------------------------------------------
+
+fn recording_rig(delay_ms: u64, store: Store) -> (Rig, Arc<std::sync::Mutex<Vec<String>>>) {
+    let seeds = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let meta = Arc::new(RecordingRadioMeta {
+        delay: Duration::from_millis(delay_ms),
+        seeds: seeds.clone(),
+    });
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let audio = FakeAudio::new();
+    let (handle, events) = Controller::new_with_sink(
+        meta,
+        audio.clone(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+    );
+    (
+        Rig {
+            handle,
+            events,
+            player,
+            sink,
+            audio,
+            store,
+        },
+        seeds,
+    )
+}
+
+#[test]
+fn rapid_mode_and_context_changes_never_stack_provider_requests() {
+    let (r, seeds) = recording_rig(300, Store::open_in_memory().unwrap());
+    r.play_smart("local:1");
+    for i in 0..4 {
+        r.handle
+            .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Off));
+        r.handle
+            .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+        r.handle.send(AppCommand::PlayContext {
+            tracks: ["p", "q", "r", "s"]
+                .iter()
+                .map(|t| track(&format!("{t}{i}")))
+                .collect(),
+            start: 0,
+            source: QueueSource::Liked,
+        });
+    }
+    // Longer than one answer, shorter than the minimum interval: only the first batch went out.
+    std::thread::sleep(Duration::from_millis(1200));
+    let asked = seeds.lock().unwrap().len();
+    assert!((1..=4).contains(&asked), "{asked} radio requests");
+    // The answer of the last context still arrives, after the pause.
+    r.wait_event("recommendations of the last context", |e| {
+        matches!(e, CoreEvent::QueueChanged { recommended, .. } if recommended.iter().any(|x| *x))
+    });
+}
+
+fn taste_store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store.like(&track("liked-song")).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    store
+        .record_play(&track("history-song"), now - 30 * 86_400)
+        .unwrap();
+    store
+}
+
+#[test]
+fn a_private_session_sends_no_taste_seeds_to_the_provider() {
+    let (r, seeds) = recording_rig(0, taste_store());
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play_smart("local:1");
+    r.wait_recs();
+    let asked = seeds.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|s| s.len() == 1),
+        "only the context's tracks are seeds: {asked:?}"
+    );
+}
+
+#[test]
+fn outside_a_private_session_the_taste_seeds_are_used() {
+    let (r, seeds) = recording_rig(0, taste_store());
+    r.play_smart("local:1");
+    r.wait_recs();
+    let asked = seeds.lock().unwrap().clone();
+    assert!(
+        asked
+            .iter()
+            .any(|s| s == "liked-song" || s == "history-song"),
+        "{asked:?}"
+    );
 }

@@ -284,3 +284,31 @@ export component PillButton inherits Rectangle {
         activate => { root.clicked(); }
     }
 }
+
+// Akıllı karıştırma etiketi: parıltı simgesi (yazı tipine bağlı bir glif değil) ve metin.
+// Rozet içerik genişliğinde kalır.
+export component SmartBadge inherits HorizontalLayout {
+    in property <string> text: "Öneri";
+    in property <length> font-size: Theme.fs-12;
+    in property <color> color: Theme.accent;
+    in property <int> font-weight: 600;
+    alignment: start;
+    spacing: 4px;
+    horizontal-stretch: 0;
+    Image {
+        source: @image-url("../icons/sparkles.svg");
+        width: root.font-size;
+        height: root.font-size;
+        y: (parent.height - self.height) / 2;
+        colorize: root.color;
+    }
+    Text {
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        vertical-alignment: center;
+        // Kısalmaz: rozet her genişlikte tam görünür, kısalan sanatçı adıdır.
+        min-width: self.preferred-width;
+    }
+}

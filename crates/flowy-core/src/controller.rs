@@ -53,6 +53,10 @@ const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 /// After a smart-shuffle batch that brought nothing, wait this long before asking again.
 const SMART_RETRY: Duration = Duration::from_secs(45);
+/// At least this long between two smart-shuffle fetches, whatever the user clicks meanwhile.
+const SMART_MIN_INTERVAL: Duration = Duration::from_secs(2);
+/// The set of recommendations already seen this session is emptied past this size.
+const REC_SEEN_MAX: usize = 5000;
 /// "Prev" restarts the current track when it is past this position.
 const PREV_RESTART_MS: u64 = 3000;
 /// Position jumps bigger than this (seeks) do not count as listening.
@@ -256,6 +260,10 @@ pub struct Controller {
     rec_failed: bool,
     /// No new batch before this moment after a failed one (no hammering while offline).
     rec_retry_at: Option<Instant>,
+    /// Earliest start of the next fetch (a global pause; context changes do not reset it).
+    rec_not_before: Option<Instant>,
+    /// When the select loop should try the next fetch (it was held back by a pause).
+    rec_wake_at: Option<Instant>,
     /// Batches asked so far; rotates the taste seeds.
     rec_round: usize,
     /// Smart shuffle is chosen (survives context changes; implies shuffle).
@@ -562,6 +570,8 @@ impl Controller {
             rec_inflight: false,
             rec_failed: false,
             rec_retry_at: None,
+            rec_not_before: None,
+            rec_wake_at: None,
             rec_round: 0,
             smart_pref: false,
             rec_status: SmartStatus::Idle,
@@ -632,7 +642,10 @@ impl Wiring {
                 .then(|| *core.offline_since.borrow())
                 .flatten()
                 .map(|t| tokio::time::Instant::from_std(t + OFFLINE_RECHECK));
-            let rec_retry = core.rec_retry_at.map(tokio::time::Instant::from_std);
+            let rec_retry = core
+                .rec_retry_at
+                .max(core.rec_wake_at)
+                .map(tokio::time::Instant::from_std);
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -674,7 +687,10 @@ impl Wiring {
                         None => std::future::pending::<()>().await,
                     }
                 }, if rec_retry.is_some() => {
-                    core.rec_retry_at = None;
+                    core.rec_wake_at = None;
+                    if core.rec_retry_at.is_some_and(|t| Instant::now() >= t) {
+                        core.rec_retry_at = None;
+                    }
                     core.smart_refill();
                 }
                 _ = tick.tick(), if minutes => {
@@ -1312,9 +1328,10 @@ impl Controller {
     /// Forgets pending batches and unplaced recommendations (the seen set stays for the session).
     fn smart_reset(&mut self) {
         self.rec_epoch += 1;
-        self.rec_inflight = false;
+        // A fetch in flight keeps counting as in flight until its (now stale) answer arrives:
+        // clicking around never stacks provider requests. The retry pause and the minimum
+        // interval stay as well.
         self.rec_failed = false;
-        self.rec_retry_at = None;
         self.rec_pool.clear();
         self.rec_status = SmartStatus::Idle;
     }
@@ -1356,9 +1373,13 @@ impl Controller {
         if self.known_offline() {
             return;
         }
-        if self.rec_retry_at.is_some_and(|t| Instant::now() < t) {
+        let now = Instant::now();
+        let gate = self.rec_retry_at.max(self.rec_not_before);
+        if let Some(t) = gate.filter(|t| now < *t) {
+            self.rec_wake_at = Some(t);
             return;
         }
+        self.rec_not_before = Some(now + SMART_MIN_INTERVAL);
         let context = self.queue.recent_seeds(SEEDS_PER_BATCH);
         let round = self.rec_round;
         self.rec_round += 1;
@@ -1366,17 +1387,26 @@ impl Controller {
         let epoch = self.rec_epoch;
         let meta = self.meta.clone();
         let store = self.store.clone();
+        // A private session sends nothing of the user's taste to the provider: only the
+        // tracks of the current context are seeds.
+        let private = self.private_session;
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
             // The taste (likes, history) is read off the controller thread.
             let seeds = tokio::task::spawn_blocking(move || {
-                let liked = store.liked().unwrap_or_default();
-                let history: Vec<Track> = store
-                    .recent_plays(200)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(t, _)| t)
-                    .collect();
+                let (liked, history) = if private {
+                    (Vec::new(), Vec::new())
+                } else {
+                    (
+                        store.liked().unwrap_or_default(),
+                        store
+                            .recent_plays(200)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|(t, _)| t)
+                            .collect::<Vec<Track>>(),
+                    )
+                };
                 pick_seeds(&context, &liked, &history, round, SEEDS_PER_BATCH)
             })
             .await
@@ -1407,10 +1437,12 @@ impl Controller {
     }
 
     fn on_recommendations(&mut self, epoch: u64, answers: Vec<ProviderResult<Vec<Track>>>) {
+        // The single fetch in flight has answered (also when its context is gone).
+        self.rec_inflight = false;
         if epoch != self.rec_epoch {
+            self.smart_refill();
             return;
         }
-        self.rec_inflight = false;
         if !self.queue.smart_active() {
             return;
         }
@@ -1428,6 +1460,9 @@ impl Controller {
             .into_iter()
             .map(|h| h.key)
             .collect();
+        if self.rec_seen.len() > REC_SEEN_MAX {
+            self.rec_seen.clear();
+        }
         let mut fresh = filter_recommendations(
             batches,
             &[&context, &blocked, &recent],
