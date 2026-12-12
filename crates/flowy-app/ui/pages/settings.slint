@@ -427,7 +427,7 @@ component EqBand inherits Rectangle {
     VerticalLayout {
         spacing: 6px;
         Text {
-            text: ta.pressed ? ((round(root.shown * 2) / 2 > 0 ? "+" : "") + round(root.shown * 2) / 2) : root.value-text;
+            text: root.value-text;
             font-size: Theme.fs-12;
             color: root.hot ? Theme.text : Theme.text-2;
             horizontal-alignment: center;
@@ -476,7 +476,8 @@ component EqBand inherits Rectangle {
                     if e.kind == PointerEventKind.down {
                         root.drag-value = root.db-at(self.mouse-y);
                         AudioState.band-changed(root.index, root.drag-value, false);
-                    } else if e.kind == PointerEventKind.up {
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        // İptal (odak kaybı, dokunma iptali) de bırakmadır: son değer motora gider.
                         root.drag-value = root.db-at(self.mouse-y);
                         AudioState.band-changed(root.index, root.drag-value, true);
                     }
@@ -1227,7 +1228,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "eq-reset";
                         eyebrow: root.eyebrow(3);
                         label: "Ekolayzeri sıfırla";
-                        hint: "Bantlar ve ön yükseltme “Düz”e döner.";
+                        hint: "Ekolayzer kapanır; bantlar, ön yükseltme ve “Özel” eğri sıfırlanır.";
                         PillButton {
                             text: "Sıfırla";
                             clicked => { AudioState.reset-eq(); }

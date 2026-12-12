@@ -56,6 +56,8 @@ pub enum AppCommand {
     /// Selects a built-in preset (`flowy_audio::EQ_PRESETS` id) or `"ozel"` for the user's
     /// own curve; enables the equalizer. Unknown ids are ignored. Persisted.
     SetEqPreset(String),
+    /// Resets the equalizer to its default: off, flat, and the custom curve cleared. Persisted.
+    ResetEq,
     /// Sets one band (0..10, dB, clamped to ±12); switches to the custom ("Özel") curve and
     /// enables the equalizer. Persisted.
     SetEqBand {

@@ -12,11 +12,10 @@ use std::time::{Duration, Instant};
 
 use flowy_audio::{
     BAND_GAIN_MAX_DB, BAND_GAIN_MIN_DB, CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, EQ_BANDS,
-    EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams, EqSettings, FLAT_PRESET_ID, PREAMP_MAX_DB,
-    PREAMP_MIN_DB,
+    EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams, EqSettings, PREAMP_MAX_DB, PREAMP_MIN_DB,
 };
 use flowy_core::{AppCommand, AudioSettings};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::bridge::with_shell;
 use crate::{AppWindow, AudioState};
@@ -154,6 +153,34 @@ impl SendThrottle {
     }
 }
 
+/// Kısıcı + "son değer asla kaybolmaz": kısılan değer saklanır ve zamanlayıcı ya da bir sonraki
+/// gönderimle (durağan tutuş, iptal edilen sürükleme) motora iletilir.
+#[derive(Debug, Default)]
+pub struct TrailingSend {
+    throttle: SendThrottle,
+    pending: Option<f32>,
+}
+
+impl TrailingSend {
+    /// Şimdi gönderilecek değer (kısılmadıysa); kısıldıysa değer beklemeye alınır.
+    pub fn offer(&mut self, now: Instant, value: f32, force: bool) -> Option<f32> {
+        if self.throttle.should_send(now, force) {
+            self.pending = None;
+            Some(value)
+        } else {
+            self.pending = Some(value);
+            None
+        }
+    }
+
+    /// Bekleyen son değer (varsa) gönderim için alınır.
+    pub fn flush(&mut self, now: Instant) -> Option<f32> {
+        let v = self.pending.take()?;
+        self.throttle.should_send(now, true);
+        Some(v)
+    }
+}
+
 /// Çekirdek ayarlarının arayüz karşılığı.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioView {
@@ -180,6 +207,8 @@ pub struct AudioModel {
     pub bands: Rc<VecModel<f32>>,
     pub texts: Rc<VecModel<SharedString>>,
     preamp: Cell<f32>,
+    /// Sürüklenen kaydırıcılar (bantlar + ön yükseltme): çekirdek yankısı bunları ezmez.
+    dragging: Cell<[bool; EQ_BANDS + 1]>,
 }
 
 impl Default for AudioModel {
@@ -194,6 +223,16 @@ impl AudioModel {
             bands: Rc::new(VecModel::from(vec![0.0; EQ_BANDS])),
             texts: Rc::new(VecModel::from(vec![SharedString::from("0 dB"); EQ_BANDS])),
             preamp: Cell::new(0.0),
+            dragging: Cell::new([false; EQ_BANDS + 1]),
+        }
+    }
+
+    /// Kaydırıcı `slot` (bant dizini ya da `EQ_BANDS` = ön yükseltme) sürükleniyor mu işaretler.
+    pub fn set_dragging(&self, slot: usize, on: bool) {
+        let mut d = self.dragging.get();
+        if let Some(x) = d.get_mut(slot) {
+            *x = on;
+            self.dragging.set(d);
         }
     }
 
@@ -229,20 +268,34 @@ impl AudioModel {
     }
 
     /// Çekirdeğin bildirdiği ayarı modele yazar.
+    ///
+    /// Sürüklenen kaydırıcılar yerel değerinde kalır: eski bir yankı elin altındaki değeri
+    /// geri sıçratmaz. Dönen görünüm de bu yerel değerleri taşır.
     pub fn apply(&self, s: &AudioSettings) -> AudioView {
-        let v = view_of(s);
-        for (i, g) in v.gains.iter().enumerate() {
-            self.set_band(i, *g);
+        let mut v = view_of(s);
+        let dragging = self.dragging.get();
+        for (i, g) in v.gains.iter_mut().enumerate() {
+            if dragging[i] {
+                *g = self.band(i);
+            } else {
+                self.set_band(i, *g);
+            }
         }
-        self.preamp.set(v.preamp_db);
+        if dragging[EQ_BANDS] {
+            v.preamp_db = self.preamp.get();
+        } else {
+            self.preamp.set(v.preamp_db);
+        }
         v
     }
 }
 
 thread_local! {
     static MODEL: AudioModel = AudioModel::new();
-    static THROTTLE: RefCell<[SendThrottle; EQ_BANDS + 1]> =
-        RefCell::new(std::array::from_fn(|_| SendThrottle::default()));
+    static THROTTLE: RefCell<[TrailingSend; EQ_BANDS + 1]> =
+        RefCell::new(std::array::from_fn(|_| TrailingSend::default()));
+    /// Kısılan son değeri, sürükleme durup bırakma gelmese de gönderir.
+    static TRAILING: Timer = Timer::default();
     static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
 }
 
@@ -253,6 +306,39 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_preamp_text(format_db(v.preamp_db).into());
     st.set_skip_silence(v.skip_silence);
     st.set_curve(m.curve().into());
+}
+
+/// `slot` için değeri çekirdeğe yollar (bant dizini ya da `EQ_BANDS` = ön yükseltme).
+fn send_slot(slot: usize, db: f32) {
+    with_shell(|sh| {
+        sh.send(if slot < EQ_BANDS {
+            AppCommand::SetEqBand {
+                band: slot,
+                gain_db: db,
+            }
+        } else {
+            AppCommand::SetEqPreamp(db)
+        })
+    });
+}
+
+/// Kısılan değeri gönderir ya da bir pencere sonrasına zamanlar.
+fn offer_slot(slot: usize, db: f32, done: bool) {
+    let sent = THROTTLE.with(|t| t.borrow_mut()[slot].offer(Instant::now(), db, done));
+    match sent {
+        Some(v) => send_slot(slot, v),
+        None => TRAILING.with(|timer| {
+            timer.start(TimerMode::SingleShot, SEND_INTERVAL, || {
+                let now = Instant::now();
+                for slot in 0..=EQ_BANDS {
+                    let v = THROTTLE.with(|t| t.borrow_mut()[slot].flush(now));
+                    if let Some(v) = v {
+                        send_slot(slot, v);
+                    }
+                }
+            });
+        }),
+    }
 }
 
 fn ui_handle() -> Option<AppWindow> {
@@ -299,9 +385,8 @@ pub fn install(ui: &AppWindow) {
             return;
         }
         let db = snap_band_db(v);
-        let now = Instant::now();
-        let send = THROTTLE.with(|t| t.borrow_mut()[band].should_send(now, done));
         MODEL.with(|m| {
+            m.set_dragging(band, !done);
             m.set_band(band, db);
             if let Some(ui) = ui_handle() {
                 let st = ui.global::<AudioState>();
@@ -309,15 +394,12 @@ pub fn install(ui: &AppWindow) {
                 st.set_preset_index(custom_index() as i32);
             }
         });
-        if send {
-            with_shell(|sh| sh.send(AppCommand::SetEqBand { band, gain_db: db }));
-        }
+        offer_slot(band, db, done);
     });
     st.on_preamp_changed(|v, done| {
         let db = snap_preamp_db(v);
-        let now = Instant::now();
-        let send = THROTTLE.with(|t| t.borrow_mut()[EQ_BANDS].should_send(now, done));
         MODEL.with(|m| {
+            m.set_dragging(EQ_BANDS, !done);
             m.set_preamp(db);
             if let Some(ui) = ui_handle() {
                 let st = ui.global::<AudioState>();
@@ -327,12 +409,10 @@ pub fn install(ui: &AppWindow) {
                 st.set_preset_index(custom_index() as i32);
             }
         });
-        if send {
-            with_shell(|sh| sh.send(AppCommand::SetEqPreamp(db)));
-        }
+        offer_slot(EQ_BANDS, db, done);
     });
     st.on_reset_eq(|| {
-        with_shell(|sh| sh.send(AppCommand::SetEqPreset(FLAT_PRESET_ID.to_string())));
+        with_shell(|sh| sh.send(AppCommand::ResetEq));
     });
     st.on_set_skip_silence(|on| {
         with_shell(|sh| sh.send(AppCommand::SetSkipSilence(on)));
@@ -466,6 +546,55 @@ mod tests {
         assert!(!t.should_send(t0 + Duration::from_millis(20), false));
         assert!(t.should_send(t0 + Duration::from_millis(30), false));
         assert!(t.should_send(t0 + Duration::from_millis(31), true));
+    }
+
+    #[test]
+    fn trailing_send_keeps_the_last_throttled_value_until_flushed() {
+        let mut t = TrailingSend::default();
+        let t0 = Instant::now();
+        assert_eq!(t.offer(t0, 1.0, false), Some(1.0));
+        // 25 ms penceresinde kısılan değerler kaybolmaz: sonuncusu bekler.
+        assert_eq!(t.offer(t0 + Duration::from_millis(5), 2.0, false), None);
+        assert_eq!(t.offer(t0 + Duration::from_millis(9), 3.0, false), None);
+        assert_eq!(t.flush(t0 + Duration::from_millis(30)), Some(3.0));
+        assert_eq!(t.flush(t0 + Duration::from_millis(31)), None);
+        // Bırakma (force) bekleyeni siler, kendisini yollar.
+        assert_eq!(t.offer(t0 + Duration::from_millis(32), 4.0, false), None);
+        assert_eq!(
+            t.offer(t0 + Duration::from_millis(33), 5.0, true),
+            Some(5.0)
+        );
+        assert_eq!(t.flush(t0 + Duration::from_millis(80)), None);
+    }
+
+    #[test]
+    fn echo_does_not_overwrite_a_slider_being_dragged() {
+        let m = AudioModel::new();
+        m.set_band(2, 4.0);
+        m.set_preamp(-3.0);
+        m.set_dragging(2, true);
+        m.set_dragging(EQ_BANDS, true);
+        let v = m.apply(&AudioSettings {
+            eq: EqSettings::from_preset("rock").unwrap(),
+            skip_silence: false,
+            sleep_fade_secs: 20,
+        });
+        assert_eq!(m.band(2), 4.0);
+        assert_eq!(v.gains[2], 4.0);
+        assert_eq!(m.preamp(), -3.0);
+        assert_eq!(v.preamp_db, -3.0);
+        // Diğer bantlar yankıyı alır; bırakınca yankı yine ezer.
+        let rock = find_preset("rock").unwrap();
+        assert_eq!(m.band(0), rock.gains_db[0]);
+        m.set_dragging(2, false);
+        m.set_dragging(EQ_BANDS, false);
+        let v = m.apply(&AudioSettings {
+            eq: EqSettings::from_preset("rock").unwrap(),
+            skip_silence: false,
+            sleep_fade_secs: 20,
+        });
+        assert_eq!(v.gains[2], rock.gains_db[2]);
+        assert_eq!(m.preamp(), rock.preamp_db);
     }
 
     #[test]
