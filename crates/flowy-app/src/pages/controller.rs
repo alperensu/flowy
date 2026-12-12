@@ -621,6 +621,9 @@ impl PagesCtl {
 
     fn flush_art(&mut self) {
         self.art_timer_armed = false;
+        if let (Some(t), Some(ui)) = (&self.thumbs, self.ui()) {
+            t.set_scale(ui.window().scale_factor());
+        }
         for (k, sticky) in std::mem::take(&mut self.art_batch) {
             if let Some(img) = self.art.get(&k) {
                 self.apply_art(&k.0, k.1, &img, None);

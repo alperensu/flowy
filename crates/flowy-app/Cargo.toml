@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "flowy-app"
 path = "src/main.rs"
 
+[features]
+# Yalnız ölçüm: sentetik kaydırma/sayfa değiştirme kancası. Dağıtımda kapalıdır.
+perf-probe = []
+
 [dependencies]
 anyhow.workspace = true
 crossbeam-channel.workspace = true

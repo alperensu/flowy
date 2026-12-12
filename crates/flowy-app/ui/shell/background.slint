@@ -12,7 +12,9 @@ export component Background inherits Rectangle {
 
     background: Settings.backdrop-active ? transparent : Theme.bg;
 
-    layers := Rectangle {
+    // Hafif modda (Skia software) kapak zemini ve büyük degrade ışığı hiç kurulmaz: her karede
+    // pencere boyunda degrade çizmek kaydırmayı yavaşlatır.
+    if !Theme.lite: layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
         animate opacity { duration: Motion.slow; easing: Motion.ease; }
 
@@ -39,7 +41,7 @@ export component Background inherits Rectangle {
     }
 
     // Tek ışık kaynağı: vurgu renginde sol üst. Kapak varken de zayıf bir ton olarak kalır.
-    Rectangle {
+    if !Theme.lite: Rectangle {
         // Kare ve geniş: degrade kenara ulaşmadan biter (sert kenar olmaz).
         property <length> side: max(root.width, root.height) * 1.6;
         background: @radial-gradient(circle, Theme.accent.transparentize(0.88) 0%, transparent 60%);

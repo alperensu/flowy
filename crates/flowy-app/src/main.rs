@@ -1,6 +1,8 @@
 // Windows'ta konsol penceresi açılmasın (release).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "perf-probe")]
+mod perf_probe;
 #[cfg(windows)]
 mod system;
 
@@ -926,6 +928,7 @@ fn main() {
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
         prefs.perf.image_cache.disk_bytes(),
+        light,
         |res| post(move |sh| sh.on_image(res)),
         |res| post_pages(move |p| p.on_thumb(res)),
     );
@@ -949,6 +952,8 @@ fn main() {
     with_pages(|p| p.set_thumbs(thumbs));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
+    #[cfg(feature = "perf-probe")]
+    perf_probe::start(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
         let (pinned, lists) = bridge::load_sidebar(st);
         post(move |sh| sh.set_sidebar(pinned, lists));

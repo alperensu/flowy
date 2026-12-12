@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 use flowy_store::ImageCache;
@@ -145,6 +145,89 @@ pub fn normalize_background(px: &mut [u8]) {
     }
 }
 
+/// Hafif mod: küçük resmin ekranda kaplayacağı mantıksal boyut ve köşe yarıçapı oranı.
+/// Satır kapağı 36 px (köşe 6), kart kapağı 152 px (köşe 8). Başka boyutlar olduğu gibi kalır.
+const ROW_LOGICAL_PX: f32 = 36.0;
+const ROW_CORNER: f32 = 6.0 / 36.0;
+const CARD_LOGICAL_PX: f32 = 152.0;
+const CARD_CORNER: f32 = 8.0 / 152.0;
+const ROW_REQUEST_PX: u32 = 72;
+const CARD_REQUEST_PX: u32 = 160;
+
+/// Bir küçük resim isteğinin nasıl karşılanacağı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArtPlan {
+    /// Önbellekten/ağdan istenecek kenar uzunluğu (piksel).
+    pub fetch_px: u32,
+    /// Köşelere işlenecek yarıçap (piksel); 0 ise köşe yuvarlanmaz.
+    pub corner_px: u32,
+}
+
+/// Hafif modda (Skia software) kapak, ekranda görüneceği fiziksel boyuta (mantıksal boyut x DPI
+/// ölçeği) önceden küçültülür ve köşeleri görsele işlenir: çizimde ne ölçekleme ne de yuvarlak
+/// kırpma gerekir. Hafif mod değilse ya da boyut tanınmıyorsa istek değişmez.
+pub fn plan_art(requested_px: u32, scale: f32, light: bool) -> ArtPlan {
+    let keep = ArtPlan {
+        fetch_px: requested_px,
+        corner_px: 0,
+    };
+    if !light {
+        return keep;
+    }
+    let (logical, corner) = match requested_px {
+        ROW_REQUEST_PX => (ROW_LOGICAL_PX, ROW_CORNER),
+        CARD_REQUEST_PX => (CARD_LOGICAL_PX, CARD_CORNER),
+        _ => return keep,
+    };
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let fetch_px = ((logical * scale).ceil() as u32).clamp(16, requested_px);
+    ArtPlan {
+        fetch_px,
+        corner_px: (fetch_px as f32 * corner).round() as u32,
+    }
+}
+
+/// Kare olmayan görseli ortadan kareye kırpar (`ImageFit.cover` ile aynı görünüm); köşe
+/// yuvarlama kırpılan kenarlara denk gelmesin diye yuvarlamadan önce yapılır.
+pub fn center_square(img: &RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    image::imageops::crop_imm(img, (w - side) / 2, (h - side) / 2, side, side).to_image()
+}
+
+/// Dört köşeyi `radius` pikselle (kenar yumuşatmalı) saydamlaştırır.
+pub fn round_corners(img: &mut RgbaImage, radius: u32) {
+    let (w, h) = img.dimensions();
+    let r = radius.min(w / 2).min(h / 2);
+    if r == 0 {
+        return;
+    }
+    let rf = r as f32;
+    for dy in 0..r {
+        for dx in 0..r {
+            // Köşe dairesinin merkezine uzaklık (piksel merkezi esas).
+            let (fx, fy) = (rf - dx as f32 - 0.5, rf - dy as f32 - 0.5);
+            let coverage = (rf - (fx * fx + fy * fy).sqrt() + 0.5).clamp(0.0, 1.0);
+            if coverage >= 1.0 {
+                continue;
+            }
+            for (x, y) in [
+                (dx, dy),
+                (w - 1 - dx, dy),
+                (dx, h - 1 - dy),
+                (w - 1 - dx, h - 1 - dy),
+            ] {
+                let p = img.get_pixel_mut(x, y);
+                p[3] = (p[3] as f32 * coverage).round() as u8;
+            }
+        }
+    }
+}
+
 fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
     SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
 }
@@ -181,6 +264,7 @@ impl ImageLoader {
     pub fn spawn(
         dir: PathBuf,
         disk_limit: u64,
+        light: bool,
         on_done: impl Fn(ImageResult) + Send + 'static,
         on_thumb: impl Fn(ThumbResult) + Send + Sync + 'static,
     ) -> (ImageLoader, ThumbLoader) {
@@ -188,17 +272,24 @@ impl ImageLoader {
         let (ttx, trx) = bounded::<ThumbJob>(THUMB_QUEUE);
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
+        let scale_milli = Arc::new(AtomicU32::new(1000));
+        let tscale = scale_milli.clone();
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
                 let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(disk_limit));
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
-                    let (cache, trx, tgen, on_thumb) =
-                        (cache.clone(), trx.clone(), tgen.clone(), on_thumb.clone());
+                    let (cache, trx, tgen, on_thumb, tscale) = (
+                        cache.clone(),
+                        trx.clone(),
+                        tgen.clone(),
+                        on_thumb.clone(),
+                        tscale.clone(),
+                    );
                     let _ = std::thread::Builder::new()
                         .name(format!("flowy-thumbs-{i}"))
-                        .spawn(move || run_thumbs(&cache, &trx, &tgen, &*on_thumb));
+                        .spawn(move || run_thumbs(&cache, &trx, &tgen, &tscale, light, &*on_thumb));
                 }
                 run(&cache, &rx, &on_done);
             });
@@ -207,6 +298,7 @@ impl ImageLoader {
             ThumbLoader {
                 tx: ttx,
                 generation,
+                scale_milli,
             },
         )
     }
@@ -251,6 +343,8 @@ pub const LARGE_PX: u32 = 480;
 pub struct ThumbLoader {
     tx: Sender<ThumbJob>,
     generation: Arc<AtomicU64>,
+    /// Pencere DPI ölçeği x 1000 (arayüz yazar, çözücüler okur).
+    scale_milli: Arc<AtomicU32>,
 }
 
 impl ThumbLoader {
@@ -279,6 +373,12 @@ impl ThumbLoader {
         }
     }
 
+    /// Pencerenin DPI ölçeği (hafif modda kapaklar bu ölçekte önceden küçültülür).
+    pub fn set_scale(&self, scale: f32) {
+        let milli = (scale.clamp(0.5, 8.0) * 1000.0).round() as u32;
+        self.scale_milli.store(milli, Ordering::Relaxed);
+    }
+
     /// Sayfa değişti: kuyruktaki eski istekler atlanır.
     pub fn bump(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -289,6 +389,8 @@ fn run_thumbs(
     cache: &ImageCache,
     rx: &Receiver<ThumbJob>,
     generation: &AtomicU64,
+    scale_milli: &AtomicU32,
+    light: bool,
     on_done: &(dyn Fn(ThumbResult) + Send + Sync),
 ) {
     while let Ok(job) = rx.recv() {
@@ -297,10 +399,20 @@ fn run_thumbs(
         let (buffer, accent) = if stale {
             (None, None)
         } else {
-            match cache.get_or_fetch(&job.url, job.px) {
+            let scale = scale_milli.load(Ordering::Relaxed) as f32 / 1000.0;
+            let plan = plan_art(job.px, scale, light);
+            match cache.get_or_fetch(&job.url, plan.fetch_px) {
                 Ok(img) => {
                     let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
-                    (Some(to_buffer(&img)), accent)
+                    let buffer = if plan.corner_px > 0 {
+                        // Ortak önbellek görseline dokunmadan kopyada köşeler yuvarlanır.
+                        let mut copy = center_square(&img);
+                        round_corners(&mut copy, plan.corner_px);
+                        to_buffer(&copy)
+                    } else {
+                        to_buffer(&img)
+                    };
+                    (Some(buffer), accent)
                 }
                 Err(e) => {
                     crate::warn(format!("küçük resim alınamadı: {e:#}"));
@@ -361,5 +473,89 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
                 accent,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_is_unchanged_outside_light_mode() {
+        for px in [72, 160, 480, 800] {
+            let p = plan_art(px, 1.5, false);
+            assert_eq!((p.fetch_px, p.corner_px), (px, 0));
+        }
+    }
+
+    #[test]
+    fn light_plan_scales_to_displayed_pixels() {
+        // Satır: 36 mantıksal px.
+        assert_eq!(plan_art(72, 1.0, true).fetch_px, 36);
+        assert_eq!(plan_art(72, 1.25, true).fetch_px, 45);
+        assert_eq!(plan_art(72, 1.5, true).fetch_px, 54);
+        assert_eq!(plan_art(72, 2.0, true).fetch_px, 72);
+        // İstenenden büyük olmaz (yükseltme yok).
+        assert_eq!(plan_art(72, 3.0, true).fetch_px, 72);
+        // Kart: 152 mantıksal px.
+        assert_eq!(plan_art(160, 1.0, true).fetch_px, 152);
+        assert_eq!(plan_art(160, 2.0, true).fetch_px, 160);
+        // Büyük kapaklar değişmez.
+        assert_eq!(plan_art(480, 1.0, true).fetch_px, 480);
+        assert_eq!(
+            plan_art(800, 1.0, true),
+            ArtPlan {
+                fetch_px: 800,
+                corner_px: 0
+            }
+        );
+        // Geçersiz ölçek 1.0 sayılır.
+        assert_eq!(plan_art(72, f32::NAN, true).fetch_px, 36);
+        assert_eq!(plan_art(72, 0.0, true).fetch_px, 36);
+    }
+
+    #[test]
+    fn light_plan_corner_follows_size() {
+        assert_eq!(plan_art(72, 1.0, true).corner_px, 6);
+        assert_eq!(plan_art(72, 2.0, true).corner_px, 12);
+        assert_eq!(plan_art(160, 1.0, true).corner_px, 8);
+    }
+
+    #[test]
+    fn round_corners_clears_corner_keeps_centre_and_edges() {
+        let mut img = RgbaImage::from_pixel(36, 36, image::Rgba([200, 100, 50, 255]));
+        round_corners(&mut img, 6);
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
+        assert_eq!(img.get_pixel(35, 0)[3], 0);
+        assert_eq!(img.get_pixel(0, 35)[3], 0);
+        assert_eq!(img.get_pixel(35, 35)[3], 0);
+        assert_eq!(img.get_pixel(18, 18)[3], 255);
+        // Kenarın ortası ve köşeden 6 px uzaklıktaki piksel dolu kalır.
+        assert_eq!(img.get_pixel(18, 0)[3], 255);
+        assert_eq!(img.get_pixel(6, 0)[3], 255);
+        // Renk kanalları değişmez; yalnız alfa.
+        assert_eq!(img.get_pixel(0, 0)[0], 200);
+        // Kenar yumuşatma: köşe yayında ara değerli piksel var.
+        assert!(img.pixels().any(|p| p[3] > 0 && p[3] < 255));
+    }
+
+    #[test]
+    fn center_square_crops_the_long_side() {
+        let mut img = RgbaImage::from_pixel(36, 20, image::Rgba([0, 0, 0, 255]));
+        img.put_pixel(18, 10, image::Rgba([9, 9, 9, 255]));
+        let sq = center_square(&img);
+        assert_eq!(sq.dimensions(), (20, 20));
+        assert_eq!(sq.get_pixel(10, 10)[0], 9);
+        let already = RgbaImage::from_pixel(8, 8, image::Rgba([1, 1, 1, 255]));
+        assert_eq!(center_square(&already).dimensions(), (8, 8));
+    }
+
+    #[test]
+    fn round_corners_ignores_zero_and_clamps_oversized_radius() {
+        let mut img = RgbaImage::from_pixel(10, 10, image::Rgba([1, 2, 3, 255]));
+        round_corners(&mut img, 0);
+        assert!(img.pixels().all(|p| p[3] == 255));
+        round_corners(&mut img, 100);
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
     }
 }

@@ -35,6 +35,9 @@ export global Settings {
 export global Theme {
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
     out property <bool> transparency: Settings.transparency && !Settings.light-mode;
+    // Hafif mod: pahalı çizim ilkelleri (yuvarlak kırpma, gölge, ölçek) kapanır; kapaklar
+    // köşeleri görsele işlenmiş olarak gelir (src/images.rs `plan_art`).
+    out property <bool> lite: Settings.light-mode;
 
     // Zemin ve metin
     out property <color> bg: #0e0f13;
