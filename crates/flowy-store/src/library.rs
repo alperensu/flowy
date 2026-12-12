@@ -187,16 +187,20 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         preserve_next_position(&tx, id)?;
-        let n = tx.execute(
-            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = (
-                SELECT position FROM playlist_tracks WHERE playlist_id = ?1
-                ORDER BY position LIMIT 1 OFFSET ?2
-             )",
-            params![id, i64::try_from(position)?],
-        )?;
-        if n == 0 {
+        let gone: Option<(String, String)> = tx
+            .query_row(
+                "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = (
+                    SELECT position FROM playlist_tracks WHERE playlist_id = ?1
+                    ORDER BY position LIMIT 1 OFFSET ?2
+                 ) RETURNING provider, id",
+                params![id, i64::try_from(position)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some(gone) = gone else {
             bail!("pozisyon bulunamadı: {position}");
-        }
+        };
+        record_yt_removed(&tx, id, &[gone])?;
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now, id],
@@ -260,6 +264,11 @@ impl Store {
                 removed.push(PlaylistEntry { position, track });
             }
         }
+        let keys: Vec<(String, String)> = removed
+            .iter()
+            .map(|e| (e.track.provider.clone(), e.track.id.clone()))
+            .collect();
+        record_yt_removed(&tx, id, &keys)?;
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now, id],
@@ -288,6 +297,7 @@ impl Store {
                     serde_json::to_string(track)?
                 ],
             )?;
+            clear_yt_removed(&tx, id, &track.provider, &track.id)?;
         }
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
@@ -468,6 +478,7 @@ pub(crate) fn add_to_playlist_in(
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
         )?;
+        clear_yt_removed(tx, id, &t.provider, &t.id)?;
     }
     tx.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
@@ -477,6 +488,42 @@ pub(crate) fn add_to_playlist_in(
     tx.execute(
         "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
         params![now, id],
+    )?;
+    Ok(())
+}
+
+/// Remembers tracks the user took out of `playlist_id` when it is a local copy of an
+/// imported YouTube playlist, so the next transfer does not add them again. A track that
+/// is still in the list (a duplicate) is not recorded.
+fn record_yt_removed(
+    tx: &rusqlite::Transaction<'_>,
+    playlist_id: i64,
+    keys: &[(String, String)],
+) -> anyhow::Result<()> {
+    for (provider, video_id) in keys {
+        tx.execute(
+            "INSERT OR IGNORE INTO yt_playlist_removed (playlist_id, provider, video_id)
+             SELECT ?1, ?2, ?3
+             WHERE EXISTS (SELECT 1 FROM yt_playlist_map WHERE playlist_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM playlist_tracks
+                               WHERE playlist_id = ?1 AND provider = ?2 AND id = ?3)",
+            params![playlist_id, provider, video_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The user put the track back: a later transfer may treat it as any other.
+fn clear_yt_removed(
+    tx: &rusqlite::Transaction<'_>,
+    playlist_id: i64,
+    provider: &str,
+    video_id: &str,
+) -> anyhow::Result<()> {
+    tx.execute(
+        "DELETE FROM yt_playlist_removed
+         WHERE playlist_id = ?1 AND provider = ?2 AND video_id = ?3",
+        params![playlist_id, provider, video_id],
     )?;
     Ok(())
 }

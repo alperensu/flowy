@@ -169,7 +169,17 @@ impl Store {
             None => adoptable_playlist(&tx, name, max_chars, &tracks)?,
         };
         let merge = if let Some(id) = target {
-            let have = playlist_keys(&tx, id)?;
+            let mut have = playlist_keys(&tx, id)?;
+            // Tracks the user deleted from this local copy stay deleted.
+            {
+                let mut stmt = tx.prepare(
+                    "SELECT provider, video_id FROM yt_playlist_removed WHERE playlist_id = ?1",
+                )?;
+                let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                for row in rows {
+                    have.insert(row?);
+                }
+            }
             let fresh: Vec<Track> = tracks
                 .iter()
                 .filter(|t| !have.contains(&(t.provider.clone(), t.id.clone())))
@@ -449,6 +459,55 @@ mod tests {
             }
         );
         assert_eq!(ids(st.liked().unwrap()), ["c", "b"]);
+    }
+
+    #[test]
+    fn reimport_does_not_restore_tracks_deleted_locally() {
+        let st = Store::open_in_memory().unwrap();
+        let yt = [track("1"), track("2"), track("3")];
+        let m = st.merge_yt_playlist("PL1", "Konser", 300, &yt, true).unwrap();
+        let id = m.playlist_id;
+        // Delete "2" through each removal path ("1" by index, "3" by stable position).
+        st.remove_from_playlist(id, 1).unwrap();
+        let entries = st.playlist_entries(id).unwrap();
+        let gone = entries.iter().find(|e| e.track.id == "3").unwrap().position;
+        st.remove_playlist_entries(id, &[gone], None).unwrap();
+        let again = st.merge_yt_playlist("PL1", "Konser", 300, &yt, true).unwrap();
+        assert_eq!(again.added, 0);
+        assert_eq!(ids(st.playlist_tracks(id).unwrap()), ["1"]);
+        // A brand-new track still arrives.
+        let more = [track("1"), track("4")];
+        let third = st.merge_yt_playlist("PL1", "Konser", 300, &more, true).unwrap();
+        assert_eq!(third.added, 1);
+        // Adding "2" back by hand clears the memory; a later removal is remembered afresh.
+        st.add_to_playlist(id, &[track("2")]).unwrap();
+        let n = |st: &Store| -> i64 {
+            st.conn()
+                .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(n(&st), 1, "only \"3\" stays remembered");
+        // Undo of a removal also clears it.
+        let e = st.remove_playlist_entries(id, &[0], None).unwrap();
+        assert_eq!(n(&st), 2);
+        st.restore_playlist_entries(id, &e).unwrap();
+        assert_eq!(n(&st), 1);
+        // Re-adding "3" by hand: the next transfer treats it as present.
+        st.add_to_playlist(id, &[track("3")]).unwrap();
+        assert_eq!(n(&st), 0);
+    }
+
+    #[test]
+    fn local_playlist_removals_are_not_recorded() {
+        let st = Store::open_in_memory().unwrap();
+        let id = st.create_playlist("Yerel", None).unwrap();
+        st.add_to_playlist(id, &[track("1")]).unwrap();
+        st.remove_from_playlist(id, 0).unwrap();
+        let n: i64 = st
+            .conn()
+            .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

@@ -224,6 +224,16 @@ const MIGRATIONS: &[&str] = &[
         hidden_at INTEGER NOT NULL
     );
     ",
+    // 10: tracks the user removed from a local copy of an imported YouTube playlist (see
+    // yt_sync.rs), so a later transfer does not bring them back. Cleared when re-added.
+    "
+    CREATE TABLE yt_playlist_removed (
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        PRIMARY KEY (playlist_id, provider, video_id)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -294,6 +304,12 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len());
+        assert_eq!(v, 11);
+        conn.execute(
+            "INSERT INTO yt_playlist_removed (playlist_id, provider, video_id) VALUES (1, 'p', 'v')",
+            [],
+        )
+        .unwrap_err(); // no such playlist: foreign key holds
         let kept: String = conn
             .query_row("SELECT value FROM settings WHERE key = 'k'", [], |r| {
                 r.get(0)
