@@ -13,6 +13,8 @@ rand.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
+tempfile.workspace = true
+tiny_http.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

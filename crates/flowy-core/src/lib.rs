@@ -3,15 +3,23 @@
 //! The UI talks to the core only through [`ControllerHandle`] and [`CoreEvent`].
 
 mod controller;
+mod downloads;
 mod listen;
+mod media;
 mod personalize;
 mod queue;
 mod shuffle;
 mod sleep;
 mod state;
 
-pub use controller::{AudioSink, Controller, ControllerHandle, PROVIDER_PANIC_MESSAGE};
+pub use controller::{
+    AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
+    PROVIDER_PANIC_MESSAGE,
+};
+pub use downloads::{DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
+pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use listen::ListenClock;
+pub use media::{CacheHit, DownloadQuality, MediaCache, PrefetchMode};
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,
     personalize_search, personalize_search_for_query, personalize_with_store,
@@ -19,4 +27,4 @@ pub use personalize::{
 pub use queue::{Queue, QueueSource, RepeatMode, track_key};
 pub use shuffle::{shuffle_less_repetition, shuffle_spread};
 pub use sleep::SleepTimer;
-pub use state::{AppCommand, CoreEvent, NowPlaying};
+pub use state::{AppCommand, CoreEvent, DownloadUpdate, NowPlaying};
