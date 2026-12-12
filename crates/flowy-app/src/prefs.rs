@@ -159,11 +159,11 @@ impl Preset {
 }
 
 /// Kartlardaki bellek ipucu: ölçülmüş çalışma kümesi (MB), yuvarlanmış.
-/// Ölçüm 12 Aralık 2026: sürüm yapısı, taze veri klasörü, 1440x900 pencere,
+/// Ölçüm 12 Aralık 2026 (dalga 2): sürüm yapısı, taze veri klasörü, 1440x900 istemci alanı,
 /// üç turun ortancası; boşta Ana sayfa 25 sn, çalarken 40 sn sonra. Özel'in
 /// değeri seçimlere bağlı olduğu için ipucu yok.
 pub const PRESET_MEMORY_MB: [Option<(u32, u32)>; 4] =
-    [Some((105, 115)), Some((130, 145)), Some((130, 145)), None];
+    [Some((108, 118)), Some((133, 149)), Some((130, 149)), None];
 
 /// Kartta gösterilen bellek ipucu metni; ölçüm yoksa boş.
 pub fn preset_memory_hint(preset: Preset) -> String {
