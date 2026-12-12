@@ -7,21 +7,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use flowy_app::warn;
+use flowy_integrations::deep_link::{DeepLink, MAX_PROTOCOL_BYTES};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, ResetEvent, SetEvent,
-    WaitForSingleObject,
+    CreateEventW, CreateMutexW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, ReleaseMutex,
+    ResetEvent, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::PCWSTR;
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::System::Memory::{
+    CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
+};
 
 use super::shell::{ACTIVATE_PENDING, apply_pending_activation};
 
 /// `Local\` ad alanı oturum başınadır.
 const MUTEX_NAME: &str = "Local\\Flowy.SingleInstance.v1";
 const EVENT_NAME: &str = "Local\\Flowy.Activate.v1";
+const MAILBOX_NAME: &str = "Local\\Flowy.DeepLink.v1";
+const MAILBOX_LOCK: &str = "Local\\Flowy.DeepLinkLock.v1";
+const MAILBOX_BYTES: usize = MAX_PROTOCOL_BYTES + 1;
 
 /// Mutex tutamacı süreç boyunca açık kalır (isize olarak, `Send` olması için).
 static HELD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -33,6 +42,120 @@ pub(super) fn enforce(data_dir_override: bool) -> bool {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
+}
+
+pub(crate) fn register_portable_protocol() -> windows::core::Result<()> {
+    let exe = std::env::current_exe()?;
+    if !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file() {
+        return Ok(());
+    }
+    let mut command = wide("\"");
+    command.pop();
+    command.extend(std::os::windows::ffi::OsStrExt::encode_wide(
+        exe.as_os_str(),
+    ));
+    command.extend(wide("\" \"%1\""));
+    let protocol = wide(r"Software\Classes\flowy");
+    let open = wide(r"Software\Classes\flowy\shell\open\command");
+    let declaration = wide("URL Protocol");
+    let label = wide("URL:Flowy");
+    // SAFETY: tüm adlar ve REG_SZ değerleri UTF-16, NUL sonlu ve çağrı boyunca geçerli.
+    unsafe {
+        for (key, name, value) in [
+            (&protocol, PCWSTR::null(), label.as_slice()),
+            (&protocol, PCWSTR(declaration.as_ptr()), &[0u16][..]),
+            (&open, PCWSTR::null(), command.as_slice()),
+        ] {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                name,
+                REG_SZ.0,
+                Some(value.as_ptr().cast()),
+                (value.len() * 2) as u32,
+            )
+            .ok()?;
+        }
+    }
+    Ok(())
+}
+
+struct Mailbox {
+    mapping: isize,
+    lock: isize,
+}
+
+impl Mailbox {
+    fn open() -> Option<Self> {
+        let mapping_name = wide(MAILBOX_NAME);
+        let lock_name = wide(MAILBOX_LOCK);
+        // SAFETY: oturum içi NUL sonlu adlar. Eşleme RAM'de ve yalnızca bağlantı kadar büyük.
+        unsafe {
+            let lock = CreateMutexW(None, false, PCWSTR(lock_name.as_ptr())).ok()?;
+            let mapping = CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE,
+                0,
+                MAILBOX_BYTES as u32,
+                mapping_name.as_ptr(),
+            );
+            if mapping.is_null() {
+                let _ = CloseHandle(lock);
+                return None;
+            }
+            Some(Self {
+                mapping: mapping as isize,
+                lock: lock.0 as isize,
+            })
+        }
+    }
+
+    fn exchange(&self, link: Option<&DeepLink>) -> Option<DeepLink> {
+        let lock = HANDLE(self.lock as _);
+        // SAFETY: görünüm yalnızca geçerli boyutla ve süreçler arası mutex tutulurken erişilir.
+        unsafe {
+            if !matches!(
+                WaitForSingleObject(lock, 250),
+                WAIT_OBJECT_0 | WAIT_ABANDONED
+            ) {
+                return None;
+            }
+            let view = MapViewOfFile(self.mapping as _, FILE_MAP_WRITE, 0, 0, MAILBOX_BYTES);
+            let mut message = [0; MAILBOX_BYTES];
+            if !view.Value.is_null() {
+                let ptr = view.Value.cast::<u8>();
+                if let Some(link) = link {
+                    let url = link.protocol_url();
+                    if url.len() <= MAX_PROTOCOL_BYTES {
+                        message[0] = url.len() as u8;
+                        message[1..=url.len()].copy_from_slice(url.as_bytes());
+                        std::ptr::copy_nonoverlapping(message.as_ptr(), ptr, MAILBOX_BYTES);
+                    }
+                } else {
+                    std::ptr::copy_nonoverlapping(ptr, message.as_mut_ptr(), MAILBOX_BYTES);
+                    ptr.write(0);
+                }
+                UnmapViewOfFile(view);
+            }
+            let _ = ReleaseMutex(lock);
+            if link.is_some() {
+                return None;
+            }
+            let bytes = message.get(1..1 + usize::from(message[0]))?;
+            DeepLink::parse(std::str::from_utf8(bytes).ok()?)
+        }
+    }
+}
+
+impl Drop for Mailbox {
+    fn drop(&mut self) {
+        // SAFETY: süreçte açılan iki tutamaç burada bir kez bırakılır.
+        unsafe {
+            let _ = CloseHandle(HANDLE(self.mapping as _));
+            let _ = CloseHandle(HANDLE(self.lock as _));
+        }
+    }
 }
 
 /// Etkinleştirmeler arasındaki en kısa süre (önceden açılmış işaretli bir olaya karşı).
@@ -61,7 +184,7 @@ fn activation_event() -> (Option<HANDLE>, bool) {
     }
 }
 
-fn listen(event: HANDLE) {
+fn listen(event: HANDLE, mailbox: Option<Mailbox>) {
     let raw = event.0 as isize;
     let _ = std::thread::Builder::new()
         .name("flowy-activate".into())
@@ -78,17 +201,27 @@ fn listen(event: HANDLE) {
                     let _ = unsafe { ResetEvent(event) };
                 }
                 last = Some(Instant::now());
-                if claim_pending(&ACTIVATE_PENDING) {
-                    let _ = slint::invoke_from_event_loop(apply_pending_activation);
+                let link = mailbox.as_ref().and_then(|m| m.exchange(None));
+                let activate = claim_pending(&ACTIVATE_PENDING);
+                if activate || link.is_some() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if activate {
+                            apply_pending_activation();
+                        }
+                        if let Some(link) = link {
+                            crate::open_deep_link(link);
+                        }
+                    });
                 }
             }
         });
 }
 
 /// `true`: bu süreç ilk örnek, devam et. `false`: ilk örnek uyarıldı, çık.
-pub(super) fn acquire() -> bool {
+pub(super) fn acquire(link: Option<&DeepLink>) -> bool {
     // Olay mutexten önce oluşur: ikinci örnek mutexi görünce olay kesin vardır.
     let (event, event_existed) = activation_event();
+    let mailbox = Mailbox::open();
     let name = wide(MUTEX_NAME);
     // SAFETY: NUL sonlu sabit ad; GetLastError hemen ardından okunur.
     let (handle, exists) = unsafe {
@@ -96,14 +229,19 @@ pub(super) fn acquire() -> bool {
         (h, GetLastError() == ERROR_ALREADY_EXISTS)
     };
     match handle {
-        Ok(_) if exists => {
+        Ok(h) if exists => {
+            if let (Some(mailbox), Some(link)) = (mailbox, link) {
+                mailbox.exchange(Some(link));
+            }
             if let Some(event) = event {
                 // SAFETY: kendi tutamacımız; işaret ilk örnek dinleyene kadar saklanır.
                 unsafe {
                     let _ = AllowSetForegroundWindow(ASFW_ANY);
                     let _ = SetEvent(event);
+                    let _ = CloseHandle(event);
                 }
             }
+            let _ = unsafe { CloseHandle(h) };
             false
         }
         Ok(h) => {
@@ -113,7 +251,7 @@ pub(super) fn acquire() -> bool {
                 warn("etkinleştirme olayı önceden açılmış; sınırlamalarla kullanılıyor");
             }
             if let Some(event) = event {
-                listen(event);
+                listen(event, mailbox);
             }
             true
         }
@@ -128,6 +266,7 @@ pub(super) fn acquire() -> bool {
 /// (`SetEvent` yok), tutamacı bırakır ve `false` döner.
 pub(super) fn try_acquire_quiet() -> bool {
     let (event, _) = activation_event();
+    let mailbox = Mailbox::open();
     let name = wide(MUTEX_NAME);
     // SAFETY: NUL sonlu sabit ad; GetLastError hemen ardından okunur.
     let (handle, exists) = unsafe {
@@ -142,7 +281,7 @@ pub(super) fn try_acquire_quiet() -> bool {
         Ok(h) => {
             HELD.store(h.0 as isize, Ordering::Relaxed);
             if let Some(event) = event {
-                listen(event);
+                listen(event, mailbox);
             }
             return true;
         }

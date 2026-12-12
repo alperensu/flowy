@@ -34,6 +34,18 @@ pub enum AppCommand {
         source: QueueSource,
     },
     PlayTrack(Track),
+    /// Starts a single track with the position and playback state of a shared session.
+    PlayTrackAt {
+        track: Track,
+        ms: u64,
+        playing: bool,
+    },
+    /// Only corrects playback if the specified track is still current.
+    SyncTrack {
+        key: String,
+        ms: Option<u64>,
+        playing: bool,
+    },
     AddNext(Track),
     AddLast(Track),
     Next,

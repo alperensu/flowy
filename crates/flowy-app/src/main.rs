@@ -798,7 +798,7 @@ fn relaunch_software() -> bool {
     };
     let mut args =
         flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id(), false);
-    args.push(SOFTWARE_FALLBACK_FLAG.into());
+    args.insert(0, SOFTWARE_FALLBACK_FLAG.into());
     flowy_app::restart::spawn(&exe, args).is_ok()
 }
 
@@ -948,9 +948,35 @@ fn probe_home_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn open_deep_link(link: flowy_integrations::deep_link::DeepLink) {
+    with_pages(|p| p.open_deep_link(link));
+}
+
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
+    let mut args = std::env::args_os().skip(1);
+    let deep_link = match args.next() {
+        Some(arg)
+            if arg
+                .to_string_lossy()
+                .get(..6)
+                .is_some_and(|s| s.eq_ignore_ascii_case("flowy:")) =>
+        {
+            // Protokol çağrısı başka bir komut satırı işlemiyle birleştirilemez.
+            let link = arg
+                .to_str()
+                .and_then(flowy_integrations::deep_link::DeepLink::parse);
+            if args.next().is_some() || link.is_none() {
+                return;
+            }
+            link
+        }
+        Some(arg) if arg == SOFTWARE_FALLBACK_FLAG => args
+            .filter_map(|arg| arg.into_string().ok())
+            .find_map(|arg| flowy_integrations::deep_link::DeepLink::parse(&arg)),
+        _ => None,
+    };
     if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-yt-library") {
         #[cfg(debug_assertions)]
         probe_yt_library();
@@ -978,10 +1004,13 @@ fn main() {
         // sürecin bitmesini bekler ve kilidi aldıktan sonra açılır.
         let can_start = match flowy_app::restart::parse_restart_pid(std::env::args()) {
             Some(old_pid) => system::handover_after_restart(old_pid, custom_dir),
-            None => system::single_instance(custom_dir),
+            None => system::single_instance(custom_dir, deep_link.as_ref()),
         };
         if !can_start {
             return;
+        }
+        if !custom_dir && let Err(e) = system::register_portable_protocol() {
+            warn(format!("Flowy bağlantı protokolü kaydedilemedi: {e}"));
         }
     }
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
@@ -1073,6 +1102,7 @@ fn main() {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    flowy_app::listen_together::install(&ui);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
         with_pages(|p| p.set_data_dir(dir));
@@ -1084,6 +1114,9 @@ fn main() {
     with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
+    if let Some(link) = deep_link {
+        open_deep_link(link);
+    }
     #[cfg(feature = "perf-probe")]
     perf_probe::start(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
@@ -1189,6 +1222,7 @@ fn main() {
         });
     }
     let run = ui.run();
+    flowy_app::listen_together::shutdown();
     #[cfg(windows)]
     {
         system::save_window(&store);

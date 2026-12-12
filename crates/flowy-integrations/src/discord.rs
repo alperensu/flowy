@@ -8,12 +8,26 @@
 //! donarsa yalnızca o iş parçacığı bekler.
 
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Party {
+    pub id: String,
+    pub join: String,
+}
+
+#[derive(Default)]
+pub struct PresenceEvents {
+    pub user: Option<String>,
+    pub join: Option<String>,
+}
+
+pub type SharedEvents = Arc<Mutex<PresenceEvents>>;
 
 pub const OP_HANDSHAKE: u32 = 0;
 pub const OP_FRAME: u32 = 1;
@@ -67,6 +81,10 @@ pub struct Activity {
     pub watch_url: Option<String>,
     /// Kapak yokken uygulamanın kendi `flowy` görselini kullan (yalnız yerleşik kimlikte yüklü).
     pub fallback_image: bool,
+    pub details_url: Option<String>,
+    pub state_url: Option<String>,
+    pub album_url: Option<String>,
+    pub party: Option<Party>,
 }
 
 impl Activity {
@@ -82,6 +100,11 @@ impl Activity {
             && self.album == o.album
             && self.cover_url == o.cover_url
             && self.watch_url == o.watch_url
+            && self.fallback_image == o.fallback_image
+            && self.details_url == o.details_url
+            && self.state_url == o.state_url
+            && self.album_url == o.album_url
+            && self.party == o.party
             && near(self.start, o.start)
             && near(self.end, o.end)
     }
@@ -123,6 +146,9 @@ pub fn activity_json(a: &Activity) -> Value {
     // (yer tutucu boşluklar) uygulama adı kalır.
     if !a.title.trim().is_empty() {
         act["status_display_type"] = json!(2);
+        if let Some(url) = &a.details_url {
+            act["details_url"] = json!(url);
+        }
     }
     // En çok 2 düğme, etiket en çok 32 karakter. Başkaları görür; sahibi kendi düğmesini görmez.
     let mut buttons = vec![json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL })];
@@ -136,6 +162,9 @@ pub fn activity_json(a: &Activity) -> Value {
     act["buttons"] = json!(buttons);
     if !a.artists.trim().is_empty() {
         act["state"] = json!(clip(&a.artists));
+        if let Some(url) = &a.state_url {
+            act["state_url"] = json!(url);
+        }
     }
     if let Some(s) = a.start {
         let mut ts = json!({ "start": s });
@@ -157,7 +186,27 @@ pub fn activity_json(a: &Activity) -> Value {
     } else if a.fallback_image {
         // Kapak yoksa uygulamanın kendi görseli (Developer Portal'daki `flowy` varlığı).
         assets["large_image"] = json!(FALLBACK_IMAGE_KEY);
-        assets["large_text"] = json!("Flowy");
+        assets["large_text"] = json!(
+            a.album
+                .as_deref()
+                .map(clip)
+                .unwrap_or_else(|| "Flowy".into())
+        );
+    }
+    if let Some(url) = &a.album_url {
+        if assets.get("large_image").is_some() {
+            assets["large_url"] = json!(url);
+        } else if let Some(album) = &a.album {
+            assets["small_image"] = json!(
+                "https://raw.githubusercontent.com/alperensu/flowy/master/assets/brand/icon/flowy-128.png"
+            );
+            assets["small_text"] = json!(clip(album));
+            assets["small_url"] = json!(url);
+        }
+    }
+    if let Some(party) = &a.party {
+        act["party"] = json!({ "id": party.id, "size": [1, 8] });
+        act["secrets"] = json!({ "join": party.join });
     }
     act["assets"] = assets;
     act
@@ -185,8 +234,55 @@ pub fn valid_app_id(id: &str) -> bool {
     (15..=25).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub trait Pipe: Read + Write + Send {}
-impl<T: Read + Write + Send> Pipe for T {}
+pub trait Pipe: Read + Write + Send {
+    fn readable(&self) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+#[cfg(windows)]
+impl Pipe for std::fs::File {
+    fn readable(&self) -> io::Result<bool> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        let mut bytes = 0;
+        // SAFETY: geçerli boru tutamacı ve bir adet yazılabilir DWORD.
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut bytes,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(bytes >= 8)
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Pipe for std::os::unix::net::UnixStream {
+    fn readable(&self) -> io::Result<bool> {
+        use std::os::fd::AsRawFd;
+        let mut fd = libc::pollfd {
+            fd: self.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll çağrısı geçerli bir soket içeren tek yerel kaydı okur.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+        if ready < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(ready > 0)
+        }
+    }
+}
 
 pub trait Connector: Send + Sync {
     fn connect(&self) -> io::Result<Box<dyn Pipe>>;
@@ -253,6 +349,14 @@ impl Drop for IoGuard {
     }
 }
 
+struct ConnectionGuard(Arc<AtomicBool>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 enum Req {
     Call(Vec<u8>, mpsc::Sender<io::Result<Value>>),
     Close(mpsc::Sender<()>),
@@ -268,16 +372,48 @@ pub struct Session {
     nonce: u64,
     timeout: Duration,
     dead: bool,
+    events: SharedEvents,
+    alive: Arc<AtomicBool>,
 }
 
 /// Sıradaki FRAME yanıtını okur; PING'e PONG verir, CLOSE hata sayılır.
-fn read_reply(pipe: &mut dyn Pipe) -> io::Result<Value> {
+fn record_dispatch(value: &Value, events: &SharedEvents) -> bool {
+    if value["cmd"] != "DISPATCH" || value["evt"] != "ACTIVITY_JOIN" {
+        return false;
+    }
+    if let Some(secret) = value["data"]["secret"].as_str().filter(|s| s.len() <= 128) {
+        events.lock().unwrap_or_else(|e| e.into_inner()).join = Some(secret.into());
+    }
+    true
+}
+
+fn read_idle(pipe: &mut dyn Pipe, events: &SharedEvents) -> io::Result<()> {
+    let (op, body) = read_frame(pipe)?;
+    match op {
+        OP_FRAME => {
+            let value: Value = serde_json::from_slice(&body)?;
+            record_dispatch(&value, events);
+        }
+        OP_PING => {
+            pipe.write_all(&encode_frame(OP_PONG, &body))?;
+            pipe.flush()?;
+        }
+        OP_CLOSE => return Err(io::ErrorKind::ConnectionAborted.into()),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn read_reply(pipe: &mut dyn Pipe, events: &SharedEvents) -> io::Result<Value> {
     for _ in 0..16 {
         let (op, body) = read_frame(pipe)?;
         match op {
             OP_FRAME => {
-                return serde_json::from_slice(&body)
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "geçersiz JSON"));
+                let value: Value = serde_json::from_slice(&body)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "geçersiz JSON"))?;
+                if !record_dispatch(&value, events) {
+                    return Ok(value);
+                }
             }
             OP_PING => {
                 pipe.write_all(&encode_frame(OP_PONG, &body))?;
@@ -300,15 +436,27 @@ fn read_reply(pipe: &mut dyn Pipe) -> io::Result<Value> {
 
 impl Session {
     /// Bağlanır ve el sıkışır (READY beklenir).
+    #[cfg(test)]
     pub fn open(c: &dyn Connector, app_id: &str, pid: u32) -> io::Result<Session> {
         Self::open_with_timeout(c, app_id, pid, IO_TIMEOUT)
     }
 
+    #[cfg(test)]
     fn open_with_timeout(
         c: &dyn Connector,
         app_id: &str,
         pid: u32,
         timeout: Duration,
+    ) -> io::Result<Session> {
+        Self::open_events(c, app_id, pid, timeout, Default::default())
+    }
+
+    fn open_events(
+        c: &dyn Connector,
+        app_id: &str,
+        pid: u32,
+        timeout: Duration,
+        events: SharedEvents,
     ) -> io::Result<Session> {
         if LIVE_IO.fetch_add(1, Ordering::SeqCst) >= MAX_IO_THREADS {
             LIVE_IO.fetch_sub(1, Ordering::SeqCst);
@@ -317,17 +465,37 @@ impl Session {
         let guard = IoGuard;
         let mut pipe = c.connect()?;
         let (tx, rx) = mpsc::channel::<Req>();
+        let incoming = events.clone();
+        let alive = Arc::new(AtomicBool::new(true));
+        let alive_guard = ConnectionGuard(alive.clone());
         std::thread::Builder::new()
             .name("flowy-discord-io".into())
             .spawn(move || {
                 let _guard = guard;
-                while let Ok(req) = rx.recv() {
+                let _alive = alive_guard;
+                loop {
+                    let req = match rx.recv_timeout(Duration::from_millis(150)) {
+                        Ok(req) => req,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Timeout) => {
+                            match pipe.readable() {
+                                Ok(true) => {
+                                    if read_idle(pipe.as_mut(), &incoming).is_err() {
+                                        return;
+                                    }
+                                }
+                                Ok(false) => {}
+                                Err(_) => return,
+                            }
+                            continue;
+                        }
+                    };
                     match req {
                         Req::Call(frame, reply) => {
                             let r = pipe
                                 .write_all(&frame)
                                 .and_then(|_| pipe.flush())
-                                .and_then(|_| read_reply(pipe.as_mut()));
+                                .and_then(|_| read_reply(pipe.as_mut(), &incoming));
                             let _ = reply.send(r);
                         }
                         Req::Close(ack) => {
@@ -345,6 +513,8 @@ impl Session {
             nonce: 0,
             timeout,
             dead: false,
+            events,
+            alive,
         };
         let v = s.call(encode_frame(OP_HANDSHAKE, &handshake_payload(app_id)))?;
         if v["evt"] != "READY" {
@@ -353,7 +523,23 @@ impl Session {
                 "Discord el sıkışmayı reddetti",
             ));
         }
+        let user = &v["data"]["user"];
+        s.events.lock().unwrap_or_else(|e| e.into_inner()).user = user["global_name"]
+            .as_str()
+            .or_else(|| user["username"].as_str())
+            .map(str::to_owned);
         Ok(s)
+    }
+
+    fn subscribe_join(&mut self) -> io::Result<()> {
+        self.nonce += 1;
+        let payload =
+            json!({ "cmd": "SUBSCRIBE", "evt": "ACTIVITY_JOIN", "nonce": self.nonce.to_string() });
+        let reply = self.call(encode_frame(OP_FRAME, payload.to_string().as_bytes()))?;
+        if reply["evt"] == "ERROR" {
+            return Err(io::Error::other("Discord katılma aboneliğini reddetti"));
+        }
+        Ok(())
     }
 
     /// Çerçeveyi yazar ve yanıtı süre sınırıyla okur.
@@ -414,7 +600,7 @@ pub enum Msg {
     /// İstenen durum. Boş/geçersiz `app_id` bağlantıyı kapatır.
     Set {
         app_id: String,
-        activity: Option<Activity>,
+        activity: Option<Box<Activity>>,
     },
     Shutdown,
 }
@@ -441,6 +627,7 @@ struct Worker {
     backoff: Duration,
     next_connect: Option<Instant>,
     last_send: Option<Instant>,
+    events: Option<SharedEvents>,
 }
 
 impl Worker {
@@ -449,6 +636,9 @@ impl Worker {
     }
 
     fn drop_conn(&mut self, graceful: bool) {
+        if let Some(events) = &self.events {
+            *events.lock().unwrap_or_else(|e| e.into_inner()) = PresenceEvents::default();
+        }
         if let Some((s, _)) = self.conn.take()
             && graceful
         {
@@ -459,7 +649,7 @@ impl Worker {
     /// Bir sonraki iş için beklenecek süre.
     fn wait(&self, now: Instant) -> Duration {
         if !self.dirty {
-            return Duration::from_secs(30);
+            return Duration::from_secs(1);
         }
         let mut at = now;
         if let Some(t) = self.next_connect.filter(|_| self.conn.is_none()) {
@@ -472,6 +662,14 @@ impl Worker {
     }
 
     fn apply(&mut self, now: Instant) {
+        if self
+            .conn
+            .as_ref()
+            .is_some_and(|(s, _)| !s.alive.load(Ordering::Acquire))
+        {
+            self.drop_conn(false);
+            self.dirty = true;
+        }
         if !self.dirty {
             return;
         }
@@ -493,7 +691,7 @@ impl Worker {
             self.drop_conn(true);
         }
         if self.conn.is_none() {
-            if self.desired.is_none() {
+            if self.desired.is_none() && self.events.is_none() {
                 // Temizlenecek bir şey yok; yalnızca temizlik için bağlanılmaz.
                 self.dirty = false;
                 self.set_state(LinkState::Idle);
@@ -502,8 +700,19 @@ impl Worker {
             if self.next_connect.is_some_and(|t| now < t) {
                 return;
             }
-            match Session::open(self.connector.as_ref(), &self.desired_app, self.pid) {
-                Ok(s) => {
+            let events = self.events.clone().unwrap_or_default();
+            match Session::open_events(
+                self.connector.as_ref(),
+                &self.desired_app,
+                self.pid,
+                IO_TIMEOUT,
+                events,
+            ) {
+                Ok(mut s) => {
+                    if self.events.is_some() {
+                        // Bazı istemciler aboneliği reddetse de temel etkinlik çalışabilir.
+                        let _ = s.subscribe_join();
+                    }
                     self.conn = Some((s, self.desired_app.clone()));
                     self.backoff = BACKOFF_START;
                     self.next_connect = None;
@@ -543,6 +752,7 @@ impl Worker {
 pub fn spawn(
     connector: Arc<dyn Connector>,
     state: SharedState,
+    events: SharedEvents,
 ) -> (mpsc::Sender<Msg>, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel::<Msg>();
     let h = std::thread::Builder::new()
@@ -559,6 +769,7 @@ pub fn spawn(
                 backoff: BACKOFF_START,
                 next_connect: None,
                 last_send: None,
+                events: Some(events),
             };
             loop {
                 let wait = w.wait(Instant::now());
@@ -568,7 +779,7 @@ pub fn spawn(
                             w.next_connect = None;
                         }
                         w.desired_app = app_id;
-                        w.desired = activity;
+                        w.desired = activity.map(|activity| *activity);
                         w.dirty = true;
                     }
                     Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
@@ -598,6 +809,7 @@ mod tests {
         incoming: Cursor<Vec<u8>>,
         written: Arc<Mutex<Vec<u8>>>,
     }
+    impl Pipe for FakePipe {}
     impl Read for FakePipe {
         fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
             self.incoming.read(b)
@@ -644,6 +856,10 @@ mod tests {
             cover_url: Some("https://img.example/c.jpg".into()),
             watch_url: Some("https://music.youtube.com/watch?v=dQw4w9WgXcQ".into()),
             fallback_image: true,
+            details_url: None,
+            state_url: None,
+            album_url: None,
+            party: None,
         }
     }
 
@@ -670,6 +886,71 @@ mod tests {
         assert_eq!(activity_json(&a)["buttons"].as_array().unwrap().len(), 1);
         a.title = "  ".into();
         assert!(activity_json(&a).get("status_display_type").is_none());
+    }
+
+    #[test]
+    fn activity_json_has_clickable_fields_and_join_secret() {
+        use crate::deep_link::Kind;
+
+        let mut a = act();
+        a.details_url = Kind::Song.web_url("dQw4w9WgXcQ");
+        a.state_url = Kind::Artist.web_url("UCabcdefghijklmnopqrstuv");
+        a.album_url = Kind::Album.web_url("MPREb_x");
+        let id = "0".repeat(32);
+        let secret = format!("{id}.Deniz");
+        a.party = Some(Party {
+            id: id.clone(),
+            join: secret.clone(),
+        });
+        let v = activity_json(&a);
+        assert_eq!(v["details_url"].as_str(), a.details_url.as_deref());
+        assert_eq!(v["state_url"].as_str(), a.state_url.as_deref());
+        assert_eq!(v["assets"]["large_url"].as_str(), a.album_url.as_deref());
+        assert_eq!(v["party"], json!({ "id": id, "size": [1, 8] }));
+        assert_eq!(v["secrets"], json!({ "join": secret }));
+        assert!(!a.approx_eq(&act()));
+
+        a.cover_url = None;
+        a.fallback_image = false;
+        a.party = None;
+        let v = activity_json(&a);
+        assert_eq!(v["assets"]["small_url"].as_str(), a.album_url.as_deref());
+        assert!(v.get("party").is_none() && v.get("secrets").is_none());
+    }
+
+    #[test]
+    fn join_dispatch_can_arrive_between_request_and_response() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let events: SharedEvents = Default::default();
+        let wire = [
+            frame(OP_FRAME, json!({ "cmd": "DISPATCH", "evt": "READY", "data": { "user": { "username": "deniz" } } })),
+            frame(OP_FRAME, json!({ "cmd": "DISPATCH", "evt": "ACTIVITY_JOIN", "data": { "secret": "join-value" } })),
+            frame(OP_FRAME, json!({ "cmd": "SUBSCRIBE", "evt": "ACTIVITY_JOIN", "nonce": "1" })),
+        ].concat();
+        let connector = FakeConnector {
+            incoming: wire,
+            written: written.clone(),
+            fail: false,
+        };
+        let mut session = Session::open_events(
+            &connector,
+            "123456789012345678",
+            1,
+            IO_TIMEOUT,
+            events.clone(),
+        )
+        .unwrap();
+        session.subscribe_join().unwrap();
+        let events = events.lock().unwrap();
+        assert_eq!(events.user.as_deref(), Some("deniz"));
+        assert_eq!(events.join.as_deref(), Some("join-value"));
+        let bytes = written.lock().unwrap();
+        let mut cursor = Cursor::new(bytes.as_slice());
+        assert_eq!(read_frame(&mut cursor).unwrap().0, OP_HANDSHAKE);
+        let (_, body) = read_frame(&mut cursor).unwrap();
+        let subscribe: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(subscribe["cmd"], "SUBSCRIBE");
+        assert_eq!(subscribe["evt"], "ACTIVITY_JOIN");
     }
 
     #[test]
@@ -828,6 +1109,7 @@ mod tests {
             backoff: BACKOFF_START,
             next_connect: None,
             last_send: None,
+            events: None,
         };
         let t0 = Instant::now();
         w.apply(t0);
@@ -846,6 +1128,7 @@ mod tests {
 
     /// Hiç yanıt vermeyen boru: okuma sonsuza dek bloklanır.
     struct HangingPipe(mpsc::Receiver<()>);
+    impl Pipe for HangingPipe {}
     impl Read for HangingPipe {
         fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
             let _ = self.0.recv();

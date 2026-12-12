@@ -22,6 +22,45 @@ fn empty_id(what: &str) -> ProviderError {
 }
 
 impl YtMusic {
+    /// Doğrulanmış video kimliğini, arama sonuçlarına bağlı kalmadan oynatılabilir parçaya çevirir.
+    pub async fn track_by_video_id(&self, id: &str) -> ProviderResult<Track> {
+        if id.len() != 11
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "geçersiz şarkı kimliği",
+            ));
+        }
+        let info = self.run(self.query().video_details(id)).await?;
+        if info.id != id {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "şarkı kimliği değişti",
+            ));
+        }
+        Ok(Track {
+            provider: PROVIDER_ID.into(),
+            id: info.id,
+            title: info.name,
+            artists: vec![flowy_plugin_api::ArtistRef {
+                id: Some(info.channel.id),
+                name: info.channel.name,
+            }],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![flowy_plugin_api::Thumbnail {
+                url: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+                width: 480,
+                height: 360,
+            }],
+            explicit: false,
+            view_count: Some(info.view_count),
+        })
+    }
+
     /// Kütüphane çerezi varsa kişisel raflar (beğenilenler, kütüphane listeleri). Oturum
     /// hatasını (çerez süresi doldu) `Err(Auth)` olarak döndürür; `capabilities().library`
     /// de buna göre düşer. Başka hatalarda diğer raf yine döner.

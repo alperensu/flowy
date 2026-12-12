@@ -205,6 +205,8 @@ impl ArtCache {
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
+    pending_song_link: Option<String>,
+    song_link_revision: u64,
     /// Ağ istemcisi (YtMusic/Meta) kurulamadı; sayfalar hata + "Yeniden dene" gösterir.
     meta_failed: bool,
     /// Arka ucu yeniden kurmayı dener (main.rs'den verilir).
@@ -661,6 +663,8 @@ impl PagesCtl {
         Self {
             ui,
             meta: None,
+            pending_song_link: None,
+            song_link_revision: 0,
             meta_failed: false,
             core_retry: None,
             handle: None,
@@ -901,6 +905,10 @@ impl PagesCtl {
         self.meta.clone()
     }
 
+    pub(crate) fn listen_together_meta(&self) -> Option<Meta> {
+        self.handle.as_ref().and(self.meta.as_ref()).cloned()
+    }
+
     fn core_retry_soon(&self) {
         if self.meta_failed {
             slint::Timer::single_shot(Duration::ZERO, || {
@@ -947,6 +955,7 @@ impl PagesCtl {
         self.meta = Some(meta);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
+        self.load_song_link();
     }
 
     /// Arka uç kurulamadı (main.rs). Açık sayfa hata durumuna geçer.
@@ -988,6 +997,57 @@ impl PagesCtl {
             ));
         }
         self.handle = Some(h);
+        self.load_song_link();
+    }
+
+    pub fn open_deep_link(&mut self, link: flowy_integrations::deep_link::DeepLink) {
+        use flowy_integrations::deep_link::Kind;
+        self.song_link_revision = self.song_link_revision.wrapping_add(1);
+        self.pending_song_link = None;
+        match link.kind {
+            Kind::Artist => self.navigate(Page::Artist, &link.id),
+            Kind::Album => self.navigate(Page::Album, &link.id),
+            Kind::Song => {
+                self.navigate(Page::NowPlaying, "");
+                self.pending_song_link = Some(link.id);
+                self.load_song_link();
+            }
+        }
+    }
+
+    fn load_song_link(&mut self) {
+        if self.handle.is_none() {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        let Some(id) = self.pending_song_link.take() else {
+            return;
+        };
+        if self.route.0 != Page::NowPlaying {
+            return;
+        }
+        let revision = self.song_link_revision;
+        let route = self.route_gen;
+        let yt = meta.yt.clone();
+        meta.spawn(async move {
+            let track = crate::meta::guarded(async move { yt.track_by_video_id(&id).await }).await;
+            post_pages(move |p| {
+                if p.song_link_revision == revision
+                    && p.route_gen == route
+                    && p.route.0 == Page::NowPlaying
+                {
+                    match track {
+                        Ok(track) => {
+                            crate::listen_together::leave();
+                            p.send(AppCommand::PlayTrack(track));
+                        }
+                        Err(_) => toast("Bağlantıdaki şarkı açılamadı"),
+                    }
+                }
+            });
+        });
     }
 
     pub fn set_data_dir(&mut self, dir: PathBuf) {
@@ -4242,6 +4302,7 @@ impl PagesCtl {
 
     /// Çekirdek olayı (Shell uyguladıktan sonra). `with_shell` çağrılmaz.
     pub fn on_core_event(&mut self, ev: &CoreEvent) {
+        crate::listen_together::core_event(ev);
         match ev {
             CoreEvent::NowPlaying(np) => {
                 let key = np.track.as_ref().map(track_key).unwrap_or_default();

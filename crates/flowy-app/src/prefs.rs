@@ -556,6 +556,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "discord etkinlik rich presence spotify gibi durum profil dinlediğim şarkı görünsün bağlantı",
     ),
     e(
+        "conn-discord-together",
+        9,
+        "Discord'da birlikte dinlemeye izin ver",
+        "discord arkadaş katıl dinleme oturumu paylaşım gizlilik",
+    ),
+    e(
         "conn-discord-paused",
         9,
         "Duraklatınca da göster",
@@ -919,7 +925,10 @@ mod tests {
             assert!(e.category < CATEGORIES.len());
             assert!(!e.id.contains('|'));
         }
-        assert_eq!(hits_string(&search("oturum")), "|private|conn-private|");
+        assert_eq!(
+            hits_string(&search("oturum")),
+            "|private|conn-discord-together|conn-private|"
+        );
     }
 
     #[test]

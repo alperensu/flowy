@@ -12,7 +12,7 @@ const URL_BASE = 'https://sayac.test';
 // Wrangler gibi her migration dosyasını bir işlemde ve bir kez uygula.
 function semayiYukselt(db) {
   db.exec('CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY)');
-  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql']) {
+  for (const ad of readdirSync(new URL('./migrations/', import.meta.url)).sort()) {
     if (db.prepare('SELECT 1 FROM d1_migrations WHERE name = ?').get(ad)) continue;
     db.exec('BEGIN');
     try {
@@ -75,6 +75,94 @@ const ARALIK = new Date('2026-12-31T23:59:59Z');
 const OCAK = new Date('2027-01-01T00:00:00Z');
 
 const JSON_BASLIK = { 'Content-Type': 'application/json' };
+
+test('uygulama bağlantısı üç hedefi açar, CSP nonce ve indirme yedeği içerir', async () => {
+  for (const [tur, id] of [['sarki', 'dQw4w9WgXcQ'], ['sanatci', ID], ['album', 'MPREb_a-b_12']]) {
+    const r = await handle(new Request(URL_BASE + '/ac?t=' + tur + '&id=' + id), {});
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('Content-Type'), 'text/html; charset=utf-8');
+    assert.equal(r.headers.get('Referrer-Policy'), 'no-referrer');
+    const csp = r.headers.get('Content-Security-Policy');
+    const nonce = /script-src 'nonce-([a-f0-9]{32})'/.exec(csp)[1];
+    const html = await r.text();
+    assert.ok(csp.startsWith("default-src 'none';"));
+    assert.ok(!csp.includes('unsafe-inline'));
+    assert.ok(html.includes('<script nonce="' + nonce + '">'));
+    assert.ok(html.includes('location.href = "flowy://' + tur + '/' + id + '"'));
+    assert.ok(html.includes('1500'));
+    assert.ok(html.includes("Flowy'yi indir"));
+    assert.ok(html.includes('https://github.com/alperensu/flowy/releases/latest'));
+  }
+  for (const query of [
+    't=album&id=MPREb_x%0A', 't=sarki&id=dQw4w9WgXcQ%22',
+    't=sarki&t=sanatci&id=dQw4w9WgXcQ', 't=sanatci&id=dQw4w9WgXcQ',
+    't=https&id=dQw4w9WgXcQ',
+  ]) {
+    const r = await handle(new Request(URL_BASE + '/ac?' + query), {});
+    assert.equal(r.status, 400);
+  }
+  assert.equal((await handle(new Request(URL_BASE + '/ac', { method: 'POST' }), {})).status, 405);
+});
+
+const OTURUM = 'a'.repeat(32);
+const OTURUM_ANAHTAR = 'c'.repeat(32);
+const OTURUM_DURUM = { track: 'dQw4w9WgXcQ', position: 4200, playing: true, timestamp: ARALIK.getTime() };
+const oturumIstek = (id = OTURUM, body, token = OTURUM_ANAHTAR) => new Request(
+  URL_BASE + '/v1/oturum/' + id, body === undefined ? {} : {
+    method: 'POST',
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+    headers: { ...JSON_BASLIK, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+  },
+);
+
+test('oturumun yazma anahtarı saklanmaz, konuk durumu okuyabilir ve yalnız ev sahibi değiştirebilir', async () => {
+  const env = yerelEnv();
+  const later = new Date(ARALIK.getTime() + 5000);
+  assert.equal((await handle(oturumIstek(), env, ARALIK)).status, 404);
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM, ''), env, ARALIK)).status, 401);
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  assert.notEqual(env.DB.sqlite.prepare('SELECT anahtar FROM dinleme_oturumu').get().anahtar, OTURUM_ANAHTAR);
+  const durdu = { ...OTURUM_DURUM, position: 5100, playing: false };
+  assert.equal((await handle(oturumIstek(OTURUM, durdu, 'd'.repeat(32)), env, later)).status, 403);
+  const r = await handle(oturumIstek(), env, later);
+  assert.equal(r.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await r.json(), { ...OTURUM_DURUM, now: later.getTime() });
+  assert.equal((await handle(oturumIstek(OTURUM, durdu), env, later)).status, 204);
+  assert.equal((await (await handle(oturumIstek(), env, later)).json()).playing, false);
+  assert.equal((await handle(oturumIstek(OTURUM, { end: true }), env, later)).status, 204);
+  assert.equal((await handle(oturumIstek(), env, later)).status, 404);
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, later)).status, 403);
+});
+
+test('oturum TTL sınırında okunmaz ve dakika cron işi veriyi siler', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  const expiry = ARALIK.getTime() + 120_000;
+  assert.equal((await handle(oturumIstek(), env, new Date(expiry - 1))).status, 200);
+  assert.equal((await handle(oturumIstek(), env, new Date(expiry))).status, 404);
+  await worker.scheduled({ cron: '* * * * *', scheduledTime: expiry }, env);
+  assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM dinleme_oturumu').get().n, 0);
+});
+
+test('oturum gövde, tür, konum ve hız sınırlarını uygular', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek('XYZ'), env, ARALIK)).status, 400);
+  assert.equal((await handle(oturumIstek(OTURUM, ' '.repeat(385)), env, ARALIK)).status, 413);
+  for (const payload of [
+    { ...OTURUM_DURUM, track: '../x' }, { ...OTURUM_DURUM, position: -1 },
+    { ...OTURUM_DURUM, position: 86_400_001 }, { ...OTURUM_DURUM, timestamp: '1' },
+    { ...OTURUM_DURUM, playing: 1 }, { ...OTURUM_DURUM, ad: 'Deniz' }, null,
+  ]) {
+    assert.equal((await handle(oturumIstek(OTURUM, payload), env, ARALIK)).status, 400);
+  }
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), {
+    ...env, SINIR_OTURUM_YAZ: { limit: async () => ({ success: false }) },
+  }, ARALIK)).status, 429);
+  assert.equal((await handle(oturumIstek(), {
+    ...env, SINIR_OTURUM_OKU: { limit: async () => ({ success: false }) },
+  }, ARALIK)).status, 429);
+});
+
 const post = (govde, ek = {}) =>
   new Request(`${URL_BASE}/v1/dinleme`, {
     method: 'POST',
@@ -94,7 +182,7 @@ test('üç sütunlu D1 şeması mevcut sayaçları koruyarak bir kez yükseltili
   env.GUNLUK_SINIR = '1';
   assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
   assert.equal(adet(env.DB, ID, '2026-12'), 18);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 3);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 4);
 });
 
 test('ay sunucu saatinden UTC olarak türetilir', () => {
@@ -575,7 +663,10 @@ test('yazma ve geri bildirim ayrı bağlamalar kullanır; wrangler.jsonc düşü
   assert.deepEqual(anahtarlar, ['yaz/yaz:5.6.7.8', 'geri/geri:5.6.7.8']);
   const cfg = wranglerOku();
   const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
-  assert.deepEqual(sinirlar, { SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60] });
+  assert.deepEqual(sinirlar, {
+    SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60],
+    SINIR_OTURUM_OKU: ['1004', 90, 60], SINIR_OTURUM_YAZ: ['1005', 45, 60],
+  });
 });
 
 function wranglerOku() {
@@ -589,11 +680,12 @@ test('wrangler.jsonc: D1, cron, observability kapalı, gizli değer ve YEREL_GEL
   assert.equal(cfg.d1_databases[0].database_name, 'flowy-sayac');
   assert.equal(cfg.d1_databases[0].migrations_dir, 'migrations');
   assert.equal(cfg.observability.enabled, false);
-  assert.equal(cfg.triggers.crons.length, 1);
+  assert.deepEqual(cfg.triggers.crons, ['0 3 * * 1', '* * * * *']);
   assert.equal('YEREL_GELISTIRME' in cfg.vars, false);
   assert.equal(JSON.stringify(cfg).includes('DISCORD_WEBHOOK'), false);
   assert.deepEqual(readdirSync(new URL('./migrations/', import.meta.url)).sort(), [
     '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql',
+    '0004_birlikte_dinle.sql',
   ]);
 });
 

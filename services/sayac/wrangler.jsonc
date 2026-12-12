@@ -15,9 +15,11 @@
   "ratelimits": [
     { "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "SINIR_YAZ", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
-    { "name": "SINIR_GERI", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } }
+    { "name": "SINIR_GERI", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } },
+    { "name": "SINIR_OTURUM_OKU", "namespace_id": "1004", "simple": { "limit": 90, "period": 60 } },
+    { "name": "SINIR_OTURUM_YAZ", "namespace_id": "1005", "simple": { "limit": 45, "period": 60 } }
   ],
-  "triggers": { "crons": ["0 3 * * 1"] },
+  "triggers": { "crons": ["0 3 * * 1", "* * * * *"] },
   "observability": { "enabled": false },
   // Gizli değer yok; DISCORD_WEBHOOK `wrangler secret put` ile verilir. YEREL_GELISTIRME burada tanımlanmaz.
   "vars": {

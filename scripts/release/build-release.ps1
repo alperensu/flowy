@@ -126,6 +126,7 @@ $config = [ordered]@{
     icons        = @($icon)
     resources    = @($crtFiles | ForEach-Object { @{ src = (Join-Path $stage $_); target = $_ } })
     formats      = @('nsis')
+    deepLinkProtocols = @(@{ schemes = @('flowy') })
     nsis         = [ordered]@{
         installMode   = 'currentUser'
         languages     = @('Turkish', 'English')

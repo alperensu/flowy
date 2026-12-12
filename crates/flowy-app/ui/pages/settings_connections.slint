@@ -10,6 +10,7 @@ export global ConnectionsState {
     // Discord: yerleşik kimlik var ya da geçerli bir özel kimlik girilmiş.
     in-out property <bool> discord-available;
     in-out property <bool> discord-on;
+    in-out property <bool> discord-listen-together: true;
     in-out property <bool> discord-paused;
     in-out property <string> discord-status: "Kapalı";
     // 0 kapalı / bilgi yok, 1 bekliyor, 2 bağlı, 3 sorun var
@@ -45,6 +46,7 @@ export global ConnectionsState {
     // Bölüm ekranda mı (durum yoklaması yalnız o zaman çalışır).
     callback visibility(bool);
     callback set-discord(bool);
+    callback set-discord-listen-together(bool);
     callback set-discord-paused(bool);
     callback save-discord-id(string);
     callback set-lb(bool);
@@ -157,6 +159,17 @@ export component ConnectionsSection inherits VerticalLayout {
             label: "Discord'da dinlediğimi göster";
             on: ConnectionsState.discord-on;
             toggled(v) => { ConnectionsState.set-discord(v); }
+        }
+    }
+    if SettingsState.shown("conn-discord-together", 9) && ConnectionsState.discord-available && ConnectionsState.discord-on: listen_together_setting := Row {
+        sid: "conn-discord-together";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Discord'da birlikte dinlemeye izin ver";
+        hint: "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır.";
+        Toggle {
+            label: "Discord'da birlikte dinlemeye izin ver";
+            on: ConnectionsState.discord-listen-together;
+            toggled(v) => { ConnectionsState.set-discord-listen-together(v); }
         }
     }
     if SettingsState.shown("conn-discord-paused", 9) && ConnectionsState.discord-available: Row {

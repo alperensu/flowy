@@ -1563,6 +1563,8 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keyring",
+ "rand 0.9.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1654,12 +1656,14 @@ dependencies = [
  "flowy-plugin-api",
  "flowy-store",
  "keyring",
+ "libc",
  "md-5",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

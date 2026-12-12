@@ -35,7 +35,7 @@ pub fn set_integrations(i: Option<Arc<Integrations>>) {
     *INTEGRATIONS.lock().unwrap_or_else(|e| e.into_inner()) = i;
 }
 
-fn integrations() -> Option<Arc<Integrations>> {
+pub(crate) fn integrations() -> Option<Arc<Integrations>> {
     INTEGRATIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -134,6 +134,9 @@ fn reload(tx: &Sender<StoreJob>, weak: &Weak<AppWindow>, sync_id: bool) {
         let custom: String = st.get(keys::DISCORD_APP_ID).unwrap_or_default();
         let avail = valid_app_id(&resolve_discord_app_id(&custom, DEFAULT_DISCORD_APP_ID));
         let d_on = flowy_integrations::discord_enabled(st);
+        let together = st
+            .get::<bool>(keys::DISCORD_LISTEN_TOGETHER)
+            .unwrap_or(true);
         let d_paused = st
             .get::<bool>(keys::DISCORD_SHOW_WHEN_PAUSED)
             .unwrap_or(false);
@@ -146,6 +149,7 @@ fn reload(tx: &Sender<StoreJob>, weak: &Weak<AppWindow>, sync_id: bool) {
             let c = ui.global::<ConnectionsState>();
             c.set_discord_available(avail);
             c.set_discord_on(d_on);
+            c.set_discord_listen_together(together);
             c.set_discord_paused(d_paused);
             if sync_id {
                 c.set_discord_id(custom.trim().into());
@@ -210,7 +214,23 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
     {
         let (tx, weak) = (tx.clone(), weak.clone());
         c.on_set_discord(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<ConnectionsState>().set_discord_on(on);
+                crate::listen_together::check_permission(&ui);
+            }
             let _ = tx.send(flag_job(keys::DISCORD_ENABLED, on));
+            reload(&tx, &weak, false);
+        });
+    }
+    {
+        let (tx, weak) = (tx.clone(), weak.clone());
+        c.on_set_discord_listen_together(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<ConnectionsState>()
+                    .set_discord_listen_together(on);
+                crate::listen_together::check_permission(&ui);
+            }
+            let _ = tx.send(flag_job(keys::DISCORD_LISTEN_TOGETHER, on));
             reload(&tx, &weak, false);
         });
     }

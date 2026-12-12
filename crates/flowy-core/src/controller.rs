@@ -770,6 +770,7 @@ impl Controller {
             cmd,
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
+                | AppCommand::PlayTrackAt { .. }
                 | AppCommand::Next
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
@@ -785,15 +786,23 @@ impl Controller {
                 start,
                 source,
             } => self.play_context(tracks, start, source),
-            AppCommand::PlayTrack(t) => {
-                self.restored_awaiting_play = false;
-                self.preview = None;
-                self.finish_listen(EndedReason::Skipped);
-                self.radio_epoch += 1;
-                self.queue.set_context(vec![t], 0, QueueSource::Single);
-                self.smart_context_changed();
-                self.skips = 0;
-                self.enter_current(true);
+            AppCommand::PlayTrack(t) => self.play_single(t, 0, true),
+            AppCommand::PlayTrackAt { track, ms, playing } => self.play_single(track, ms, playing),
+            AppCommand::SyncTrack { key, ms, playing } => {
+                if self
+                    .queue
+                    .current()
+                    .is_some_and(|track| track_key(track) == key)
+                {
+                    if let Some(ms) = ms {
+                        self.seek(ms);
+                    }
+                    if (playing && self.state != PlaybackState::Playing)
+                        || (!playing && self.state == PlaybackState::Playing)
+                    {
+                        self.on_command(AppCommand::TogglePlay);
+                    }
+                }
             }
             AppCommand::AddNext(t) => {
                 self.queue.add_next(t);
@@ -1670,6 +1679,21 @@ impl Controller {
     }
 
     fn enter_current_with(&mut self, load: bool, autoplay: bool) {
+        self.enter_current_at(load, autoplay, 0);
+    }
+
+    fn play_single(&mut self, track: Track, ms: u64, playing: bool) {
+        self.restored_awaiting_play = false;
+        self.preview = None;
+        self.finish_listen(EndedReason::Skipped);
+        self.radio_epoch += 1;
+        self.queue.set_context(vec![track], 0, QueueSource::Single);
+        self.smart_context_changed();
+        self.skips = 0;
+        self.enter_current_at(true, playing, ms);
+    }
+
+    fn enter_current_at(&mut self, load: bool, autoplay: bool, start_ms: u64) {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
@@ -1692,7 +1716,7 @@ impl Controller {
         });
         self.track_gen += 1;
         self.load_gen += 1;
-        self.position_ms = 0;
+        self.position_ms = start_ms;
         self.pending_seek = None;
         self.last_pos = 0;
         self.listened_ms = 0;
@@ -1724,7 +1748,7 @@ impl Controller {
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
         if load {
-            self.start_load(track, 0, autoplay);
+            self.start_load(track, start_ms, autoplay);
         }
         self.smart_refill();
     }

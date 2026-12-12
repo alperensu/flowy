@@ -22,7 +22,101 @@ export const MALIYET_GERI = 3;
 export const DISCORD_SAATLIK = 20;
 const DISCORD_METIN = 1000;
 // Her kova kendi bağlamasını kullanır (sınırlar bağlama başına tanımlanır).
-const KOVA_BAGLAMA = { oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI' };
+const KOVA_BAGLAMA = {
+  oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI',
+  oturumOku: 'SINIR_OTURUM_OKU', oturumYaz: 'SINIR_OTURUM_YAZ',
+};
+const OTURUM_ID = /^[a-f0-9]{32}$/;
+const OTURUM_TTL = 120_000;
+const OTURUM_GOVDE = 384;
+const OTURUM_YAZIM_BUTCESI = 30000;
+const AZAMI_KONUM = 86_400_000;
+const OTURUM_BASLIK = { 'Cache-Control': 'no-store' };
+const INDIR_URL = 'https://github.com/alperensu/flowy/releases/latest';
+
+function uygulamaAc(url) {
+  const tur = url.searchParams.get('t');
+  const id = url.searchParams.get('id');
+  const gecerli = id && (
+    (tur === 'sarki' && sarkiKimligi(id)) ||
+    (tur === 'sanatci' && id.length === 24 && KANAL.test(id)) ||
+    (tur === 'album' && /^MPREb_[A-Za-z0-9_-]{1,64}$/u.test(id) && !/\s/u.test(id))
+  );
+  if (!gecerli || url.searchParams.size !== 2) return yanit(400, { hata: 'Geçersiz Flowy bağlantısı' });
+  const hedef = `flowy://${tur}/${id}`;
+  const nonce = crypto.randomUUID().replaceAll('-', '');
+  return new Response(`<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowy’yi aç</title><main><h1>Flowy’yi aç</h1>
+<p><a href="${hedef}">Flowy’de aç</a></p>
+<p id="indir" hidden>Flowy yüklü değilse <a href="${INDIR_URL}">Flowy'yi indir</a>.</p>
+<noscript><p><a href="${INDIR_URL}">Flowy'yi indir</a></p></noscript></main>
+<script nonce="${nonce}">
+  const fallback = setTimeout(() => { document.getElementById('indir').hidden = false; }, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(fallback);
+    else document.getElementById('indir').hidden = false;
+  });
+  location.href = ${JSON.stringify(hedef)};
+</script></html>`, {
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      ...OTURUM_BASLIK,
+    },
+  });
+}
+
+async function oturumOku(id, env, simdi) {
+  const satir = await env.DB.prepare(
+    'SELECT sarki AS track, konum AS position, caliyor AS playing, zaman AS timestamp ' +
+    'FROM dinleme_oturumu WHERE id = ?1 AND bitis > ?2 AND sarki IS NOT NULL',
+  ).bind(id, simdi).first();
+  if (!satir) return yanit(404, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
+  return yanit(200, { ...satir, playing: Boolean(satir.playing), now: simdi }, OTURUM_BASLIK);
+}
+
+async function oturumYaz(request, id, env, simdi) {
+  const yetki = /^Bearer ([a-f0-9]{32})$/.exec(request.headers.get('Authorization') ?? '');
+  if (!yetki) return yanit(401, { hata: 'Oturum anahtarı gerekli' }, OTURUM_BASLIK);
+  const bayt = await govdeOku(request, OTURUM_GOVDE);
+  if (!bayt) return yanit(413, { hata: 'Gövde çok büyük' }, OTURUM_BASLIK);
+  let veri;
+  try {
+    veri = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bayt));
+  } catch {
+    return yanit(400, { hata: 'Geçersiz JSON' }, OTURUM_BASLIK);
+  }
+  const bitir = veri?.end === true && Object.keys(veri).length === 1;
+  if (!bitir && (!sarkiKimligi(veri?.track) || !Number.isSafeInteger(veri.position) ||
+    veri.position < 0 || veri.position > AZAMI_KONUM || typeof veri.playing !== 'boolean' ||
+    !Number.isSafeInteger(veri.timestamp) || veri.timestamp <= 0 || Object.keys(veri).length !== 4)) {
+    return yanit(400, { hata: 'Geçersiz oturum durumu' }, OTURUM_BASLIK);
+  }
+  // Sunucu saati konumu ilk alındığı ana sabitler. Konuk saatiyle fark GET'teki now ile giderilir.
+  // Kalıcı oturum anahtarı olarak yalnızca özeti saklanır.
+  const ozet = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(yetki[1]));
+  const anahtar = Array.from(new Uint8Array(ozet), (b) => b.toString(16).padStart(2, '0')).join('');
+  if (!bitir && !(await butceHarca(env, new Date(simdi), 5, 'oturum',
+    sayi(env.OTURUM_YAZIM_BUTCESI, OTURUM_YAZIM_BUTCESI)))) return kapasite();
+  const ifade = bitir
+    ? env.DB.prepare(
+      'UPDATE dinleme_oturumu SET sarki = NULL, konum = 0, caliyor = 0 ' +
+      'WHERE id = ?1 AND anahtar = ?2 AND bitis > ?3',
+    ).bind(id, anahtar, simdi)
+    : env.DB.prepare(
+      'INSERT INTO dinleme_oturumu (id, anahtar, sarki, konum, caliyor, zaman, bitis) ' +
+      'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET ' +
+      'sarki = excluded.sarki, konum = excluded.konum, caliyor = excluded.caliyor, ' +
+      'zaman = excluded.zaman, bitis = excluded.bitis ' +
+      'WHERE anahtar = excluded.anahtar AND sarki IS NOT NULL AND bitis > excluded.zaman',
+    ).bind(id, anahtar, veri.track, veri.position, Number(veri.playing), simdi, simdi + OTURUM_TTL);
+  const { meta } = await ifade.run();
+  return meta.changes > 0 ? yanit(204, null, OTURUM_BASLIK)
+    : yanit(403, { hata: 'Oturum yazılamadı' }, OTURUM_BASLIK);
+}
 
 const sayi = (deger, varsayilan) => (Number(deger) > 0 ? Math.floor(Number(deger)) : varsayilan);
 
@@ -130,10 +224,11 @@ async function sinirDurumu(env, request, kova) {
 }
 
 /** Küresel günlük yazım bütçesinden `maliyet` satır harcar; bütçe doluysa false. */
-async function butceHarca(env, simdi, maliyet) {
+async function butceHarca(env, simdi, maliyet, kova = 'yazim',
+  limit = sayi(env.GUNLUK_YAZIM_BUTCESI, GUNLUK_YAZIM_BUTCESI)) {
   const gun = gunBul(simdi);
   const { meta } = await env.DB.prepare(HARCA)
-    .bind(`yazim:${gun}`, maliyet, sayi(env.GUNLUK_YAZIM_BUTCESI, GUNLUK_YAZIM_BUTCESI), gun)
+    .bind(`${kova}:${gun}`, maliyet, limit, gun)
     .run();
   return meta.changes > 0;
 }
@@ -305,22 +400,33 @@ async function sanatciOku(id, env, simdi) {
 export async function handle(request, env, simdi = new Date(), fetcher = globalThis.fetch, ctx = undefined) {
   const url = new URL(request.url);
   const { pathname } = url;
+  if (pathname === '/ac') {
+    return request.method === 'GET' ? uygulamaAc(url)
+      : yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: 'GET' });
+  }
+  const oturum = /^\/v1\/oturum\/([^/]+)$/.exec(pathname);
   const sanatci = /^\/v1\/sanatci\/([^/]+)$/.exec(pathname);
   const sarki = /^\/v1\/sarki\/([^/]+)$/.exec(pathname);
   let kural;
   if (pathname === '/v1/dinleme' || pathname === '/v1/geri-bildirim') kural = 'POST';
+  else if (oturum) {
+    if (!OTURUM_ID.test(oturum[1])) return yanit(400, { hata: 'Geçersiz oturum kimliği' }, OTURUM_BASLIK);
+    kural = request.method === 'POST' ? 'POST' : 'GET';
+  }
   else if (sanatci || sarki || pathname === '/v1/sarkilar') kural = 'GET';
   else return yanit(404, { hata: 'Bulunamadı' });
 
   if (request.method !== kural) {
-    return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: kural });
+    return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: oturum ? 'GET, POST' : kural });
   }
   const jsonMu = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase() === 'application/json';
   if (kural === 'POST' && !jsonMu) {
     return yanit(415, { hata: 'Content-Type application/json olmalı' });
   }
   const geri = pathname === '/v1/geri-bildirim';
-  const sinir = await sinirDurumu(env, request, geri ? 'geri' : kural === 'POST' ? 'yaz' : 'oku');
+  const kova = oturum ? (kural === 'POST' ? 'oturumYaz' : 'oturumOku')
+    : geri ? 'geri' : kural === 'POST' ? 'yaz' : 'oku';
+  const sinir = await sinirDurumu(env, request, kova);
   if (sinir === 'asildi') {
     return yanit(429, { hata: 'Çok fazla istek' }, { 'Retry-After': '60' });
   }
@@ -328,6 +434,9 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
     return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60' });
   }
   try {
+    if (oturum) return await (kural === 'POST'
+      ? oturumYaz(request, oturum[1], env, simdi.getTime())
+      : oturumOku(oturum[1], env, simdi.getTime()));
     if (geri) return await geriBildirimEkle(request, env, simdi, fetcher, ctx);
     if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
     if (sarki) return await sarkiOku(sarki[1], env, simdi);
@@ -361,7 +470,11 @@ export default {
   fetch(request, env, ctx) {
     return handle(request, env, new Date(), globalThis.fetch, ctx);
   },
-  async scheduled(_olay, env) {
-    await temizle(env);
+  async scheduled(olay, env) {
+    if (olay.cron === '* * * * *') {
+      await env.DB.prepare('DELETE FROM dinleme_oturumu WHERE bitis <= ?1').bind(olay.scheduledTime).run();
+    } else {
+      await temizle(env);
+    }
   },
 };

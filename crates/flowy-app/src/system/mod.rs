@@ -104,10 +104,14 @@ pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
 }
 
 /// Tek örnek kilidi. `false` dönerse ilk örnek öne getirildi, bu süreç çıkmalı.
-pub(super) fn single_instance(data_dir_override: bool) -> bool {
-    !single::enforce(data_dir_override) || single::acquire()
+pub(super) fn single_instance(
+    data_dir_override: bool,
+    link: Option<&flowy_integrations::deep_link::DeepLink>,
+) -> bool {
+    !single::enforce(data_dir_override) || single::acquire(link)
 }
 
+pub(super) use single::register_portable_protocol;
 /// `--yeniden-baslat <pid>` ile açılan süreç: eski sürecin bitmesini bekler, sonra tek örnek
 /// kilidini yeniden deneyerek alır. Devir başarısızsa çağıran açılışı durdurur.
 pub(super) fn handover_after_restart(old_pid: u32, data_dir_override: bool) -> bool {
@@ -126,7 +130,7 @@ pub(super) fn handover_after_restart(old_pid: u32, data_dir_override: bool) -> b
     }
     // Sessizce çıkma: var olan örneği öne getir (ona haber verir) ve çık; kilit bu arada
     // boşaldıysa normal açılışa devam et.
-    single_instance(data_dir_override)
+    single_instance(data_dir_override, None)
 }
 
 /// Özel başlık çubuğunun kapat düğmesi: pencereye WM_CLOSE gönderir, böylece tepsiye küçültme

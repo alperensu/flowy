@@ -12,6 +12,7 @@ use flowy_core::{CoreEvent, NowPlaying};
 use flowy_plugin_api::Track;
 use flowy_store::Store;
 
+use crate::deep_link::Kind;
 use crate::discord::{self, Activity, Connector, SharedState, SystemConnector};
 use crate::http::{HttpClient, ReqwestClient};
 use crate::lastfm::{Credentials, LastFm};
@@ -114,6 +115,7 @@ struct Shared {
     /// Belirteç/oturum ile kullanıcı adı birlikte yazılır ve birlikte okunur (yarış yok).
     cred_lock: Mutex<()>,
     discord: SharedState,
+    discord_events: discord::SharedEvents,
     cached: Mutex<Option<Cached>>,
     /// Son gönderilen Discord isteği bir etkinlik içeriyor mu.
     discord_showing: AtomicBool,
@@ -129,6 +131,7 @@ impl Shared {
             lf_auth_failed: Arc::default(),
             cred_lock: Mutex::new(()),
             discord: Default::default(),
+            discord_events: Default::default(),
             cached: Mutex::new(None),
             discord_showing: AtomicBool::new(false),
         }
@@ -212,6 +215,7 @@ fn unix_now() -> i64 {
 }
 
 enum Msg {
+    Party(Option<discord::Party>),
     /// `at`: olayın GERÇEK zamanı (unix sn); `listened_at` işleme zamanından değil buradan gelir.
     NowPlaying(Box<NowPlaying>, i64),
     Position {
@@ -257,7 +261,11 @@ impl Integrations {
         let shared = Arc::new(Shared::new(store, http, secrets));
         let (tx, rx) = unbounded::<Msg>();
         let (done_tx, done) = unbounded::<()>();
-        let (dtx, dh) = discord::spawn(connector, shared.discord.clone());
+        let (dtx, dh) = discord::spawn(
+            connector,
+            shared.discord.clone(),
+            shared.discord_events.clone(),
+        );
         let mut handles: Vec<JoinHandle<()>> = vec![dh];
         let mut links = vec![];
         for provider in [PROVIDER_LB, PROVIDER_LF] {
@@ -335,6 +343,28 @@ impl Integrations {
     /// Ayarlar veya kimlik bilgileri dışarıdan değiştiyse hemen uygulamak için.
     pub fn refresh(&self) {
         let _ = self.tx.send(Msg::Wake);
+    }
+
+    pub fn set_discord_party(&self, party: Option<discord::Party>) {
+        let _ = self.tx.send(Msg::Party(party));
+    }
+
+    pub fn discord_user(&self) -> Option<String> {
+        self.shared
+            .discord_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .user
+            .clone()
+    }
+
+    pub fn take_discord_join(&self) -> Option<String> {
+        self.shared
+            .discord_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .join
+            .take()
     }
 
     /// Anlık durum. Bellekteki anlık görüntüyü okur: ağ, anahtar deposu veya SQL yok;
@@ -543,6 +573,9 @@ struct Cur {
     cover: Option<String>,
     /// `music.youtube.com/watch?v=` adresi (yalnız geçerli YouTube Music kimliğinde).
     watch_url: Option<String>,
+    details_url: Option<String>,
+    state_url: Option<String>,
+    album_url: Option<String>,
     duration_ms: Option<u64>,
     state: PlaybackState,
     private: bool,
@@ -595,6 +628,7 @@ pub(crate) struct Engine {
     creds_backoff: Duration,
     cur: Option<Cur>,
     last_discord: Option<(String, Option<Activity>)>,
+    party: Option<discord::Party>,
     debounce: Duration,
     clear_at: Option<Instant>,
 }
@@ -630,6 +664,7 @@ impl Engine {
             creds_backoff: CREDS_RETRY,
             cur: None,
             last_discord: None,
+            party: None,
             debounce: CLEAR_DEBOUNCE,
             clear_at: None,
         };
@@ -731,6 +766,10 @@ impl Engine {
                     at,
                 }) => self.on_position(ms, duration_ms, at),
                 Ok(Msg::Wake) => self.on_wake(unix_now()),
+                Ok(Msg::Party(party)) => {
+                    self.party = party;
+                    self.sync_discord(unix_now());
+                }
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                     for l in &self.links {
                         let _ = l.tx.send(Ctl::Shutdown);
@@ -924,6 +963,18 @@ impl Engine {
                     album: t.album.as_ref().map(|a| a.name.clone()),
                     cover: cover_of(t),
                     watch_url: discord::watch_url(&t.provider, &t.id),
+                    details_url: (t.provider == "ytmusic")
+                        .then(|| Kind::Song.web_url(&t.id))
+                        .flatten(),
+                    state_url: t
+                        .artists
+                        .iter()
+                        .filter_map(|artist| artist.id.as_deref())
+                        .find_map(|id| Kind::Artist.web_url(id)),
+                    album_url: t
+                        .album
+                        .as_ref()
+                        .and_then(|album| Kind::Album.web_url(&album.id)),
                     duration_ms: t.duration_ms.filter(|d| *d > 0),
                     state: np.state,
                     private: np.private_session,
@@ -1041,6 +1092,10 @@ impl Engine {
             watch_url: c.watch_url.clone(),
             // `flowy` görseli yalnız yerleşik uygulamada yüklüdür; özel kimlikte boş kalırdı.
             fallback_image: Some(s.app_id.as_str()) == crate::DEFAULT_DISCORD_APP_ID,
+            details_url: c.details_url.clone(),
+            state_url: c.state_url.clone(),
+            album_url: c.album_url.clone(),
+            party: c.details_url.as_ref().and(self.party.as_ref()).cloned(),
         })
     }
 
@@ -1095,7 +1150,7 @@ impl Engine {
             .store(want.is_some(), Ordering::SeqCst);
         let _ = tx.send(discord::Msg::Set {
             app_id,
-            activity: want,
+            activity: want.map(Box::new),
         });
     }
 }
