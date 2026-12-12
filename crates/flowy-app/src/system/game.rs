@@ -1,8 +1,12 @@
-//! Oyun modu algılayıcısı (Windows). Ön plan olayı tabanlı (yoğun yoklama yok): ön plan penceresi değişince
+//! Oyun modu algılayıcısı (Windows). Ön plan olayıyla çalışır: ön plan penceresi değişince
 //! (`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)`, süreç dışı, UI iş parçacığının ileti
-//! döngüsünde), ekran ayarı değişince (`WM_DISPLAYCHANGE`, shell.rs) ve yalnız mod etkinken
-//! 30 sn'de bir; mod kapalı değilken Flowy odakta değil ve başka bir pencere ön plandaysa
-//! 5 sn'de bir (odak değişmeden tam ekrana geçen oyun için) yeniden değerlendirilir. Karar saf mantıkta (`flowy_app::game`).
+//! döngüsünde) ve ekran ayarı değişince (`WM_DISPLAYCHANGE`, shell.rs) değerlendirilir.
+//! Buna iki zamanlayıcı eklenir (saf mantık: `flowy_app::game::recheck_interval`): mod etkinken
+//! ya da oyun algılanmışken 30 sn'de bir (ön plan değişmeden kapanan oyun için); algılanmamışken
+//! ise yalnızca Flowy odakta değil ve ön plandaki pencere tam ekrana geçebilirse
+//! (`WindowInfo::could_go_fullscreen`) 5 sn'de bir, yani sınırlı bir yoklama (odak değişmeden
+//! tam ekrana geçen oyun için). Mod kapalıyken, Flowy odaktayken ya da ön pencere yokken,
+//! küçültülmüşken, kabukken ya da hariç tutulmuşken zamanlayıcı çalışmaz. Karar saf mantıkta.
 //!
 //! Başka süreçlere hiçbir şey enjekte edilmez, belleği okunmaz: yalnız pencere bilgisi
 //! (konum, stil, sınıf) ve `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` +
@@ -217,14 +221,14 @@ pub(super) fn evaluate() {
         plan = game::transition(d.applied, next);
         d.applied = next;
         game::set_engaged(next.engaged);
-        // Etkinken 30 sn, aksi halde yalnız başka bir pencere ön plandayken 5 sn: odak
-        // değişmeden tam ekrana geçen oyun yakalanır. Ön pencere yokken ya da Flowy odaktayken
-        // zamanlayıcı çalışmaz.
+        // Etkinken 30 sn, aksi halde yalnız tam ekrana geçebilecek başka bir pencere ön
+        // plandayken 5 sn: odak değişmeden tam ekrana geçen oyun yakalanır. Ön pencere yokken,
+        // küçültülmüş/kabuk/hariç tutulmuşken ya da Flowy odaktayken zamanlayıcı çalışmaz.
         let every = game::recheck_interval(
             d.cfg.mode,
             next.engaged || d.debounce.active(),
             focused,
-            info.is_some(),
+            info.as_ref().is_some_and(|w| w.could_go_fullscreen(&d.cfg)),
         );
         if every != d.recheck_every || (every.is_some() && !d.recheck_timer.running()) {
             d.recheck_every = every;

@@ -550,13 +550,13 @@ fn worker(inner: Arc<Inner>) {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(job.clone());
             inner.arm_hold(&job);
-            run_repair(&inner, &rt, &t, &job);
+            let finished = run_repair(&inner, &rt, &t, &job);
             inner
                 .repair_jobs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|j| !Arc::ptr_eq(j, &job));
-            if job.reason.load(Ordering::SeqCst) == STOP_HOLD {
+            if requeue_repair(job.reason.load(Ordering::SeqCst), finished) {
                 // Held mid-repair: the partial copy is gone, the repair starts again on release.
                 inner
                     .repairs
@@ -735,13 +735,21 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
 /// Downloads a fresh copy of a finished download whose file looks broken. The old file stays
 /// pinned and in place until the new one is complete and checks valid; then one rename (same
 /// format) or a re-pin (other format) swaps them. A failure leaves everything as it was.
-fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) {
+/// A repair goes back to the queue only when a hold cut it short. One that had already been
+/// swapped in (the hold arrived while the finished file was being renamed) is done: the whole
+/// file must not be downloaded a second time.
+fn requeue_repair(reason: u8, finished: bool) -> bool {
+    reason == STOP_HOLD && !finished
+}
+
+/// Returns `true` when the repaired copy was swapped in (nothing is left to redo).
+fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) -> bool {
     let (p, id) = (&track.provider, &track.id);
     let Some(row) = inner.store.download_get(p, id) else {
-        return;
+        return false;
     };
     let (DownloadState::Done, Some(old)) = (row.state, row.stem.clone()) else {
-        return;
+        return false;
     };
     let provider = inner.provider.clone();
     let t2 = track.clone();
@@ -754,7 +762,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         .and_then(Result::ok)
     });
     let Some(stream) = resolved.and_then(|s| pick(s, inner.media.download_quality())) else {
-        return;
+        return false;
     };
     let format = format_of(&stream.url);
     let fresh = CacheKey::new(p, id, &format);
@@ -779,7 +787,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         _ => {
             drop(entry);
             inner.media.discard(&stem);
-            return;
+            return false;
         }
     };
     if !same {
@@ -792,7 +800,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
         } else {
             inner.media.discard(&stem);
         }
-        return;
+        return pinned;
     }
     // The open entry keeps the copy out of eviction until the rename.
     for _ in 0..REPAIR_SWAP_TRIES {
@@ -800,7 +808,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
             Ok(()) => {
                 let _ = inner.store.download_finish(p, id, &old, total);
                 inner.emit_current(track);
-                return;
+                return true;
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if inner.shutdown.load(Ordering::SeqCst) {
@@ -813,6 +821,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &
     }
     drop(entry);
     inner.media.discard(&stem);
+    false
 }
 
 fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
@@ -834,4 +843,18 @@ fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
     }
     inner.emit_current(track);
     Attempt::Done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unfinished_repair_is_requeued_after_a_hold() {
+        assert!(requeue_repair(STOP_HOLD, false));
+        // The hold came after the swap: the repaired file is already in place.
+        assert!(!requeue_repair(STOP_HOLD, true));
+        assert!(!requeue_repair(STOP_NONE, false));
+        assert!(!requeue_repair(STOP_SHUTDOWN, false));
+    }
 }

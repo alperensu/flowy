@@ -18,12 +18,15 @@ use flowy_core::PreloadMode;
 pub const DEBOUNCE: Duration = Duration::from_secs(3);
 /// Mod etkinken oyunun ön plan değişmeden kapanmasını yakalamak için yeniden değerlendirme.
 pub const ACTIVE_RECHECK: Duration = Duration::from_secs(30);
-/// Oyun henüz algılanmamışken (Flowy odakta değil, ön planda başka pencere var) pencere
-/// boyutu değişip tam ekrana geçen oyunu yakalamak için en sık yeniden değerlendirme.
+/// Oyun henüz algılanmamışken ön planda tam ekrana geçebilecek başka bir pencere varsa,
+/// odak değişmeden tam ekrana geçen oyunu yakalamak için en sık yeniden değerlendirme.
+/// Bu gerçek bir 5 sn'lik yoklamadır (Windows pencere boyutu olayı dinlenmez); yalnız
+/// aşağıdaki koşullarda çalışır ve her turu tek ön pencere sorgusudur.
 pub const IDLE_RECHECK: Duration = Duration::from_secs(5);
 
-/// Yeniden değerlendirme zamanlayıcısının aralığı; `None` ise zamanlayıcı çalışmaz (yoklama
-/// yok: ön pencere yokken, Flowy odaktayken ya da mod kapalıyken hiçbir şey kurulmaz).
+/// Yeniden değerlendirme zamanlayıcısının aralığı; `None` ise zamanlayıcı çalışmaz: mod
+/// kapalıyken, Flowy odaktayken ya da ön pencere tam ekrana geçemezken (yok, küçültülmüş,
+/// kabuk, hariç tutulmuş; bkz. [`WindowInfo::could_go_fullscreen`]) hiçbir şey kurulmaz.
 pub fn recheck_interval(
     mode: Mode,
     engaged_or_detected: bool,
@@ -296,6 +299,20 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    /// Ön plandaki bu pencere odak değişmeden tam ekrana geçip oyun sayılabilir mi (5 sn'lik
+    /// yeniden değerlendirme yalnız bu durumda gerekir): görünür, küçültülmemiş, Flowy'nin
+    /// kendisi ya da kabuk değil ve kullanıcının hariç tuttuğu bir uygulama değil.
+    pub fn could_go_fullscreen(&self, cfg: &Config) -> bool {
+        if self.own || self.shell || !self.visible || self.minimized {
+            return false;
+        }
+        !self
+            .exe
+            .as_deref()
+            .map(exe_name)
+            .is_some_and(|n| list_has(&cfg.excluded, &n))
+    }
+
     /// Kural (b): kenarlıksız tam ekran (bulunduğu ekranı tamamen kaplar, başlık yok).
     pub fn borderless_fullscreen(&self) -> bool {
         self.visible && !self.minimized && !self.caption && self.rect.covers(&self.monitor)
@@ -604,6 +621,29 @@ mod tests {
             Some(ACTIVE_RECHECK)
         );
         assert_eq!(recheck_interval(Mode::Off, true, false, true), None);
+    }
+
+    #[test]
+    fn only_windows_that_could_go_fullscreen_need_the_recheck() {
+        let cfg = Config {
+            excluded: vec!["Notepad.exe".into()],
+            ..Config::default()
+        };
+        assert!(win(Some("C:\\Apps\\app.exe")).could_go_fullscreen(&cfg));
+        assert!(win(None).could_go_fullscreen(&cfg));
+        let mut w = win(Some("C:\\Apps\\app.exe"));
+        w.minimized = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(Some("C:\\Apps\\app.exe"));
+        w.visible = false;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(None);
+        w.shell = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(None);
+        w.own = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        assert!(!win(Some("C:\\Windows\\notepad.exe")).could_go_fullscreen(&cfg));
     }
 
     const MON: Rect = Rect {
