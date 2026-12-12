@@ -73,6 +73,18 @@ pub mod keys {
     /// `u8` 0..=2: varsayılan enstrüman (gitar, ukulele, piyano).
     pub const CHORDS_INSTRUMENT: &str = "lyrics.chords_instrument";
 
+    /// `bool`, varsayılan kapalı: ana sayfada genel (bölge) raflar süzülmeden gösterilir.
+    pub const HOME_SHOW_GENERIC: &str = "home.show_generic";
+    /// `bool`, varsayılan açık: ana sayfa zevk profili yerel dinleme geçmişini kullanır
+    /// (en çok dinlenen sanatçıların sayfaları sağlayıcıdan istenir).
+    pub const HOME_PERSONALIZE: &str = "home.personalize";
+    /// `Vec<pages::home::SeedArtist>`: ilk açılışta seçilen ya da türlerden bulunan sanatçılar.
+    pub const HOME_SEED_ARTISTS: &str = "home.seed_artists";
+    /// `Vec<String>`: ilk açılışta seçilen türler (`pages::home::GENRES`).
+    pub const HOME_SEED_GENRES: &str = "home.seed_genres";
+    /// `bool`: ilk açılış seçicisi tamamlandı ya da geçildi.
+    pub const HOME_ONBOARDING_DONE: &str = "home.onboarding_done";
+
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
     pub const RESETTABLE: &[&str] = &[
@@ -94,6 +106,8 @@ pub mod keys {
         VOLUME_STEP,
         CHORDS_PANEL,
         CHORDS_INSTRUMENT,
+        HOME_SHOW_GENERIC,
+        HOME_PERSONALIZE,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,

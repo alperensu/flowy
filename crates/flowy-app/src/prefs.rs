@@ -508,6 +508,24 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Flowy dinlenme sayacına katkıda bulun",
         "sayaç dinlenme sanatçı kimliği gizlilik paylaş katkı",
     ),
+    e(
+        "home-personalize",
+        6,
+        "Ana sayfayı dinleme geçmişime göre kişiselleştir",
+        "ana sayfa öneri kişisel gizlilik geçmiş sanatçı istek",
+    ),
+    e(
+        "home-generic",
+        6,
+        "Ana sayfada genel listeleri göster",
+        "ana sayfa öneri yeni çıkan albümler türkiye listeleri bölge süzgeç kişisel",
+    ),
+    e(
+        "home-hidden",
+        6,
+        "Gizlenen sanatçılar",
+        "ana sayfa ilgilenmiyorum gizle engelle sanatçı öneri",
+    ),
     e("history", 6, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",

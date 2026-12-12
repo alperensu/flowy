@@ -1243,6 +1243,55 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-search-personalize(v); }
                         }
                     }
+                    if SettingsState.shown("home-personalize", 6): Row {
+                        sid: "home-personalize";
+                        eyebrow: root.eyebrow(6);
+                        label: "Ana sayfayı dinleme geçmişime göre kişiselleştir";
+                        hint: "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır.";
+                        Toggle {
+                            label: "Ana sayfayı kişiselleştir";
+                            on: SettingsState.home-personalize;
+                            toggled(v) => { SettingsState.set-home-personalize(v); }
+                        }
+                    }
+                    if SettingsState.shown("home-generic", 6): Row {
+                        sid: "home-generic";
+                        eyebrow: root.eyebrow(6);
+                        label: "Ana sayfada genel listeleri göster";
+                        hint: "Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir.";
+                        Toggle {
+                            label: "Ana sayfada genel listeleri göster";
+                            on: SettingsState.home-generic;
+                            toggled(v) => { SettingsState.set-home-generic(v); }
+                        }
+                    }
+                    if SettingsState.shown("home-hidden", 6): Row {
+                        sid: "home-hidden";
+                        eyebrow: root.eyebrow(6);
+                        label: "Gizlenen sanatçılar";
+                        hint: SettingsState.hidden-artists.length == 0
+                            ? "Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin."
+                            : "Bu sanatçılar ana sayfada gösterilmez. Kaldırınca yeniden önerilebilirler.";
+                        if SettingsState.hidden-artists.length > 0: VerticalLayout {
+                            spacing: Theme.sp-4;
+                            for h in SettingsState.hidden-artists: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                alignment: end;
+                                Text {
+                                    text: h.name;
+                                    max-width: 220px;
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                PillButton {
+                                    text: "Kaldır";
+                                    clicked => { SettingsState.unhide-artist(h.key); }
+                                }
+                            }
+                        }
+                    }
                     if SettingsState.shown("stats", 6): Row {
                         sid: "stats";
                         eyebrow: root.eyebrow(6);

@@ -36,9 +36,23 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the whole play history.
+    /// Deletes the whole play history. The moment is recorded so the home page taste
+    /// profile ignores older listens too (statistics are cleared separately).
     pub fn clear_history(&self) -> anyhow::Result<()> {
-        self.conn().execute("DELETE FROM plays", [])?;
+        {
+            let conn = self.conn();
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM plays", [])?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![
+                    crate::home::HISTORY_CLEARED_AT_KEY,
+                    (self.now().saturating_mul(1000)).to_string()
+                ],
+            )?;
+            tx.commit()?;
+        }
         self.invalidate_taste();
         Ok(())
     }

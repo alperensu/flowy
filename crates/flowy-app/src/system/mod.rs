@@ -3,6 +3,7 @@
 mod game;
 mod media_controls;
 mod placement;
+mod region;
 mod shell;
 mod single;
 mod spotify;
@@ -352,6 +353,11 @@ impl Integration {
             warn(format!("görev çubuğu düğmeleri güncellenemedi: {e}"));
         }
     }
+}
+
+/// Windows bölge ayarındaki ülkenin kodu ("TR"); okunamazsa `None`.
+pub(super) fn user_country() -> Option<String> {
+    region::user_country()
 }
 
 #[cfg(test)]
