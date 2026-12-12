@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use flowy_import::{
-    FailKind, ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MAX_TRACK_LINKS,
-    MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input, parse_link,
-    parse_track_links,
+    FailKind, ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer,
+    MAX_TRACK_LINKS, MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input,
+    parse_link, parse_track_links,
 };
 use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -523,13 +523,17 @@ impl Review {
                 _ => {}
             }
         }
-        [FailKind::NotFound, FailKind::SpotifyLimit, FailKind::Network]
-            .iter()
-            .zip(counts)
-            .filter(|(_, n)| *n > 0)
-            .map(|(k, n)| format!("{} {n}", k.label()))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            FailKind::NotFound,
+            FailKind::SpotifyLimit,
+            FailKind::Network,
+        ]
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{} {n}", k.label()))
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 
     /// Yeniden denemenin sonucunu yerine koyar: `idx[k]` dizinli şarkı `r.items[k]` olur
@@ -575,7 +579,9 @@ impl Review {
 /// Spotify hız sınırı beklemesi: "Spotify bekletiyor, 30 sn…" (beklenmiyorsa boş).
 pub fn wait_text(secs: Option<u64>) -> String {
     match secs {
-        Some(n) if n > 0 => format!("Spotify bekletiyor, {n} sn… Sonra kendiliğinden devam edecek."),
+        Some(n) if n > 0 => {
+            format!("Spotify bekletiyor, {n} sn… Sonra kendiliğinden devam edecek.")
+        }
         _ => String::new(),
     }
 }
@@ -825,6 +831,11 @@ impl Flow {
         if let Some(idx) = self.retrying.take() {
             // Yeniden deneme: sonuçlar gözden geçirmeye döner; hata olursa eski sonuçlar
             // kalır ve nedeni üst bilgide gösterilir.
+            let stage = if self.reading {
+                Stage::Inspect
+            } else {
+                Stage::Match
+            };
             self.reading = false;
             self.phase = Phase::Review;
             if let Some(rev) = self.review.as_mut() {
@@ -837,7 +848,7 @@ impl Flow {
                     Err(ImportError::Cancelled) => {}
                     Err(e) => {
                         rev.stopped = Some(
-                            error_text(&e, &self.url, Stage::Inspect)
+                            error_text(&e, &self.url, stage)
                                 .unwrap_or_else(|| "yeniden deneme durdu".into()),
                         );
                     }
@@ -2439,7 +2450,10 @@ mod tests {
         let mut r = pasted_review();
         r.picks[0] = Pick::Nothing;
         let res = result(
-            vec![item("b", matched("B")), item("e", failed(FailKind::SpotifyLimit))],
+            vec![
+                item("b", matched("B")),
+                item("e", failed(FailKind::SpotifyLimit)),
+            ],
             SourceKind::SpotifyTracks,
             false,
         );
@@ -2448,7 +2462,10 @@ mod tests {
         assert!(matches!(r.items[1].outcome, MatchOutcome::Matched { .. }));
         assert!(matches!(
             r.items[4].outcome,
-            MatchOutcome::Failed { kind: FailKind::SpotifyLimit, .. }
+            MatchOutcome::Failed {
+                kind: FailKind::SpotifyLimit,
+                ..
+            }
         ));
         assert_eq!(r.picks[0], Pick::Nothing);
         // Sayılar uymazsa hiçbir şey değişmez (sessizce şarkı kaybolmaz).
@@ -2538,7 +2555,14 @@ mod tests {
             done: 1,
             total: 2,
         };
-        assert!(t.offer(ImportProgress::Reading { done: 1, total: 2 }, Duration::ZERO).len() == 1);
+        assert!(
+            t.offer(
+                ImportProgress::Reading { done: 1, total: 2 },
+                Duration::ZERO
+            )
+            .len()
+                == 1
+        );
         assert_eq!(t.offer(w.clone(), Duration::from_millis(1)), vec![w]);
     }
 }

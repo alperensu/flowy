@@ -14,10 +14,10 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::FIRST_FAILURES_ABORT;
 use crate::error::ImportError;
 use crate::spotify::TrackRead;
 use crate::types::{FailKind, ImportProgress, SourceTrack};
-use crate::FIRST_FAILURES_ABORT;
 
 /// Parallel Spotify track page reads.
 pub const READ_CONCURRENCY: usize = 3;
@@ -147,8 +147,9 @@ impl RateGate {
     /// Time left of the current pause.
     pub(crate) fn remaining(&self) -> Duration {
         let s = self.lock();
-        s.pause_until
-            .map_or(Duration::ZERO, |p| p.saturating_duration_since(Instant::now()))
+        s.pause_until.map_or(Duration::ZERO, |p| {
+            p.saturating_duration_since(Instant::now())
+        })
     }
 
     /// 429 responses seen so far.
@@ -434,7 +435,11 @@ mod tests {
         let s = starts.lock().unwrap();
         for w in s.windows(2) {
             // Timers fire slightly early on some platforms: allow a small slack.
-            assert!(w[1] - w[0] >= Duration::from_millis(15), "{:?}", w[1] - w[0]);
+            assert!(
+                w[1] - w[0] >= Duration::from_millis(15),
+                "{:?}",
+                w[1] - w[0]
+            );
         }
     }
 
@@ -467,7 +472,9 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter(|t| **t > t429 + Duration::from_millis(5) && **t < t429 + Duration::from_millis(30))
+            .filter(|t| {
+                **t > t429 + Duration::from_millis(5) && **t < t429 + Duration::from_millis(30)
+            })
             .count();
         assert_eq!(early, 0, "requests started during the pause");
     }
@@ -536,7 +543,7 @@ mod tests {
         let fetch = move |id: String| {
             let n = n2.clone();
             async move {
-                if n.fetch_add(1, Ordering::SeqCst) % 3 == 0 {
+                if n.fetch_add(1, Ordering::SeqCst).is_multiple_of(3) {
                     TrackRead::RateLimited(None)
                 } else {
                     TrackRead::Found(st(&id))
@@ -599,12 +606,13 @@ mod tests {
         assert_eq!(out.len(), 12);
         assert!(matches!(out[0], ReadState::Found(_)));
         assert!(
-            out.iter()
-                .skip(3)
-                .all(|s| matches!(s, ReadState::Failed(FailKind::SpotifyLimit) | ReadState::Found(_))),
+            out.iter().skip(3).all(|s| matches!(
+                s,
+                ReadState::Failed(FailKind::SpotifyLimit) | ReadState::Found(_)
+            )),
             "{out:?}"
         );
-        assert!(out.iter().any(|s| *s == ReadState::Failed(FailKind::SpotifyLimit)));
+        assert!(out.contains(&ReadState::Failed(FailKind::SpotifyLimit)));
     }
 
     #[tokio::test]
@@ -633,10 +641,15 @@ mod tests {
             }
             Ok(())
         };
-        let out = read_tracks(&ids(3), fetch, cfg, far(), &send).await.unwrap();
+        let out = read_tracks(&ids(3), fetch, cfg, far(), &send)
+            .await
+            .unwrap();
         assert_eq!(found(&out), 3);
         let w = waits.lock().unwrap();
-        assert!(!w.is_empty() && w.iter().all(|s| (1..=2).contains(s)), "{w:?}");
+        assert!(
+            !w.is_empty() && w.iter().all(|s| (1..=2).contains(s)),
+            "{w:?}"
+        );
     }
 
     #[tokio::test]
