@@ -1,7 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { DetailState } from "../state.slint";
-import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton, StatPill } from "../components/page_parts.slint";
+import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton, StatFlow } from "../components/page_parts.slint";
 import { DetailHeader } from "album.slint";
 
 // Sanatçı: kapaktan türetilen renkte başlık, popüler şarkılar, albümler, single'lar, benzer
@@ -26,14 +26,15 @@ export component ArtistPage inherits Rectangle {
     if DetailState.status == 1: AutoFlickable {
         content-height: body.preferred-height;
 
-        // Kapak renginde başlık ışığı (yalnız başlığın arkasında, aşağı doğru söner).
-        Rectangle {
+        // Kapak renginde başlık zemini: başlığı ve iki çip grubunu (dinleyici + senin dinlemen)
+        // birlikte sarar; çipler dar pencerede alt satıra insede alt kenar onların altında kalır.
+        tint := Rectangle {
             x: 0;
             y: 0;
             width: parent.width;
-            height: 340px;
+            height: body.y + head.y + head.height + Theme.sp-24;
             border-radius: Theme.r-panel;
-            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, DetailState.tint.with-alpha(0.32) 0%, DetailState.tint.with-alpha(0.10) 60%, DetailState.tint.with-alpha(0) 100%);
+            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, DetailState.tint.with-alpha(0.32) 0%, DetailState.tint.with-alpha(0.14) 60%, DetailState.tint.with-alpha(0.07) 100%);
             animate background { duration: Motion.slow; easing: Motion.ease; }
         }
 
@@ -44,18 +45,17 @@ export component ArtistPage inherits Rectangle {
             padding-bottom: Theme.sp-32;
             spacing: Theme.sp-16;
 
-            DetailHeader {
-                compact: root.compact;
+            head := VerticalLayout {
+                spacing: Theme.sp-8;
+                DetailHeader {
+                    compact: root.compact;
+                }
+                if DetailState.audience.length > 0: StatFlow { chips: DetailState.audience; }
+                if DetailState.personal.length > 0: StatFlow { chips: DetailState.personal; }
             }
 
-            if DetailState.audience.length > 0: HorizontalLayout {
-                spacing: Theme.sp-8;
-                for c in DetailState.audience: StatPill { chip: c; }
-            }
-            if DetailState.personal.length > 0: HorizontalLayout {
-                spacing: Theme.sp-8;
-                for c in DetailState.personal: StatPill { chip: c; }
-            }
+            // Başlık zemininin alt dolgusu (zeminin dışında, şarkı listesinden önce).
+            Rectangle { height: Theme.sp-8; }
 
             if DetailState.tracks.length > 0: SectionTitle {
                 text: "Popüler şarkılar";

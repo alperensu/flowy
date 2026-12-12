@@ -559,9 +559,10 @@ fn default_name() -> String {
     let mut date = SYSTEMTIME::default();
     // SAFETY: GetLocalTime geçerli yerel SYSTEMTIME değişkenini doldurur.
     unsafe { GetLocalTime(&mut date) };
-    format!(
-        "Spotify aktarımı {:02}.{:02}.{}",
-        date.wDay, date.wMonth, date.wYear
+    flowy_app::pages::import::pasted_list_name(
+        u32::from(date.wDay),
+        u32::from(date.wMonth),
+        i32::from(date.wYear),
     )
 }
 

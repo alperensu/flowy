@@ -1,4 +1,16 @@
 fn main() {
+    // Yalnız testlerin kullandığı başsız görsel koşum (ui/visual_harness.slint). Ayrı dosya olarak
+    // derlenir ve yalnız testte `include!` ile alınır; üretim ikilisine girmez. Slint'in
+    // `SLINT_INCLUDE_GENERATED` ayarı son derlemeye bakar, bu yüzden uygulama arayüzü SONRA derlenir.
+    if std::env::var("PROFILE").as_deref() != Ok("release") {
+        slint_build::compile_with_config(
+            "ui/visual_harness.slint",
+            slint_build::CompilerConfiguration::new()
+                .with_style("fluent-dark".into())
+                .with_debug_info(true),
+        )
+        .expect("Slint görsel koşumu derlenemedi");
+    }
     slint_build::compile_with_config(
         "ui/app.slint",
         // Hata ayıklama kurulumunda öğe sorgulama (başsız arayüz testleri) için hata ayıklama bilgisi.

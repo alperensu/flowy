@@ -45,3 +45,13 @@ fn header_shadow_and_tint_gradient_are_off_in_light_mode() {
     assert!(ALBUM.contains("drop-shadow-blur: Theme.lite ? 0px : 24px;"));
     assert!(ARTIST.contains("background: Theme.lite ? DetailState.tint.with-alpha(0.14) :"));
 }
+
+#[test]
+fn sidebar_thumbnails_skip_scale_and_round_clip_in_light_mode() {
+    const SIDEBAR: &str = include_str!("../ui/shell/sidebar.slint");
+    // Kenar çubuğu kapağı hafif modda ölçeklenmez; yalnız yuvarlak (sanatçı) kapak kırpılır.
+    assert!(SIDEBAR.contains("transform-scale: Theme.lite ? 1.0 :"));
+    assert!(SIDEBAR.contains("clip: !Theme.lite || root.item.kind == \"artist\";"));
+    // Şarkı satırı kapağının üzerine gelme yakınlaşması da hafif modda kapalı.
+    assert!(PAGE_PARTS.contains("transform-scale: root.hot && !Theme.lite ? 1.08 : 1.0;"));
+}

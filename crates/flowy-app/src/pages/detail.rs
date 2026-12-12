@@ -106,18 +106,23 @@ impl ArtistStatsVm {
             label: label.into(),
             value,
         };
-        let audience = vec![
-            chip(
-                "YouTube · abone",
-                Some(audience_text(self.youtube_subscribers)),
-            ),
-            chip("Spotify · aylık dinleyici", self.spotify.map(audience_text)),
-            chip(
-                "Flowy · bu ay (tüm dinleyiciler)",
-                self.flowy_month
-                    .map(|n| n.map_or_else(|| "—".into(), grouped_count)),
-            ),
-        ];
+        let mut audience = vec![chip(
+            "YouTube · abone",
+            Some(audience_text(self.youtube_subscribers)),
+        )];
+        // Spotify sayısı bulunamadıysa (güvenilir eşleşme yok ya da istek başarısız) çip
+        // gösterilmez: "—" bir bilgi vermez. Yüklenirken iskelet olarak kalır.
+        if self.spotify != Some(None) {
+            audience.push(chip(
+                "Spotify · aylık dinleyici",
+                self.spotify.map(audience_text),
+            ));
+        }
+        audience.push(chip(
+            "Flowy · bu ay (tüm dinleyiciler)",
+            self.flowy_month
+                .map(|n| n.map_or_else(|| "—".into(), grouped_count)),
+        ));
         let mut personal = vec![chip(
             "Senin dinlemen · son 30 gün",
             self.personal
@@ -339,12 +344,11 @@ pub fn playlist_vm(p: &Playlist) -> DetailVm {
     }
 }
 
-/// Yerel liste veya beğenilenler: kapak ilk şarkınınki.
+/// Yerel liste, beğenilenler ya da indirilmiş koleksiyonun yerel kaydı: kapak ilk dört farklı
+/// albüm kapağından mozaik (dörtten azsa ilk şarkınınki). Beğenilenlerin kapağı arayüzde
+/// çizilen kalp karosudur (adres boş).
 pub fn local_vm(eyebrow: &str, title: &str, tracks: Vec<Track>) -> DetailVm {
-    let art_url = tracks
-        .first()
-        .map(|t| large_art_url(&t.thumbnails))
-        .unwrap_or_default();
+    let art_url = super::mosaic_art_url(&tracks, super::LARGE_ART_PX);
     DetailVm {
         eyebrow: eyebrow.into(),
         title: title.into(),
@@ -426,8 +430,9 @@ mod audience_tests {
         };
         let (audience, personal) = vm.chips();
         let values: Vec<_> = audience.iter().map(|c| c.value.clone().unwrap()).collect();
-        assert_eq!(values, ["1,2 Mn", "—", "12.345"]);
-        assert!(audience[2].label.starts_with("Flowy · bu ay"));
+        // Spotify sayısı bulunamadı: çip gizlenir.
+        assert_eq!(values, ["1,2 Mn", "12.345"]);
+        assert!(audience[1].label.starts_with("Flowy · bu ay"));
         assert_eq!(personal.len(), 2);
         assert!(personal.iter().all(|c| c.label.starts_with("Senin")));
         assert_eq!(personal[0].value.as_deref(), Some("7"));

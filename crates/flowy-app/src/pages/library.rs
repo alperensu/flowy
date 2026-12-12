@@ -74,6 +74,8 @@ pub struct LibraryInput<'a> {
     pub sort: LibrarySort,
     /// Açık klasör (yalnız o klasörün listeleri).
     pub folder: Option<i64>,
+    /// Yerel liste kapakları (mozaik adresi, `pages::mosaic_art_url`); yoksa simge.
+    pub covers: &'a HashMap<i64, String>,
 }
 
 fn card(
@@ -111,7 +113,7 @@ pub fn liked_card(count: usize) -> CardItem {
     )
 }
 
-pub fn local_card(p: &LocalPlaylist, pinned: bool) -> CardItem {
+pub fn local_card(p: &LocalPlaylist, pinned: bool, cover: &str) -> CardItem {
     let sub = if pinned {
         format!("Sabitlendi · {} şarkı", p.track_count)
     } else {
@@ -123,7 +125,7 @@ pub fn local_card(p: &LocalPlaylist, pinned: bool) -> CardItem {
         p.name.clone(),
         sub,
         false,
-        String::new(),
+        cover.to_string(),
     );
     c.pinned = pinned;
     c
@@ -230,7 +232,13 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
             .playlists
             .iter()
             .filter(|p| p.folder == Some(fid))
-            .map(|p| local_card(p, is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string())))
+            .map(|p| {
+                local_card(
+                    p,
+                    is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()),
+                    inp.covers.get(&p.id).map_or("", String::as_str),
+                )
+            })
             .collect();
     }
     let lists = || {
@@ -255,7 +263,13 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
             inp.playlists
                 .iter()
                 .filter(|p| p.folder.is_none())
-                .map(|p| local_card(p, is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()))),
+                .map(|p| {
+                    local_card(
+                        p,
+                        is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()),
+                        inp.covers.get(&p.id).map_or("", String::as_str),
+                    )
+                }),
         );
         v
     };

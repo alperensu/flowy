@@ -1594,6 +1594,22 @@ pub fn clipboard_acceptable(ui: &AppWindow) -> bool {
     clipboard_allowed(s.get_open(), s.get_step(), typed, waiting)
 }
 
+/// Yapıştırılan şarkılardan kurulan listenin varsayılan adı: "Spotify’dan aktarılan — 12.12.2026".
+pub fn pasted_list_name(day: u32, month: u32, year: i32) -> String {
+    format!("Spotify’dan aktarılan — {day:02}.{month:02}.{year}")
+}
+
+/// Kaynak değişince yazılı ad korunur mu: boş ya da yapıştırma varsayılanıysa hayır
+/// (kullanıcının kendi yazdığı ad korunur).
+pub fn keeps_name_on_new_source(name: &str, paste_default: &str) -> bool {
+    !name.trim().is_empty() && name != paste_default
+}
+
+fn pasted_default_name() -> SharedString {
+    let (d, m, y) = super::controller::today();
+    pasted_list_name(d, m, y).into()
+}
+
 pub fn show_clipboard(request: ClipboardImport, name: &str) {
     with_ctl(|c| c.show_clipboard(request, name));
 }
@@ -1908,6 +1924,10 @@ impl ImportCtl {
                 s.set_spotify_copied(false);
                 s.set_spotify_episodes(0);
                 s.set_name(SharedString::new());
+            } else if !keeps_name_on_new_source(&s.get_name(), &pasted_default_name()) {
+                // Yapıştırılan şarkıların tarihli adı başka bir kaynağa (ör. liste bağlantısı)
+                // taşınmaz: eşleştirme başlarken kaynağın kendi adı gelir.
+                s.set_name(SharedString::new());
             }
         }
         if change == UrlChange::Link {
@@ -2004,7 +2024,12 @@ impl ImportCtl {
                 .as_ref()
                 .map(|s| s.title.clone())
                 .unwrap_or_default();
-            let title = ui_text(&title);
+            // Yapıştırılan şarkılar: kaynak adı yerine tarihli varsayılan ad.
+            let title = if title == flowy_import::PASTED_TITLE {
+                pasted_default_name()
+            } else {
+                ui_text(&title)
+            };
             // Kullanıcının yazdığı ad yeniden eşleştirmede ezilmez.
             let cur = s.get_name();
             if cur.trim().is_empty() || cur == self.auto_name {
@@ -2324,6 +2349,17 @@ impl ImportCtl {
             _ => SharedString::new(),
         });
         s.set_retry(matches!(f.phase, Phase::Failed(_)) && f.source.is_some());
+        // Yapıştırılan Spotify şarkıları: liste adı eşleştirmeden önce sorulur (tarihli
+        // varsayılan, düzenlenebilir). Pano yolu (`spotify-copied`) kendi ad alanını gösterir.
+        let ask_name = f.phase.step() == 0
+            && !f.is_appending()
+            && f.pasted.is_some()
+            && f.shown_source()
+                .is_some_and(|src| src.kind == SourceKind::SpotifyTracks);
+        s.set_ask_name(ask_name);
+        if ask_name && s.get_name().trim().is_empty() {
+            s.set_name(pasted_default_name());
+        }
         match f.shown_source() {
             Some(src) => {
                 s.set_has_source(true);

@@ -577,6 +577,7 @@ fn library_filters() {
             art_url: String::new(),
         },
     );
+    let covers = HashMap::new();
     let input = |filter, folder| LibraryInput {
         liked: &liked,
         playlists: &playlists,
@@ -586,6 +587,7 @@ fn library_filters() {
         filter,
         sort: LibrarySort::Recent,
         folder,
+        covers: &covers,
     };
     let lists = library_cards(&input(LibraryFilter::Lists, None));
     let kinds: Vec<_> = lists.iter().map(|c| c.kind.to_string()).collect();
@@ -675,4 +677,97 @@ fn plain_lyrics_split_and_capped() {
     let huge = "ğ".repeat(PLAIN_LYRICS_MAX_BYTES);
     let total: usize = plain_lyric_lines(&huge).iter().map(|s| s.len()).sum();
     assert!(total <= PLAIN_LYRICS_MAX_BYTES);
+}
+
+/// Albüm kimliği ve kapak adresi verilen örnek şarkı (mozaik testleri).
+fn album_track(id: &str, album: &str, cover: &str) -> Track {
+    Track {
+        album: Some(AlbumRef {
+            id: album.into(),
+            name: album.into(),
+        }),
+        thumbnails: vec![Thumbnail {
+            url: format!("https://i.ytimg.com/{cover}.jpg"),
+            width: 120,
+            height: 120,
+        }],
+        ..track(id, id)
+    }
+}
+
+#[test]
+fn mosaic_uses_first_four_distinct_album_covers() {
+    use flowy_app::images::parse_mosaic;
+    use flowy_app::pages::{CARD_ART_PX, mosaic_art_url};
+    let tracks = vec![
+        album_track("1", "A", "a"),
+        album_track("2", "A", "a2"), // aynı albüm: atlanır
+        album_track("3", "B", "b"),
+        album_track("4", "C", "a"), // aynı kapak: atlanır
+        album_track("5", "D", "d"),
+        album_track("6", "E", "e"),
+        album_track("7", "F", "f"),
+    ];
+    let key = mosaic_art_url(&tracks, CARD_ART_PX);
+    let (px, urls) = parse_mosaic(&key).expect("mozaik");
+    assert_eq!(px, CARD_ART_PX);
+    let names: Vec<_> = urls
+        .iter()
+        .map(|u| {
+            u.trim_start_matches("https://i.ytimg.com/")
+                .trim_end_matches(".jpg")
+        })
+        .collect();
+    assert_eq!(names, ["a", "b", "d", "e"]);
+    // İlk şarkılar değişince adres de değişir (önbellek kendiliğinden geçersizleşir).
+    let mut moved = tracks.clone();
+    moved.swap(0, 2);
+    assert_ne!(mosaic_art_url(&moved, CARD_ART_PX), key);
+}
+
+#[test]
+fn mosaic_falls_back_to_one_cover_and_empty() {
+    use flowy_app::images::parse_mosaic;
+    use flowy_app::pages::{ROW_ART_PX, mosaic_art_url};
+    let three = vec![
+        album_track("1", "A", "a"),
+        album_track("2", "B", "b"),
+        album_track("3", "C", "c"),
+    ];
+    let key = mosaic_art_url(&three, ROW_ART_PX);
+    let (_, urls) = parse_mosaic(&key).expect("tek parça");
+    assert_eq!(urls, ["https://i.ytimg.com/a.jpg"]);
+    // Kapaksız şarkılar ve boş liste: adres yok (simge gösterilir).
+    let bare = Track {
+        thumbnails: vec![],
+        ..album_track("9", "Z", "z")
+    };
+    assert!(mosaic_art_url(&[bare], ROW_ART_PX).is_empty());
+    assert!(mosaic_art_url(&[], ROW_ART_PX).is_empty());
+}
+
+#[test]
+fn pasted_list_default_name_has_the_date() {
+    assert_eq!(
+        flowy_app::pages::import::pasted_list_name(3, 7, 2026),
+        "Spotify’dan aktarılan — 03.07.2026"
+    );
+}
+
+#[test]
+fn liked_sidebar_subtitle() {
+    assert_eq!(
+        flowy_app::bridge::liked_subtitle(Some(214)),
+        "Çalma listesi • 214 şarkı"
+    );
+    assert_eq!(flowy_app::bridge::liked_subtitle(None), "Çalma listesi");
+}
+
+#[test]
+fn paste_default_name_does_not_follow_a_new_source() {
+    use flowy_app::pages::import::{keeps_name_on_new_source, pasted_list_name};
+    let default = pasted_list_name(12, 12, 2026);
+    assert!(!keeps_name_on_new_source(&default, &default));
+    assert!(!keeps_name_on_new_source("  ", &default));
+    assert!(keeps_name_on_new_source("Yol listem", &default));
 }

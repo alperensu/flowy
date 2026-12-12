@@ -160,6 +160,10 @@ export component EmptyState inherits VerticalLayout {
     spacing: Theme.sp-12;
     padding: Theme.sp-32;
 
+    // Girişte simge büyüyerek, metinler sırayla belirir (hareket kapalıyken anında).
+    property <bool> shown: Motion.level == 0;
+    init => { root.shown = true; }
+
     HorizontalLayout {
         alignment: center;
         Rectangle {
@@ -167,9 +171,13 @@ export component EmptyState inherits VerticalLayout {
             height: 56px;
             border-radius: 28px;
             background: #ffffff0d;
+            opacity: root.shown ? 1 : 0;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            property <float> grow: root.shown ? 1 : 0.8;
+            animate grow { duration: Motion.slow; easing: Motion.spring; }
             // Hafif nefes: yalnız ortam hareketi açıkken (Dengeli ve üstü) saat okunur.
             property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
-            transform-scale: 1 + 0.045 * (self.breath - 0.5) * 2;
+            transform-scale: self.grow * (1 + 0.045 * (self.breath - 0.5) * 2);
             Rectangle {
                 width: 100%;
                 height: 100%;
@@ -194,6 +202,8 @@ export component EmptyState inherits VerticalLayout {
         color: Theme.text;
         horizontal-alignment: center;
         wrap: word-wrap;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { delay: Motion.stagger * 3; duration: Motion.base; easing: Motion.enter; }
     }
     if root.body != "": Text {
         text: root.body;
@@ -201,11 +211,15 @@ export component EmptyState inherits VerticalLayout {
         color: Theme.text-2;
         horizontal-alignment: center;
         wrap: word-wrap;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { delay: Motion.stagger * 6; duration: Motion.base; easing: Motion.enter; }
     }
     if root.action != "": HorizontalLayout {
         alignment: center;
         padding-top: Theme.sp-4;
         PillButton {
+            opacity: root.shown ? 1 : 0;
+            animate opacity { delay: Motion.stagger * 9; duration: Motion.base; easing: Motion.enter; }
             text: root.action;
             clicked => { root.act(); }
         }
@@ -301,6 +315,23 @@ export component StatPill inherits Rectangle {
     }
 }
 
+// Çip grubu: genişliğe göre 3, 2 ya da 1 sütun; sığmayan çip alt satıra iner (kırpılmaz).
+export component StatFlow inherits Rectangle {
+    in property <[StatChip]> chips;
+    property <length> gap: Theme.sp-8;
+    property <int> cols: max(1, min(3, floor((self.width + root.gap) / (190px + root.gap))));
+    property <int> rows: ceil(root.chips.length / root.cols);
+    property <length> cell-w: min(260px, (self.width - (root.cols - 1) * root.gap) / root.cols);
+    height: root.rows * 56px + max(0, root.rows - 1) * root.gap;
+
+    for c[i] in root.chips: StatPill {
+        chip: c;
+        x: mod(i, root.cols) * (root.cell-w + root.gap);
+        y: floor(i / root.cols) * (56px + root.gap);
+        width: root.cell-w;
+    }
+}
+
 // Detay sayfası yüklenirken: başlık (kapak + satırlar) ve 6 şarkı satırı iskeleti.
 export component DetailSkeleton inherits VerticalLayout {
     in property <bool> round: false;
@@ -360,6 +391,7 @@ export component ArtCard inherits Card {
     title: root.item.title;
     subtitle: root.item.subtitle;
     round-cover: root.item.round;
+    liked-tile: root.item.kind == "liked";
     play-hint: root.item.kind == "track";
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
@@ -546,6 +578,8 @@ export component TableHeader inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
+        // İndirme simgesi yuvası (satırla aynı genişlik).
+        Rectangle { width: 16px; }
         Rectangle { width: 32px; }
         Rectangle {
             width: 44px;
@@ -678,7 +712,10 @@ export component TrackTableRow inherits Rectangle {
             }
         }
 
+    // Üzerine gelince içerik 1 px kalkar (ucuz kaydırma; hareket kapalıyken anında).
     Rectangle {
+    y: root.hot ? -1px : 0px;
+    animate y { duration: Motion.fast; easing: Motion.ease; }
     opacity: root.dimmed ? 0.4 : 1;
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
@@ -724,6 +761,9 @@ export component TrackTableRow inherits Rectangle {
                 image-fit: ImageFit.cover;
                 opacity: self.source.width > 0 ? 1 : 0;
                 animate opacity { duration: Motion.base; easing: Motion.ease; }
+                // Üzerine gelince kapak hafifçe yakınlaşır (hafif modda görüntü ölçeklenmez).
+                transform-scale: root.hot && !Theme.lite ? 1.08 : 1.0;
+                animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
         }
 
@@ -797,8 +837,9 @@ export component TrackTableRow inherits Rectangle {
             overflow: elide;
         }
 
-        // İndirme durumu: iniyor (halka), indirildi (onay), duraklatıldı, hata.
-        if root.track.dl != 0: Rectangle {
+        // İndirme durumu: iniyor (halka), indirildi (onay), duraklatıldı, hata. Yuva her satırda
+        // ayrılır (başlıkta da): simge olsa da olmasa da Albüm ve Dinlenme sütunları kaymaz.
+        Rectangle {
             width: 16px;
             accessible-role: none;
             if root.track.dl == 1: ProgressRing {

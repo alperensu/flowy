@@ -1,0 +1,531 @@
+//! Görsel paket: başsız (yazılım çizicili) Slint testi, pencere açılmaz, gerçek kullanıcı verisi
+//! okunmaz. Şarkı tablosunda sütunlar indirme simgesinden bağımsız hizalı; sanatçı başlığının
+//! zemini bütün çipleri sarar; kenar çubuğu, çalar çubuğu, aktarma ve menü çizilebilir.
+//! `FLOWY_RENDER_DIR` verilirse her ekranın PNG'si oraya yazılır.
+
+use std::rc::Rc;
+
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
+use image::RgbaImage;
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::{
+    Color, ComponentHandle, Image, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
+    SharedString, VecModel,
+};
+
+// Koşum build.rs'te ayrıca derlenir (üretim ikilisine girmez).
+include!(concat!(env!("OUT_DIR"), "/visual_harness.rs"));
+
+struct TestPlatform(Rc<MinimalSoftwareWindow>);
+
+impl Platform for TestPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+/// Örnek kapak (test verisi): köşegen degrade ve ortada açık bir daire.
+fn cover_rgba(hue: u8) -> RgbaImage {
+    let base = [
+        [214, 92, 70],
+        [64, 132, 214],
+        [96, 186, 120],
+        [222, 180, 72],
+        [150, 92, 210],
+        [40, 40, 48],
+    ][usize::from(hue) % 6];
+    RgbaImage::from_fn(96, 96, |x, y| {
+        let t = (x + y) as f32 / 190.0;
+        let (dx, dy) = (x as f32 - 48.0, y as f32 - 48.0);
+        let ring = (dx * dx + dy * dy).sqrt() < 20.0;
+        let c = |v: u8| {
+            let v = f32::from(v) * (0.55 + 0.6 * t);
+            if ring {
+                (v * 0.5 + 120.0).min(255.0)
+            } else {
+                v.min(255.0)
+            }
+        };
+        image::Rgba([c(base[0]) as u8, c(base[1]) as u8, c(base[2]) as u8, 255])
+    })
+}
+
+fn to_image(img: &RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        img.as_raw(),
+        img.width(),
+        img.height(),
+    ))
+}
+
+fn cover(hue: u8) -> Image {
+    to_image(&cover_rgba(hue))
+}
+
+/// Uygulamanın kendi birleştiricisiyle 2x2 mozaik.
+fn mosaic(hues: [u8; 4], side: u32) -> Image {
+    let tiles: Vec<RgbaImage> = hues.iter().map(|h| cover_rgba(*h)).collect();
+    let refs: Vec<&RgbaImage> = tiles.iter().collect();
+    to_image(&flowy_app::images::compose_mosaic(&refs, side))
+}
+
+fn rect(h: &ElementHandle) -> (f32, f32, f32, f32) {
+    let p = h.absolute_position();
+    let s = h.size();
+    (p.x, p.y, p.x + s.width, p.y + s.height)
+}
+
+fn by_label(ui: &VisualHarness, label: &str) -> Vec<ElementHandle> {
+    ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_accessible_label(label)
+        .find_all()
+}
+
+fn by_type(ui: &VisualHarness, name: &str) -> Vec<ElementHandle> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for h in ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_type_name(name)
+        .find_all()
+    {
+        let r = rect(&h);
+        if !seen.contains(&r) {
+            seen.push(r);
+            out.push(h);
+        }
+    }
+    out
+}
+
+fn by_id_suffix(ui: &VisualHarness, suffix: &'static str) -> Vec<ElementHandle> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for h in ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_predicate(move |h| h.id().is_some_and(|id| id.ends_with(suffix)))
+        .find_all()
+    {
+        let r = rect(&h);
+        if !seen.contains(&r) {
+            seen.push(r);
+            out.push(h);
+        }
+    }
+    out
+}
+
+fn render(window: &MinimalSoftwareWindow, w: u32, h: u32, name: &str) {
+    let mut buf = vec![Rgb8Pixel::default(); (w * h) as usize];
+    window.request_redraw();
+    window.draw_if_needed(|r| {
+        r.render(&mut buf, w as usize);
+    });
+    let Some(dir) = std::env::var("FLOWY_RENDER_DIR")
+        .ok()
+        .filter(|_| !name.is_empty())
+    else {
+        return;
+    };
+    let mut raw = Vec::with_capacity(buf.len() * 3);
+    for p in &buf {
+        raw.extend_from_slice(&[p.r, p.g, p.b]);
+    }
+    let img = image::RgbImage::from_raw(w, h, raw).expect("görüntü");
+    img.save(format!("{dir}/{name}.png"))
+        .expect("png yazılamadı");
+}
+
+fn link(name: &str) -> ArtistLink {
+    ArtistLink {
+        name: name.into(),
+        id: SharedString::new(),
+    }
+}
+
+/// Örnek satır (test verisi). `dl`: 0 yok, 1 iniyor, 2 indirildi, 4 hata.
+fn row(n: usize, title: &str, album: &str, plays: &str, dl: i32, hue: u8) -> TrackRow {
+    TrackRow {
+        key: format!("k{n}").into(),
+        number: n.to_string().into(),
+        title: title.into(),
+        artist: "Örnek Sanatçı".into(),
+        artists: model(vec![link("Örnek Sanatçı")]),
+        album: album.into(),
+        duration: format!("3:{:02}", n * 7).into(),
+        plays: plays.into(),
+        explicit: n == 3,
+        liked: n == 2,
+        art: cover(hue),
+        art_url: "x".into(),
+        dl,
+        dl_progress: 0.4,
+        dimmed: false,
+    }
+}
+
+fn sample_rows() -> Vec<TrackRow> {
+    vec![
+        row(1, "Gülümse", "HER ŞEYE RAĞMEN GÜLÜMSE", "11 Mn", 2, 0),
+        row(2, "Mendil", "Mendil 2.0", "1 Mn", 0, 1),
+        row(3, "Yanıyoruz", "Yanıyoruz", "101 Mn", 2, 2),
+        row(4, "Kalbin bana kaldı", "Kalbin bana kaldı", "37 Mn", 0, 3),
+        row(5, "HER GÜN AĞLADIM", "HER GÜN AĞLADIM", "27 Mn", 2, 4),
+        row(6, "salıncak", "BABA", "767 B", 1, 5),
+        row(7, "en derine", "Sağdan Sola 2.0", "399 B", 4, 0),
+        row(8, "Mümkünse", "Sonsuza Kadar", "606 B", 0, 1),
+    ]
+}
+
+fn chip(label: &str, value: &str) -> StatChip {
+    StatChip {
+        label: label.into(),
+        value: value.into(),
+        loading: false,
+    }
+}
+
+fn side_item(kind: &str, title: &str, sub: &str, art: Image, pinned: bool) -> SidebarItem {
+    SidebarItem {
+        kind: kind.into(),
+        id: format!("local:{title}").into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        art,
+        art_url: SharedString::new(),
+        pinned,
+        menu_id: "1".into(),
+    }
+}
+
+#[test]
+fn visual_pack_screens() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
+    let ui = VisualHarness::new().expect("pencere");
+    ui.show().expect("göster");
+    // Hareket kapalı: girişler anında, çizim belirlenimci.
+    ui.global::<Settings>().set_motion_level(0);
+
+    // --- 0: liste sayfası (indirilmiş ve indirilmemiş satırlar karışık) ---
+    let d = ui.global::<DetailState>();
+    d.set_kind("playlist".into());
+    d.set_status(1);
+    d.set_local(true);
+    d.set_selectable(true);
+    d.set_eyebrow("Çalma listen".into());
+    d.set_title("Spotify’dan aktarılan — 12.12.2026".into());
+    d.set_meta("8 şarkı · 27 dk".into());
+    d.set_art(mosaic([0, 1, 2, 3], 480));
+    d.set_has_art(true);
+    d.set_can_pin(true);
+    // Yerel listede açık olan düğmeler: akıllı karıştırma ve indirme (başlık satırı en geniş hali).
+    d.set_can_smart(true);
+    d.set_dl_visible(true);
+    d.set_dl_label("İndir".into());
+    d.set_has_album(true);
+    d.set_has_plays(true);
+    d.set_tracks(model(sample_rows()));
+    d.set_selected(model(vec![false; 8]));
+    ui.set_scene(0);
+    for width in [536u32, 760, 1012, 1652] {
+        window.set_size(PhysicalSize::new(width, 900));
+        render(&window, width, 900, "");
+        render(&window, width, 900, &format!("gorsel-liste-{width}"));
+        let ctx = format!("liste {width}px");
+        // Tablo başlığı hücreleri: "Başlık" ile aynı satırdakiler (sıralama çipindeki "Albüm" değil).
+        let title_head = by_label(&ui, "Başlık");
+        assert!(!title_head.is_empty(), "{ctx}: Başlık sütunu");
+        let th = rect(&title_head[0]);
+        let header_cell = |label: &str| -> Vec<(f32, f32, f32, f32)> {
+            let mut v: Vec<_> = by_label(&ui, label)
+                .iter()
+                .map(rect)
+                .filter(|r| ((r.1 + r.3) / 2.0 - (th.1 + th.3) / 2.0).abs() < 4.0)
+                .collect();
+            v.dedup();
+            v
+        };
+        if width < 760 {
+            // Dar sayfada Albüm ve Dinlenme sütunları gizli.
+            assert!(
+                header_cell("Albüm").is_empty(),
+                "{ctx}: albüm sütunu gizli olmalı"
+            );
+            continue;
+        }
+        let head = header_cell("Albüm");
+        assert_eq!(head.len(), 1, "{ctx}: Albüm başlığı");
+        let hx = head[0].0;
+        let plays_head = header_cell("Dinlenme");
+        assert_eq!(plays_head.len(), 1, "{ctx}: Dinlenme başlığı");
+        let pr = plays_head[0].2;
+        for r in sample_rows() {
+            let cells = by_label(&ui, r.album.as_str());
+            // Albüm adı başlıkla aynı olan satırlarda başlık metni de eşleşir: sütundakini seç.
+            let cell = cells
+                .iter()
+                .map(rect)
+                // Başlık sütunundaki aynı adlı şarkı adı değil, sağdaki albüm hücresi.
+                .filter(|c| c.1 > th.3 && c.3 - c.1 < 40.0 && c.0 > th.0 + 1.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap_or_else(|| panic!("{ctx}: albüm hücresi yok: {}", r.album));
+            assert!(
+                (cell.0 - hx).abs() < 0.5,
+                "{ctx}: '{}' albümü {} px'te, başlık {} px'te (dl={})",
+                r.album,
+                cell.0,
+                hx,
+                r.dl
+            );
+            let plays = by_label(&ui, r.plays.as_str());
+            assert!(!plays.is_empty(), "{ctx}: dinlenme hücresi yok");
+            let p = rect(&plays[0]);
+            assert!(
+                (p.2 - pr).abs() < 0.5,
+                "{ctx}: '{}' dinlenmesi {} px'te bitiyor, başlık {} px'te (dl={})",
+                r.plays,
+                p.2,
+                pr,
+                r.dl
+            );
+        }
+    }
+
+    // --- 1: sanatçı başlığı (zemin bütün çipleri sarar, dar genişlikte çipler alt satıra iner) ---
+    d.set_kind("artist".into());
+    d.set_local(false);
+    d.set_selectable(false);
+    d.set_eyebrow("Sanatçı".into());
+    d.set_title("BEGE".into());
+    d.set_meta(SharedString::new());
+    d.set_art(cover(5));
+    d.set_tint(Color::from_rgb_u8(70, 110, 120));
+    d.set_can_radio(true);
+    d.set_audience(model(vec![
+        chip("YouTube · abone", "59 B"),
+        chip("Flowy · bu ay (tüm dinleyiciler)", "7"),
+    ]));
+    d.set_personal(model(vec![
+        chip("Senin dinlemen · son 30 gün", "11"),
+        chip("Senin en çok dinlediğin şarkı · son 90 gün", "Harman"),
+        chip("İlk dinlemen", "12 Aralık 2026"),
+    ]));
+    d.set_tracks(model(sample_rows()[..5].to_vec()));
+    ui.set_scene(1);
+    for width in [536u32, 1012, 1652] {
+        window.set_size(PhysicalSize::new(width, 900));
+        render(&window, width, 900, "");
+        render(&window, width, 900, &format!("gorsel-sanatci-{width}"));
+        let ctx = format!("sanatçı {width}px");
+        let tint = by_id_suffix(&ui, "::tint");
+        assert_eq!(tint.len(), 1, "{ctx}: başlık zemini");
+        let t = rect(&tint[0]);
+        let pills = by_type(&ui, "StatPill");
+        assert_eq!(pills.len(), 5, "{ctx}: beş çip");
+        for p in &pills {
+            let p = rect(p);
+            assert!(
+                p.3 + 12.0 <= t.3 && p.0 >= t.0 && p.2 <= t.2 + 0.5,
+                "{ctx}: çip ({p:?}) zeminin ({t:?}) dışında"
+            );
+        }
+    }
+
+    // --- 2: kenar çubuğu (geniş ve dar ray) ---
+    let app = ui.global::<AppState>();
+    let pinned = vec![
+        side_item(
+            "liked",
+            "Beğenilen şarkılar",
+            "Çalma listesi • 214 şarkı",
+            Image::default(),
+            true,
+        ),
+        side_item(
+            "playlist",
+            "16. Çalma Listem",
+            "Çalma listesi • 42 şarkı",
+            mosaic([0, 2, 4, 1], 96),
+            true,
+        ),
+        side_item("artist", "Godelieve", "Sanatçı", cover(3), true),
+    ];
+    let lists = vec![
+        side_item(
+            "playlist",
+            "laubali",
+            "Çalma listesi • 18 şarkı",
+            mosaic([3, 5, 1, 2], 96),
+            false,
+        ),
+        side_item(
+            "playlist",
+            "Spotify’dan aktarılan — 12.12.2026",
+            "Çalma listesi • 3 şarkı",
+            cover(4),
+            false,
+        ),
+        side_item(
+            "playlist",
+            "Boş liste",
+            "Çalma listesi • 0 şarkı",
+            Image::default(),
+            false,
+        ),
+    ];
+    app.set_library(model(pinned.iter().chain(&lists).cloned().collect()));
+    app.set_page(Page::Playlist);
+    app.set_route_id("local:16. Çalma Listem".into());
+    ui.set_scene(2);
+    for (w, name) in [(232.0f32, "gorsel-kenar-genis"), (68.0, "gorsel-kenar-dar")] {
+        ui.set_side_w(w);
+        let width = w as u32 + 200;
+        window.set_size(PhysicalSize::new(width, 800));
+        render(&window, width, 800, "");
+        render(&window, width, 800, name);
+        let rows = by_type(&ui, "LibraryRow");
+        assert_eq!(rows.len(), 6, "{name}: satır sayısı");
+        for r in &rows {
+            let r = rect(r);
+            assert!(
+                r.2 <= w + 12.0 + 0.5,
+                "{name}: satır kenar çubuğundan taşıyor ({r:?})"
+            );
+        }
+    }
+    // Alçak pencere (en küçük 600 px), 4 sabitlenen + çok liste: alt düğmeler pencerede kalır,
+    // kitaplık kendi içinde kayar.
+    let mut many = pinned.clone();
+    many.push(side_item(
+        "album",
+        "Gülümse",
+        "Albüm • Sezen Aksu",
+        cover(1),
+        true,
+    ));
+    for i in 0..9 {
+        many.push(side_item(
+            "playlist",
+            &format!("Liste {i}"),
+            "Çalma listesi • 9 şarkı",
+            mosaic([i % 6, (i + 1) % 6, (i + 2) % 6, (i + 3) % 6], 96),
+            false,
+        ));
+    }
+    app.set_library(model(many));
+    for (w, name) in [
+        (232.0f32, "gorsel-kenar-alcak-genis"),
+        (68.0, "gorsel-kenar-alcak-dar"),
+    ] {
+        ui.set_side_w(w);
+        let width = w as u32 + 200;
+        window.set_size(PhysicalSize::new(width, 600));
+        render(&window, width, 600, "");
+        render(&window, width, 600, name);
+        let settings = by_label(&ui, "Ayarlar");
+        assert!(!settings.is_empty(), "{name}: Ayarlar düğmesi");
+        let s = rect(&settings[0]);
+        assert!(
+            s.3 <= 600.0 - 12.0 + 0.5,
+            "{name}: Ayarlar pencereden taştı ({s:?})"
+        );
+    }
+    app.set_library(model(pinned.iter().chain(&lists).cloned().collect()));
+
+    // Hafif mod: kırpma ve ölçek kapalıyken de satırlar düzgün.
+    ui.global::<Settings>().set_light_mode(true);
+    ui.set_side_w(232.0);
+    window.set_size(PhysicalSize::new(432, 800));
+    render(&window, 432, 800, "");
+    render(&window, 432, 800, "gorsel-kenar-hafif");
+    ui.global::<Settings>().set_light_mode(false);
+
+    // --- 3: çalar çubuğu (karıştır açık, tek şarkı tekrarı "1" rozeti) ---
+    app.set_now(NowPlayingView {
+        has_track: true,
+        track_key: "k1".into(),
+        title: "güzel iddialar".into(),
+        artist: "Tetha, juqii, Soylu".into(),
+        artists: model(vec![link("Tetha"), link("juqii"), link("Soylu")]),
+        liked: true,
+        playing: true,
+        shuffle: true,
+        repeat: 2,
+        volume: 0.6,
+        duration_ms: 127_000,
+        duration_text: "2:07".into(),
+        ..Default::default()
+    });
+    app.set_cover(cover(2));
+    app.set_has_cover(true);
+    app.set_volume(0.6);
+    app.set_position_ms(92_000);
+    app.set_position_text("1:32".into());
+    ui.set_scene(3);
+    for width in [640u32, 1280, 1920] {
+        window.set_size(PhysicalSize::new(width, 120));
+        render(&window, width, 120, "");
+        render(&window, width, 120, &format!("gorsel-calar-{width}"));
+        let modes = by_type(&ui, "ModeButton");
+        assert_eq!(modes.len(), 2, "çalar {width}px: karıştır ve tekrar");
+        assert!(modes.iter().all(|m| m.accessible_checked() == Some(true)));
+    }
+
+    // --- 4: aktarma, yapıştırılan şarkılar: liste adı eşleştirmeden önce sorulur ---
+    let im = ui.global::<ImportState>();
+    im.set_open(true);
+    im.set_step(0);
+    im.set_text("12 Spotify şarkı bağlantısı".into());
+    im.set_has_source(true);
+    im.set_src_kind("Spotify şarkıları".into());
+    im.set_src_title("Spotify’dan yapıştırılanlar".into());
+    im.set_src_meta("12 şarkı".into());
+    im.set_src_spotify(true);
+    im.set_ask_name(true);
+    im.set_name("Spotify’dan aktarılan — 12.12.2026".into());
+    ui.set_scene(4);
+    for width in [640u32, 1280] {
+        window.set_size(PhysicalSize::new(width, 720));
+        render(&window, width, 720, "");
+        render(&window, width, 720, &format!("gorsel-aktarma-{width}"));
+        assert!(
+            !by_label(&ui, "Liste adı").is_empty(),
+            "aktarma {width}px: ad alanı görünmeli"
+        );
+    }
+
+    // --- 5: bağlam menüsü ve boş durum ---
+    let menu = ui.global::<MenuState>();
+    menu.set_title("16. Çalma Listem".into());
+    menu.set_x(320.0);
+    menu.set_y(120.0);
+    let entry = |label: &str, icon: &str, group: i32, danger: bool| MenuEntry {
+        label: label.into(),
+        action: 0,
+        enabled: true,
+        icon: icon.into(),
+        group,
+        danger,
+    };
+    menu.set_entries(model(vec![
+        entry("Sabitlemeyi kaldır", "pin-off", 0, false),
+        entry("Yeniden adlandır", "pencil", 0, false),
+        entry("Klasöre taşı", "folder", 0, false),
+        entry("Sil", "trash-2", 1, true),
+    ]));
+    ui.set_scene(5);
+    window.set_size(PhysicalSize::new(1012, 600));
+    render(&window, 1012, 600, "");
+    render(&window, 1012, 600, "gorsel-menu-bos");
+    assert!(
+        !by_label(&ui, "Yeniden adlandır").is_empty(),
+        "menüde yeniden adlandır"
+    );
+}

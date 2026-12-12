@@ -1,7 +1,8 @@
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
-import { AppState, Page, SidebarItem, FeedbackState } from "../state.slint";
+import { AppState, Page, SidebarItem, FeedbackState, Pages, MenuState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
+import { LikedTile } from "../components/cards.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
@@ -73,45 +74,176 @@ component SectionLabel inherits Text {
     color: Theme.text-3;
 }
 
-component LibraryRow inherits Rectangle {
+// Kitaplık satırı (Spotify kitaplığı gibi): 48 px kapak, ad ve "Çalma listesi • 12 şarkı".
+// Sabitlenmişte alt satırın başında küçük raptiye. Dar rayda yalnız kapak (40 px).
+component LibraryRowBody inherits Rectangle {
     in property <SidebarItem> item;
     in property <bool> active;
+    in property <bool> compact;
     callback clicked;
+    property <length> thumb: root.compact ? 40px : 48px;
 
-    height: 32px;
+    height: root.thumb + 12px;
     border-radius: 8px;
-    background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
+    background: root.active ? Theme.pressed : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent));
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
-    accessible-label: root.item.title;
+    accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? ", sabitlendi" : "");
     accessible-action-default => { root.clicked(); }
 
-    Image {
-        x: 12px;
-        width: 16px;
-        height: 16px;
-        source: root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
-        colorize: root.item.kind == "liked" ? Theme.accent : Theme.text-3;
+    init => { root.want(); }
+    changed item => { root.want(); }
+    function want() {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art-sticky(root.item.art-url, 96);
+        }
     }
 
-    Text {
-        x: 40px;
-        width: root.width - 48px;
-        text: root.item.title;
-        font-family: Theme.font-text;
-        font-size: Theme.fs-13;
-        color: root.active ? Theme.text : Theme.text-2;
-        vertical-alignment: center;
-        overflow: elide;
+    // Etkin satır göstergesi: vurgu renginde ince çubuk, büyüyerek belirir.
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        height: root.active ? root.thumb * 0.5 : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        opacity: root.active ? 1 : 0;
+        animate height { duration: Motion.base; easing: Motion.spring; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    }
+
+    art := Rectangle {
+        // Dar rayda kapak sağa yaslanır: soldaki etkin çubuğa yer kalır.
+        x: root.compact ? root.width - root.thumb : 6px;
+        animate x { duration: Motion.base; easing: Motion.ease; }
+        width: root.thumb;
+        height: root.thumb;
+        // Basınca kapak hafifçe çöker, bırakınca yayla oturur. Hafif modda görüntü ölçeklenmez.
+        transform-scale: Theme.lite ? 1.0 : (ta.pressed ? 0.94 : (ta.has-hover ? 1.03 : 1.0));
+        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+
+        if root.item.kind == "liked": LikedTile {
+            width: 100%;
+            height: 100%;
+            border-radius: 4px;
+        }
+        if root.item.kind != "liked": Rectangle {
+            border-radius: root.item.kind == "artist" ? self.width / 2 : 4px;
+            // Hafif modda köşeler görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
+            clip: !Theme.lite || root.item.kind == "artist";
+            background: #ffffff12;
+            if root.item.art.width == 0: Image {
+                width: 45%;
+                height: 45%;
+                source: root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/music-2.svg");
+                colorize: Theme.text-3;
+            }
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.art;
+                image-fit: ImageFit.cover;
+                opacity: self.source.width > 0 ? 1 : 0;
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
+            }
+        }
+    }
+
+    if !root.compact: VerticalLayout {
+        x: art.x + root.thumb + 12px;
+        width: root.width - self.x - 8px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.item.title;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-13;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.accent : Theme.text;
+            animate color { duration: Motion.fast; easing: Motion.ease; }
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            if root.item.pinned: Image {
+                y: (parent.height - self.height) / 2;
+                width: 12px;
+                height: 12px;
+                source: @image-url("../icons/pin.svg");
+                colorize: Theme.accent;
+                accessible-role: none;
+            }
+            Text {
+                text: root.item.subtitle;
+                font-family: Theme.font-text;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
     }
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.open-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
     KeyFocus {
         radius: 8px;
+        has-menu: true;
         activate => { root.clicked(); }
+        menu => {
+            MenuState.keyboard = true;
+            root.open-menu(self.absolute-position.x + 16px, self.absolute-position.y + self.height);
+        }
+    }
+
+    // Sağ tık: kütüphane kartıyla aynı menü (sabitle, yeniden adlandır, klasöre taşı, sil).
+    function open-menu(x: length, y: length) {
+        if root.item.kind == "liked" {
+            return;
+        }
+        MenuState.keyboard = false;
+        Pages.card-menu({
+            kind: root.item.kind == "playlist" ? "local" : root.item.kind,
+            id: root.item.menu-id,
+            title: root.item.title,
+            subtitle: root.item.subtitle,
+            round: root.item.kind == "artist",
+            art-url: "",
+            pinned: root.item.pinned,
+        }, x, y);
+    }
+}
+
+// Kitaplık satırı; `gap` sabitlenenlerden sonraki ilk satırın üstüne ince ayırıcı koyar.
+component LibraryRow inherits Rectangle {
+    in property <SidebarItem> item;
+    in property <bool> active;
+    in property <bool> compact;
+    in property <bool> gap;
+    callback clicked;
+    property <length> gap-h: root.gap ? 13px : 0px;
+    height: body.height + root.gap-h;
+
+    if root.gap: Rectangle {
+        x: 8px;
+        y: 6px;
+        width: root.width - 16px;
+        height: 1px;
+        background: #ffffff14;
+    }
+    body := LibraryRowBody {
+        y: root.gap-h;
+        width: root.width;
+        item: root.item;
+        active: root.active;
+        compact: root.compact;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -199,18 +331,30 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.library, ""); }
         }
 
-        if !root.compact: VerticalLayout {
-            spacing: Theme.sp-4;
-            vertical-stretch: 1;
+        Rectangle { height: root.compact ? Theme.sp-8 : Theme.sp-16; }
 
-            Rectangle { height: Theme.sp-16; }
-
-            if AppState.pinned.length > 0: SectionLabel {
-                text: "Sabitlenenler";
-                horizontal-alignment: left;
+        // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
+        if !root.compact: HorizontalLayout {
+            SectionLabel {
+                text: "Kitaplığın";
+                horizontal-stretch: 1;
+                vertical-alignment: center;
             }
-            for item in AppState.pinned: LibraryRow {
+            IconButton {
+                width: 24px;
+                height: 24px;
+                icon: @image-url("../icons/import.svg");
+                icon-size: 14px;
+                label: "Liste aktar";
+                clicked => { ImportState.show(""); }
+            }
+        }
+        ListView {
+            vertical-stretch: 1;
+            for item[i] in AppState.library: LibraryRow {
                 item: item;
+                compact: root.compact;
+                gap: i > 0 && !item.pinned && AppState.library[i - 1].pinned;
                 active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
@@ -222,42 +366,15 @@ export component Sidebar inherits GlassPanel {
                     }
                 }
             }
-            if AppState.pinned.length > 0: Rectangle { height: Theme.sp-12; }
-
-            HorizontalLayout {
-                SectionLabel {
-                    text: "Çalma listelerin";
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                }
-                IconButton {
-                    width: 24px;
-                    height: 24px;
-                    icon: @image-url("../icons/import.svg");
-                    icon-size: 14px;
-                    label: "Liste aktar";
-                    clicked => { ImportState.show(""); }
-                }
-            }
-            if AppState.playlists.length == 0: Text {
-                text: "Henüz çalma listen yok";
-                font-family: Theme.font-text;
-                font-size: Theme.fs-12;
-                color: Theme.text-3;
-                height: 32px;
-                vertical-alignment: center;
-            }
-            ListView {
-                vertical-stretch: 1;
-                for item in AppState.playlists: LibraryRow {
-                    item: item;
-                    active: AppState.page == Page.playlist && AppState.route-id == item.id;
-                    clicked => { AppState.navigate(Page.playlist, item.id); }
-                }
-            }
         }
-
-        if root.compact: Rectangle { vertical-stretch: 1; }
+        if !root.compact && AppState.library.length == 0: Text {
+            text: "Henüz çalma listen yok";
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            height: 32px;
+            vertical-alignment: center;
+        }
 
         NavItem {
             icon: @image-url("../icons/pencil.svg");

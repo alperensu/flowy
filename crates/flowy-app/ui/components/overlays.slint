@@ -132,13 +132,19 @@ export component ContextMenu inherits Rectangle {
         drop-shadow-blur: 24px;
         drop-shadow-offset-y: 8px;
         drop-shadow-color: #00000080;
-        opacity: 0;
-        init => { self.opacity = 1; }
+        // Açılış: hafif büyüyerek ve 4 px kayarak belirir (hareket kapalıyken anında).
+        property <bool> shown: false;
+        init => { self.shown = true; }
+        opacity: self.shown ? 1 : 0;
+        transform-scale: self.shown ? 1 : 0.94;
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
 
         TouchArea { }
 
         list := VerticalLayout {
+            y: pop.shown ? 0px : -4px;
+            animate y { duration: Motion.base; easing: Motion.spring; }
             padding: 6px;
             spacing: 0px;
             if MenuState.title != "": Text {

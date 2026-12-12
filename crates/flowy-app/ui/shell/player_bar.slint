@@ -1,7 +1,7 @@
 import { Theme, Motion, Settings } from "../theme.slint";
 import { AppState, Page } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
-import { IconButton, PlayButton } from "../components/buttons.slint";
+import { IconButton, PlayButton, ModeButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
@@ -187,37 +187,49 @@ export component PlayerBar inherits GlassPanel {
                 alignment: center;
                 spacing: Theme.sp-8;
 
-                IconButton {
-                    icon: @image-url("../icons/shuffle.svg");
-                    icon-size: 16px;
-                    active: AppState.now.shuffle;
-                    show-dot: true;
+                ModeButton {
+                    kind: "shuffle";
+                    state: AppState.now.shuffle ? 1 : 0;
                     enabled: root.has;
                     label: AppState.now.shuffle ? "Karıştırmayı kapat" : "Karıştır";
                     clicked => { AppState.toggle-shuffle(); }
                 }
-                IconButton {
+                // Önceki/sonraki: basınca simge kendi yönüne kısa bir dürtme yapar.
+                prev-btn := IconButton {
+                    property <int> kicks;
+                    property <float> k: self.kicks;
+                    animate k { duration: Motion.base; easing: Motion.ease; }
+                    nudge: -3px * sin((self.k - floor(self.k)) * 180deg);
                     icon: @image-url("../icons/skip-back-fill.svg");
                     enabled: root.has;
                     label: "Önceki";
-                    clicked => { AppState.prev(); }
+                    clicked => {
+                        self.kicks += 1;
+                        AppState.prev();
+                    }
                 }
                 PlayButton {
                     playing: AppState.now.playing;
                     enabled: root.has;
                     clicked => { AppState.toggle-play(); }
                 }
-                IconButton {
+                next-btn := IconButton {
+                    property <int> kicks;
+                    property <float> k: self.kicks;
+                    animate k { duration: Motion.base; easing: Motion.ease; }
+                    nudge: 3px * sin((self.k - floor(self.k)) * 180deg);
                     icon: @image-url("../icons/skip-forward-fill.svg");
                     enabled: root.has;
                     label: "Sonraki";
-                    clicked => { AppState.next(); }
+                    clicked => {
+                        self.kicks += 1;
+                        AppState.next();
+                    }
                 }
-                IconButton {
-                    icon: AppState.now.repeat == 2 ? @image-url("../icons/repeat-1.svg") : @image-url("../icons/repeat.svg");
-                    icon-size: 16px;
-                    active: AppState.now.repeat != 0;
-                    show-dot: true;
+                ModeButton {
+                    kind: "repeat";
+                    state: AppState.now.repeat;
+                    badge: AppState.now.repeat == 2 ? "1" : "";
                     enabled: root.has;
                     label: AppState.now.repeat == 0 ? "Tekrarla" : (AppState.now.repeat == 1 ? "Tek şarkıyı tekrarla" : "Tekrarı kapat");
                     clicked => { AppState.cycle-repeat(); }
@@ -302,7 +314,9 @@ export component PlayerBar inherits GlassPanel {
                 label: AppState.volume <= 0.001 ? "Sesi aç" : "Sesi kapat";
                 clicked => { AppState.toggle-mute(); }
                 for w in 2: Path {
-                    property <bool> on: AppState.volume > 0.001 && (w == 0 || AppState.volume >= 0.5);
+                    // Dalgalar seviyeyle sürekli büyür: iç dalga 0–25 %, dış dalga 40–75 % arasında dolar.
+                    property <float> lvl: AppState.volume <= 0.001 ? 0 : (w == 0 ? clamp(AppState.volume * 4, 0.25, 1) : clamp((AppState.volume - 0.4) / 0.35, 0, 1));
+                    property <bool> on: self.lvl > 0.01;
                     width: 18px;
                     height: 18px;
                     viewbox-width: 24;
@@ -310,8 +324,8 @@ export component PlayerBar inherits GlassPanel {
                     commands: w == 0 ? "M16 9a5 5 0 0 1 0 6" : "M19.364 18.364a9 9 0 0 0 0-12.728";
                     stroke: Theme.text-2;
                     stroke-width: 1.75px * 0.75;
-                    opacity: self.on ? 1 : 0;
-                    transform-scale: self.on ? 1 : 0.6;
+                    opacity: self.on ? 0.35 + 0.65 * self.lvl : 0;
+                    transform-scale: self.on ? 0.7 + 0.3 * self.lvl : 0.6;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     animate transform-scale { duration: Motion.base; easing: Motion.spring; }
                 }

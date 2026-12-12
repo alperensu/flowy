@@ -26,7 +26,11 @@ export component IconButton inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
+    // Simgenin yatay itilmesi (önceki/sonraki dürtmesi); 0 ise ortada.
+    in property <length> nudge: 0px;
+
     Image {
+        x: (root.width - self.width) / 2 + root.nudge;
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
@@ -53,6 +57,136 @@ export component IconButton inherits Rectangle {
     kf := KeyFocus {
         enabled: root.enabled;
         focus-on-tab-navigation: root.tab-stop;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Kip düğmesi (karıştır, tekrar): durum değişimi canlandırılır. `state` 0 kapalı, ≥1 açık;
+// `badge` boş değilse simgenin sağ üstünde küçük rozet "patlayarak" belirir (tekrarda "1").
+// Karıştırmada oklar kısa bir an birbirinden ayrılıp çaprazlanır; tekrarda simge yarım tur
+// döner. Yeni bir durum (ör. akıllı karıştırma) yalnız `state`/`badge` ile eklenir.
+// Hareket kapalıyken süreler 0: değişim anında görünür.
+export component ModeButton inherits Rectangle {
+    // "shuffle" | "repeat"
+    in property <string> kind: "shuffle";
+    in property <int> state;
+    in property <string> badge;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: ta.pressed && root.enabled ? 0.9 : 1.0;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.state > 0;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    // Her durum değişiminde bir artar; `spin` ona animasyonla yetişir. Kesir kısmı 0→1 ilerler
+    // (geçiş anı), duruşta tam sayıdır (dalga 0).
+    property <int> kicks;
+    property <float> spin: root.kicks;
+    animate spin { duration: Motion.base; easing: Motion.ease; }
+    property <float> phase: root.spin - floor(root.spin);
+    property <float> wave: sin(root.phase * 180deg);
+    changed state => { root.kicks += 1; }
+
+    property <color> tint: !root.enabled ? Theme.text-3 : (root.state > 0 ? Theme.accent : (ta.has-hover ? Theme.text : Theme.text-2));
+    animate tint { duration: Motion.fast; easing: Motion.ease; }
+    property <length> sw: 1.75px * 16 / 24;
+
+    icon := Rectangle {
+        width: 16px;
+        height: 16px;
+        // Tekrar: her değişimde yarım tur (simge noktaya göre simetrik, duruşta aynı görünür).
+        transform-rotation: root.kind == "repeat" ? root.spin * 180deg : 0deg;
+
+        if root.kind == "repeat": Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3";
+            stroke: root.tint;
+            stroke-width: root.sw;
+        }
+        // Karıştır: iki ok ayrı çizilir; geçişte biri yukarı, öteki aşağı kayıp çaprazlanır.
+        if root.kind == "shuffle": Path {
+            y: -2px * root.wave;
+            x: 1px * root.wave;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22M18 2l4 4-4 4";
+            stroke: root.tint;
+            stroke-width: root.sw;
+        }
+        if root.kind == "shuffle": Path {
+            y: 2px * root.wave;
+            x: 1px * root.wave;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M2 6h1.972a4 4 0 0 1 3.6 2.2M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45M18 14l4 4-4 4";
+            stroke: root.tint;
+            stroke-width: root.sw;
+        }
+    }
+
+    // Açık durum noktası.
+    Rectangle {
+        y: root.height - 5px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+        opacity: root.state > 0 && root.enabled ? 1 : 0;
+        transform-scale: root.state > 0 ? 1 : 0.2;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+    }
+
+    // Rozet ("1"): taşan bir yayla büyüyerek gelir, kaybolurken söner.
+    property <bool> badge-on: root.badge != "";
+    Rectangle {
+        x: root.width / 2 + 2px;
+        y: 3px;
+        width: 11px;
+        height: 11px;
+        border-radius: 5.5px;
+        background: Theme.accent;
+        opacity: root.badge-on ? 1 : 0;
+        transform-scale: root.badge-on ? 1 : 0.1;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.base; easing: cubic-bezier(0.34, 1.7, 0.64, 1); }
+        Text {
+            text: root.badge;
+            font-size: 8px;
+            font-weight: 700;
+            color: Theme.bg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+
+    KeyFocus {
+        enabled: root.enabled;
         radius: root.height / 2;
         activate => { root.clicked(); }
     }
