@@ -22,6 +22,7 @@ use crate::cache::CacheEntry;
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
+use crate::silence::{SilenceTrim, TrimFormat};
 
 /// Start of an engine error message caused by reading (disk or network), not by the data:
 /// such a failure says nothing about whether a cached file is corrupt.
@@ -571,13 +572,56 @@ struct Queue {
     eof: bool,
     failure: Option<DecodeError>,
     stop: bool,
+    /// Leading silence trimming state (used while `Pipe::skip_silence` is set).
+    trim: SilenceTrim,
+    /// Leading frames dropped by the trimmer and not yet added to the read position.
+    skipped_frames: u64,
 }
 
 struct Pipe {
     st: Mutex<Queue>,
     cv: Condvar,
-    /// Back-pressure: the worker stops decoding while this many samples are queued.
+    /// Back-pressure: the worker stops decoding while this many samples are queued
+    /// (two seconds of audio, with or without silence trimming).
     cap: AtomicUsize,
+    skip_silence: AtomicBool,
+}
+
+impl Pipe {
+    fn new(base_ms: u64, cap: usize, skip_silence: bool) -> Pipe {
+        Pipe {
+            st: Mutex::new(Queue {
+                q: VecDeque::new(),
+                seek: None,
+                eof: false,
+                failure: None,
+                stop: false,
+                trim: {
+                    let mut t = SilenceTrim::default();
+                    t.restart(base_ms);
+                    t
+                },
+                skipped_frames: 0,
+            }),
+            cv: Condvar::new(),
+            cap: AtomicUsize::new(cap),
+            skip_silence: AtomicBool::new(skip_silence),
+        }
+    }
+
+    fn set_skip_silence(&self, on: bool) {
+        let mut g = self.st.lock().unwrap();
+        self.skip_silence.store(on, Ordering::Relaxed);
+        if !on {
+            // Release what the trimmer holds right away (in order, after the queue), so the
+            // reader gets it even if the decoder is waiting.
+            let mut out = Vec::new();
+            g.trim.disable(&mut out);
+            g.q.extend(out);
+        }
+        drop(g);
+        self.cv.notify_all();
+    }
 }
 
 fn panic_error() -> DecodeError {
@@ -606,6 +650,8 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 pipe.cv.notify_all();
                 continue;
             }
+            // The leading silence the trimmer holds (at most 10 s, once per track) does not
+            // count here, so a long silent intro cannot stall decoding.
             if !g.eof && g.q.len() < pipe.cap.load(Ordering::Relaxed) {
                 break;
             }
@@ -621,6 +667,20 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
         }
         match res {
             Ok(more) => {
+                let fmt = TrimFormat {
+                    rate: d.dev_rate,
+                    channels: d.dev_ch,
+                };
+                if pipe.skip_silence.load(Ordering::Relaxed) {
+                    let mut skipped = g.trim.process(&mut out, fmt);
+                    if !more {
+                        // A track that is silent from the start.
+                        skipped += g.trim.finish(&mut out, fmt);
+                    }
+                    g.skipped_frames += skipped;
+                } else {
+                    g.trim.disable(&mut out);
+                }
                 g.q.extend(out.drain(..));
                 if !more {
                     g.eof = true;
@@ -632,6 +692,14 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
             }
         }
     }
+}
+
+/// Per-source options for [`TrackSource::open_with`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceOptions {
+    pub normalize: bool,
+    /// Trim silence (below −50 dBFS) at the start and the end of the track.
+    pub skip_silence: bool,
 }
 
 /// A track decoded on its own thread into a bounded PCM queue (output format). Reading never blocks,
@@ -657,8 +725,32 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
-        Self::open_cached(
-            client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, None,
+        let opts = SourceOptions {
+            normalize,
+            skip_silence: false,
+        };
+        Self::open_with(client, stream, rewriter, dev_rate, dev_ch, start_ms, opts)
+    }
+
+    /// Like [`TrackSource::open`] with all per-source options.
+    pub fn open_with(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        dev_rate: u32,
+        dev_ch: usize,
+        start_ms: u64,
+        opts: SourceOptions,
+    ) -> Result<Self, DecodeError> {
+        Self::open_with_reader(
+            client,
+            stream,
+            rewriter,
+            (dev_rate, dev_ch),
+            start_ms,
+            opts,
+            None,
+            None,
         )
     }
 
@@ -674,20 +766,24 @@ impl TrackSource {
         normalize: bool,
         cache: Option<Arc<CacheEntry>>,
     ) -> Result<Self, DecodeError> {
+        let opts = SourceOptions {
+            normalize,
+            skip_silence: false,
+        };
         Self::open_with_reader(
             client,
             stream,
             rewriter,
             (dev_rate, dev_ch),
             start_ms,
-            normalize,
+            opts,
             cache,
             None,
         )
     }
 
-    /// Like [`TrackSource::open_cached`], starting from an already primed reader (built on the
-    /// same cache entry) when there is one.
+    /// Like [`TrackSource::open_with`], reading through (and filling) a disk cache entry and
+    /// starting from an already primed reader (built on the same cache entry) when there is one.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_with_reader(
         client: reqwest::blocking::Client,
@@ -695,14 +791,14 @@ impl TrackSource {
         rewriter: Arc<dyn UrlRewriter>,
         device: (u32, usize),
         start_ms: u64,
-        normalize: bool,
+        opts: SourceOptions,
         cache: Option<Arc<CacheEntry>>,
         reader: Option<RangeReader>,
     ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
-                client, stream, rewriter, device, start_ms, normalize, cache, reader,
+                client, stream, rewriter, device, start_ms, opts, cache, reader,
             )
         }))
         .unwrap_or_else(|_| Err(panic_error()))
@@ -715,7 +811,7 @@ impl TrackSource {
         rewriter: Arc<dyn UrlRewriter>,
         (dev_rate, dev_ch): (u32, usize),
         start_ms: u64,
-        normalize: bool,
+        opts: SourceOptions,
         cache: Option<Arc<CacheEntry>>,
         reader: Option<RangeReader>,
     ) -> Result<Self, DecodeError> {
@@ -773,17 +869,11 @@ impl TrackSource {
         if base_ms > 0 {
             d.seek(base_ms, None)?;
         }
-        let pipe = Arc::new(Pipe {
-            st: Mutex::new(Queue {
-                q: VecDeque::new(),
-                seek: None,
-                eof: false,
-                failure: None,
-                stop: false,
-            }),
-            cv: Condvar::new(),
-            cap: AtomicUsize::new(dev_rate as usize * dev_ch * 2),
-        });
+        let pipe = Arc::new(Pipe::new(
+            base_ms,
+            dev_rate as usize * dev_ch * 2,
+            opts.skip_silence,
+        ));
         let p2 = pipe.clone();
         std::thread::Builder::new()
             .name("flowy-decode".into())
@@ -799,8 +889,14 @@ impl TrackSource {
             base_ms,
             frames_out: 0,
         };
-        s.set_normalize(normalize);
+        s.set_normalize(opts.normalize);
         Ok(s)
+    }
+
+    /// Turns leading/trailing silence trimming on or off. Leading silence is only trimmed when
+    /// decoding (re)starts at 0 ms, so switching it on mid-track affects the end only.
+    pub fn set_skip_silence(&self, on: bool) {
+        self.pipe.set_skip_silence(on);
     }
 
     pub fn set_normalize(&mut self, on: bool) {
@@ -858,6 +954,8 @@ impl TrackSource {
         g.q.clear();
         g.eof = false;
         g.failure = None;
+        g.skipped_frames = 0;
+        g.trim.restart(ms);
         g.seek = Some(SeekReq { ms, fmt });
         self.pipe.cv.notify_all();
     }
@@ -878,7 +976,9 @@ impl FrameSource for TrackSource {
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
             *d = s * self.gain;
         }
+        let skipped = std::mem::take(&mut g.skipped_frames);
         drop(g);
+        self.frames_out += skipped;
         if n > 0 {
             self.pipe.cv.notify_all();
         }
@@ -944,6 +1044,29 @@ mod tests {
             estimate_ms: Some(MAX_DURATION_MS),
         };
         assert_eq!(h.resolve(Some(u64::MAX)), Some(MAX_DURATION_MS));
+    }
+
+    #[test]
+    fn switching_skip_silence_off_releases_held_samples_at_once() {
+        let pipe = Pipe::new(0, 48_000 * 2 * 2, true);
+        let fmt = TrimFormat {
+            rate: 48_000,
+            channels: 2,
+        };
+        {
+            let mut g = pipe.st.lock().unwrap();
+            g.q.extend([0.5f32; 960]);
+            // One second of leading silence: held by the trimmer, not queued.
+            let mut chunk = vec![0.0f32; 96_000];
+            g.trim.process(&mut chunk, fmt);
+            assert!(chunk.is_empty());
+            assert_eq!(g.trim.held_len(), 96_000);
+        }
+        pipe.set_skip_silence(false);
+        let g = pipe.st.lock().unwrap();
+        assert_eq!(g.trim.held_len(), 0);
+        assert_eq!(g.q.len(), 960 + 96_000);
+        assert_eq!(g.q[0], 0.5);
     }
 
     #[test]

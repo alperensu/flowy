@@ -26,6 +26,7 @@ pub use listening::{
     RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET, local_utc_offset_min, unix_now_ms,
 };
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
+pub use settings::keys;
 pub use stats::{
     AlbumStat, ArtistStat, Comparison, DayStat, FirstListen, ListeningStats, LocalDate,
     MonthSummary, PersonalityKind, PersonalityLabel, RangeAlign, RepeatDay, StatsPreset,

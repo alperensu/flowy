@@ -105,6 +105,15 @@ pub(super) fn release_single_instance() {
     single::release();
 }
 
+/// Özel başlık çubuğunun kapat düğmesi: pencereye WM_CLOSE gönderir, böylece tepsiye küçültme
+/// politikası sistem kapatmasıyla aynı yoldan uygulanır. Gönderilemezse `false` döner.
+pub(super) fn request_close(window: &slint::Window) -> bool {
+    let Some(hwnd) = win32_hwnd(window) else {
+        return false;
+    };
+    shell::post_close(hwnd)
+}
+
 /// Gösterimden önce kayıtlı pencere konumunu/boyutunu uygular.
 pub(super) fn restore_window(window: &slint::Window, store: &Store) {
     placement::restore(window, store);

@@ -8,8 +8,19 @@ use anyhow::{Context, anyhow};
 use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-/// Ring buffer length in seconds of audio.
-const RING_SECONDS: f32 = 0.3;
+/// Ring buffer length in seconds of audio. Pause and volume act in the callback and a seek
+/// flushes the ring, so the length only decides how long a stalled mixer thread (UI CPU
+/// spikes) can go without an underrun.
+const RING_SECONDS: f32 = 0.4;
+/// The ring never holds less than this, whatever the sample rate or channel count.
+const MIN_RING_MS: u32 = 200;
+
+/// Ring length in samples (all channels): `RING_SECONDS`, at least `MIN_RING_MS`.
+pub fn ring_capacity(rate: u32, channels: usize) -> usize {
+    let frames = (rate as f32 * RING_SECONDS) as usize;
+    let floor = rate as usize * MIN_RING_MS as usize / 1000;
+    frames.max(floor).max(256) * channels.max(1)
+}
 
 pub struct OutputShared {
     pub playing: AtomicBool,
@@ -44,7 +55,7 @@ impl Output {
         let config = cfg.config();
         let channels = config.channels as usize;
         let rate = config.sample_rate;
-        let capacity = ((rate as f32 * RING_SECONDS) as usize * channels).max(channels * 256);
+        let capacity = ring_capacity(rate, channels);
         let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(capacity);
         let shared = Arc::new(OutputShared {
             playing: AtomicBool::new(playing),
@@ -57,10 +68,16 @@ impl Output {
         let err_shared = shared.clone();
         let mut last_gen = 0u32;
         let mut vol = volume_linear;
+        let mut boosted = false;
         let stream = device
             .build_output_stream(
                 config,
                 move |data: &mut [f32], _| {
+                    if !boosted {
+                        // First callback runs on cpal's output thread: register it once.
+                        boosted = true;
+                        crate::realtime::boost_current_thread();
+                    }
                     let gen_now = cb_shared.flush_gen.load(Ordering::Acquire);
                     if gen_now != last_gen {
                         while consumer.pop().is_ok() {}
@@ -141,5 +158,25 @@ impl Output {
         {
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_holds_at_least_200_ms_for_any_format() {
+        for (rate, ch) in [(8_000u32, 1usize), (44_100, 2), (48_000, 2), (96_000, 8)] {
+            let ms = ring_capacity(rate, ch) as u64 * 1000 / (rate as u64 * ch as u64);
+            assert!(ms >= 200, "{rate} Hz x {ch}: {ms} ms");
+        }
+    }
+
+    #[test]
+    fn ring_is_whole_frames() {
+        assert_eq!(ring_capacity(48_000, 2) % 2, 0);
+        assert_eq!(ring_capacity(44_100, 6) % 6, 0);
+        assert_eq!(ring_capacity(48_000, 2), 48_000 * 2 * 4 / 10);
     }
 }

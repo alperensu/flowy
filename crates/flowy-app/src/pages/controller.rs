@@ -2723,12 +2723,13 @@ impl PagesCtl {
             return;
         }
         let perf = perf_from_ui(ui);
+        let light = ui.global::<Settings>().get_light_mode();
         ui.global::<SettingsState>()
             .set_preset(Preset::detect(&perf).index());
         self.send_quiet(AppCommand::SetPreload(perf.preload_mode()));
         with_shell(|sh| {
             let mut prefs = sh.prefs();
-            prefs.background_px = perf.background_px();
+            prefs.background_px = perf.effective(light).background_px();
             sh.set_prefs(prefs);
         });
     }
@@ -2789,7 +2790,7 @@ impl PagesCtl {
                 let Some(ui) = p.ui() else { return };
                 apply_ui_prefs(&ui, &prefs);
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
-                let sp = shell_prefs(&prefs);
+                let sp = shell_prefs(&prefs, ui.global::<Settings>().get_light_mode());
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
                 p.send(AppCommand::SetNormalize(false));

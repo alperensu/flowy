@@ -16,11 +16,17 @@ use tokio::sync::oneshot;
 use crate::bridge::with_shell;
 use crate::meta::Meta;
 use crate::{
-    AccountLibraryPhase, AccountLibraryRow, AccountLibraryState, AccountState, AppWindow, StoreJob,
+    AccountLibraryPhase, AccountLibraryRow, AccountLibraryState, AccountState, AppWindow,
+    DialogState, ImportState, MenuState, PaletteState, StoreJob,
 };
 
 use super::controller::with_pages;
 use super::{DISPLAY_MAX_CHARS, safe_text};
+
+/// The library dialog opens only for a signed-in user, once, and never on top of another modal.
+fn may_open_library(signed_in: bool, already_open: bool, other_modal: bool) -> bool {
+    signed_in && !already_open && !other_modal
+}
 
 const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekrar dene.";
 const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
@@ -99,7 +105,16 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     account.on_show_library(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dialog = ui.global::<AccountLibraryState>();
-        if !ui.global::<AccountState>().get_signed_in() || dialog.get_open() {
+        // Başka bir modal açıkken (palet, menü, iletişim, liste aktarma) üstüne açılmaz.
+        let other_modal = ui.global::<PaletteState>().get_open()
+            || ui.global::<DialogState>().get_open()
+            || ui.global::<MenuState>().get_open()
+            || ui.global::<ImportState>().get_open();
+        if !may_open_library(
+            ui.global::<AccountState>().get_signed_in(),
+            dialog.get_open(),
+            other_modal,
+        ) {
             return;
         }
         dialog.set_open(true);
@@ -152,6 +167,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
         return;
     };
     state.set_message("".into());
+    state.set_code_copied(false);
     state.set_signing_in(true);
     let mut stop = cancel.start();
     let weak = ui.as_weak();
@@ -169,6 +185,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let state = ui.global::<AccountState>();
                     if !state.get_cancelling() {
+                        state.set_code_copied(false);
                         state.set_code(safe_text(&code.user_code, 32).into());
                         state.set_verification_url(code.verification_url.into());
                     }
@@ -187,15 +204,21 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             }
         };
         let caps = yt.capabilities();
+        let failed = error;
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let state = ui.global::<AccountState>();
             let cancelled = state.get_cancelling();
             state.set_code("".into());
+            state.set_code_copied(false);
             state.set_verification_url("".into());
             set_caps(&ui, caps);
-            state.set_message(if cancelled { "" } else { error.unwrap_or("") }.into());
+            state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
             state.set_signing_in(false);
             state.set_cancelling(false);
+            // Giriş az önce başarıyla bittiyse aktarma penceresini kendiliğinden aç.
+            if !cancelled && failed.is_none() && state.get_signed_in() {
+                state.invoke_show_library();
+            }
         });
     });
 }
@@ -596,6 +619,14 @@ fn dedupe_tracks(tracks: &mut Vec<Track>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_dialog_never_opens_over_another_modal() {
+        assert!(may_open_library(true, false, false));
+        assert!(!may_open_library(false, false, false));
+        assert!(!may_open_library(true, true, false));
+        assert!(!may_open_library(true, false, true));
+    }
 
     #[test]
     fn names_strip_bidi_and_keep_suffix_inside_character_limit() {

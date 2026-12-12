@@ -101,7 +101,7 @@ export component AppWindow inherits Window {
                 || (e.modifiers.control && !e.modifiers.alt
                     && (e.text == "/" || e.text == "\u{1f}" || e.text == "?"
                         || (e.modifiers.shift && (e.text == "7" || e.text == "&")))) {
-                if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open {
+                if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open && !AccountLibraryState.open {
                     root.shortcuts-help-open = !root.shortcuts-help-open;
                 }
                 return accept;
@@ -151,7 +151,7 @@ export component AppWindow inherits Window {
             reject
         }
         key-pressed(e) => {
-            if !MenuState.open && !PaletteState.open && !DialogState.open && !ImportState.open && !NowState.fullscreen {
+            if !MenuState.open && !PaletteState.open && !DialogState.open && !ImportState.open && !AccountLibraryState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     if AppState.queue-open {
                         AppState.queue-select-all();

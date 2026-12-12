@@ -98,6 +98,22 @@ impl Default for PerfSettings {
 }
 
 impl PerfSettings {
+    /// Yazılım çizimi (hafif mod) etkinken hazır ayardan bağımsız geçerli değerler: hareket
+    /// kapalı (süren animasyon yok), cam bulanıklığı, pencere zemini ve kapak zemini kapalı.
+    /// Kayıtlı tercihler değişmez; yalnız etkin değerler buradan okunur.
+    pub fn effective(self, light: bool) -> PerfSettings {
+        if !light {
+            return self;
+        }
+        PerfSettings {
+            motion: 0,
+            transparency: false,
+            backdrop: 0,
+            cover_background: false,
+            ..self
+        }
+    }
+
     pub fn preload_mode(&self) -> flowy_core::PreloadMode {
         use flowy_core::PreloadMode;
         if !self.preload {
@@ -534,6 +550,29 @@ pub fn hits_string(hits: &[&SettingEntry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn light_render_forces_effective_values_only() {
+        let stored = PerfSettings {
+            motion: 3,
+            transparency: true,
+            backdrop: 2,
+            cover_background: true,
+            image_cache: ImageCacheSize::Large,
+            preload: true,
+        };
+        let eff = stored.effective(true);
+        assert_eq!(eff.motion, 0);
+        assert!(!eff.transparency);
+        assert_eq!(eff.backdrop, 0);
+        assert!(!eff.cover_background);
+        assert_eq!(eff.background_px(), None);
+        assert_eq!(eff.image_cache, ImageCacheSize::Large);
+        assert!(eff.preload);
+        // Kayıtlı değerler (kopya) bozulmaz; hafif mod kapalıyken aynen döner.
+        assert_eq!(stored.motion, 3);
+        assert_eq!(stored.effective(false), stored);
+    }
+
     #[test]
     fn fold_drops_combining_dot_above() {
         assert_eq!(super::fold("I\u{0307}ptal"), "iptal");

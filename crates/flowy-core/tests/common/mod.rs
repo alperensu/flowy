@@ -45,18 +45,47 @@ pub fn stream(url: &str, codec: AudioCodec) -> AudioStream {
 pub struct RecordingSink {
     pub cmds: Mutex<Vec<PlayerCommand>>,
     /// Emulates the engine: answers every `Load` with `LoadStarted` (before recording it,
-    /// so the ack is already queued when a test sees the Load).
+    /// so the ack is already queued when a test sees the Load), and the end-of-track mode
+    /// (`SetStopAfterCurrent(true)`) and `ClearPreload` with `PreloadDropped` (echoing the
+    /// slot's preload id; `ClearPreload` only when the slot was full) unless `crossfading` is
+    /// set.
     pub ack: Mutex<Option<crossbeam_channel::Sender<flowy_audio::PlayerEvent>>>,
+    /// Emulated engine state: the next track is crossfading in (it is kept).
+    pub crossfading: std::sync::atomic::AtomicBool,
+    /// Emulated engine state: id of the last `Preload` (0: slot empty).
+    pub next_id: std::sync::atomic::AtomicU64,
 }
 
 impl AudioSink for RecordingSink {
     fn send(&self, cmd: PlayerCommand) {
-        if matches!(
-            cmd,
-            PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. }
-        ) && let Some(tx) = self.ack.lock().unwrap().as_ref()
-        {
-            let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
+        use std::sync::atomic::Ordering::Relaxed;
+        match &cmd {
+            PlayerCommand::Preload { id, .. } | PlayerCommand::PreloadCached { id, .. } => {
+                self.next_id.store(*id, Relaxed)
+            }
+            PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. } | PlayerCommand::Stop => {
+                self.next_id.store(0, Relaxed)
+            }
+            _ => {}
+        }
+        if let Some(tx) = self.ack.lock().unwrap().as_ref() {
+            match cmd {
+                PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. } => {
+                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
+                }
+                PlayerCommand::SetStopAfterCurrent(true) if !self.crossfading.load(Relaxed) => {
+                    let id = self.next_id.swap(0, Relaxed);
+                    let _ = tx.send(flowy_audio::PlayerEvent::PreloadDropped { id });
+                }
+                // The engine reports a dropped slot-0 preload (never a crossfading one).
+                PlayerCommand::ClearPreload if !self.crossfading.load(Relaxed) => {
+                    let id = self.next_id.swap(0, Relaxed);
+                    if id != 0 {
+                        let _ = tx.send(flowy_audio::PlayerEvent::PreloadDropped { id });
+                    }
+                }
+                _ => {}
+            }
         }
         self.cmds.lock().unwrap().push(cmd);
     }
@@ -200,6 +229,38 @@ impl MetadataProvider for PanickingMeta {
     }
     async fn radio(&self, _: &str) -> ProviderResult<Vec<Track>> {
         panic!("fake radio panic")
+    }
+}
+
+/// Metadata provider whose radio answers only after this delay (tokio time).
+pub struct SlowRadioMeta(pub Duration);
+
+#[async_trait]
+impl MetadataProvider for SlowRadioMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        tokio::time::sleep(self.0).await;
+        FakeMeta.radio(seed).await
     }
 }
 

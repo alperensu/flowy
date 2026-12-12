@@ -290,6 +290,31 @@ impl Shared {
         end_inclusive: u64,
         deadline: std::time::Instant,
     ) -> Result<Fetched, RangeError> {
+        self.fetch_with(start, end_inclusive, deadline, false)
+    }
+
+    /// Like [`Shared::fetch_now`], but refuses a full-body (non-206) answer: a server that
+    /// ignores `Range` never makes the prefetch download a whole track.
+    pub(crate) fn fetch_range_only_now(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Fetched, RangeError> {
+        self.fetch_with(
+            start,
+            end_inclusive,
+            std::time::Instant::now() + DEFAULT_WAIT,
+            true,
+        )
+    }
+
+    fn fetch_with(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        deadline: std::time::Instant,
+        range_only: bool,
+    ) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
             if self.cancel.load(Ordering::SeqCst) || std::time::Instant::now() >= deadline {
@@ -297,12 +322,14 @@ impl Shared {
                     "range request cancelled or timed out".into(),
                 ));
             }
-            match self.fetch_once(start, end_inclusive, false) {
+            match self.fetch_once(start, end_inclusive, range_only) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
                 Err(e @ RangeError::Protocol(_)) if e.to_string().contains("untrusted") => {
                     return Err(e);
                 }
+                // The server ignores Range: retrying cannot change that.
+                Err(e @ RangeError::Protocol(_)) if range_only => return Err(e),
                 Err(e) if attempt < RETRIES => {
                     let _ = e;
                     std::thread::sleep(Duration::from_millis(200 << attempt));
