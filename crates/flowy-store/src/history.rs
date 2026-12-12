@@ -15,7 +15,7 @@ const MAX_RECENT_LIMIT: usize = 10_000;
 impl Store {
     pub fn record_play(&self, track: &Track, at_unix: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO plays (provider, id, json, at) VALUES (?1, ?2, ?3, ?4)",
             params![
@@ -73,7 +73,7 @@ impl Store {
             return Ok(());
         }
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM searches WHERE q = ?1", params![q])?;
         tx.execute("INSERT INTO searches (q) VALUES (?1)", params![q])?;
         tx.execute(

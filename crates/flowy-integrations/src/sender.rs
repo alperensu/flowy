@@ -172,7 +172,18 @@ impl Sender {
                     let account_changed =
                         t.as_ref().map(|x| &x.account) != self.target.as_ref().map(|x| &x.account);
                     if account_changed {
-                        // Başka hesabın bölme/erteleme durumu yeni hesaba taşınmaz.
+                        // Başka hesabın bölme/erteleme durumu yeni hesaba taşınmaz. Gerçek bir
+                        // hesap değişiminde (A -> B) B'nin satırlarındaki kalıcı erteleme de
+                        // kaldırılır; açılıştaki ilk hedefte (yok -> B) korunur, yeniden
+                        // başlatma sistematik ertelemeyi atlatmasın. Uçuştaki A isteğinin
+                        // sonucu yalnızca A'nın satırlarına yazılır (adımdaki anlık görüntü).
+                        if self.target.is_some()
+                            && let Some(new) = &t
+                        {
+                            let _ = self
+                                .store
+                                .scrobble_clear_deferral(self.provider, &new.account);
+                        }
                         self.reset_bisect();
                         self.rejects = 0;
                         self.defer_until = 0;
@@ -353,7 +364,9 @@ impl Sender {
                 let wait = backoff_secs(attempts).max(after_secs.unwrap_or(0).min(6 * 3600));
                 let until = now + wait as i64;
                 let _ = self.store.scrobble_mark_failed(&ids, until);
-                let _ = self.store.scrobble_defer_provider(self.provider, until);
+                let _ = self
+                    .store
+                    .scrobble_defer_provider(self.provider, &target.account, until);
                 self.defer_until = until;
             }
             Outcome::AuthFailed => self.auth_failed.store(true, Ordering::SeqCst),
@@ -372,7 +385,9 @@ impl Sender {
                     // Her şey reddediliyorsa kuyruk eritilmez: sağlayıcı ertelenir. Erteleme
                     // satırlara da yazılır, yeniden başlatma onu atlatmaz.
                     let until = now + SYSTEMATIC_DEFER_SECS;
-                    let _ = self.store.scrobble_defer_provider(self.provider, until);
+                    let _ =
+                        self.store
+                            .scrobble_defer_provider(self.provider, &target.account, until);
                     self.defer_until = until;
                     self.rejects = 0;
                 }

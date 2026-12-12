@@ -1332,6 +1332,48 @@ mod tests {
     }
 
     #[test]
+    fn stale_response_for_old_account_never_touches_new_accounts_rows() {
+        let http = Arc::new(MockHttp::default());
+        let (_e, sh, mut s) = engine(http.clone(), true);
+        s.drain(); // target = ali
+        queue_n(&sh.store, 2);
+        let payload = serde_json::to_string(&listen("B", 1)).unwrap();
+        sh.store
+            .scrobble_enqueue(PROVIDER_LB, "bob", &payload, 1)
+            .unwrap();
+        // Bob's row carries an old persisted deferral from an earlier session.
+        sh.store
+            .scrobble_defer_provider(PROVIDER_LB, "bob", 99_999)
+            .unwrap();
+        // The user switches to bob while ali's request is in flight: Target(bob) is queued
+        // but the in-flight step still uses ali's snapshot and gets a Retry.
+        s.handle(Ctl::Target(None)); // keep a Some->Some switch below explicit
+        s.handle(Ctl::Target(Some(Target {
+            account: "ali".into(),
+            cred: Cred::Lb { token: "A".into() },
+        })));
+        http.push_err();
+        assert!(s.step(10));
+        // Only ali's rows are deferred.
+        assert!(
+            sh.store
+                .scrobble_due(PROVIDER_LB, "ali", 11, 50)
+                .unwrap()
+                .is_empty()
+        );
+        // Switching to bob clears bob's persisted deferral and the in-memory one.
+        s.handle(Ctl::Target(Some(Target {
+            account: "bob".into(),
+            cred: Cred::Lb { token: "B".into() },
+        })));
+        assert_eq!(s.defer_until, 0);
+        assert_eq!(drive(&mut s, 11), 1);
+        assert_eq!(http.count(), 2);
+        assert!(json_body(http.req(1)).contains("\"track_name\":\"B\""));
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 2);
+    }
+
+    #[test]
     fn single_request_when_queue_sends_once() {
         let http = Arc::new(MockHttp::default());
         let (_e, sh, mut s) = engine(http.clone(), true);

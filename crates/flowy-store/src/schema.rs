@@ -130,7 +130,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         anyhow::bail!("veritabanı daha yeni bir Flowy sürümüne ait");
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i + 1)?;
         tx.commit()?;

@@ -30,7 +30,7 @@ impl Store {
     ) -> anyhow::Result<usize> {
         let now = self.now();
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO scrobble_queue (provider, account, payload, listened_at, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -76,7 +76,7 @@ impl Store {
     /// Gönderilen (veya kalıcı olarak reddedilen) kayıtları siler.
     pub fn scrobble_delete(&self, ids: &[i64]) -> anyhow::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for id in ids {
             tx.execute("DELETE FROM scrobble_queue WHERE id = ?1", params![id])?;
         }
@@ -87,7 +87,7 @@ impl Store {
     /// Başarısız denemeyi kaydeder: deneme sayısını artırır, sonraki denemeyi erteler.
     pub fn scrobble_mark_failed(&self, ids: &[i64], next_attempt_at: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for id in ids {
             tx.execute(
                 "UPDATE scrobble_queue SET attempts = attempts + 1, next_attempt_at = ?2
@@ -111,13 +111,30 @@ impl Store {
         )?)
     }
 
-    /// Sağlayıcının tüm bekleyen kayıtlarını `until` anına kadar erteler (deneme sayısı
-    /// artmaz): sağlayıcıya ulaşılamıyorsa kalan kayıtlar da beklesin.
-    pub fn scrobble_defer_provider(&self, provider: &str, until: i64) -> anyhow::Result<()> {
+    /// Sağlayıcının bu HESABA ait tüm bekleyen kayıtlarını `until` anına kadar erteler
+    /// (deneme sayısı artmaz): sağlayıcıya ulaşılamıyorsa kalan kayıtlar da beklesin. Başka
+    /// hesabın satırlarına dokunmaz (gecikmiş bir yanıt yeni hesabı ertelemesin).
+    pub fn scrobble_defer_provider(
+        &self,
+        provider: &str,
+        account: &str,
+        until: i64,
+    ) -> anyhow::Result<()> {
         self.conn().execute(
-            "UPDATE scrobble_queue SET next_attempt_at = ?2
-             WHERE provider = ?1 AND next_attempt_at < ?2",
-            params![provider, until],
+            "UPDATE scrobble_queue SET next_attempt_at = ?3
+             WHERE provider = ?1 AND account = ?2 AND next_attempt_at < ?3",
+            params![provider, account, until],
+        )?;
+        Ok(())
+    }
+
+    /// Hesabın satırlarındaki ertelemeyi kaldırır (hesap değişince başka hesabın
+    /// ertelemesi taşınmasın).
+    pub fn scrobble_clear_deferral(&self, provider: &str, account: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE scrobble_queue SET next_attempt_at = 0
+             WHERE provider = ?1 AND account = ?2 AND next_attempt_at > 0",
+            params![provider, account],
         )?;
         Ok(())
     }
@@ -172,7 +189,7 @@ mod tests {
         let id = s.scrobble_due("lb", "", 0, 5).unwrap()[0].id;
         s.scrobble_enqueue("lb", "", "{}", 11).unwrap();
         s.scrobble_mark_failed(&[id], 500).unwrap();
-        s.scrobble_defer_provider("lb", 500).unwrap();
+        s.scrobble_defer_provider("lb", "", 500).unwrap();
         assert!(s.scrobble_due("lb", "", 499, 5).unwrap().is_empty());
         let due = s.scrobble_due("lb", "", 500, 5).unwrap();
         assert_eq!(due[0].attempts, 1);
@@ -216,5 +233,59 @@ mod tests {
         s.scrobble_enqueue("lb", "a", "{}", 1).unwrap();
         assert_eq!(other.scrobble_due("lb", "a", 10, 5).unwrap().len(), 1);
         assert!(Store::open_in_memory().unwrap().reopen().is_none());
+    }
+
+    #[test]
+    fn deferral_is_scoped_to_the_account() {
+        let s = Store::open_in_memory().unwrap();
+        s.scrobble_enqueue("lb", "a", "{}", 1).unwrap();
+        s.scrobble_enqueue("lb", "b", "{}", 2).unwrap();
+        s.scrobble_defer_provider("lb", "a", 500).unwrap();
+        assert!(s.scrobble_due("lb", "a", 10, 5).unwrap().is_empty());
+        assert_eq!(s.scrobble_due("lb", "b", 10, 5).unwrap().len(), 1);
+        s.scrobble_clear_deferral("lb", "a").unwrap();
+        assert_eq!(s.scrobble_due("lb", "a", 10, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn read_then_write_transaction_survives_a_second_connection() {
+        // A deferred transaction that reads, then sees another connection commit, fails to
+        // upgrade with SQLITE_BUSY_SNAPSHOT; IMMEDIATE takes the write lock up front.
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("f.db")).unwrap();
+        let other = s.reopen().unwrap();
+        s.scrobble_enqueue("lb", "a", "{}", 1).unwrap();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let h = std::thread::spawn(move || {
+            go_rx.recv().unwrap();
+            // Writer on the second connection waits (busy_timeout) until the first commits.
+            other.scrobble_enqueue("lb", "a", "{}", 2).unwrap();
+            done_tx.send(()).unwrap();
+        });
+        {
+            let mut conn = s.conn();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            let n: i64 = tx
+                .query_row("SELECT count(*) FROM scrobble_queue", [], |r| r.get(0))
+                .unwrap();
+            go_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(
+                done_rx.try_recv().is_err(),
+                "ikinci bağlantı kilidi beklemedi"
+            );
+            tx.execute(
+                "INSERT INTO scrobble_queue (provider, account, payload, listened_at, created_at)
+                 VALUES ('lb', 'a', '{}', ?1, 0)",
+                rusqlite::params![10 + n],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        h.join().unwrap();
+        assert_eq!(s.scrobble_pending("lb"), 3);
     }
 }

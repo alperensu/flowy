@@ -136,7 +136,7 @@ impl Store {
 
     pub fn delete_playlist(&self, id: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM playlists WHERE id = ?1", params![id])?;
         tx.execute(
             "DELETE FROM pins WHERE kind = 'playlist' AND key = ?1",
@@ -149,7 +149,7 @@ impl Store {
     pub fn add_to_playlist(&self, id: i64, tracks: &[Track]) -> anyhow::Result<()> {
         let now = self.now();
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let exists: Option<i64> = tx
             .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |r| {
                 r.get(0)
@@ -183,7 +183,7 @@ impl Store {
         let now = self.now();
         let position = position as i64;
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let n = tx.execute(
             "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
             params![id, position],
@@ -293,7 +293,7 @@ impl Store {
 
     pub fn set_pinned(&self, kind: PinKind, key: &str, pinned: bool) -> anyhow::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if pinned {
             let count: i64 = tx.query_row("SELECT COUNT(*) FROM pins", [], |r| r.get(0))?;
             let already: Option<i64> = tx

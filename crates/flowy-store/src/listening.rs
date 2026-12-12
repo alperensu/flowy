@@ -547,7 +547,7 @@ impl Store {
             return Ok(false);
         }
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut new_artists = 0;
         let added = insert_prepared(&tx, &p, &mut new_artists)?;
         prune(&tx, cutoff, MAX_EVENTS)?;
@@ -621,7 +621,7 @@ impl Store {
             let room = (limits.max_events - stats.read).min(IMPORT_BATCH as u64) as usize;
             let batch: Vec<ListenEvent> = it.by_ref().take(room).collect();
             let mut conn = self.conn();
-            let tx = conn.transaction()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let mut new_artists = 0;
             for ev in &batch {
                 stats.read += 1;
