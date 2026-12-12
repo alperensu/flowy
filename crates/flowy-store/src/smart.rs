@@ -1,0 +1,117 @@
+//! Smart shuffle ("Akıllı Karıştırma") state: which playlists have it on, and the recommended
+//! tracks the user asked never to be offered again ("Bunu önerme").
+
+use std::collections::HashSet;
+
+use rusqlite::params;
+
+use crate::Store;
+
+impl Store {
+    /// Turns smart shuffle on or off for a playlist (`playlist_key` as in `QueueSource`,
+    /// e.g. `local:3`).
+    pub fn set_smart_shuffle(&self, playlist_key: &str, on: bool) -> anyhow::Result<()> {
+        let conn = self.conn();
+        if on {
+            conn.execute(
+                "INSERT OR IGNORE INTO smart_shuffle (playlist_key) VALUES (?1)",
+                params![playlist_key],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM smart_shuffle WHERE playlist_key = ?1",
+                params![playlist_key],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn smart_shuffle(&self, playlist_key: &str) -> anyhow::Result<bool> {
+        let conn = self.conn();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM smart_shuffle WHERE playlist_key = ?1",
+            params![playlist_key],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Never offer this track as a recommendation again.
+    pub fn block_recommendation(&self, provider: &str, track_id: &str) -> anyhow::Result<()> {
+        let now = self.now();
+        self.conn().execute(
+            "INSERT OR IGNORE INTO rec_blocked (provider, track_id, blocked_at) VALUES (?1, ?2, ?3)",
+            params![provider, track_id, now],
+        )?;
+        Ok(())
+    }
+
+    /// `provider:id` keys of the tracks blocked from recommendations.
+    pub fn blocked_recommendations(&self) -> anyhow::Result<HashSet<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT provider, track_id FROM rec_blocked")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(format!(
+                "{}:{}",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smart_shuffle_flag_is_per_playlist_and_persists() {
+        let dir = std::env::temp_dir().join(format!("flowy-smart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let s = Store::open(&path).unwrap();
+            assert!(!s.smart_shuffle("local:1").unwrap());
+            s.set_smart_shuffle("local:1", true).unwrap();
+            s.set_smart_shuffle("local:1", true).unwrap();
+            assert!(s.smart_shuffle("local:1").unwrap());
+            assert!(!s.smart_shuffle("local:2").unwrap());
+        }
+        // Reopened database: the flag survived.
+        let s = Store::open(&path).unwrap();
+        assert!(s.smart_shuffle("local:1").unwrap());
+        s.set_smart_shuffle("local:1", false).unwrap();
+        assert!(!s.smart_shuffle("local:1").unwrap());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_playlist_forgets_its_flag() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.create_playlist("Liste", None).unwrap();
+        let key = format!("local:{id}");
+        s.set_smart_shuffle(&key, true).unwrap();
+        s.delete_playlist(id).unwrap();
+        assert!(!s.smart_shuffle(&key).unwrap());
+    }
+
+    #[test]
+    fn blocked_recommendations_are_remembered_across_reopen() {
+        let dir = std::env::temp_dir().join(format!("flowy-block-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("db.sqlite");
+        {
+            let s = Store::open(&path).unwrap();
+            s.block_recommendation("yt", "abc").unwrap();
+            s.block_recommendation("yt", "abc").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let blocked = s.blocked_recommendations().unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert!(blocked.contains("yt:abc"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -317,3 +317,126 @@ fn undo_cannot_be_replayed_or_applied_while_the_row_plays() {
     assert!(!q.undo_removal(&items, rev_now));
     assert_eq!(ids(&q.upcoming()), ["y"]);
 }
+
+// ---- smart shuffle ---------------------------------------------------------------------
+
+use std::collections::VecDeque;
+
+fn pool(n: usize) -> VecDeque<flowy_plugin_api::Track> {
+    (0..n).map(|i| track(&format!("rec{i}"))).collect()
+}
+
+fn smart_queue(n: usize) -> Queue {
+    let mut q = Queue::with_seed(7);
+    ctx(&mut q, n, 0);
+    q.set_shuffle(true, &HashSet::new());
+    q.set_smart(true);
+    q
+}
+
+#[test]
+fn smart_shuffle_inserts_one_recommendation_after_every_three_playlist_tracks() {
+    let mut q = smart_queue(9);
+    let mut p = pool(6);
+    // The playing track counts as the first of three: P(cur) P P R P P P R P P P R.
+    let placed = q.place_recommendations(&mut p);
+    assert_eq!(placed, 3);
+    let flags = q.upcoming_recommended();
+    assert_eq!(flags.len(), 8 + 3);
+    let at: Vec<usize> = flags
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| **r)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at, [2, 6, 10]);
+    let up = q.upcoming();
+    assert_eq!(up[2].id, "rec0");
+    assert_eq!(up[6].id, "rec1");
+    assert_eq!(p.len(), 3);
+    // Placing again changes nothing: the slots are taken.
+    assert_eq!(q.place_recommendations(&mut p), 0);
+}
+
+#[test]
+fn recommendations_come_only_with_smart_and_shuffle_both_on() {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 9, 0);
+    assert_eq!(q.place_recommendations(&mut pool(3)), 0);
+    q.set_shuffle(true, &HashSet::new());
+    assert_eq!(q.place_recommendations(&mut pool(3)), 0);
+    q.set_smart(true);
+    assert_eq!(q.place_recommendations(&mut pool(3)), 3);
+    // Shuffle off: the placed ones leave the play order.
+    q.set_shuffle(false, &HashSet::new());
+    assert_eq!(q.pending_recommendations(), 0);
+    assert_eq!(q.upcoming().len(), 8);
+}
+
+#[test]
+fn smart_shuffle_continues_the_rhythm_while_playing() {
+    let mut q = smart_queue(12);
+    let mut p = pool(10);
+    q.place_recommendations(&mut p);
+    // P P R: after two skips the third is the recommendation, then three more playlist tracks.
+    q.next();
+    q.next();
+    assert!(!q.current_recommended());
+    q.next();
+    assert!(q.current_recommended());
+    assert_eq!(q.current().unwrap().id, "rec0");
+    q.place_recommendations(&mut p);
+    let flags = q.upcoming_recommended();
+    assert!(!flags[0] && !flags[1] && !flags[2] && flags[3], "{flags:?}");
+    // Going back to a playlist track clears the mark.
+    q.prev();
+    assert!(!q.current_recommended());
+}
+
+#[test]
+fn turning_smart_off_removes_pending_recommendations_but_not_the_playing_one() {
+    let mut q = smart_queue(9);
+    let mut p = pool(6);
+    q.place_recommendations(&mut p);
+    q.next();
+    q.next();
+    q.next();
+    assert!(q.current_recommended());
+    q.place_recommendations(&mut p);
+    let pending = q.pending_recommendations();
+    assert!(pending >= 1);
+    let before = q.upcoming().len();
+    assert_eq!(q.set_smart(false), pending);
+    assert_eq!(q.upcoming().len(), before - pending);
+    assert_eq!(q.pending_recommendations(), 0);
+    assert_eq!(q.current().unwrap().id, "rec0");
+    assert!(q.current_recommended());
+    assert_eq!(q.place_recommendations(&mut pool(3)), 0);
+}
+
+#[test]
+fn accepting_or_rejecting_a_recommendation_updates_the_queue() {
+    let mut q = smart_queue(9);
+    let mut p = pool(6);
+    q.place_recommendations(&mut p);
+    assert!(q.adopt_recommended("fake:rec0"));
+    assert!(!q.upcoming_recommended()[2]);
+    assert_eq!(q.remove_recommended_key("fake:rec1"), 1);
+    assert_eq!(q.pending_recommendations(), 1);
+    assert_eq!(q.remove_recommended_key("fake:rec1"), 0);
+}
+
+#[test]
+fn context_keys_and_seeds_ignore_recommendations() {
+    let mut q = smart_queue(9);
+    q.place_recommendations(&mut pool(3));
+    let keys = q.context_keys();
+    assert_eq!(keys.len(), 9);
+    assert!(!keys.contains("fake:rec0"));
+    q.next();
+    q.next();
+    q.next();
+    let seeds: Vec<String> = q.recent_seeds(3).into_iter().map(|t| t.id).collect();
+    assert_eq!(seeds.len(), 3);
+    assert!(!seeds.contains(&"rec0".to_string()));
+}

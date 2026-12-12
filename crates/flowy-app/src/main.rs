@@ -657,6 +657,16 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
             with_shell(|sh| sh.send(AppCommand::RemoveUpcoming(i)));
         }
     });
+    s.on_queue_accept_recommendation(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.accept_recommendation(i));
+        }
+    });
+    s.on_queue_reject_recommendation(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.reject_recommendation(i));
+        }
+    });
     s.on_queue_clear(|| with_shell(|sh| sh.send(AppCommand::ClearUpcoming)));
     s.on_queue_select(|i, ctrl, shift| {
         if let Ok(i) = usize::try_from(i) {

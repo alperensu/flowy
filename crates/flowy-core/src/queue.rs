@@ -9,6 +9,10 @@ use rand::rngs::StdRng;
 use crate::shuffle::shuffle_spread;
 
 const MAX_HISTORY: usize = 200;
+/// Smart shuffle: one recommended track after this many playlist tracks.
+pub const SMART_EVERY: usize = 3;
+/// Recommendations are placed only this many playlist tracks ahead (batches, not the whole list).
+const SMART_WINDOW: usize = 3 * SMART_EVERY;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RepeatMode {
@@ -73,6 +77,12 @@ pub struct Queue {
     recent: HashSet<String>,
     source: Option<QueueSource>,
     rng: StdRng,
+    /// Smart shuffle on for the playing playlist (recommendations only while shuffling).
+    smart: bool,
+    /// Entry ids of recommended tracks (they live in `tracks` like context entries).
+    rec: HashSet<u64>,
+    /// The current track is a recommended one.
+    cur_rec: bool,
 }
 
 impl Default for Queue {
@@ -109,6 +119,9 @@ impl Queue {
             recent: HashSet::new(),
             source: None,
             rng,
+            smart: false,
+            rec: HashSet::new(),
+            cur_rec: false,
         }
     }
 
@@ -133,6 +146,8 @@ impl Queue {
         self.touch();
         self.history.clear();
         self.removed.clear();
+        self.rec.clear();
+        self.cur_rec = false;
         self.source = Some(source);
         if start >= tracks.len() {
             self.tracks.clear();
@@ -152,6 +167,7 @@ impl Queue {
     }
 
     fn rebuild_order(&mut self, first: Option<usize>) {
+        self.drop_recommendations();
         let n = self.tracks.len();
         if !self.shuffle {
             self.order = (0..n).filter(|i| !self.removed.contains(i)).collect();
@@ -246,15 +262,23 @@ impl Queue {
         {
             return Some(c.clone());
         }
-        let (track, idx) = if let Some((_, t)) = self.manual.pop_front() {
-            (t, None)
+        let (track, idx, rec) = if let Some((id, t)) = self.manual.pop_front() {
+            (t, None, self.rec.contains(&id))
         } else if let Some(&i) = self.order.get(self.next_ctx) {
             self.next_ctx += 1;
-            (self.tracks[i].clone(), Some(i))
+            (
+                self.tracks[i].clone(),
+                Some(i),
+                self.rec.contains(&self.ids[i]),
+            )
         } else if self.repeat == RepeatMode::All && !self.order.is_empty() {
             let i = self.order[0];
             self.next_ctx = 1;
-            (self.tracks[i].clone(), Some(i))
+            (
+                self.tracks[i].clone(),
+                Some(i),
+                self.rec.contains(&self.ids[i]),
+            )
         } else {
             return None;
         };
@@ -267,6 +291,7 @@ impl Queue {
         }
         self.cur = Some(track.clone());
         self.cur_idx = idx;
+        self.cur_rec = rec;
         Some(track)
     }
 
@@ -309,6 +334,7 @@ impl Queue {
         }
         self.cur = Some(track.clone());
         self.cur_idx = idx;
+        self.cur_rec = idx.is_some_and(|i| self.rec.contains(&self.ids[i]));
         Some(track)
     }
 
@@ -558,6 +584,229 @@ impl Queue {
                 }
             }
         }
+    }
+
+    // ---- smart shuffle ------------------------------------------------------------------
+
+    /// Smart shuffle is switched on for the playing playlist.
+    pub fn smart(&self) -> bool {
+        self.smart
+    }
+
+    /// Switching it off also removes the pending recommendations (the playing track stays).
+    pub fn set_smart(&mut self, on: bool) -> usize {
+        self.smart = on;
+        if on { 0 } else { self.remove_recommended() }
+    }
+
+    /// Recommendations are inserted only while smart shuffle and shuffle are both on.
+    pub fn smart_active(&self) -> bool {
+        self.smart && self.shuffle
+    }
+
+    /// Whether the playing track was a recommendation.
+    pub fn current_recommended(&self) -> bool {
+        self.cur_rec
+    }
+
+    /// For each row of [`Queue::upcoming`]: is it a recommendation?
+    pub fn upcoming_recommended(&self) -> Vec<bool> {
+        self.manual
+            .iter()
+            .map(|(id, _)| self.rec.contains(id))
+            .chain(
+                self.order
+                    .iter()
+                    .skip(self.next_ctx)
+                    .map(|&i| self.rec.contains(&self.ids[i])),
+            )
+            .collect()
+    }
+
+    /// Recommendations still waiting in the upcoming list.
+    pub fn pending_recommendations(&self) -> usize {
+        self.upcoming_recommended()
+            .into_iter()
+            .filter(|r| *r)
+            .count()
+    }
+
+    /// `provider:id` keys of the playlist's own tracks (recommendations excluded).
+    pub fn context_keys(&self) -> HashSet<String> {
+        self.tracks
+            .iter()
+            .zip(&self.ids)
+            .filter(|(_, id)| !self.rec.contains(id))
+            .map(|(t, _)| track_key(t))
+            .collect()
+    }
+
+    /// Up to `n` playlist tracks played most recently (the playing one first), as seeds.
+    pub fn recent_seeds(&self, n: usize) -> Vec<Track> {
+        let mut out = Vec::new();
+        if let Some(c) = &self.cur
+            && !self.cur_rec
+        {
+            out.push(c.clone());
+        }
+        for (t, idx) in self.history.iter().rev() {
+            if out.len() >= n {
+                break;
+            }
+            if idx.is_some_and(|i| !self.rec.contains(&self.ids[i])) {
+                out.push(t.clone());
+            }
+        }
+        out.truncate(n);
+        out
+    }
+
+    /// Playlist tracks played in a row right before the upcoming list (capped at
+    /// [`SMART_EVERY`]); a recommendation (or the start of the queue) ends the run.
+    fn played_run(&self) -> usize {
+        let mut run = 0;
+        let mut it = std::iter::once((self.cur.is_some(), self.cur_rec, self.cur_idx.is_some()))
+            .chain(self.history.iter().rev().map(|(_, idx)| {
+                (
+                    true,
+                    idx.is_some_and(|i| self.rec.contains(&self.ids[i])),
+                    idx.is_some(),
+                )
+            }));
+        while run < SMART_EVERY {
+            match it.next() {
+                Some((true, false, true)) => run += 1,
+                _ => break,
+            }
+        }
+        run
+    }
+
+    /// Takes recommendations from `pool` and inserts one after every [`SMART_EVERY`] playlist
+    /// tracks of the upcoming list, a few tracks ahead only. Returns how many were placed.
+    pub fn place_recommendations(&mut self, pool: &mut VecDeque<Track>) -> usize {
+        if !self.smart_active() {
+            return 0;
+        }
+        let mut run = self.played_run();
+        let mut pos = self.next_ctx.min(self.order.len());
+        let (mut scanned, mut placed) = (0, 0);
+        loop {
+            if run >= SMART_EVERY {
+                let next_is_rec = self
+                    .order
+                    .get(pos)
+                    .is_some_and(|&i| self.rec.contains(&self.ids[i]));
+                if !next_is_rec {
+                    let Some(t) = pool.pop_front() else { break };
+                    let id = self.fresh_id();
+                    self.tracks.push(t);
+                    self.ids.push(id);
+                    self.rec.insert(id);
+                    self.order.insert(pos, self.tracks.len() - 1);
+                    pos += 1;
+                    placed += 1;
+                }
+                run = 0;
+            }
+            let Some(&i) = self.order.get(pos) else { break };
+            if scanned >= SMART_WINDOW {
+                break;
+            }
+            if self.rec.contains(&self.ids[i]) {
+                run = 0;
+            } else {
+                run += 1;
+                scanned += 1;
+            }
+            pos += 1;
+        }
+        if placed > 0 {
+            self.touch();
+        }
+        placed
+    }
+
+    /// Removes the recommendations from the upcoming list; returns how many went.
+    pub fn remove_recommended(&mut self) -> usize {
+        let next = self.next_ctx.min(self.order.len());
+        let mut gone = 0;
+        let mut pos = 0;
+        let (rec, ids, removed) = (&self.rec, &self.ids, &mut self.removed);
+        self.order.retain(|&i| {
+            let at = pos;
+            pos += 1;
+            if at >= next && rec.contains(&ids[i]) {
+                removed.insert(i);
+                gone += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if gone > 0 {
+            self.touch();
+        }
+        gone
+    }
+
+    /// Recommendations leave the play order on a reshuffle or when shuffle goes off; the
+    /// playing one only keeps its mark.
+    fn drop_recommendations(&mut self) {
+        if self.rec.is_empty() {
+            return;
+        }
+        for (i, id) in self.ids.iter().enumerate() {
+            if self.rec.contains(id) {
+                self.removed.insert(i);
+            }
+        }
+        self.rec.clear();
+    }
+
+    /// The track `key` stops being a recommendation (it was added to the playlist).
+    pub fn adopt_recommended(&mut self, key: &str) -> bool {
+        let ids: Vec<u64> = self
+            .tracks
+            .iter()
+            .zip(&self.ids)
+            .filter(|(t, id)| self.rec.contains(id) && track_key(t) == key)
+            .map(|(_, id)| *id)
+            .collect();
+        for id in &ids {
+            self.rec.remove(id);
+        }
+        let current = self.cur.as_ref().is_some_and(|c| track_key(c) == key);
+        if current && self.cur_rec {
+            self.cur_rec = false;
+        }
+        if !ids.is_empty() || current {
+            self.touch();
+        }
+        !ids.is_empty()
+    }
+
+    /// Removes the upcoming recommendation `key` from the queue; returns how many rows went.
+    pub fn remove_recommended_key(&mut self, key: &str) -> usize {
+        let next = self.next_ctx.min(self.order.len());
+        let mut gone = 0;
+        let mut pos = 0;
+        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
+        self.order.retain(|&i| {
+            let at = pos;
+            pos += 1;
+            if at >= next && rec.contains(&ids[i]) && track_key(&tracks[i]) == key {
+                removed.insert(i);
+                gone += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if gone > 0 {
+            self.touch();
+        }
+        gone
     }
 
     pub fn clear_upcoming(&mut self) {

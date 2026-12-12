@@ -1478,6 +1478,8 @@ impl PagesCtl {
         d.set_has_art(false);
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
+        d.set_can_smart(false);
+        d.set_smart_shuffle(false);
         d.set_selectable(false);
         self.local_view = None;
         self.clear_playlist_selection();
@@ -1682,6 +1684,25 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
+        // Akıllı karıştırma yalnız yerel çalma listelerinde (öneri kalıcı eklenebilsin diye).
+        let smart_key = match &self.detail_source {
+            Some(QueueSource::Playlist(k)) if local => Some(k.clone()),
+            _ => None,
+        };
+        d.set_can_smart(smart_key.is_some());
+        if let Some(key) = smart_key {
+            let seq = self.route_gen;
+            self.store(move |st| {
+                let on = st.smart_shuffle(&key).unwrap_or(false);
+                post_pages(move |p| {
+                    if seq == p.route_gen
+                        && let Some(ui) = p.ui()
+                    {
+                        ui.global::<DetailState>().set_smart_shuffle(on);
+                    }
+                });
+            });
+        }
         d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         d.set_eyebrow(vm.eyebrow.into());
@@ -1773,6 +1794,24 @@ impl PagesCtl {
             start: index,
             source,
         });
+    }
+
+    /// Yerel listede "Akıllı karıştırma"yı açar/kapatır; çekirdek kaydeder ve çalan listeye uygular.
+    fn toggle_smart_shuffle(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let Some(QueueSource::Playlist(key)) = self.detail_source.clone() else {
+            return;
+        };
+        if !d.get_can_smart() {
+            return;
+        }
+        let on = !d.get_smart_shuffle();
+        d.set_smart_shuffle(on);
+        self.send(AppCommand::SetSmartShuffle { playlist: key, on });
+        if on && !ui.global::<AppState>().get_now().shuffle {
+            toast("Akıllı karıştırma açık: karıştırma açıkken öneriler eklenir");
+        }
     }
 
     fn toggle_pin(&mut self) {
@@ -2628,6 +2667,12 @@ impl PagesCtl {
                     }
                 }
             }
+            CoreEvent::PlaylistChanged { playlist } => {
+                // Öneri listeye eklendi: açık liste sayfası yenilenir.
+                if self.route.0 == Page::Playlist && self.route.1 == *playlist {
+                    self.reload_detail();
+                }
+            }
             CoreEvent::Lyrics(l) => {
                 self.lyrics.on_event(l.clone());
                 self.apply_lyrics();
@@ -3172,6 +3217,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
+    d.on_toggle_smart_shuffle(|| with_pages(|p| p.toggle_smart_shuffle()));
     d.on_retry(|| {
         with_pages(|p| {
             if !p.retry_core() {

@@ -177,11 +177,45 @@ component QueueRow inherits Rectangle {
                         color: Theme.text;
                         overflow: elide;
                     }
-                    Text {
-                        text: root.item.artist;
-                        font-size: Theme.fs-12;
-                        color: Theme.text-2;
-                        overflow: elide;
+                    HorizontalLayout {
+                        spacing: Theme.sp-4;
+                        if root.item.recommended: Text {
+                            text: "✦ Öneri";
+                            font-size: Theme.fs-12;
+                            font-weight: 600;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.item.artist;
+                            font-size: Theme.fs-12;
+                            color: Theme.text-2;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                if root.item.recommended: Rectangle {
+                    width: 64px;
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Theme.sp-4;
+                        IconButton {
+                            icon: @image-url("../icons/plus.svg");
+                            icon-size: 16px;
+                            label: "Listeye ekle";
+                            opacity: row-ta.has-hover ? 1 : 0;
+                            tab-stop: false;
+                            clicked => { AppState.queue-accept-recommendation(root.index); }
+                        }
+                        IconButton {
+                            icon: @image-url("../icons/ban.svg");
+                            icon-size: 16px;
+                            label: "Bunu önerme";
+                            opacity: row-ta.has-hover ? 1 : 0;
+                            tab-stop: false;
+                            clicked => { AppState.queue-reject-recommendation(root.index); }
+                        }
                     }
                 }
 

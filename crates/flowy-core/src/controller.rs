@@ -1,7 +1,7 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +26,10 @@ use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clo
 use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
+use crate::smart::{
+    NO_RECOMMENDATIONS_TOAST, POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, filter_recommendations,
+    local_playlist_id,
+};
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
 
 /// A position step larger than this is treated as a seek (positions come every ~100 ms).
@@ -150,6 +154,11 @@ enum Internal {
         seed: Track,
         result: ProviderResult<Vec<Track>>,
     },
+    /// One smart-shuffle batch: the provider answer for each seed.
+    Recommendations {
+        epoch: u64,
+        answers: Vec<ProviderResult<Vec<Track>>>,
+    },
 }
 
 pub struct Controller {
@@ -220,6 +229,15 @@ pub struct Controller {
     preload_seq: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
+    /// Smart shuffle: fetched, filtered recommendations not yet in the queue (memory only).
+    rec_pool: VecDeque<Track>,
+    /// Every recommendation offered this session (never offered twice).
+    rec_seen: HashSet<String>,
+    /// Bumped when the smart-shuffle context changes (guards late batches).
+    rec_epoch: u64,
+    rec_inflight: bool,
+    /// The "Öneri bulunamadı" notice was shown for the current context.
+    rec_notified: bool,
     /// True once the engine confirmed our latest Load (its `LoadStarted`). Until then,
     /// playback events still belong to the previous track and are ignored.
     engine_ready: bool,
@@ -497,6 +515,11 @@ impl Controller {
             preload_epoch: 0,
             preload_seq: 0,
             radio_epoch: 0,
+            rec_pool: VecDeque::new(),
+            rec_seen: HashSet::new(),
+            rec_epoch: 0,
+            rec_inflight: false,
+            rec_notified: false,
             engine_ready: false,
             paused_resolve: false,
             pending_play: false,
@@ -621,6 +644,7 @@ impl Controller {
             liked: self.liked,
             private_session: self.private_session,
             source: self.queue.source().cloned(),
+            recommended: self.queue.current_recommended(),
         }));
     }
 
@@ -630,6 +654,7 @@ impl Controller {
             tracks: self.queue.upcoming(),
             manual: self.queue.manual_len(),
             revision: self.queue_revision,
+            recommended: self.queue.upcoming_recommended(),
         });
     }
 
@@ -647,6 +672,7 @@ impl Controller {
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
         self.queue.set_context(tracks, start, source);
+        self.smart_context_changed();
         self.skips = 0;
         self.enter_current(true);
     }
@@ -677,6 +703,7 @@ impl Controller {
                 self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
+                self.smart_context_changed();
                 self.skips = 0;
                 self.enter_current(true);
             }
@@ -747,9 +774,30 @@ impl Controller {
                     .played_since(now_unix() - RECENT_WINDOW_SECS)
                     .unwrap_or_default();
                 self.queue.set_shuffle(on, &recent);
+                // A reshuffle drops the placed recommendations; the pool refills the queue.
+                if !on {
+                    self.smart_reset();
+                }
                 self.emit_now_playing();
                 self.queue_mutated();
+                self.smart_refill();
             }
+            AppCommand::SetSmartShuffle { playlist, on } => {
+                if let Err(e) = self.store.set_smart_shuffle(&playlist, on) {
+                    eprintln!("[uyarı] flowy-core: akıllı karıştırma kaydedilemedi: {e:#}");
+                }
+                if matches!(self.queue.source(), Some(QueueSource::Playlist(k)) if *k == playlist) {
+                    let removed = self.queue.set_smart(on);
+                    self.smart_reset();
+                    if removed > 0 {
+                        self.emit_now_playing();
+                        self.queue_mutated();
+                    }
+                    self.smart_refill();
+                }
+            }
+            AppCommand::AcceptRecommendation(t) => self.accept_recommendation(t),
+            AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
             AppCommand::StartRadio(seed) => {
@@ -771,6 +819,7 @@ impl Controller {
                 self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
+                self.smart_context_changed();
                 self.skips = 0;
                 self.enter_current(true);
             }
@@ -985,6 +1034,7 @@ impl Controller {
         let floor = self.queue.next_entry_id();
         self.queue = snap.queue;
         self.queue.raise_entry_id_floor(floor);
+        self.smart_reset();
         self.restored_awaiting_play = snap.restored_awaiting_play;
         let Some(track) = self.queue.current().cloned() else {
             self.listen = None;
@@ -1028,6 +1078,7 @@ impl Controller {
             return;
         }
         self.queue.set_context(tracks, start, source);
+        self.smart_context_changed();
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
@@ -1051,6 +1102,132 @@ impl Controller {
             duration_ms: self.duration_ms,
         });
         self.start_load(track, position_ms, false);
+    }
+
+    // ---- smart shuffle ----------------------------------------------------------------
+
+    /// A new queue context: smart shuffle follows the playlist's saved setting.
+    fn smart_context_changed(&mut self) {
+        let on = match self.queue.source() {
+            Some(QueueSource::Playlist(key)) => self.store.smart_shuffle(key).unwrap_or(false),
+            _ => false,
+        };
+        self.queue.set_smart(on);
+        self.smart_reset();
+    }
+
+    /// Forgets pending batches and unplaced recommendations (the seen set stays for the session).
+    fn smart_reset(&mut self) {
+        self.rec_epoch += 1;
+        self.rec_inflight = false;
+        self.rec_notified = false;
+        self.rec_pool.clear();
+    }
+
+    fn smart_notify_none(&mut self) {
+        if !self.rec_notified {
+            self.rec_notified = true;
+            self.toast(NO_RECOMMENDATIONS_TOAST);
+        }
+    }
+
+    /// Places pooled recommendations into the queue and, when the pool runs low, asks the
+    /// radio for a new batch seeded by recent playlist tracks.
+    fn smart_refill(&mut self) {
+        if !self.queue.smart_active() || self.preview.is_some() {
+            return;
+        }
+        if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
+            self.queue_mutated();
+        }
+        if self.rec_pool.len() >= POOL_LOW || self.rec_inflight {
+            return;
+        }
+        if self.known_offline() {
+            if self.queue.pending_recommendations() == 0 {
+                self.smart_notify_none();
+            }
+            return;
+        }
+        let seeds = self.queue.recent_seeds(SEEDS_PER_BATCH);
+        if seeds.is_empty() {
+            return;
+        }
+        self.rec_inflight = true;
+        let epoch = self.rec_epoch;
+        let meta = self.meta.clone();
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let mut answers = Vec::new();
+            for seed in seeds {
+                let meta = meta.clone();
+                let id = seed.id;
+                answers.push(
+                    guarded(async move { with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await })
+                        .await,
+                );
+            }
+            let _ = tx.send(Internal::Recommendations { epoch, answers });
+        });
+    }
+
+    fn on_recommendations(&mut self, epoch: u64, answers: Vec<ProviderResult<Vec<Track>>>) {
+        if epoch != self.rec_epoch {
+            return;
+        }
+        self.rec_inflight = false;
+        if !self.queue.smart_active() {
+            return;
+        }
+        let batches: Vec<Vec<Track>> = answers.into_iter().filter_map(Result::ok).collect();
+        let playlist = self.queue.context_keys();
+        let blocked = self.store.blocked_recommendations().unwrap_or_default();
+        let mut fresh = filter_recommendations(batches, &[&playlist, &blocked], &mut self.rec_seen);
+        let room = POOL_MAX.saturating_sub(self.rec_pool.len());
+        fresh.truncate(room);
+        let got = !fresh.is_empty();
+        self.rec_pool.extend(fresh);
+        if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
+            self.queue_mutated();
+        }
+        if !got && self.rec_pool.is_empty() && self.queue.pending_recommendations() == 0 {
+            self.smart_notify_none();
+        }
+    }
+
+    fn accept_recommendation(&mut self, t: Track) {
+        let key = track_key(&t);
+        let Some(QueueSource::Playlist(playlist)) = self.queue.source().cloned() else {
+            return;
+        };
+        let Some(id) = local_playlist_id(&playlist) else {
+            self.toast("Bu listeye şarkı eklenemiyor");
+            return;
+        };
+        match self.store.add_to_playlist(id, std::slice::from_ref(&t)) {
+            Ok(()) => {
+                self.queue.adopt_recommended(&key);
+                self.rec_pool.retain(|p| track_key(p) != key);
+                self.toast("Listeye eklendi");
+                self.emit(CoreEvent::PlaylistChanged { playlist });
+                self.emit_now_playing();
+                self.queue_mutated();
+            }
+            Err(_) => self.toast("Listeye eklenemedi"),
+        }
+    }
+
+    fn reject_recommendation(&mut self, t: Track) {
+        let key = track_key(&t);
+        if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
+            eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
+        }
+        self.rec_seen.insert(key.clone());
+        self.rec_pool.retain(|p| track_key(p) != key);
+        self.queue.remove_recommended_key(&key);
+        self.toast("Bunu bir daha önermeyeceğiz");
+        self.queue_mutated();
+        self.smart_refill();
     }
 
     fn start_radio(&mut self, seed: Track) {
@@ -1421,6 +1598,7 @@ impl Controller {
         if load {
             self.start_load(track, 0, autoplay);
         }
+        self.smart_refill();
     }
 
     fn take_resolved(&mut self, track: &Track) -> Option<AudioStream> {
@@ -1748,7 +1926,16 @@ impl Controller {
         };
         let current = queue.current()?.clone();
         let mut tracks = vec![current];
-        tracks.extend(queue.upcoming());
+        // Smart-shuffle recommendations are not saved: they are not part of the playlist.
+        let flags = queue.upcoming_recommended();
+        tracks.extend(
+            queue
+                .upcoming()
+                .into_iter()
+                .zip(flags)
+                .filter(|(_, rec)| !rec)
+                .map(|(t, _)| t),
+        );
         Some(crate::state::QueueSnapshot {
             tracks,
             source: queue.source().cloned().unwrap_or(QueueSource::Single),
@@ -2428,6 +2615,7 @@ impl Controller {
                 }
                 _ => self.toast("Radyo başlatılamadı"),
             },
+            Internal::Recommendations { epoch, answers } => self.on_recommendations(epoch, answers),
         }
     }
 }

@@ -167,6 +167,19 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
     ",
+    // 5: smart shuffle (see smart.rs): playlists with the feature on, and recommended tracks
+    // the user asked never to see again.
+    "
+    CREATE TABLE smart_shuffle (
+        playlist_key TEXT PRIMARY KEY
+    ) WITHOUT ROWID;
+    CREATE TABLE rec_blocked (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        blocked_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
