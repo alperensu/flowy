@@ -363,10 +363,18 @@ impl Engine {
     /// discarded (seek, device change), so the listener has moved past them. A `Load` or
     /// `Stop` drops them instead: the caller already left those tracks.
     fn report_pending_ends(&mut self) {
-        let pending = self.ends.len();
-        self.ends.clear();
-        for _ in 0..pending {
-            self.emit(PlayerEvent::TrackEnded);
+        while self.ends.pop_front().is_some() {
+            self.end_heard();
+        }
+    }
+
+    /// A track end was reached for the listener (popped from `ends`): report it; with nothing
+    /// left to play the engine is stopped (Play then needs a new Load).
+    fn end_heard(&mut self) {
+        self.emit(PlayerEvent::TrackEnded);
+        self.near_end_sent = false;
+        if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
+            self.set_state(PlaybackState::Stopped);
         }
     }
 
@@ -796,11 +804,7 @@ impl Engine {
                 break;
             }
             self.ends.pop_front();
-            self.emit(PlayerEvent::TrackEnded);
-            self.near_end_sent = false;
-            if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
-                self.set_state(PlaybackState::Stopped);
-            }
+            self.end_heard();
         }
     }
 
@@ -936,6 +940,40 @@ mod tests {
             rx.try_iter()
                 .all(|ev| !matches!(ev, PlayerEvent::TrackEnded))
         );
+    }
+
+    #[test]
+    fn a_discarded_last_track_end_stops_the_engine() {
+        // Device reopen after the last track was fully mixed: no current source, its end
+        // still queued for the lost device. Reported like a heard end, the engine stops.
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.state = PlaybackState::Playing;
+        e.ends.push_back((48_000, 0));
+        e.report_pending_ends();
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        assert_eq!(
+            evs,
+            [
+                PlayerEvent::TrackEnded,
+                PlayerEvent::State(PlaybackState::Stopped)
+            ]
+        );
+        assert_eq!(e.state, PlaybackState::Stopped);
+    }
+
+    #[test]
+    fn a_seek_reported_end_keeps_playing_the_current_track() {
+        let (mut e, rx, _srv) = headless_with_current();
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Seek(1_000));
+        assert!(
+            rx.try_iter()
+                .all(|ev| ev != PlayerEvent::State(PlaybackState::Stopped))
+        );
+        assert_eq!(e.state, PlaybackState::Playing);
     }
 
     #[test]
