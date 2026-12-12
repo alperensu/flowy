@@ -18,6 +18,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
+use crate::cache::CacheEntry;
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
@@ -648,15 +649,33 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
+        Self::open_cached(
+            client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, None,
+        )
+    }
+
+    /// Like [`TrackSource::open`], reading through (and filling) a disk cache entry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_cached(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        dev_rate: u32,
+        dev_ch: usize,
+        start_ms: u64,
+        normalize: bool,
+        cache: Option<Arc<CacheEntry>>,
+    ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
-                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize,
+                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, cache,
             )
         }))
         .unwrap_or_else(|_| Err(panic_error()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_inner(
         client: reqwest::blocking::Client,
         stream: AudioStream,
@@ -665,6 +684,7 @@ impl TrackSource {
         dev_ch: usize,
         start_ms: u64,
         normalize: bool,
+        cache: Option<Arc<CacheEntry>>,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
@@ -673,7 +693,12 @@ impl TrackSource {
             (Some(len), br) if br > 0 => Some(len.saturating_mul(8000) / br as u64),
             _ => None,
         };
-        let mut reader = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+        let mut reader = RangeReader::with_cache(
+            client.clone(),
+            stream.clone(),
+            rewriter.clone(),
+            cache.clone(),
+        )?;
         let mut head = Vec::new();
         reader.by_ref().take(256 * 1024).read_to_end(&mut head)?;
         reader.seek(SeekFrom::Start(0))?;
@@ -683,7 +708,12 @@ impl TrackSource {
         };
         let dec = TrackDecoder::open(reader, hints)?;
         let reopen = Box::new(move || {
-            let r = RangeReader::new(client.clone(), stream.clone(), rewriter.clone())?;
+            let r = RangeReader::with_cache(
+                client.clone(),
+                stream.clone(),
+                rewriter.clone(),
+                cache.clone(),
+            )?;
             TrackDecoder::open(r, hints)
         });
         let duration_ms = dec.duration_ms;

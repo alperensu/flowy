@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
+use crate::cache::{AudioCache, CacheKey};
 use crate::decoder::{DecodeError, TrackSource};
 use crate::gain::volume_curve;
 use crate::mixer::{Mixer, SourceFailure};
 use crate::output::Output;
-use crate::range_reader::default_client;
+use crate::range_reader::shared_client;
 
 const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
@@ -28,6 +29,25 @@ pub enum PlayerCommand {
     },
     Preload {
         stream: AudioStream,
+    },
+    /// Like `Load`, read through the disk cache entry of `key` (needs `EngineConfig::cache`).
+    /// A complete entry plays without any network request (`stream.url` is then unused).
+    LoadCached {
+        stream: AudioStream,
+        key: CacheKey,
+        start_ms: u64,
+        autoplay: bool,
+    },
+    /// Like `Preload`, through the disk cache.
+    PreloadCached {
+        stream: AudioStream,
+        key: CacheKey,
+    },
+    /// Fetches the start of an upcoming track into the cache (or just warms the connection
+    /// to its host when `key` is `None` or caching is off). Never affects playback.
+    Prefetch {
+        stream: AudioStream,
+        key: Option<CacheKey>,
     },
     Play,
     Pause,
@@ -74,6 +94,8 @@ pub enum PlayerEvent {
 #[derive(Clone)]
 pub struct EngineConfig {
     pub rewriter: Arc<dyn UrlRewriter>,
+    /// Disk cache for `LoadCached` / `PreloadCached` / `Prefetch`.
+    pub cache: Option<Arc<AudioCache>>,
     pub position_interval_ms: u32,
     pub near_end_ms: u32,
 }
@@ -82,6 +104,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             rewriter: Arc::new(NoRewrite),
+            cache: None,
             position_interval_ms: 100,
             near_end_ms: 15_000,
         }
@@ -181,7 +204,7 @@ impl Engine {
         let mixer = Mixer::new(out.rate, out.channels);
         Engine {
             cfg,
-            client: default_client(),
+            client: shared_client(),
             cmd_rx,
             ev_tx,
             load_tx,
@@ -283,7 +306,13 @@ impl Engine {
             .unwrap_or((48_000, 2))
     }
 
-    fn spawn_load(&mut self, stream: AudioStream, start_ms: u64, slot: Slot) -> u64 {
+    fn spawn_load(
+        &mut self,
+        stream: AudioStream,
+        key: Option<CacheKey>,
+        start_ms: u64,
+        slot: Slot,
+    ) -> u64 {
         self.token_counter += 1;
         let token = self.token_counter;
         let (rate, ch) = self.dev_format();
@@ -293,8 +322,14 @@ impl Engine {
             self.normalize,
             self.load_tx.clone(),
         );
+        let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
+        if let Some(e) = &entry {
+            e.set_loudness(stream.loudness_db);
+        }
         std::thread::spawn(move || {
-            let result = TrackSource::open(client, stream, rewriter, rate, ch, start_ms, normalize);
+            let result = TrackSource::open_cached(
+                client, stream, rewriter, rate, ch, start_ms, normalize, entry,
+            );
             let _ = tx.send(Loaded {
                 token,
                 slot,
@@ -304,28 +339,49 @@ impl Engine {
         token
     }
 
+    fn load(&mut self, stream: AudioStream, key: Option<CacheKey>, start_ms: u64, autoplay: bool) {
+        self.emit(PlayerEvent::LoadStarted);
+        self.mixer.set_current(None);
+        self.mixer.set_next(None);
+        self.next_token = 0;
+        self.flush_output();
+        self.near_end_sent = false;
+        self.loading_current = true;
+        self.load_autoplay = autoplay;
+        self.load_start_ms = start_ms;
+        self.set_buffering(true);
+        self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current);
+    }
+
     fn handle(&mut self, cmd: PlayerCommand) {
         match cmd {
             PlayerCommand::Load {
                 stream,
                 start_ms,
                 autoplay,
-            } => {
-                self.emit(PlayerEvent::LoadStarted);
-                self.mixer.set_current(None);
-                self.mixer.set_next(None);
-                self.next_token = 0;
-                self.flush_output();
-                self.near_end_sent = false;
-                self.loading_current = true;
-                self.load_autoplay = autoplay;
-                self.load_start_ms = start_ms;
-                self.set_buffering(true);
-                self.current_token = self.spawn_load(stream, start_ms, Slot::Current);
-            }
+            } => self.load(stream, None, start_ms, autoplay),
+            PlayerCommand::LoadCached {
+                stream,
+                key,
+                start_ms,
+                autoplay,
+            } => self.load(stream, Some(key), start_ms, autoplay),
             PlayerCommand::Preload { stream } => {
                 self.mixer.set_next(None);
-                self.next_token = self.spawn_load(stream, 0, Slot::Next);
+                self.next_token = self.spawn_load(stream, None, 0, Slot::Next);
+            }
+            PlayerCommand::PreloadCached { stream, key } => {
+                self.mixer.set_next(None);
+                self.next_token = self.spawn_load(stream, Some(key), 0, Slot::Next);
+            }
+            PlayerCommand::Prefetch { stream, key } => {
+                let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
+                let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
+                let _ = std::thread::Builder::new()
+                    .name("flowy-prefetch".into())
+                    .spawn(move || {
+                        let _ = crate::cache::prefetch(client, &stream, rewriter, entry.as_deref());
+                    });
             }
             PlayerCommand::Play => {
                 if self.mixer.current().is_some() || self.loading_current {

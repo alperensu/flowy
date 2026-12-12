@@ -305,7 +305,10 @@ impl ImageCache {
             return Ok(img);
         }
         let path = self.dir.join(format!("{stem}.webp"));
-        if let Some(img) = self.load_disk(&path) {
+        if let Some(img) = self
+            .load_disk(&path)
+            .or_else(|| self.load_disk(&self.pinned_path(&stem)))
+        {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
             return Ok(img);
@@ -336,7 +339,10 @@ impl ImageCache {
             return Ok(img);
         }
         let path = self.dir.join(format!("{stem}.webp"));
-        if let Some(img) = self.load_disk(&path) {
+        if let Some(img) = self
+            .load_disk(&path)
+            .or_else(|| self.load_disk(&self.pinned_path(&stem)))
+        {
             let img = Arc::new(img);
             self.mem_put(&stem, &img);
             return Ok(img);
@@ -346,6 +352,57 @@ impl ImageCache {
         self.store_disk(&path, &img);
         self.mem_put(&stem, &img);
         Ok(img)
+    }
+
+    /// Pinned copies live in `pinned/`, which `prune_disk` never touches (offline downloads).
+    fn pinned_path(&self, stem: &str) -> PathBuf {
+        self.dir.join("pinned").join(format!("{stem}.webp"))
+    }
+
+    /// Fetches the image at `size_px` (or the blurred background when `size_px` is `None`)
+    /// and keeps a copy that is never evicted. Used for downloaded tracks.
+    pub fn pin(&self, url: &str, size_px: Option<u32>) -> anyhow::Result<()> {
+        let stem = match size_px {
+            Some(px) => {
+                self.get_or_fetch(url, px)?;
+                Self::file_stem(url, &px.to_string())
+            }
+            None => {
+                self.blurred_background(url)?;
+                Self::file_stem(url, "bg")
+            }
+        };
+        let dst = self.pinned_path(&stem);
+        if dst.is_file() {
+            return Ok(());
+        }
+        let src = self.dir.join(format!("{stem}.webp"));
+        let bytes = std::fs::read(&src).context("görsel önbellekte yok")?;
+        std::fs::create_dir_all(self.dir.join("pinned")).context("klasör oluşturulamadı")?;
+        let unique = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dst.with_extension(format!("tmp{}-{unique}", std::process::id()));
+        let res = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .and_then(|mut f| {
+                f.write_all(&bytes)?;
+                f.sync_all()
+            })
+            .and_then(|_| std::fs::rename(&tmp, &dst));
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e).context("görsel sabitlenemedi");
+        }
+        Ok(())
+    }
+
+    /// Drops the pinned copy (the regular cached copy stays evictable).
+    pub fn unpin(&self, url: &str, size_px: Option<u32>) {
+        let suffix = size_px
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "bg".into());
+        let _ = std::fs::remove_file(self.pinned_path(&Self::file_stem(url, &suffix)));
     }
 
     fn client(&self) -> anyhow::Result<&reqwest::blocking::Client> {

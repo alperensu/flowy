@@ -12,9 +12,11 @@ flowy-plugin-api = { path = "../flowy-plugin-api" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 rtrb = "0.4"
 rubato = "5.1"
+sha2.workspace = true
 symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac"] }
 thiserror.workspace = true
 
 [dev-dependencies]
 crossbeam-channel = "0.5"
 tiny_http = "0.12"
+tempfile.workspace = true

@@ -10,6 +10,8 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, UrlRewriter};
 use symphonia::core::io::MediaSource;
 
+use crate::cache::{CacheEntry, fill_with};
+
 /// Size of one Range request.
 pub const CHUNK: u64 = 1024 * 1024;
 /// How many chunks beyond the current one are fetched in the background.
@@ -22,6 +24,8 @@ pub const MAX_STREAM_LEN: u64 = 1 << 30;
 pub const MAX_FULL_BODY: u64 = 64 * 1024 * 1024;
 /// Upper bound on how long one `ensure` waits for a chunk before failing.
 const DEFAULT_WAIT: Duration = Duration::from_secs(90);
+/// Background cache fill starts this many 100 ms steps after the reader opened.
+const FILL_DELAY_STEPS: u32 = 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RangeError {
@@ -95,6 +99,13 @@ pub fn default_client() -> reqwest::blocking::Client {
         .expect("reqwest client")
 }
 
+/// One process-wide player client: the engine, prefetch and downloads share its keep-alive
+/// connections (a warmed connection is then used by the next track).
+pub fn shared_client() -> reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(default_client).clone()
+}
+
 fn authority(url: &str) -> Option<String> {
     let u = reqwest::Url::parse(url).ok()?;
     let host = u.host_str()?;
@@ -111,7 +122,7 @@ fn host_of(url: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-struct Shared {
+pub(crate) struct Shared {
     client: reqwest::blocking::Client,
     rewriter: Arc<dyn UrlRewriter>,
     headers: Vec<(String, String)>,
@@ -124,9 +135,9 @@ struct Shared {
     full: Mutex<Option<Arc<Vec<u8>>>>,
 }
 
-struct Fetched {
-    data: Vec<u8>,
-    total: Option<u64>,
+pub(crate) struct Fetched {
+    pub(crate) data: Vec<u8>,
+    pub(crate) total: Option<u64>,
 }
 
 enum SendError {
@@ -137,6 +148,26 @@ enum SendError {
 const RETRIES: u32 = 3;
 
 impl Shared {
+    /// Shared state for one stream (URL rewritten, its host trusted).
+    pub(crate) fn new(
+        client: reqwest::blocking::Client,
+        stream: &AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+    ) -> Shared {
+        let url = rewriter.rewrite(&stream.url);
+        let shared = Shared {
+            client,
+            rewriter,
+            headers: stream.headers.clone(),
+            url: Mutex::new(url.clone()),
+            expired: Arc::new(AtomicBool::new(false)),
+            trusted: Mutex::new(Vec::new()),
+            full: Mutex::new(None),
+        };
+        shared.trust(&url);
+        shared
+    }
+
     fn trust(&self, url: &str) {
         if let Some(h) = host_of(url) {
             let mut t = self.trusted.lock().unwrap();
@@ -197,7 +228,7 @@ impl Shared {
     }
 
     /// One chunk with bounded retries on transient failures (not on expiry or 4xx).
-    fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+    pub(crate) fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
             match self.fetch_once(start, end_inclusive) {
@@ -343,6 +374,10 @@ pub struct RangeReader {
     tx: Sender<ChunkResult>,
     rx: Mutex<Receiver<ChunkResult>>,
     wait: Duration,
+    /// Disk cache of this stream: chunks are read from it first and written to it after a fetch.
+    cache: Option<Arc<CacheEntry>>,
+    /// Stops the background fill when the reader is dropped.
+    stop: Arc<AtomicBool>,
 }
 
 impl RangeReader {
@@ -351,20 +386,23 @@ impl RangeReader {
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> io::Result<RangeReader> {
-        let url = rewriter.rewrite(&stream.url);
-        let shared = Arc::new(Shared {
-            client,
-            rewriter,
-            headers: stream.headers.clone(),
-            url: Mutex::new(url),
-            expired: Arc::new(AtomicBool::new(false)),
-            trusted: Mutex::new(Vec::new()),
-            full: Mutex::new(None),
-        });
-        shared.trust(&shared.url.lock().unwrap().clone());
+        Self::with_cache(client, stream, rewriter, None)
+    }
+
+    /// Like [`RangeReader::new`], backed by a disk cache entry: held chunks never touch the
+    /// network (a complete entry plays fully offline), fetched chunks are written to it, and a
+    /// background fill completes the file while the reader is alive.
+    pub fn with_cache(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        cache: Option<Arc<CacheEntry>>,
+    ) -> io::Result<RangeReader> {
+        let shared = Arc::new(Shared::new(client, &stream, rewriter));
         let (tx, rx) = unbounded();
         let mut ready = HashMap::new();
-        let len = match stream.content_length {
+        let cached_len = cache.as_ref().and_then(|c| c.total());
+        let len = match cached_len.or(stream.content_length) {
             Some(n) if n > MAX_STREAM_LEN => {
                 return Err(RangeError::Protocol("stream too large".into()).into());
             }
@@ -382,7 +420,7 @@ impl RangeReader {
                 total
             }
         };
-        Ok(RangeReader {
+        let mut r = RangeReader {
             shared,
             len,
             pos: 0,
@@ -391,7 +429,55 @@ impl RangeReader {
             tx,
             rx: Mutex::new(rx),
             wait: DEFAULT_WAIT,
-        })
+            cache: None,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        if let Some(entry) = cache
+            && entry.init_total(len).is_ok()
+        {
+            if let Some(data) = r.ready.get(&0)
+                && data.len() as u64 == CHUNK.min(len)
+            {
+                let _ = entry.write_chunk(0, data);
+            }
+            r.start_fill(&entry);
+            r.cache = Some(entry);
+        }
+        Ok(r)
+    }
+
+    /// Completes the cache file in the background (one chunk at a time, after the start of
+    /// the stream is in), on a separate expiry flag so a failed fill never looks like an
+    /// expired playback stream.
+    fn start_fill(&self, entry: &Arc<CacheEntry>) {
+        if entry.is_complete() || entry.filling.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let fill = Shared {
+            client: self.shared.client.clone(),
+            rewriter: self.shared.rewriter.clone(),
+            headers: self.shared.headers.clone(),
+            url: Mutex::new(self.shared.url.lock().unwrap().clone()),
+            expired: Arc::new(AtomicBool::new(false)),
+            trusted: Mutex::new(self.shared.trusted.lock().unwrap().clone()),
+            full: Mutex::new(None),
+        };
+        let (entry, stop, len) = (entry.clone(), self.stop.clone(), self.len);
+        let _ = std::thread::Builder::new()
+            .name("flowy-cache-fill".into())
+            .spawn(move || {
+                // Let playback take the first chunks before competing for bandwidth.
+                for _ in 0..FILL_DELAY_STEPS {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if !stop.load(Ordering::Relaxed) {
+                    let _ = fill_with(&fill, Some(len), &entry, &stop, &mut |_, _| {});
+                }
+                entry.filling.store(false, Ordering::SeqCst);
+            });
     }
 
     /// Overall bound on how long a read waits for one chunk (tests shorten it).
@@ -419,10 +505,14 @@ impl RangeReader {
         let shared = self.shared.clone();
         let tx = self.tx.clone();
         let len = self.len;
+        let cache = self.cache.clone();
         std::thread::spawn(move || {
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);
             let r = shared.fetch(start, end).map(|f| f.data);
+            if let (Some(c), Ok(data)) = (&cache, &r) {
+                let _ = c.write_chunk(idx, data);
+            }
             let _ = tx.send((idx, r));
         });
     }
@@ -430,6 +520,12 @@ impl RangeReader {
     fn ensure(&mut self, idx: u64) -> io::Result<()> {
         let deadline = std::time::Instant::now() + self.wait;
         while !self.ready.contains_key(&idx) {
+            if !self.inflight.contains(&idx)
+                && let Some(data) = self.cache.as_ref().and_then(|c| c.read_chunk(idx))
+            {
+                self.ready.insert(idx, data);
+                continue;
+            }
             if !self.inflight.contains(&idx) {
                 self.spawn_fetch(idx);
             }
@@ -457,10 +553,19 @@ impl RangeReader {
         self.ready.retain(|&k, _| k >= idx && k <= idx + READAHEAD);
         for j in idx + 1..=idx + READAHEAD {
             if j * CHUNK < self.len && !self.ready.contains_key(&j) && !self.inflight.contains(&j) {
+                if self.cache.as_ref().is_some_and(|c| c.has_chunk(j)) {
+                    continue; // read from disk when needed
+                }
                 self.spawn_fetch(j);
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for RangeReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 

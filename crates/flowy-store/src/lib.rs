@@ -1,6 +1,8 @@
 //! Local data store (SQLite) and image cache.
 
+mod audio_cache;
 mod cache;
+mod downloads;
 mod history;
 mod images;
 mod library;
@@ -11,6 +13,11 @@ mod stats;
 mod taste;
 mod worker;
 
+pub use audio_cache::{
+    CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
+    DOWNLOADS_QUALITY_KEY,
+};
+pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
 pub use listening::{
