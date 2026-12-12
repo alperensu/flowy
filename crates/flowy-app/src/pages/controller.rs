@@ -3346,7 +3346,10 @@ impl PagesCtl {
                         .transpose()
                 });
                 match result {
-                    Ok(Some(())) => toast("Çalma listesi dışa aktarıldı"),
+                    Ok(Some(0)) => toast("Çalma listesi dışa aktarıldı"),
+                    Ok(Some(skipped)) => toast_owned(format!(
+                        "Çalma listesi dışa aktarıldı; bağlantısı olmayan {skipped} şarkı atlandı"
+                    )),
                     Ok(None) => {}
                     Err(e) => {
                         warn(format!("liste dışa aktarımı: {e:#}"));
@@ -4458,6 +4461,11 @@ impl PagesCtl {
                         ));
                         p.publish_chords();
                         p.request_chords();
+                        // Ses (ekolayzer, sessizliği atla, uyku solması) çekirdekte durur; ana
+                        // sayfa, gizlilik, oyun modu ve önbellek anahtarları kullanıldıkça
+                        // depodan okunur, sayfa değerleri de şimdi tazelenir.
+                        p.send(AppCommand::ReloadAudioSettings);
+                        p.load_settings();
                         toast("Ayarlar içe aktarıldı");
                     });
                 }

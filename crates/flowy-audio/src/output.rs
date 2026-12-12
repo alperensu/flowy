@@ -32,6 +32,57 @@ pub struct OutputShared {
     pub failed: AtomicBool,
 }
 
+/// Seconds the heard level takes to fall by a factor of e once the signal stops.
+const LEVEL_RELEASE_SECS: f32 = 0.12;
+
+/// Envelope follower behind the output level: instant attack, exponential release. One update
+/// per audio callback; the result is published as `f32` bits in an atomic (no lock, no
+/// allocation), so the UI thread can sample it at any rate.
+pub struct LevelMeter {
+    shared: Arc<AtomicU32>,
+    env: f32,
+}
+
+impl LevelMeter {
+    pub fn new(shared: Arc<AtomicU32>) -> Self {
+        Self { shared, env: 0.0 }
+    }
+
+    /// `sum_sq` is the sum of squares of `samples` values spanning `frames` frames at `rate`.
+    pub fn push(&mut self, sum_sq: f32, samples: usize, frames: usize, rate: u32) {
+        let rms = if samples == 0 {
+            0.0
+        } else {
+            (sum_sq / samples as f32).sqrt()
+        };
+        let decay = (-(frames as f32) / (rate.max(1) as f32 * LEVEL_RELEASE_SECS)).exp();
+        self.env = if rms.is_finite() && rms > self.env * decay {
+            rms
+        } else {
+            self.env * decay
+        };
+        if self.env < 1e-5 {
+            self.env = 0.0;
+        }
+        self.shared.store(self.env.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Silence (paused or stopped): the level falls like any quiet block.
+    pub fn silent(&mut self, frames: usize, rate: u32) {
+        self.push(0.0, 1, frames, rate);
+    }
+}
+
+/// Reads a level published by [`LevelMeter`] (linear RMS, 0.0 = silence, 1.0 = full scale).
+pub fn read_level(shared: &AtomicU32) -> f32 {
+    let v = f32::from_bits(shared.load(Ordering::Relaxed));
+    if v.is_finite() {
+        v.clamp(0.0, 4.0)
+    } else {
+        0.0
+    }
+}
+
 pub struct Output {
     _stream: cpal::Stream,
     pub producer: rtrb::Producer<f32>,
@@ -40,6 +91,11 @@ pub struct Output {
     pub channels: usize,
     capacity: usize,
     gen_sent: u32,
+    /// Host id of the device this stream really plays on; `None` for the system default
+    /// (including a preferred device that could not be opened).
+    pub device_id: Option<String>,
+    /// Heard level published by the callback (see [`LevelMeter`]).
+    pub level: Arc<AtomicU32>,
 }
 
 /// Stable host IDs and display names for output devices only.
@@ -65,26 +121,31 @@ impl Output {
         preferred: Option<&str>,
         playing: bool,
         volume_linear: f32,
+        level: Arc<AtomicU32>,
     ) -> anyhow::Result<Output> {
         let host = cpal::default_host();
-        if let Some(device) = preferred
-            .and_then(|id| id.parse().ok())
-            .and_then(|id| host.device_by_id(&id))
-            && let Ok(output) = Self::open_device(device, playing, volume_linear)
+        if let Some(id) = preferred
+            && let Some(device) = id
+                .parse()
+                .ok()
+                .and_then(|parsed| host.device_by_id(&parsed))
+            && let Ok(mut output) = Self::open_device(device, playing, volume_linear, level.clone())
         {
+            output.device_id = Some(id.to_owned());
             return Ok(output);
         }
 
         let device = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?;
-        Self::open_device(device, playing, volume_linear)
+        Self::open_device(device, playing, volume_linear, level)
     }
 
     fn open_device(
         device: cpal::Device,
         playing: bool,
         volume_linear: f32,
+        level: Arc<AtomicU32>,
     ) -> anyhow::Result<Self> {
         let cfg = device
             .default_output_config()
@@ -106,6 +167,7 @@ impl Output {
         let mut last_gen = 0u32;
         let mut vol = volume_linear;
         let mut boosted = false;
+        let mut meter = LevelMeter::new(level.clone());
         let stream = device
             .build_output_stream(
                 config,
@@ -121,20 +183,26 @@ impl Output {
                         last_gen = gen_now;
                         cb_shared.flush_ack.store(gen_now, Ordering::Release);
                     }
+                    let frames = (data.len() / channels).max(1);
                     if !cb_shared.playing.load(Ordering::Relaxed) {
                         data.fill(0.0);
+                        meter.silent(frames, rate);
                         return;
                     }
                     let target = f32::from_bits(cb_shared.volume.load(Ordering::Relaxed));
-                    let frames = (data.len() / channels).max(1);
                     let step = (target - vol) / frames as f32;
+                    // Level of the signal before the volume: the pulse must not vanish at low volume.
+                    let mut sum_sq = 0.0f32;
                     for frame in data.chunks_mut(channels) {
                         vol += step;
                         for s in frame {
-                            *s = consumer.pop().unwrap_or(0.0) * vol;
+                            let x = consumer.pop().unwrap_or(0.0);
+                            sum_sq += x * x;
+                            *s = x * vol;
                         }
                     }
                     vol = target;
+                    meter.push(sum_sq, data.len(), frames, rate);
                 },
                 move |e: cpal::Error| {
                     if !matches!(
@@ -156,6 +224,8 @@ impl Output {
             channels,
             capacity,
             gen_sent: 0,
+            device_id: None,
+            level,
         })
     }
 
@@ -201,6 +271,35 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_meter_attacks_instantly_and_releases_smoothly() {
+        let shared = Arc::new(AtomicU32::new(0));
+        let mut m = LevelMeter::new(shared.clone());
+        // A block of constant 0.5 samples: RMS 0.5.
+        m.push(0.25 * 480.0, 480, 240, 48_000);
+        assert!((read_level(&shared) - 0.5).abs() < 1e-6);
+        // Silence decays, never jumps to zero at once.
+        m.silent(480, 48_000);
+        let after = read_level(&shared);
+        assert!(after > 0.1 && after < 0.5, "{after}");
+        for _ in 0..400 {
+            m.silent(480, 48_000);
+        }
+        assert_eq!(read_level(&shared), 0.0);
+        // A quieter block never lowers the envelope faster than the release.
+        m.push(0.25 * 480.0, 480, 240, 48_000);
+        m.push(0.0001, 480, 240, 48_000);
+        assert!(read_level(&shared) > 0.3);
+    }
+
+    #[test]
+    fn level_reader_rejects_garbage() {
+        let shared = AtomicU32::new(f32::NAN.to_bits());
+        assert_eq!(read_level(&shared), 0.0);
+        shared.store(1000f32.to_bits(), Ordering::Relaxed);
+        assert_eq!(read_level(&shared), 4.0);
+    }
 
     #[test]
     fn ring_holds_at_least_200_ms_for_any_format() {

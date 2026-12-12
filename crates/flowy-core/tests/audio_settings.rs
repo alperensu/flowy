@@ -252,3 +252,44 @@ fn skip_silence_reaches_the_engine() {
     assert_eq!(cmds, [true, false]);
     assert_eq!(store.get::<bool>(keys::AUDIO_SKIP_SILENCE), Some(false));
 }
+
+#[test]
+fn reload_applies_replaced_stored_settings_and_clears_removed_ones() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetEqPreset("rock".into()));
+    h.send(AppCommand::SetSkipSilence(true));
+    next_settings(&ev);
+    next_settings(&ev);
+    wait_saved(&store, |e| e.preset == "rock");
+
+    // An import replaced the stored record: another preset, silence skipping gone.
+    let bas = EqSettings::from_preset("bas").unwrap();
+    store.set(keys::AUDIO_EQ, &bas).unwrap();
+    store.remove_settings(&[keys::AUDIO_SKIP_SILENCE]).unwrap();
+    h.send(AppCommand::ReloadAudioSettings);
+    let s = loop {
+        let s = next_settings(&ev);
+        if s.eq.preset == "bas" {
+            break s;
+        }
+    };
+    assert!(!s.skip_silence);
+    assert_eq!(eq_commands(&sink).last().unwrap().gains_db, bas.gains_db);
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetSkipSilence(false))
+    ));
+
+    // Everything removed: back to a flat, disabled curve.
+    store.remove_settings(&[keys::AUDIO_EQ]).unwrap();
+    h.send(AppCommand::ReloadAudioSettings);
+    let s = loop {
+        let s = next_settings(&ev);
+        if !s.eq.enabled {
+            break s;
+        }
+    };
+    assert_eq!(s.eq, EqSettings::default());
+    assert!(eq_commands(&sink).last().unwrap().is_flat());
+}

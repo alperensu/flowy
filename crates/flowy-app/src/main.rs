@@ -487,6 +487,7 @@ fn start_core(
                     return;
                 }
             };
+            flowy_app::pulse::set_source(audio.level_source());
             let store_for_core = store.clone();
             let (handle, events) = match media {
                 Some(media) => Controller::new_with_media(
@@ -1053,6 +1054,7 @@ fn main() {
 
     Shell::install(&ui);
     flowy_app::audio_ui::install(&ui);
+    flowy_app::pulse::install(&ui);
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
@@ -1189,6 +1191,8 @@ fn main() {
         let store = store.clone();
         ui.window().on_close_requested(move || {
             save_queue(&store);
+            // Ana pencere kapanınca mini oynatıcı arkada uygulamayı canlı tutmasın.
+            flowy_app::mini_player::close();
             slint::CloseRequestResponse::HideWindow
         });
     }

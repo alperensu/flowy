@@ -36,7 +36,7 @@ pub(crate) enum LyricSize {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(crate) struct DisplayPrefs {
     pub theme: ThemeMode,
     pub transition: Transition,
@@ -46,6 +46,8 @@ pub(crate) struct DisplayPrefs {
     pub lyric_size: LyricSize,
     pub lyric_highlight: bool,
     pub seasonal: bool,
+    /// Kapak ve zemin ışıması ile ses dalgaları gerçek ses düzeyiyle atar.
+    pub pulse: bool,
 }
 
 impl Default for DisplayPrefs {
@@ -59,13 +61,49 @@ impl Default for DisplayPrefs {
             lyric_size: LyricSize::Medium,
             lyric_highlight: true,
             seasonal: true,
+            pulse: true,
         }
     }
 }
 
 impl DisplayPrefs {
+    /// Depodaki kayıt; bozuk ya da bilinmeyen bir alan yalnız kendi değerini varsayılana
+    /// döndürür (sürüm düşürme ya da elle düzenleme tüm görünüm tercihlerini silmez).
     pub fn load(store: &Store) -> Self {
-        store.get(KEY).unwrap_or_default()
+        store
+            .get::<serde_json::Value>(KEY)
+            .map(|v| Self::lenient(&v))
+            .unwrap_or_default()
+    }
+
+    fn lenient(v: &serde_json::Value) -> Self {
+        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
+            v.get(key)
+                .and_then(|x| serde_json::from_value(x.clone()).ok())
+                .unwrap_or(d)
+        }
+        let d = Self::default();
+        Self {
+            theme: field(v, "theme", d.theme),
+            transition: field(v, "transition", d.transition),
+            stagger: field(v, "stagger", d.stagger),
+            ambient: field(v, "ambient", d.ambient),
+            lyrics_open: field(v, "lyrics_open", d.lyrics_open),
+            lyric_size: field(v, "lyric_size", d.lyric_size),
+            lyric_highlight: field(v, "lyric_highlight", d.lyric_highlight),
+            seasonal: field(v, "seasonal", d.seasonal),
+            pulse: field(v, "pulse", d.pulse),
+        }
+    }
+
+    /// Ayar dosyasında katı denetim: bilinmeyen alan ya da yanlış türde değer reddedilir.
+    pub fn is_valid_export(v: &serde_json::Value) -> bool {
+        let Some(map) = v.as_object() else {
+            return false;
+        };
+        let known = serde_json::to_value(Self::default()).unwrap_or_default();
+        map.keys().all(|k| known.get(k).is_some())
+            && serde_json::from_value::<Self>(v.clone()).is_ok()
     }
 
     pub fn from_ui(ui: &AppWindow) -> Self {
@@ -91,6 +129,7 @@ impl DisplayPrefs {
             },
             lyric_highlight: s.get_lyric_highlight(),
             seasonal: s.get_seasonal_effects(),
+            pulse: s.get_rhythm_pulse(),
         }
     }
 
@@ -105,6 +144,8 @@ impl DisplayPrefs {
         s.set_lyric_size(self.lyric_size as i32);
         s.set_lyric_highlight(self.lyric_highlight);
         s.set_seasonal_effects(self.seasonal);
+        s.set_rhythm_pulse(self.pulse);
+        g.set_rhythm_pulse(self.pulse);
         g.set_transition_style(self.transition as i32);
         g.set_stagger_rows(self.stagger);
         g.set_ambient_background(self.ambient);

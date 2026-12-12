@@ -213,7 +213,7 @@ component CandRow inherits Rectangle {
     callback preview();
     height: 48px;
     border-radius: 10px;
-    background: root.selected ? #e6b9801a : (ta.has-hover ? Theme.hover : transparent);
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.checkbox;
     accessible-checked: root.selected;
@@ -313,7 +313,7 @@ component UncertainCard inherits Rectangle {
     border-radius: Theme.r-card;
     background: Theme.text.with-alpha(0.031);
     border-width: 1px;
-    border-color: root.item.picked == -1 ? Theme.text.with-alpha(0.078) : #e6b98033;
+    border-color: root.item.picked == -1 ? Theme.text.with-alpha(0.078) : Theme.accent.with-alpha(0.20);
 
     col := VerticalLayout {
         padding: Theme.sp-8;
@@ -467,9 +467,9 @@ component Notice inherits Rectangle {
     in property <string> text;
     in property <int> tone;
     border-radius: Theme.r-card;
-    background: root.tone == 1 ? #ff8a8014 : #e6b98014;
+    background: root.tone == 1 ? Theme.danger.with-alpha(0.08) : Theme.accent.with-alpha(0.08);
     border-width: 1px;
-    border-color: root.tone == 1 ? #ff8a8038 : #e6b98038;
+    border-color: root.tone == 1 ? Theme.danger.with-alpha(0.22) : Theme.accent.with-alpha(0.22);
     height: t.preferred-height + 2 * Theme.sp-12;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
@@ -478,7 +478,7 @@ component Notice inherits Rectangle {
         width: 3px;
         height: parent.height - 2 * Theme.sp-12;
         border-radius: 1.5px;
-        background: root.tone == 1 ? #ff8a80 : Theme.accent;
+        background: root.tone == 1 ? Theme.danger : Theme.accent;
     }
     t := Text {
         x: Theme.sp-16 + 3px + Theme.sp-12;

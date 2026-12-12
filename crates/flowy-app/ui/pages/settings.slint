@@ -948,6 +948,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.ambient-background = v; SettingsState.display-changed(); }
                         }
                     }
+                    if SettingsState.shown("rhythm-pulse", 1): Row {
+                        sid: "rhythm-pulse";
+                        eyebrow: root.eyebrow(1);
+                        label: "Ritim nabzı";
+                        hint: "Kapak ve arka plan ışıması ile ses dalgaları müziğin gerçek şiddetiyle hafifçe atar.";
+                        Toggle {
+                            label: "Ritim nabzı";
+                            on: SettingsState.rhythm-pulse;
+                            toggled(v) => { SettingsState.rhythm-pulse = v; SettingsState.display-changed(); }
+                        }
+                    }
                     if SettingsState.shown("stagger-rows", 1): Row {
                         sid: "stagger-rows";
                         eyebrow: root.eyebrow(1);
@@ -974,7 +985,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
                         label: "Hareket düzeyi";
-                        hint: Settings.light-mode ? "Hafif modda görsel efektler kapalıdır." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 0 ? "Windows animasyonları kapalı olduğu için geçişler anında olur." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
+                        hint: Settings.light-mode ? "Hafif modda görsel efektler kapalıdır." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
                         for p[i] in ["Kapalı", "Sade", "Dengeli", "Gösterişli"]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
@@ -985,7 +996,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-system";
                         eyebrow: root.eyebrow(1);
                         label: "Windows animasyon ayarını izle";
-                        hint: SettingsState.system-animations ? "Windows'ta “Animasyonları göster” kapatılırsa Flowy geçişleri anında olur." : "Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.";
+                        hint: SettingsState.system-animations ? "Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez." : "Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.";
                         Toggle {
                             label: "Windows animasyon ayarını izle";
                             on: SettingsState.motion-system;

@@ -13,7 +13,7 @@ component MenuItemRow inherits Rectangle {
     callback clicked;
     height: 34px;
     border-radius: 8px;
-    background: root.enabled && ta.has-hover ? (root.entry.danger ? #ff5a5024 : Theme.pressed) : transparent;
+    background: root.enabled && ta.has-hover ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.entry.label;

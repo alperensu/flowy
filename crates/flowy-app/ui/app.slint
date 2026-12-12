@@ -114,6 +114,19 @@ export component AppWindow inherits Window {
     changed external-seek-tick => { root.seek-pending-ms = -1; }
     property <string> seek-track-key: AppState.now.track-key;
     changed seek-track-key => { root.seek-pending-ms = -1; }
+    // Ortam hareketi saati ve gerçek ses düzeyi. Zamanlayıcı yalnız pencere görünürken,
+    // müzik çalarken ve hareket Dengeli ya da üstündeyken çalışır; durunca düzey 0'a iner.
+    // Kapalıyken ne yeniden çizim ne de uyanma olur. Özellikler yalnız değer değişince çizdirir.
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Motion.ambient && !Theme.lite;
+    changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
+    pulse-timer := Timer {
+        interval: 33ms;
+        running: root.pulse-running;
+        triggered => {
+            AppState.ambient-phase = animation-tick() / 1s;
+            AppState.audio-level = Motion.pulse ? AppState.sample-level() : 0;
+        }
+    }
     seek-pending-timer := Timer {
         interval: 600ms;
         running: root.seek-pending-ms >= 0;

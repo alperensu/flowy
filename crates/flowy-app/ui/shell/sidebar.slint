@@ -131,7 +131,7 @@ export component Sidebar inherits GlassPanel {
         logo := Rectangle {
             height: 44px;
             property <color> holiday-ink: Theme.seasonal && Settings.seasonal-effect == 2 && !AppState.window-minimized
-                ? #e34d60.mix(#ffffff, 0.35 + 0.30 * sin(animation-tick() / 800ms * 1rad))
+                ? #e34d60.mix(Theme.light ? #7a1020 : #ffffff, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
                 : Theme.accent;
             accessible-role: text;
             accessible-label: "Flowy";

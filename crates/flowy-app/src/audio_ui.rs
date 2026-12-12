@@ -64,6 +64,7 @@ pub fn watch_outputs(
     let _ = scan_tx.try_send(());
     let timer = Timer::default();
     let polled = state.clone();
+    let mut ticks = 0u32;
     timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         let Some(ui) = weak.upgrade() else { return };
         let s = ui.global::<crate::SettingsState>();
@@ -97,7 +98,15 @@ pub fn watch_outputs(
             s.set_output_index(current.map_or(0, |i| i as i32 + 1));
             state.1 = devices;
         }
-        let _ = scan_tx.try_send(());
+        // Aygıt listesi Ayarlar açıkken 2 sn'de, diğer zamanlarda 10 sn'de bir çıkarılır
+        // (takılan aygıt yine benimsenir, WASAPI'yi boşuna yormaz).
+        ticks = ticks.wrapping_add(1);
+        if scan_due(
+            ui.global::<crate::AppState>().get_page() == crate::Page::Settings,
+            ticks,
+        ) {
+            let _ = scan_tx.try_send(());
+        }
     });
     ui.global::<crate::SettingsState>()
         .on_select_output(move |index| {
@@ -121,6 +130,11 @@ pub fn watch_outputs(
         });
     timer
 }
+/// Aygıt taraması bu tikte yapılsın mı (tik = 2 sn).
+fn scan_due(settings_open: bool, tick: u32) -> bool {
+    settings_open || tick.is_multiple_of(5)
+}
+
 /// Sürüklerken çekirdeğe gönderim aralığı.
 const SEND_INTERVAL: Duration = Duration::from_millis(25);
 /// Eğri çiziminin görünüm kutusu (Slint `Path` ile aynı).
@@ -522,6 +536,12 @@ pub fn install(ui: &AppWindow) {
 mod tests {
     use super::*;
     use flowy_audio::find_preset;
+
+    #[test]
+    fn device_scan_is_throttled_unless_settings_are_open() {
+        assert!((1..=10).all(|t| scan_due(true, t)));
+        assert_eq!((1..=10).filter(|t| scan_due(false, *t)).count(), 2);
+    }
 
     #[test]
     fn db_formatting() {

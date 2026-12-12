@@ -106,8 +106,11 @@ export component LyricsPanel inherits Rectangle {
                 font-weight: 600;
                 letter-spacing: -0.3px;
                 wrap: word-wrap;
-                color: self.on ? Theme.text.mix(Theme.accent, 0.82) : (self.past ? Theme.text-3 : Theme.text-2);
-                animate color { duration: Settings.lyric-highlight ? Motion.slow : 0ms; easing: Motion.ease; }
+                // Koyu tema: gelecek satırlar #f2f1ee52, geçmişler 0,55 saydamlık (eski değerler).
+                // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.text-2 / text-3 ile sağlanır.
+                color: self.on ? Theme.text.mix(Theme.accent, 0.82) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
+                opacity: self.past && !Theme.light ? 0.55 : 1;
+                animate color, opacity { duration: Settings.lyric-highlight ? Motion.slow : 0ms; easing: Motion.ease; }
                 accessible-role: button;
                 accessible-label: line;
                 accessible-action-default => { root.seek-line(i); }

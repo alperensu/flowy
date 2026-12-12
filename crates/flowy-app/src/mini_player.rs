@@ -1,4 +1,11 @@
 //! Mini pencere ve ana oynatıcı arasındaki bağlantı.
+//!
+//! Yaşam döngüsü: pencere ilk açılışta kurulur ve gizlenip yeniden gösterilir (yok edilmez).
+//! "Her zaman üstte" Slint penceresinin `always-on-top` özelliğidir, bu yüzden ilk gösterimden
+//! itibaren geçerlidir. Konum her değişimde (150 ms yoklamada, kararlı kalınca), kapatınca ve
+//! çıkışta kaydedilir; kayıtlı konum ancak bir monitörün görünür alanındaysa uygulanır. Ana
+//! pencere kapanınca mini de kapanır; tepsiye küçültmede ana pencere yalnız gizlenir ve mini
+//! açık kalabilir. Mini penceredeki düğme ana pencereyi öne getirir.
 use crossbeam_channel::Sender;
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode, winit_030::WinitWindowAccessor};
 use std::cell::RefCell;
@@ -23,6 +30,16 @@ struct Mini {
 
 thread_local! {
     static MINI: RefCell<Option<Mini>> = const { RefCell::new(None) };
+}
+
+/// Kayıtlı sol-üst köşe, bir monitörün içinde ve tutulabilir bir parça görünür mü.
+pub(crate) fn visible_on(monitors: &[(i32, i32, u32, u32)], x: i32, y: i32) -> bool {
+    monitors.iter().any(|&(mx, my, w, h)| {
+        x >= mx
+            && y >= my
+            && i64::from(x) + 80 < i64::from(mx) + i64::from(w)
+            && i64::from(y) + 24 < i64::from(my) + i64::from(h)
+    })
 }
 
 fn sync(mini: &MiniPlayer, main: &AppWindow) {
@@ -78,6 +95,17 @@ impl Mini {
     }
 }
 
+/// Ana pencere kapanırken: mini pencere de kapanır (konumu kaydedilir).
+pub fn close() {
+    MINI.with_borrow_mut(|slot| {
+        if let Some(mini) = slot
+            && mini.opened
+        {
+            mini.hide();
+        }
+    });
+}
+
 pub fn flush_position() {
     MINI.with_borrow_mut(|slot| {
         if let Some(mini) = slot
@@ -118,6 +146,12 @@ fn toggle(main: &AppWindow, saved: Option<(i32, i32)>, tx: &Sender<StoreJob>) {
             ui.on_toggle_play(|| with_shell(|s| s.send(AppCommand::TogglePlay)));
             ui.on_next(|| with_shell(|s| s.send(AppCommand::Next)));
             let weak = main.as_weak();
+            ui.on_open_main(move || {
+                if let Some(main) = weak.upgrade() {
+                    crate::window::show_main(main.window());
+                }
+            });
+            let weak = main.as_weak();
             ui.on_seek(move |fraction| {
                 if let Some(main) = weak.upgrade() {
                     let app = main.global::<AppState>();
@@ -146,31 +180,31 @@ fn toggle(main: &AppWindow, saved: Option<(i32, i32)>, tx: &Sender<StoreJob>) {
         }
         let Some(mini) = slot else { return };
         sync(&mini.ui, main);
-        mini.ui.window().with_winit_window(|window| {
-            window.set_window_level(slint::winit_030::winit::window::WindowLevel::AlwaysOnTop)
-        });
+        // Konum gösterimden önce verilir (pencere bir kez doğru yerde açılır); monitörler
+        // ana pencereden sorulur, mini pencerenin kendi winit penceresi henüz yoktur.
+        if let Some((x, y)) = mini.stored {
+            let monitors: Vec<(i32, i32, u32, u32)> = main
+                .window()
+                .with_winit_window(|w| {
+                    w.available_monitors()
+                        .map(|m| {
+                            (
+                                m.position().x,
+                                m.position().y,
+                                m.size().width,
+                                m.size().height,
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if visible_on(&monitors, x, y) {
+                mini.ui.window().set_position(PhysicalPosition::new(x, y));
+            }
+        }
         if let Err(e) = mini.ui.show() {
             warn(e);
             return;
-        }
-        if let Some((x, y)) = mini.stored {
-            let visible = mini
-                .ui
-                .window()
-                .with_winit_window(|w| {
-                    w.available_monitors().any(|m| {
-                        let p = m.position();
-                        let s = m.size();
-                        x >= p.x
-                            && y >= p.y
-                            && i64::from(x) + 80 < i64::from(p.x) + i64::from(s.width)
-                            && i64::from(y) + 24 < i64::from(p.y) + i64::from(s.height)
-                    })
-                })
-                .unwrap_or(false);
-            if visible {
-                mini.ui.window().set_position(PhysicalPosition::new(x, y));
-            }
         }
         mini.opened = true;
         main.global::<AppState>().set_mini_open(true);
@@ -189,4 +223,23 @@ fn toggle(main: &AppWindow, saved: Option<(i32, i32)>, tx: &Sender<StoreJob>) {
                 });
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_on;
+
+    #[test]
+    fn saved_position_must_land_on_a_connected_monitor() {
+        let monitors = [(0, 0, 1920, 1080), (1920, 0, 1280, 1024)];
+        assert!(visible_on(&monitors, 100, 100));
+        assert!(visible_on(&monitors, 2000, 50));
+        // Ayrılmış ikinci monitörün koordinatı: yalnız birincisi kalınca geçersiz.
+        assert!(!visible_on(&monitors[..1], 2000, 50));
+        // Ekranın dışına taşan ya da yalnız kenarı görünen konum.
+        assert!(!visible_on(&monitors[..1], 1900, 100));
+        assert!(!visible_on(&monitors[..1], 100, 1070));
+        assert!(!visible_on(&monitors[..1], -400, 100));
+        assert!(!visible_on(&[], 0, 0));
+    }
 }

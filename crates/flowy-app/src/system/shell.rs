@@ -326,6 +326,8 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
+            // Tepsideki pencere görünmez: ortam hareketi ve ritim nabzı durur.
+            post(|| flowy_app::bridge::with_shell(|sh| sh.set_minimized(true)));
             post(first_time_notice);
             Some(LRESULT(0))
         }
@@ -428,6 +430,7 @@ pub(super) fn restore(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
+    post(|| flowy_app::bridge::with_shell(|sh| sh.set_minimized(false)));
 }
 
 fn run_hotkey(action: HotkeyAction) {

@@ -28,14 +28,15 @@ export component PlayerBar inherits GlassPanel {
         clip: true;
         width: 100%;
         height: 100%;
+        // Saat `AppState.ambient-phase`: yalnız pencere görünür ve müzik çalarken ilerler.
         for i in 15: Rectangle {
-            property <float> phase: mod(animation-tick() / (4700ms + mod(i, 5) * 610ms) + i * 0.173, 1.0);
+            property <float> phase: mod(AppState.ambient-phase / (4.7 + mod(i, 5) * 0.61) + i * 0.173, 1.0);
             width: 2px + mod(i, 3) * 0.65px;
             height: self.width;
             border-radius: self.width / 2;
             x: parent.width * mod(0.11 + i * 0.618, 1.0) + phase * 12px;
             y: phase * (parent.height + 4px) - 4px;
-            background: #f7fbff.with-alpha(0.32 * sin(self.phase * 3.14159rad));
+            background: (Theme.light ? #5f7396 : #f7fbff).with-alpha((Theme.light ? 0.5 : 0.32) * sin(self.phase * 3.14159rad));
         }
     }
 
@@ -58,6 +59,7 @@ export component PlayerBar inherits GlassPanel {
                 border-radius: Theme.r-cover-s;
                 clip: true;
                 background: Theme.text.with-alpha(0.059);
+                transform-scale: Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
 
                 Image {
                     source: @image-url("../icons/music-2.svg");
@@ -333,8 +335,11 @@ export component PlayerBar inherits GlassPanel {
                     commands: w == 0 ? "M16 9a5 5 0 0 1 0 6" : "M19.364 18.364a9 9 0 0 0 0-12.728";
                     stroke: Theme.text-2;
                     stroke-width: 1.75px * 0.75;
-                    opacity: self.on ? 1 : 0;
-                    transform-scale: self.on ? 1 : 0.6;
+                    // Çalarken ve ritim nabzı açıkken dalgalar gerçek düzeye göre parlar ve büyür;
+                    // dış dalga daha yüksek düzeyde yanar. Aksi halde sabit (1).
+                    property <float> live: Motion.pulse && AppState.now.playing ? min(1.0, AppState.audio-level * (1.25 - 0.25 * w) * 1.15) : 1;
+                    opacity: self.on ? (Motion.pulse && AppState.now.playing ? 0.35 + 0.65 * self.live : 1) : 0;
+                    transform-scale: self.on ? (Motion.pulse && AppState.now.playing ? 0.92 + 0.2 * self.live : 1) : 0.6;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     animate transform-scale { duration: Motion.base; easing: Motion.spring; }
                 }

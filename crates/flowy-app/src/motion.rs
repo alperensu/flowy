@@ -10,7 +10,7 @@ pub const LEVEL_CALM: u8 = 1;
 pub const LEVEL_BALANCED: u8 = 2;
 pub const LEVEL_RICH: u8 = 3;
 
-/// Kayıtlı seviye, Windows animasyonları kapalıyken ve izleniyorsa "Kapalı" olur.
+/// Kayıtlı seviye, Windows animasyonları kapalıyken ve izleniyorsa en çok "Sade" olur.
 /// Yazılım çiziminde (hafif mod) seçilen hazır ayar ne olursa olsun "Kapalı"dır.
 pub fn effective_level(
     stored: u8,
@@ -23,7 +23,7 @@ pub fn effective_level(
     }
     let l = stored.min(LEVEL_RICH);
     if follow_system && !system_animations {
-        LEVEL_OFF
+        l.min(LEVEL_CALM)
     } else {
         l
     }
@@ -107,8 +107,8 @@ mod tests {
     }
 
     #[test]
-    fn system_setting_disables_motion() {
-        assert_eq!(effective_level(3, true, false, false), 0);
+    fn system_setting_caps_at_calm() {
+        assert_eq!(effective_level(3, true, false, false), 1);
         assert_eq!(effective_level(0, true, false, false), 0);
         assert_eq!(effective_level(3, false, false, false), 3);
         assert_eq!(effective_level(2, true, true, false), 2);

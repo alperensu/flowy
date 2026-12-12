@@ -1,4 +1,5 @@
 //! Yerel JSON ayar dosyası ve çalma listesi dışa aktarımı.
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,81 +8,129 @@ use anyhow::{Context, bail, ensure};
 use flowy_plugin_api::Track;
 use flowy_store::Store;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::display_prefs::{self, DisplayPrefs};
 use crate::{keys, prefs};
 
-const VERSION: u32 = 1;
+/// 2: tüm tercihleri taşıyan anahtar → değer tablosu (1, yalnız temel tercihlerdi).
+const VERSION: u32 = 2;
+const PLAYLIST_VERSION: u32 = 1;
 const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 static PICKING: AtomicBool = AtomicBool::new(false);
 
+/// Bir ayarın içe aktarmada kabul edilen değer biçimi.
+#[derive(Clone, Copy)]
+enum Rule {
+    Bool,
+    Int(i64, i64),
+    OneOfInt(&'static [i64]),
+    OneOf(&'static [&'static str]),
+    Accent,
+    Preload,
+    Display,
+    Equalizer,
+}
+
+impl Rule {
+    fn accepts(self, v: &Value) -> bool {
+        match self {
+            Rule::Bool => v.is_boolean(),
+            Rule::Int(lo, hi) => v.as_i64().is_some_and(|n| (lo..=hi).contains(&n)),
+            Rule::OneOfInt(set) => v.as_i64().is_some_and(|n| set.contains(&n)),
+            Rule::OneOf(set) => v.as_str().is_some_and(|t| set.contains(&t)),
+            Rule::Accent => v
+                .as_str()
+                .is_some_and(|t| t == "cover" || prefs::accent_index(t) > 0),
+            // Eski sürüm bool yazardı.
+            Rule::Preload => {
+                v.is_boolean() || v.as_str().is_some_and(|t| matches!(t, "on" | "off"))
+            }
+            Rule::Display => DisplayPrefs::is_valid_export(v),
+            Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
+                .is_ok_and(|eq| eq.clone().sanitized() == eq),
+        }
+    }
+}
+
+/// Dışa aktarılan her tercih: anahtar ve değer kuralı. Hesap bilgileri (jetonlar, kullanıcı
+/// adları, API anahtarları), konum/boyut, son kuyruk, ses düzeyi, pencere ve mini oynatıcı
+/// konumu ve çıkış aygıtı (makineye özel) bilerek yoktur; "Ayarları sıfırla"nın sildiği her
+/// anahtar buradadır (`every_resettable_key_is_exported` sınar).
+const ENTRIES: &[(&str, Rule)] = &[
+    (display_prefs::KEY, Rule::Display),
+    (keys::LIGHT_MODE, Rule::Bool),
+    (keys::TRANSPARENCY, Rule::Bool),
+    (keys::BACKDROP, Rule::OneOf(&["none", "mica", "acrylic"])),
+    (keys::MOTION_LEVEL, Rule::Int(0, 3)),
+    (keys::MOTION_FOLLOW_SYSTEM, Rule::Bool),
+    (keys::COVER_BACKGROUND, Rule::Bool),
+    (
+        keys::IMAGE_CACHE,
+        Rule::OneOf(&["small", "medium", "large"]),
+    ),
+    (keys::ACCENT, Rule::Accent),
+    (keys::TEXT_SCALE, Rule::OneOfInt(&[90, 100, 110, 120])),
+    (keys::COMPACT, Rule::Bool),
+    (keys::COVER_ROUND, Rule::Int(0, 2)),
+    (keys::TITLEBAR, Rule::OneOf(&["flowy", "windows"])),
+    (keys::PRELOAD, Rule::Preload),
+    (keys::RESTORE_QUEUE, Rule::Bool),
+    (keys::PAUSE_ON_MUTE, Rule::Bool),
+    (keys::VOLUME_STEP, Rule::OneOfInt(&[2, 5, 10])),
+    (keys::CHORDS_PANEL, Rule::Bool),
+    (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
+    (keys::HOME_SHOW_GENERIC, Rule::Bool),
+    (keys::HOME_PERSONALIZE, Rule::Bool),
+    (
+        crate::pages::settings::CROSSFADE_KEY,
+        Rule::Int(0, crate::pages::settings::CROSSFADE_MAX_MS as i64),
+    ),
+    (crate::pages::settings::NORMALIZE_KEY, Rule::Bool),
+    (flowy_core::SEARCH_PERSONALIZE_KEY, Rule::Bool),
+    (flowy_store::STATS_ENABLED_KEY, Rule::Bool),
+    (crate::game::keys::MODE, Rule::OneOf(&["auto", "on", "off"])),
+    (crate::game::keys::PAUSE_DOWNLOADS, Rule::Bool),
+    (flowy_store::keys::AUDIO_EQ, Rule::Equalizer),
+    (flowy_store::keys::AUDIO_SKIP_SILENCE, Rule::Bool),
+    (flowy_store::keys::SLEEP_FADE_SECS, Rule::Int(10, 30)),
+    (crate::update::AUTO_KEY, Rule::Bool),
+    (keys::CLOSE_TO_TRAY, Rule::Bool),
+    (keys::GLOBAL_HOTKEYS, Rule::Bool),
+    (flowy_store::CACHE_MAX_BYTES_KEY, Rule::Int(0, 1 << 40)),
+    (
+        flowy_store::CACHE_PREFETCH_KEY,
+        Rule::OneOf(&["off", "next", "next2"]),
+    ),
+    (
+        flowy_store::DOWNLOADS_QUALITY_KEY,
+        Rule::OneOf(&["best", "saver"]),
+    ),
+    // Windows medya denetimleri anahtarı (`ui.media_controls`).
+    ("ui.media_controls", Rule::Bool),
+];
+
+/// Ayar dosyası: sürüm ve anahtar → değer tablosu. Dosyada olmayan tercih varsayılana döner.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsFile {
     version: u32,
-    display: DisplayPrefs,
-    motion: u8,
-    follow_system: bool,
-    transparency: bool,
-    backdrop: String,
-    accent: String,
-    text_scale: u32,
-    compact: bool,
-    cover_round: u8,
-    cover_background: bool,
-    image_cache: String,
-    preload: bool,
-    restore_queue: bool,
-    pause_on_mute: bool,
-    volume_step: u32,
-    chords_panel: bool,
-    chords_instrument: i32,
-    crossfade_ms: u32,
-    normalize: bool,
-    titlebar: String,
+    settings: BTreeMap<String, Value>,
 }
 
 impl SettingsFile {
     fn read_store(store: &Store) -> Self {
-        let p = crate::pages::settings::load_ui_prefs(store);
+        // Depoda bozuk kalmış bir değer dışa aktarılmaz: dosya her zaman içe aktarılabilir.
+        let settings = ENTRIES
+            .iter()
+            .filter_map(|(key, rule)| {
+                let v = store.get::<Value>(key)?;
+                rule.accepts(&v).then(|| ((*key).to_owned(), v))
+            })
+            .collect();
         Self {
             version: VERSION,
-            display: p.display,
-            motion: p.perf.motion,
-            follow_system: p.follow_system,
-            transparency: p.perf.transparency,
-            backdrop: crate::pages::settings::backdrop_value(p.perf.backdrop).into(),
-            accent: if prefs::accent_index(&p.accent) == 0 {
-                "cover".into()
-            } else {
-                p.accent
-            },
-            text_scale: p.text_scale,
-            compact: p.compact,
-            cover_round: p.cover_round,
-            cover_background: p.perf.cover_background,
-            image_cache: p.perf.image_cache.as_str().into(),
-            preload: p.perf.preload,
-            restore_queue: p.restore_queue,
-            pause_on_mute: p.pause_on_mute,
-            volume_step: p.volume_step,
-            chords_panel: p.chords_panel,
-            chords_instrument: p.chords_instrument,
-            crossfade_ms: store
-                .get::<u32>(crate::pages::settings::CROSSFADE_KEY)
-                .unwrap_or(0)
-                .min(12_000),
-            normalize: store
-                .get(crate::pages::settings::NORMALIZE_KEY)
-                .unwrap_or(false),
-            titlebar: if crate::titlebar::uses_flowy_bar(
-                store.get::<String>(keys::TITLEBAR).as_deref(),
-            ) {
-                "flowy"
-            } else {
-                "windows"
-            }
-            .into(),
+            settings,
         }
     }
 
@@ -90,53 +139,26 @@ impl SettingsFile {
             self.version == VERSION,
             "Desteklenmeyen ayar dosyası sürümü"
         );
-        ensure!(
-            self.motion <= 3
-                && matches!(self.backdrop.as_str(), "none" | "mica" | "acrylic")
-                && (self.accent == "cover" || prefs::accent_index(&self.accent) > 0)
-                && matches!(self.text_scale, 90 | 100 | 110 | 120)
-                && self.cover_round <= 2
-                && matches!(self.image_cache.as_str(), "small" | "medium" | "large")
-                && matches!(self.volume_step, 2 | 5 | 10)
-                && (0..=2).contains(&self.chords_instrument)
-                && self.crossfade_ms <= 12_000
-                && matches!(self.titlebar.as_str(), "flowy" | "windows"),
-            "Ayar dosyasında geçersiz değer var"
-        );
+        for (key, value) in &self.settings {
+            let rule = ENTRIES
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, rule)| *rule)
+                .with_context(|| format!("Bilinmeyen ayar: {key}"))?;
+            ensure!(rule.accepts(value), "Ayar dosyasında geçersiz değer: {key}");
+        }
         Ok(())
     }
 
+    /// Tüm tercihleri tek işlemde değiştirir: dosyada olmayanlar silinir (varsayılan).
     fn write_store(&self, store: &Store) -> anyhow::Result<()> {
         self.validate()?;
-        use serde_json::json;
-        store.set_settings(&[
-            (display_prefs::KEY, json!(self.display)),
-            (keys::MOTION_LEVEL, json!(self.motion)),
-            (keys::MOTION_FOLLOW_SYSTEM, json!(self.follow_system)),
-            (keys::TRANSPARENCY, json!(self.transparency)),
-            (keys::BACKDROP, json!(self.backdrop)),
-            (keys::ACCENT, json!(self.accent)),
-            (keys::TEXT_SCALE, json!(self.text_scale)),
-            (keys::COMPACT, json!(self.compact)),
-            (keys::COVER_ROUND, json!(self.cover_round)),
-            (keys::COVER_BACKGROUND, json!(self.cover_background)),
-            (keys::IMAGE_CACHE, json!(self.image_cache)),
-            (
-                keys::PRELOAD,
-                json!(if self.preload { "on" } else { "off" }),
-            ),
-            (keys::RESTORE_QUEUE, json!(self.restore_queue)),
-            (keys::PAUSE_ON_MUTE, json!(self.pause_on_mute)),
-            (keys::VOLUME_STEP, json!(self.volume_step)),
-            (keys::CHORDS_PANEL, json!(self.chords_panel)),
-            (keys::CHORDS_INSTRUMENT, json!(self.chords_instrument)),
-            (
-                crate::pages::settings::CROSSFADE_KEY,
-                json!(self.crossfade_ms),
-            ),
-            (crate::pages::settings::NORMALIZE_KEY, json!(self.normalize)),
-            (keys::TITLEBAR, json!(self.titlebar)),
-        ])
+        let scope: Vec<&str> = ENTRIES.iter().map(|(k, _)| *k).collect();
+        let entries: Vec<(&str, Value)> = ENTRIES
+            .iter()
+            .filter_map(|(k, _)| self.settings.get(*k).map(|v| (*k, v.clone())))
+            .collect();
+        store.replace_settings(&scope, &entries)
     }
 }
 
@@ -174,14 +196,21 @@ impl PlaylistFormat {
     }
 }
 
+/// Listeyi yazar; dönen sayı M3U8 için uygun olmadığından dışarıda kalan şarkı sayısıdır
+/// (JSON hepsini yazar).
 pub(crate) fn export_playlist(
     path: &Path,
     title: &str,
     tracks: &[Track],
     format: PlaylistFormat,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<usize> {
+    let mut skipped = 0;
     let bytes = match format {
-        PlaylistFormat::M3u8 => m3u8(tracks)?.into_bytes(),
+        PlaylistFormat::M3u8 => {
+            let (text, left_out) = m3u8(tracks)?;
+            skipped = left_out;
+            text.into_bytes()
+        }
         PlaylistFormat::Json => {
             let tracks: Vec<_> = tracks
                 .iter()
@@ -195,16 +224,20 @@ pub(crate) fn export_playlist(
                 })
                 .collect();
             serde_json::to_vec_pretty(
-                &serde_json::json!({"version": VERSION, "title": title, "tracks": tracks}),
+                &serde_json::json!({"version": PLAYLIST_VERSION, "title": title, "tracks": tracks}),
             )?
         }
     };
-    save(path, &bytes)
+    save(path, &bytes)?;
+    Ok(skipped)
 }
 
-fn m3u8(tracks: &[Track]) -> anyhow::Result<String> {
+/// M3U8 metni ve dışarıda kalan şarkı sayısı. Bağlantısı olmayan (başka sağlayıcı, yerel,
+/// geçersiz kimlik) şarkılar atlanır; hiçbiri yazılamıyorsa hata.
+fn m3u8(tracks: &[Track]) -> anyhow::Result<(String, usize)> {
     use std::fmt::Write as _;
     let mut out = String::from("#EXTM3U\n");
+    let mut skipped = 0;
     for track in tracks {
         if track.provider != flowy_ytmusic::PROVIDER_ID
             || track.id.is_empty()
@@ -213,7 +246,8 @@ fn m3u8(tracks: &[Track]) -> anyhow::Result<String> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         {
-            bail!("Bir parçanın M3U8 için kullanılabilir bağlantısı yok");
+            skipped += 1;
+            continue;
         }
         let seconds = track
             .duration_ms
@@ -235,7 +269,10 @@ fn m3u8(tracks: &[Track]) -> anyhow::Result<String> {
             track.id
         )?;
     }
-    Ok(out)
+    if skipped > 0 && skipped == tracks.len() {
+        bail!("Hiçbir parçanın M3U8 için kullanılabilir bağlantısı yok");
+    }
+    Ok((out, skipped))
 }
 
 fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
@@ -329,22 +366,150 @@ fn pick(_: bool, _: &str, _: &str) -> anyhow::Result<Option<PathBuf>> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn settings_reject_unknown_fields_and_restore_defaults() {
-        let store = Store::open_in_memory().unwrap();
+    fn exported(store: &Store) -> (tempfile::TempDir, PathBuf, Value) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        export_settings(&path, &store).unwrap();
-        store.set(keys::MOTION_LEVEL, &0).unwrap();
-        import_settings(&path, &store).unwrap();
-        assert_eq!(store.get::<u8>(keys::MOTION_LEVEL), Some(2));
-        let mut payload: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        payload["unknown"] = true.into();
-        payload["motion"] = 3.into();
-        std::fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
-        assert!(import_settings(&path, &store).is_err());
-        assert_eq!(store.get::<u8>(keys::MOTION_LEVEL), Some(2));
+        export_settings(&path, store).unwrap();
+        let json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        (dir, path, json)
+    }
+
+    #[test]
+    fn every_resettable_key_is_exported() {
+        for key in keys::RESETTABLE {
+            assert!(
+                ENTRIES.iter().any(|(k, _)| k == key),
+                "{key} dışa aktarılan tercihlerde yok"
+            );
+        }
+        // Hesap ve makineye özel anahtarlar asla.
+        for (key, _) in ENTRIES {
+            for banned in [
+                "token",
+                "api_key",
+                "user",
+                "output_device",
+                "window",
+                "last_queue",
+            ] {
+                assert!(!key.contains(banned), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn all_preferences_round_trip_and_import_replaces_everything() {
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::MOTION_LEVEL, &3).unwrap();
+        store.set(keys::TEXT_SCALE, &110).unwrap();
+        store.set(keys::HOME_PERSONALIZE, &false).unwrap();
+        store.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
+        store.set(crate::game::keys::MODE, &"on").unwrap();
+        store.set(flowy_store::keys::SLEEP_FADE_SECS, &25).unwrap();
+        store
+            .set(flowy_store::keys::AUDIO_SKIP_SILENCE, &true)
+            .unwrap();
+        store
+            .set(
+                flowy_store::keys::AUDIO_EQ,
+                &flowy_audio::EqSettings::from_preset("rock").unwrap(),
+            )
+            .unwrap();
+        store.set(keys::CLOSE_TO_TRAY, &true).unwrap();
+        store
+            .set(flowy_store::CACHE_PREFETCH_KEY, &"next2")
+            .unwrap();
+        let prefs = display_prefs::DisplayPrefs {
+            seasonal: false,
+            pulse: false,
+            ..Default::default()
+        };
+        store.set(display_prefs::KEY, &prefs).unwrap();
+        // Hesap ve makine verisi dosyaya girmez.
+        store.set("scrobble.lastfm.api_key", &"gizli").unwrap();
+        store.set("audio.output_device", &"cihaz").unwrap();
+        store.set(keys::VOLUME, &0.3).unwrap();
+        let (_dir, path, json) = exported(&store);
+        assert_eq!(json["version"], 2);
+        let text = json.to_string();
+        assert!(
+            !text.contains("gizli") && !text.contains("cihaz") && !text.contains("player.volume")
+        );
+        assert_eq!(json["settings"][keys::MOTION_LEVEL], 3);
+
+        let other = Store::open_in_memory().unwrap();
+        // Dosyada olmayan tercih (burada sleep.fade_secs yok) varsayılana döner.
+        other.set(flowy_store::keys::SLEEP_FADE_SECS, &12).unwrap();
+        other.set(keys::VOLUME, &0.9).unwrap();
+        let mut partial = json.clone();
+        partial["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove(flowy_store::keys::SLEEP_FADE_SECS);
+        std::fs::write(&path, serde_json::to_vec(&partial).unwrap()).unwrap();
+        import_settings(&path, &other).unwrap();
+        assert_eq!(other.get::<u8>(keys::MOTION_LEVEL), Some(3));
+        assert_eq!(other.get::<bool>(keys::HOME_PERSONALIZE), Some(false));
+        assert_eq!(
+            other.get::<bool>(flowy_store::STATS_ENABLED_KEY),
+            Some(false)
+        );
+        assert_eq!(
+            other.get::<String>(crate::game::keys::MODE).as_deref(),
+            Some("on")
+        );
+        assert_eq!(other.get::<bool>(keys::CLOSE_TO_TRAY), Some(true));
+        assert_eq!(other.get::<u32>(flowy_store::keys::SLEEP_FADE_SECS), None);
+        assert_eq!(
+            other
+                .get::<flowy_audio::EqSettings>(flowy_store::keys::AUDIO_EQ)
+                .unwrap()
+                .preset,
+            "rock"
+        );
+        let got: display_prefs::DisplayPrefs = other.get(display_prefs::KEY).unwrap();
+        assert!(!got.seasonal && !got.pulse);
+        // Ses düzeyi gibi tercih olmayanlara dokunulmaz.
+        assert_eq!(other.get::<f32>(keys::VOLUME), Some(0.9));
+    }
+
+    #[test]
+    fn import_rejects_bad_files_and_changes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::MOTION_LEVEL, &1).unwrap();
+        let (dir, path, good) = exported(&store);
+        let mut cases: Vec<Value> = Vec::new();
+        let mut c = good.clone();
+        c["unknown"] = true.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["version"] = 1.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["settings"][keys::MOTION_LEVEL] = 9.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["settings"]["scrobble.lastfm.api_key"] = "x".into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["settings"][keys::TEXT_SCALE] = 105.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["settings"][display_prefs::KEY] = serde_json::json!({"theme": "light", "tuhaf": 1});
+        cases.push(c);
+        let mut c = good.clone();
+        c["settings"][flowy_store::keys::AUDIO_EQ] =
+            serde_json::json!({"preamp_db": 99.0, "gains_db": [0,0,0,0,0,0,0,0,0,0]});
+        cases.push(c);
+        for case in cases {
+            std::fs::write(&path, serde_json::to_vec(&case).unwrap()).unwrap();
+            assert!(import_settings(&path, &store).is_err(), "{case}");
+            assert_eq!(store.get::<u8>(keys::MOTION_LEVEL), Some(1));
+        }
+        // Dosya sınırı.
+        let big = dir.path().join("big.json");
+        std::fs::write(&big, vec![b' '; (MAX_SETTINGS_BYTES + 1) as usize]).unwrap();
+        assert!(import_settings(&big, &store).is_err());
     }
 
     #[test]
@@ -362,7 +527,36 @@ mod tests {
         };
         assert_eq!(
             m3u8(&[track]).unwrap(),
-            "#EXTM3U\n#EXTINF:122,Çizgi#EXTINF\nhttps://music.youtube.com/watch?v=video_1\n"
+            (
+                "#EXTM3U\n#EXTINF:122,Çizgi#EXTINF\nhttps://music.youtube.com/watch?v=video_1\n"
+                    .to_owned(),
+                0
+            )
         );
+    }
+
+    fn track(provider: &str, id: &str) -> Track {
+        Track {
+            provider: provider.into(),
+            id: id.into(),
+            title: "Şarkı".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn m3u8_skips_tracks_without_a_link_and_counts_them() {
+        let yt = flowy_ytmusic::PROVIDER_ID;
+        let (text, skipped) =
+            m3u8(&[track(yt, "a_1"), track("yerel", "x"), track(yt, "k/otu")]).unwrap();
+        assert_eq!(skipped, 2);
+        assert_eq!(text.matches("https://").count(), 1);
+        assert!(m3u8(&[track("yerel", "x")]).is_err());
+        assert_eq!(m3u8(&[]).unwrap().1, 0);
     }
 }

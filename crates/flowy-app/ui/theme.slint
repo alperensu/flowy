@@ -8,6 +8,7 @@ export global Settings {
     in-out property <bool> lyric-highlight: true;
     in-out property <float> lyric-scale: 1;
     in-out property <int> seasonal-effect: 0;
+    in-out property <bool> rhythm-pulse: true;
 
     // Kullanıcı ayarı: cam bulanıklığı (backdrop-blur) açık mı.
     in-out property <bool> transparency: true;
@@ -48,7 +49,9 @@ export global Theme {
     out property <bool> lite: Settings.light-mode;
 
     out property <bool> light: Settings.light-theme;
-    out property <bool> seasonal: !light && !lite && Settings.motion-level >= 2;
+    // Özel gün efektleri: hafif modda ve Dengeli altındaki hareket seviyelerinde kapalı; açık
+    // temada da görünür (kar ve parıltı temaya uygun renkte çizilir).
+    out property <bool> seasonal: !lite && Settings.motion-level >= 2;
     out property <color> popup: light ? #fffdf9 : #202127;
     out property <color> surface: light ? #fdfbf7 : #1c1d23;
     out property <color> inverse-hover: light ? #353845 : #ffffff;
@@ -58,8 +61,8 @@ export global Theme {
     // Zemin ve metin
     out property <color> bg: light ? #f4f1eb : #0e0f13;
     out property <color> text: light ? #24252d : #f2f1ee;
-    out property <color> text-2: light ? #484a56 : #f2f1eebf;
-    out property <color> text-3: light ? #545561 : #f2f1ee9e;
+    out property <color> text-2: light ? #484a56 : #f2f1ee9e;
+    out property <color> text-3: light ? #545561 : #f2f1ee66;
 
     // Yüzeyler (beyazın alfa katmanları)
     out property <color> glass-fill: light ? surface : transparency ? #ffffff12 : #1a1b21eb;
@@ -120,6 +123,9 @@ export global Motion {
     out property <duration> stagger: !Settings.stagger-rows || Settings.motion-level <= 1 ? 0ms : Settings.motion-level == 2 ? 18ms : 28ms;
     // Süreklilik isteyen süsler (zemin kayması, nabız) yalnız Dengeli ve üstünde.
     out property <bool> ambient: Settings.motion-level >= 2;
+    // Ritim nabzı: ayar açık, hareket Dengeli ya da üstü, hafif mod kapalı. Kapalıyken
+    // `AppState.audio-level` hiç yazılmaz (0 kalır).
+    out property <bool> pulse: Settings.rhythm-pulse && Settings.motion-level >= 2 && !Settings.light-mode;
 
     // Standart: hızlı başlar, yumuşak oturur.
     out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);

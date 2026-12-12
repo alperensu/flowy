@@ -186,6 +186,13 @@ export global AppState {
 
     // Pencere simge durumunda: kısa efektler iptal edilir (Rust günceller).
     in-out property <bool> window-minimized;
+    // Gerçek çıkış düzeyi (0..1) ve ortam hareketi saati (saniye): Rust yalnız pencere
+    // görünürken, müzik çalarken ve hareket Dengeli ya da üstündeyken yazar. Başka zaman
+    // değişmezler: boştaki uygulama yeniden çizilmez (animation-tick() kullanılmaz).
+    in-out property <float> audio-level: 0;
+    in-out property <float> ambient-phase: 0;
+    // Rust: gerçek çıkış düzeyini 0..1 olarak okur (kilitsiz atomik; çalarken ~30 Hz çağrılır).
+    callback sample-level() -> float;
     in-out property <bool> toast-undo-shown;
     in-out property <string> toast-undo-text;
     callback toast-undo();
@@ -577,6 +584,7 @@ export global SettingsState {
     in-out property <int> lyric-size: 1;
     in-out property <bool> lyric-highlight: true;
     in-out property <bool> seasonal-effects: true;
+    in-out property <bool> rhythm-pulse: true;
     callback display-changed();
     callback transfer-settings(bool);
     in-out property <[string]> output-options: ["Varsayılan aygıt"];

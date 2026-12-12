@@ -6,6 +6,8 @@ export component MiniPlayer inherits Window {
     title: "Flowy · Mini oynatıcı";
     width: 320px;
     height: 126px;
+    // İlk gösterimden itibaren üstte (winit çağrısı pencere kurulmadan önce işe yaramıyordu).
+    always-on-top: true;
     background: Theme.bg;
     default-font-family: Theme.font-text;
     in property <string> track-title: "Şu an bir şey çalmıyor";
@@ -19,6 +21,7 @@ export component MiniPlayer inherits Window {
     callback toggle-play();
     callback next();
     callback seek(float);
+    callback open-main();
 
     VerticalLayout {
         padding: 12px;
@@ -64,6 +67,11 @@ export component MiniPlayer inherits Window {
                 label: "Sonraki";
                 enabled: root.has-track;
                 clicked => { root.next(); }
+            }
+            IconButton {
+                icon: @image-url("../icons/house.svg");
+                label: "Flowy'yi aç";
+                clicked => { root.open-main(); }
             }
         }
         Slider {

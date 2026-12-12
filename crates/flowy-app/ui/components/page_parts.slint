@@ -168,7 +168,8 @@ export component EmptyState inherits VerticalLayout {
             border-radius: 28px;
             background: Theme.text.with-alpha(0.051);
             // Hafif nefes: yalnız ortam hareketi açıkken (Dengeli ve üstü) saat okunur.
-            property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
+            // Saat `AppState.ambient-phase`: yalnız çalarken ilerler, boştaki boş durum yeniden çizdirmez.
+            property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(AppState.ambient-phase * 2.1 * 1rad) : 0.5;
             transform-scale: 1 + 0.045 * (self.breath - 0.5) * 2;
             Rectangle {
                 width: 100%;
@@ -575,9 +576,12 @@ export component EqBars inherits Rectangle {
     property <float> amp: root.active ? 1 : 0;
     animate amp { duration: Motion.slow; easing: Motion.ease; }
     property <bool> live: root.active && Motion.ambient;
-    property <float> ph: root.live ? animation-tick() / 1ms * 0.0065 : 0;
+    // Saat `AppState.ambient-phase` (yalnız çalarken ilerler); ritim nabzı açıkken çubuk
+    // yükseklikleri gerçek ses düzeyiyle ölçeklenir.
+    property <float> ph: root.live ? AppState.ambient-phase * 6.5 : 0;
     for i in 3: Rectangle {
-        property <float> wave: root.live ? 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad) : (i == 1 ? 1 : 0.6);
+        property <float> base: 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad);
+        property <float> wave: root.live ? (Motion.pulse ? min(1.0, 0.15 + AppState.audio-level * (0.55 + 0.6 * self.base)) : self.base) : (i == 1 ? 1 : 0.6);
         x: i * 6px + 1px;
         width: 3px;
         height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
@@ -830,7 +834,7 @@ export component TrackTableRow inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
-                colorize: #e89a8c;
+                colorize: Theme.danger;
             }
         }
 

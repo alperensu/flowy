@@ -15,6 +15,7 @@ pub mod mini_player;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+pub mod pulse;
 pub mod restart;
 mod selection;
 pub mod titlebar;

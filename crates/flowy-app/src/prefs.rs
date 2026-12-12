@@ -369,6 +369,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Sayfalar arasında geçiş biçimi.",
     ),
     e(
+        "rhythm-pulse",
+        1,
+        "Ritim nabzı",
+        "Kapak ve arka plan ışıması ile ses dalgaları müziğin gerçek şiddetiyle hafifçe atar. nabız vuruş ritim seviye",
+    ),
+    e(
         "stagger-rows",
         1,
         "Kademeli liste girişi",

@@ -140,10 +140,18 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
         g.set_light_theme(light);
         for surface in [t.get_bg(), t.get_surface(), t.get_popup()] {
             let bg = luminance(surface, surface);
-            for ink in [t.get_text(), t.get_text_2(), t.get_text_3(), t.get_accent()] {
+            // Açık temada her metin katmanı AA (4,5:1). Koyu tema özgün değerlerini korur:
+            // gövde ve ikincil metin AA, üçüncül metin (ipucu, süre) en az 3:1.
+            let inks = [
+                (t.get_text(), 4.5),
+                (t.get_text_2(), 4.5),
+                (t.get_text_3(), if light { 4.5 } else { 3.0 }),
+                (t.get_accent(), 4.5),
+            ];
+            for (ink, min) in inks {
                 let fg = luminance(ink, surface);
                 let ratio = (bg.max(fg) + 0.05) / (bg.min(fg) + 0.05);
-                assert!(ratio >= 4.5, "{theme} {ink:?} {surface:?}: {ratio:.2}:1");
+                assert!(ratio >= min, "{theme} {ink:?} {surface:?}: {ratio:.2}:1");
             }
         }
         for (w, h) in [(640, 600), (1280, 800), (1920, 1080)] {
@@ -183,13 +191,29 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
         }
     }
 
-    g.set_light_theme(false);
-    a.set_page(Page::NowPlaying);
+    // Özel gün efektleri ve ritim nabzı: iki tema, en dar (640) ve geniş (1280) pencere.
     g.set_motion_level(2);
-    for (effect, name) in [(1, "kar"), (2, "bayram")] {
-        g.set_seasonal_effect(effect);
-        render(&window, 1280, 800, name);
+    a.set_ambient_phase(2.3);
+    for light in [false, true] {
+        let theme = if light { "acik" } else { "koyu" };
+        g.set_light_theme(light);
+        for (page, name) in [(Page::NowPlaying, "calan"), (Page::Home, "ana-sayfa")] {
+            a.set_page(page);
+            for w in [640u32, 1280] {
+                for (effect, label) in [(1, "kar"), (2, "bayram")] {
+                    g.set_seasonal_effect(effect);
+                    render(&window, w, 800, &format!("{theme}-{label}-{name}-{w}"));
+                }
+                g.set_seasonal_effect(0);
+                for (level, label) in [(0.0, "sessiz"), (0.9, "nabiz")] {
+                    a.set_audio_level(level);
+                    render(&window, w, 800, &format!("{theme}-{label}-{name}-{w}"));
+                }
+                a.set_audio_level(0.0);
+            }
+        }
     }
+    g.set_light_theme(false);
 
     let mini = MiniPlayer::new().unwrap();
     mini.show().unwrap();

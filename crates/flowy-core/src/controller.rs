@@ -988,6 +988,19 @@ impl Controller {
             AppCommand::SetOutputDevice(device) => {
                 self.sink.send(PlayerCommand::SetOutputDevice(device));
             }
+            AppCommand::ReloadAudioSettings => {
+                self.eq_save_at = None;
+                self.eq = EqSettings::default();
+                self.sleep_fade_secs = SLEEP_FADE_DEFAULT_SECS;
+                self.skip_silence = false;
+                self.restore_audio_settings();
+                // The engine always gets the full state: a flat curve and "off" are values too.
+                self.sink
+                    .send(PlayerCommand::SetEqualizer(self.eq.params()));
+                self.sink
+                    .send(PlayerCommand::SetSkipSilence(self.skip_silence));
+                self.emit_audio_settings();
+            }
             AppCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 self.sink.send(PlayerCommand::SetSkipSilence(on));
