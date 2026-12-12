@@ -55,6 +55,14 @@ component Row inherits Rectangle {
     property <bool> stack: root.ctl-w > (root.width - 2 * root.pad) * 0.5;
     property <length> text-w: root.stack || root.ctl-w == 0 ? root.width - 2 * root.pad : root.width - 2 * root.pad - root.ctl-w - 20px;
     property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
+    // Kategori değişince satırlar yeniden kurulur: sağdan kısa bir kayma ve belirme ile gelir
+    // (Hareket kapalıyken anında).
+    property <bool> entered: Motion.level == 0;
+    property <length> slide: root.entered ? 0px : 14px;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Motion.base; easing: Motion.enter; }
+    animate slide { duration: Motion.base; easing: Motion.spring; }
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
     border-radius: 10px;
@@ -64,7 +72,7 @@ component Row inherits Rectangle {
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     txt := VerticalLayout {
-        x: root.pad;
+        x: root.pad + root.slide;
         y: root.stack ? root.vpad : (root.height - self.height) / 2;
         width: root.text-w;
         height: self.preferred-height;
@@ -91,7 +99,7 @@ component Row inherits Rectangle {
     }
 
     ctl := HorizontalLayout {
-        x: root.stack ? root.pad : root.width - root.pad - self.width;
+        x: (root.stack ? root.pad : root.width - root.pad - self.width) + root.slide;
         y: root.stack ? root.vpad + txt.height + 12px : (root.height - self.height) / 2;
         width: self.preferred-width;
         height: self.preferred-height;
