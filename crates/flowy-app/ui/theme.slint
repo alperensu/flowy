@@ -18,6 +18,18 @@ export global Settings {
     in-out property <int> cover-round: 1;
     // Ses kaydırıcısında ok tuşu adımı (0..1).
     in-out property <float> volume-step: 0.05;
+    // Flowy üst barı (Rust başlangıçta yazar; yeniden başlatınca değişir).
+    in-out property <bool> titlebar: false;
+    // Pencere durumu (Rust yazar): büyütülmüş, büyüt düğmesi üzerinde / basılı (yerel iletiler).
+    in-out property <bool> maximized: false;
+    in-out property <bool> max-hover: false;
+    in-out property <bool> max-pressed: false;
+    // Üst bar düzeni (src/titlebar.rs sabitleriyle aynı; vuruş bölgesi oradan hesaplanır).
+    out property <length> tb-h: 40px;
+    out property <length> tb-btn-w: 40px;
+    out property <length> tb-btn-h: 28px;
+    out property <length> tb-gap: 4px;
+    out property <length> tb-margin: 8px;
 }
 
 export global Theme {

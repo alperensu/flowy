@@ -150,6 +150,10 @@ export global AppState {
     callback queue-move(int, int);
     callback queue-remove(int);
     callback queue-clear();
+    // Flowy üst barı: pencere düğmeleri (büyüt fareyle yerel iletiden de gelir).
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
 }
 
 // --- Sayfalar (Task 8). Rust (pages/controller.rs) yazar. ---
@@ -342,6 +346,8 @@ export global SettingsState {
     in-out property <bool> normalize;
     in-out property <bool> light-mode;
     in-out property <int> backdrop: 0;
+    // Üst bar: 0 Flowy, 1 Windows (yeniden başlatınca).
+    in-out property <int> titlebar: 0;
     in-out property <bool> gl-failed;
     in-out property <bool> restart-needed;
     in-out property <bool> private-session;
@@ -408,6 +414,7 @@ export global SettingsState {
     callback set-normalize(bool);
     callback set-transparency(bool);
     callback set-backdrop(int);
+    callback set-titlebar(int);
     callback set-light-mode(bool);
     callback reset-gl();
     callback restart();

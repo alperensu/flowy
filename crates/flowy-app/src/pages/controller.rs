@@ -2812,6 +2812,18 @@ fn wire(ui: &AppWindow) {
             p.restart_needed();
         })
     });
+    st.on_set_titlebar(|i| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_titlebar(i);
+            }
+            p.persist(
+                keys::TITLEBAR,
+                if i == 1 { "windows" } else { "flowy" }.to_string(),
+            );
+            p.restart_needed();
+        })
+    });
     st.on_set_light_mode(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

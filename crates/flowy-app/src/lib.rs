@@ -9,6 +9,7 @@ pub mod meta;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+pub mod titlebar;
 pub mod update;
 pub mod window;
 
@@ -40,7 +41,7 @@ pub mod keys {
     pub const COMPACT: &str = "appearance.compact";
     /// `u8` 0..=2: kapak köşeleri (keskin, yumuşak, yuvarlak).
     pub const COVER_ROUND: &str = "appearance.cover_round";
-    /// `"flowy" | "windows"`: ayrılmış, özel üst bar ayrı bir işte uygulanacak.
+    /// `"flowy" | "windows"`, varsayılan Flowy üst barı; yeniden başlatınca uygulanır.
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
@@ -65,6 +66,7 @@ pub mod keys {
         TEXT_SCALE,
         COMPACT,
         COVER_ROUND,
+        TITLEBAR,
         RESTORE_QUEUE,
         PAUSE_ON_MUTE,
         VOLUME_STEP,

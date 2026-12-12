@@ -619,6 +619,22 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-backdrop(2); }
                         }
                     }
+                    if SettingsState.shown("titlebar", 0): Row {
+                        sid: "titlebar";
+                        eyebrow: root.eyebrow(0);
+                        label: "Üst bar";
+                        hint: "Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu. Yeniden başlatınca uygulanır.";
+                        Chip {
+                            text: "Flowy";
+                            selected: SettingsState.titlebar == 0;
+                            clicked => { SettingsState.set-titlebar(0); }
+                        }
+                        Chip {
+                            text: "Windows";
+                            selected: SettingsState.titlebar == 1;
+                            clicked => { SettingsState.set-titlebar(1); }
+                        }
+                    }
                     if SettingsState.shown("cover-bg", 0): Row {
                         sid: "cover-bg";
                         eyebrow: root.eyebrow(0);

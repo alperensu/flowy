@@ -292,6 +292,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "mica acrylic saydamlık türü",
     ),
     e(
+        "titlebar",
+        0,
+        "Üst bar",
+        "başlık çubuğu pencere düğmeleri küçült büyüt kapat windows",
+    ),
+    e(
         "cover-bg",
         0,
         "Kapak arka planı",

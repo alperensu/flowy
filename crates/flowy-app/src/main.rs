@@ -14,6 +14,7 @@ use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
 use flowy_app::pages::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, backdrop_value, load_ui_prefs, shell_prefs,
 };
+use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
     AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
@@ -100,6 +101,65 @@ fn shutdown_core() {
     {
         warn("çekirdek zamanında kapanmadı");
     }
+}
+
+/// Flowy üst barını pencere hazır olunca (en çok ~3 sn) kurar; kurulamazsa Windows başlık
+/// çubuğu kalır ve içerik eski yerine döner.
+fn schedule_titlebar(weak: slint::Weak<AppWindow>, tries: u32) {
+    let delay = if tries == 0 {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(16)
+    };
+    slint::Timer::single_shot(delay, move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = ui.as_weak();
+        let ok = titlebar::install(
+            ui.window(),
+            Box::new(move |s| {
+                if let Some(ui) = target.upgrade() {
+                    let g = ui.global::<Settings>();
+                    g.set_maximized(s.maximized);
+                    g.set_max_hover(s.max_hover);
+                    g.set_max_pressed(s.max_pressed);
+                }
+            }),
+        );
+        if ok {
+            return;
+        }
+        if tries < 180 {
+            schedule_titlebar(weak, tries + 1);
+        } else {
+            warn("Flowy üst barı kurulamadı, Windows başlık çubuğu kullanılıyor");
+            ui.global::<Settings>().set_titlebar(false);
+        }
+    });
+}
+
+/// Üst bardaki küçült, büyüt ve kapat düğmeleri. Kapat, sistemin kapatma isteğiyle aynı yoldan
+/// geçer (son kuyruk kaydedilir).
+fn wire_window_buttons(ui: &AppWindow) {
+    let s = ui.global::<AppState>();
+    let w = ui.as_weak();
+    s.on_window_minimize(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let w = ui.as_weak();
+    s.on_window_toggle_maximize(move || {
+        if let Some(ui) = w.upgrade() {
+            titlebar::toggle_maximize(ui.window());
+        }
+    });
+    let w = ui.as_weak();
+    s.on_window_close(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+    });
 }
 
 /// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet, sonra
@@ -569,6 +629,15 @@ fn main() {
             }
         }
     });
+
+    let flowy_bar = titlebar::uses_flowy_bar(store.get::<String>(keys::TITLEBAR).as_deref());
+    ui.global::<flowy_app::SettingsState>()
+        .set_titlebar(if flowy_bar { 0 } else { 1 });
+    if flowy_bar {
+        ui.global::<Settings>().set_titlebar(true);
+        schedule_titlebar(ui.as_weak(), 0);
+    }
+    wire_window_buttons(&ui);
 
     // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
     // güncelleme) uzasa ya da süreç zorla bitirilse de son kuyruk kaybolmaz.
