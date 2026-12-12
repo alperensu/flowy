@@ -84,3 +84,48 @@ fn node_memory_rejects_foreign_hosts_and_caps_size() {
         .count();
     assert!(hits <= 64, "{hits}");
 }
+
+/// Regression: a host outside the URL's own `mn=` list (e.g. a redirect target learned from
+/// another track) must not be swapped in; googlevideo answers such a URL with HTTP 400.
+#[test]
+fn node_memory_ignores_mapping_to_node_outside_mn_list() {
+    let m = NodeMemory::new();
+    m.remember(
+        "rr1---sn-aaa.googlevideo.com",
+        "rr4---sn-u14g55-cb.googlevideo.com",
+    );
+    // Never the unlisted host; at most the URL's own `mn=` failover node.
+    let got = m.rewrite(URL);
+    assert!(!got.contains("sn-u14g55-cb"), "{got}");
+    assert!(
+        got == URL || Some(got.clone()) == failover_url(URL),
+        "{got}"
+    );
+    // A listed node is still applied.
+    m.remember(
+        "rr1---sn-aaa.googlevideo.com",
+        "rr1---sn-bbb.googlevideo.com",
+    );
+    assert_eq!(m.rewrite(URL), URL.replace("sn-aaa.", "sn-bbb."));
+}
+
+/// Bir düğüm (`sn-aaa`) ulaşılamaz bulununca aynı düğümün diğer `rrN` ana makineleri de
+/// bağlantı zaman aşımı beklemeden kendi `mn=` yedeklerine yazılır.
+#[test]
+fn node_memory_applies_dead_node_to_other_rr_hosts() {
+    let m = NodeMemory::new();
+    m.remember(
+        "rr1---sn-aaa.googlevideo.com",
+        "rr1---sn-bbb.googlevideo.com",
+    );
+    let rr3 = URL.replace("rr1---sn-aaa.", "rr3---sn-aaa.");
+    assert_eq!(
+        m.rewrite(&rr3),
+        rr3.replace("rr3---sn-aaa.", "rr3---sn-bbb.")
+    );
+    // A URL without an `mn` list is left alone.
+    let bare = "https://rr3---sn-aaa.googlevideo.com/videoplayback?itag=140";
+    assert_eq!(m.rewrite(bare), bare);
+    m.clear();
+    assert_eq!(m.rewrite(&rr3), rr3);
+}

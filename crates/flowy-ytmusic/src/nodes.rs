@@ -1,6 +1,6 @@
 //! googlevideo düğüm yedeği: `mn=` listesindeki ikinci düğüme geçiş ve çalışan düğüm hafızası.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use flowy_plugin_api::UrlRewriter;
@@ -46,11 +46,33 @@ pub fn failover_url(url: &str) -> Option<String> {
     ))
 }
 
+/// `rr1---sn-bbb.googlevideo.com` -> `sn-bbb`.
+fn node_of(host: &str) -> Option<&str> {
+    host.split_once("---")
+        .and_then(|(_, t)| t.split_once('.'))
+        .map(|(n, _)| n)
+}
+
+/// `host` (`rr1---sn-bbb.googlevideo.com`) düğümü URL'nin `mn=` listesinde mi?
+fn node_listed(url: &str, host: &str) -> bool {
+    let Some(node) = node_of(host) else {
+        return false;
+    };
+    query_param(url, "mn").is_some_and(|mn| {
+        mn.split("%2C")
+            .flat_map(|p| p.split(','))
+            .any(|n| n == node)
+    })
+}
+
 /// İlk düğüm -> çalışan düğüm eşlemesini tutar; aynı oturumdaki sonraki istekler
 /// doğrudan çalışan düğüme gider.
 #[derive(Default)]
 pub struct NodeMemory {
     map: Mutex<HashMap<String, String>>,
+    /// Ulaşılamadığı görülen düğümler (`sn-...`): aynı düğümün başka `rrN` ana makineleri de
+    /// bağlantı zaman aşımı beklenmeden doğrudan `mn=` yedeğine gider.
+    dead: Mutex<HashSet<String>>,
 }
 
 impl NodeMemory {
@@ -67,16 +89,31 @@ impl NodeMemory {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&url[hs..he])
-            .cloned();
+            .cloned()
+            // Only a node from this URL's own `mn=` list can serve its signature; any other host
+            // answers HTTP 400.
+            .filter(|to| node_listed(url, to));
         match to {
             Some(to) => format!("{}{to}{}", &url[..hs], &url[he..]),
-            None => url.to_string(),
+            None => {
+                let dead = node_of(&url[hs..he]).is_some_and(|n| {
+                    self.dead
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(n)
+                });
+                // Yedek, URL'nin kendi `mn=` listesinden seçilir (imzası orada geçerli).
+                dead.then(|| failover_url(url))
+                    .flatten()
+                    .unwrap_or_else(|| url.to_string())
+            }
         }
     }
 
     /// Öğrenilmiş düğüm eşlemelerini siler (hesap değişiminde).
     pub fn clear(&self) {
         self.map.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.dead.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn remember(&self, from_host: &str, to_host: &str) {
@@ -89,6 +126,16 @@ impl NodeMemory {
             m.clear();
         }
         m.insert(from_host.to_string(), to_host.to_string());
+        drop(m);
+        if let (Some(a), Some(b)) = (node_of(from_host), node_of(to_host))
+            && a != b
+        {
+            let mut d = self.dead.lock().unwrap_or_else(|e| e.into_inner());
+            if d.len() >= MAX_ENTRIES {
+                d.clear();
+            }
+            d.insert(a.to_string());
+        }
     }
 }
 

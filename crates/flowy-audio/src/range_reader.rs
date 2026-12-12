@@ -261,12 +261,16 @@ impl Shared {
             return Err(RangeError::Http(status));
         }
 
-        // Remember the reachable host and keep using it for later chunks.
-        if let (Some(from), Some(to)) = (authority(&first_url), authority(&final_url))
+        // Remember the failover host for later tracks. Only the failover host, never a redirect
+        // target: a redirect `Location` carries its own signed query (`cms_redirect`, `rrc`, ...),
+        // so swapping just its host into another track's URL gets HTTP 400 from googlevideo.
+        if failovers > 0
+            && let (Some(from), Some(to)) = (authority(&first_url), authority(&url))
             && from != to
         {
             self.rewriter.remember(&from, &to);
         }
+        // This reader keeps the full final URL (redirect included): it is valid for this stream.
         *self.url.lock().unwrap() = final_url;
 
         let cr = resp

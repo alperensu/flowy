@@ -98,7 +98,7 @@ fn fails_over_when_first_host_is_unreachable() {
 }
 
 #[test]
-fn follows_redirect_and_remembers_host() {
+fn follows_redirect_but_does_not_remember_its_host() {
     let body = pattern(100_000);
     let target = serve(body.clone(), Behavior::Normal);
     let front = serve(Vec::new(), Behavior::Redirect(target.url("/real.m4a")));
@@ -112,9 +112,36 @@ fn follows_redirect_and_remembers_host() {
     let mut got = Vec::new();
     r.read_to_end(&mut got).unwrap();
     assert!(got == body);
+    // A redirect target is valid only with its own signed query; it must not be applied to
+    // other tracks' URLs (googlevideo answers 400).
+    assert!(rw.remembered.lock().unwrap().is_empty());
+}
+
+/// Regression: dead ISP cache node -> `mn` failover node -> 302 -> CDN node. Only the failover
+/// host is remembered; remembering the redirect target made every later track fail with 400.
+#[test]
+fn failover_then_redirect_remembers_failover_host_only() {
+    let body = pattern(300_000);
+    let target = serve(body.clone(), Behavior::Normal);
+    let front = serve(Vec::new(), Behavior::Redirect(target.url("/real.m4a")));
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let rw = Arc::new(Recording::default());
+    *rw.failover_to.lock().unwrap() = Some(front.url("/a.m4a"));
+    let mut r = RangeReader::new(
+        default_client(),
+        stream(format!("http://{dead}/a.m4a"), Some(body.len() as u64)),
+        rw.clone(),
+    )
+    .unwrap();
+    let mut got = Vec::new();
+    r.read_to_end(&mut got).unwrap();
+    assert!(got == body);
     assert_eq!(
         rw.remembered.lock().unwrap().clone(),
-        vec![(front.authority(), target.authority())]
+        vec![(dead.to_string(), front.authority())]
     );
 }
 
