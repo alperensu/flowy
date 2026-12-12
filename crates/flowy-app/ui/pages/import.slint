@@ -302,6 +302,9 @@ component UncertainCard inherits Rectangle {
 
 component MatchedRow inherits Rectangle {
     in property <ImportRow> item;
+    in property <bool> narrow;
+    // İlk sütunun genişliği (başlıkla hizalı kalsın diye dışarıdan verilir).
+    in property <length> col1;
     property <ImportCandidate> c: root.item.cands[0];
     height: 52px;
     border-radius: 10px;
@@ -317,22 +320,29 @@ component MatchedRow inherits Rectangle {
             alignment: center;
             Art { cand: root.c; }
         }
-        TwoLines {
-            horizontal-stretch: 2;
+        if root.narrow: TwoLines {
+            horizontal-stretch: 1;
             top: root.c.title;
             bottom: root.c.artist;
         }
-        TwoLines {
+        if !root.narrow: TwoLines {
+            width: root.col1;
+            top: root.c.title;
+            bottom: root.c.artist;
+        }
+        if !root.narrow: TwoLines {
             horizontal-stretch: 1;
-            top: "Kaynakta";
-            bottom: root.item.title;
-            opacity: 0.8;
+            top: root.item.title;
+            bottom: root.item.artist;
+            opacity: 0.7;
         }
         Text {
+            width: 40px;
             text: root.c.duration;
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
+            horizontal-alignment: right;
         }
         VerticalLayout {
             alignment: center;
@@ -450,6 +460,8 @@ component StepDot inherits HorizontalLayout {
 export component ImportDialog inherits Rectangle {
     background: #00000080;
     property <bool> small: root.width < 1000px;
+    // Eşleşenler tablosunun ilk sütunu: panel içi genişlikten sabit alanlar düşülür.
+    property <length> col1: max(120px, (min(780px, root.width - 48px) - 2 * Theme.sp-24 - 172px - 16px) * 0.56);
 
     TouchArea {
         // Sonuç adımında yanlışlıkla dışarı tıklamak emeği silmesin; yalnız ilk adımda kapanır.
@@ -476,7 +488,8 @@ export component ImportDialog inherits Rectangle {
         panel := GlassPanel {
             elevated: true;
             width: min(780px, root.width - 48px);
-            height: min(700px, root.height - 48px);
+            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(500px, root.height - 48px);
+            animate height { duration: Theme.anim-med; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : #1c1d23fa;
@@ -492,24 +505,18 @@ export component ImportDialog inherits Rectangle {
                 spacing: Theme.sp-16;
 
                 // Başlık ve adımlar
-                HorizontalLayout {
+                VerticalLayout {
+                  spacing: Theme.sp-4;
+                  HorizontalLayout {
                     spacing: Theme.sp-12;
-                    VerticalLayout {
-                        spacing: Theme.sp-4;
+                    Text {
                         horizontal-stretch: 1;
-                        Text {
-                            text: "Çalma listesi aktar";
-                            font-family: Theme.font-display;
-                            font-size: Theme.fs-20;
-                            font-weight: 600;
-                            color: Theme.text;
-                        }
-                        Text {
-                            text: "Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı.";
-                            font-size: Theme.fs-13;
-                            color: Theme.text-2;
-                            overflow: elide;
-                        }
+                        text: "Çalma listesi aktar";
+                        font-family: Theme.font-display;
+                        font-size: Theme.fs-20;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
                     }
                     if !root.small: HorizontalLayout {
                         spacing: Theme.sp-16;
@@ -527,6 +534,13 @@ export component ImportDialog inherits Rectangle {
                             clicked => { ImportState.close(); }
                         }
                     }
+                  }
+                  Text {
+                      text: ImportState.step == 2 ? ImportState.list-title : "Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı.";
+                      font-size: Theme.fs-13;
+                      color: Theme.text-2;
+                      overflow: elide;
+                  }
                 }
 
                 Rectangle {
@@ -682,7 +696,8 @@ export component ImportDialog inherits Rectangle {
                             clicked => { ImportState.close(); }
                         }
                         ActionButton {
-                            primary: true;
+                            // Devre dışıyken açık dolgu yerine soluk ikincil görünüm (koyu yazı kaybolmasın).
+                            primary: self.enabled;
                             enabled: ImportState.has-source || ImportState.retry || (ImportState.text != "" && !ImportState.inspecting);
                             icon: @image-url("../icons/import.svg");
                             text: ImportState.retry ? "Tekrar dene" : !ImportState.has-source ? "Listeyi bul" : ImportState.src-spotify ? "Eşleştirmeye başla" : "Şarkıları al";
@@ -809,10 +824,38 @@ export component ImportDialog inherits Rectangle {
                         background: #0000001f;
                         clip: true;
 
-                        if ImportState.tab == 0 && ImportState.n-matched > 0: ListView {
-                            width: 100%;
-                            height: 100%;
-                            for r in ImportState.matched: MatchedRow { item: r; }
+                        if ImportState.tab == 0 && ImportState.n-matched > 0: VerticalLayout {
+                            // Sütun başlıkları: hangi taraf YouTube Music, hangi taraf kaynak.
+                            HorizontalLayout {
+                                height: 32px;
+                                padding-left: Theme.sp-8 + 36px + Theme.sp-12;
+                                padding-right: Theme.sp-8 + 32px + 2 * Theme.sp-12 + 40px;
+                                spacing: Theme.sp-12;
+                                Text {
+                                    width: root.small ? self.preferred-width : root.col1;
+                                    text: "Flowy’de çalacak";
+                                    font-size: Theme.fs-12;
+                                    font-weight: 600;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                }
+                                if !root.small: Text {
+                                    horizontal-stretch: 1;
+                                    text: "Kaynaktaki şarkı";
+                                    font-size: Theme.fs-12;
+                                    font-weight: 600;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            ListView {
+                                vertical-stretch: 1;
+                                for r in ImportState.matched: MatchedRow {
+                                    item: r;
+                                    narrow: root.small;
+                                    col1: root.col1;
+                                }
+                            }
                         }
                         if ImportState.tab == 1 && ImportState.n-uncertain > 0: ListView {
                             width: 100%;
@@ -859,7 +902,7 @@ export component ImportDialog inherits Rectangle {
                         VerticalLayout {
                             alignment: center;
                             ActionButton {
-                                primary: true;
+                                primary: self.enabled;
                                 icon: @image-url("../icons/plus.svg");
                                 text: ImportState.creating ? "Oluşturuluyor…" : "Listeyi oluştur";
                                 enabled: ImportState.n-final > 0 && !ImportState.creating;

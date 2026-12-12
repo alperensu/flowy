@@ -669,6 +669,33 @@ pub fn install(ui: &AppWindow) {
     s.on_accept_all(|| with_ctl(|c| c.accept_all()));
     s.on_preview(|row, cand| with_ctl(|c| c.preview(row, cand)));
     s.on_create(|name| with_ctl(|c| c.create(&name)));
+    if let Some(url) = demo_url() {
+        demo_open(url, 0);
+    }
+}
+
+/// `--demo-import <bağlantı>`: pencereyi bu bağlantıyla açar (ekran görüntüsü ve duman
+/// testi için). Yalnız geliştirme derlemesinde ya da `FLOWY_DEMO_BUILD` ile derlenmiş
+/// kopyada; dağıtım derlemesinde yok sayılır.
+fn demo_url() -> Option<String> {
+    if !(cfg!(debug_assertions) || option_env!("FLOWY_DEMO_BUILD").is_some()) {
+        return None;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    args.iter()
+        .position(|a| a == "--demo-import")
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// Ağ istemcisi hazır olunca (en çok ~30 sn bekler) pencereyi açar.
+fn demo_open(url: String, tries: u32) {
+    slint::Timer::single_shot(Duration::from_millis(300), move || {
+        if meta().is_some() || tries >= 100 {
+            show(&url);
+        } else {
+            demo_open(url, tries + 1);
+        }
+    });
 }
 
 /// İlerleme olayları bu sıklıktan hızlı arayüze yazılmaz.
@@ -1261,6 +1288,21 @@ mod tests {
         ] {
             assert!(!is_import_link(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn palette_offers_import_only_for_links() {
+        let (row, target) = super::super::palette_import_item(
+            " https://music.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI ",
+        )
+        .unwrap();
+        assert_eq!(row.kind, "Aktar");
+        assert_eq!(row.title, "Bu listeyi aktar");
+        assert!(row.subtitle.starts_with("YouTube Music"));
+        assert!(
+            matches!(target, super::super::PaletteTarget::Import(u) if u.starts_with("https://music"))
+        );
+        assert!(super::super::palette_import_item("tarkan şımarık").is_none());
     }
 
     #[test]
