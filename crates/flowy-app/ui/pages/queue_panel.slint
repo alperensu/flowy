@@ -25,6 +25,9 @@ component QueueRow inherits Rectangle {
     in property <int> manual;
     // Sürüklenen satırın pencere koordinatında imleç konumu (kenarda otomatik kaydırma için).
     out property <length> pointer-y;
+    // Sürüklenen satır yaşadıkça artan sayaç: sanal liste satırı yok ederse durur ve panel
+    // sürüklemeyi temizce bitirir (bırakma olayı artık gelmez).
+    in-out property <int> beat;
     property <bool> dragging: root.drag-from == root.index;
     property <length> head: root.manual > 0 ? 28px : 0px;
     property <length> from-top: root.drag-from * 52px + (root.drag-from >= root.manual ? root.head : 0px);
@@ -36,6 +39,12 @@ component QueueRow inherits Rectangle {
     callback moved(int, int);
 
     height: 52px;
+
+    Timer {
+        interval: 100ms;
+        running: root.dragging;
+        triggered => { root.beat += 1; }
+    }
 
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
@@ -56,6 +65,7 @@ component QueueRow inherits Rectangle {
         if root.item.art-url != "" && root.item.art.width == 0 {
             Pages.want-art-sticky(root.item.art-url, 72);
         }
+        root.take-focus();
     }
 
     // Bırakma yeri göstergesi
@@ -180,16 +190,21 @@ component QueueRow inherits Rectangle {
             if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
                 let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
                 if to >= 0 && to < root.count {
+                    // Odak, kuyruk modeli yenilenince taşınan satırın yeni yerine geçer.
+                    Pages.defer-focus("queue", to);
                     root.moved(root.index, to);
-                    Pages.request-focus("queue", to);
                 }
                 return accept;
             }
             if e.text == Key.Delete || e.text == Key.Backspace {
+                // Silinen satırın yerine gelen (yoksa bir önceki) satır odak alır; liste
+                // boşalıyorsa odak köke döner.
                 if root.index + 1 < root.count {
-                    Pages.request-focus("queue", root.index);
+                    Pages.defer-focus("queue", root.index);
                 } else if root.index > 0 {
-                    Pages.request-focus("queue", root.index - 1);
+                    Pages.defer-focus("queue", root.index - 1);
+                } else {
+                    AppState.restore-focus();
                 }
                 AppState.queue-remove(root.index);
                 return accept;
@@ -291,9 +306,35 @@ export component QueuePanel inherits VerticalLayout {
     property <length> edge: 40px;
     property <length> step: root.pointer-y < list.absolute-position.y + root.edge ? 8px
         : root.pointer-y > list.absolute-position.y + list.height - root.edge ? -8px : 0px;
+    // Sürüklenen satırın liste içeriğindeki asıl yeri (bölüm başlıkları dahil). Otomatik
+    // kaydırma bu satırı görünür alandan çıkarmaz: çıkarsa sanal liste onu yok eder.
+    property <length> drag-base: 28px + root.drag-from * 52px
+        + (AppState.queue-manual > 0 && root.drag-from >= AppState.queue-manual ? 28px : 0px);
+    property <bool> can-scroll: root.step > 0px
+        ? root.drag-base + list.content-y + root.step + 52px < list.height
+        : root.drag-base + list.content-y + root.step > 0px;
+    property <int> beat;
+    property <int> seen-beat;
+    changed drag-from => {
+        // Bayat imleç konumu yeni sürüklemede listeyi kendiliğinden kaydırmasın.
+        root.pointer-y = list.absolute-position.y + list.height / 2;
+        root.seen-beat = root.beat;
+    }
+    // Bekçi: sürüklenen satır yok olduysa (sayaç durdu) sürüklemeyi bitir.
+    Timer {
+        interval: 350ms;
+        running: root.drag-from >= 0;
+        triggered => {
+            if root.beat == root.seen-beat {
+                root.drag-from = -1;
+                root.drag-dy = 0px;
+            }
+            root.seen-beat = root.beat;
+        }
+    }
     Timer {
         interval: 16ms;
-        running: root.drag-from >= 0 && root.step != 0px;
+        running: root.drag-from >= 0 && root.step != 0px && root.can-scroll;
         triggered => {
             let max-scroll = min(0px, list.height - list.content-height);
             let next = max(max-scroll, min(0px, list.content-y + root.step));
@@ -322,6 +363,7 @@ export component QueuePanel inherits VerticalLayout {
                 index: i;
                 count: AppState.queue.length;
                 manual: AppState.queue-manual;
+                beat <=> root.beat;
                 drag-from <=> root.drag-from;
                 drag-dy <=> root.drag-dy;
                 moved(from, to) => { AppState.queue-move(from, to); }

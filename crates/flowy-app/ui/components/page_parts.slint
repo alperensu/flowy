@@ -1,5 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
-import { Pages, CardItem, Shelf, TrackRow, MenuState } from "../state.slint";
+import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
@@ -369,7 +369,12 @@ export component ShelfView inherits VerticalLayout {
                 icon-size: 18px;
                 label: "Rafı sola kaydır";
                 clicked => {
-                    shelf.scroll-to({ x: max(0px, -shelf.content-x - frame.page), y: 0px }, ScrollBehavior.smooth);
+                    let to = max(0px, -shelf.content-x - frame.page);
+                    // Uca gelince düğme kaybolur: klavye odağı kökte kalsın.
+                    if to <= 1px {
+                        AppState.restore-focus();
+                    }
+                    shelf.scroll-to({ x: to, y: 0px }, ScrollBehavior.smooth);
                 }
             }
         }
@@ -388,7 +393,11 @@ export component ShelfView inherits VerticalLayout {
                 transform-rotation: 180deg;
                 label: "Rafı sağa kaydır";
                 clicked => {
-                    shelf.scroll-to({ x: min(shelf.content-width - shelf.width, -shelf.content-x + frame.page), y: 0px }, ScrollBehavior.smooth);
+                    let to = min(shelf.content-width - shelf.width, -shelf.content-x + frame.page);
+                    if to >= shelf.content-width - shelf.width - 1px {
+                        AppState.restore-focus();
+                    }
+                    shelf.scroll-to({ x: to, y: 0px }, ScrollBehavior.smooth);
                 }
             }
         }

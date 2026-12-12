@@ -65,8 +65,10 @@ component SuggestionRow inherits Rectangle {
 export component SearchPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
     // Öneriler metin kutusu ya da bir öneri satırı odaktayken görünür (Tab/ok ile önerilere inilir).
-    property <bool> sugg-focus;
-    property <bool> typing: (field.has-focus || root.sugg-focus) && SearchState.suggestions.length > 0;
+    // Odaktaki öneri satırının sırası (-1: yok). Tek değer: satırların odak değişimi hangi
+    // sırayla işlenirse işlensin, eskisinin "kaybettim"i yenisinin "aldım"ını silmez.
+    property <int> sugg-focus: -1;
+    property <bool> typing: (field.has-focus || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
 
 
     init => { field.focus-input(); }
@@ -106,7 +108,13 @@ export component SearchPage inherits Rectangle {
                 index: i;
                 count: SearchState.suggestions.length;
                 clicked => { SearchState.submit(s); }
-                changed focused => { root.sugg-focus = self.focused; }
+                changed focused => {
+                    if self.focused {
+                        root.sugg-focus = i;
+                    } else if root.sugg-focus == i {
+                        root.sugg-focus = -1;
+                    }
+                }
             }
             Rectangle { vertical-stretch: 1; }
         }

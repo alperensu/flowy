@@ -47,6 +47,24 @@ export component AppWindow inherits Window {
     // Klavye kısayolları: Ctrl+K hızlı arama, Esc menüyü kapatır. Odak bir metin kutusundayken
     // de çalışır (yakalama aşaması).
     forward-focus: shortcuts;
+
+    // Odak geri verme: katmanlar kapanınca ve rota değişince odak kök alana döner.
+    // Ara sayfası açılışta kendi kutusunu odaklar; ona dokunulmaz.
+    property <int> focus-root-tick: AppState.focus-root-tick;
+    changed focus-root-tick => { shortcuts.focus(); }
+    property <bool> palette-open: PaletteState.open;
+    changed palette-open => { if !self.palette-open { shortcuts.focus(); } }
+    property <bool> menu-open: MenuState.open;
+    changed menu-open => { if !self.menu-open { shortcuts.focus(); } }
+    property <bool> dialog-open: DialogState.open;
+    changed dialog-open => { if !self.dialog-open { shortcuts.focus(); } }
+    property <bool> drawer-open: AppState.queue-open;
+    changed drawer-open => { if !self.drawer-open { shortcuts.focus(); } }
+    property <Page> page: AppState.page;
+    changed page => { if self.page != Page.search { shortcuts.focus(); } }
+    property <string> route-id: AppState.route-id;
+    changed route-id => { if self.page != Page.search { shortcuts.focus(); } }
+
     shortcuts := FocusScope {
         x: 0;
         y: 0;

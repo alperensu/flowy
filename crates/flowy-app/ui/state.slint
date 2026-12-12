@@ -90,6 +90,13 @@ export struct PaletteItem {
 }
 
 export global AppState {
+    // Klavye odağını kök kısayol alanına geri verme isteği (sayaç; app.slint izler).
+    // Odaklı öğe yok olacaksa (menü/palet/iletişim kutusu kapanışı, rota, kaybolan düğme)
+    // artırılır; yoksa odak hiçbir yerde kalmaz ve Ctrl+K/Esc çalışmaz.
+    in-out property <int> focus-root-tick;
+    public function restore-focus() {
+        self.focus-root-tick += 1;
+    }
     // Çalan şarkı
     in-out property <NowPlayingView> now;
     in-out property <int> position-ms;
@@ -162,6 +169,13 @@ export global Pages {
         self.focus-index = index;
         self.focus-pending = true;
         self.focus-tick += 1;
+    }
+    // Model değişince (satır silme/taşıma sonrası) o sıradaki satır odağı alsın: hemen
+    // tetiklenmez, satırlar `changed item`/`init` ile bakar.
+    public function defer-focus(list: string, index: int) {
+        self.focus-list = list;
+        self.focus-index = index;
+        self.focus-pending = true;
     }
     public function wants-focus(list: string, index: int) -> bool {
         self.focus-pending && self.focus-list == list && self.focus-index == index
@@ -260,6 +274,8 @@ export global DetailState {
     in-out property <bool> has-art;
     in-out property <color> tint: #00000000;
     in-out property <[TrackRow]> tracks;
+    // Şarkılardan en az birinin albümü var (yoksa albüm sütunu gizlenir).
+    in-out property <bool> has-album;
     in-out property <[Shelf]> shelves;
     in-out property <bool> can-pin;
     in-out property <bool> pinned;
@@ -284,6 +300,8 @@ export global NowState {
     in-out property <[int]> line-times;
     in-out property <int> current: -1;
     in-out property <string> plain;
+    // Düz sözler satır satır (Rust 64 KiB / 2000 satırla sınırlar; tek dev metin yerine).
+    in-out property <[string]> plain-lines;
     in-out property <image> art;
     in-out property <bool> has-art;
     in-out property <string> album;
