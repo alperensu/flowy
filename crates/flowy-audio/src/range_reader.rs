@@ -50,12 +50,21 @@ pub fn is_expired(e: &io::Error) -> bool {
     )
 }
 
+/// Error text without URLs: signed stream URLs (with `ip=`, `sig=`) must not reach logs or the UI.
+fn redact(msg: impl std::fmt::Display) -> String {
+    msg.to_string()
+        .split_whitespace()
+        .map(|w| if w.contains("://") { "<url>" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Reads at most `limit` bytes of `r`; errors if the source holds more.
 fn read_capped(r: &mut impl Read, limit: u64) -> Result<Vec<u8>, RangeError> {
     let mut buf = Vec::new();
     r.take(limit.saturating_add(1))
         .read_to_end(&mut buf)
-        .map_err(|e| RangeError::Network(e.to_string()))?;
+        .map_err(|e| RangeError::Network(redact(e)))?;
     if buf.len() as u64 > limit {
         return Err(RangeError::Protocol(format!(
             "response body exceeds {limit} bytes"
@@ -95,6 +104,15 @@ pub fn default_client() -> reqwest::blocking::Client {
         .expect("reqwest client")
 }
 
+/// A rewritten or failover URL is used only if it stays on the stream's policy: https (or loopback
+/// http) and either a `*.googlevideo.com` host or the original stream host.
+fn allowed_rewrite(original: &str, candidate: &str) -> bool {
+    scheme_ok(candidate)
+        && host_of(candidate).is_some_and(|h| {
+            h.ends_with(".googlevideo.com") || host_of(original).is_some_and(|o| o == h)
+        })
+}
+
 fn authority(url: &str) -> Option<String> {
     let u = reqwest::Url::parse(url).ok()?;
     let host = u.host_str()?;
@@ -113,6 +131,10 @@ fn host_of(url: &str) -> Option<String> {
 
 struct Shared {
     client: reqwest::blocking::Client,
+    /// The stream URL as resolved (policy anchor for rewrites and failovers).
+    origin: String,
+    /// Set when the reader is dropped or gave up waiting: background fetches stop retrying.
+    cancel: AtomicBool,
     rewriter: Arc<dyn UrlRewriter>,
     headers: Vec<(String, String)>,
     url: Mutex<String>,
@@ -197,9 +219,20 @@ impl Shared {
     }
 
     /// One chunk with bounded retries on transient failures (not on expiry or 4xx).
-    fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+    /// Gives up (without a new attempt) once `deadline` passes or the reader is cancelled.
+    fn fetch(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        deadline: std::time::Instant,
+    ) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
+            if self.cancel.load(Ordering::SeqCst) || std::time::Instant::now() >= deadline {
+                return Err(RangeError::Network(
+                    "range request cancelled or timed out".into(),
+                ));
+            }
             match self.fetch_once(start, end_inclusive) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
@@ -240,14 +273,16 @@ impl Shared {
                 }
                 Err(SendError::Net(e)) => {
                     if failovers < MAX_FAILOVERS
+                        && !self.cancel.load(Ordering::SeqCst)
                         && let Some(alt) = self.rewriter.failover(&url)
+                        && allowed_rewrite(&self.origin, &alt)
                     {
                         failovers += 1;
                         self.trust(&alt);
                         url = alt;
                         continue;
                     }
-                    return Err(RangeError::Network(e.to_string()));
+                    return Err(RangeError::Network(redact(e.without_url())));
                 }
             }
         };
@@ -261,12 +296,16 @@ impl Shared {
             return Err(RangeError::Http(status));
         }
 
-        // Remember the reachable host and keep using it for later chunks.
-        if let (Some(from), Some(to)) = (authority(&first_url), authority(&final_url))
+        // Remember the failover host for later tracks. Only the failover host, never a redirect
+        // target: a redirect `Location` carries its own signed query (`cms_redirect`, `rrc`, ...),
+        // so swapping just its host into another track's URL gets HTTP 400 from googlevideo.
+        if failovers > 0
+            && let (Some(from), Some(to)) = (authority(&first_url), authority(&url))
             && from != to
         {
             self.rewriter.remember(&from, &to);
         }
+        // This reader keeps the full final URL (redirect included): it is valid for this stream.
         *self.url.lock().unwrap() = final_url;
 
         let cr = resp
@@ -347,9 +386,16 @@ impl RangeReader {
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> io::Result<RangeReader> {
-        let url = rewriter.rewrite(&stream.url);
+        let rewritten = rewriter.rewrite(&stream.url);
+        let url = if allowed_rewrite(&stream.url, &rewritten) {
+            rewritten
+        } else {
+            stream.url.clone()
+        };
         let shared = Arc::new(Shared {
             client,
+            origin: stream.url.clone(),
+            cancel: AtomicBool::new(false),
             rewriter,
             headers: stream.headers.clone(),
             url: Mutex::new(url),
@@ -367,7 +413,7 @@ impl RangeReader {
             Some(n) => n,
             None => {
                 // Unknown size: the first Range response tells us the total length.
-                let f = shared.fetch(0, CHUNK - 1)?;
+                let f = shared.fetch(0, CHUNK - 1, std::time::Instant::now() + DEFAULT_WAIT)?;
                 let total = f.total.ok_or_else(|| {
                     io::Error::from(RangeError::Protocol("unknown content length".into()))
                 })?;
@@ -415,10 +461,11 @@ impl RangeReader {
         let shared = self.shared.clone();
         let tx = self.tx.clone();
         let len = self.len;
+        let deadline = std::time::Instant::now() + self.wait;
         std::thread::spawn(move || {
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);
-            let r = shared.fetch(start, end).map(|f| f.data);
+            let r = shared.fetch(start, end, deadline).map(|f| f.data);
             let _ = tx.send((idx, r));
         });
     }
@@ -437,6 +484,8 @@ impl RangeReader {
                 .recv_timeout(remaining)
                 .map_err(|e| match e {
                     crossbeam_channel::RecvTimeoutError::Timeout => {
+                        // The reader is failed now: stop the background retries too.
+                        self.shared.cancel.store(true, Ordering::SeqCst);
                         io::Error::new(io::ErrorKind::TimedOut, "range request timed out")
                     }
                     _ => io::Error::other("range worker channel closed"),
@@ -457,6 +506,13 @@ impl RangeReader {
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for RangeReader {
+    fn drop(&mut self) {
+        // Orphaned read-ahead threads stop retrying once their reader is gone.
+        self.shared.cancel.store(true, Ordering::SeqCst);
     }
 }
 
