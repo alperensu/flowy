@@ -46,6 +46,8 @@ const STOP_NONE: u8 = 0;
 const STOP_PAUSE: u8 = 1;
 const STOP_CANCEL: u8 = 2;
 const STOP_SHUTDOWN: u8 = 3;
+/// Held (game mode): the job goes back to the queue and starts again on release.
+const STOP_HOLD: u8 = 4;
 
 struct Job {
     stop: AtomicBool,
@@ -56,6 +58,18 @@ impl Job {
     fn stop(&self, reason: u8) {
         self.reason.store(reason, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops the job unless it is already stopping for another reason (a user pause or a
+    /// cancel must not turn into a hold).
+    fn stop_if_running(&self, reason: u8) {
+        if self
+            .reason
+            .compare_exchange(STOP_NONE, reason, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            self.stop.store(true, Ordering::SeqCst);
+        }
     }
 }
 
@@ -87,6 +101,10 @@ struct Inner {
     wake: Condvar,
     wake_flag: Mutex<bool>,
     shutdown: AtomicBool,
+    /// While set no download or repair starts; in-memory only (never persisted).
+    held: AtomicBool,
+    /// Repairs in flight (they are not rows in `running`): a hold stops them too.
+    repair_jobs: Mutex<Vec<Arc<Job>>>,
     backoff: Vec<Duration>,
     /// Finished downloads whose file looks broken: a fresh copy replaces it once complete.
     repairs: Mutex<VecDeque<Track>>,
@@ -152,6 +170,8 @@ impl DownloadManager {
             wake: Condvar::new(),
             wake_flag: Mutex::new(false),
             shutdown: AtomicBool::new(false),
+            held: AtomicBool::new(false),
+            repair_jobs: Mutex::new(Vec::new()),
             backoff,
             repairs: Mutex::new(VecDeque::new()),
         });
@@ -344,10 +364,49 @@ impl DownloadManager {
         }
     }
 
+    /// Holds (`true`) or releases all download work. Unlike [`Self::pause`] nothing the user
+    /// sees as paused changes: running downloads go back to the queue (and keep their
+    /// progress), nothing new starts, and on release the queue simply continues. Rows the
+    /// user paused or that failed stay as they were. Not persisted: a restart releases it.
+    pub fn hold(&self, on: bool) {
+        if self.inner.held.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        if on {
+            for job in self.jobs() {
+                job.stop_if_running(STOP_HOLD);
+            }
+            for job in self
+                .inner
+                .repair_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+            {
+                job.stop_if_running(STOP_HOLD);
+            }
+        }
+        self.notify();
+    }
+
+    /// Whether downloads are held (see [`Self::hold`]).
+    pub fn held(&self) -> bool {
+        self.inner.held.load(Ordering::SeqCst)
+    }
+
     /// Stops the workers (running downloads resume at the next start).
     pub fn shutdown(&self) {
         self.inner.shutdown.store(true, Ordering::SeqCst);
         for job in self.jobs() {
+            job.stop(STOP_SHUTDOWN);
+        }
+        for job in self
+            .inner
+            .repair_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
             job.stop(STOP_SHUTDOWN);
         }
         self.notify();
@@ -374,6 +433,28 @@ impl DownloadManager {
 }
 
 impl Inner {
+    /// Closes the race between the worker's `held` check and a job's registration: the job is
+    /// already visible to `hold(true)` when this runs, so either that call stops it or this
+    /// sees the flag it set first.
+    fn arm_hold(&self, job: &Job) {
+        if self.held.load(Ordering::SeqCst) {
+            job.stop_if_running(STOP_HOLD);
+        }
+    }
+
+    /// Sleeps until woken (new work, hold change, shutdown) or `IDLE_WAKE` passes.
+    fn idle_wait(&self) {
+        let mut flag = self.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
+        if !*flag {
+            flag = self
+                .wake
+                .wait_timeout(flag, IDLE_WAKE)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+        *flag = false;
+    }
+
     fn toast(&self, msg: &str) {
         let _ = self.events.send(CoreEvent::Toast(msg.to_string()));
     }
@@ -449,25 +530,44 @@ fn worker(inner: Arc<Inner>) {
         return;
     };
     while !inner.shutdown.load(Ordering::SeqCst) {
+        if inner.held.load(Ordering::SeqCst) {
+            inner.idle_wait();
+            continue;
+        }
         let repair = inner
             .repairs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pop_front();
         if let Some(t) = repair {
-            run_repair(&inner, &rt, &t);
+            let job = Arc::new(Job {
+                stop: AtomicBool::new(false),
+                reason: AtomicU8::new(STOP_NONE),
+            });
+            inner
+                .repair_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(job.clone());
+            inner.arm_hold(&job);
+            let finished = run_repair(&inner, &rt, &t, &job);
+            inner
+                .repair_jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|j| !Arc::ptr_eq(j, &job));
+            if requeue_repair(job.reason.load(Ordering::SeqCst), finished) {
+                // Held mid-repair: the partial copy is gone, the repair starts again on release.
+                inner
+                    .repairs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_front(t);
+            }
             continue;
         }
         let Some(track) = inner.store.download_claim_next() else {
-            let mut flag = inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
-            if !*flag {
-                flag = inner
-                    .wake
-                    .wait_timeout(flag, IDLE_WAKE)
-                    .map(|(g, _)| g)
-                    .unwrap_or_else(|e| e.into_inner().0);
-            }
-            *flag = false;
+            inner.idle_wait();
             continue;
         };
         let key = track_key(&track);
@@ -480,6 +580,7 @@ fn worker(inner: Arc<Inner>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key.clone(), job.clone());
+        inner.arm_hold(&job);
         inner.emit_current(&track);
         run_job(&inner, &rt, &track, &job);
         inner
@@ -535,6 +636,12 @@ fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job
                 let _ = inner
                     .store
                     .download_set_state(p, id, DownloadState::Queued, None);
+            }
+            STOP_HOLD => {
+                let _ = inner
+                    .store
+                    .download_set_state(p, id, DownloadState::Queued, None);
+                inner.emit_current(track);
             }
             // Cancel: the row is already gone; drop the partial file once it is released.
             _ => {
@@ -628,13 +735,21 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
 /// Downloads a fresh copy of a finished download whose file looks broken. The old file stays
 /// pinned and in place until the new one is complete and checks valid; then one rename (same
 /// format) or a re-pin (other format) swaps them. A failure leaves everything as it was.
-fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
+/// A repair goes back to the queue only when a hold cut it short. One that had already been
+/// swapped in (the hold arrived while the finished file was being renamed) is done: the whole
+/// file must not be downloaded a second time.
+fn requeue_repair(reason: u8, finished: bool) -> bool {
+    reason == STOP_HOLD && !finished
+}
+
+/// Returns `true` when the repaired copy was swapped in (nothing is left to redo).
+fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) -> bool {
     let (p, id) = (&track.provider, &track.id);
     let Some(row) = inner.store.download_get(p, id) else {
-        return;
+        return false;
     };
     let (DownloadState::Done, Some(old)) = (row.state, row.stem.clone()) else {
-        return;
+        return false;
     };
     let provider = inner.provider.clone();
     let t2 = track.clone();
@@ -647,7 +762,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
         .and_then(Result::ok)
     });
     let Some(stream) = resolved.and_then(|s| pick(s, inner.media.download_quality())) else {
-        return;
+        return false;
     };
     let format = format_of(&stream.url);
     let fresh = CacheKey::new(p, id, &format);
@@ -660,20 +775,19 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
     let stem = key.stem();
     let entry = inner.media.audio_cache().entry(&key);
     entry.set_loudness(stream.loudness_db);
-    let stop = AtomicBool::new(false);
     let total = match fetch_to_cache(
         shared_client(),
         &stream,
         inner.rewriter.clone(),
         &entry,
-        &stop,
+        &job.stop,
         &mut |_, _| {},
     ) {
         Ok(t) if inner.media.audio_cache().check_complete(&stem, t) == FileCheck::Valid => t,
         _ => {
             drop(entry);
             inner.media.discard(&stem);
-            return;
+            return false;
         }
     };
     if !same {
@@ -686,7 +800,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
         } else {
             inner.media.discard(&stem);
         }
-        return;
+        return pinned;
     }
     // The open entry keeps the copy out of eviction until the rename.
     for _ in 0..REPAIR_SWAP_TRIES {
@@ -694,7 +808,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
             Ok(()) => {
                 let _ = inner.store.download_finish(p, id, &old, total);
                 inner.emit_current(track);
-                return;
+                return true;
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if inner.shutdown.load(Ordering::SeqCst) {
@@ -707,6 +821,7 @@ fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
     }
     drop(entry);
     inner.media.discard(&stem);
+    false
 }
 
 fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
@@ -728,4 +843,18 @@ fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
     }
     inner.emit_current(track);
     Attempt::Done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unfinished_repair_is_requeued_after_a_hold() {
+        assert!(requeue_repair(STOP_HOLD, false));
+        // The hold came after the swap: the repaired file is already in place.
+        assert!(!requeue_repair(STOP_HOLD, true));
+        assert!(!requeue_repair(STOP_NONE, false));
+        assert!(!requeue_repair(STOP_SHUTDOWN, false));
+    }
 }

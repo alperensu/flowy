@@ -1,5 +1,6 @@
 //! Windows kabuğu ile oynatma denetleyicisi arasındaki bağlantı.
 
+mod game;
 mod media_controls;
 mod placement;
 mod shell;
@@ -61,6 +62,8 @@ struct Integration {
     position: u64,
     duration: Option<u64>,
     images: PathBuf,
+    /// Tepsi ipucunda " · Oyun modu" eki.
+    game_suffix: bool,
     // WinRT/COM nesnelerinden sonra bırakılır.
     apartment: Option<Apartment>,
 }
@@ -182,10 +185,20 @@ pub(super) fn attach(ui: &AppWindow) {
         integration.publish_now();
         integration.refresh_taskbar();
     });
+    game::start();
+}
+
+/// Oyun modu tepsi ipucu ekini açar/kapatır.
+fn set_tray_game_suffix(on: bool) {
+    with_integration(|integration| {
+        integration.game_suffix = on;
+        integration.publish_tooltip();
+    });
 }
 
 pub(super) fn shutdown() {
     spotify::uninstall();
+    game::stop();
     let integration = INTEGRATION.with_borrow_mut(Option::take);
     drop(integration);
 }
@@ -250,6 +263,11 @@ impl Integration {
                 flowy_app::window::tray_tooltip(&artists, &t.title)
             }
             None => "Flowy".to_string(),
+        };
+        let tip = if self.game_suffix {
+            flowy_app::window::tray_tooltip_with_suffix(&tip, flowy_app::game::TRAY_SUFFIX)
+        } else {
+            tip
         };
         if let Some(shell) = &mut self.shell {
             shell.set_tooltip(&tip);

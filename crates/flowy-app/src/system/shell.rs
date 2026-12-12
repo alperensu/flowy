@@ -22,9 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_ACTIVATE, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION,
-    WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP,
-    WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
+    TrackPopupMenu, WM_ACTIVATE, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -284,6 +282,11 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
         }
         WM_CLIPBOARDUPDATE => {
             spotify::queue_clipboard_update();
+            None
+        }
+        WM_DISPLAYCHANGE => {
+            // Çözünürlük/ekran değişti: tam ekran kararı yeniden verilir.
+            post(super::game::evaluate);
             None
         }
         WM_NCDESTROY => {

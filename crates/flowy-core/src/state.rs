@@ -155,6 +155,10 @@ pub enum AppCommand {
     ResumeDownloads(Option<Track>),
     /// Cancels an unfinished download.
     CancelDownload(Track),
+    /// Holds (`true`) or releases all download work (game mode). Running downloads go back
+    /// to the queue and continue on release; what the user paused stays paused. In memory
+    /// only.
+    HoldDownloads(bool),
     /// Applies a changed `cache.max_bytes` now (evicts down to the new cap).
     EnforceCacheLimit,
     /// Deletes every cached (not downloaded) track.

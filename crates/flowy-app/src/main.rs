@@ -514,7 +514,9 @@ fn start_core(
             // Ekolayzer ve sessizliği atla kayıtlı değerleri çekirdekte; arayüz bunu ister.
             handle.send(AppCommand::RequestAudioSettings);
             handle.send(AppCommand::SetPreload(
-                load_ui_prefs(&store).perf.preload_mode(),
+                load_ui_prefs(&store)
+                    .perf
+                    .effective_preload_mode(flowy_app::game::engaged()),
             ));
             if demo.is_none() {
                 restore_queue(&store, &handle);
@@ -930,6 +932,8 @@ fn main() {
     with_pages(|p| p.set_thumbs(thumbs));
     // Açılışta çalışan çizim arka ucu: bunu değiştiren ayar otomatik yeniden başlatma getirir.
     with_pages(|p| p.set_renderer_baseline(light || switched));
+    flowy_app::game::init_config(flowy_app::game::Config::load(&store));
+    with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
     #[cfg(feature = "perf-probe")]

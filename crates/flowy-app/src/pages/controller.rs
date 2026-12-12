@@ -194,6 +194,8 @@ pub struct PagesCtl {
     /// Bekleyen kapak istekleri; `bool` = kalıcı (kuyruk/palet satırı, sayfa değişince atlanmaz).
     art_batch: Vec<((String, u32), bool)>,
     art_timer_armed: bool,
+    /// Oyun modu: söz satırı vurgusu güncellenmez (konum tutulur, çıkışta uygulanır).
+    game_quiet: bool,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
     /// Kart kimliği → (raf şarkıları, dizin): ana sayfadaki şarkı kartları çalınır.
@@ -500,6 +502,7 @@ impl PagesCtl {
             pending: HashSet::new(),
             art_batch: Vec::new(),
             art_timer_armed: false,
+            game_quiet: false,
             lists: HashMap::new(),
             card_tracks: HashMap::new(),
             palette_targets: Vec::new(),
@@ -571,6 +574,119 @@ impl PagesCtl {
 
     fn store(&self, job: impl FnOnce(&Store) + Send + 'static) {
         let _ = self.store_tx.send(Box::new(job));
+    }
+
+    // --- Oyun modu (system/game.rs çağırır; kayıtlı tercihler değişmez) ---
+
+    /// Etkin hareket seviyesini yeniden hesaplar (oyun modu `game::engaged()` ile 0 yapar).
+    pub fn game_motion(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SettingsState>();
+        let stored = s.get_motion_level().clamp(0, 3) as u8;
+        apply_motion(&ui, stored, s.get_motion_system());
+    }
+
+    /// Söz vurgusu gibi konuma bağlı yeniden çizimleri durdurur / son konumu uygular.
+    pub fn game_quiet(&mut self, on: bool) {
+        self.game_quiet = on;
+        if !on {
+            self.sync_lyric_position();
+        }
+    }
+
+    /// Ön yüklemeyi etkin değerle (oyunda en çok "yalnız adres") yeniden gönderir.
+    pub fn game_preload(&self) {
+        let Some(ui) = self.ui() else { return };
+        self.send_quiet(AppCommand::SetPreload(
+            perf_from_ui(&ui).effective_preload_mode(crate::game::engaged()),
+        ));
+    }
+
+    /// İndirmeleri bekletir / sürdürür (kullanıcının duraklattıkları değişmez).
+    pub fn game_hold_downloads(&self, on: bool) {
+        self.send_quiet(AppCommand::HoldDownloads(on));
+    }
+
+    /// Arayüzdeki küçük resim önbelleğini bırakır. Görünür satırlar kendi görsellerini tutar;
+    /// sonraki istekler diskten tembelce dolar. Bırakılan bayt.
+    pub fn drop_art_cache(&mut self) -> usize {
+        let freed = self.art.bytes;
+        self.art.map.clear();
+        self.art.map.shrink_to_fit();
+        self.art.order.clear();
+        self.art.order.shrink_to_fit();
+        self.art.bytes = 0;
+        freed
+    }
+
+    /// Oyun modu ayarlarını arayüze yazar.
+    pub fn show_game_config(&self, cfg: &crate::game::Config) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SettingsState>();
+        s.set_game_mode(cfg.mode.index());
+        s.set_game_pause_downloads(cfg.pause_downloads);
+        let list =
+            |v: &[String]| vec_model(v.iter().map(|x| SharedString::from(x.as_str())).collect());
+        s.set_game_list(list(&cfg.games));
+        s.set_game_exclude(list(&cfg.excluded));
+    }
+
+    /// Canlı durum satırı ("Şu an: oyun algılandı (game.exe)" / "Oyun yok").
+    pub fn set_game_status(&self, text: &str) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_game_status(text.into());
+        }
+    }
+
+    /// Ayarı değiştirir, kaydeder ve arayüzü günceller; algılayıcı ayrıca haber alır.
+    fn change_game_config(&mut self, f: impl FnOnce(&mut crate::game::Config)) {
+        let before = crate::game::config();
+        let cfg = crate::game::update_config(f);
+        use crate::game::keys as gk;
+        if cfg.mode != before.mode {
+            self.persist(gk::MODE, cfg.mode.as_str().to_string());
+        }
+        if cfg.pause_downloads != before.pause_downloads {
+            self.persist(gk::PAUSE_DOWNLOADS, cfg.pause_downloads);
+        }
+        if cfg.games != before.games {
+            self.persist(gk::LIST, cfg.games.clone());
+        }
+        if cfg.excluded != before.excluded {
+            self.persist(gk::EXCLUDE, cfg.excluded.clone());
+        }
+        self.show_game_config(&cfg);
+    }
+
+    /// Exe seçtirir ve oyun listesine (`exclude` ise hariç tutulanlara) ekler.
+    fn pick_game_exe(&self, exclude: bool) {
+        let Some(ui) = self.ui() else { return };
+        let title = if exclude {
+            "Hariç tutulacak programı seç"
+        } else {
+            "Oyunu seç"
+        };
+        let started = crate::window::pick_exe(ui.window(), title, move |path| {
+            let Some(path) = path else { return };
+            let name = crate::game::exe_name(&path.to_string_lossy());
+            if !name.to_ascii_lowercase().ends_with(".exe") {
+                toast("Yalnız .exe dosyası eklenebilir");
+                return;
+            }
+            post_pages(move |p| {
+                p.change_game_config(|c| {
+                    let list = if exclude {
+                        &mut c.excluded
+                    } else {
+                        &mut c.games
+                    };
+                    crate::game::list_add(list, &name);
+                })
+            });
+        });
+        if !started {
+            toast("Dosya seçici açılamadı");
+        }
     }
 
     /// Çekirdek henüz yoksa sessizce atlar (ayar açılışta yeniden gönderilir).
@@ -674,8 +790,13 @@ impl PagesCtl {
     }
 
     pub fn set_handle(&mut self, h: ControllerHandle) {
+        if crate::game::downloads_held() {
+            h.send(AppCommand::HoldDownloads(true));
+        }
         if let Some(ui) = self.ui() {
-            h.send(AppCommand::SetPreload(perf_from_ui(&ui).preload_mode()));
+            h.send(AppCommand::SetPreload(
+                perf_from_ui(&ui).effective_preload_mode(crate::game::engaged()),
+            ));
         }
         self.handle = Some(h);
     }
@@ -924,7 +1045,9 @@ impl PagesCtl {
     // --- Ana sayfa ---
 
     fn load_home(&mut self, force: bool) {
-        let fresh = self.home_loaded.is_some_and(|t| t.elapsed() < HOME_TTL);
+        // Oyun modu: yüklü ana sayfa yeniden çekilmez (kullanıcı "Yeniden dene" demedikçe).
+        let held = !force && crate::game::background_held() && self.home_loaded.is_some();
+        let fresh = held || self.home_loaded.is_some_and(|t| t.elapsed() < HOME_TTL);
         if self.home_loading {
             return;
         }
@@ -3226,7 +3349,9 @@ impl PagesCtl {
             }
             CoreEvent::Position { ms, .. } => {
                 self.lyric_position = *ms;
-                self.sync_lyric_position();
+                if !self.game_quiet {
+                    self.sync_lyric_position();
+                }
             }
             CoreEvent::LikedChanged { key, liked } => {
                 if *liked {
@@ -3324,7 +3449,9 @@ impl PagesCtl {
         let light = ui.global::<Settings>().get_light_mode();
         ui.global::<SettingsState>()
             .set_preset(Preset::detect(&perf).index());
-        self.send_quiet(AppCommand::SetPreload(perf.preload_mode()));
+        self.send_quiet(AppCommand::SetPreload(
+            perf.effective_preload_mode(crate::game::engaged()),
+        ));
         with_shell(|sh| {
             let mut prefs = sh.prefs();
             prefs.background_px = perf.effective(light).background_px();
@@ -3388,8 +3515,12 @@ impl PagesCtl {
             let prefs = load_ui_prefs(st);
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
+            let game = crate::game::Config::load(st);
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
+                let shown = game.clone();
+                crate::game::update_config(move |c| *c = game);
+                p.show_game_config(&shown);
                 apply_ui_prefs(&ui, &prefs);
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
                 with_shell(|sh| sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes()));
@@ -3399,7 +3530,9 @@ impl PagesCtl {
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
                 p.send(AppCommand::SetNormalize(false));
-                p.send(AppCommand::SetPreload(prefs.perf.preload_mode()));
+                p.send(AppCommand::SetPreload(
+                    prefs.perf.effective_preload_mode(crate::game::engaged()),
+                ));
                 p.send(AppCommand::SetSleepTimer(None));
                 if let Some(ui) = p.ui() {
                     ui.global::<SettingsState>().set_sleep(0);
@@ -4069,6 +4202,7 @@ fn wire(ui: &AppWindow) {
             )
         })
     });
+    wire_game_settings(&st);
     st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
     st.on_reset_settings(|| {
         with_pages(|p| {
@@ -4104,4 +4238,38 @@ fn wire(ui: &AppWindow) {
 /// `LOCAL_PREFIX` kenar çubuğu ile paylaşılır.
 pub fn local_route(id: i64) -> String {
     format!("{LOCAL_PREFIX}{id}")
+}
+
+/// Ayarlar → Performans → Oyun modu.
+fn wire_game_settings(st: &SettingsState<'_>) {
+    st.on_set_game_mode(|i| {
+        with_pages(|p| p.change_game_config(|c| c.mode = crate::game::Mode::from_index(i)))
+    });
+    st.on_set_game_pause_downloads(|on| {
+        with_pages(|p| p.change_game_config(|c| c.pause_downloads = on))
+    });
+    st.on_add_game(|| with_pages(|p| p.pick_game_exe(false)));
+    st.on_add_game_exclude(|| with_pages(|p| p.pick_game_exe(true)));
+    st.on_remove_game(|i| {
+        with_pages(|p| {
+            p.change_game_config(|c| {
+                if let Ok(i) = usize::try_from(i)
+                    && i < c.games.len()
+                {
+                    c.games.remove(i);
+                }
+            })
+        })
+    });
+    st.on_remove_game_exclude(|i| {
+        with_pages(|p| {
+            p.change_game_config(|c| {
+                if let Ok(i) = usize::try_from(i)
+                    && i < c.excluded.len()
+                {
+                    c.excluded.remove(i);
+                }
+            })
+        })
+    });
 }

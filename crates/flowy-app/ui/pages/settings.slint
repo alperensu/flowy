@@ -428,7 +428,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Hakkında"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
@@ -439,6 +439,7 @@ export component SettingsPage inherits Rectangle {
         "Yeni sürümler.",
         "Çizim, veri klasörü ve sıfırlama.",
         "Discord etkinliği, ListenBrainz ve Last.fm.",
+        "Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder.",
         "Sürüm ve lisans.",
     ];
     // Aramada satırın üstündeki kategori adı.
@@ -1359,10 +1360,110 @@ export component SettingsPage inherits Rectangle {
                     // --- Bağlantılar (8): satırlar settings_connections.slint içinde ---
                     ConnectionsSection { }
 
-                    // --- Hakkında (9) ---
-                    if SettingsState.shown("feedback", 9): Row {
-                        sid: "feedback";
+                    // --- Performans (9): oyun modu ---
+                    if SettingsState.shown("game-mode", 9): Row {
+                        sid: "game-mode";
                         eyebrow: root.eyebrow(9);
+                        label: "Oyun modu";
+                        hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun ya da listedeki bir oyun açılınca kendiliğinden açılır. ") + "Oyun sırasında animasyonlar durur, bellek boşaltılır ve Flowy düşük öncelikte çalışır; müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
+                        Chip {
+                            text: "Otomatik";
+                            selected: SettingsState.game-mode == 0;
+                            clicked => { SettingsState.set-game-mode(0); }
+                        }
+                        Chip {
+                            text: "Her zaman açık";
+                            selected: SettingsState.game-mode == 1;
+                            clicked => { SettingsState.set-game-mode(1); }
+                        }
+                        Chip {
+                            text: "Kapalı";
+                            selected: SettingsState.game-mode == 2;
+                            clicked => { SettingsState.set-game-mode(2); }
+                        }
+                    }
+                    if SettingsState.shown("game-downloads", 9): Row {
+                        sid: "game-downloads";
+                        eyebrow: root.eyebrow(9);
+                        label: "Oyun sırasında indirmeleri duraklat";
+                        hint: "Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır.";
+                        Toggle {
+                            label: "Oyun sırasında indirmeleri duraklat";
+                            on: SettingsState.game-pause-downloads;
+                            toggled(v) => { SettingsState.set-game-pause-downloads(v); }
+                        }
+                    }
+                    if SettingsState.shown("game-list", 9): Row {
+                        sid: "game-list";
+                        eyebrow: root.eyebrow(9);
+                        label: "Oyun listesi";
+                        hint: SettingsState.game-list.length == 0 ? "Kendiliğinden algılanmayan bir oyunu ekle (pencere modunda da sayılır)." : "Bu programlar her zaman oyun sayılır.";
+                        VerticalLayout {
+                            spacing: Theme.sp-4;
+                            alignment: start;
+                            for g[i] in SettingsState.game-list: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                alignment: end;
+                                Text {
+                                    text: g;
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Chip {
+                                    text: "Kaldır";
+                                    accessible-label: "Kaldır: " + g;
+                                    clicked => { SettingsState.remove-game(i); }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                PillButton {
+                                    text: "Oyun ekle";
+                                    clicked => { SettingsState.add-game(); }
+                                }
+                            }
+                        }
+                    }
+                    if SettingsState.shown("game-exclude", 9): Row {
+                        sid: "game-exclude";
+                        eyebrow: root.eyebrow(9);
+                        label: "Hariç tutulanlar";
+                        hint: "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir.";
+                        VerticalLayout {
+                            spacing: Theme.sp-4;
+                            alignment: start;
+                            for g[i] in SettingsState.game-exclude: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                alignment: end;
+                                Text {
+                                    text: g;
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Chip {
+                                    text: "Kaldır";
+                                    accessible-label: "Kaldır: " + g;
+                                    clicked => { SettingsState.remove-game-exclude(i); }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                PillButton {
+                                    text: "Program ekle";
+                                    clicked => { SettingsState.add-game-exclude(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Hakkında (10) ---
+                    if SettingsState.shown("feedback", 10): Row {
+                        sid: "feedback";
+                        eyebrow: root.eyebrow(10);
                         label: "Geri bildirim";
                         hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
                         PillButton {
@@ -1371,9 +1472,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 9): Row {
+                    if SettingsState.shown("about", 10): Row {
                         sid: "about";
-                        eyebrow: root.eyebrow(9);
+                        eyebrow: root.eyebrow(10);
                         label: "Flowy " + SettingsState.version;
                         hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                         // Marka işareti (vurgu rengi).

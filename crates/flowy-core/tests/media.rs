@@ -455,6 +455,55 @@ fn download_pause_resume_finish_offline_and_remove() {
     assert!(r.media.audio_cache().complete_len(&stem).is_none());
 }
 
+fn wait_row(r: &Rig, id: &str, st: DownloadState) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.store.download_get("fake", id).map(|row| row.state) != Some(st) {
+        assert!(Instant::now() < end, "timed out waiting for {id} {st:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn hold_requeues_running_downloads_and_keeps_user_pauses() {
+    let r = rig();
+    let body: Vec<u8> = mp4((0..(CHUNK as usize * 2 + 7))
+        .map(|i| (i % 251) as u8)
+        .collect());
+    let gate = Arc::new(AtomicBool::new(true));
+    let (base, stop) = serve(body.clone(), gate.clone());
+    for id in ["h1", "h2"] {
+        r.audio.results.lock().unwrap().insert(
+            id.into(),
+            Ok(vec![local_stream(&base, id, body.len(), 128_000)]),
+        );
+    }
+    let (t1, t2) = (track("h1"), track("h2"));
+    r.handle.send(AppCommand::DownloadTrack(t1.clone()));
+    r.handle.send(AppCommand::DownloadTrack(t2.clone()));
+    wait_row(&r, "h1", DownloadState::Downloading);
+    wait_row(&r, "h2", DownloadState::Downloading);
+    // The user pauses h2; then game mode holds everything while both requests hang.
+    r.handle.send(AppCommand::PauseDownloads(Some(t2.clone())));
+    r.handle.send(AppCommand::HoldDownloads(true));
+    gate.store(false, Ordering::SeqCst);
+    wait_row(&r, "h1", DownloadState::Queued);
+    wait_row(&r, "h2", DownloadState::Paused);
+    // Nothing starts while held.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        r.store.download_get("fake", "h1").unwrap().state,
+        DownloadState::Queued
+    );
+    // Release: the held download continues, the user's pause stays.
+    r.handle.send(AppCommand::HoldDownloads(false));
+    wait_row(&r, "h1", DownloadState::Done);
+    assert_eq!(
+        r.store.download_get("fake", "h2").unwrap().state,
+        DownloadState::Paused
+    );
+    stop.store(true, Ordering::SeqCst);
+}
+
 #[test]
 fn failed_download_retries_with_backoff_then_fails_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
@@ -981,5 +1030,68 @@ fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
         r.media.lookup(&t).is_some(),
         "the replaced file plays from disk again"
     );
+    stop.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn a_repair_in_flight_is_held_and_restarts_on_release() {
+    let r = rig();
+    r.cache_track("p", &[3u8; 2000]);
+    let t = track("p");
+    r.handle.send(AppCommand::DownloadTrack(t.clone()));
+    wait_state(&r, "p", DownloadState::Done);
+    let old = std::fs::read(cached_path(&r, "p")).unwrap();
+
+    let fresh = mp4(vec![7u8; 5 * CHUNK as usize / 2]);
+    let gate = Arc::new(AtomicBool::new(true));
+    let (base, stop) = serve(fresh.clone(), gate.clone());
+    r.audio.results.lock().unwrap().insert(
+        "p".into(),
+        Ok(vec![local_stream(&base, "p", fresh.len(), 128_000)]),
+    );
+    r.play(&["p"]);
+    r.sink
+        .wait_for("disk load of p", |c| is_cached_load(c, "p"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    // Played from the network meanwhile; the repair download waits at the gate.
+    r.sink.wait_for(
+        "network load of p",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.contains("/p.")),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        std::fs::read(cached_path(&r, "p")).unwrap(),
+        old,
+        "original kept"
+    );
+    assert_eq!(
+        r.store.download_get("fake", "p").unwrap().state,
+        DownloadState::Done
+    );
+
+    // Game mode holds downloads while the repair request hangs: the copy is dropped before
+    // it completes (a later chunk sees the stop) and the old file stays untouched.
+    r.handle.send(AppCommand::HoldDownloads(true));
+    std::thread::sleep(Duration::from_millis(100));
+    gate.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        std::fs::read(cached_path(&r, "p")).unwrap(),
+        old,
+        "a held repair must not replace the file"
+    );
+    // Release: the repair starts over and the checked copy replaces the file.
+    r.handle.send(AppCommand::HoldDownloads(false));
+    let end = Instant::now() + Duration::from_secs(15);
+    while std::fs::read(cached_path(&r, "p")).ok().as_deref() != Some(&fresh[..]) {
+        assert!(
+            Instant::now() < end,
+            "the held repair never restarted after the release"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     stop.store(true, Ordering::SeqCst);
 }

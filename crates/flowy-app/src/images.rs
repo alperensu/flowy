@@ -257,6 +257,8 @@ pub struct ImageResult {
 pub struct ImageLoader {
     tx: Sender<Job>,
     limits: Sender<u64>,
+    /// İş parçacığında kurulan önbellek (oyun modunda belleği bırakmak için).
+    cache: Arc<std::sync::OnceLock<Arc<ImageCache>>>,
 }
 
 impl ImageLoader {
@@ -274,6 +276,8 @@ impl ImageLoader {
         let (limits, limit_rx) = unbounded();
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
+        let slot = Arc::new(std::sync::OnceLock::new());
+        let slot2 = slot.clone();
         let scale_milli = Arc::new(AtomicU32::new(1000));
         let tscale = scale_milli.clone();
         let _ = std::thread::Builder::new()
@@ -282,6 +286,7 @@ impl ImageLoader {
                 let cache = ImageCache::new(dir, MEM_LIMIT);
                 let first = limit_rx.try_iter().last().unwrap_or(disk_limit);
                 let cache = Arc::new(cache.with_disk_limit(first));
+                let _ = slot2.set(cache.clone());
                 let prune_cache = cache.clone();
                 let _ = std::thread::Builder::new()
                     .name("flowy-image-prune".into())
@@ -302,7 +307,11 @@ impl ImageLoader {
                 run(&cache, &rx, &on_done);
             });
         (
-            ImageLoader { tx, limits },
+            ImageLoader {
+                tx,
+                limits,
+                cache: slot,
+            },
             ThumbLoader {
                 tx: ttx,
                 generation,
@@ -314,6 +323,12 @@ impl ImageLoader {
     /// Disk sınırını arka planda uygular; aşıldıysa en eski görseller silinir.
     pub fn set_disk_limit(&self, bytes: u64) {
         let _ = self.limits.send(bytes);
+    }
+
+    /// Bellekteki çözülmüş görselleri bırakır (diskteki kopyalar kalır, tembelce okunur).
+    /// Bırakılan bayt sayısı.
+    pub fn drop_memory(&self) -> usize {
+        self.cache.get().map_or(0, |c| c.clear_memory())
     }
 
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {

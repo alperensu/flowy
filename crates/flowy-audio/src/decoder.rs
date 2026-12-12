@@ -877,7 +877,10 @@ impl TrackSource {
         let p2 = pipe.clone();
         std::thread::Builder::new()
             .name("flowy-decode".into())
-            .spawn(move || worker(p2, d))
+            .spawn(move || {
+                crate::realtime::raise_producer_thread();
+                worker(p2, d)
+            })
             .map_err(|e| DecodeError::Other(e.to_string()))?;
         let mut s = TrackSource {
             pipe,

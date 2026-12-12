@@ -114,6 +114,23 @@ impl PerfSettings {
         }
     }
 
+    /// Oyun modu kısıtları uygulanırken etkin değerler: hareket kapalı. Kayıtlı değerler
+    /// (ve hazır ayar algılaması) değişmez.
+    pub fn effective_in_game(self, light: bool, game: bool) -> PerfSettings {
+        let e = self.effective(light);
+        if game {
+            PerfSettings { motion: 0, ..e }
+        } else {
+            e
+        }
+    }
+
+    /// Çekirdeğe gönderilecek ön yükleme: kullanıcının seçimi, oyun sırasında en çok
+    /// "yalnız adres" (`game::preload_cap`).
+    pub fn effective_preload_mode(&self, game: bool) -> flowy_core::PreloadMode {
+        crate::game::preload_cap(self.preload_mode(), game)
+    }
+
     pub fn preload_mode(&self) -> flowy_core::PreloadMode {
         use flowy_core::PreloadMode;
         if !self.preload {
@@ -293,7 +310,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 10] = [
+pub const CATEGORIES: [&str; 11] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -303,6 +320,7 @@ pub const CATEGORIES: [&str; 10] = [
     "Güncellemeler",
     "Gelişmiş",
     "Bağlantılar",
+    "Performans",
     "Hakkında",
 ];
 
@@ -541,10 +559,34 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Gizli oturum (hiçbir şey gönderilmez)",
         "gizlilik özel oturum discord scrobble gönderme",
     ),
-    e("about", 9, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "game-mode",
+        9,
+        "Oyun modu",
+        "oyun game tam ekran performans kaynak otomatik her zaman açık kapalı durum algılandı",
+    ),
+    e(
+        "game-downloads",
+        9,
+        "Oyun sırasında indirmeleri duraklat",
+        "oyun indirme duraklat bekle",
+    ),
+    e(
+        "game-list",
+        9,
+        "Oyun listesi",
+        "oyun ekle exe program uygulama liste",
+    ),
+    e(
+        "game-exclude",
+        9,
+        "Hariç tutulanlar",
+        "oyun hariç tut dışla istisna exe liste",
+    ),
+    e("about", 10, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        9,
+        10,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -619,6 +661,39 @@ mod tests {
         // Kayıtlı değerler (kopya) bozulmaz; hafif mod kapalıyken aynen döner.
         assert_eq!(stored.motion, 3);
         assert_eq!(stored.effective(false), stored);
+    }
+
+    #[test]
+    fn game_overrides_never_touch_stored_prefs() {
+        use flowy_core::PreloadMode;
+        let stored = Preset::Smooth.values().unwrap();
+        let eff = stored.effective_in_game(false, true);
+        assert_eq!(eff.motion, 0);
+        // Görünüm ayarları ve hazır ayar algısı kayıtlı değerlerden gelir.
+        assert_eq!(eff.backdrop, stored.backdrop);
+        assert!(eff.transparency && eff.cover_background);
+        assert_eq!(stored.motion, 3);
+        assert_eq!(Preset::detect(&stored), Preset::Smooth);
+        assert_eq!(stored.effective_in_game(false, false), stored);
+        assert_eq!(stored.effective_preload_mode(true), PreloadMode::UrlOnly);
+        assert_eq!(stored.effective_preload_mode(false), PreloadMode::TwoTracks);
+        assert_eq!(stored.preload_mode(), PreloadMode::TwoTracks);
+        // Hafif mod ve oyun modu birlikte.
+        let both = stored.effective_in_game(true, true);
+        assert_eq!((both.motion, both.backdrop), (0, 0));
+    }
+
+    #[test]
+    fn game_settings_are_searchable() {
+        let ids = |q: &str| search(q).iter().map(|e| e.id).collect::<Vec<_>>();
+        assert!(ids("oyun").contains(&"game-mode"));
+        assert!(ids("OYUN MODU").contains(&"game-mode"));
+        assert!(ids("indirmeleri duraklat").contains(&"game-downloads"));
+        assert!(ids("oyun listesi").contains(&"game-list"));
+        assert!(ids("hariç").contains(&"game-exclude"));
+        assert!(ids("performans").contains(&"game-mode"));
+        assert_eq!(CATEGORIES[9], "Performans");
+        assert_eq!(CATEGORIES[10], "Hakkında");
     }
 
     #[test]

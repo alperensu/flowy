@@ -250,3 +250,20 @@ fn allowlist_blocks_redirect_to_other_host() {
     let c2 = cache(&dir.path().join("2"), 1 << 20);
     assert!(c2.get_or_fetch(&format!("{base}/redir"), 16).is_ok());
 }
+
+#[test]
+fn clear_memory_drops_decoded_images_and_disk_refills_without_network() {
+    let (base, hits) = serve();
+    let dir = tempfile::tempdir().unwrap();
+    let c = cache(dir.path(), 1 << 20);
+    let url = format!("{base}/a");
+    c.get_or_fetch(&url, 16).unwrap();
+    assert!(c.memory_bytes() > 0);
+    let fetched = hits.load(Ordering::SeqCst);
+    assert!(c.clear_memory() > 0);
+    assert_eq!(c.memory_bytes(), 0);
+    // Read back lazily from disk: no new network request.
+    c.get_or_fetch(&url, 16).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), fetched);
+    assert!(c.memory_bytes() > 0);
+}

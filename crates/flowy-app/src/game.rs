@@ -1,0 +1,1094 @@
+//! Oyun modu: bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
+//!
+//! Bu modül saf mantıktır (test edilir): pencere/süreç sınıflandırması, 3 sn kararlılık
+//! beklemesi (debounce), giriş/çıkış eylem planı ve ayarların okunması. Windows'a özgü
+//! algılama (ön plan kancası, süreç yolu) ikili dosyada `system/game.rs` içindedir.
+//!
+//! Etkin geçersiz kılmalar (hareket 0, ön yükleme yalnız adres) hafif moddaki gibi yalnız
+//! etkin değerlere uygulanır; kayıtlı tercihler hiçbir zaman değiştirilmez.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use flowy_core::PreloadMode;
+
+/// Oyunun girmesi/çıkması için durumun bu kadar süre değişmeden kalması gerekir.
+pub const DEBOUNCE: Duration = Duration::from_secs(3);
+/// Mod etkinken oyunun ön plan değişmeden kapanmasını yakalamak için yeniden değerlendirme.
+pub const ACTIVE_RECHECK: Duration = Duration::from_secs(30);
+/// Oyun henüz algılanmamışken ön planda tam ekrana geçebilecek başka bir pencere varsa,
+/// odak değişmeden tam ekrana geçen oyunu yakalamak için en sık yeniden değerlendirme.
+/// Bu gerçek bir 5 sn'lik yoklamadır (Windows pencere boyutu olayı dinlenmez); yalnız
+/// aşağıdaki koşullarda çalışır ve her turu tek ön pencere sorgusudur.
+pub const IDLE_RECHECK: Duration = Duration::from_secs(5);
+
+/// Yeniden değerlendirme zamanlayıcısının aralığı; `None` ise zamanlayıcı çalışmaz: mod
+/// kapalıyken, Flowy odaktayken ya da ön pencere tam ekrana geçemezken (yok, küçültülmüş,
+/// kabuk, hariç tutulmuş; bkz. [`WindowInfo::could_go_fullscreen`]) hiçbir şey kurulmaz.
+pub fn recheck_interval(
+    mode: Mode,
+    engaged_or_detected: bool,
+    flowy_focused: bool,
+    has_foreground: bool,
+) -> Option<Duration> {
+    if mode == Mode::Off {
+        return None;
+    }
+    if engaged_or_detected {
+        return Some(ACTIVE_RECHECK);
+    }
+    (has_foreground && !flowy_focused).then_some(IDLE_RECHECK)
+}
+
+/// Ayar anahtarları.
+pub mod keys {
+    /// `"auto" | "on" | "off"`, varsayılan `"auto"`.
+    pub const MODE: &str = "game.mode";
+    /// `bool`, varsayılan açık: oyun sırasında indirmeleri duraklat.
+    pub const PAUSE_DOWNLOADS: &str = "game.pause_downloads";
+    /// `Vec<String>`: kullanıcının oyun olarak eklediği exe dosya adları.
+    pub const LIST: &str = "game.list";
+    /// `Vec<String>`: hiçbir zaman oyun sayılmayan exe dosya adları (her kuralı ezer).
+    pub const EXCLUDE: &str = "game.exclude";
+}
+
+/// Kullanıcının mod seçimi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Auto,
+    Always,
+    Off,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Mode {
+        match s {
+            "on" => Mode::Always,
+            "off" => Mode::Off,
+            _ => Mode::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Auto => "auto",
+            Mode::Always => "on",
+            Mode::Off => "off",
+        }
+    }
+
+    /// Arayüzdeki çip sırası: 0 Otomatik, 1 Her zaman açık, 2 Kapalı.
+    pub fn index(self) -> i32 {
+        match self {
+            Mode::Auto => 0,
+            Mode::Always => 1,
+            Mode::Off => 2,
+        }
+    }
+
+    pub fn from_index(i: i32) -> Mode {
+        match i {
+            1 => Mode::Always,
+            2 => Mode::Off,
+            _ => Mode::Auto,
+        }
+    }
+}
+
+/// Oyun modu ayarları.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub mode: Mode,
+    pub pause_downloads: bool,
+    /// Kullanıcının oyun listesi (exe dosya adları).
+    pub games: Vec<String>,
+    /// Hariç tutulanlar (exe dosya adları).
+    pub excluded: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            mode: Mode::Auto,
+            pause_downloads: true,
+            games: Vec::new(),
+            excluded: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn load(st: &flowy_store::Store) -> Config {
+        let d = Config::default();
+        Config {
+            mode: Mode::parse(&st.get::<String>(keys::MODE).unwrap_or_default()),
+            pause_downloads: st.get(keys::PAUSE_DOWNLOADS).unwrap_or(d.pause_downloads),
+            games: clean_list(st.get(keys::LIST).unwrap_or_default()),
+            excluded: clean_list(st.get(keys::EXCLUDE).unwrap_or_default()),
+        }
+    }
+}
+
+/// Boş ve yinelenen (büyük/küçük harf duyarsız) adları atar.
+fn clean_list(v: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in v {
+        let s = s.trim().to_string();
+        if !s.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Listeye exe adını ekler (yoksa). Değiştiyse `true`.
+pub fn list_add(list: &mut Vec<String>, exe: &str) -> bool {
+    let exe = exe.trim();
+    if exe.is_empty() || list.iter().any(|o| o.eq_ignore_ascii_case(exe)) {
+        return false;
+    }
+    list.push(exe.to_string());
+    true
+}
+
+/// Yoldan exe dosya adı ("C:\\Oyun\\game.exe" → "game.exe").
+pub fn exe_name(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
+}
+
+/// Uzantısız, küçük harfli ad ("Game.EXE" → "game").
+fn stem_lower(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    match lower.strip_suffix(".exe") {
+        Some(s) => s.to_string(),
+        None => lower,
+    }
+}
+
+fn list_has(list: &[String], exe: &str) -> bool {
+    let stem = stem_lower(exe);
+    list.iter().any(|o| stem_lower(&exe_name(o)) == stem)
+}
+
+/// Tam ekranda olsa da oyun sayılmayan bilinen uygulamalar (kural b için).
+pub const NON_GAMES: &[&str] = &[
+    "explorer",
+    "chrome",
+    "msedge",
+    "firefox",
+    "vlc",
+    "mpv",
+    "potplayer",
+    "potplayer64",
+    "potplayermini",
+    "potplayermini64",
+    "teams",
+    "ms-teams",
+    "zoom",
+    "flowy",
+    "flowy-app",
+];
+
+pub fn builtin_non_game(exe: &str) -> bool {
+    let stem = stem_lower(exe);
+    NON_GAMES.contains(&stem.as_str())
+}
+
+/// Bilinen oyun kitaplığı klasörleri (küçük harf, ters bölü ile).
+const GAME_DIRS: &[&str] = &[
+    "\\steamapps\\common\\",
+    "\\epic games\\",
+    "\\riot games\\",
+    "\\battle.net\\",
+    "\\gog galaxy\\games\\",
+    "\\ea games\\",
+    "\\ubisoft game launcher\\games\\",
+    "\\xboxgames\\",
+];
+
+/// Oyun klasörlerinde duran mağaza/başlatıcı uygulamaları: oyun değildir.
+const LAUNCHERS: &[&str] = &[
+    "battle.net",
+    "battle.net launcher",
+    "agent",
+    "epicgameslauncher",
+    "epicwebhelper",
+    "riotclientservices",
+    "riotclientux",
+    "riotclientuxrender",
+    "galaxyclient",
+    "galaxyclient helper",
+    "eadesktop",
+    "ealauncher",
+    "upc",
+    "ubisoftconnect",
+    "uplaywebcore",
+];
+
+/// Kural (c): exe yolu bilinen bir oyun klasöründe mi. `WindowsApps` altındaki paketler
+/// yalnız exe'nin klasöründe oyun bildirimi (`MicrosoftGame.config`) varsa sayılır;
+/// `has_game_manifest` bu denetimi yapar (en iyi çaba, yalnız dosya varlığına bakılır).
+pub fn game_path(path: &str, has_game_manifest: impl Fn(&Path) -> bool) -> bool {
+    let p = path.replace('/', "\\").to_ascii_lowercase();
+    if LAUNCHERS.contains(&stem_lower(&exe_name(&p)).as_str())
+        || p.contains("\\epic games\\launcher\\")
+    {
+        return false;
+    }
+    if GAME_DIRS.iter().any(|d| p.contains(d)) {
+        return true;
+    }
+    if p.contains("\\windowsapps\\") {
+        let dir = Path::new(path).parent();
+        return dir.is_some_and(has_game_manifest);
+    }
+    false
+}
+
+/// Dikdörtgen (ekran pikseli).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    /// `self`, `other`ı tamamen kaplıyor mu.
+    pub fn covers(&self, other: &Rect) -> bool {
+        other.right > other.left
+            && other.bottom > other.top
+            && self.left <= other.left
+            && self.top <= other.top
+            && self.right >= other.right
+            && self.bottom >= other.bottom
+    }
+}
+
+/// `SHQueryUserNotificationState` sonucu (yalnız ilgili durumlar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Quns {
+    /// QUNS_RUNNING_D3D_FULL_SCREEN: özel (exclusive) tam ekran Direct3D uygulaması.
+    D3dFullScreen,
+    /// QUNS_BUSY: tam ekran uygulama ya da sunum.
+    Busy,
+    #[default]
+    Other,
+}
+
+/// Ön plandaki pencere hakkında bilinenler.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WindowInfo {
+    /// Flowy'nin kendi penceresi.
+    pub own: bool,
+    /// Kabuk ya da masaüstü (Progman/WorkerW, GetShellWindow, GetDesktopWindow).
+    pub shell: bool,
+    pub visible: bool,
+    pub minimized: bool,
+    /// Başlık çubuğu (WS_CAPTION) var mı: büyütülmüş sıradan pencereler kenarlıksız tam ekran
+    /// sayılmasın (görev çubuğu otomatik gizliyken büyütülmüş pencere de ekranı kaplar).
+    pub caption: bool,
+    pub rect: Rect,
+    pub monitor: Rect,
+    /// Sürecin exe yolu; süreç açılamadıysa (yükseltilmiş, hile koruması) `None`.
+    pub exe: Option<String>,
+}
+
+impl WindowInfo {
+    /// Ön plandaki bu pencere odak değişmeden tam ekrana geçip oyun sayılabilir mi (5 sn'lik
+    /// yeniden değerlendirme yalnız bu durumda gerekir): görünür, küçültülmemiş, Flowy'nin
+    /// kendisi ya da kabuk değil ve kullanıcının hariç tuttuğu bir uygulama değil.
+    pub fn could_go_fullscreen(&self, cfg: &Config) -> bool {
+        if self.own || self.shell || !self.visible || self.minimized {
+            return false;
+        }
+        !self
+            .exe
+            .as_deref()
+            .map(exe_name)
+            .is_some_and(|n| list_has(&cfg.excluded, &n))
+    }
+
+    /// Kural (b): kenarlıksız tam ekran (bulunduğu ekranı tamamen kaplar, başlık yok).
+    pub fn borderless_fullscreen(&self) -> bool {
+        self.visible && !self.minimized && !self.caption && self.rect.covers(&self.monitor)
+    }
+}
+
+/// Exe adı bilinmeyen tam ekran pencere için gösterilen ad.
+pub const UNKNOWN_APP: &str = "tam ekran uygulama";
+
+/// Ön plandaki pencere bir oyun mu; oyunsa durum satırında gösterilecek ad.
+///
+/// Öncelik: Flowy/kabuk hiçbir zaman → kullanıcının hariç tuttukları → kullanıcının oyun
+/// listesi → (c) bilinen oyun klasörü → (a) QUNS özel tam ekran Direct3D → (b) kenarlıksız
+/// tam ekran (bilinen oyun olmayanlar hariç; QUNS_BUSY ile birlikte de aynı kural).
+/// Süreç açılamadıysa (`exe == None`) yalnız (a) ve (b) uygulanabilir; adı bilinmeyen
+/// kenarlıksız tam ekran pencere oyun sayılır (yükseltilmiş ya da hile korumalı oyunlar
+/// genelde böyledir).
+pub fn classify(
+    win: Option<&WindowInfo>,
+    quns: Quns,
+    cfg: &Config,
+    has_game_manifest: impl Fn(&Path) -> bool,
+) -> Option<String> {
+    let w = win?;
+    if w.own || w.shell {
+        return None;
+    }
+    let name = w.exe.as_deref().map(exe_name);
+    let label = || name.clone().unwrap_or_else(|| UNKNOWN_APP.to_string());
+    if let Some(n) = &name {
+        if list_has(&cfg.excluded, n) {
+            return None;
+        }
+        if list_has(&cfg.games, n) {
+            return Some(n.clone());
+        }
+        if stem_lower(n).starts_with("flowy") {
+            return None;
+        }
+    }
+    if let Some(path) = w.exe.as_deref()
+        && game_path(path, &has_game_manifest)
+    {
+        return Some(label());
+    }
+    if quns == Quns::D3dFullScreen {
+        return Some(label());
+    }
+    let known_non_game = name.as_deref().is_some_and(builtin_non_game);
+    if w.borderless_fullscreen() && !known_non_game {
+        return Some(label());
+    }
+    None
+}
+
+/// 3 sn kararlılık beklemesi: ham değer değişince hemen değil, aynı değer `DEBOUNCE` boyunca
+/// sürünce kabul edilir.
+#[derive(Debug, Clone, Default)]
+pub struct Debounce {
+    active: bool,
+    pending: Option<(bool, Instant)>,
+}
+
+/// `Debounce::observe` sonucu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Kabul edilen durum değişmedi, beklenen bir şey yok.
+    Stable,
+    /// Ham durum farklı; bu süre sonra yeniden değerlendirilmeli.
+    Wait(Duration),
+    /// Kabul edilen durum değişti.
+    Changed(bool),
+}
+
+impl Debounce {
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    pub fn observe(&mut self, raw: bool, now: Instant) -> Step {
+        if raw == self.active {
+            self.pending = None;
+            return Step::Stable;
+        }
+        match self.pending {
+            Some((v, since)) if v == raw => {
+                let elapsed = now.saturating_duration_since(since);
+                if elapsed >= DEBOUNCE {
+                    self.active = raw;
+                    self.pending = None;
+                    Step::Changed(raw)
+                } else {
+                    Step::Wait(DEBOUNCE - elapsed)
+                }
+            }
+            _ => {
+                self.pending = Some((raw, now));
+                Step::Wait(DEBOUNCE)
+            }
+        }
+    }
+}
+
+/// Uygulanan oyun modu durumu: hangi kısıtlar açık.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Applied {
+    /// Kısıtlar uygulanıyor (mod etkin ve Flowy odakta değil).
+    pub engaged: bool,
+    /// İndirmeler bekletiliyor.
+    pub hold_downloads: bool,
+}
+
+/// Modun etkin olup olmadığı (algılanan oyuna ve seçime göre).
+pub fn mode_active(mode: Mode, detected: bool) -> bool {
+    match mode {
+        Mode::Off => false,
+        Mode::Always => true,
+        Mode::Auto => detected,
+    }
+}
+
+/// Hedef durum: kısıtlar yalnız Flowy odakta değilken (arka planda ya da küçültülmüşken).
+pub fn target(mode: Mode, detected: bool, flowy_focused: bool, cfg: &Config) -> Applied {
+    let engaged = mode_active(mode, detected) && !flowy_focused;
+    Applied {
+        engaged,
+        hold_downloads: engaged && cfg.pause_downloads,
+    }
+}
+
+/// Tek tek uygulanacak eylemler (sıra önemlidir).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Bildirimleri (toast) bastır / serbest bırak.
+    MuteToasts(bool),
+    /// Etkin hareket 0 (kayıtlı seviye korunur) / geri.
+    MotionOff(bool),
+    /// Gerekmeyen yeniden çizimleri (konum, kapak geçişleri) durdur / bekleyenleri uygula.
+    QuietRedraws(bool),
+    /// Ön yükleme en çok "yalnız adres" / kullanıcının seçimi.
+    LimitPreload(bool),
+    /// Ana sayfa yenileme gibi arka plan işlerini beklet / sürdür.
+    HoldBackground(bool),
+    /// İndirmeleri beklet / sürdür.
+    HoldDownloads(bool),
+    /// Bellekteki görsel önbellekleri bırak (çıkışta tembelce yeniden dolar).
+    DropImageCaches,
+    /// `SetProcessWorkingSetSize(-1, -1)`: çalışma kümesini bir kez küçült.
+    TrimWorkingSet,
+    /// Süreç önceliği BELOW_NORMAL / önceki değer.
+    LowerPriority(bool),
+    /// Tepsi ipucuna " · Oyun modu" eki.
+    TraySuffix(bool),
+}
+
+/// `prev` durumundan `next` durumuna geçiş eylemleri. Girişte önce işler susturulur, sonra
+/// bellek bırakılıp çalışma kümesi küçültülür, en son öncelik düşürülür. Çıkışta tersine: önce
+/// öncelik geri gelir, sonra hareket ve bekleyen işler.
+pub fn transition(prev: Applied, next: Applied) -> Vec<Action> {
+    let mut v = Vec::new();
+    if !prev.engaged && next.engaged {
+        v.extend([
+            Action::MuteToasts(true),
+            Action::MotionOff(true),
+            Action::QuietRedraws(true),
+            Action::LimitPreload(true),
+            Action::HoldBackground(true),
+        ]);
+        if next.hold_downloads {
+            v.push(Action::HoldDownloads(true));
+        }
+        v.extend([
+            Action::DropImageCaches,
+            Action::TrimWorkingSet,
+            Action::LowerPriority(true),
+            Action::TraySuffix(true),
+        ]);
+    } else if prev.engaged && !next.engaged {
+        v.extend([
+            Action::LowerPriority(false),
+            Action::MotionOff(false),
+            Action::QuietRedraws(false),
+            Action::LimitPreload(false),
+            Action::HoldBackground(false),
+        ]);
+        if prev.hold_downloads {
+            v.push(Action::HoldDownloads(false));
+        }
+        v.extend([Action::MuteToasts(false), Action::TraySuffix(false)]);
+    } else if prev.hold_downloads != next.hold_downloads {
+        // Mod sürerken "indirmeleri duraklat" değişti.
+        v.push(Action::HoldDownloads(next.hold_downloads));
+    }
+    v
+}
+
+/// Oyun sırasında ön yükleme en çok "yalnız adres"; kapalıysa kapalı kalır.
+pub fn preload_cap(user: PreloadMode, engaged: bool) -> PreloadMode {
+    match (engaged, user) {
+        (true, PreloadMode::FirstChunk | PreloadMode::TwoTracks) => PreloadMode::UrlOnly,
+        (_, m) => m,
+    }
+}
+
+/// Durum satırı metni.
+pub fn status_text(detected: Option<&str>) -> String {
+    match detected {
+        Some(name) => format!("Şu an: oyun algılandı ({name})"),
+        None => "Oyun yok".to_string(),
+    }
+}
+
+/// Tepsi ipucu eki.
+pub const TRAY_SUFFIX: &str = " · Oyun modu";
+
+// --- Süreç geneli durum (UI iş parçacığı yazar, her yerden okunur) ---
+
+static ENGAGED: AtomicBool = AtomicBool::new(false);
+static HOLD_BACKGROUND: AtomicBool = AtomicBool::new(false);
+static HOLD_DOWNLOADS: AtomicBool = AtomicBool::new(false);
+
+/// Oyun modu kısıtları şu an uygulanıyor mu.
+pub fn engaged() -> bool {
+    ENGAGED.load(Ordering::Relaxed)
+}
+
+pub fn set_engaged(on: bool) {
+    ENGAGED.store(on, Ordering::Relaxed);
+}
+
+/// Arka plan yenilemeleri (ana sayfa) bekletiliyor mu.
+pub fn background_held() -> bool {
+    HOLD_BACKGROUND.load(Ordering::Relaxed)
+}
+
+pub fn set_background_held(on: bool) {
+    HOLD_BACKGROUND.store(on, Ordering::Relaxed);
+}
+
+/// İndirmeler bekletiliyor mu (çekirdek yeniden kurulunca yeniden gönderilir).
+pub fn downloads_held() -> bool {
+    HOLD_DOWNLOADS.load(Ordering::Relaxed)
+}
+
+pub fn set_downloads_held(on: bool) {
+    HOLD_DOWNLOADS.store(on, Ordering::Relaxed);
+}
+
+type ConfigListener = Box<dyn Fn(&Config)>;
+
+thread_local! {
+    static CONFIG: RefCell<Config> = RefCell::new(Config::default());
+    static LISTENER: RefCell<Option<ConfigListener>> = const { RefCell::new(None) };
+}
+
+/// Geçerli ayarlar (UI iş parçacığı).
+pub fn config() -> Config {
+    CONFIG.with_borrow(Clone::clone)
+}
+
+/// Ayarlar değişince çağrılacak işlev (ikili dosyadaki algılayıcı kaydeder).
+pub fn set_config_listener(f: ConfigListener) {
+    LISTENER.with_borrow_mut(|l| *l = Some(f));
+}
+
+/// Ayarları değiştirir; dinleyici bir sonraki olay döngüsü turunda çağrılır (çağıranın
+/// tuttuğu `RefCell` ödünçleriyle çakışmasın).
+pub fn update_config(f: impl FnOnce(&mut Config)) -> Config {
+    let cfg = CONFIG.with_borrow_mut(|c| {
+        f(c);
+        c.clone()
+    });
+    let notify = cfg.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        LISTENER.with_borrow(|l| {
+            if let Some(l) = l {
+                l(&notify);
+            }
+        });
+    });
+    cfg
+}
+
+/// Açılışta kayıtlı ayarları yükler (dinleyici çağrılmaz).
+pub fn init_config(cfg: Config) {
+    CONFIG.with_borrow_mut(|c| *c = cfg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recheck_runs_only_while_a_foreign_window_may_turn_into_a_game() {
+        let idle = |mode, focused, fg| recheck_interval(mode, false, focused, fg);
+        // Odak değişmeden tam ekrana geçen oyun için seyrek yeniden değerlendirme.
+        assert_eq!(idle(Mode::Auto, false, true), Some(IDLE_RECHECK));
+        assert!(IDLE_RECHECK >= Duration::from_secs(5));
+        // Flowy odaktayken, ön pencere yokken ya da mod kapalıyken zamanlayıcı yok.
+        assert_eq!(idle(Mode::Auto, true, true), None);
+        assert_eq!(idle(Mode::Auto, false, false), None);
+        assert_eq!(idle(Mode::Off, false, true), None);
+        // Etkin ya da algılanmış oyunda eski 30 sn.
+        assert_eq!(
+            recheck_interval(Mode::Auto, true, false, true),
+            Some(ACTIVE_RECHECK)
+        );
+        assert_eq!(recheck_interval(Mode::Off, true, false, true), None);
+    }
+
+    #[test]
+    fn only_windows_that_could_go_fullscreen_need_the_recheck() {
+        let cfg = Config {
+            excluded: vec!["Notepad.exe".into()],
+            ..Config::default()
+        };
+        assert!(win(Some("C:\\Apps\\app.exe")).could_go_fullscreen(&cfg));
+        assert!(win(None).could_go_fullscreen(&cfg));
+        let mut w = win(Some("C:\\Apps\\app.exe"));
+        w.minimized = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(Some("C:\\Apps\\app.exe"));
+        w.visible = false;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(None);
+        w.shell = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        let mut w = win(None);
+        w.own = true;
+        assert!(!w.could_go_fullscreen(&cfg));
+        assert!(!win(Some("C:\\Windows\\notepad.exe")).could_go_fullscreen(&cfg));
+    }
+
+    const MON: Rect = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    fn win(exe: Option<&str>) -> WindowInfo {
+        WindowInfo {
+            own: false,
+            shell: false,
+            visible: true,
+            minimized: false,
+            caption: true,
+            rect: Rect {
+                left: 100,
+                top: 100,
+                right: 900,
+                bottom: 700,
+            },
+            monitor: MON,
+            exe: exe.map(str::to_string),
+        }
+    }
+
+    fn fullscreen(exe: Option<&str>) -> WindowInfo {
+        WindowInfo {
+            caption: false,
+            rect: MON,
+            ..win(exe)
+        }
+    }
+
+    fn no_manifest(_: &Path) -> bool {
+        false
+    }
+
+    fn cls(w: &WindowInfo, q: Quns, cfg: &Config) -> Option<String> {
+        classify(Some(w), q, cfg, no_manifest)
+    }
+
+    #[test]
+    fn borderless_fullscreen_window_is_a_game() {
+        let cfg = Config::default();
+        let w = fullscreen(Some("D:\\Oyunlar\\Bir\\game.exe"));
+        assert_eq!(cls(&w, Quns::Other, &cfg).as_deref(), Some("game.exe"));
+        // Ekranı taşan pencere de kaplar sayılır.
+        let big = WindowInfo {
+            rect: Rect {
+                left: -8,
+                top: -8,
+                right: 1928,
+                bottom: 1088,
+            },
+            ..w.clone()
+        };
+        assert!(cls(&big, Quns::Other, &cfg).is_some());
+        // QUNS_BUSY ile birlikte (b) yine oyun.
+        assert!(cls(&w, Quns::Busy, &cfg).is_some());
+    }
+
+    #[test]
+    fn windowed_maximized_minimized_or_partial_is_not() {
+        let cfg = Config::default();
+        assert_eq!(cls(&win(Some("C:\\x\\game.exe")), Quns::Other, &cfg), None);
+        // Büyütülmüş (başlıklı) pencere ekranı kaplasa da tam ekran sayılmaz.
+        let maxed = WindowInfo {
+            caption: true,
+            ..fullscreen(Some("C:\\x\\word.exe"))
+        };
+        assert_eq!(cls(&maxed, Quns::Other, &cfg), None);
+        // QUNS_BUSY tek başına yetmez.
+        assert_eq!(cls(&maxed, Quns::Busy, &cfg), None);
+        let mini = WindowInfo {
+            minimized: true,
+            ..fullscreen(Some("C:\\x\\game.exe"))
+        };
+        assert_eq!(cls(&mini, Quns::Other, &cfg), None);
+        let partial = WindowInfo {
+            caption: false,
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
+            ..win(Some("C:\\x\\game.exe"))
+        };
+        assert_eq!(cls(&partial, Quns::Other, &cfg), None);
+        // Ekran boyutu bilinmiyorsa (boş) kaplama yok.
+        let zero = WindowInfo {
+            monitor: Rect::default(),
+            ..fullscreen(Some("C:\\x\\game.exe"))
+        };
+        assert_eq!(cls(&zero, Quns::Other, &cfg), None);
+    }
+
+    #[test]
+    fn browsers_and_players_in_fullscreen_are_excluded() {
+        let cfg = Config::default();
+        for exe in [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+            "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
+            "C:\\mpv\\mpv.exe",
+            "C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe",
+            "C:\\Users\\a\\AppData\\Local\\Microsoft\\Teams\\current\\Teams.exe",
+            "C:\\Program Files\\WindowsApps\\MSTeams\\ms-teams.exe",
+            "C:\\Users\\a\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe",
+            "C:\\Windows\\explorer.exe",
+        ] {
+            assert_eq!(cls(&fullscreen(Some(exe)), Quns::Busy, &cfg), None, "{exe}");
+        }
+    }
+
+    #[test]
+    fn flowy_shell_and_desktop_are_never_games() {
+        let mut cfg = Config::default();
+        let own = WindowInfo {
+            own: true,
+            ..fullscreen(Some("C:\\Flowy\\flowy-app.exe"))
+        };
+        assert_eq!(cls(&own, Quns::D3dFullScreen, &cfg), None);
+        let shell = WindowInfo {
+            shell: true,
+            ..fullscreen(None)
+        };
+        assert_eq!(cls(&shell, Quns::D3dFullScreen, &cfg), None);
+        // Başka bir Flowy kopyası (ör. portable) da sayılmaz; kullanıcı listesine eklense bile
+        // Flowy kendi penceresiyse yok sayılır.
+        assert_eq!(
+            cls(&fullscreen(Some("D:\\Flowy\\Flowy.exe")), Quns::Other, &cfg),
+            None
+        );
+        cfg.games.push("flowy-app.exe".into());
+        assert_eq!(cls(&own, Quns::Other, &cfg), None);
+        assert_eq!(classify(None, Quns::D3dFullScreen, &cfg, no_manifest), None);
+    }
+
+    #[test]
+    fn exclusive_d3d_counts_even_windowed_or_unknown() {
+        let cfg = Config::default();
+        assert_eq!(
+            cls(&win(Some("C:\\x\\old.exe")), Quns::D3dFullScreen, &cfg).as_deref(),
+            Some("old.exe")
+        );
+        assert_eq!(
+            cls(&win(None), Quns::D3dFullScreen, &cfg).as_deref(),
+            Some(UNKNOWN_APP)
+        );
+        assert_eq!(cls(&win(None), Quns::Other, &cfg), None);
+    }
+
+    #[test]
+    fn unknown_process_in_borderless_fullscreen_is_a_game() {
+        // Yükseltilmiş ya da hile korumalı süreç açılamaz: tam ekransa oyun sayılır.
+        let cfg = Config::default();
+        assert_eq!(
+            cls(&fullscreen(None), Quns::Other, &cfg).as_deref(),
+            Some(UNKNOWN_APP)
+        );
+    }
+
+    #[test]
+    fn library_paths_are_games_even_windowed() {
+        let cfg = Config::default();
+        for exe in [
+            "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hades\\x64\\Hades.exe",
+            "D:\\SteamLibrary\\steamapps\\common\\Game\\game.exe",
+            "C:\\Program Files\\Epic Games\\Fortnite\\FortniteClient.exe",
+            "C:\\Riot Games\\VALORANT\\live\\VALORANT.exe",
+            "C:\\Program Files (x86)\\Battle.net\\Overwatch\\Overwatch.exe",
+            "C:\\Program Files (x86)\\GOG Galaxy\\Games\\Witcher 3\\witcher3.exe",
+            "C:\\Program Files\\EA Games\\Battlefield\\bf.exe",
+            "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\AC\\ac.exe",
+            "E:\\XboxGames\\Starfield\\Content\\Starfield.exe",
+        ] {
+            assert!(cls(&win(Some(exe)), Quns::Other, &cfg).is_some(), "{exe}");
+        }
+        // Mağaza paketi: yalnız oyun bildirimi varsa.
+        let store_app = "C:\\Program Files\\WindowsApps\\Pkg_1.0_x64\\App.exe";
+        assert_eq!(cls(&win(Some(store_app)), Quns::Other, &cfg), None);
+        let with_manifest = classify(Some(&win(Some(store_app))), Quns::Other, &cfg, |d| {
+            d.ends_with("Pkg_1.0_x64")
+        });
+        assert_eq!(with_manifest.as_deref(), Some("App.exe"));
+        // Başlatıcılar oyun değildir.
+        for exe in [
+            "C:\\Program Files (x86)\\Battle.net\\Battle.net.exe",
+            "C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe",
+            "C:\\Riot Games\\Riot Client\\RiotClientServices.exe",
+            "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\upc.exe",
+        ] {
+            assert_eq!(cls(&win(Some(exe)), Quns::Other, &cfg), None, "{exe}");
+        }
+        // Steam'in kendisi oyun değildir.
+        assert_eq!(
+            cls(
+                &win(Some("C:\\Program Files (x86)\\Steam\\steam.exe")),
+                Quns::Other,
+                &cfg
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn user_lists_win_and_exclusion_beats_everything() {
+        // Kullanıcı listesi pencere modunu da ve yerleşik dışlamayı da geçer.
+        let mut cfg = Config {
+            games: vec!["Emulator.EXE".into(), "chrome.exe".into()],
+            ..Config::default()
+        };
+        assert_eq!(
+            cls(&win(Some("C:\\emu\\emulator.exe")), Quns::Other, &cfg).as_deref(),
+            Some("emulator.exe")
+        );
+        assert!(cls(&win(Some("C:\\g\\chrome.exe")), Quns::Other, &cfg).is_some());
+        // Hariç tutulanlar her kuralı ezer: liste, klasör, QUNS ve tam ekran.
+        cfg.excluded = vec!["emulator".into(), "hades.exe".into(), "tool.exe".into()];
+        assert_eq!(
+            cls(&win(Some("C:\\emu\\emulator.exe")), Quns::Other, &cfg),
+            None
+        );
+        let steam = "C:\\Steam\\steamapps\\common\\Hades\\Hades.exe";
+        assert_eq!(
+            cls(&fullscreen(Some(steam)), Quns::D3dFullScreen, &cfg),
+            None
+        );
+        assert_eq!(
+            cls(&fullscreen(Some("C:\\t\\TOOL.exe")), Quns::Busy, &cfg),
+            None
+        );
+    }
+
+    #[test]
+    fn list_helpers() {
+        let mut l = vec![];
+        assert!(list_add(&mut l, "Game.exe"));
+        assert!(!list_add(&mut l, "game.EXE"));
+        assert!(!list_add(&mut l, "  "));
+        assert_eq!(l, vec!["Game.exe".to_string()]);
+        assert_eq!(exe_name("C:\\a\\b\\c.exe"), "c.exe");
+        assert_eq!(exe_name("c.exe"), "c.exe");
+        assert_eq!(
+            clean_list(vec![
+                "a.exe".into(),
+                " A.EXE ".into(),
+                "".into(),
+                "b.exe".into()
+            ]),
+            vec!["a.exe".to_string(), "b.exe".to_string()]
+        );
+    }
+
+    #[test]
+    fn debounce_needs_three_stable_seconds_both_ways() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_millis(n);
+        let mut d = Debounce::default();
+        assert_eq!(d.observe(false, s(0)), Step::Stable);
+        assert_eq!(d.observe(true, s(0)), Step::Wait(DEBOUNCE));
+        assert_eq!(
+            d.observe(true, s(1000)),
+            Step::Wait(Duration::from_millis(2000))
+        );
+        assert!(!d.active());
+        assert_eq!(d.observe(true, s(3000)), Step::Changed(true));
+        assert!(d.active());
+        assert_eq!(d.observe(true, s(3500)), Step::Stable);
+        // Kısa bir ayrılış (alt-tab) sayılmaz: değer geri gelince bekleme sıfırlanır.
+        assert_eq!(d.observe(false, s(4000)), Step::Wait(DEBOUNCE));
+        assert_eq!(d.observe(true, s(5000)), Step::Stable);
+        assert_eq!(d.observe(false, s(6000)), Step::Wait(DEBOUNCE));
+        assert_eq!(
+            d.observe(false, s(8999)),
+            Step::Wait(Duration::from_millis(1))
+        );
+        assert_eq!(d.observe(false, s(9000)), Step::Changed(false));
+        assert!(!d.active());
+    }
+
+    #[test]
+    fn flapping_never_commits() {
+        let t0 = Instant::now();
+        let mut d = Debounce::default();
+        for i in 0..20u64 {
+            let step = d.observe(i % 2 == 0, t0 + Duration::from_millis(i * 1500));
+            assert!(!matches!(step, Step::Changed(_)), "{i}");
+        }
+        assert!(!d.active());
+    }
+
+    #[test]
+    fn mode_and_focus_decide_engagement() {
+        let cfg = Config::default();
+        assert!(target(Mode::Auto, true, false, &cfg).engaged);
+        assert!(!target(Mode::Auto, false, false, &cfg).engaged);
+        // Flowy odaktayken kısıt yok.
+        assert!(!target(Mode::Auto, true, true, &cfg).engaged);
+        assert!(target(Mode::Always, false, false, &cfg).engaged);
+        assert!(!target(Mode::Always, false, true, &cfg).engaged);
+        assert!(!target(Mode::Off, true, false, &cfg).engaged);
+        assert!(target(Mode::Auto, true, false, &cfg).hold_downloads);
+        let keep = Config {
+            pause_downloads: false,
+            ..Config::default()
+        };
+        let t = target(Mode::Auto, true, false, &keep);
+        assert!(t.engaged && !t.hold_downloads);
+        // Kısıt yokken indirme de bekletilmez.
+        assert!(!target(Mode::Off, true, false, &cfg).hold_downloads);
+    }
+
+    #[test]
+    fn entering_and_leaving_with_downloads_paused() {
+        let off = Applied::default();
+        let on = Applied {
+            engaged: true,
+            hold_downloads: true,
+        };
+        let enter = transition(off, on);
+        assert_eq!(
+            enter,
+            vec![
+                Action::MuteToasts(true),
+                Action::MotionOff(true),
+                Action::QuietRedraws(true),
+                Action::LimitPreload(true),
+                Action::HoldBackground(true),
+                Action::HoldDownloads(true),
+                Action::DropImageCaches,
+                Action::TrimWorkingSet,
+                Action::LowerPriority(true),
+                Action::TraySuffix(true),
+            ]
+        );
+        // Önbellekler çalışma kümesi küçültülmeden önce bırakılır; öncelik en son düşer.
+        let pos = |a: Action| enter.iter().position(|x| *x == a).unwrap();
+        assert!(pos(Action::DropImageCaches) < pos(Action::TrimWorkingSet));
+        assert!(pos(Action::TrimWorkingSet) < pos(Action::LowerPriority(true)));
+        let leave = transition(on, off);
+        assert_eq!(leave.first(), Some(&Action::LowerPriority(false)));
+        for a in [
+            Action::MotionOff(false),
+            Action::QuietRedraws(false),
+            Action::LimitPreload(false),
+            Action::HoldBackground(false),
+            Action::HoldDownloads(false),
+            Action::MuteToasts(false),
+            Action::TraySuffix(false),
+        ] {
+            assert!(leave.contains(&a), "{a:?}");
+        }
+        // Çıkışta önbellek bırakma ya da küçültme yok (tembelce dolar).
+        assert!(!leave.contains(&Action::DropImageCaches));
+        assert!(!leave.contains(&Action::TrimWorkingSet));
+        // Her giriş eyleminin çıkışta karşılığı var.
+        for a in &enter {
+            let undo = match *a {
+                Action::MuteToasts(_) => Some(Action::MuteToasts(false)),
+                Action::MotionOff(_) => Some(Action::MotionOff(false)),
+                Action::QuietRedraws(_) => Some(Action::QuietRedraws(false)),
+                Action::LimitPreload(_) => Some(Action::LimitPreload(false)),
+                Action::HoldBackground(_) => Some(Action::HoldBackground(false)),
+                Action::HoldDownloads(_) => Some(Action::HoldDownloads(false)),
+                Action::LowerPriority(_) => Some(Action::LowerPriority(false)),
+                Action::TraySuffix(_) => Some(Action::TraySuffix(false)),
+                Action::DropImageCaches | Action::TrimWorkingSet => None,
+            };
+            if let Some(u) = undo {
+                assert!(leave.contains(&u), "{a:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn entering_and_leaving_without_pausing_downloads() {
+        let off = Applied::default();
+        let on = Applied {
+            engaged: true,
+            hold_downloads: false,
+        };
+        let enter = transition(off, on);
+        assert!(!enter.iter().any(|a| matches!(a, Action::HoldDownloads(_))));
+        assert!(enter.contains(&Action::LowerPriority(true)));
+        let leave = transition(on, off);
+        assert!(!leave.iter().any(|a| matches!(a, Action::HoldDownloads(_))));
+        // Değişmeyen durumda eylem yok.
+        assert!(transition(on, on).is_empty());
+        assert!(transition(off, off).is_empty());
+        // Mod sürerken seçenek değişirse yalnız indirmeler.
+        let held = Applied {
+            engaged: true,
+            hold_downloads: true,
+        };
+        assert_eq!(transition(on, held), vec![Action::HoldDownloads(true)]);
+        assert_eq!(transition(held, on), vec![Action::HoldDownloads(false)]);
+    }
+
+    #[test]
+    fn preload_is_capped_only_while_engaged() {
+        use PreloadMode::*;
+        assert_eq!(preload_cap(TwoTracks, true), UrlOnly);
+        assert_eq!(preload_cap(FirstChunk, true), UrlOnly);
+        assert_eq!(preload_cap(UrlOnly, true), UrlOnly);
+        assert_eq!(preload_cap(Off, true), Off);
+        for m in [Off, UrlOnly, FirstChunk, TwoTracks] {
+            assert_eq!(preload_cap(m, false), m);
+        }
+    }
+
+    #[test]
+    fn mode_round_trip_and_texts() {
+        for m in [Mode::Auto, Mode::Always, Mode::Off] {
+            assert_eq!(Mode::parse(m.as_str()), m);
+            assert_eq!(Mode::from_index(m.index()), m);
+        }
+        assert_eq!(Mode::parse("?"), Mode::Auto);
+        assert_eq!(
+            status_text(Some("game.exe")),
+            "Şu an: oyun algılandı (game.exe)"
+        );
+        assert_eq!(status_text(None), "Oyun yok");
+    }
+
+    #[test]
+    fn config_defaults_and_load() {
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        let c = Config::load(&st);
+        assert_eq!(c, Config::default());
+        assert_eq!(c.mode, Mode::Auto);
+        assert!(c.pause_downloads);
+        st.set(keys::MODE, &"off").unwrap();
+        st.set(keys::PAUSE_DOWNLOADS, &false).unwrap();
+        st.set(keys::LIST, &vec!["a.exe", "A.exe", "b.exe"])
+            .unwrap();
+        st.set(keys::EXCLUDE, &vec!["x.exe"]).unwrap();
+        let c = Config::load(&st);
+        assert_eq!(c.mode, Mode::Off);
+        assert!(!c.pause_downloads);
+        assert_eq!(c.games, vec!["a.exe".to_string(), "b.exe".to_string()]);
+        assert_eq!(c.excluded, vec!["x.exe".to_string()]);
+    }
+}

@@ -509,6 +509,7 @@ impl Engine {
             e.set_loudness(stream.loudness_db);
         }
         std::thread::spawn(move || {
+            crate::realtime::raise_producer_thread();
             let result = TrackSource::open_with_reader(
                 client, stream, rewriter, device, start_ms, opts, entry, reader,
             );
@@ -568,6 +569,7 @@ impl Engine {
             stream.clone(),
         );
         std::thread::spawn(move || {
+            crate::realtime::raise_producer_thread();
             let reader = RangeReader::prime(client, request, rewriter, entry).ok();
             let _ = tx.send((token, reader));
         });

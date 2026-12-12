@@ -997,6 +997,12 @@ impl Controller {
             AppCommand::PauseDownloads(t) => self.with_downloads(|d| d.pause(t.as_ref())),
             AppCommand::ResumeDownloads(t) => self.with_downloads(|d| d.resume(t.as_ref())),
             AppCommand::CancelDownload(t) => self.with_downloads(|d| d.cancel(&t)),
+            AppCommand::HoldDownloads(on) => {
+                // Silent: game mode must not raise a toast when downloads are unavailable.
+                if let Some(d) = &self.downloads {
+                    d.hold(on);
+                }
+            }
             AppCommand::EnforceCacheLimit => {
                 if let Some(m) = &self.media {
                     m.enforce_limit();
