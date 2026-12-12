@@ -384,6 +384,9 @@ fn relaunch_software() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
+    #[cfg(windows)]
+    system::release_single_instance();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     args.push(SOFTWARE_FALLBACK_FLAG.into());
     std::process::Command::new(exe).args(args).spawn().is_ok()
@@ -427,6 +430,13 @@ fn main() {
         &update_dir,
     );
 
+    #[cfg(windows)]
+    {
+        let custom_dir = std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty());
+        if !system::single_instance(custom_dir) {
+            return;
+        }
+    }
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
     let dirs = resolve_dirs();
 
@@ -517,6 +527,8 @@ fn main() {
             }))
         });
     }
+    #[cfg(windows)]
+    let store_for_system = store.clone();
     start_core(store, volume, dirs.ytmusic.clone());
 
     if store_error {
@@ -531,7 +543,10 @@ fn main() {
         with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
     }
     #[cfg(windows)]
-    system::prepare(dirs.images);
+    {
+        system::prepare(dirs.images, &store_for_system, &store_tx);
+        system::restore_window(ui.window(), &store_for_system);
+    }
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
@@ -547,7 +562,10 @@ fn main() {
 
     let run = ui.run();
     #[cfg(windows)]
-    system::shutdown();
+    {
+        system::save_window(&store_for_system);
+        system::shutdown();
+    }
     on_exit();
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));

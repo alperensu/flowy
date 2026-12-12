@@ -1,16 +1,22 @@
 //! Windows kabuğu ile oynatma denetleyicisi arasındaki bağlantı.
 
 mod media_controls;
+mod placement;
+mod shell;
+mod single;
 mod taskbar;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use flowy_app::{warn, window::win32_hwnd};
+use crossbeam_channel::Sender;
+use flowy_app::{StoreJob, keys, warn, window::win32_hwnd};
 use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, NowPlaying, track_key};
+use flowy_store::Store;
 
 use media_controls::{Apartment, MediaControls};
+use shell::Shell;
 use taskbar::Taskbar;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -45,6 +51,8 @@ enum Action {
 struct Integration {
     media: Option<MediaControls>,
     taskbar: Option<Taskbar>,
+    shell: Option<Shell>,
+    persist: Option<Sender<StoreJob>>,
     handle: Option<ControllerHandle>,
     now: Option<NowPlaying>,
     position: u64,
@@ -66,13 +74,53 @@ fn with_integration(f: impl FnOnce(&mut Integration)) {
     });
 }
 
-pub(super) fn prepare(images: PathBuf) {
+/// Ayarları okur (tepsiye küçült, genel kısayollar) ve entegrasyonu hazırlar.
+pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
+    flowy_app::window::set_close_to_tray(store.get(keys::CLOSE_TO_TRAY).unwrap_or(false));
+    flowy_app::window::set_global_hotkeys(store.get(keys::GLOBAL_HOTKEYS).unwrap_or(false));
+    shell::set_notice_shown(store.get(keys::TRAY_NOTICE_SHOWN).unwrap_or(false));
+    flowy_app::window::set_hotkeys_listener(Box::new(|on| {
+        with_integration(|integration| {
+            if let Some(shell) = &mut integration.shell {
+                shell.set_hotkeys(on);
+            }
+        });
+    }));
     INTEGRATION.with_borrow_mut(|slot| {
         *slot = Some(Integration {
             images,
+            persist: Some(tx.clone()),
             ..Integration::default()
         });
     });
+}
+
+/// Tek örnek kilidi. `false` dönerse ilk örnek öne getirildi, bu süreç çıkmalı.
+pub(super) fn single_instance(data_dir_override: bool) -> bool {
+    !single::enforce(data_dir_override) || single::acquire()
+}
+
+/// Kendini yeniden başlatmadan önce kilidi bırakır.
+pub(super) fn release_single_instance() {
+    single::release();
+}
+
+/// Gösterimden önce kayıtlı pencere konumunu/boyutunu uygular.
+pub(super) fn restore_window(window: &slint::Window, store: &Store) {
+    placement::restore(window, store);
+}
+
+/// Çıkışta pencere konumunu/boyutunu kaydeder.
+pub(super) fn save_window(store: &Store) {
+    placement::save(store);
+}
+
+fn persist_bool(tx: &Sender<StoreJob>, key: &'static str, value: bool) {
+    let _ = tx.send(Box::new(move |st: &Store| {
+        if let Err(e) = st.set(key, &value) {
+            warn(format!("ayar kaydedilemedi ({key}): {e:#}"));
+        }
+    }));
 }
 
 pub(super) fn attach(window: &slint::Window) {
@@ -81,6 +129,9 @@ pub(super) fn attach(window: &slint::Window) {
         return;
     };
     with_integration(|integration| {
+        let mut shell = Shell::new(hwnd);
+        shell.set_hotkeys(flowy_app::window::global_hotkeys());
+        integration.shell = Some(shell);
         match Apartment::enter() {
             Ok(apartment) => integration.apartment = Some(apartment),
             Err(e) => {
@@ -148,6 +199,30 @@ impl Integration {
         })
     }
 
+    fn tray_state(&self) -> (bool, bool) {
+        let playing = self.buttons() == Buttons::Pause;
+        (playing, self.buttons() != Buttons::Disabled)
+    }
+
+    fn readd_tray(&mut self) {
+        if let Some(shell) = &mut self.shell {
+            shell.readd_tray();
+        }
+    }
+
+    fn publish_tooltip(&mut self) {
+        let tip = match self.now.as_ref().and_then(|n| n.track.as_ref()) {
+            Some(t) => {
+                let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
+                flowy_app::window::tray_tooltip(&artists, &t.title)
+            }
+            None => "Flowy".to_string(),
+        };
+        if let Some(shell) = &mut self.shell {
+            shell.set_tooltip(&tip);
+        }
+    }
+
     fn command(&self, action: Action) {
         let Some(handle) = &self.handle else { return };
         let buttons = self.buttons();
@@ -185,6 +260,7 @@ impl Integration {
             let before_buttons = self.buttons();
             self.now = Some(now.clone());
             self.publish_now();
+            self.publish_tooltip();
             if before_buttons != self.buttons() {
                 self.refresh_taskbar();
             }

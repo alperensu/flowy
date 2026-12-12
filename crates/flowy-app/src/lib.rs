@@ -22,6 +22,14 @@ pub mod keys {
     pub const VOLUME: &str = "player.volume";
     /// `bool`: OpenGL bu makinede başlatılamadı; software çizim kalıcı olarak kullanılır.
     pub const GL_FAILED: &str = "ui.gl_failed";
+    /// `bool` (varsayılan kapalı): pencereyi kapatınca tepsiye küçült.
+    pub const CLOSE_TO_TRAY: &str = "ui.close_to_tray";
+    /// `bool` (varsayılan kapalı): uygulama odakta değilken de çalışan genel kısayollar.
+    pub const GLOBAL_HOTKEYS: &str = "ui.global_hotkeys";
+    /// `bool`: "tepsiye küçültüldü" bildirimi bir kez gösterildi.
+    pub const TRAY_NOTICE_SHOWN: &str = "ui.tray_notice_shown";
+    /// `window::WindowState` (JSON): son pencere konumu, boyutu ve büyütülmüş durumu.
+    pub const WINDOW_STATE: &str = "ui.window_state";
 }
 
 /// `Store` iş parçacığında sırayla çalışan iş.
