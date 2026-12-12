@@ -34,6 +34,7 @@ fn track() -> Track {
         duration_ms: Some(180_000),
         thumbnails: vec![thumb(60), thumb(120), thumb(544)],
         explicit: false,
+        view_count: None,
     }
 }
 
@@ -43,6 +44,23 @@ fn track_roundtrips_json() {
     let json = serde_json::to_string(&t).unwrap();
     let back: Track = serde_json::from_str(&json).unwrap();
     assert_eq!(t, back);
+}
+
+#[test]
+fn view_count_is_optional_and_omitted_when_unknown() {
+    let mut t = track();
+    assert_eq!(t.view_count, None);
+    assert!(!serde_json::to_string(&t).unwrap().contains("view_count"));
+    // Saved queues from older versions have no such field.
+    let mut json: serde_json::Value = serde_json::to_value(&t).unwrap();
+    json.as_object_mut().unwrap().remove("view_count");
+    assert_eq!(
+        serde_json::from_value::<Track>(json).unwrap().view_count,
+        None
+    );
+    t.view_count = Some(42);
+    let back: Track = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+    assert_eq!(back.view_count, Some(42));
 }
 
 #[test]

@@ -63,6 +63,7 @@ mod tests {
             duration_ms: None,
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         }
     }
 

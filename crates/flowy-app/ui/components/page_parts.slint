@@ -1,5 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
-import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState, DetailState } from "../state.slint";
+import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
@@ -237,7 +237,7 @@ export component SkeletonCard inherits Rectangle {
 }
 
 // Parıltılı yer tutucu çubuk.
-component SkeletonBar inherits Rectangle {
+export component SkeletonBar inherits Rectangle {
     border-radius: Math.min(self.height / 2, 8px);
     background: #ffffff0d;
     clip: true;
@@ -245,6 +245,45 @@ component SkeletonBar inherits Rectangle {
         x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
         width: parent.width * 0.6;
         background: @linear-gradient(90deg, #ffffff00 0%, #ffffff0f 50%, #ffffff00 100%);
+    }
+}
+
+// Sanatçı sayfası dinleyici çipi: etiket üstte, değer altta; yüklenirken iskelet çubuk.
+export component StatPill inherits Rectangle {
+    in property <StatChip> chip;
+    height: 56px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    max-width: 260px;
+    border-radius: Theme.r-card;
+    background: #ffffff0f;
+    accessible-role: text;
+    accessible-label: root.chip.label + ": " + (root.chip.loading ? "yükleniyor" : root.chip.value);
+
+    VerticalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-top: Theme.sp-8;
+        padding-bottom: Theme.sp-8;
+        spacing: 2px;
+        alignment: center;
+        Text {
+            text: root.chip.label;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        if root.chip.loading: SkeletonBar {
+            width: 64px;
+            height: 14px;
+        }
+        if !root.chip.loading: Text {
+            text: root.chip.value;
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
     }
 }
 
@@ -442,6 +481,7 @@ export component TableHeader inherits Rectangle {
     in property <bool> show-album: true;
     in property <bool> show-number: true;
     in property <bool> show-art: true;
+    in property <bool> show-plays: false;
     height: 32px;
 
     HorizontalLayout {
@@ -483,6 +523,14 @@ export component TableHeader inherits Rectangle {
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
+        }
+        if root.show-plays: Text {
+            width: 64px;
+            text: "Dinlenme";
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
         }
         Rectangle { width: 32px; }
         Rectangle {
@@ -535,6 +583,7 @@ export component TrackTableRow inherits Rectangle {
     in property <int> count;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
+    in property <bool> show-plays: false;
     in property <bool> selectable;
     in property <bool> selected;
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
@@ -712,6 +761,16 @@ export component TrackTableRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
+        }
+
+        if root.show-plays: Text {
+            width: 64px;
+            text: root.track.plays;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
         }
 
         Rectangle {

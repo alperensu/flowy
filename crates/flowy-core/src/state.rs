@@ -1,5 +1,7 @@
 //! Command and event types spoken between the UI and the core.
 
+use std::time::Instant;
+
 use flowy_audio::{EqSettings, PlaybackState};
 use flowy_plugin_api::{Lyrics, Track};
 use flowy_store::{CollectionKind, DownloadState};
@@ -228,6 +230,13 @@ pub enum CoreEvent {
     /// Equalizer, skip-silence and sleep-fade settings; sent after every change and on
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),
+    /// A listen counted in the local history and may be reported to the Flowy-wide listen
+    /// counter. `prepared_at` lets the sender discard events after a change in consent.
+    ListenCounted {
+        artist_id: String,
+        track_id: Option<String>,
+        prepared_at: Instant,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

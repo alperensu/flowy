@@ -1,0 +1,7 @@
+{
+  "name": "flowy-sayac",
+  "private": true,
+  "type": "module",
+  "main": "worker.test.mjs",
+  "scripts": { "test": "node --test services/sayac" }
+}

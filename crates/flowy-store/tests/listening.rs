@@ -118,6 +118,43 @@ fn rec(s: &Store, ev: E) -> bool {
 const NOW: fn() -> i64 = || utc(2026, 12, 12, 12, 0);
 
 #[test]
+fn artist_page_counts_recent_plays_and_ranks_all_retained_tracks() {
+    let (s, _) = store_at(NOW());
+    let artist = "Örnek";
+    let mut other = e("other", artist, MIN, NOW() - DAY);
+    other.artists[0].0 = Some("other-id".into());
+    assert!(rec(&s, other));
+    let mut match_by_id = e("recent", "Yeni ad", MIN, NOW() - DAY);
+    match_by_id.artists[0].0 = Some("artist-id".into());
+    match_by_id.artists.push((None, artist.into()));
+    assert!(rec(&s, match_by_id));
+    assert!(rec(&s, e("skip", artist, 10_000, NOW() - 2 * DAY)));
+    for days in [40, 41] {
+        assert!(rec(&s, e("old", artist, MIN, NOW() - days * DAY)));
+    }
+    // Older than retention: only listen_artist_first remembers this credit.
+    let first = utc(2018, 1, 1, 22, 30);
+    s.import_listen_events(
+        [e("expired", artist, MIN, first).build()],
+        180,
+        |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let stats = s
+        .artist_listening_stats("ytmusic", "artist-id", artist, 180)
+        .unwrap();
+    assert_eq!(stats.plays_last_30_days, 1);
+    assert_eq!(stats.top_track.as_deref(), Some("Şarkı old"));
+    assert_eq!(stats.first_listen, Some(date(2018, 1, 2)));
+    assert_eq!(
+        s.artist_listening_stats("ytmusic", "missing", "Yok", 180)
+            .unwrap(),
+        Default::default()
+    );
+}
+
+#[test]
 fn counting_rules_skip_rate_and_min_length() {
     let (s, _) = store_at(NOW());
     let t = utc(2026, 12, 10, 10, 0);

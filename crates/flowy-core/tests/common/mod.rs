@@ -26,6 +26,7 @@ pub fn track_by(id: &str, artist: &str) -> Track {
         duration_ms: Some(100_000),
         thumbnails: vec![],
         explicit: false,
+        view_count: None,
     }
 }
 

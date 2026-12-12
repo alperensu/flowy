@@ -11,5 +11,6 @@ pub fn track(id: &str) -> Track {
         duration_ms: Some(1000),
         thumbnails: vec![],
         explicit: false,
+        view_count: None,
     }
 }

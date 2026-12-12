@@ -5,6 +5,8 @@
 //! No network access happens until [`Importer::inspect`] or [`Importer::import`] is
 //! called. Spotify requests go only to `https://open.spotify.com`.
 
+pub mod artist_stats;
+pub mod counter;
 mod error;
 pub mod http;
 pub mod link;
@@ -880,6 +882,7 @@ mod tests {
             duration_ms: Some(secs * 1000),
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         }
     }
 

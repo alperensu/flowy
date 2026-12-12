@@ -681,6 +681,7 @@ mod tests {
             duration_ms: None,
             thumbnails: vec![],
             explicit: false,
+            view_count: None,
         };
         let first = track("ytmusic", "a", "İlk");
         let other = track("other", "a", "Başka");

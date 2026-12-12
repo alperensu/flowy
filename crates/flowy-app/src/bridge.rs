@@ -928,6 +928,12 @@ impl Shell {
             CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
             // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
             CoreEvent::AudioSettings(_) => {}
+            // Flowy dinlenme sayacı: izin sürüyorsa arka planda gönderilir.
+            CoreEvent::ListenCounted {
+                artist_id,
+                track_id,
+                prepared_at,
+            } => flowy_import::counter::submit(&artist_id, track_id.as_deref(), prepared_at),
         }
     }
 

@@ -372,6 +372,7 @@ fn track(kind: &str, item: &Value) -> Option<Track> {
         duration_ms: duration(item),
         thumbnails: thumbnails(item),
         explicit: false,
+        view_count: None,
     })
 }
 

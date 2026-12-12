@@ -14,11 +14,12 @@ use std::time::Duration;
 use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
+use flowy_import::counter::{self, CounterPermit};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
-use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
+use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{ShelfVm, dedup_recent, home_shelves};
 use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
@@ -46,9 +47,9 @@ use crate::prefs::{ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::window::{Backdrop, BackdropResult};
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
-    MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
-    Shelf, StoreJob, TrackRow, keys, warn,
+    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackState, HomeState,
+    LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem, PaletteState, SearchState,
+    Settings, SettingsState, Shelf, StatChip, StoreJob, TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -108,6 +109,7 @@ enum DialogCtx {
     },
     ClearStats,
     ResetSettings,
+    CounterConsent,
 }
 
 struct LocalPlaylistView {
@@ -219,6 +221,8 @@ pub struct PagesCtl {
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
+    /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
+    artist_stats: ArtistStatsVm,
     detail_source: Option<QueueSource>,
     /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
     now_source: Option<QueueSource>,
@@ -232,6 +236,13 @@ pub struct PagesCtl {
     detail_waiting: bool,
     menu: Option<MenuCtx>,
     dialog: Option<DialogCtx>,
+    prompt_timer: slint::Timer,
+    session_start: std::time::Instant,
+    feedback_form: FeedbackForm,
+    counter_private: bool,
+    now_stats_gen: u64,
+    now_mine: Option<u64>,
+    prompt_job: bool,
     lib_folder: Option<i64>,
     now_track: Option<Track>,
     now_key: String,
@@ -286,6 +297,56 @@ fn toast(msg: &'static str) {
 
 fn toast_owned(msg: String) {
     post(move |sh| sh.show_toast(&msg));
+}
+
+fn spotify_cache_key(channel_id: &str) -> String {
+    format!("artist-stats:spotify:{channel_id}")
+}
+
+#[derive(Default)]
+struct FeedbackForm {
+    generation: u64,
+    prompt: Option<bool>,
+}
+
+impl FeedbackForm {
+    fn open(&mut self, prompt: bool) {
+        self.generation += 1;
+        self.prompt = Some(prompt);
+    }
+
+    fn close(&mut self) -> bool {
+        self.prompt.take().unwrap_or(false)
+    }
+
+    fn request_id(&self) -> Option<u64> {
+        self.prompt.map(|_| self.generation)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn feedback_result_only_matches_the_form_that_submitted_it() {
+    let mut form = FeedbackForm::default();
+    form.open(false);
+    let first = form.request_id();
+    assert!(first.is_some());
+    assert!(!form.close());
+    assert_eq!(form.request_id(), None);
+
+    form.open(true);
+    let second = form.request_id();
+    assert_ne!(second, first);
+    assert!(form.close());
+    assert_eq!(form.request_id(), None);
+}
+
+fn song_cache_key(video_id: &str) -> String {
+    format!("song-stats:flowy:{video_id}")
+}
+
+fn flowy_cache_key(channel_id: &str) -> String {
+    format!("artist-stats:flowy:{channel_id}")
 }
 
 fn vec_model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -421,7 +482,10 @@ impl PagesCtl {
         store_tx: Sender<StoreJob>,
         images_dir: PathBuf,
         art_cache_bytes: usize,
+        counter_enabled: bool,
     ) {
+        ui.global::<SettingsState>().set_counter(counter_enabled);
+        counter::set_allowed(counter_enabled);
         let ctl = PagesCtl {
             ui: ui.as_weak(),
             meta: None,
@@ -456,6 +520,7 @@ impl PagesCtl {
             home_remote: Vec::new(),
             home_recent_keys: Vec::new(),
             detail_cache: VecDeque::new(),
+            artist_stats: ArtistStatsVm::default(),
             detail_art_url: String::new(),
             detail_source: None,
             now_source: None,
@@ -467,6 +532,13 @@ impl PagesCtl {
             detail_waiting: false,
             menu: None,
             dialog: None,
+            prompt_timer: slint::Timer::default(),
+            session_start: std::time::Instant::now(),
+            feedback_form: FeedbackForm::default(),
+            counter_private: false,
+            now_stats_gen: 0,
+            now_mine: None,
+            prompt_job: false,
             lib_folder: None,
             now_track: None,
             now_key: String::new(),
@@ -489,6 +561,7 @@ impl PagesCtl {
             p.load_liked();
             p.load_settings();
             p.route_changed();
+            p.start_prompt_timer();
         });
     }
 
@@ -1501,6 +1574,9 @@ impl PagesCtl {
         d.set_title(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
         d.set_shelves(vec_model(Vec::new()));
+        self.artist_stats = ArtistStatsVm::default();
+        d.set_audience(vec_model(Vec::new()));
+        d.set_personal(vec_model(Vec::new()));
         if page == Page::Playlist {
             match PlaylistRoute::parse(id) {
                 Some(PlaylistRoute::Liked) => {
@@ -1709,15 +1785,21 @@ impl PagesCtl {
         }
         d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
+        let artist_title = vm.title.clone();
         d.set_eyebrow(vm.eyebrow.into());
         d.set_title(super::ui_text(&vm.title));
         d.set_subtitle(super::ui_text(&vm.subtitle));
         d.set_meta(vm.meta.into());
         d.set_artist_id(vm.artist_id.into());
         d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
+        d.set_has_plays(vm.tracks.iter().any(|t| t.view_count.is_some()));
         d.set_tracks(vec_model(rows));
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
+        if page == Page::Artist {
+            let top_titles: Vec<String> = vm.tracks.iter().map(|t| t.title.clone()).collect();
+            self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
+        }
         self.lists.insert("detail", vm.tracks);
         self.sync_source_active();
         self.detail_art_url = vm.art_url.clone();
@@ -1730,6 +1812,161 @@ impl PagesCtl {
                 t.request(&k.0, k.1);
             }
         }
+    }
+
+    // --- Sanatçı dinleyici sayıları ---
+
+    fn publish_artist_stats(&self) {
+        let Some(ui) = self.ui() else { return };
+        let model = |chips: Vec<ChipVm>| {
+            vec_model(
+                chips
+                    .into_iter()
+                    .map(|c| StatChip {
+                        label: c.label.into(),
+                        loading: c.value.is_none(),
+                        value: c.value.unwrap_or_default().into(),
+                    })
+                    .collect(),
+            )
+        };
+        let (audience, personal) = self.artist_stats.chips();
+        let d = ui.global::<DetailState>();
+        d.set_audience(model(audience));
+        d.set_personal(model(personal));
+    }
+
+    fn artist_stats_current(&self, seq: u64) -> bool {
+        seq == self.route_gen && self.route.0 == Page::Artist
+    }
+
+    /// Sayfa çizildikten sonra: yerel sayılar ve önbellek Store iş parçacığında, ağ sayıları
+    /// arka planda. Hiçbiri sayfayı beklemez; çevrimdışıyken ağa gidilmez ("—").
+    fn start_artist_stats(
+        &mut self,
+        channel_id: &str,
+        name: String,
+        subscribers: Option<u64>,
+        top_titles: Vec<String>,
+    ) {
+        let seq = self.route_gen;
+        self.artist_stats = ArtistStatsVm {
+            youtube_subscribers: subscribers,
+            ..Default::default()
+        };
+        self.publish_artist_stats();
+        // No third-party request while offline or in a private session.
+        let private = self
+            .ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_private_session());
+        let offline = private || self.handle.as_ref().is_some_and(|h| h.known_offline());
+        let id = channel_id.to_string();
+        let permit = counter::permit();
+        self.store(move |st| {
+            let personal = st
+                .artist_listening_stats(
+                    flowy_ytmusic::PROVIDER_ID,
+                    &id,
+                    &name,
+                    flowy_store::local_utc_offset_min(),
+                )
+                .unwrap_or_default();
+            let cached = |key: String| st.cache_get(&key).map(|v| v.parse::<u64>().ok());
+            let spotify = cached(spotify_cache_key(&id));
+            // The Flowy counter is only contacted after the user agreed.
+            let flowy = if permit.is_some() {
+                cached(flowy_cache_key(&id))
+            } else {
+                Some(None)
+            };
+            post_pages(move |p| {
+                p.artist_stats_loaded(
+                    seq, id, name, top_titles, personal, spotify, flowy, offline, permit,
+                )
+            });
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn artist_stats_loaded(
+        &mut self,
+        seq: u64,
+        id: String,
+        name: String,
+        top_titles: Vec<String>,
+        personal: flowy_store::ArtistListeningStats,
+        spotify: Option<Option<u64>>,
+        flowy: Option<Option<u64>>,
+        offline: bool,
+        permit: Option<CounterPermit>,
+    ) {
+        if !self.artist_stats_current(seq) {
+            return;
+        }
+        self.artist_stats.personal = Some(personal);
+        self.artist_stats.spotify = spotify;
+        let permit = permit.filter(|p| p.is_current() && counter::is_channel_id(&id));
+        self.artist_stats.flowy_month = if permit.is_some() { flowy } else { Some(None) };
+        let meta = self.meta.clone().filter(|_| !offline);
+        let Some(meta) = meta else {
+            self.artist_stats.spotify.get_or_insert(None);
+            self.artist_stats.flowy_month.get_or_insert(None);
+            self.publish_artist_stats();
+            return;
+        };
+        self.publish_artist_stats();
+        if self.artist_stats.spotify.is_none() {
+            let id = id.clone();
+            meta.spawn(async move {
+                let res =
+                    flowy_import::artist_stats::spotify_monthly_listeners(&name, &id, &top_titles)
+                        .await;
+                post_pages(move |p| p.artist_stat_fetched(seq, &id, true, res.ok()));
+            });
+        }
+        if self.artist_stats.flowy_month.is_none()
+            && let Some(permit) = permit
+        {
+            meta.spawn(async move {
+                let res = counter::month_count(&permit, &id).await;
+                post_pages(move |p| {
+                    if permit.is_current() {
+                        p.artist_stat_fetched(seq, &id, false, res.ok());
+                    }
+                });
+            });
+        }
+    }
+
+    /// `result`: `None` = request failed (not cached), `Some(None)` = no trustworthy number.
+    fn artist_stat_fetched(
+        &mut self,
+        seq: u64,
+        id: &str,
+        spotify: bool,
+        result: Option<Option<u64>>,
+    ) {
+        if let Some(count) = result {
+            let (key, ttl) = if spotify {
+                (spotify_cache_key(id), 24 * 3600)
+            } else {
+                (flowy_cache_key(id), 600)
+            };
+            let value = count.map_or_else(|| "-".to_string(), |n| n.to_string());
+            self.store(move |st| {
+                let _ = st.cache_put(&key, &value, ttl);
+            });
+        }
+        if !self.artist_stats_current(seq) {
+            return;
+        }
+        let slot = if spotify {
+            &mut self.artist_stats.spotify
+        } else {
+            &mut self.artist_stats.flowy_month
+        };
+        *slot = Some(result.flatten());
+        self.publish_artist_stats();
     }
 
     /// Detay sayfası şu an çalan kaynağı mı gösteriyor: "Çal" düğmesi duraklat/devam olur.
@@ -2355,9 +2592,292 @@ impl PagesCtl {
         d.set_input(input);
         d.set_text(super::safe_text(text, 100).into());
         d.set_confirm_label(confirm.into());
+        d.set_cancel_label("Vazgeç".into());
         d.set_destructive(destructive);
         d.set_open(true);
         self.dialog = Some(ctx);
+    }
+
+    /// Vazgeç / Esc / arka plan: sayaç onayında bu "Hayır" demektir.
+    fn dialog_cancel(&mut self) {
+        if matches!(self.dialog, Some(DialogCtx::CounterConsent)) {
+            self.answer_counter_consent(false);
+        }
+        self.dialog_close();
+    }
+
+    fn answer_counter_consent(&mut self, yes: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_counter(yes);
+        }
+        self.update_counter_access(yes);
+        self.persist(flowy_store::COUNTER_ENABLED_KEY, yes);
+        self.persist(flowy_store::COUNTER_ASKED_KEY, true);
+    }
+
+    fn update_counter_access(&mut self, enabled: bool) {
+        let allowed = enabled && !self.counter_private;
+        counter::set_allowed(allowed);
+        if !allowed {
+            self.publish_now_stats(
+                self.now_track.as_ref().and_then(|t| t.view_count),
+                None,
+                false,
+            );
+            if self.route.0 == Page::Artist {
+                self.artist_stats.flowy_month = Some(None);
+                self.publish_artist_stats();
+            }
+        }
+    }
+
+    /// Başka bir pencere ya da menü açıkken soru gösterilmez.
+    fn modal_open(&self) -> bool {
+        let Some(ui) = self.ui() else { return true };
+        self.dialog.is_some()
+            || ui.global::<DialogState>().get_open()
+            || ui.global::<PaletteState>().get_open()
+            || ui.global::<MenuState>().get_open()
+            || ui.global::<FeedbackState>().get_open()
+            || ui.global::<crate::ImportState>().get_open()
+    }
+
+    /// Açılıştan kısa süre sonra ve sonra dakikada bir: gösterilecek tek seferlik soru var mı.
+    fn start_prompt_timer(&self) {
+        self.prompt_timer
+            .start(slint::TimerMode::Repeated, Duration::from_secs(20), || {
+                with_pages(|p| p.prompt_tick())
+            });
+    }
+
+    fn prompt_tick(&mut self) {
+        if self.prompt_job || self.modal_open() {
+            return;
+        }
+        self.prompt_job = true;
+        self.refresh_feedback_offline();
+        let age = self.session_start.elapsed();
+        self.store(move |st| {
+            let now = flowy_store::unix_now_ms() / 1000;
+            let prompt = super::prompts::next_prompt(st, now, age);
+            post_pages(move |p| {
+                p.prompt_job = false;
+                p.prompt_decided(prompt);
+            });
+        });
+    }
+
+    fn prompt_decided(&mut self, prompt: super::prompts::Prompt) {
+        use super::prompts::Prompt;
+        if self.modal_open() {
+            return;
+        }
+        match prompt {
+            Prompt::None => {}
+            Prompt::Feedback => self.open_feedback(true),
+            Prompt::CounterConsent => {
+                self.open_dialog(
+                    DialogCtx::CounterConsent,
+                    "Flowy dinlenme sayacına katkıda bulunmak ister misin?",
+                    "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin.",
+                    false,
+                    "",
+                    "Evet, katıl",
+                    false,
+                );
+                if let Some(ui) = self.ui() {
+                    ui.global::<DialogState>().set_cancel_label("Hayır".into());
+                }
+            }
+        }
+    }
+
+    // --- Çalan şarkının dinlenme sayıları ---
+
+    /// "YouTube · Flowy · Sen" satırı: YouTube sayısı şarkıyla gelir, kişisel sayı yerel
+    /// geçmişten, Flowy sayısı onaydan sonra ve yalnız çevrimiçi/gizli olmayan oturumda ağdan.
+    fn start_now_stats(&mut self, track: Option<&Track>) {
+        self.now_stats_gen += 1;
+        let gen_ = self.now_stats_gen;
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_stats_loading(false);
+        let Some(t) = track else {
+            n.set_stats_line(SharedString::new());
+            return;
+        };
+        let youtube = t.view_count;
+        n.set_stats_line(super::detail::now_stats_line(youtube, None, None).into());
+        let (provider, id) = (t.provider.clone(), t.id.clone());
+        let permit = if counter::is_video_id(&id) {
+            counter::permit()
+        } else {
+            None
+        };
+        self.store(move |st| {
+            let mine = st
+                .track_play_counts(&provider, std::slice::from_ref(&id))
+                .ok()
+                .and_then(|m| m.get(&id).copied());
+            // Without the user's consent the Flowy counter is never contacted.
+            let cached = permit
+                .is_some()
+                .then(|| st.cache_get(&song_cache_key(&id)))
+                .flatten()
+                .map(|v| v.parse::<u64>().ok());
+            post_pages(move |p| {
+                p.now_stats_loaded(gen_, id, youtube, mine, permit, cached);
+            });
+        });
+    }
+
+    fn now_stats_loaded(
+        &mut self,
+        gen_: u64,
+        id: String,
+        youtube: Option<u64>,
+        mine: Option<u64>,
+        permit: Option<CounterPermit>,
+        cached: Option<Option<u64>>,
+    ) {
+        if gen_ != self.now_stats_gen {
+            return;
+        }
+        self.now_mine = mine;
+        let permit = permit.filter(CounterPermit::is_current);
+        self.publish_now_stats(youtube, permit.as_ref().and(cached.flatten()), false);
+        let Some(permit) = permit else { return };
+        if cached.is_some() || self.handle.as_ref().is_some_and(|h| h.known_offline()) {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        self.publish_now_stats(youtube, None, true);
+        meta.spawn(async move {
+            let res = counter::song_counts(&permit, std::slice::from_ref(&id)).await;
+            // Songs without any listen are absent: that is a known zero.
+            let total = res.ok().map(|m| m.get(&id).map_or(0, |c| c.total));
+            post_pages(move |p| {
+                if permit.is_current() {
+                    p.now_stats_fetched(gen_, id, youtube, total);
+                }
+            });
+        });
+    }
+
+    fn now_stats_fetched(
+        &mut self,
+        gen_: u64,
+        id: String,
+        youtube: Option<u64>,
+        total: Option<u64>,
+    ) {
+        if let Some(n) = total {
+            let key = song_cache_key(&id);
+            self.store(move |st| {
+                let _ = st.cache_put(&key, &n.to_string(), 600);
+            });
+        }
+        if gen_ != self.now_stats_gen {
+            return;
+        }
+        self.publish_now_stats(youtube, total, false);
+    }
+
+    fn publish_now_stats(&self, youtube: Option<u64>, flowy: Option<u64>, loading: bool) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_stats_loading(loading);
+        n.set_stats_line(super::detail::now_stats_line(youtube, flowy, self.now_mine).into());
+    }
+
+    // --- Geri bildirim ---
+
+    fn refresh_feedback_offline(&self) {
+        let offline = self.handle.as_ref().is_some_and(|h| h.known_offline());
+        if let Some(ui) = self.ui() {
+            let f = ui.global::<FeedbackState>();
+            if f.get_offline() != offline {
+                f.set_offline(offline);
+            }
+        }
+    }
+
+    fn open_feedback(&mut self, prompt: bool) {
+        self.refresh_feedback_offline();
+        let Some(ui) = self.ui() else { return };
+        let f = ui.global::<FeedbackState>();
+        f.set_rating(0);
+        f.set_text(SharedString::new());
+        f.set_sending(false);
+        f.set_prompt(prompt);
+        self.feedback_form.open(prompt);
+        f.set_open(true);
+    }
+
+    fn close_feedback(&mut self) {
+        if let Some(ui) = self.ui() {
+            let f = ui.global::<FeedbackState>();
+            f.set_open(false);
+            f.set_sending(false);
+        }
+    }
+
+    /// Sorudan kapatma ("Daha sonra", Esc, arka plan): 30 gün sonra yeniden sorulur.
+    fn feedback_dismiss(&mut self, outcome: super::prompts::Outcome) {
+        if self.feedback_form.close() {
+            self.store(move |st| {
+                super::prompts::record_outcome(st, outcome, flowy_store::unix_now_ms() / 1000);
+            });
+        }
+        self.close_feedback();
+    }
+
+    fn feedback_submit(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let Some(request_id) = self.feedback_form.request_id() else {
+            return;
+        };
+        let f = ui.global::<FeedbackState>();
+        let rating = f.get_rating();
+        if !super::prompts::can_submit(rating, f.get_offline(), f.get_sending()) {
+            return;
+        }
+        let text = super::safe_text(&f.get_text(), flowy_import::counter::FEEDBACK_TEXT_MAX);
+        f.set_sending(true);
+        // Kullanıcının açık eylemi: gizli oturum ve sayaç ayarından bağımsız. Tek seferlik,
+        // kuyruğa alınmaz ve yeniden denenmez.
+        std::thread::spawn(move || {
+            let sent = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| ())
+                .and_then(|rt| {
+                    rt.block_on(flowy_import::counter::send_feedback(
+                        rating as u8,
+                        &text,
+                        env!("CARGO_PKG_VERSION"),
+                    ))
+                    .map_err(|_| ())
+                });
+            post_pages(move |p| p.feedback_sent(request_id, sent.is_ok()));
+        });
+    }
+
+    fn feedback_sent(&mut self, request_id: u64, ok: bool) {
+        if self.feedback_form.request_id() != Some(request_id) {
+            return;
+        }
+        if let Some(ui) = self.ui() {
+            ui.global::<FeedbackState>().set_sending(false);
+        }
+        if ok {
+            self.feedback_dismiss(super::prompts::Outcome::Later);
+            toast("Teşekkürler! Geri bildirimin gönderildi.");
+        } else {
+            toast("Geri bildirim gönderilemedi. Bağlantını kontrol edip yeniden dene.");
+        }
     }
 
     fn dialog_close(&mut self) {
@@ -2391,6 +2911,11 @@ impl PagesCtl {
                 self.reset_settings();
                 return;
             }
+            DialogCtx::CounterConsent => {
+                self.dialog_close();
+                self.answer_counter_consent(true);
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -2420,6 +2945,7 @@ impl PagesCtl {
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
                 DialogCtx::ClearStats
+                | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
@@ -2651,6 +3177,7 @@ impl PagesCtl {
                 if key != self.now_key {
                     self.now_key = key;
                     self.now_track = np.track.clone();
+                    self.start_now_stats(np.track.as_ref());
                     self.load_lyric_offset();
                     if np.track.is_some() {
                         self.lyrics.track_changed();
@@ -3272,7 +3799,20 @@ fn wire(ui: &AppWindow) {
 
     let dl = ui.global::<DialogState>();
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
-    dl.on_cancel(|| with_pages(|p| p.dialog_close()));
+    dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
+    let fb = ui.global::<FeedbackState>();
+    fb.on_request(|| with_pages(|p| p.open_feedback(false)));
+    fb.on_set_rating(|n| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<FeedbackState>().set_rating(n.clamp(0, 5));
+            }
+        })
+    });
+    fb.on_submit(|| with_pages(|p| p.feedback_submit()));
+    fb.on_cancel(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::Later)));
+    fb.on_later(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::Later)));
+    fb.on_never(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::NeverAgain)));
 
     let st = ui.global::<SettingsState>();
     st.on_crossfade_moved(|v| {
@@ -3367,6 +3907,10 @@ fn wire(ui: &AppWindow) {
                 }
                 toast("Oynatıcı henüz hazır değil");
                 return;
+            }
+            p.counter_private = on;
+            if let Some(ui) = p.ui() {
+                p.update_counter_access(ui.global::<SettingsState>().get_counter());
             }
             p.send(AppCommand::SetPrivateSession(on));
             toast(if on {
@@ -3495,6 +4039,7 @@ fn wire(ui: &AppWindow) {
             p.persist(flowy_store::STATS_ENABLED_KEY, on);
         })
     });
+    st.on_set_counter(|on| with_pages(|p| p.answer_counter_consent(on)));
     st.on_clear_stats(|| {
         with_pages(|p| {
             p.open_dialog(

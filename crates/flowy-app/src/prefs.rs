@@ -422,6 +422,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Aramayı kişiselleştir",
         "kişiselleştirme öneri",
     ),
+    e(
+        "counter",
+        5,
+        "Flowy dinlenme sayacına katkıda bulun",
+        "sayaç dinlenme sanatçı kimliği gizlilik paylaş katkı",
+    ),
     e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",
@@ -500,6 +506,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "gizlilik özel oturum discord scrobble gönderme",
     ),
     e("about", 9, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "feedback",
+        9,
+        "Geri bildirim gönder",
+        "geri bildirim puan yorum öneri hata şikayet",
+    ),
 ];
 
 /// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.
@@ -699,6 +711,7 @@ mod tests {
         assert!(ids("SAYDAMLIK").contains(&"transparency"));
         assert!(ids("gecis").contains(&"crossfade"));
         assert!(ids("İstatistik").contains(&"stats"));
+        assert!(ids("SAYAÇ").contains(&"counter"));
         assert!(ids("animasyon").contains(&"motion-level"));
         assert!(ids("  ").is_empty());
         assert!(ids("yokboyleayar").is_empty());

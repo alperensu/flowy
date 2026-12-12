@@ -20,6 +20,7 @@ fn track() -> Track {
         duration_ms: Some(200_400),
         thumbnails: vec![],
         explicit: false,
+        view_count: None,
     }
 }
 

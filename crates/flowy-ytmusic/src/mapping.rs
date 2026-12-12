@@ -46,6 +46,7 @@ pub fn map_track(t: &TrackItem) -> Track {
         duration_ms: t.duration.map(|s| u64::from(s) * 1000),
         thumbnails: map_thumbs(&t.cover),
         explicit: false,
+        view_count: t.view_count,
     }
 }
 
@@ -497,6 +498,7 @@ pub fn map_music_artist(a: &MusicArtist) -> Artist {
         .iter()
         .partition(|x| matches!(x.album_type, AlbumType::Single | AlbumType::Ep));
     Artist {
+        subscriber_count: a.subscriber_count,
         summary: ArtistSummary {
             provider: PROVIDER_ID.into(),
             id: a.id.clone(),

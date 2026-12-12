@@ -10,6 +10,7 @@ pub mod import;
 pub mod library;
 mod lyrics;
 mod playlist;
+mod prompts;
 pub mod search;
 pub mod settings;
 
@@ -182,6 +183,11 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
             .map(|a| ui_text(&a.name))
             .unwrap_or_default(),
         duration: t.duration_ms.map(format_ms).unwrap_or_default(),
+        plays: t
+            .view_count
+            .map(detail::compact_audience)
+            .unwrap_or_default()
+            .into(),
         explicit: t.explicit,
         liked,
         art: Image::default(),

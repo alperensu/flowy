@@ -551,6 +551,7 @@ fn start_core(
                     duration_ms: None,
                     thumbnails: Vec::new(),
                     explicit: false,
+                    view_count: None,
                 }];
                 tracks.extend(store.downloaded_tracks().unwrap_or_default());
                 handle.send(AppCommand::PlayContext {
@@ -917,6 +918,7 @@ fn main() {
         store_tx.clone(),
         dirs.images.clone(),
         prefs.perf.image_cache.ui_bytes(),
+        store.counter_enabled(),
     );
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();

@@ -55,6 +55,8 @@ export struct TrackRow {
     artists: [ArtistLink],
     album: string,
     duration: string,
+    // Herkese açık dinlenme sayısı (kompakt, ör. "1,2 Mn"); bilinmiyorsa boş.
+    plays: string,
     explicit: bool,
     liked: bool,
     art: image,
@@ -73,6 +75,13 @@ export struct CardItem {
     art-url: string,
     // Kütüphanede sabitlenmiş (kart menüsü "Sabitlemeyi kaldır" gösterir).
     pinned: bool,
+}
+
+// Sanatçı sayfasındaki dinleyici çipi: `loading` iken değer yerine iskelet gösterilir.
+export struct StatChip {
+    label: string,
+    value: string,
+    loading: bool,
 }
 
 export struct Shelf {
@@ -312,7 +321,12 @@ export global DetailState {
     in-out property <[TrackRow]> tracks;
     // Şarkılardan en az birinin albümü var (yoksa albüm sütunu gizlenir).
     in-out property <bool> has-album;
+    // Şarkılardan en az birinin dinlenme sayısı biliniyor ("Dinlenme" sütunu).
+    in-out property <bool> has-plays;
     in-out property <[Shelf]> shelves;
+    // Sanatçı sayfası: herkesin sayıları (YouTube, Spotify, Flowy) ve kullanıcının kendi sayıları.
+    in-out property <[StatChip]> audience;
+    in-out property <[StatChip]> personal;
     in-out property <bool> can-pin;
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
@@ -366,6 +380,9 @@ export global NowState {
     in-out property <bool> has-art;
     in-out property <string> album;
     in-out property <string> album-id;
+    // "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12" (yalnız bilinenler); yüklenirken iskelet.
+    in-out property <string> stats-line;
+    in-out property <bool> stats-loading;
 }
 
 export global MenuState {
@@ -388,9 +405,32 @@ export global DialogState {
     in-out property <bool> input;
     in-out property <string> text;
     in-out property <string> confirm-label: "Tamam";
+    in-out property <string> cancel-label: "Vazgeç";
     in-out property <bool> destructive;
     callback confirm(string);
     callback cancel();
+}
+
+// Geri bildirim penceresi (1-5 yıldız + isteğe bağlı metin).
+export global FeedbackState {
+    in-out property <bool> open;
+    in-out property <int> rating: 0;
+    in-out property <string> text;
+    // "Flowy deneyimin nasıl?" sorusu olarak açıldı: "Daha sonra" ve "Bir daha sorma" görünür.
+    in-out property <bool> prompt;
+    // Çevrimdışı: gönder düğmesi kapalı.
+    in-out property <bool> offline;
+    in-out property <bool> sending;
+    // Gönder düğmesi etkin mi (puan seçildi, çevrimdışı değil, gönderim sürmüyor).
+    public pure function can-send(rating: int, offline: bool, sending: bool) -> bool {
+        return rating >= 1 && rating <= 5 && !offline && !sending;
+    }
+    callback request();
+    callback set-rating(int);
+    callback submit();
+    callback cancel();
+    callback later();
+    callback never();
 }
 
 export global SettingsState {
@@ -432,6 +472,7 @@ export global SettingsState {
     // VOLUME_STEPS dizini (2/5/10)
     in-out property <int> volume-step: 1;
     in-out property <bool> stats: true;
+    in-out property <bool> counter: true;
     in-out property <string> data-dir;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
@@ -459,6 +500,7 @@ export global SettingsState {
     callback set-pause-on-mute(bool);
     callback set-volume-step(int);
     callback set-stats(bool);
+    callback set-counter(bool);
     callback clear-stats();
     callback open-data-folder();
     callback reset-settings();

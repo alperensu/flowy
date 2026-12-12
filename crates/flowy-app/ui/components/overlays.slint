@@ -1,5 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
-import { MenuState, DialogState, Pages, MenuEntry } from "../state.slint";
+import { MenuState, DialogState, FeedbackState, Pages, MenuEntry } from "../state.slint";
 import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
@@ -241,13 +241,136 @@ export component Dialog inherits Rectangle {
                     spacing: Theme.sp-8;
                     alignment: end;
                     PillButton {
-                        text: "Vazgeç";
+                        text: DialogState.cancel-label;
                         clicked => { DialogState.cancel(); }
                     }
                     PillButton {
                         text: DialogState.confirm-label;
                         primary: true;
                         clicked => { DialogState.confirm(DialogState.text); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Geri bildirim: 1-5 yıldız ve isteğe bağlı kısa metin. Esc vazgeçer.
+export component FeedbackDialog inherits Rectangle {
+    background: #00000080;
+    TouchArea {
+        clicked => { FeedbackState.cancel(); }
+    }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                FeedbackState.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        box := Rectangle {
+            width: min(440px, root.width - 64px);
+            height: col.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-radius: Theme.r-panel;
+            background: #1c1d23fa;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #00000099;
+
+            TouchArea { }
+
+            col := VerticalLayout {
+                padding: Theme.sp-24;
+                spacing: Theme.sp-16;
+                Text {
+                    text: FeedbackState.prompt ? "Flowy deneyimin nasıl?" : "Geri bildirim gönder";
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    for i in 5: Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        accessible-role: button;
+                        accessible-label: (i + 1) + " yıldız";
+                        accessible-checked: FeedbackState.rating == i + 1;
+                        accessible-action-default => { FeedbackState.set-rating(i + 1); }
+                        Text {
+                            text: "★";
+                            font-size: 30px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            color: i < FeedbackState.rating ? Theme.accent : (star-ta.has-hover ? Theme.text-2 : Theme.text-3);
+                            animate color { duration: Motion.fast; easing: Motion.ease; }
+                        }
+                        star-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { FeedbackState.set-rating(i + 1); }
+                        }
+                        KeyFocus {
+                            init => { if i == 0 { self.focus(); } }
+                            radius: 20px;
+                            activate => { FeedbackState.set-rating(i + 1); }
+                            // 1-5 doğrudan puan verir; sol/sağ ok puanı bir azaltır/artırır.
+                            other(e) => {
+                                if e.modifiers.alt || e.modifiers.control {
+                                    return reject;
+                                }
+                                if e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" {
+                                    FeedbackState.set-rating(Math.round(e.text.to-float()));
+                                    return accept;
+                                }
+                                if e.text == Key.RightArrow {
+                                    FeedbackState.set-rating(min(5, max(FeedbackState.rating, 0) + 1));
+                                    return accept;
+                                }
+                                if e.text == Key.LeftArrow {
+                                    FeedbackState.set-rating(max(1, FeedbackState.rating - 1));
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                    }
+                }
+                TextField {
+                    placeholder: "Eklemek istediklerin (isteğe bağlı)";
+                    text <=> FeedbackState.text;
+                }
+                if FeedbackState.offline: Text {
+                    text: "Çevrimdışısın. Bağlantı gelince geri bildirim gönderebilirsin.";
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: end;
+                    if FeedbackState.prompt: PillButton {
+                        text: "Bir daha sorma";
+                        clicked => { FeedbackState.never(); }
+                    }
+                    PillButton {
+                        text: FeedbackState.prompt ? "Daha sonra" : "Vazgeç";
+                        clicked => { FeedbackState.prompt ? FeedbackState.later() : FeedbackState.cancel(); }
+                    }
+                    PillButton {
+                        text: FeedbackState.sending ? "Gönderiliyor…" : "Gönder";
+                        primary: true;
+                        enabled: FeedbackState.can-send(FeedbackState.rating, FeedbackState.offline, FeedbackState.sending);
+                        clicked => { FeedbackState.submit(); }
                     }
                 }
             }

@@ -27,6 +27,45 @@ pub fn listen_complete(listened_ms: u64, duration_ms: Option<u64>) -> bool {
     listened_ms >= LISTEN_COMPLETE_MS || half
 }
 
+/// A YouTube channel id: `UC` plus 22 URL-safe base64 characters.
+pub fn is_channel_id(id: &str) -> bool {
+    id.len() == 24
+        && id.starts_with("UC")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A YouTube video id: exactly 11 URL-safe base64 characters.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// What to report to the Flowy-wide listen counter for a listen that counted in the local
+/// history: the artist's channel id and, when it is a video id, the song. `None` when nothing
+/// may be sent: no consent, private session, offline, or no artist with a channel id.
+pub fn counter_target(
+    private: bool,
+    offline: bool,
+    enabled: bool,
+    artists: &[flowy_plugin_api::ArtistRef],
+    track_id: &str,
+) -> Option<(String, Option<String>)> {
+    if private || offline || !enabled {
+        return None;
+    }
+    let artist = artists
+        .iter()
+        .find_map(|a| a.id.as_deref().filter(|id| is_channel_id(id)))?;
+    Some((
+        artist.to_owned(),
+        is_video_id(track_id).then(|| track_id.to_owned()),
+    ))
+}
+
 /// Upper bound for a single instance with an unknown duration.
 const MAX_UNKNOWN_MS: u64 = 3 * 3_600_000;
 /// Slack on top of twice the duration (seeking back and listening again is
@@ -139,6 +178,7 @@ mod tests {
                 duration_ms: None,
                 thumbnails: vec![],
                 explicit: false,
+                view_count: None,
             },
             started_at_ms: 0,
             utc_offset_min: 0,
@@ -150,5 +190,95 @@ mod tests {
         assert_eq!(s.listened_ms(1_000_000, Some(100_000)), 260_000);
         assert_eq!(s.listened_ms(100_000_000, None), MAX_UNKNOWN_MS);
         assert_eq!(s.listened_ms(50_000, Some(100_000)), 50_000);
+    }
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use super::*;
+    use flowy_plugin_api::ArtistRef;
+
+    const ID: &str = "UCabcdefghijklmnopqrstuv";
+
+    fn artists(id: Option<&str>) -> Vec<ArtistRef> {
+        vec![
+            ArtistRef {
+                id: None,
+                name: "Kimliksiz".into(),
+            },
+            ArtistRef {
+                id: id.map(str::to_owned),
+                name: "Örnek".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn channel_ids_are_strict() {
+        assert!(is_channel_id(ID));
+        assert!(is_channel_id("UC-_0123456789ABCDEFGHIJ"));
+        for bad in [
+            "",
+            "UC",
+            "ucabcdefghijklmnopqrstuv",
+            "UCabcdefghijklmnopqrstu",
+            "UCabcdefghijklmnopqrstuvw",
+            "UCabcdefghijklmnopqrstu!",
+            "MPREb_abcdefghijklmnopqr",
+        ] {
+            assert!(!is_channel_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn video_ids_are_strict() {
+        assert!(is_video_id("dQw4w9WgXcQ"));
+        assert!(is_video_id("a-_0123456789"[..11].as_ref()));
+        for bad in [
+            "",
+            "dQw4w9WgXc",
+            "dQw4w9WgXcQQ",
+            "dQw4w9WgXc!",
+            "dQw4w9 gXcQ",
+        ] {
+            assert!(!is_video_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn counter_is_sent_only_when_every_gate_is_open() {
+        let a = artists(Some(ID));
+        let song = "dQw4w9WgXcQ";
+        let want = Some((ID.to_owned(), Some(song.to_owned())));
+        assert_eq!(counter_target(false, false, true, &a, song), want);
+        assert_eq!(
+            counter_target(true, false, true, &a, song),
+            None,
+            "gizli oturum"
+        );
+        assert_eq!(
+            counter_target(false, true, true, &a, song),
+            None,
+            "çevrimdışı"
+        );
+        assert_eq!(
+            counter_target(false, false, false, &a, song),
+            None,
+            "onay yok / ayar kapalı"
+        );
+        assert_eq!(
+            counter_target(false, false, true, &artists(None), song),
+            None,
+            "kimlik yok"
+        );
+        assert_eq!(
+            counter_target(false, false, true, &artists(Some("rastgele")), song),
+            None
+        );
+        // A track id that is not a video id still counts for the artist only.
+        assert_eq!(
+            counter_target(false, false, true, &a, "kisa"),
+            Some((ID.to_owned(), None))
+        );
     }
 }
