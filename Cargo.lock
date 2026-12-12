@@ -1594,6 +1594,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-chords"
+version = "0.2.1"
+dependencies = [
+ "rustfft",
+ "serde",
+]
+
+[[package]]
 name = "flowy-core"
 version = "0.2.1"
 dependencies = [
