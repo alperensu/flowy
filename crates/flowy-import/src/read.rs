@@ -138,11 +138,17 @@ impl RateGate {
         let mut s = self.lock();
         let now = Instant::now();
         s.limited += 1;
+        let retry_after = after.unwrap_or_default().min(cfg.rate_max);
         let same_event = s.event_at.is_some_and(|at| started <= at);
         if let Some(p) = s.pause_until
             && (p > now || same_event)
         {
-            return p.saturating_duration_since(now);
+            let remaining = p.saturating_duration_since(now);
+            if retry_after > remaining {
+                s.pause_until = Some(now + retry_after);
+                return retry_after;
+            }
+            return remaining;
         }
         s.event_at = Some(now);
         s.streak += 1;
@@ -150,10 +156,7 @@ impl RateGate {
             .rate_start
             .saturating_mul(1u32 << (s.streak - 1).min(10))
             .min(cfg.rate_max);
-        let wait = after
-            .filter(|a| !a.is_zero())
-            .map_or(grown, |a| a.max(grown))
-            .min(cfg.rate_max);
+        let wait = grown.max(retry_after);
         s.pause_until = Some(now + wait);
         wait
     }
@@ -568,6 +571,24 @@ mod tests {
         // A request started after the event does.
         g.succeeded_since(Instant::now());
         assert_eq!(g.lock().streak, 0);
+    }
+
+    #[tokio::test]
+    async fn late_retry_after_extends_the_pause_without_growing_the_streak() {
+        let cfg = ReadConfig::default();
+        let g = RateGate::new();
+        let old = Instant::now();
+        g.limited(None, &cfg);
+
+        // Model the first pause having expired while the old request was in flight.
+        g.lock().pause_until = Some(Instant::now());
+        let wait = g.limited_since(old, Some(Duration::from_secs(3600)), &cfg);
+        assert_eq!(wait, cfg.rate_max);
+        let extended_until = g.lock().pause_until.unwrap();
+        assert!(extended_until >= old + wait);
+        g.limited_since(old, Some(Duration::from_secs(1)), &cfg);
+        assert_eq!(g.lock().pause_until, Some(extended_until));
+        assert_eq!(g.lock().streak, 1);
     }
 
     #[tokio::test]

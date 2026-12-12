@@ -105,33 +105,33 @@ const RATE_RETRY_CAP: Duration = Duration::from_secs(30);
 async fn search_with_retry<F, Fut>(
     f: F,
     backoff: Duration,
-    limited_seen: &AtomicBool,
+    rate_limited: &AtomicBool,
 ) -> ProviderResult<Vec<Track>>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = ProviderResult<Vec<Track>>>,
 {
-    let mut last = f().await;
+    rate_limited.store(false, Ordering::Relaxed);
     let mut limited = 0u32;
     let mut other_retried = false;
     loop {
-        let e = match last {
+        let result = f().await;
+        rate_limited.store(
+            matches!(&result, Err(e) if e.kind == ErrorKind::RateLimited),
+            Ordering::Relaxed,
+        );
+        match result {
             Err(e) if e.kind == ErrorKind::NotFound => return Ok(vec![]),
             Err(e) if e.kind == ErrorKind::RateLimited && limited < RATE_RETRIES => {
-                limited_seen.store(true, Ordering::Relaxed);
                 limited += 1;
                 tokio::time::sleep((backoff * 2u32.pow(limited)).min(RATE_RETRY_CAP)).await;
-                e
             }
             Err(e) if e.kind != ErrorKind::RateLimited && retryable(&e) && !other_retried => {
                 other_retried = true;
                 tokio::time::sleep(backoff).await;
-                e
             }
             r => return r,
-        };
-        let _ = e;
-        last = f().await;
+        }
     }
 }
 
@@ -162,16 +162,15 @@ pub(crate) async fn match_track<S: TrackSearch>(
     src: &SourceTrack,
     backoff: Duration,
 ) -> MatchOutcome {
-    match_track_seen(search, src, backoff, &AtomicBool::new(false)).await
+    match_track_with_rate_limit(search, src, backoff, &AtomicBool::new(false)).await
 }
 
-/// [`match_track`] that also records in `limited_seen` whether a rate limit was hit, so a
-/// timeout of the track can be told apart from a broken connection.
-async fn match_track_seen<S: TrackSearch>(
+/// Tracks whether the current search is retrying a rate limit for the track timeout.
+async fn match_track_with_rate_limit<S: TrackSearch>(
     search: &S,
     src: &SourceTrack,
     backoff: Duration,
-    limited_seen: &AtomicBool,
+    rate_limited: &AtomicBool,
 ) -> MatchOutcome {
     let q = query_for(src);
     let mut scored: Vec<(f32, bool, bool, Track)> = vec![];
@@ -185,12 +184,12 @@ async fn match_track_seen<S: TrackSearch>(
         }
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     };
-    match search_with_retry(|| search.songs(&q), backoff, limited_seen).await {
+    match search_with_retry(|| search.songs(&q), backoff, rate_limited).await {
         Ok(tracks) => push(&mut scored, tracks),
         Err(e) => return failed(&e),
     }
     if !scored.iter().any(|(_, ok, _, _)| *ok) {
-        match search_with_retry(|| search.videos(&q), backoff, limited_seen).await {
+        match search_with_retry(|| search.videos(&q), backoff, rate_limited).await {
             Ok(tracks) => push(&mut scored, tracks),
             Err(e) if scored.is_empty() => return failed(&e),
             Err(_) => {}
@@ -200,7 +199,7 @@ async fn match_track_seen<S: TrackSearch>(
     // stays the same, so a looser search cannot make a wrong song pass.
     if !scored.iter().any(|(_, ok, _, _)| *ok) {
         for fq in matching::fallback_queries(src, &q) {
-            match search_with_retry(|| search.songs(&fq), backoff, limited_seen).await {
+            match search_with_retry(|| search.songs(&fq), backoff, rate_limited).await {
                 // The looser query must still share an artist with the source: a title-only
                 // hit by someone else is not a candidate (it would reach "uncertain").
                 Ok(mut tracks) => {
@@ -306,16 +305,16 @@ pub(crate) async fn match_all<S: TrackSearch>(
         let search = search.clone();
         let src = sources[i].clone();
         let h = set.spawn(async move {
-            let limited_seen = AtomicBool::new(false);
+            let rate_limited = AtomicBool::new(false);
             tokio::time::timeout(
                 cfg.track_timeout,
-                match_track_seen(&*search, &src, cfg.backoff, &limited_seen),
+                match_track_with_rate_limit(&*search, &src, cfg.backoff, &rate_limited),
             )
             .await
             .unwrap_or_else(|_| MatchOutcome::Failed {
                 // A timeout while the search was waiting out rate limits is a rate limit:
                 // it backs off and is retryable, and does not count towards "searches fail".
-                reason: if limited_seen.load(Ordering::Relaxed) {
+                reason: if rate_limited.load(Ordering::Relaxed) {
                     RATE_LIMITED_REASON.into()
                 } else {
                     "arama zaman aşımına uğradı".into()
@@ -1109,6 +1108,52 @@ mod tests {
             &i.outcome,
             MatchOutcome::Failed { reason, .. } if reason == RATE_LIMITED_REASON
         )));
+    }
+
+    #[test]
+    fn track_timeout_after_rate_limit_recovery_counts_as_failure() {
+        struct StalledVideos(Fake);
+
+        impl TrackSearch for StalledVideos {
+            async fn songs(&self, q: &str) -> ProviderResult<Vec<Track>> {
+                self.0.songs(q).await
+            }
+
+            async fn videos(&self, _q: &str) -> ProviderResult<Vec<Track>> {
+                self.0.video_calls.fetch_add(1, Ordering::SeqCst);
+                std::future::pending().await
+            }
+        }
+
+        let search = Arc::new(StalledVideos(fake(
+            vec![
+                Err(ProviderError::new(ErrorKind::RateLimited, "429")),
+                Ok(vec![]),
+            ],
+            vec![Ok(vec![])],
+        )));
+        let result = rt()
+            .block_on(match_all(
+                search.clone(),
+                sources(1),
+                MatchConfig {
+                    keep_partial: true,
+                    ..cfg(Duration::from_millis(150))
+                },
+                far(),
+                &|_| Ok(()),
+            ))
+            .unwrap();
+        assert_eq!(search.0.song_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(search.0.video_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            result.items[0].outcome,
+            MatchOutcome::Failed {
+                reason: "arama zaman aşımına uğradı".into(),
+                kind: FailKind::Network,
+            }
+        );
+        assert_eq!(result.stopped, Some(searches_failing_reason()));
     }
 
     #[test]
