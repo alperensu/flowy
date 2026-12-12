@@ -11,7 +11,16 @@ pub const LEVEL_BALANCED: u8 = 2;
 pub const LEVEL_RICH: u8 = 3;
 
 /// Kayıtlı seviye, Windows animasyonları kapalıyken ve izleniyorsa en çok "Sade" olur.
-pub fn effective_level(stored: u8, follow_system: bool, system_animations: bool) -> u8 {
+/// Yazılım çiziminde (hafif mod) seçilen hazır ayar ne olursa olsun "Kapalı"dır.
+pub fn effective_level(
+    stored: u8,
+    follow_system: bool,
+    system_animations: bool,
+    light: bool,
+) -> u8 {
+    if light {
+        return LEVEL_OFF;
+    }
     let l = stored.min(LEVEL_RICH);
     if follow_system && !system_animations {
         l.min(LEVEL_CALM)
@@ -99,10 +108,17 @@ mod tests {
 
     #[test]
     fn system_setting_caps_at_calm() {
-        assert_eq!(effective_level(3, true, false), 1);
-        assert_eq!(effective_level(0, true, false), 0);
-        assert_eq!(effective_level(3, false, false), 3);
-        assert_eq!(effective_level(2, true, true), 2);
-        assert_eq!(effective_level(7, false, true), 3);
+        assert_eq!(effective_level(3, true, false, false), 1);
+        assert_eq!(effective_level(0, true, false, false), 0);
+        assert_eq!(effective_level(3, false, false, false), 3);
+        assert_eq!(effective_level(2, true, true, false), 2);
+        assert_eq!(effective_level(7, false, true, false), 3);
+    }
+
+    #[test]
+    fn light_render_forces_motion_off() {
+        for stored in 0..=3 {
+            assert_eq!(effective_level(stored, false, true, true), LEVEL_OFF);
+        }
     }
 }
