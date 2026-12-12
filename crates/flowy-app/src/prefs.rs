@@ -153,6 +153,21 @@ impl Preset {
     }
 }
 
+/// Kartlardaki bellek ipucu: ölçülmüş çalışma kümesi (MB), yuvarlanmış.
+/// Ölçüm 12 Aralık 2026: sürüm yapısı, taze veri klasörü, 1440x900 pencere,
+/// üç turun ortancası; boşta Ana sayfa 25 sn, çalarken 40 sn sonra. Özel'in
+/// değeri seçimlere bağlı olduğu için ipucu yok.
+pub const PRESET_MEMORY_MB: [Option<(u32, u32)>; 4] =
+    [Some((105, 115)), Some((130, 145)), Some((130, 145)), None];
+
+/// Kartta gösterilen bellek ipucu metni; ölçüm yoksa boş.
+pub fn preset_memory_hint(preset: Preset) -> String {
+    match PRESET_MEMORY_MB[preset.index() as usize] {
+        Some((idle, playing)) => format!("Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"),
+        None => String::new(),
+    }
+}
+
 /// Hazır vurgu renkleri (sıra arayüzdeki sırayla aynı). 0 = kapaktan.
 pub const ACCENT_PALETTE: [(u8, u8, u8); 6] = [
     (0xE6, 0xB9, 0x80), // kehribar
@@ -535,5 +550,12 @@ mod tests {
             assert!(!e.id.contains('|'));
         }
         assert_eq!(hits_string(&search("oturum")), "|private|");
+    }
+
+    #[test]
+    fn memory_hint_only_for_measured_presets() {
+        assert!(preset_memory_hint(Preset::Battery).contains("MB"));
+        assert!(preset_memory_hint(Preset::Smooth).contains("MB"));
+        assert_eq!(preset_memory_hint(Preset::Custom), "");
     }
 }

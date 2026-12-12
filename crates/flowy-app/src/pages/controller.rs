@@ -2866,6 +2866,10 @@ fn wire(ui: &AppWindow) {
         })
     });
     st.on_clear_cache(|| with_pages(|p| p.clear_cache()));
+    let hints: Vec<slint::SharedString> = (0..4)
+        .map(|i| crate::prefs::preset_memory_hint(Preset::from_index(i)).into())
+        .collect();
+    st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
     st.on_set_motion_level(|i| with_pages(|p| p.set_motion_level(i.clamp(0, 3) as u8)));
     st.on_set_motion_system(|on| {
