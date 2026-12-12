@@ -282,9 +282,10 @@ pub struct Shell {
     queue_revision: u64,
     queue_tracks: Vec<Track>,
     queue_manual: usize,
-    /// Gönderilmiş toplu silme: sonuç revizyonu ve geri alma kayıtları. İlgili `QueueChanged`
-    /// o revizyonla gelirse "Geri al" gösterilir; gelmezse (silme düştü) atılır.
-    pending_queue_undo: Option<(u64, Vec<flowy_core::RemovedUpcoming>)>,
+    /// Gönderilmiş toplu silmelerin işlem kimlikleri. "Geri al" yalnız çekirdeğin o işlem için
+    /// `QueueRemoved` onayıyla gösterilir; `QueueRemoveRejected` kimliği atar.
+    pending_queue_ops: std::collections::HashSet<u64>,
+    next_queue_op: u64,
     ui: slint::Weak<AppWindow>,
     pub handle: Option<ControllerHandle>,
     track: Option<Track>,
@@ -340,7 +341,8 @@ impl Shell {
             queue_revision: 0,
             queue_tracks: Vec::new(),
             queue_manual: 0,
-            pending_queue_undo: None,
+            pending_queue_ops: std::collections::HashSet::new(),
+            next_queue_op: 0,
             ui: ui.as_weak(),
             handle: None,
             track: None,
@@ -512,11 +514,14 @@ impl Shell {
                 }
             }
             let revision = self.queue_revision;
-            self.pending_queue_undo = Some((
-                revision.wrapping_add(1),
-                flowy_core::describe_removal(&self.queue_tracks, self.queue_manual, &indices),
-            ));
-            self.send(AppCommand::RemoveUpcomingGroup { revision, indices });
+            self.next_queue_op += 1;
+            let op_id = self.next_queue_op;
+            self.pending_queue_ops.insert(op_id);
+            self.send(AppCommand::RemoveUpcomingGroup {
+                op_id,
+                revision,
+                indices,
+            });
         }
     }
 
@@ -716,25 +721,6 @@ impl Shell {
             } => {
                 self.queue_size = tracks.len();
                 self.queue_revision = revision;
-                if let Some((after, items)) = self.pending_queue_undo.take()
-                    && after == revision
-                    && !items.is_empty()
-                {
-                    let text = if items.len() == 1 {
-                        "1 şarkı kuyruktan çıkarıldı".to_string()
-                    } else {
-                        format!("{} şarkı kuyruktan çıkarıldı", items.len())
-                    };
-                    let handle = self.handle.clone();
-                    self.show_undo_toast(&text, move || {
-                        if let Some(h) = handle {
-                            h.send(AppCommand::RestoreUpcomingGroup {
-                                after_revision: after,
-                                items,
-                            });
-                        }
-                    });
-                }
                 self.queue_manual = manual.min(tracks.len());
                 self.queue_tracks = tracks.clone();
                 self.clear_queue_selection();
@@ -753,6 +739,24 @@ impl Shell {
                     s.set_queue(ModelRc::new(VecModel::from(items)));
                     s.set_queue_manual(manual as i32);
                 });
+            }
+            CoreEvent::QueueRemoved { op_id, count } => {
+                if self.pending_queue_ops.remove(&op_id) && count > 0 {
+                    let text = if count == 1 {
+                        "1 şarkı kuyruktan çıkarıldı".to_string()
+                    } else {
+                        format!("{count} şarkı kuyruktan çıkarıldı")
+                    };
+                    let handle = self.handle.clone();
+                    self.show_undo_toast(&text, move || {
+                        if let Some(h) = handle {
+                            h.send(AppCommand::RestoreUpcomingGroup { op_id });
+                        }
+                    });
+                }
+            }
+            CoreEvent::QueueRemoveRejected { op_id } => {
+                self.pending_queue_ops.remove(&op_id);
             }
             CoreEvent::LikedChanged { key, liked } => {
                 self.state(|s| {

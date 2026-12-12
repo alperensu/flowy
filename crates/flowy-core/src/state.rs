@@ -3,7 +3,7 @@
 use flowy_audio::PlaybackState;
 use flowy_plugin_api::{Lyrics, Track};
 
-use crate::queue::{QueueSource, RemovedUpcoming, RepeatMode};
+use crate::queue::{QueueSource, RepeatMode};
 use crate::sleep::SleepTimer;
 
 /// The queue as saved on exit: current track first, then the upcoming ones in play order.
@@ -39,15 +39,18 @@ pub enum AppCommand {
     SetSleepTimer(Option<SleepTimer>),
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
+    /// Removes rows of the queue as of `revision`; `op_id` (chosen by the caller) names the
+    /// operation in the [`CoreEvent::QueueRemoved`] / [`CoreEvent::QueueRemoveRejected`] reply.
     RemoveUpcomingGroup {
+        op_id: u64,
         revision: u64,
         indices: Vec<usize>,
     },
-    /// Undoes a `RemoveUpcomingGroup` that produced `after_revision`: exact positions when the
-    /// queue is unchanged since, otherwise relative to the surviving neighbours.
+    /// Undoes the confirmed `RemoveUpcomingGroup` named `op_id`: exact positions when the
+    /// queue is unchanged since, otherwise relative to the surviving neighbours. Single use;
+    /// unknown, rejected or already-undone operations do nothing.
     RestoreUpcomingGroup {
-        after_revision: u64,
-        items: Vec<RemovedUpcoming>,
+        op_id: u64,
     },
     MoveUpcomingGroup {
         revision: u64,
@@ -116,6 +119,16 @@ pub enum CoreEvent {
         tracks: Vec<Track>,
         manual: usize,
         revision: u64,
+    },
+    /// The `RemoveUpcomingGroup` named `op_id` was applied and removed `count` rows; it can
+    /// be undone once with `RestoreUpcomingGroup`.
+    QueueRemoved {
+        op_id: u64,
+        count: usize,
+    },
+    /// The `RemoveUpcomingGroup` named `op_id` changed nothing (stale revision or no valid row).
+    QueueRemoveRejected {
+        op_id: u64,
     },
     Lyrics(Option<Lyrics>),
     LikedChanged {

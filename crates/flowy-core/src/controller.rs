@@ -1,6 +1,7 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,6 +20,8 @@ use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SleepState, SleepTimer};
 use crate::state::{AppCommand, CoreEvent, NowPlaying};
 
+/// Bulk queue removals that stay undoable.
+const MAX_QUEUE_UNDOS: usize = 8;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
@@ -115,6 +118,8 @@ enum Internal {
 
 pub struct Controller {
     queue_revision: u64,
+    /// Applied bulk removals that can still be undone: `(op_id, revision after, rows)`.
+    queue_undos: VecDeque<(u64, u64, Vec<crate::queue::RemovedUpcoming>)>,
     queue: Queue,
     sink: Arc<dyn AudioSink>,
     meta: Arc<dyn MetadataProvider>,
@@ -290,6 +295,7 @@ impl Controller {
             .expect("spawn event bridge");
         let core = Controller {
             queue_revision: 0,
+            queue_undos: VecDeque::new(),
             queue: Queue::new(),
             sink,
             meta,
@@ -565,19 +571,40 @@ impl Controller {
                 self.queue.move_upcoming(from, to);
                 self.queue_mutated();
             }
-            AppCommand::RemoveUpcomingGroup { revision, indices } => {
-                if revision == self.queue_revision {
+            AppCommand::RemoveUpcomingGroup {
+                op_id,
+                revision,
+                indices,
+            } => {
+                let items = if revision == self.queue_revision {
+                    self.queue.describe_removal(&indices)
+                } else {
+                    Vec::new()
+                };
+                if items.is_empty() {
+                    self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                } else {
                     self.queue.remove_upcoming_group(&indices);
                     self.queue_mutated();
+                    self.queue_undos
+                        .push_back((op_id, self.queue_revision, items.clone()));
+                    while self.queue_undos.len() > MAX_QUEUE_UNDOS {
+                        self.queue_undos.pop_front();
+                    }
+                    self.emit(CoreEvent::QueueRemoved {
+                        op_id,
+                        count: items.len(),
+                    });
                 }
             }
-            AppCommand::RestoreUpcomingGroup {
-                after_revision,
-                items,
-            } => {
-                let exact = after_revision == self.queue_revision;
-                self.queue.restore_upcoming(&items, exact);
-                self.queue_mutated();
+            AppCommand::RestoreUpcomingGroup { op_id } => {
+                if let Some(at) = self.queue_undos.iter().position(|u| u.0 == op_id)
+                    && let Some((_, after, items)) = self.queue_undos.remove(at)
+                {
+                    let exact = after == self.queue_revision;
+                    self.queue.restore_upcoming(&items, exact);
+                    self.queue_mutated();
+                }
             }
             AppCommand::MoveUpcomingGroup {
                 revision,

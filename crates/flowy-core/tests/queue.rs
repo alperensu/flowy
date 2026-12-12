@@ -3,7 +3,7 @@ mod common;
 use std::collections::HashSet;
 
 use common::track;
-use flowy_core::{Queue, QueueSource, RepeatMode, describe_removal};
+use flowy_core::{Queue, QueueSource, RepeatMode};
 
 fn ids(ts: &[flowy_plugin_api::Track]) -> Vec<String> {
     ts.iter().map(|t| t.id.clone()).collect()
@@ -185,7 +185,7 @@ fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
     let mut q = queue_with_manual();
     let before = q.upcoming();
     let indices = [1, 2, 4, 7];
-    let items = describe_removal(&before, q.manual_len(), &indices);
+    let items = q.describe_removal(&indices);
     q.remove_upcoming_group(&indices);
     assert_eq!(ids(&q.upcoming()), ["m1", "t1", "t3", "t4"]);
     q.restore_upcoming(&items, true);
@@ -198,9 +198,8 @@ fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
 #[test]
 fn undo_after_the_queue_changed_uses_surviving_neighbours() {
     let mut q = queue_with_manual();
-    let before = q.upcoming(); // m1 m2 m3 t1 t2 t3 t4 t5
     let indices = [1, 4];
-    let items = describe_removal(&before, q.manual_len(), &indices);
+    let items = q.describe_removal(&indices);
     q.remove_upcoming_group(&indices); // m1 m3 t1 t3 t4 t5
     q.add_next(track("new")); // new m1 m3 t1 t3 t4 t5
     q.restore_upcoming(&items, false);
@@ -214,9 +213,8 @@ fn undo_after_the_queue_changed_uses_surviving_neighbours() {
 #[test]
 fn undo_falls_back_to_the_old_index_when_the_neighbour_is_gone() {
     let mut q = queue_with_manual();
-    let before = q.upcoming();
     let indices = [3, 4];
-    let items = describe_removal(&before, q.manual_len(), &indices);
+    let items = q.describe_removal(&indices);
     q.remove_upcoming_group(&indices); // m1 m2 m3 t3 t4 t5
     q.remove_upcoming_group(&[2]); // anchor m3 gone
     q.restore_upcoming(&items, false);
@@ -225,4 +223,20 @@ fn undo_falls_back_to_the_old_index_when_the_neighbour_is_gone() {
     assert_eq!(after.iter().filter(|i| *i == "t1").count(), 1);
     assert_eq!(after.iter().filter(|i| *i == "t2").count(), 1);
     assert!(after.iter().position(|i| i == "t1") < after.iter().position(|i| i == "t2"));
+}
+
+#[test]
+fn undo_with_duplicate_tracks_anchors_on_the_exact_neighbour() {
+    let mut q = Queue::with_seed(1);
+    for id in ["A", "B", "A", "X", "C"] {
+        q.add_last(track(id));
+    }
+    let items = q.describe_removal(&[3]);
+    q.remove_upcoming_group(&[3]); // A B A C
+    q.add_next(track("N")); // N A B A C
+    q.restore_upcoming(&items, false);
+    assert_eq!(ids(&q.upcoming()), ["N", "A", "B", "A", "X", "C"]);
+    // A second replay of the same description is a no-op (no duplication).
+    q.restore_upcoming(&items, false);
+    assert_eq!(q.upcoming().len(), 6);
 }

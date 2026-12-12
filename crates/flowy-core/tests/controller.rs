@@ -796,6 +796,67 @@ fn queue_changed_reports_the_manual_count() {
     manual(&r, 0, 0);
 }
 
+fn queue_ids(r: &Rig, len: usize) -> (Vec<String>, u64) {
+    match r.wait_event(
+        "queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == len),
+    ) {
+        CoreEvent::QueueChanged {
+            tracks, revision, ..
+        } => (tracks.iter().map(|t| t.id.clone()).collect(), revision),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn stale_bulk_delete_is_rejected_and_its_undo_does_nothing() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, stale) = queue_ids(&r, 2);
+    // Another change lands first: the UI still thinks the revision is `stale`.
+    r.handle.send(AppCommand::AddLast(track("m")));
+    queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 7,
+        revision: stale,
+        indices: vec![0],
+    });
+    r.wait_event("rejection", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 7 })
+    });
+    // Undoing the rejected delete must not insert anything.
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 7 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 4);
+    assert_eq!(ids, ["m", "z", "b", "c"]);
+}
+
+#[test]
+fn confirmed_bulk_delete_undoes_once() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![1],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, count: 1 })
+    });
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 3);
+    assert_eq!(ids, ["b", "c", "d"]);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 4);
+    assert_eq!(ids, ["z", "b", "c", "d"]);
+}
+
 fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();

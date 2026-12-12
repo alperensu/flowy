@@ -1,6 +1,6 @@
 //! The play queue: a context (album, playlist, ...) plus manually added tracks ("Sıradakiler").
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use flowy_plugin_api::Track;
 use rand::SeedableRng;
@@ -42,39 +42,11 @@ pub struct RemovedUpcoming {
     pub index: usize,
     /// Whether it was a manually added ("Sıradakiler") track.
     pub manual: bool,
+    /// Stable entry id (see [`Queue::upcoming_ids`]); the row returns under the same id.
+    pub id: u64,
     pub track: Track,
-    /// `track_key` of the nearest preceding row that survived the removal, if any.
-    pub anchor: Option<String>,
-}
-
-/// Describes the rows `indices` of `upcoming` (the first `manual` are manual) so a later
-/// [`Queue::restore_upcoming`] can undo their removal. Out-of-range and repeated indices are
-/// ignored.
-pub fn describe_removal(
-    upcoming: &[Track],
-    manual: usize,
-    indices: &[usize],
-) -> Vec<RemovedUpcoming> {
-    let removed: std::collections::BTreeSet<usize> = indices
-        .iter()
-        .copied()
-        .filter(|&i| i < upcoming.len())
-        .collect();
-    let mut anchor: Option<String> = None;
-    let mut out = Vec::new();
-    for (i, track) in upcoming.iter().enumerate() {
-        if removed.contains(&i) {
-            out.push(RemovedUpcoming {
-                index: i,
-                manual: i < manual,
-                track: track.clone(),
-                anchor: anchor.clone(),
-            });
-        } else {
-            anchor = Some(track_key(track));
-        }
-    }
-    out
+    /// Entry id of the nearest preceding row that survived the removal, if any.
+    pub anchor: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -88,7 +60,11 @@ pub struct Queue {
     cur: Option<Track>,
     /// Index into `tracks` when the current track comes from the context.
     cur_idx: Option<usize>,
-    manual: VecDeque<Track>,
+    manual: VecDeque<(u64, Track)>,
+    /// Entry ids of `tracks`, in step with it.
+    ids: Vec<u64>,
+    /// Next stable entry id; ids are never reused within a queue.
+    next_id: u64,
     /// Context indices the user removed from the upcoming list; kept out of rebuilt orders.
     removed: HashSet<usize>,
     history: Vec<(Track, Option<usize>)>,
@@ -123,6 +99,8 @@ impl Queue {
             cur: None,
             cur_idx: None,
             manual: VecDeque::new(),
+            ids: vec![],
+            next_id: 0,
             removed: HashSet::new(),
             history: vec![],
             repeat: RepeatMode::Off,
@@ -156,12 +134,14 @@ impl Queue {
         self.source = Some(source);
         if start >= tracks.len() {
             self.tracks.clear();
+            self.ids.clear();
             self.order.clear();
             self.next_ctx = 0;
             self.cur = None;
             self.cur_idx = None;
             return;
         }
+        self.ids = tracks.iter().map(|_| self.fresh_id()).collect();
         self.tracks = tracks;
         self.cur = Some(self.tracks[start].clone());
         self.cur_idx = Some(start);
@@ -194,12 +174,19 @@ impl Queue {
         self.order = perm;
     }
 
+    fn fresh_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
     pub fn add_next(&mut self, t: Track) {
-        self.manual.push_front(t);
+        let id = self.fresh_id();
+        self.manual.push_front((id, t));
     }
 
     pub fn add_last(&mut self, t: Track) {
-        self.manual.push_back(t);
+        let id = self.fresh_id();
+        self.manual.push_back((id, t));
     }
 
     fn pos_of(&self, idx: usize) -> Option<usize> {
@@ -211,7 +198,7 @@ impl Queue {
         if self.repeat == RepeatMode::One && self.cur.is_some() {
             return self.cur.clone();
         }
-        if let Some(t) = self.manual.front() {
+        if let Some((_, t)) = self.manual.front() {
             return Some(t.clone());
         }
         if let Some(&i) = self.order.get(self.next_ctx) {
@@ -231,7 +218,7 @@ impl Queue {
         {
             return Some(c.clone());
         }
-        let (track, idx) = if let Some(t) = self.manual.pop_front() {
+        let (track, idx) = if let Some((_, t)) = self.manual.pop_front() {
             (t, None)
         } else if let Some(&i) = self.order.get(self.next_ctx) {
             self.next_ctx += 1;
@@ -272,7 +259,10 @@ impl Queue {
         if let Some(left) = self.cur.take() {
             match self.cur_idx {
                 // Manual track: it plays again when the user skips forward.
-                None => self.manual.push_front(left),
+                None => {
+                    let id = self.fresh_id();
+                    self.manual.push_front((id, left));
+                }
                 Some(q) => {
                     if idx.is_none()
                         && let Some(p) = self.pos_of(q)
@@ -301,7 +291,7 @@ impl Queue {
     pub fn upcoming(&self) -> Vec<Track> {
         self.manual
             .iter()
-            .cloned()
+            .map(|(_, t)| t.clone())
             .chain(
                 self.order
                     .iter()
@@ -309,6 +299,46 @@ impl Queue {
                     .map(|&i| self.tracks[i].clone()),
             )
             .collect()
+    }
+
+    /// Stable entry ids of [`Queue::upcoming`], row for row. Unlike `provider:id` keys they
+    /// tell duplicate tracks apart; they live only as long as the queue (not persisted).
+    pub fn upcoming_ids(&self) -> Vec<u64> {
+        self.manual
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(self.order.iter().skip(self.next_ctx).map(|&i| self.ids[i]))
+            .collect()
+    }
+
+    /// Describes the rows `indices` of the upcoming list so a later
+    /// [`Queue::restore_upcoming`] can undo their removal. Out-of-range and repeated indices
+    /// are ignored.
+    pub fn describe_removal(&self, indices: &[usize]) -> Vec<RemovedUpcoming> {
+        let upcoming = self.upcoming();
+        let ids = self.upcoming_ids();
+        let manual = self.manual.len();
+        let removed: BTreeSet<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| i < upcoming.len())
+            .collect();
+        let mut anchor: Option<u64> = None;
+        let mut out = Vec::new();
+        for (i, track) in upcoming.into_iter().enumerate() {
+            if removed.contains(&i) {
+                out.push(RemovedUpcoming {
+                    index: i,
+                    manual: i < manual,
+                    id: ids[i],
+                    track,
+                    anchor,
+                });
+            } else {
+                anchor = Some(ids[i]);
+            }
+        }
+        out
     }
 
     pub fn remove_upcoming(&mut self, i: usize) {
@@ -349,8 +379,12 @@ impl Queue {
     /// goes right after the surviving neighbour it followed (or at its old index when that
     /// neighbour is gone). `items` must be in ascending index order.
     pub fn restore_upcoming(&mut self, items: &[RemovedUpcoming], exact: bool) {
-        let mut last: Option<(Option<String>, usize)> = None;
+        let mut last: Option<(Option<u64>, usize)> = None;
         for item in items {
+            let ids = self.upcoming_ids();
+            if ids.contains(&item.id) {
+                continue;
+            }
             let manual_len = self.manual.len();
             let total = manual_len + self.order.len().saturating_sub(self.next_ctx);
             let mut at = if exact {
@@ -358,11 +392,7 @@ impl Queue {
             } else {
                 let after = match &item.anchor {
                     None => Some(0),
-                    Some(key) => self
-                        .upcoming()
-                        .iter()
-                        .position(|t| &track_key(t) == key)
-                        .map(|p| p + 1),
+                    Some(id) => ids.iter().position(|x| x == id).map(|p| p + 1),
                 };
                 match (after, &last) {
                     (Some(_), Some((a, p))) if *a == item.anchor => p + 1,
@@ -373,15 +403,16 @@ impl Queue {
             at = at.min(total);
             if item.manual {
                 let at = at.min(manual_len);
-                self.manual.insert(at, item.track.clone());
-                last = Some((item.anchor.clone(), at));
+                self.manual.insert(at, (item.id, item.track.clone()));
+                last = Some((item.anchor, at));
             } else {
                 let at = at.max(manual_len);
                 self.tracks.push(item.track.clone());
+                self.ids.push(item.id);
                 let new = self.tracks.len() - 1;
                 let slot = (self.next_ctx + (at - manual_len)).min(self.order.len());
                 self.order.insert(slot, new);
-                last = Some((item.anchor.clone(), at));
+                last = Some((item.anchor, at));
             }
         }
     }
@@ -394,7 +425,7 @@ impl Queue {
         }
         let m = self.manual.len();
         // Either a manual track or an index into `tracks`.
-        let (manual_track, ctx_idx) = if from < m {
+        let (manual_track, ctx_idx): (Option<(u64, Track)>, Option<usize>) = if from < m {
             (self.manual.remove(from), None)
         } else {
             (None, Some(self.order.remove(self.next_ctx + (from - m))))
@@ -405,13 +436,17 @@ impl Queue {
                 // Now a manual entry; the context must not bring it back.
                 self.removed.insert(i);
             }
-            let t = manual_track.unwrap_or_else(|| self.tracks[ctx_idx.expect("ctx")].clone());
-            self.manual.insert(to, t);
+            let entry = manual_track.unwrap_or_else(|| {
+                let i = ctx_idx.expect("ctx");
+                (self.ids[i], self.tracks[i].clone())
+            });
+            self.manual.insert(to, entry);
         } else {
             let idx = match (manual_track, ctx_idx) {
                 (_, Some(i)) => i,
-                (Some(t), None) => {
+                (Some((id, t)), None) => {
                     self.tracks.push(t);
+                    self.ids.push(id);
                     self.tracks.len() - 1
                 }
                 (None, None) => return,
@@ -443,7 +478,7 @@ impl Queue {
         }
 
         enum Entry {
-            Manual(Track),
+            Manual(u64, Track),
             Context(usize),
         }
         let remaining_manual = manual - indices.partition_point(|&i| i < manual);
@@ -453,11 +488,15 @@ impl Queue {
         } else {
             remaining_manual
         };
-        let entries = self.manual.drain(..).map(Entry::Manual).chain(
-            self.order
-                .drain(self.next_ctx.min(self.order.len())..)
-                .map(Entry::Context),
-        );
+        let entries = self
+            .manual
+            .drain(..)
+            .map(|(id, t)| Entry::Manual(id, t))
+            .chain(
+                self.order
+                    .drain(self.next_ctx.min(self.order.len())..)
+                    .map(Entry::Context),
+            );
         let selected: HashSet<_> = indices.iter().copied().collect();
         let mut group = Vec::with_capacity(indices.len());
         let mut remainder = Vec::with_capacity(total - indices.len());
@@ -471,15 +510,17 @@ impl Queue {
         let tail = remainder.split_off(start);
         for (i, entry) in remainder.into_iter().chain(group).chain(tail).enumerate() {
             match (i < boundary, entry) {
-                (true, Entry::Manual(track)) => self.manual.push_back(track),
+                (true, Entry::Manual(id, track)) => self.manual.push_back((id, track)),
                 (true, Entry::Context(idx)) => {
                     self.removed.insert(idx);
-                    self.manual.push_back(self.tracks[idx].clone());
+                    self.manual
+                        .push_back((self.ids[idx], self.tracks[idx].clone()));
                 }
                 (false, Entry::Context(idx)) => self.order.push(idx),
-                (false, Entry::Manual(track)) => {
+                (false, Entry::Manual(id, track)) => {
                     self.order.push(self.tracks.len());
                     self.tracks.push(track);
+                    self.ids.push(id);
                 }
             }
         }
