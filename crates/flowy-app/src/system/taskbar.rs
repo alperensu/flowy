@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use flowy_app::warn;
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
@@ -10,17 +11,21 @@ use windows::Win32::UI::Shell::{
     THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THUMBBUTTON, TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, DestroyIcon, HICON, IMAGE_FLAGS, RegisterWindowMessageW, WM_COMMAND,
-    WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+    CreateIconFromResourceEx, DestroyIcon, HICON, IMAGE_FLAGS, RegisterWindowMessageW, WM_ACTIVATE,
+    WM_COMMAND, WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
 };
 use windows::core::{Error, Result, w};
 
-use super::{Action, Buttons, post_action, post_taskbar_refresh};
+use super::{Action, Buttons, post_action, post_taskbar_reassert, post_taskbar_refresh};
 
+const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
+const WM_DWMNCRENDERINGCHANGED: u32 = 0x031F;
 const SUBCLASS_ID: usize = 1;
 const PREVIOUS: u32 = 0x6110;
 const TOGGLE: u32 = 0x6111;
 const NEXT: u32 = 0x6112;
+/// Kalıcı bir yazma hatasından sonra etkinleştirme kaynaklı yeniden yazmaların bekleme süresi.
+const REASSERT_BACKOFF: Duration = Duration::from_secs(5);
 
 struct Hook {
     attached: Cell<bool>,
@@ -31,9 +36,95 @@ pub(super) struct Taskbar {
     hwnd: HWND,
     list: ITaskbarList3,
     hook: Rc<Hook>,
+    sync: Sync,
+    icons: Vec<IconSet>,
+}
+
+/// Görev çubuğu küçük resim çubuğuna yazma yüzeyi (testte sahte kabukla değiştirilir).
+trait Thumbs {
+    fn add(&self, buttons: &[THUMBBUTTON]) -> Result<()>;
+    fn update(&self, buttons: &[THUMBBUTTON]) -> Result<()>;
+}
+
+struct Shell<'a> {
+    hwnd: HWND,
+    list: &'a ITaskbarList3,
+}
+
+impl Thumbs for Shell<'_> {
+    fn add(&self, buttons: &[THUMBBUTTON]) -> Result<()> {
+        // SAFETY: HWND ve düğme simgeleri çağrı boyunca canlıdır.
+        unsafe { self.list.ThumbBarAddButtons(self.hwnd, buttons) }
+    }
+
+    fn update(&self, buttons: &[THUMBBUTTON]) -> Result<()> {
+        // SAFETY: HWND ve düğme simgeleri çağrı boyunca canlıdır.
+        unsafe { self.list.ThumbBarUpdateButtons(self.hwnd, buttons) }
+    }
+}
+
+/// Kayıt ve yayımlanan durum. Güncelleme hatası kaydı bozmaz: düğmeler Explorer'da durur,
+/// yalnız güncel durum bekleyen (`stale`) kalır ve sonra yeniden denenir. Yeniden ekleme
+/// yalnız gerçek `TaskbarButtonCreated` ile (`reset`) yapılır.
+#[derive(Default)]
+struct Sync {
     added: bool,
-    icons: Option<IconSet>,
     last: Option<(Buttons, u8)>,
+    stale: bool,
+    retry_at: Option<Instant>,
+    warned: bool,
+}
+
+impl Sync {
+    fn reset(&mut self) {
+        self.added = false;
+        self.last = None;
+        self.stale = true;
+        self.retry_at = None;
+    }
+
+    fn up_to_date(&self, state: Buttons, color: u8) -> bool {
+        self.added && !self.stale && self.last == Some((state, color))
+    }
+
+    fn backing_off(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|at| now < at)
+    }
+
+    fn commit(
+        &mut self,
+        thumbs: &dyn Thumbs,
+        buttons: &[THUMBBUTTON],
+        key: (Buttons, u8),
+        now: Instant,
+    ) -> Result<()> {
+        let result = if self.added {
+            thumbs.update(buttons)
+        } else {
+            // Ekleme HWND başına bir kez çalışır: düğmeler zaten varsa güncelle.
+            thumbs.add(buttons).or_else(|_| thumbs.update(buttons))
+        };
+        match result {
+            Ok(()) => {
+                self.added = true;
+                self.last = Some(key);
+                self.stale = false;
+                self.retry_at = None;
+                self.warned = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.stale = true;
+                self.retry_at = Some(now + REASSERT_BACKOFF);
+                Err(e)
+            }
+        }
+    }
+
+    /// Aynı hata serisinde yalnız ilk seferde `true` döner (günlük şişmesin).
+    fn first_failure(&mut self) -> bool {
+        !std::mem::replace(&mut self.warned, true)
+    }
 }
 
 /// Tema rengi başına bir kez üretilen düğme simgeleri.
@@ -77,9 +168,8 @@ impl Taskbar {
             hwnd,
             list,
             hook,
-            added: false,
-            icons: None,
-            last: None,
+            sync: Sync::default(),
+            icons: Vec::new(),
         })
     }
 
@@ -87,52 +177,100 @@ impl Taskbar {
     /// oluştur ve düğmeleri baştan ekle.
     pub(super) fn recreate(&mut self) -> Result<()> {
         self.list = create_list()?;
-        self.added = false;
-        self.last = None;
+        self.sync.reset();
         Ok(())
     }
 
-    pub(super) fn refresh(&mut self, state: Buttons) -> Result<()> {
+    /// Parça değişti: görünür düğmeler aynı kalsa da bir sonraki yenileme yeniden yazsın.
+    pub(super) fn mark_stale(&mut self) {
+        self.sync.stale = true;
+    }
+
+    /// Düğmeleri `state` ile eşler. Her oynat/duraklat, parça ve etkin/pasif değişiminde
+    /// UI iş parçacığından çağrılır. Hatalar kendi içinde günlüğe yazılır.
+    pub(super) fn refresh(&mut self, state: Buttons) {
         if !self.hook.attached.get() {
-            return Ok(());
+            return;
         }
         let color = taskbar_icon_color();
-        if self.added && self.last == Some((state, color)) {
-            return Ok(());
+        if self.sync.up_to_date(state, color) {
+            return;
         }
-        let playing = state == Buttons::Pause;
-        if self.icons.as_ref().is_none_or(|set| set.color != color) {
-            self.icons = Some(IconSet {
-                color,
-                previous: Icon::new(Glyph::Previous, color)?,
-                play: Icon::new(Glyph::Play, color)?,
-                pause: Icon::new(Glyph::Pause, color)?,
-                next: Icon::new(Glyph::Next, color)?,
-            });
+        self.write(state, color);
+    }
+
+    /// Önbellek denemesi olmadan GÜNCEL durumu görev çubuğuna yeniden yazar (DWM önizleme
+    /// geçişlerinde düğmeler kaybolursa geri getirir). Kalıcı hatadan sonra 5 sn bekler.
+    pub(super) fn reassert(&mut self, state: Buttons) {
+        if !self.hook.attached.get() || self.sync.backing_off(Instant::now()) {
+            return;
         }
-        let icons = self.icons.as_ref().expect("simgeler yukarıda oluşturuldu");
+        self.write(state, taskbar_icon_color());
+    }
+
+    fn write(&mut self, state: Buttons, color: u8) {
+        if let Err(e) = self.apply(state, color)
+            && self.sync.first_failure()
+        {
+            warn(format!("görev çubuğu düğmeleri güncellenemedi: {e}"));
+        }
+    }
+
+    fn icon_set(&mut self, color: u8) -> Result<usize> {
+        // Simgeler uygulama ömrü boyunca canlı kalır: görev çubuğu yazdığımız HICON'ları
+        // kullanmaya devam edebilir, yok edilmeleri düğmeyi boşaltır.
+        if let Some(index) = self.icons.iter().position(|set| set.color == color) {
+            return Ok(index);
+        }
+        self.icons.push(IconSet {
+            color,
+            previous: Icon::new(Glyph::Previous, color)?,
+            play: Icon::new(Glyph::Play, color)?,
+            pause: Icon::new(Glyph::Pause, color)?,
+            next: Icon::new(Glyph::Next, color)?,
+        });
+        Ok(self.icons.len() - 1)
+    }
+
+    fn apply(&mut self, state: Buttons, color: u8) -> Result<()> {
+        let index = self.icon_set(color)?;
+        let icons = &self.icons[index];
+        let (face, tip) = toggle_face(state);
         let enabled = state != Buttons::Disabled;
         let buttons = [
             button(PREVIOUS, "Önceki", &icons.previous, enabled),
             button(
                 TOGGLE,
-                if playing { "Duraklat" } else { "Oynat" },
-                if playing { &icons.pause } else { &icons.play },
+                tip,
+                match face {
+                    ToggleFace::Pause => &icons.pause,
+                    ToggleFace::Play => &icons.play,
+                },
                 enabled,
             ),
             button(NEXT, "Sonraki", &icons.next, enabled),
         ];
-        // SAFETY: HWND ve simgeler çağrı boyunca canlıdır; görev çubuğu simgeleri kopyalar.
-        // Explorer yeniden başlarsa eski düğme kümesini artık güncelleyemeyiz; tekrar ekle.
-        unsafe {
-            if self.added && self.list.ThumbBarUpdateButtons(self.hwnd, &buttons).is_ok() {
-                return Ok(());
-            }
-            self.list.ThumbBarAddButtons(self.hwnd, &buttons)?;
-        }
-        self.added = true;
-        self.last = Some((state, color));
-        Ok(())
+        let shell = Shell {
+            hwnd: self.hwnd,
+            list: &self.list,
+        };
+        self.sync
+            .commit(&shell, &buttons, (state, color), Instant::now())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToggleFace {
+    Play,
+    Pause,
+}
+
+/// Oynat/duraklat düğmesinin simgesi ve Türkçe ipucu: çalarken "Duraklat", aksi hâlde "Oynat".
+fn toggle_face(state: Buttons) -> (ToggleFace, &'static str) {
+    if state == Buttons::Pause {
+        (ToggleFace::Pause, "Duraklat")
+    } else {
+        (ToggleFace::Play, "Oynat")
     }
 }
 
@@ -189,6 +327,11 @@ unsafe extern "system" fn subclass(
             }
         } else if msg == hook.taskbar_created {
             post_taskbar_refresh(true);
+        } else if matches!(
+            msg,
+            WM_ACTIVATE | WM_DWMCOMPOSITIONCHANGED | WM_DWMNCRENDERINGCHANGED
+        ) {
+            post_taskbar_reassert();
         } else if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE) {
             post_taskbar_refresh(false);
         } else if msg == WM_COMMAND && ((wparam.0 >> 16) & 0xffff) as u32 == THBN_CLICKED {
@@ -311,5 +454,139 @@ impl Drop for Icon {
         if let Err(e) = unsafe { DestroyIcon(self.0) } {
             warn(format!("görev çubuğu simgesi serbest bırakılamadı: {e}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_shows_pause_while_playing_and_play_otherwise() {
+        assert_eq!(toggle_face(Buttons::Pause), (ToggleFace::Pause, "Duraklat"));
+        assert_eq!(toggle_face(Buttons::Play), (ToggleFace::Play, "Oynat"));
+        assert_eq!(toggle_face(Buttons::Disabled), (ToggleFace::Play, "Oynat"));
+    }
+
+    #[test]
+    fn button_mask_carries_icon_tooltip_and_flags_with_stable_ids() {
+        let icon = Icon(HICON::default());
+        let on = button(TOGGLE, "Duraklat", &icon, true);
+        assert_eq!(on.dwMask, THB_FLAGS | THB_ICON | THB_TOOLTIP);
+        assert_eq!(on.iId, TOGGLE);
+        assert_eq!(on.dwFlags, THBF_ENABLED);
+        assert_eq!(String::from_utf16_lossy(&on.szTip[..8]), "Duraklat");
+        assert_eq!(on.szTip[8], 0);
+        let off = button(NEXT, "Sonraki", &icon, false);
+        assert_eq!(off.dwFlags, THBF_DISABLED);
+        std::mem::forget(icon);
+    }
+
+    #[derive(Default)]
+    struct Fake {
+        calls: std::cell::RefCell<Vec<&'static str>>,
+        fail_add: Cell<bool>,
+        fail_update: Cell<bool>,
+    }
+
+    impl Thumbs for Fake {
+        fn add(&self, _: &[THUMBBUTTON]) -> Result<()> {
+            self.calls.borrow_mut().push("add");
+            if self.fail_add.get() {
+                Err(Error::from(E_FAIL))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn update(&self, _: &[THUMBBUTTON]) -> Result<()> {
+            self.calls.borrow_mut().push("update");
+            if self.fail_update.get() {
+                Err(Error::from(E_FAIL))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn put(sync: &mut Sync, fake: &Fake, state: Buttons, now: Instant) -> Result<()> {
+        let buttons: [THUMBBUTTON; 3] = std::array::from_fn(|_| THUMBBUTTON::default());
+        sync.commit(fake, &buttons, (state, 245), now)
+    }
+
+    #[test]
+    fn first_write_adds_then_updates_and_skips_identical_state() {
+        let (mut sync, fake, now) = (Sync::default(), Fake::default(), Instant::now());
+        put(&mut sync, &fake, Buttons::Pause, now).unwrap();
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        assert_eq!(*fake.calls.borrow(), ["add", "update"]);
+        assert!(sync.up_to_date(Buttons::Play, 245));
+        assert!(!sync.up_to_date(Buttons::Pause, 245));
+        assert!(!sync.up_to_date(Buttons::Play, 32));
+        sync.stale = true;
+        assert!(!sync.up_to_date(Buttons::Play, 245));
+    }
+
+    #[test]
+    fn add_rejected_for_existing_buttons_falls_back_to_update() {
+        let (mut sync, fake) = (Sync::default(), Fake::default());
+        fake.fail_add.set(true);
+        put(&mut sync, &fake, Buttons::Play, Instant::now()).unwrap();
+        assert_eq!(*fake.calls.borrow(), ["add", "update"]);
+        assert!(sync.added);
+    }
+
+    #[test]
+    fn failed_update_keeps_registration_and_stays_pending() {
+        let (mut sync, fake, now) = (Sync::default(), Fake::default(), Instant::now());
+        put(&mut sync, &fake, Buttons::Pause, now).unwrap();
+        fake.fail_update.set(true);
+        assert!(put(&mut sync, &fake, Buttons::Play, now).is_err());
+        // Kayıt korunur (yeniden Add yok), durum bekleyen ve eski yayım silinmez.
+        assert!(sync.added);
+        assert!(!sync.up_to_date(Buttons::Play, 245));
+        fake.fail_update.set(false);
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        assert_eq!(*fake.calls.borrow(), ["add", "update", "update"]);
+        assert!(sync.up_to_date(Buttons::Play, 245));
+    }
+
+    #[test]
+    fn playing_paused_playing_republishes_the_latest_state() {
+        let (mut sync, fake, now) = (Sync::default(), Fake::default(), Instant::now());
+        put(&mut sync, &fake, Buttons::Pause, now).unwrap();
+        fake.fail_update.set(true);
+        assert!(put(&mut sync, &fake, Buttons::Play, now).is_err());
+        fake.fail_update.set(false);
+        // Eski (Pause) durumu değil, çağıranın verdiği güncel durum yazılır ve önbelleğe girer.
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        assert_eq!(sync.last, Some((Buttons::Play, 245)));
+    }
+
+    #[test]
+    fn failure_backs_off_and_warns_once_until_success() {
+        let (mut sync, fake, now) = (Sync::default(), Fake::default(), Instant::now());
+        fake.fail_add.set(true);
+        fake.fail_update.set(true);
+        assert!(put(&mut sync, &fake, Buttons::Play, now).is_err());
+        assert!(sync.backing_off(now));
+        assert!(sync.backing_off(now + REASSERT_BACKOFF - Duration::from_millis(1)));
+        assert!(!sync.backing_off(now + REASSERT_BACKOFF));
+        assert!(sync.first_failure());
+        assert!(!sync.first_failure());
+        fake.fail_add.set(false);
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        assert!(!sync.backing_off(now));
+        assert!(sync.first_failure());
+    }
+
+    #[test]
+    fn explorer_restart_resets_registration_and_adds_again() {
+        let (mut sync, fake, now) = (Sync::default(), Fake::default(), Instant::now());
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        sync.reset();
+        assert!(!sync.up_to_date(Buttons::Play, 245));
+        put(&mut sync, &fake, Buttons::Play, now).unwrap();
+        assert_eq!(*fake.calls.borrow(), ["add", "add"]);
     }
 }

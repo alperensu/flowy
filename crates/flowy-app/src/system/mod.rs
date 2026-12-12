@@ -239,6 +239,17 @@ fn post_taskbar_refresh(recreate: bool) {
     });
 }
 
+fn post_taskbar_reassert() {
+    let _ = slint::invoke_from_event_loop(|| {
+        with_integration(|integration| {
+            let buttons = integration.buttons();
+            if let Some(taskbar) = &mut integration.taskbar {
+                taskbar.reassert(buttons);
+            }
+        });
+    });
+}
+
 impl Integration {
     fn buttons(&self) -> Buttons {
         self.now.as_ref().map_or(Buttons::Disabled, |now| {
@@ -313,7 +324,10 @@ impl Integration {
             self.now = Some(now.clone());
             self.publish_now();
             self.publish_tooltip();
-            if before_buttons != self.buttons() {
+            if before_buttons != self.buttons() || track_changed {
+                if track_changed && let Some(taskbar) = &mut self.taskbar {
+                    taskbar.mark_stale();
+                }
                 self.refresh_taskbar();
             }
         }
@@ -347,10 +361,8 @@ impl Integration {
 
     fn refresh_taskbar(&mut self) {
         let buttons = self.buttons();
-        if let Some(taskbar) = &mut self.taskbar
-            && let Err(e) = taskbar.refresh(buttons)
-        {
-            warn(format!("görev çubuğu düğmeleri güncellenemedi: {e}"));
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.refresh(buttons);
         }
     }
 }
