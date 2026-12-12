@@ -1550,6 +1550,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "flowy-audio",
+ "flowy-chords",
  "flowy-core",
  "flowy-import",
  "flowy-integrations",
@@ -1594,6 +1595,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowy-chords"
+version = "0.2.1"
+dependencies = [
+ "rustfft",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "flowy-core"
 version = "0.2.1"
 dependencies = [
@@ -1601,6 +1611,7 @@ dependencies = [
  "async-trait",
  "crossbeam-channel",
  "flowy-audio",
+ "flowy-chords",
  "flowy-plugin-api",
  "flowy-store",
  "rand 0.9.5",

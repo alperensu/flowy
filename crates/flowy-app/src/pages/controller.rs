@@ -15,6 +15,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
+use flowy_chords::display::transpose_label;
+use flowy_chords::voicings::Instrument;
 use flowy_core::{
     AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key,
 };
@@ -24,6 +26,7 @@ use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use self::dl_ctl::{DlState, DlTarget};
+use super::chords_ui::{ChordsPanel, Phase};
 use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{ShelfVm, dedup_recent, home_shelves};
 use super::library::{
@@ -276,6 +279,11 @@ pub struct PagesCtl {
     lyric_position: u64,
     /// İndirme durumu: izleyici, arayüz yazım toplayıcısı, çevrimdışı bayrağı, İndirilenler listesi.
     dl: DlState,
+    chords: ChordsPanel,
+    /// Arayüze en son yazılan şerit sırası (konum olayları yalnız değişince yazar).
+    chords_published_index: i32,
+    /// Şeridin şu an arayüzde olan sayfası (çok uzun parçalarda şerit kayar).
+    chords_strip_page: usize,
 }
 
 thread_local! {
@@ -599,6 +607,9 @@ impl PagesCtl {
             lyric_track_gen: 0,
             lyric_position: 0,
             dl: DlState::default(),
+            chords: ChordsPanel::default(),
+            chords_published_index: -2,
+            chords_strip_page: 0,
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
@@ -3400,6 +3411,126 @@ impl PagesCtl {
         }
     }
 
+    // --- Enstrüman (akor) bölümü ---
+
+    fn chords_enabled(&self) -> bool {
+        self.ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_chords_panel())
+    }
+
+    fn chords_instrument(&self) -> Instrument {
+        let default = self
+            .ui()
+            .map_or(0, |ui| ui.global::<SettingsState>().get_chords_instrument());
+        self.chords.instrument_or(Instrument::from_index(default))
+    }
+
+    /// Pil tasarrufu hazır ayarında akor analizi yapılmaz.
+    fn chords_battery_saver(&self) -> bool {
+        self.ui()
+            .is_some_and(|ui| Preset::detect(&perf_from_ui(&ui)) == Preset::Battery)
+    }
+
+    /// Şarkı başında, bölüm açılınca ve "Tekrar dene"de: çözümlemeyi ister (önbellekten; ağdan
+    /// hiçbir şey indirilmez). Bölüm kapalıysa çalışan analiz iptal edilir.
+    fn request_chords(&mut self) {
+        self.chords_published_index = -2;
+        let track = self.now_track.clone();
+        let saver = self.chords_battery_saver();
+        match (track, self.chords_enabled()) {
+            (Some(_), true) if saver => {
+                self.send_quiet(AppCommand::AnalyzeChords(None));
+                self.chords.phase = Phase::BatterySaver;
+            }
+            (Some(t), true) => {
+                self.chords.phase = Phase::Analyzing(0.0);
+                self.send_quiet(AppCommand::AnalyzeChords(Some(t)));
+            }
+            _ => {
+                self.send_quiet(AppCommand::AnalyzeChords(None));
+                self.chords.phase = Phase::Idle;
+            }
+        }
+        self.publish_chords();
+    }
+
+    /// Tüm Enstrüman durumunu arayüze yazar (şerit, ton, diyagram, denetimler).
+    fn publish_chords(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let instrument = self.chords_instrument();
+        let n = ui.global::<NowState>();
+        n.set_chords_enabled(self.chords_enabled());
+        if !self.chords_enabled() {
+            n.set_panel_tab(0);
+        }
+        n.set_chords_state(self.chords.phase.code());
+        n.set_chords_progress(match self.chords.phase {
+            Phase::Analyzing(p) => p,
+            _ => 0.0,
+        });
+        n.set_chord_instrument(instrument.index());
+        n.set_chord_transpose_text(transpose_label(self.chords.transpose).into());
+        n.set_chord_capo(i32::from(flowy_chords::display::effective_capo(
+            instrument,
+            self.chords.capo,
+        )));
+        n.set_chord_strip(vec_model(
+            self.chords
+                .strip(instrument, self.lyric_position)
+                .into_iter()
+                .map(SharedString::from)
+                .collect(),
+        ));
+        n.set_chord_key_text(self.chords.key_text().into());
+        self.chords_published_index = -2;
+        self.chords_strip_page = self.chords.strip_page(self.lyric_position);
+        self.sync_chords_position();
+    }
+
+    /// Çalma konumuna göre şerit sırası ve diyagram (yalnız akor değişince yazılır).
+    fn sync_chords_position(&mut self) {
+        if self.chords.strip_page(self.lyric_position) != self.chords_strip_page {
+            // Konum şeridin sayfasını aştı: yeni sayfayı yaz (o da konumu eşitler).
+            self.publish_chords();
+            return;
+        }
+        let index = self.chords.index_at(self.lyric_position);
+        if index == self.chords_published_index {
+            return;
+        }
+        self.chords_published_index = index;
+        let Some(ui) = self.ui() else { return };
+        let d = self
+            .chords
+            .diagram(self.lyric_position, self.chords_instrument());
+        let n = ui.global::<NowState>();
+        n.set_chord_index(index);
+        n.set_chord_name(d.name.into());
+        n.set_chord_has_diagram(d.has);
+        n.set_chord_frets(vec_model(d.frets));
+        n.set_chord_base_fret(d.base_fret);
+        n.set_chord_keys(vec_model(d.keys));
+        n.set_chord_root_pc(d.root_pc);
+    }
+
+    fn set_chords_enabled(&mut self, on: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_chords_panel(on);
+        }
+        self.persist(keys::CHORDS_PANEL, on);
+        self.request_chords();
+    }
+
+    fn set_chords_default_instrument(&mut self, i: i32) {
+        let i = i.clamp(0, 2);
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_chords_instrument(i);
+        }
+        self.persist(keys::CHORDS_INSTRUMENT, i as u8);
+        self.chords.instrument = None;
+        self.publish_chords();
+    }
+
     fn load_lyric_offset(&mut self) {
         self.lyric_offset = 0;
         self.lyric_position = 0;
@@ -3466,6 +3597,8 @@ impl PagesCtl {
                         self.lyrics.cleared();
                     }
                     self.apply_lyrics();
+                    self.chords.track_changed(&self.now_key);
+                    self.request_chords();
                     if let Some(ui) = self.ui() {
                         let n = ui.global::<NowState>();
                         n.set_has_art(false);
@@ -3493,6 +3626,12 @@ impl PagesCtl {
                 self.lyric_position = *ms;
                 if !self.game_quiet {
                     self.sync_lyric_position();
+                    self.sync_chords_position();
+                }
+            }
+            CoreEvent::Chords { key, state } => {
+                if self.chords.apply_core(key, state) {
+                    self.publish_chords();
                 }
             }
             CoreEvent::LikedChanged { key, liked } => {
@@ -3587,7 +3726,7 @@ impl PagesCtl {
         self.refresh_preset(&ui);
     }
 
-    fn refresh_preset(&self, ui: &AppWindow) {
+    fn refresh_preset(&mut self, ui: &AppWindow) {
         if self.batch.borrow().is_some() {
             return;
         }
@@ -3603,6 +3742,13 @@ impl PagesCtl {
             prefs.background_px = perf.effective(light).background_px();
             sh.set_prefs(prefs);
         });
+        // Pil tasarrufu hazır ayarına girilip çıkılınca açık Enstrüman bölümü de uyum sağlar.
+        if self.chords_enabled()
+            && self.now_track.is_some()
+            && self.chords_battery_saver() != (self.chords.phase == Phase::BatterySaver)
+        {
+            self.request_chords();
+        }
     }
 
     fn set_preload(&mut self, on: bool) {
@@ -3997,6 +4143,29 @@ fn wire(ui: &AppWindow) {
     let d = ui.global::<DetailState>();
     ui.global::<NowState>()
         .on_adjust_offset(|direction| with_pages(|p| p.adjust_lyric_offset(direction)));
+    let now = ui.global::<NowState>();
+    now.on_set_instrument(|i| {
+        with_pages(|p| {
+            p.chords.instrument = Some(Instrument::from_index(i));
+            p.publish_chords();
+        })
+    });
+    now.on_adjust_transpose(|d| {
+        with_pages(|p| {
+            p.chords.step_transpose(d);
+            p.publish_chords();
+        })
+    });
+    now.on_set_capo(|c| {
+        with_pages(|p| {
+            p.chords.set_capo(c);
+            p.publish_chords();
+        })
+    });
+    now.on_retry_chords(|| with_pages(|p| p.request_chords()));
+    let st_chords = ui.global::<SettingsState>();
+    st_chords.on_set_chords_panel(|on| with_pages(|p| p.set_chords_enabled(on)));
+    st_chords.on_set_chords_instrument(|i| with_pages(|p| p.set_chords_default_instrument(i)));
     d.on_select_row(|index, control, shift| {
         with_pages(|p| {
             if let Ok(index) = usize::try_from(index) {

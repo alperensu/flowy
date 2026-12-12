@@ -2,6 +2,7 @@
 
 mod audio_cache;
 mod cache;
+mod chords;
 mod downloads;
 mod history;
 mod images;

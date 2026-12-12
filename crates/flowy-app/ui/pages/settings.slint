@@ -428,7 +428,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Hakkında"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Sözler", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
@@ -441,6 +441,7 @@ export component SettingsPage inherits Rectangle {
         "Çizim, veri klasörü ve sıfırlama.",
         "Discord etkinliği, ListenBrainz ve Last.fm.",
         "Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder.",
+        "Söz paneli ve akor gösterimi.",
         "Sürüm ve lisans.",
     ];
     // Aramada satırın üstündeki kategori adı.
@@ -1500,10 +1501,34 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Hakkında (11) ---
-                    if SettingsState.shown("feedback", 11): Row {
-                        sid: "feedback";
+                    // --- Sözler (11) ---
+                    if SettingsState.shown("chords-panel", 11): Row {
+                        sid: "chords-panel";
                         eyebrow: root.eyebrow(11);
+                        label: "Enstrüman bölümü";
+                        hint: "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir.";
+                        Toggle {
+                            label: "Enstrüman bölümü";
+                            on: SettingsState.chords-panel;
+                            toggled(v) => { SettingsState.set-chords-panel(v); }
+                        }
+                    }
+                    if SettingsState.shown("chords-instrument", 11): Row {
+                        sid: "chords-instrument";
+                        eyebrow: root.eyebrow(11);
+                        label: "Varsayılan enstrüman";
+                        hint: "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir.";
+                        for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
+                            text: p;
+                            selected: SettingsState.chords-instrument == i;
+                            clicked => { SettingsState.set-chords-instrument(i); }
+                        }
+                    }
+
+                    // --- Hakkında (12) ---
+                    if SettingsState.shown("feedback", 12): Row {
+                        sid: "feedback";
+                        eyebrow: root.eyebrow(12);
                         label: "Geri bildirim";
                         hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
                         PillButton {
@@ -1512,9 +1537,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 11): Row {
+                    if SettingsState.shown("about", 12): Row {
                         sid: "about";
-                        eyebrow: root.eyebrow(11);
+                        eyebrow: root.eyebrow(12);
                         label: "Flowy " + SettingsState.version;
                         hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                         // Marka işareti (vurgu rengi).

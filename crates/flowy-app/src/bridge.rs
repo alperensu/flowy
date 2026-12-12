@@ -978,6 +978,8 @@ impl Shell {
             | CoreEvent::DownloadCollectionsChanged
             | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
+            // Akor olayları sayfalarda (pages::controller) işlenir.
+            CoreEvent::Chords { .. } => {}
             CoreEvent::AudioSettings(s) => {
                 if let Some(ui) = self.ui.upgrade() {
                     crate::audio_ui::apply_event(&ui, &s);

@@ -119,6 +119,8 @@ pub struct UiPrefs {
     pub pause_on_mute: bool,
     pub volume_step: u32,
     pub restore_queue: bool,
+    pub chords_panel: bool,
+    pub chords_instrument: i32,
 }
 
 /// Pencere zemini ayarı; hiç seçilmediyse "Dengeli" hazır ayarının Mica'sı.
@@ -161,6 +163,8 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
             st.get(keys::VOLUME_STEP).unwrap_or(5),
         )),
         restore_queue: st.get(keys::RESTORE_QUEUE).unwrap_or(true),
+        chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
+        chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
     }
 }
 
@@ -199,6 +203,11 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_pause_on_mute(p.pause_on_mute);
     s.set_volume_step(volume_step_index(p.volume_step));
     s.set_restore_queue(p.restore_queue);
+    s.set_chords_panel(p.chords_panel);
+    s.set_chords_instrument(p.chords_instrument);
+    let n = ui.global::<crate::NowState>();
+    n.set_chords_enabled(p.chords_panel);
+    n.set_chord_instrument(p.chords_instrument);
     s.set_preset(Preset::detect(&p.perf).index());
 }
 
@@ -342,6 +351,7 @@ mod tests {
         assert_eq!(Preset::detect(&p.perf), Preset::Balanced);
         assert_eq!(stored_backdrop(&st), "mica");
         assert!(p.follow_system && p.restore_queue && !p.pause_on_mute);
+        assert!(!p.chords_panel && p.chords_instrument == 0);
         assert_eq!(
             (p.text_scale, p.volume_step, p.accent.as_str()),
             (100, 5, "cover")

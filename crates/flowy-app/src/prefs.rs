@@ -310,7 +310,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 12] = [
+pub const CATEGORIES: [&str; 13] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -322,6 +322,7 @@ pub const CATEGORIES: [&str; 12] = [
     "Gelişmiş",
     "Bağlantılar",
     "Performans",
+    "Sözler",
     "Hakkında",
 ];
 
@@ -608,10 +609,22 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Hariç tutulanlar",
         "oyun hariç tut dışla istisna exe liste",
     ),
-    e("about", 11, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "chords-panel",
+        11,
+        "Enstrüman bölümü",
+        "akor akorlar gitar ukulele piyano söz enstrüman tab kapo transpoze",
+    ),
+    e(
+        "chords-instrument",
+        11,
+        "Varsayılan enstrüman",
+        "akor gitar ukulele piyano diyagram",
+    ),
+    e("about", 12, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        11,
+        12,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -718,7 +731,7 @@ mod tests {
         assert!(ids("hariç").contains(&"game-exclude"));
         assert!(ids("performans").contains(&"game-mode"));
         assert_eq!(CATEGORIES[10], "Performans");
-        assert_eq!(CATEGORIES[11], "Hakkında");
+        assert_eq!(CATEGORIES[12], "Hakkında");
     }
 
     #[test]
@@ -853,6 +866,9 @@ mod tests {
         assert!(ids("yokboyleayar").is_empty());
         // Her sözcük eşleşmeli.
         assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+        assert!(ids("akor").contains(&"chords-panel"));
+        assert!(ids("enstrüman").contains(&"chords-panel"));
+        assert!(ids("gitar").contains(&"chords-instrument"));
     }
 
     #[test]

@@ -426,6 +426,35 @@ export global NowState {
     // "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12" (yalnız bilinenler); yüklenirken iskelet.
     in-out property <string> stats-line;
     in-out property <bool> stats-loading;
+
+    // --- Enstrüman (akor) bölümü; Rust: src/pages/chords_ui.rs ---
+    // 0 sözler, 1 enstrüman
+    in-out property <int> panel-tab: 0;
+    // Ayarlar > Sözler > Enstrüman bölümü açık mı.
+    in-out property <bool> chords-enabled;
+    // 0 boş, 1 çıkarılıyor, 2 hazır, 3 önbellek gerekli, 4 hata, 5 pil tasarrufu
+    in-out property <int> chords-state;
+    in-out property <float> chords-progress;
+    // Şerit: her bölümün akoru (çalınacak şekil adı) ve çalan bölümün sırası.
+    in-out property <[string]> chord-strip;
+    in-out property <int> chord-index: -1;
+    in-out property <string> chord-key-text;
+    in-out property <string> chord-name;
+    // 0 gitar, 1 ukulele, 2 piyano
+    in-out property <int> chord-instrument;
+    in-out property <string> chord-transpose-text: "0";
+    in-out property <int> chord-capo;
+    in-out property <bool> chord-has-diagram;
+    // Gitar/ukulele: -1 çalınmaz, 0 boş tel, n perde; ilk görünen perde.
+    in-out property <[int]> chord-frets;
+    in-out property <int> chord-base-fret: 1;
+    // Piyano: 12 perde sınıfı (C…B) ve kök.
+    in-out property <[bool]> chord-keys;
+    in-out property <int> chord-root-pc: -1;
+    callback set-instrument(int);
+    callback adjust-transpose(int);
+    callback set-capo(int);
+    callback retry-chords();
 }
 
 export global MenuState {
@@ -538,6 +567,9 @@ export global SettingsState {
     in-out property <int> text-scale: 1;
     in-out property <int> cover-round: 1;
     in-out property <bool> restore-queue: true;
+    // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
+    in-out property <bool> chords-panel;
+    in-out property <int> chords-instrument;
     in-out property <bool> pause-on-mute;
     // VOLUME_STEPS dizini (2/5/10)
     in-out property <int> volume-step: 1;
@@ -571,6 +603,8 @@ export global SettingsState {
     callback set-compact(bool);
     callback set-cover-round(int);
     callback set-restore-queue(bool);
+    callback set-chords-panel(bool);
+    callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);
     callback set-volume-step(int);
     callback set-stats(bool);

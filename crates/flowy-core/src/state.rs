@@ -40,6 +40,9 @@ pub enum AppCommand {
     Prev,
     TogglePlay,
     Seek(u64),
+    /// Analyses the chords of the track from its cached audio file (`None` cancels a running
+    /// analysis). Answered with `CoreEvent::Chords`; never downloads anything.
+    AnalyzeChords(Option<Track>),
     SetVolume(f32),
     SetRepeat(RepeatMode),
     SetShuffle(bool),
@@ -252,6 +255,21 @@ pub enum CoreEvent {
         track_id: Option<String>,
         prepared_at: Instant,
     },
+    /// Progress or result of `AppCommand::AnalyzeChords` for the track `key`.
+    Chords {
+        key: String,
+        state: ChordsState,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChordsState {
+    /// Analysis running, 0..1.
+    Progress(f32),
+    /// No complete cached audio file: nothing is downloaded for the analysis.
+    NeedsCache,
+    Ready(std::sync::Arc<flowy_chords::Analysis>),
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq)]

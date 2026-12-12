@@ -204,6 +204,17 @@ const MIGRATIONS: &[&str] = &[
         done_at INTEGER NOT NULL
     );
     ",
+    // 8: chord analysis results per track (JSON; see chords.rs). Derived data: safe to drop.
+    "
+    CREATE TABLE chord_analysis (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    );
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

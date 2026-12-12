@@ -69,9 +69,14 @@ impl CacheHit {
     }
 }
 
+/// Called with `(provider, track_id)` after a cache file became complete (played tracks,
+/// prefetch and downloads alike).
+pub(crate) type CompleteHook = Box<dyn Fn(&str, &str) + Send + Sync>;
+
 struct IndexListener {
     store: Store,
     cache: OnceLock<Weak<AudioCache>>,
+    complete_hook: Arc<OnceLock<CompleteHook>>,
 }
 
 impl CacheListener for IndexListener {
@@ -111,6 +116,9 @@ impl CacheListener for IndexListener {
         }
         if let Some(cache) = self.cache.get().and_then(Weak::upgrade) {
             evict(&self.store, &cache);
+        }
+        if let Some(hook) = self.complete_hook.get() {
+            hook(&key.provider, &key.track_id);
         }
     }
 }
@@ -176,15 +184,18 @@ pub struct MediaCache {
     requeue_hook: OnceLock<RequeueHook>,
     /// Asks the download manager to fetch a fresh copy of a pinned file in the background.
     repair_hook: OnceLock<RequeueHook>,
+    complete_hook: Arc<OnceLock<CompleteHook>>,
 }
 
 impl MediaCache {
     /// Opens the cache directory (e.g. `%LOCALAPPDATA%\Flowy\audio-cache`), reconciles the
     /// index with the files on disk and applies the size cap.
     pub fn open(dir: PathBuf, store: Store) -> std::io::Result<Arc<MediaCache>> {
+        let complete_hook = Arc::new(OnceLock::new());
         let listener = Arc::new(IndexListener {
             store: store.clone(),
             cache: OnceLock::new(),
+            complete_hook: complete_hook.clone(),
         });
         let cache = AudioCache::open(dir, listener.clone())?;
         let _ = listener.cache.set(Arc::downgrade(&cache));
@@ -195,6 +206,7 @@ impl MediaCache {
             skipped: Mutex::new(HashSet::new()),
             requeue_hook: OnceLock::new(),
             repair_hook: OnceLock::new(),
+            complete_hook,
         });
         m.reconcile();
         evict(&m.store, &m.cache);
@@ -203,6 +215,11 @@ impl MediaCache {
 
     pub fn audio_cache(&self) -> Arc<AudioCache> {
         self.cache.clone()
+    }
+
+    /// Path of the complete cache file of `key` (call after [`MediaCache::lookup`]).
+    pub fn complete_file(&self, key: &CacheKey) -> std::path::PathBuf {
+        self.cache.complete_path(&key.stem())
     }
 
     pub fn store(&self) -> &Store {
@@ -265,6 +282,10 @@ impl MediaCache {
 
     /// Sets what runs when a finished download is queued again (the download manager wakes
     /// up and tells the UI).
+    pub(crate) fn set_complete_hook(&self, hook: CompleteHook) {
+        let _ = self.complete_hook.set(hook);
+    }
+
     pub(crate) fn set_requeue_hook(&self, hook: RequeueHook) {
         let _ = self.requeue_hook.set(hook);
     }

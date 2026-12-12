@@ -3,6 +3,8 @@ import { NowState, AppState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { ActionButton } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { Chip } from "../components/page_parts.slint";
+import { ChordsView } from "chords_panel.slint";
 
 // Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
 // "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
@@ -11,6 +13,8 @@ export component LyricsPanel inherits Rectangle {
     property <bool> follow: true;
     property <length> current-y;
     property <int> current: NowState.current;
+    // Enstrüman sekmesi açık mı (Ayarlar > Sözler'den etkinleştirilir).
+    property <bool> chords-tab: NowState.chords-enabled && NowState.panel-tab == 1;
 
     function recenter(smooth: bool) {
         fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth && Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
@@ -42,7 +46,7 @@ export component LyricsPanel inherits Rectangle {
         fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
     }
 
-    if NowState.lyrics-kind == 0 || NowState.lyrics-kind == 3: VerticalLayout {
+    if !root.chords-tab && (NowState.lyrics-kind == 0 || NowState.lyrics-kind == 3): VerticalLayout {
         alignment: center;
         spacing: Theme.sp-8;
         Text {
@@ -64,7 +68,7 @@ export component LyricsPanel inherits Rectangle {
     }
 
     fl := Flickable {
-        visible: NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2;
+        visible: !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2);
         y: 42px;
         height: root.height - self.y - 44px;
         content-height: col.preferred-height;
@@ -134,7 +138,7 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if !root.follow && NowState.lyrics-kind == 1: PillButton {
+    if !root.chords-tab && !root.follow && NowState.lyrics-kind == 1: PillButton {
         // Kendi metin genişliğinde kalsın (yoksa üst öğe genişliğine yayılır).
         width: self.min-width;
         x: (root.width - self.width) / 2;
@@ -147,6 +151,22 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
+    if NowState.chords-enabled: HorizontalLayout {
+        y: 0;
+        spacing: Theme.sp-4;
+        for t[i] in ["Sözler", "Enstrüman"]: Chip {
+            text: t;
+            selected: NowState.panel-tab == i;
+            clicked => { NowState.panel-tab = i; }
+        }
+    }
+
+    if root.chords-tab: ChordsView {
+        y: 42px;
+        height: root.height - self.y;
+        large: root.large;
+    }
+
     HorizontalLayout {
         y: 0;
         width: root.width;
@@ -157,7 +177,7 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2: HorizontalLayout {
+    if !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2): HorizontalLayout {
         y: root.height - self.height;
         width: root.width;
         height: 36px;
