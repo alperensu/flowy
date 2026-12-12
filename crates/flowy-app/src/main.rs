@@ -570,6 +570,15 @@ fn main() {
         }
     });
 
+    // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
+    // güncelleme) uzasa ya da süreç zorla bitirilse de son kuyruk kaybolmaz.
+    {
+        let store = store.clone();
+        ui.window().on_close_requested(move || {
+            save_queue(&store);
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     let run = ui.run();
     on_exit(&store);
     if let Err(e) = run {
