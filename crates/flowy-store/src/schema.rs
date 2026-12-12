@@ -167,6 +167,15 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
     ",
+    // 5: YouTube profile transfer (see yt_sync.rs): which local playlist came from which
+    // YouTube playlist id, so a later transfer only adds the new tracks.
+    "
+    CREATE TABLE yt_playlist_map (
+        yt_id TEXT PRIMARY KEY,
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE
+    );
+    CREATE INDEX yt_playlist_map_playlist ON yt_playlist_map(playlist_id);
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

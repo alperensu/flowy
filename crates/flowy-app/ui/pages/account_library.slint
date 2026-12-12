@@ -26,6 +26,7 @@ export struct AccountLibraryRow {
     id: string,
     title: string,
     detail: string,
+    checked: bool,
 }
 
 export global AccountLibraryState {
@@ -34,8 +35,14 @@ export global AccountLibraryState {
     in-out property <[AccountLibraryRow]> rows;
     in-out property <string> message;
     in-out property <bool> retry;
+    // Beğenilen şarkı sayısı; -1: okunamadı, satır gösterilmez.
+    in-out property <int> liked-count: -1;
+    in-out property <bool> liked-checked;
+    in-out property <int> selected-lists;
     callback reload();
-    callback import-row(int);
+    callback toggle-row(int);
+    callback toggle-liked();
+    callback start-import();
     callback cancel();
     callback close();
 }
@@ -83,12 +90,94 @@ export component AccountButton inherits Rectangle {
     }
 }
 
+// Odağı yönlendirilebilen onay kutusu satırı (tüm satır tıklanır).
+export component AccountCheck inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> label: root.title;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <color> fill: transparent;
+    callback toggled();
+
+    public function take-focus() { keys.focus(); }
+    changed selected => { if root.selected { root.take-focus(); } }
+    init => { if root.selected { root.take-focus(); } }
+
+    height: 56px;
+    border-radius: Theme.r-card;
+    background: root.fill;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(); } }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        alignment: stretch;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (root.height - self.height) / 2;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.text : Theme.glass-border;
+            background: root.checked ? Theme.text : transparent;
+            Text {
+                visible: root.checked;
+                text: "✓";
+                color: Theme.bg;
+                font-size: Theme.fs-12;
+                font-weight: 700;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-size: Theme.fs-13;
+                color: root.enabled ? Theme.text : Theme.text-3;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+            }
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+    keys := KeyFocus {
+        enabled: root.enabled;
+        radius: Theme.r-card;
+        activate => { root.toggled(); }
+    }
+}
+
 export component AccountLibraryDialog inherits Rectangle {
     property <AccountLibraryPhase> phase: AccountLibraryState.phase;
     property <bool> idle: root.phase == AccountLibraryPhase.idle;
     property <bool> can-cancel: root.phase == AccountLibraryPhase.loading || root.phase == AccountLibraryPhase.fetching;
     property <int> focus-index: 0;
-    property <int> action-count: AccountLibraryState.retry ? 2 : 1;
+    property <bool> liked-visible: AccountLibraryState.liked-count >= 0;
+    property <bool> ready: root.liked-visible || AccountLibraryState.rows.length > 0;
+    property <bool> can-import: root.idle && ((root.liked-visible && AccountLibraryState.liked-checked) || AccountLibraryState.selected-lists > 0);
+    // Odak sırası: 0 Kapat, (Tekrar dene), (Aktar), (Beğenilenler), listeler.
+    property <int> import-index: AccountLibraryState.retry ? 2 : 1;
+    property <int> action-count: 1 + (AccountLibraryState.retry ? 1 : 0) + (root.ready ? 1 : 0);
+    property <int> liked-index: root.action-count;
+    property <int> rows-base: root.action-count + (root.liked-visible ? 1 : 0);
     property <length> row-height: 56px;
     background: #00000080;
 
@@ -116,10 +205,10 @@ export component AccountLibraryDialog inherits Rectangle {
             if e.text == Key.Tab || e.text == Key.Backtab {
                 if root.idle {
                     let delta = e.text == Key.Backtab || e.modifiers.shift ? -1 : 1;
-                    let count = root.action-count + AccountLibraryState.rows.length;
+                    let count = root.rows-base + AccountLibraryState.rows.length;
                     let next = Math.mod(root.focus-index + delta + count, count);
-                    if next >= root.action-count {
-                        let top = (next - root.action-count) * root.row-height;
+                    if next >= root.rows-base {
+                        let top = (next - root.rows-base) * root.row-height;
                         list.content-y = min(0px, max(min(list.content-y, -top), list.visible-height - top - root.row-height));
                     }
                     root.focus-index = next;
@@ -132,7 +221,7 @@ export component AccountLibraryDialog inherits Rectangle {
         GlassPanel {
             elevated: true;
             width: min(620px, root.width - 48px);
-            height: min(520px, root.height - 48px);
+            height: min(560px, root.height - 48px);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: #1c1d23fa;
@@ -143,13 +232,38 @@ export component AccountLibraryDialog inherits Rectangle {
                 padding: Theme.sp-24;
                 spacing: Theme.sp-12;
 
-                SectionTitle { text: "Hesabımdaki listeler"; }
+                SectionTitle { text: "Profilini aktar"; }
+
+                if root.ready: Text {
+                    text: "Beğenilenler Flowy'deki Beğenilenler'e eklenir, çalma listeleri aynı adla oluşturulur. Zaten olanlar atlanır.";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
 
                 if AccountLibraryState.message != "": Text {
                     text: AccountLibraryState.message;
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+
+                if root.liked-visible: AccountCheck {
+                    title: "Beğenilenler";
+                    detail: AccountLibraryState.liked-count + " şarkı";
+                    label: "Beğenilenleri aktar, " + AccountLibraryState.liked-count + " şarkı";
+                    checked: AccountLibraryState.liked-checked;
+                    enabled: root.idle;
+                    fill: #ffffff08;
+                    selected: root.idle && root.focus-index == root.liked-index;
+                    toggled => { AccountLibraryState.toggle-liked(); }
+                }
+
+                if AccountLibraryState.rows.length > 0: Text {
+                    text: "Çalma listeleri (" + AccountLibraryState.selected-lists + "/" + AccountLibraryState.rows.length + " seçili)";
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: Theme.text-2;
                 }
 
                 list := ScrollView {
@@ -162,38 +276,15 @@ export component AccountLibraryDialog inherits Rectangle {
                     VerticalLayout {
                         width: list.visible-width;
                         padding-right: Theme.sp-8;
-                        for row[i] in AccountLibraryState.rows: Rectangle {
-                            height: root.row-height;
-                            border-radius: Theme.r-card;
-                            background: Math.mod(i, 2) == 0 ? #ffffff08 : transparent;
-                            HorizontalLayout {
-                                padding-left: Theme.sp-12;
-                                padding-right: Theme.sp-12;
-                                spacing: Theme.sp-12;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text {
-                                        text: row.title;
-                                        font-size: Theme.fs-13;
-                                        color: Theme.text;
-                                        overflow: elide;
-                                    }
-                                    if row.detail != "": Text {
-                                        text: row.detail;
-                                        font-size: Theme.fs-12;
-                                        color: Theme.text-2;
-                                    }
-                                }
-                                AccountButton {
-                                    text: "Aktar";
-                                    label: row.title + " listesini aktar";
-                                    enabled: root.idle;
-                                    selected: root.idle && root.focus-index == i + root.action-count;
-                                    clicked => { AccountLibraryState.import-row(i); }
-                                }
-                            }
+                        for row[i] in AccountLibraryState.rows: AccountCheck {
+                            title: row.title;
+                            detail: row.detail;
+                            label: row.title + " listesini aktar";
+                            checked: row.checked;
+                            enabled: root.idle;
+                            fill: Math.mod(i, 2) == 0 ? #ffffff08 : transparent;
+                            selected: root.idle && root.focus-index == i + root.rows-base;
+                            toggled => { AccountLibraryState.toggle-row(i); }
                         }
                     }
                 }
@@ -215,6 +306,14 @@ export component AccountLibraryDialog inherits Rectangle {
                             if root.idle { AccountLibraryState.close(); }
                             else if root.can-cancel { AccountLibraryState.cancel(); }
                         }
+                    }
+                    if root.ready: AccountButton {
+                        text: "Aktar";
+                        label: "Seçilenleri Flowy'e aktar";
+                        primary: true;
+                        enabled: root.can-import;
+                        selected: root.focus-index == root.import-index && self.enabled;
+                        clicked => { AccountLibraryState.start-import(); }
                     }
                 }
             }
