@@ -231,7 +231,7 @@ fn open_verification(ui: &AppWindow) {
 }
 
 #[cfg(windows)]
-fn launch_browser(url: &str) -> bool {
+pub(crate) fn launch_browser(url: &str) -> bool {
     use std::ptr::null;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -253,7 +253,7 @@ fn launch_browser(url: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn launch_browser(url: &str) -> bool {
+pub(crate) fn launch_browser(url: &str) -> bool {
     use std::process::{Command, Stdio};
 
     let opener = if cfg!(target_os = "macos") {

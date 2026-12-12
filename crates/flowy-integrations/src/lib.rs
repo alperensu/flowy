@@ -43,6 +43,78 @@ pub mod keys {
     pub const DISCORD_SHOW_WHEN_PAUSED: &str = "discord.show_when_paused";
 }
 
+/// Flowy'nin yerleşik Discord uygulama kimliği (Discord Developer Portal'da "Flowy" uygulaması;
+/// büyük resim anahtarı `flowy` olarak yüklenmiş olmalı). `None` iken Discord etkinliği
+/// yalnızca kullanıcı kendi kimliğini (`discord.app_id`) girerse çalışır. Kimlik gizli değildir
+/// (her Rich Presence istemcisinde görünür); gerçek değer yayın öncesi buraya yazılır.
+pub const DEFAULT_DISCORD_APP_ID: Option<&str> = None;
+
+/// Kullanılacak Discord uygulama kimliği: ayardaki değer doluysa o, boşsa yerleşik olan.
+/// Ayardaki değer geçersizse olduğu gibi döner (durum "kimlik geçersiz" gösterir; sessizce
+/// yerleşik kimliğe düşülmez).
+pub fn resolve_discord_app_id(stored: &str, default: Option<&str>) -> String {
+    let stored = stored.trim();
+    if stored.is_empty() {
+        default.unwrap_or_default().to_string()
+    } else {
+        stored.to_string()
+    }
+}
+
+/// `discord.enabled` varsayılanı: yerleşik kimlik varsa açık, yoksa kapalı.
+pub fn discord_enabled_resolved(stored: Option<bool>, default_app: Option<&str>) -> bool {
+    stored.unwrap_or(default_app.is_some())
+}
+
+/// Arayüzün okuduğu geçerli Discord ayarları (hizmetle aynı çözümleme).
+pub fn discord_enabled(store: &flowy_store::Store) -> bool {
+    discord_enabled_resolved(
+        store.get::<bool>(keys::DISCORD_ENABLED),
+        DEFAULT_DISCORD_APP_ID,
+    )
+}
+
 /// Store kuyruğundaki sağlayıcı adları.
 pub(crate) const PROVIDER_LB: &str = "listenbrainz";
 pub(crate) const PROVIDER_LF: &str = "lastfm";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_stored_app_id_falls_back_to_the_default() {
+        assert_eq!(
+            resolve_discord_app_id("", Some("123456789012345678")),
+            "123456789012345678"
+        );
+        assert_eq!(
+            resolve_discord_app_id("   ", Some("123456789012345678")),
+            "123456789012345678"
+        );
+        assert_eq!(resolve_discord_app_id("", None), "");
+    }
+
+    #[test]
+    fn stored_app_id_wins_and_invalid_is_not_replaced() {
+        let d = Some("123456789012345678");
+        assert_eq!(
+            resolve_discord_app_id(" 987654321098765432 ", d),
+            "987654321098765432"
+        );
+        // Geçersiz değer sessizce yerleşik kimliğe dönüşmez.
+        assert_eq!(resolve_discord_app_id("abc", d), "abc");
+        assert!(!valid_app_id(&resolve_discord_app_id("abc", d)));
+    }
+
+    #[test]
+    fn discord_default_follows_the_built_in_id() {
+        assert!(discord_enabled_resolved(None, Some("1")));
+        assert!(!discord_enabled_resolved(None, None));
+        assert!(!discord_enabled_resolved(Some(false), Some("1")));
+        assert!(discord_enabled_resolved(Some(true), None));
+        // Bu derlemede yerleşik kimlik yoksa varsayılan kapalıdır.
+        let st = flowy_store::Store::open_in_memory().unwrap();
+        assert_eq!(discord_enabled(&st), DEFAULT_DISCORD_APP_ID.is_some());
+    }
+}

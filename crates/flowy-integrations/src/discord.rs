@@ -82,6 +82,9 @@ impl Activity {
     }
 }
 
+/// Kapak adresi yokken kullanılan büyük resim anahtarı.
+pub const FALLBACK_IMAGE_KEY: &str = "flowy";
+
 /// Discord alanları 2..=128 karakter olmalı.
 fn clip(s: &str) -> String {
     let mut t: String = s.chars().take(MAX_TEXT_CHARS).collect();
@@ -116,6 +119,10 @@ pub fn activity_json(a: &Activity) -> Value {
         if let Some(al) = &a.album {
             assets["large_text"] = json!(clip(al));
         }
+    } else {
+        // Kapak yoksa uygulamanın kendi görseli (Developer Portal'daki `flowy` varlığı).
+        assets["large_image"] = json!(FALLBACK_IMAGE_KEY);
+        assets["large_text"] = json!("Flowy");
     }
     act["assets"] = assets;
     act
@@ -690,13 +697,23 @@ mod tests {
     }
 
     #[test]
+    fn missing_cover_uses_the_app_image() {
+        let mut a = act();
+        a.cover_url = None;
+        let j = activity_json(&a);
+        assert_eq!(j["assets"]["large_image"], "flowy");
+        assert_eq!(j["type"], 2);
+    }
+
+    #[test]
     fn activity_hardening() {
         let mut a = act();
         a.cover_url = Some("http://insecure/c.jpg".into());
         a.title = "x".into();
         a.artists = " ".into();
         let j = activity_json(&a);
-        assert!(j["assets"].get("large_image").is_none());
+        // Güvensiz kapak adresi kullanılmaz; yerine uygulama görseli gelir.
+        assert_eq!(j["assets"]["large_image"], FALLBACK_IMAGE_KEY);
         assert_eq!(j["details"].as_str().unwrap().chars().count(), 2);
         assert!(j.get("state").is_none());
         a.title = "ü".repeat(500);

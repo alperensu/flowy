@@ -177,12 +177,16 @@ fn read_settings(store: &Store) -> Settings {
     Settings {
         lb: b(keys::LISTENBRAINZ_ENABLED),
         lf: b(keys::LASTFM_ENABLED),
-        discord: b(keys::DISCORD_ENABLED),
-        app_id: store
-            .get::<String>(keys::DISCORD_APP_ID)
-            .unwrap_or_default()
-            .trim()
-            .to_string(),
+        discord: crate::discord_enabled_resolved(
+            store.get::<bool>(keys::DISCORD_ENABLED),
+            crate::DEFAULT_DISCORD_APP_ID,
+        ),
+        app_id: crate::resolve_discord_app_id(
+            &store
+                .get::<String>(keys::DISCORD_APP_ID)
+                .unwrap_or_default(),
+            crate::DEFAULT_DISCORD_APP_ID,
+        ),
         show_paused: b(keys::DISCORD_SHOW_WHEN_PAUSED),
     }
 }

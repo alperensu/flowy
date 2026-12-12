@@ -1,0 +1,340 @@
+import { Theme, Motion } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { PillButton } from "../components/buttons.slint";
+import { Toggle, Row } from "settings_parts.slint";
+
+// Ayarlar → Bağlantılar (kategori 9): Discord etkinliği, ListenBrainz ve Last.fm.
+// Rust tarafı: src/connections.rs. Gizli değerler (belirteç, gizli anahtar) buradan okunmaz:
+// alanlar yalnız yazılır, gönderilince boşaltılır ve kayıtlı değer hiçbir yerde gösterilmez.
+export global ConnectionsState {
+    // Discord: yerleşik kimlik var ya da geçerli bir özel kimlik girilmiş.
+    in-out property <bool> discord-available;
+    in-out property <bool> discord-on;
+    in-out property <bool> discord-paused;
+    in-out property <string> discord-status: "Kapalı";
+    // 0 kapalı / bilgi yok, 1 bekliyor, 2 bağlı, 3 sorun var
+    in-out property <int> discord-level: 0;
+    in-out property <bool> discord-advanced;
+    // Kullanıcının kendi uygulama kimliği (gizli değil; ayarda düz metin durur).
+    in-out property <string> discord-id;
+    in-out property <string> discord-id-error;
+
+    in-out property <bool> lb-on;
+    in-out property <bool> lb-connected;
+    in-out property <string> lb-user;
+    in-out property <string> lb-status: "Kapalı";
+    in-out property <int> lb-level: 0;
+    in-out property <bool> lb-busy;
+    in-out property <string> lb-error;
+
+    in-out property <bool> lf-on;
+    in-out property <bool> lf-connected;
+    in-out property <string> lf-user;
+    in-out property <string> lf-status: "Kapalı";
+    in-out property <int> lf-level: 0;
+    // Kendi API anahtarı kayıtlı mı (gizli anahtar anahtar deposundadır).
+    in-out property <bool> lf-has-keys;
+    in-out property <bool> lf-edit-keys;
+    // Tarayıcıda onay bekleniyor.
+    in-out property <bool> lf-pending;
+    in-out property <bool> lf-busy;
+    in-out property <string> lf-error;
+    // Kayıtlı API anahtarı gizli değildir ama ekranda maskelenir (ilk 4 hane + noktalar).
+    in-out property <string> lf-key-mask;
+
+    callback set-discord(bool);
+    callback set-discord-paused(bool);
+    callback save-discord-id(string);
+    callback set-lb(bool);
+    callback connect-lb(string);
+    callback disconnect-lb();
+    callback set-lf(bool);
+    callback save-lf-keys(string, string);
+    callback start-lf();
+    callback finish-lf();
+    callback cancel-lf();
+    callback disconnect-lf();
+}
+
+// Durum noktası: gri kapalı, sarı bekliyor, yeşil bağlı, kırmızı sorun.
+component StatusDot inherits Rectangle {
+    in property <int> level;
+    width: 10px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.level == 2 ? #7fd29a : root.level == 1 ? #e6b980 : root.level == 3 ? #e8806f : #ffffff40;
+        animate background { duration: Motion.base; easing: Motion.ease; }
+    }
+}
+
+// Tek satırlık giriş kutusu. `secret` iken yazılan karakterler gizlenir; değer Rust'a yalnız
+// düğmeyle gönderilir ve kutu hemen boşaltılır.
+component SecretField inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> secret;
+    in property <string> label;
+    in-out property <string> text <=> input.text;
+    callback accepted(string);
+    public function clear() { input.text = ""; }
+
+    width: 240px;
+    height: 34px;
+    border-radius: 17px;
+    background: input.has-focus ? #ffffff1a : #ffffff10;
+    border-width: 1px;
+    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+
+    Text {
+        x: 14px;
+        width: root.width - 28px;
+        text: root.placeholder;
+        font-size: Theme.fs-13;
+        color: Theme.text-3;
+        vertical-alignment: center;
+        overflow: elide;
+        visible: input.text == "";
+    }
+    input := TextInput {
+        x: 14px;
+        width: root.width - 28px;
+        height: 100%;
+        font-size: Theme.fs-13;
+        color: Theme.text;
+        selection-background-color: #e6b98066;
+        selection-foreground-color: Theme.text;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accessible-role: AccessibleRole.text-input;
+        accessible-label: root.label != "" ? root.label : root.placeholder;
+        accepted => { root.accepted(self.text); }
+    }
+}
+
+component GroupTitle inherits Text {
+    font-family: Theme.font-display;
+    font-size: Theme.fs-13;
+    font-weight: 600;
+    color: Theme.text-2;
+}
+
+export component ConnectionsSection inherits VerticalLayout {
+    spacing: 6px;
+
+    // --- Discord ---
+    if !SettingsState.searching: GroupTitle {
+        text: "Discord";
+        min-height: self.preferred-height + 6px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-discord", 8) && !ConnectionsState.discord-available: Row {
+        sid: "conn-discord";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Discord'da dinlediğimi göster";
+        hint: "Bu sürümde Flowy’nin kendi Discord uygulaması tanımlı değil. Etkinliği kullanmak için aşağıdaki Gelişmiş bölümüne kendi uygulama kimliğini gir.";
+    }
+    if SettingsState.shown("conn-discord", 8) && ConnectionsState.discord-available: Row {
+        sid: "conn-discord";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Discord'da dinlediğimi göster";
+        hint: "Spotify gibi: çalan şarkı, sanatçı ve kapak Discord profilinde “Dinliyor” olarak görünür.";
+        Toggle {
+            label: "Discord'da dinlediğimi göster";
+            on: ConnectionsState.discord-on;
+            toggled(v) => { ConnectionsState.set-discord(v); }
+        }
+    }
+    if SettingsState.shown("conn-discord-paused", 8) && ConnectionsState.discord-available: Row {
+        sid: "conn-discord-paused";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Duraklatınca da göster";
+        hint: "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar.";
+        Toggle {
+            label: "Duraklatınca da göster";
+            on: ConnectionsState.discord-paused;
+            toggled(v) => { ConnectionsState.set-discord-paused(v); }
+        }
+    }
+    if SettingsState.shown("conn-discord-status", 8): Row {
+        sid: "conn-discord-status";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Discord durumu";
+        hint: ConnectionsState.discord-status;
+        StatusDot { level: ConnectionsState.discord-level; }
+    }
+    if SettingsState.shown("conn-discord-advanced", 8): Row {
+        sid: "conn-discord-advanced";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Gelişmiş";
+        hint: "Kendi Discord uygulama kimliğin.";
+        PillButton {
+            text: ConnectionsState.discord-advanced ? "Gizle" : "Göster";
+            clicked => { ConnectionsState.discord-advanced = !ConnectionsState.discord-advanced; }
+        }
+    }
+    if SettingsState.shown("conn-discord-advanced", 8) && ConnectionsState.discord-advanced: Row {
+        sid: "conn-discord-id";
+        label: "Kendi Discord uygulama kimliğin";
+        hint: ConnectionsState.discord-id-error != "" ? ConnectionsState.discord-id-error : "İsteğe bağlı. Boş bırakırsan Flowy’nin yerleşik kimliği kullanılır. Yalnız rakamlardan oluşur.";
+        id-field := SecretField {
+            placeholder: "Uygulama kimliği";
+            label: "Kendi Discord uygulama kimliğin";
+            text <=> ConnectionsState.discord-id;
+            accepted(t) => { ConnectionsState.save-discord-id(t); }
+        }
+        PillButton {
+            text: "Kaydet";
+            primary: true;
+            clicked => { ConnectionsState.save-discord-id(id-field.text); }
+        }
+    }
+
+    // --- ListenBrainz ---
+    if !SettingsState.searching: GroupTitle {
+        text: "ListenBrainz";
+        min-height: self.preferred-height + 14px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-lb", 8): Row {
+        sid: "conn-lb";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "ListenBrainz’e dinlediklerimi gönder";
+        hint: ConnectionsState.lb-status;
+        StatusDot { level: ConnectionsState.lb-level; }
+        Toggle {
+            label: "ListenBrainz’e dinlediklerimi gönder";
+            on: ConnectionsState.lb-on;
+            toggled(v) => { ConnectionsState.set-lb(v); }
+        }
+    }
+    if SettingsState.shown("conn-lb-account", 8): Row {
+        sid: "conn-lb-account";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: ConnectionsState.lb-connected ? "Bağlı hesap: " + ConnectionsState.lb-user : "ListenBrainz hesabı";
+        hint: ConnectionsState.lb-error != "" ? ConnectionsState.lb-error :
+            ConnectionsState.lb-connected ? "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur." :
+            "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır.";
+        if !ConnectionsState.lb-connected: HorizontalLayout {
+            spacing: Theme.sp-8;
+            lb-token := SecretField {
+                secret: true;
+                placeholder: "Kullanıcı belirteci";
+                label: "ListenBrainz kullanıcı belirteci";
+                accepted(t) => { ConnectionsState.connect-lb(t); self.clear(); }
+            }
+            PillButton {
+                text: ConnectionsState.lb-busy ? "Doğrulanıyor…" : "Bağlan";
+                primary: true;
+                clicked => {
+                    if !ConnectionsState.lb-busy {
+                        ConnectionsState.connect-lb(lb-token.text);
+                        lb-token.clear();
+                    }
+                }
+            }
+        }
+        if ConnectionsState.lb-connected: PillButton {
+            text: "Bağlantıyı kes";
+            clicked => { ConnectionsState.disconnect-lb(); }
+        }
+    }
+
+    // --- Last.fm ---
+    if !SettingsState.searching: GroupTitle {
+        text: "Last.fm";
+        min-height: self.preferred-height + 14px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-lf", 8): Row {
+        sid: "conn-lf";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Last.fm’e dinlediklerimi gönder";
+        hint: ConnectionsState.lf-status;
+        StatusDot { level: ConnectionsState.lf-level; }
+        Toggle {
+            label: "Last.fm’e dinlediklerimi gönder";
+            on: ConnectionsState.lf-on;
+            toggled(v) => { ConnectionsState.set-lf(v); }
+        }
+    }
+    // Anahtarlar yok ya da değiştiriliyor: kendi Last.fm API anahtarın ve gizli anahtarın.
+    if SettingsState.shown("conn-lf-account", 8) && (!ConnectionsState.lf-has-keys || ConnectionsState.lf-edit-keys): Row {
+        sid: "conn-lf-account";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Last.fm API anahtarların";
+        hint: ConnectionsState.lf-error != "" ? ConnectionsState.lf-error : "last.fm/api/account/create ile oluşturduğun uygulamanın API anahtarı ve gizli anahtarı. Gizli anahtar anahtar deposuna yazılır, bir daha gösterilmez.";
+        lf-key := SecretField {
+            placeholder: "API anahtarı";
+            label: "Last.fm API anahtarı";
+        }
+        lf-secret := SecretField {
+            secret: true;
+            placeholder: "Gizli anahtar";
+            label: "Last.fm gizli anahtarı";
+            accepted(t) => { ConnectionsState.save-lf-keys(lf-key.text, t); self.clear(); }
+        }
+        PillButton {
+            text: ConnectionsState.lf-busy ? "Kaydediliyor…" : "Kaydet";
+            primary: true;
+            clicked => {
+                if !ConnectionsState.lf-busy {
+                    ConnectionsState.save-lf-keys(lf-key.text, lf-secret.text);
+                    lf-secret.clear();
+                }
+            }
+        }
+    }
+    if SettingsState.shown("conn-lf-account", 8) && ConnectionsState.lf-has-keys && !ConnectionsState.lf-edit-keys: Row {
+        sid: "conn-lf-account";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: ConnectionsState.lf-connected ? "Bağlı hesap: " + ConnectionsState.lf-user : "Last.fm hesabı";
+        hint: ConnectionsState.lf-error != "" ? ConnectionsState.lf-error :
+            ConnectionsState.lf-pending ? "Tarayıcıda Flowy’ye izin ver, sonra “İzni verdim” düğmesine bas." :
+            ConnectionsState.lf-connected ? "API anahtarı " + ConnectionsState.lf-key-mask + ". Oturum anahtarı güvenli anahtar deposunda tutulur." :
+            "API anahtarı " + ConnectionsState.lf-key-mask + ". Hesabını bağlamak için tarayıcıda izin vermen gerekir.";
+        if !ConnectionsState.lf-connected && !ConnectionsState.lf-pending: PillButton {
+            text: ConnectionsState.lf-busy ? "Hazırlanıyor…" : "Last.fm ile bağlan";
+            primary: true;
+            clicked => { if !ConnectionsState.lf-busy { ConnectionsState.start-lf(); } }
+        }
+        if ConnectionsState.lf-pending: PillButton {
+            text: ConnectionsState.lf-busy ? "Doğrulanıyor…" : "İzni verdim";
+            primary: true;
+            clicked => { if !ConnectionsState.lf-busy { ConnectionsState.finish-lf(); } }
+        }
+        if ConnectionsState.lf-pending: PillButton {
+            text: "Vazgeç";
+            clicked => { ConnectionsState.cancel-lf(); }
+        }
+        if ConnectionsState.lf-connected: PillButton {
+            text: "Bağlantıyı kes";
+            clicked => { ConnectionsState.disconnect-lf(); }
+        }
+        if !ConnectionsState.lf-pending: PillButton {
+            text: "Anahtarı değiştir";
+            clicked => { ConnectionsState.lf-edit-keys = true; }
+        }
+    }
+
+    // --- Gizli oturum ---
+    if !SettingsState.searching: GroupTitle {
+        text: "Gizlilik";
+        min-height: self.preferred-height + 14px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-private", 8): Row {
+        sid: "conn-private";
+        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
+        label: "Gizli oturum (hiçbir şey gönderilmez)";
+        hint: "Açıkken Discord etkinliği, ListenBrainz ve Last.fm’e hiçbir şey gönderilmez. Uygulama kapanınca kapanır.";
+        Toggle {
+            label: "Gizli oturum";
+            on: SettingsState.private-session;
+            toggled(v) => { SettingsState.set-private(v); }
+        }
+    }
+}

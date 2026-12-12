@@ -20,6 +20,7 @@ import { FullscreenLyrics } from "pages/lyrics_panel.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
+import { ConnectionsState } from "pages/settings_connections.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -28,7 +29,7 @@ import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar } from "shell/titlebar.slint";
 
 export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
-export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState }
+export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 
 export component AppWindow inherits Window {
     title: "Flowy";
