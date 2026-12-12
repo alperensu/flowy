@@ -180,6 +180,7 @@ impl ImageLoader {
     /// Aynı önbelleği paylaşan küçük resim yükleyicisi de döner.
     pub fn spawn(
         dir: PathBuf,
+        disk_limit: u64,
         on_done: impl Fn(ImageResult) + Send + 'static,
         on_thumb: impl Fn(ThumbResult) + Send + Sync + 'static,
     ) -> (ImageLoader, ThumbLoader) {
@@ -190,7 +191,7 @@ impl ImageLoader {
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
-                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT));
+                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(disk_limit));
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
                     let (cache, trx, tgen, on_thumb) =

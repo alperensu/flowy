@@ -90,7 +90,7 @@ component Radio inherits Rectangle {
     border-width: root.on ? 0px : 1.5px;
     border-color: Theme.text-3;
     background: root.on ? Theme.accent : transparent;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     Rectangle {
         width: 6px;
         height: 6px;
@@ -158,7 +158,7 @@ component CandRow inherits Rectangle {
     height: 48px;
     border-radius: 10px;
     background: root.selected ? #e6b9801a : (ta.has-hover ? Theme.hover : transparent);
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.radio-button;
     accessible-checked: root.selected;
     accessible-label: root.cand.title + ", " + root.cand.artist;
@@ -497,7 +497,7 @@ export component ImportDialog inherits Rectangle {
             elevated: true;
             width: min(780px, root.width - 48px);
             height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(500px, root.height - 48px);
-            animate height { duration: Theme.anim-med; easing: Motion.ease; }
+            animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : #1c1d23fa;
@@ -780,7 +780,7 @@ export component ImportDialog inherits Rectangle {
                                 border-radius: 3px;
                                 background: Theme.accent;
                                 width: ImportState.total > 0 ? parent.width * ImportState.done / ImportState.total : 0px;
-                                animate width { duration: Theme.anim-med; easing: Motion.ease; }
+                                animate width { duration: Motion.base; easing: Motion.ease; }
                             }
                         }
                     }

@@ -1,0 +1,539 @@
+//! Performans hazır ayarları, görünüm tercihleri ve ayar araması: saf eşlemeler (test edilir).
+//!
+//! Hazır ayar ayrıca saklanmaz: kayıtlı alt ayarlardan türetilir. Bir alt ayar hazır ayarın
+//! değerinden ayrılınca seçim kendiliğinden "Özel"e geçer, geri dönünce yine eşleşir.
+
+/// Görsel önbellek boyutu: disk sınırı (açılışta uygulanır) ve arayüzün çözülmüş kapak
+/// önbelleği (hemen uygulanır).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageCacheSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl ImageCacheSize {
+    pub fn parse(s: &str) -> ImageCacheSize {
+        match s {
+            "small" => ImageCacheSize::Small,
+            "large" => ImageCacheSize::Large,
+            _ => ImageCacheSize::Medium,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageCacheSize::Small => "small",
+            ImageCacheSize::Medium => "medium",
+            ImageCacheSize::Large => "large",
+        }
+    }
+
+    pub fn index(self) -> i32 {
+        match self {
+            ImageCacheSize::Small => 0,
+            ImageCacheSize::Medium => 1,
+            ImageCacheSize::Large => 2,
+        }
+    }
+
+    pub fn from_index(i: i32) -> ImageCacheSize {
+        match i {
+            0 => ImageCacheSize::Small,
+            2 => ImageCacheSize::Large,
+            _ => ImageCacheSize::Medium,
+        }
+    }
+
+    /// Disk önbelleği sınırı (bayt).
+    pub fn disk_bytes(self) -> u64 {
+        const MB: u64 = 1024 * 1024;
+        match self {
+            ImageCacheSize::Small => 64 * MB,
+            ImageCacheSize::Medium => 300 * MB,
+            ImageCacheSize::Large => 1024 * MB,
+        }
+    }
+
+    /// Arayüzde tutulan çözülmüş kapakların sınırı (bayt).
+    pub fn ui_bytes(self) -> usize {
+        const MB: usize = 1024 * 1024;
+        match self {
+            ImageCacheSize::Small => 2 * MB,
+            ImageCacheSize::Medium => 4 * MB,
+            ImageCacheSize::Large => 12 * MB,
+        }
+    }
+}
+
+/// Hazır ayarların yazdığı alt ayarlar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PerfSettings {
+    /// Kayıtlı hareket seviyesi (0..=3).
+    pub motion: u8,
+    /// Cam bulanıklığı.
+    pub transparency: bool,
+    /// Pencere zemini: 0 Kapalı, 1 Mica, 2 Acrylic (`pages::settings::backdrop_value`).
+    pub backdrop: i32,
+    /// Çalan şarkının kapağından bulanık pencere zemini.
+    pub cover_background: bool,
+    pub image_cache: ImageCacheSize,
+}
+
+impl Default for PerfSettings {
+    /// Hiç ayar yokken (ilk açılış): "Dengeli".
+    fn default() -> PerfSettings {
+        PerfSettings {
+            motion: 2,
+            transparency: true,
+            backdrop: 1,
+            cover_background: true,
+            image_cache: ImageCacheSize::Medium,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    Battery,
+    Balanced,
+    Smooth,
+    Custom,
+}
+
+impl Preset {
+    /// Arayüzdeki kart sırası.
+    pub fn index(self) -> i32 {
+        match self {
+            Preset::Battery => 0,
+            Preset::Balanced => 1,
+            Preset::Smooth => 2,
+            Preset::Custom => 3,
+        }
+    }
+
+    pub fn from_index(i: i32) -> Preset {
+        match i {
+            0 => Preset::Battery,
+            1 => Preset::Balanced,
+            2 => Preset::Smooth,
+            _ => Preset::Custom,
+        }
+    }
+
+    /// Hazır ayarın yazdığı değerler; "Özel" hiçbir şey yazmaz.
+    pub fn values(self) -> Option<PerfSettings> {
+        match self {
+            Preset::Battery => Some(PerfSettings {
+                motion: 0,
+                transparency: false,
+                backdrop: 0,
+                cover_background: false,
+                image_cache: ImageCacheSize::Small,
+            }),
+            Preset::Balanced => Some(PerfSettings::default()),
+            Preset::Smooth => Some(PerfSettings {
+                motion: 3,
+                transparency: true,
+                backdrop: 2,
+                cover_background: true,
+                image_cache: ImageCacheSize::Large,
+            }),
+            Preset::Custom => None,
+        }
+    }
+
+    /// Kayıtlı alt ayarlarla eşleşen hazır ayar; hiçbiri değilse "Özel".
+    pub fn detect(s: &PerfSettings) -> Preset {
+        [Preset::Battery, Preset::Balanced, Preset::Smooth]
+            .into_iter()
+            .find(|p| p.values().as_ref() == Some(s))
+            .unwrap_or(Preset::Custom)
+    }
+}
+
+/// Hazır vurgu renkleri (sıra arayüzdeki sırayla aynı). 0 = kapaktan.
+pub const ACCENT_PALETTE: [(u8, u8, u8); 6] = [
+    (0xE6, 0xB9, 0x80), // kehribar
+    (0xE8, 0x9A, 0x8C), // mercan
+    (0xD7, 0x9C, 0xC4), // gül
+    (0xA8, 0xA6, 0xEE), // lavanta
+    (0x86, 0xBF, 0xE0), // gök
+    (0x8F, 0xCB, 0xA6), // adaçayı
+];
+
+/// Vurgu ayarı: `"cover"` ya da `"#rrggbb"`. Arayüz indeksi: 0 kapaktan, 1.. hazır renk.
+pub fn accent_index(s: &str) -> i32 {
+    ACCENT_PALETTE
+        .iter()
+        .position(|c| accent_value(c) == s.to_ascii_lowercase())
+        .map(|i| i as i32 + 1)
+        .unwrap_or(0)
+}
+
+pub fn accent_setting(i: i32) -> String {
+    match usize::try_from(i - 1)
+        .ok()
+        .and_then(|i| ACCENT_PALETTE.get(i))
+    {
+        Some(c) => accent_value(c),
+        None => "cover".into(),
+    }
+}
+
+/// Sabit vurgu rengi; kapaktan alınıyorsa `None`.
+pub fn accent_fixed(s: &str) -> Option<(u8, u8, u8)> {
+    usize::try_from(accent_index(s) - 1)
+        .ok()
+        .and_then(|i| ACCENT_PALETTE.get(i).copied())
+}
+
+fn accent_value(c: &(u8, u8, u8)) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
+}
+
+/// Yazı boyutu ölçeği (yüzde) seçenekleri.
+pub const TEXT_SCALES: [u32; 4] = [90, 100, 110, 120];
+
+pub fn text_scale_index(pct: u32) -> i32 {
+    TEXT_SCALES
+        .iter()
+        .position(|&p| p == pct)
+        .map(|i| i as i32)
+        .unwrap_or(1)
+}
+
+pub fn text_scale_pct(i: i32) -> u32 {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| TEXT_SCALES.get(i).copied())
+        .unwrap_or(100)
+}
+
+/// Ses adımı (yüzde) seçenekleri: ok tuşlarıyla ses kaydırıcısı.
+pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
+
+pub fn volume_step_index(pct: u32) -> i32 {
+    VOLUME_STEPS
+        .iter()
+        .position(|&p| p == pct)
+        .map(|i| i as i32)
+        .unwrap_or(1)
+}
+
+pub fn volume_step_pct(i: i32) -> u32 {
+    usize::try_from(i)
+        .ok()
+        .and_then(|i| VOLUME_STEPS.get(i).copied())
+        .unwrap_or(5)
+}
+
+// --- Ayar araması ---
+
+/// Ayrıntılı ayar kategorileri (sol liste sırası).
+pub const CATEGORIES: [&str; 9] = [
+    "Görünüm",
+    "Hareket",
+    "Oynatma",
+    "Ses",
+    "Önbellek",
+    "Gizlilik",
+    "Güncellemeler",
+    "Gelişmiş",
+    "Hakkında",
+];
+
+/// Aranabilir ayar: kimlik (arayüzdeki satırla aynı), kategori, ad ve ek anahtar sözcükler.
+pub struct SettingEntry {
+    pub id: &'static str,
+    pub category: usize,
+    pub label: &'static str,
+    pub keywords: &'static str,
+}
+
+const fn e(
+    id: &'static str,
+    category: usize,
+    label: &'static str,
+    keywords: &'static str,
+) -> SettingEntry {
+    SettingEntry {
+        id,
+        category,
+        label,
+        keywords,
+    }
+}
+
+/// Arayüzdeki her ayar satırı burada bir kez geçer (`settings.slint` aynı kimlikleri kullanır).
+pub const ENTRIES: &[SettingEntry] = &[
+    e("accent", 0, "Vurgu rengi", "renk tema kapak palet"),
+    e("transparency", 0, "Saydamlık efektleri", "cam bulanık blur"),
+    e(
+        "backdrop",
+        0,
+        "Pencere zemini",
+        "mica acrylic saydamlık türü",
+    ),
+    e(
+        "cover-bg",
+        0,
+        "Kapak arka planı",
+        "zemin bulanıklık arka plan",
+    ),
+    e(
+        "text-scale",
+        0,
+        "Yazı boyutu",
+        "ölçek büyüt küçült font yazı tipi",
+    ),
+    e("density", 0, "Yoğunluk", "sıkı rahat satır yükseklik"),
+    e("cover-round", 0, "Kapak köşeleri", "yuvarlak köşe keskin"),
+    e(
+        "motion-level",
+        1,
+        "Hareket düzeyi",
+        "animasyon hareket gösterişli sade kapalı",
+    ),
+    e(
+        "motion-system",
+        1,
+        "Windows animasyon ayarını izle",
+        "erişilebilirlik azalt sistem",
+    ),
+    e(
+        "crossfade",
+        2,
+        "Geçiş (crossfade)",
+        "yumuşak geçiş şarkı arası",
+    ),
+    e(
+        "normalize",
+        2,
+        "Ses düzeyini eşitle",
+        "normalleştir yükseklik",
+    ),
+    e(
+        "restore-queue",
+        2,
+        "Açılışta son kuyruğu geri yükle",
+        "kuyruk başlangıç devam",
+    ),
+    e("sleep", 2, "Uyku zamanlayıcısı", "zamanlayıcı dur uyku"),
+    e("volume-step", 3, "Ses adımı", "ses seviyesi ok tuşu klavye"),
+    e(
+        "pause-on-mute",
+        3,
+        "Sessize alınca duraklat",
+        "sessiz mute duraklat",
+    ),
+    e("quality", 3, "Ses kalitesi", "kalite bit hızı aac"),
+    e(
+        "image-cache",
+        4,
+        "Görsel önbellek boyutu",
+        "önbellek disk bellek kapak",
+    ),
+    e(
+        "cache-clear",
+        4,
+        "Görsel önbelleğini temizle",
+        "önbellek temizle sil",
+    ),
+    e("private", 5, "Gizli oturum", "gizlilik özel oturum"),
+    e(
+        "personalize",
+        5,
+        "Aramayı kişiselleştir",
+        "kişiselleştirme öneri",
+    ),
+    e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
+    e(
+        "stats",
+        5,
+        "Dinleme istatistiklerini tut",
+        "istatistik sayım",
+    ),
+    e("stats-clear", 5, "İstatistikleri temizle", "istatistik sil"),
+    e(
+        "update-version",
+        6,
+        "Yüklü sürüm",
+        "güncelleme sürüm denetle",
+    ),
+    e("update-auto", 6, "Otomatik güncelle", "güncelleme otomatik"),
+    e(
+        "render",
+        7,
+        "Çizim",
+        "donanım hızlandırma opengl hafif mod yazılım",
+    ),
+    e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
+    e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
+    e("about", 8, "Flowy hakkında", "sürüm lisans hakkında"),
+];
+
+/// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| match c {
+            'İ' | 'I' | 'ı' => vec!['i'],
+            'Ş' | 'ş' => vec!['s'],
+            'Ğ' | 'ğ' => vec!['g'],
+            'Ü' | 'ü' => vec!['u'],
+            'Ö' | 'ö' => vec!['o'],
+            'Ç' | 'ç' => vec!['c'],
+            'Â' | 'â' => vec!['a'],
+            c => c.to_lowercase().collect(),
+        })
+        .collect()
+}
+
+/// Sorguyla eşleşen ayarlar (sırayla). Her sözcük ad ya da anahtar sözcüklerde geçmeli.
+pub fn search(query: &str) -> Vec<&'static SettingEntry> {
+    let words: Vec<String> = fold(query).split_whitespace().map(str::to_string).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    ENTRIES
+        .iter()
+        .filter(|e| {
+            let hay = fold(&format!(
+                "{} {} {}",
+                e.label, e.keywords, CATEGORIES[e.category]
+            ));
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+/// Arayüze verilen eşleşme dizgesi: `|id|id|` (Slint'te `replace-all` ile denetlenir).
+pub fn hits_string(hits: &[&SettingEntry]) -> String {
+    let mut s = String::from("|");
+    for h in hits {
+        s.push_str(h.id);
+        s.push('|');
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_round_trip() {
+        for p in [Preset::Battery, Preset::Balanced, Preset::Smooth] {
+            let v = p.values().unwrap();
+            assert_eq!(Preset::detect(&v), p);
+            assert_eq!(Preset::from_index(p.index()), p);
+        }
+        assert_eq!(Preset::Custom.values(), None);
+        assert_eq!(Preset::from_index(3), Preset::Custom);
+    }
+
+    #[test]
+    fn preset_mapping() {
+        let b = Preset::Battery.values().unwrap();
+        assert_eq!(b.motion, 0);
+        assert!(!b.transparency && !b.cover_background);
+        assert_eq!(b.backdrop, 0);
+        assert_eq!(b.image_cache, ImageCacheSize::Small);
+        let s = Preset::Smooth.values().unwrap();
+        assert_eq!((s.motion, s.backdrop), (3, 2));
+        assert_eq!(s.image_cache, ImageCacheSize::Large);
+        // İlk açılış "Dengeli"dir.
+        assert_eq!(Preset::detect(&PerfSettings::default()), Preset::Balanced);
+    }
+
+    #[test]
+    fn changing_any_sub_setting_switches_to_custom() {
+        let base = Preset::Balanced.values().unwrap();
+        let variants = [
+            PerfSettings { motion: 1, ..base },
+            PerfSettings {
+                transparency: false,
+                ..base
+            },
+            PerfSettings {
+                backdrop: 2,
+                ..base
+            },
+            PerfSettings {
+                cover_background: false,
+                ..base
+            },
+            PerfSettings {
+                image_cache: ImageCacheSize::Large,
+                ..base
+            },
+        ];
+        for v in variants {
+            assert_eq!(Preset::detect(&v), Preset::Custom, "{v:?}");
+        }
+        // Geri alınınca yeniden eşleşir.
+        assert_eq!(Preset::detect(&base), Preset::Balanced);
+    }
+
+    #[test]
+    fn cache_sizes() {
+        for s in [
+            ImageCacheSize::Small,
+            ImageCacheSize::Medium,
+            ImageCacheSize::Large,
+        ] {
+            assert_eq!(ImageCacheSize::parse(s.as_str()), s);
+            assert_eq!(ImageCacheSize::from_index(s.index()), s);
+        }
+        assert_eq!(ImageCacheSize::parse("?"), ImageCacheSize::Medium);
+        assert!(ImageCacheSize::Small.disk_bytes() < ImageCacheSize::Medium.disk_bytes());
+        assert_eq!(ImageCacheSize::Medium.ui_bytes(), 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn accent_values() {
+        assert_eq!(accent_index("cover"), 0);
+        assert_eq!(accent_setting(0), "cover");
+        assert_eq!(accent_setting(1), "#e6b980");
+        assert_eq!(accent_index("#E6B980"), 1);
+        assert_eq!(accent_fixed("#e6b980"), Some((0xE6, 0xB9, 0x80)));
+        assert_eq!(accent_fixed("cover"), None);
+        assert_eq!(accent_fixed("#123456"), None);
+        assert_eq!(accent_setting(99), "cover");
+    }
+
+    #[test]
+    fn scales_and_steps() {
+        assert_eq!(text_scale_pct(text_scale_index(110)), 110);
+        assert_eq!(text_scale_index(73), 1);
+        assert_eq!(text_scale_pct(-1), 100);
+        assert_eq!(volume_step_pct(volume_step_index(10)), 10);
+        assert_eq!(volume_step_pct(9), 5);
+    }
+
+    #[test]
+    fn search_folds_turkish() {
+        let ids = |q: &str| search(q).iter().map(|e| e.id).collect::<Vec<_>>();
+        assert!(ids("saydam").contains(&"transparency"));
+        assert!(ids("SAYDAMLIK").contains(&"transparency"));
+        assert!(ids("gecis").contains(&"crossfade"));
+        assert!(ids("İstatistik").contains(&"stats"));
+        assert!(ids("animasyon").contains(&"motion-level"));
+        assert!(ids("  ").is_empty());
+        assert!(ids("yokboyleayar").is_empty());
+        // Her sözcük eşleşmeli.
+        assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+    }
+
+    #[test]
+    fn entries_are_unique_and_categorised() {
+        let mut seen = std::collections::HashSet::new();
+        for e in ENTRIES {
+            assert!(seen.insert(e.id), "yinelenen kimlik {}", e.id);
+            assert!(e.category < CATEGORIES.len());
+            assert!(!e.id.contains('|'));
+        }
+        assert_eq!(hits_string(&search("oturum")), "|private|");
+    }
+}

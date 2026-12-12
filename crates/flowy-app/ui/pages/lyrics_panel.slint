@@ -82,7 +82,7 @@ export component LyricsPanel inherits Rectangle {
                 letter-spacing: -0.3px;
                 wrap: word-wrap;
                 color: self.on ? Theme.text : (self.past ? Theme.text-3 : #f2f1ee52);
-                animate color { duration: Theme.anim-slow; easing: Motion.ease; }
+                animate color { duration: Motion.slow; easing: Motion.ease; }
                 changed on => {
                     if self.on {
                         root.current-y = self.y;

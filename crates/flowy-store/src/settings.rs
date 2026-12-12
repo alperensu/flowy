@@ -28,4 +28,15 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Deletes the given keys (missing keys are ignored), in one transaction.
+    pub fn remove_settings(&self, keys: &[&str]) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        for k in keys {
+            tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }

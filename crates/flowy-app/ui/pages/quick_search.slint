@@ -12,7 +12,7 @@ component PaletteRow inherits Rectangle {
     height: 48px;
     border-radius: 10px;
     background: root.selected ? Theme.pressed : transparent;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.item.kind + ": " + root.item.title;
     accessible-item-selected: root.selected;
@@ -77,7 +77,7 @@ component PaletteRow inherits Rectangle {
         border-radius: 1px;
         background: Theme.accent;
         opacity: root.selected ? 1 : 0;
-        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;

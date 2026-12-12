@@ -30,7 +30,7 @@ export component Slider inherits Rectangle {
 
     rail := Rectangle {
         height: root.hot ? root.thickness + 2px : root.thickness;
-        animate height { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate height { duration: Motion.fast; easing: Motion.ease; }
         border-radius: self.height / 2;
         background: Theme.track;
         clip: true;
@@ -53,7 +53,7 @@ export component Slider inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: root.hot || root.always-knob ? 1 : 0;
         transform-scale: root.hot || root.always-knob ? 1.0 : 0.5;
-        animate opacity, transform-scale { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate opacity, transform-scale { duration: Motion.fast; easing: Motion.ease; }
     }
 
     ta := TouchArea {

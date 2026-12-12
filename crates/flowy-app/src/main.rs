@@ -11,7 +11,9 @@ use flowy_app::bridge::{self, Shell, post, with_shell};
 use flowy_app::images::ImageLoader;
 use flowy_app::meta::Meta;
 use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
-use flowy_app::pages::settings::{CROSSFADE_KEY, NORMALIZE_KEY};
+use flowy_app::pages::settings::{
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, backdrop_value, load_ui_prefs, shell_prefs,
+};
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
     AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
@@ -100,11 +102,48 @@ fn shutdown_core() {
     }
 }
 
-/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, sonra (seçildiyse) kurulumu başlat.
-fn on_exit() {
+/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet, sonra
+/// (seçildiyse) kurulumu başlat.
+fn on_exit(store: &Store) {
     flowy_app::update::begin_shutdown();
     shutdown_core();
+    save_queue(store);
     flowy_app::update::finish_shutdown();
+}
+
+/// "Açılışta son kuyruğu geri yükle" açıksa kuyruğu yazar, kapalıysa eski kaydı siler.
+fn save_queue(store: &Store) {
+    let keep: bool = store.get(keys::RESTORE_QUEUE).unwrap_or(true);
+    let mut saved = None;
+    with_shell(|sh| saved = sh.saved_queue());
+    let res = match saved {
+        Some(q) if keep => store.set(keys::LAST_QUEUE, &q),
+        _ => store.remove_settings(&[keys::LAST_QUEUE]),
+    };
+    if let Err(e) = res {
+        warn(format!("son kuyruk kaydedilemedi: {e:#}"));
+    }
+}
+
+/// Kaydedilmiş kuyruğu duraklatılmış olarak yükler (demo kipinde yapılmaz).
+fn restore_queue(store: &Store, handle: &ControllerHandle) {
+    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+        return;
+    }
+    let Some(q) = store.get::<bridge::SavedQueue>(keys::LAST_QUEUE) else {
+        return;
+    };
+    if q.tracks.is_empty() {
+        return;
+    }
+    let mut tracks = q.tracks;
+    tracks.truncate(bridge::SAVED_QUEUE_MAX);
+    handle.send(AppCommand::RestoreQueue {
+        tracks,
+        start: 0,
+        source: flowy_app::pages::settings::source_from_string(&q.source),
+        position_ms: q.position_ms,
+    });
 }
 
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
@@ -210,6 +249,9 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
             }));
             handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
             handle.send(AppCommand::SetNormalize(normalize));
+            if demo.is_none() {
+                restore_queue(&store, &handle);
+            }
             {
                 let h2 = handle.clone();
                 post_pages(move |p| p.set_handle(h2));
@@ -411,12 +453,12 @@ fn main() {
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
-    let transparency: bool = store.get(keys::TRANSPARENCY).unwrap_or(true);
+    let prefs = load_ui_prefs(&store);
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
     } else {
-        Backdrop::parse(&store.get::<String>(keys::BACKDROP).unwrap_or_default())
+        Backdrop::parse(backdrop_value(prefs.perf.backdrop))
     };
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
@@ -452,13 +494,15 @@ fn main() {
 
     let settings = ui.global::<Settings>();
     settings.set_light_mode(light);
-    settings.set_transparency(transparency);
     settings.set_backdrop_active(backdrop != Backdrop::None);
+    apply_ui_prefs(&ui, &prefs);
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
+    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
+        prefs.perf.image_cache.disk_bytes(),
         |res| post(move |sh| sh.on_image(res)),
         |res| post_pages(move |p| p.on_thumb(res)),
     );
@@ -466,7 +510,16 @@ fn main() {
 
     let store_tx = spawn_store_worker(store.clone());
     wire_callbacks(&ui, &store_tx);
-    PagesCtl::install(&ui, store_tx.clone(), dirs.images.clone());
+    PagesCtl::install(
+        &ui,
+        store_tx.clone(),
+        dirs.images.clone(),
+        prefs.perf.image_cache.ui_bytes(),
+    );
+    if let Some(dir) = dirs.db.parent() {
+        let dir = dir.to_path_buf();
+        with_pages(|p| p.set_data_dir(dir));
+    }
     with_pages(|p| p.set_thumbs(thumbs));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
@@ -483,7 +536,7 @@ fn main() {
             }))
         });
     }
-    start_core(store, volume, dirs.ytmusic.clone());
+    start_core(store.clone(), volume, dirs.ytmusic.clone());
 
     if store_error {
         with_shell(|sh| sh.show_toast("Veritabanı açılamadı, ayarlar kaydedilmeyecek"));
@@ -506,7 +559,7 @@ fn main() {
     });
 
     let run = ui.run();
-    on_exit();
+    on_exit(&store);
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));
         if !light && relaunch_software() {

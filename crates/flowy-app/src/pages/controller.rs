@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
+use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, Store};
@@ -25,8 +26,9 @@ use super::library::{
 };
 use super::search::{DEBOUNCE, debounce_key, search_tabs};
 use super::settings::{
-    CROSSFADE_KEY, NORMALIZE_KEY, backdrop_index, backdrop_value, clear_dir, crossfade_label,
-    crossfade_ms, dir_size, format_bytes, sleep_option,
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_motion, apply_ui_prefs, backdrop_value, clear_dir,
+    crossfade_label, crossfade_ms, dir_size, format_bytes, load_ui_prefs, refresh_preset,
+    shell_prefs, sleep_option,
 };
 use super::{
     FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
@@ -36,17 +38,15 @@ use super::{
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
 use crate::meta::{Meta, guarded};
+use crate::prefs::{ImageCacheSize, Preset};
 use crate::{
     AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
     MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
     Shelf, StoreJob, TrackRow, keys, warn,
 };
 
-/// Sayfa solma süresi (router.slint `anim-fast` 160 ms) + pay: kapaklar bundan sonra bırakılır.
-const PAGE_FADE_RELEASE: Duration = Duration::from_millis(320);
-
-/// UI tarafı küçük resim önbelleği sınırı (bayt). Asıl önbellek `ImageCache`te (bellek+disk).
-const ART_CACHE_BYTES: usize = 4 * 1024 * 1024;
+/// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
+const PAGE_FADE_MARGIN: Duration = Duration::from_millis(160);
 /// Uzak detay sayfaları (albüm/sanatçı/liste) bellekte tutulur: geri dönüş anında.
 const DETAIL_CACHE: usize = 6;
 /// Ana sayfa bu süreden eskiyse sayfaya dönüldüğünde yenilenir.
@@ -95,11 +95,13 @@ enum DialogCtx {
     Delete(i64),
 }
 
-#[derive(Default)]
+/// UI tarafı küçük resim önbelleği (LRU). Sınır görsel önbellek ayarından gelir
+/// (`prefs::ImageCacheSize::ui_bytes`); asıl önbellek `ImageCache`te (bellek+disk).
 struct ArtCache {
     map: HashMap<(String, u32), Image>,
     order: VecDeque<(String, u32)>,
     bytes: usize,
+    limit: usize,
 }
 
 impl ArtCache {
@@ -113,6 +115,20 @@ impl ArtCache {
         Some(img)
     }
 
+    fn new(limit: usize) -> ArtCache {
+        ArtCache {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            limit,
+        }
+    }
+
+    fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+        self.evict();
+    }
+
     fn put(&mut self, k: (String, u32), img: Image) {
         let size = img.size();
         let b = (size.width * size.height * 4) as usize;
@@ -120,7 +136,11 @@ impl ArtCache {
             self.order.push_back(k);
             self.bytes += b;
         }
-        while self.bytes > ART_CACHE_BYTES {
+        self.evict();
+    }
+
+    fn evict(&mut self) {
+        while self.bytes > self.limit {
             let Some(old) = self.order.pop_front() else {
                 break;
             };
@@ -142,6 +162,8 @@ pub struct PagesCtl {
     handle: Option<ControllerHandle>,
     store_tx: Sender<StoreJob>,
     images_dir: PathBuf,
+    /// Veritabanı klasörü ("Veri klasörünü aç").
+    data_dir: Option<PathBuf>,
     thumbs: Option<ThumbLoader>,
     art: ArtCache,
     pending: HashSet<(String, u32)>,
@@ -172,6 +194,9 @@ pub struct PagesCtl {
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
     detail_source: Option<QueueSource>,
+    /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
+    now_source: Option<QueueSource>,
+    now_state: PlaybackState,
     detail_pin: Option<(PinKind, String, PinMeta)>,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
@@ -357,7 +382,12 @@ fn today() -> (u32, u32, i32) {
 }
 
 impl PagesCtl {
-    pub fn install(ui: &AppWindow, store_tx: Sender<StoreJob>, images_dir: PathBuf) {
+    pub fn install(
+        ui: &AppWindow,
+        store_tx: Sender<StoreJob>,
+        images_dir: PathBuf,
+        art_cache_bytes: usize,
+    ) {
         let ctl = PagesCtl {
             ui: ui.as_weak(),
             meta: None,
@@ -366,8 +396,9 @@ impl PagesCtl {
             handle: None,
             store_tx,
             images_dir,
+            data_dir: None,
             thumbs: None,
-            art: ArtCache::default(),
+            art: ArtCache::new(art_cache_bytes),
             pending: HashSet::new(),
             art_batch: Vec::new(),
             art_timer_armed: false,
@@ -390,6 +421,8 @@ impl PagesCtl {
             detail_cache: VecDeque::new(),
             detail_art_url: String::new(),
             detail_source: None,
+            now_source: None,
+            now_state: PlaybackState::Stopped,
             detail_pin: None,
             detail_waiting: false,
             menu: None,
@@ -508,6 +541,14 @@ impl PagesCtl {
 
     pub fn set_handle(&mut self, h: ControllerHandle) {
         self.handle = Some(h);
+    }
+
+    pub fn set_data_dir(&mut self, dir: PathBuf) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>()
+                .set_data_dir(dir.display().to_string().into());
+        }
+        self.data_dir = Some(dir);
     }
 
     pub fn set_thumbs(&mut self, t: ThumbLoader) {
@@ -675,7 +716,8 @@ impl PagesCtl {
             self.strip_page_art(prev);
             return;
         }
-        slint::Timer::single_shot(PAGE_FADE_RELEASE, move || {
+        let wait = crate::motion::fast(crate::motion::current()) + PAGE_FADE_MARGIN;
+        slint::Timer::single_shot(wait, move || {
             with_pages(|p| {
                 let shared = detail(prev) && detail(p.route.0);
                 if p.route.0 != prev && !shared {
@@ -694,6 +736,11 @@ impl PagesCtl {
         let route = (s.get_page(), s.get_route_id().to_string());
         let same = route == self.route;
         let prev = std::mem::replace(&mut self.route, route.clone());
+        if !same {
+            // Yeni sayfanın kaynağı yüklenene kadar düğme "Çal" gösterir.
+            self.detail_source = None;
+            self.sync_source_active();
+        }
         if !same {
             if prev.0 != route.0 || matches!(route.0, Page::Album | Page::Artist | Page::Playlist) {
                 self.release_page_art(prev.0, route.0);
@@ -1573,6 +1620,7 @@ impl PagesCtl {
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
         self.lists.insert("detail", vm.tracks);
+        self.sync_source_active();
         self.detail_art_url = vm.art_url.clone();
         if !vm.art_url.is_empty() {
             let k = (vm.art_url, LARGE_ART_PX);
@@ -1583,6 +1631,53 @@ impl PagesCtl {
                 t.request(&k.0, k.1);
             }
         }
+    }
+
+    /// Detay sayfası şu an çalan kaynağı mı gösteriyor: "Çal" düğmesi duraklat/devam olur.
+    fn sync_source_active(&self) {
+        let Some(ui) = self.ui() else { return };
+        let detail = matches!(self.route.0, Page::Album | Page::Artist | Page::Playlist);
+        let active = detail
+            && super::settings::play_all_action(
+                self.detail_source.as_ref(),
+                self.now_source.as_ref(),
+                self.now_state,
+            ) == super::settings::PlayAll::Toggle;
+        let d = ui.global::<DetailState>();
+        if d.get_source_active() != active {
+            d.set_source_active(active);
+        }
+    }
+
+    /// Büyük "Çal" düğmesi: sayfanın kaynağı zaten çalıyorsa duraklatır/sürdürür, yoksa baştan çalar.
+    fn play_all(&mut self) {
+        let detail = matches!(self.route.0, Page::Album | Page::Artist | Page::Playlist);
+        if detail
+            && super::settings::play_all_action(
+                self.detail_source.as_ref(),
+                self.now_source.as_ref(),
+                self.now_state,
+            ) == super::settings::PlayAll::Toggle
+        {
+            self.send(AppCommand::TogglePlay);
+            return;
+        }
+        self.play_list("detail", 0, Some(false));
+    }
+
+    /// Satırdaki oynat düğmesi: çalan şarkının satırıysa duraklatır/sürdürür.
+    fn play_row(&mut self, list: &str, index: usize) {
+        let row_key = self
+            .lists
+            .get(list)
+            .and_then(|t| t.get(index))
+            .map(track_key);
+        let playing_row = row_key.is_some_and(|k| !self.now_key.is_empty() && k == self.now_key);
+        if playing_row && self.now_state != PlaybackState::Stopped {
+            self.send(AppCommand::TogglePlay);
+            return;
+        }
+        self.play_list(list, index, None);
     }
 
     fn play_list(&mut self, list: &str, index: usize, shuffle: Option<bool>) {
@@ -2193,6 +2288,9 @@ impl PagesCtl {
                     ui.global::<crate::Pages>()
                         .set_playing_key(key.as_str().into());
                 }
+                self.now_source = np.track.as_ref().and(np.source.clone());
+                self.now_state = np.state;
+                self.sync_source_active();
                 if key != self.now_key {
                     self.now_key = key;
                     self.now_track = np.track.clone();
@@ -2268,7 +2366,7 @@ impl PagesCtl {
                 .unwrap_or(flowy_core::SEARCH_PERSONALIZE_DEFAULT);
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
-            let backdrop: String = st.get(keys::BACKDROP).unwrap_or_default();
+            let stats = st.stats_enabled();
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 let s = ui.global::<SettingsState>();
@@ -2278,10 +2376,113 @@ impl PagesCtl {
                 s.set_search_personalize(personalize);
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
-                s.set_backdrop(backdrop_index(&backdrop));
+                s.set_stats(stats);
                 s.set_version(env!("CARGO_PKG_VERSION").into());
             });
         });
+    }
+
+    /// Hazır ayarı uygular: alt ayarları yazar ve kaydeder. Pencere zemini değiştiyse yeniden
+    /// başlatma istenir; görsel önbelleğin disk sınırı bir sonraki açılışta uygulanır.
+    fn apply_preset(&mut self, preset: Preset) {
+        let Some(ui) = self.ui() else { return };
+        let Some(v) = preset.values() else {
+            // "Özel": ayrıntılı ayarlarda hareket kategorisi açılır.
+            let s = ui.global::<SettingsState>();
+            s.set_query(SharedString::new());
+            s.set_category(1);
+            return;
+        };
+        let old = super::settings::perf_from_ui(&ui);
+        self.set_motion_level(v.motion);
+        ui.global::<Settings>().set_transparency(v.transparency);
+        self.persist(keys::TRANSPARENCY, v.transparency);
+        if old.backdrop != v.backdrop {
+            ui.global::<SettingsState>().set_backdrop(v.backdrop);
+            self.persist(keys::BACKDROP, backdrop_value(v.backdrop).to_string());
+            self.restart_needed();
+        }
+        self.set_cover_bg(v.cover_background);
+        self.set_image_cache(v.image_cache);
+        refresh_preset(&ui);
+    }
+
+    fn set_motion_level(&mut self, level: u8) {
+        let Some(ui) = self.ui() else { return };
+        let follow = ui.global::<SettingsState>().get_motion_system();
+        apply_motion(&ui, level, follow);
+        self.persist(keys::MOTION_LEVEL, level);
+        refresh_preset(&ui);
+    }
+
+    fn set_cover_bg(&mut self, on: bool) {
+        let Some(ui) = self.ui() else { return };
+        ui.global::<SettingsState>().set_cover_bg(on);
+        with_shell(|sh| {
+            let mut p = sh.prefs();
+            p.cover_background = on;
+            sh.set_prefs(p);
+        });
+        self.persist(keys::COVER_BACKGROUND, on);
+        refresh_preset(&ui);
+    }
+
+    fn set_image_cache(&mut self, size: ImageCacheSize) {
+        let Some(ui) = self.ui() else { return };
+        ui.global::<SettingsState>().set_image_cache(size.index());
+        self.art.set_limit(size.ui_bytes());
+        self.persist(keys::IMAGE_CACHE, size.as_str().to_string());
+        refresh_preset(&ui);
+    }
+
+    fn search_settings(&self, q: &str) {
+        let Some(ui) = self.ui() else { return };
+        let hits = crate::prefs::search(q);
+        let s = ui.global::<SettingsState>();
+        s.set_query(q.trim().into());
+        s.set_hits(crate::prefs::hits_string(&hits).into());
+        s.set_hit_count(hits.len() as i32);
+        s.set_first_hit(hits.first().map(|h| h.id).unwrap_or("").into());
+    }
+
+    /// Görünüm ve davranış ayarlarını varsayılana döndürür (kütüphane ve geçmiş korunur).
+    fn reset_settings(&mut self) {
+        self.store(|st| {
+            if let Err(e) = st.remove_settings(keys::RESETTABLE) {
+                warn(format!("ayarlar sıfırlanamadı: {e:#}"));
+                toast("Ayarlar sıfırlanamadı");
+                return;
+            }
+            let prefs = load_ui_prefs(st);
+            post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                apply_ui_prefs(&ui, &prefs);
+                p.art.set_limit(prefs.perf.image_cache.ui_bytes());
+                let sp = shell_prefs(&prefs);
+                with_shell(|sh| sh.set_prefs(sp));
+                p.send(AppCommand::SetCrossfadeMs(0));
+                p.send(AppCommand::SetNormalize(false));
+                p.load_settings();
+                p.restart_needed();
+                toast("Ayarlar varsayılana döndü");
+            });
+        });
+    }
+
+    fn open_data_folder(&self) {
+        let Some(dir) = self.data_dir.clone() else {
+            return;
+        };
+        #[cfg(target_os = "windows")]
+        let opened = std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .is_ok();
+        #[cfg(not(target_os = "windows"))]
+        let opened = false;
+        if !opened {
+            toast("Veri klasörü açılamadı");
+        }
     }
 
     fn refresh_cache_size(&self) {
@@ -2378,7 +2579,7 @@ fn wire(ui: &AppWindow) {
     pg.on_play_row(|list, i| {
         with_pages(|p| {
             if let Ok(i) = usize::try_from(i) {
-                p.play_list(list.as_str(), i, None)
+                p.play_row(list.as_str(), i)
             }
         })
     });
@@ -2482,7 +2683,7 @@ fn wire(ui: &AppWindow) {
     let d = ui.global::<DetailState>();
     // "Çal" karıştırmayı kapatır, "Karıştır" açar: kuyruk karıştırma kipi çekirdekte tek
     // durumdur (ayar olarak kaydedilmez), bu iki düğme bilerek onu belirler.
-    d.on_play_all(|| with_pages(|p| p.play_list("detail", 0, Some(false))));
+    d.on_play_all(|| with_pages(|p| p.play_all()));
     d.on_shuffle_all(|| {
         with_pages(|p| {
             let n = p.lists.get("detail").map(|v| v.len()).unwrap_or(0);
@@ -2592,6 +2793,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
                 ui.global::<Settings>().set_transparency(on);
+                refresh_preset(&ui);
             }
             p.persist(keys::TRANSPARENCY, on);
         })
@@ -2600,6 +2802,7 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>().set_backdrop(i);
+                refresh_preset(&ui);
             }
             p.persist(keys::BACKDROP, backdrop_value(i).to_string());
             p.restart_needed();
@@ -2659,6 +2862,118 @@ fn wire(ui: &AppWindow) {
         })
     });
     st.on_clear_cache(|| with_pages(|p| p.clear_cache()));
+    st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
+    st.on_set_motion_level(|i| with_pages(|p| p.set_motion_level(i.clamp(0, 3) as u8)));
+    st.on_set_motion_system(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let level = ui.global::<SettingsState>().get_motion_level().clamp(0, 3) as u8;
+                apply_motion(&ui, level, on);
+            }
+            p.persist(keys::MOTION_FOLLOW_SYSTEM, on);
+        })
+    });
+    st.on_set_cover_bg(|on| with_pages(|p| p.set_cover_bg(on)));
+    st.on_set_image_cache(|i| with_pages(|p| p.set_image_cache(ImageCacheSize::from_index(i))));
+    st.on_set_accent(|i| {
+        with_pages(|p| {
+            let value = crate::prefs::accent_setting(i);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>()
+                    .set_accent(crate::prefs::accent_index(&value));
+            }
+            let fixed = crate::prefs::accent_fixed(&value);
+            with_shell(|sh| {
+                let mut sp = sh.prefs();
+                sp.accent_fixed = fixed;
+                sh.set_prefs(sp);
+            });
+            p.persist(keys::ACCENT, value);
+        })
+    });
+    st.on_set_text_scale(|i| {
+        with_pages(|p| {
+            let pct = crate::prefs::text_scale_pct(i);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>()
+                    .set_text_scale(crate::prefs::text_scale_index(pct));
+                ui.global::<Settings>().set_text_scale(pct as f32 / 100.0);
+            }
+            p.persist(keys::TEXT_SCALE, pct);
+        })
+    });
+    st.on_set_compact(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<Settings>().set_compact(on);
+            }
+            p.persist(keys::COMPACT, on);
+        })
+    });
+    st.on_set_cover_round(|i| {
+        with_pages(|p| {
+            let r = i.clamp(0, 2);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_cover_round(r);
+                ui.global::<Settings>().set_cover_round(r);
+            }
+            p.persist(keys::COVER_ROUND, r as u8);
+        })
+    });
+    st.on_set_restore_queue(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_restore_queue(on);
+            }
+            p.persist(keys::RESTORE_QUEUE, on);
+        })
+    });
+    st.on_set_pause_on_mute(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_pause_on_mute(on);
+            }
+            with_shell(|sh| {
+                let mut sp = sh.prefs();
+                sp.pause_on_mute = on;
+                sh.set_prefs(sp);
+            });
+            p.persist(keys::PAUSE_ON_MUTE, on);
+        })
+    });
+    st.on_set_volume_step(|i| {
+        with_pages(|p| {
+            let pct = crate::prefs::volume_step_pct(i);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>()
+                    .set_volume_step(crate::prefs::volume_step_index(pct));
+                ui.global::<Settings>().set_volume_step(pct as f32 / 100.0);
+            }
+            p.persist(keys::VOLUME_STEP, pct);
+        })
+    });
+    st.on_set_stats(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_stats(on);
+            }
+            p.persist(flowy_store::STATS_ENABLED_KEY, on);
+        })
+    });
+    st.on_clear_stats(|| {
+        with_pages(|p| {
+            p.store(|st| match st.clear_listen_events() {
+                Ok(()) => toast("Dinleme istatistikleri temizlendi"),
+                Err(e) => {
+                    warn(format!("istatistikler temizlenemedi: {e:#}"));
+                    toast("Dinleme istatistikleri temizlenemedi");
+                }
+            })
+        })
+    });
+    st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
+    st.on_reset_settings(|| with_pages(|p| p.reset_settings()));
+    st.on_search(|q| with_pages(|p| p.search_settings(q.as_str())));
     st.on_clear_history(|| {
         with_pages(|p| {
             p.store(|st| match st.clear_history() {

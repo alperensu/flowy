@@ -51,9 +51,9 @@ export component ActionButton inherits Rectangle {
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.96 : 1.0;
-    animate transform-scale { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -103,7 +103,7 @@ export component Chip inherits Rectangle {
     min-width: label.preferred-width + 28px;
     border-radius: 16px;
     background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : #ffffff0f);
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-checked: root.selected;
@@ -114,7 +114,7 @@ export component Chip inherits Rectangle {
         font-size: Theme.fs-13;
         font-weight: root.selected ? 600 : 400;
         color: root.selected ? Theme.bg : Theme.text;
-        animate color { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate color { duration: Motion.fast; easing: Motion.ease; }
     }
 
     ta := TouchArea {
@@ -510,10 +510,10 @@ export component TrackTableRow inherits Rectangle {
     // Satır TouchArea'sı içerikleri kapsar: alt düğmelerin üzerindeyken de üzerine gelinmiş sayılır.
     property <bool> hot: ta.has-hover;
 
-    height: 52px;
+    height: Theme.row-h;
     border-radius: Theme.r-cover-s + 2px;
     background: ta.pressed ? Theme.pressed : (root.hot ? Theme.hover : transparent);
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist;
     accessible-action-default => { Pages.play-row(root.list, root.index); }
@@ -560,12 +560,13 @@ export component TrackTableRow inherits Rectangle {
                 height: 16px;
                 colorize: Theme.accent;
             }
+            // Çalan satırda oynat simgesi duraklat olur; basınca duraklatır/sürdürür (Rust).
             if root.hot: IconButton {
                 width: 28px;
                 height: 28px;
-                icon: @image-url("../icons/play-fill.svg");
+                icon: root.playing && AppState.now.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
                 icon-size: 14px;
-                label: "Çal";
+                label: root.playing && AppState.now.playing ? "Duraklat" : root.playing ? "Devam et" : "Çal";
                 clicked => { Pages.play-row(root.list, root.index); }
             }
         }
@@ -583,7 +584,7 @@ export component TrackTableRow inherits Rectangle {
                 height: 100%;
                 image-fit: ImageFit.cover;
                 opacity: self.source.width > 0 ? 1 : 0;
-                animate opacity { duration: Theme.anim-med; easing: Motion.ease; }
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
             }
         }
 
@@ -731,7 +732,7 @@ export component TextField inherits Rectangle {
     background: input.has-focus ? #ffffff1a : #ffffff10;
     border-width: 1px;
     border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
-    animate background, border-color { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     if root.icon.width > 0: Image {
         x: 16px;

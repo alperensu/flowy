@@ -1049,3 +1049,49 @@ fn playing_something_new_drops_the_preview_snapshot() {
     );
     assert_eq!(loads.iter().filter(|u| u.ends_with("/a.m4a")).count(), 1);
 }
+
+#[test]
+fn restore_queue_loads_paused_at_position_and_reports_source() {
+    let r = rig();
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Album("al".into()),
+        position_ms: 7_000,
+    });
+    r.wait_event("paused with album source", |e| {
+        matches!(e, CoreEvent::NowPlaying(n)
+            if n.state == PlaybackState::Paused
+                && n.track.as_ref().is_some_and(|t| t.id == "a")
+                && n.source == Some(QueueSource::Album("al".into())))
+    });
+    let c = r
+        .sink
+        .wait_for("paused load", |c| matches!(c, PlayerCommand::Load { .. }));
+    assert!(matches!(
+        c,
+        PlayerCommand::Load {
+            autoplay: false,
+            start_ms: 7_000,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn restore_queue_is_ignored_once_something_is_queued() {
+    let r = rig();
+    r.play(&["x"]);
+    r.sink
+        .wait_for("load x", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a")],
+        start: 0,
+        source: QueueSource::Single,
+        position_ms: 0,
+    });
+    r.handle.send(AppCommand::SetVolume(0.5));
+    std::thread::sleep(Duration::from_millis(300));
+    let loads = r.sink.loads();
+    assert!(!loads.iter().any(|u| u.ends_with("/a.m4a")), "{loads:?}");
+}

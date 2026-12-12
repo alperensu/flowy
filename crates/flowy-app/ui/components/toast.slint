@@ -13,7 +13,7 @@ export component Toast inherits Rectangle {
         width: root.width;
         height: 40px;
         opacity: root.shown ? 1 : 0;
-        animate y, opacity { duration: Theme.anim-med; easing: Motion.ease; }
+        animate y, opacity { duration: Motion.base; easing: Motion.enter; }
         visible: self.opacity > 0.001;
         border-radius: 20px;
         background: #202127f2;

@@ -14,7 +14,7 @@ component MenuItemRow inherits Rectangle {
     height: 34px;
     border-radius: 8px;
     background: root.enabled && ta.has-hover ? (root.entry.danger ? #ff5a5024 : Theme.pressed) : transparent;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.entry.label;
     accessible-enabled: root.enabled;
@@ -130,7 +130,7 @@ export component ContextMenu inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: 0;
         init => { self.opacity = 1; }
-        animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
 
         TouchArea { }
 

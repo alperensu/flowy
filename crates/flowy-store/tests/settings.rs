@@ -43,3 +43,13 @@ fn newer_database_is_rejected() {
     drop(conn);
     assert!(Store::open(&path).is_err());
 }
+
+#[test]
+fn remove_settings_deletes_only_given_keys() {
+    let s = Store::open_in_memory().unwrap();
+    s.set("a", &1u32).unwrap();
+    s.set("b", &2u32).unwrap();
+    s.remove_settings(&["a", "missing"]).unwrap();
+    assert_eq!(s.get::<u32>("a"), None);
+    assert_eq!(s.get::<u32>("b"), Some(2));
+}

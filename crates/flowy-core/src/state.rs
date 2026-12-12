@@ -32,6 +32,15 @@ pub enum AppCommand {
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     ClearUpcoming,
+    /// Restores a saved queue (app start): `tracks[start]` becomes current, paused at
+    /// `position_ms` and loaded in the background; nothing plays until `TogglePlay`.
+    /// Ignored when something is already loaded or `start` is out of range.
+    RestoreQueue {
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        position_ms: u64,
+    },
     /// Plays one track as a short preview (playlist import). The first preview saves the
     /// queue, the current track and the position; previews never reach the history or the
     /// listening statistics.
@@ -54,8 +63,14 @@ pub struct NowPlaying {
     pub volume: f32,
     pub liked: bool,
     pub private_session: bool,
+    /// Where the queue came from (album, playlist...); `None` when nothing is queued.
+    /// The UI compares it with the open page to make its play button pause/resume.
+    pub source: Option<QueueSource>,
 }
 
+// `NowPlaying` is the largest variant; events are moved once per change, boxing it would only
+// add an allocation to the most frequent UI update.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
     NowPlaying(NowPlaying),

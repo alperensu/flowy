@@ -33,7 +33,7 @@ export component ArtistPage inherits Rectangle {
             height: 340px;
             border-radius: Theme.r-panel;
             background: @linear-gradient(180deg, DetailState.tint.with-alpha(0.32) 0%, DetailState.tint.with-alpha(0.10) 60%, DetailState.tint.with-alpha(0) 100%);
-            animate background { duration: Theme.anim-slow; easing: Motion.ease; }
+            animate background { duration: Motion.slow; easing: Motion.ease; }
         }
 
         body := VerticalLayout {

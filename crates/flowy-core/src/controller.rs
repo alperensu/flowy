@@ -396,6 +396,7 @@ impl Controller {
             volume: self.volume,
             liked: self.liked,
             private_session: self.private_session,
+            source: self.queue.source().cloned(),
         }));
     }
 
@@ -509,6 +510,12 @@ impl Controller {
                 self.enter_current(true);
             }
             AppCommand::EndPreview => self.end_preview(),
+            AppCommand::RestoreQueue {
+                tracks,
+                start,
+                source,
+                position_ms,
+            } => self.restore_queue(tracks, start, source, position_ms),
             AppCommand::ToggleLike(t) => self.toggle_like(t),
             AppCommand::SetPrivateSession(on) => {
                 self.private_session = on;
@@ -574,6 +581,40 @@ impl Controller {
             duration_ms: self.duration_ms,
         });
         self.spawn_resolve(track, snap.position_ms, false);
+    }
+
+    fn restore_queue(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        position_ms: u64,
+    ) {
+        if start >= tracks.len() || self.queue.current().is_some() || self.preview.is_some() {
+            return;
+        }
+        self.queue.set_context(tracks, start, source);
+        let Some(track) = self.queue.current().cloned() else {
+            return;
+        };
+        let position_ms = match track.duration_ms {
+            Some(d) if position_ms >= d => 0,
+            _ => position_ms,
+        };
+        self.skips = 0;
+        self.enter_current(false);
+        // Like `end_preview`: a paused load at the saved position follows.
+        self.engine_ready = false;
+        self.position_ms = position_ms;
+        self.last_pos = position_ms;
+        self.last_active = PlaybackState::Paused;
+        self.state = PlaybackState::Paused;
+        self.emit_now_playing();
+        self.emit(CoreEvent::Position {
+            ms: position_ms,
+            duration_ms: self.duration_ms,
+        });
+        self.spawn_resolve(track, position_ms, false);
     }
 
     fn start_radio(&mut self, seed: Track) {

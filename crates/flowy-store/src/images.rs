@@ -156,9 +156,13 @@ impl ImageCache {
         self
     }
 
-    /// Sets the disk budget in bytes (default 300 MiB).
+    /// Sets the disk budget in bytes (default 300 MiB). A smaller budget prunes right away.
     pub fn with_disk_limit(mut self, bytes: u64) -> ImageCache {
+        let shrink = bytes < self.disk_limit;
         self.disk_limit = bytes;
+        if shrink {
+            let _ = self.prune_disk();
+        }
         self
     }
 

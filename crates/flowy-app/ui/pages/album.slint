@@ -36,7 +36,7 @@ export component DetailHeader inherits Rectangle {
                 height: 100%;
                 image-fit: ImageFit.cover;
                 opacity: DetailState.has-art ? 1 : 0;
-                animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
+                animate opacity { duration: Motion.slow; easing: Motion.ease; }
             }
         }
 
@@ -89,8 +89,10 @@ export component DetailHeader inherits Rectangle {
                 spacing: Theme.sp-8;
                 alignment: start;
                 ActionButton {
-                    icon: @image-url("../icons/play-fill.svg");
-                    text: "Çal";
+                    // Sayfanın kaynağı çalıyorsa düğme duraklat/devam eder (baştan başlatmaz).
+                    property <bool> pausable: DetailState.source-active && AppState.now.playing;
+                    icon: self.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+                    text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
                     primary: true;
                     enabled: DetailState.tracks.length > 0;
                     clicked => { DetailState.play-all(); }
