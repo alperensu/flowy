@@ -138,6 +138,11 @@ impl<S: FrameSource> Mixer<S> {
         self.fade.is_some()
     }
 
+    /// Frames of the running crossfade already mixed (the fade clock), if one is running.
+    pub fn fade_elapsed_frames(&self) -> Option<u64> {
+        self.fade.as_ref().map(|f| f.elapsed)
+    }
+
     /// Fills `out` (whole frames) with the mix.
     pub fn mix(&mut self, out: &mut [f32]) -> MixResult {
         let ch = self.channels;
@@ -187,12 +192,37 @@ impl<S: FrameSource> Mixer<S> {
                     self.fade = None;
                     continue;
                 }
-                // Only the outgoing track bounds the step: a briefly starved incoming track is
-                // padded with silence and never stalls the one that is playing.
                 let want = ((out.len() - filled) / ch) as u64;
+                let cur_frames = (cur.available() / ch) as u64;
+                let avail_b = if next.finished() {
+                    u64::MAX
+                } else {
+                    (next.available() / ch) as u64
+                };
+                if avail_b == 0 {
+                    // The incoming track is buffering: freeze the fade. The outgoing track keeps
+                    // playing at its held gain and the fade clock stands still until PCM arrives.
+                    // Small steps so the fade resumes as soon as the decoder catches up.
+                    let step = (self.rate as u64 / 100).max(1);
+                    let n = want.min(cur_frames).min(step) as usize;
+                    if n == 0 {
+                        res.starved = true;
+                        break;
+                    }
+                    let (go, _) = gains_at(fade.elapsed as f32 / fade.total as f32);
+                    let len = n * ch;
+                    let got = cur.read(&mut out[filled..filled + len]);
+                    out[filled + got..filled + len].fill(0.0);
+                    for s in &mut out[filled..filled + len] {
+                        *s *= go;
+                    }
+                    filled += len;
+                    continue;
+                }
                 let n = want
                     .min(fade.total - fade.elapsed)
-                    .min((cur.available() / ch) as u64) as usize;
+                    .min(cur_frames)
+                    .min(avail_b) as usize;
                 if n == 0 {
                     res.starved = true;
                     break;

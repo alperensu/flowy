@@ -245,17 +245,103 @@ fn crossfade_starts_once_the_next_source_is_primed() {
 }
 
 #[test]
-fn starved_next_during_crossfade_does_not_stall_current() {
+fn starved_next_during_crossfade_freezes_the_fade_and_keeps_current_playing() {
     let mut m: Mixer<Src> = Mixer::new(1000, 2);
     m.set_crossfade_ms(100);
     m.set_current(Some(Src::Const(Const::new(1.0, 300))));
     // Primed, but only 10 frames are decoded when the fade begins.
     m.set_next(Some(Src::Gated(Gated::new(1.0, 10, 300))));
+    let mut out = vec![0.0f32; 2 * 250];
+    let r = m.mix(&mut out);
+    // No stall: the current track fills the whole buffer.
+    assert_eq!(r.samples, 500);
+    assert!(!r.starved);
+    assert_eq!(r.ended, 0);
+    assert!(out[..400].iter().all(|&s| s == 1.0));
+    // The fade advanced only over the 10 frames the next track could supply.
+    assert!(m.is_fading());
+    assert_eq!(m.fade_elapsed_frames(), Some(10));
+    // While frozen the outgoing track stays at its held gain: no dip, no zero-fill.
+    let (held, _) = crossfade_gains(10, 100);
+    assert!(
+        out[2 * 210..]
+            .iter()
+            .all(|&s| (s - held).abs() < 1e-6 && s > 0.9)
+    );
+}
+
+#[test]
+fn fade_clock_does_not_advance_while_next_is_starved() {
+    let mut m: Mixer<Src> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_current(Some(Src::Const(Const::new(1.0, 300))));
+    m.set_next(Some(Src::Gated(Gated::new(1.0, 10, 300))));
+    let mut out = vec![0.0f32; 2 * 220];
+    m.mix(&mut out);
+    assert_eq!(m.fade_elapsed_frames(), Some(10));
+    let mut out = vec![0.0f32; 2 * 20];
+    for _ in 0..3 {
+        let r = m.mix(&mut out);
+        assert_eq!(r.samples, 40);
+        assert_eq!(m.fade_elapsed_frames(), Some(10), "clock frozen");
+    }
+    // PCM arrives: the fade resumes from where it stopped.
+    if let Some(Src::Gated(g)) = m.next_mut() {
+        g.ready = 300;
+    }
+    let mut out = vec![0.0f32; 2 * 5];
+    m.mix(&mut out);
+    assert_eq!(m.fade_elapsed_frames(), Some(15));
+}
+
+#[test]
+fn gains_stay_continuous_through_a_starved_fade() {
+    let mut m: Mixer<Src> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_current(Some(Src::Const(Const::new(1.0, 300))));
+    // A silent next track: the output is exactly the outgoing gain.
+    m.set_next(Some(Src::Gated(Gated::new(0.0, 10, 400))));
+    let mut first = vec![0.0f32; 2 * 240];
+    m.mix(&mut first);
+    if let Some(Src::Gated(g)) = m.next_mut() {
+        g.ready = 400;
+    }
+    let mut rest = vec![0.0f32; 2 * 70];
+    let r = m.mix(&mut rest);
+    assert_eq!(r.ended, 1);
+    let left: Vec<f32> = first
+        .iter()
+        .chain(rest.iter())
+        .step_by(2)
+        .copied()
+        .collect();
+    // Up to the end of the current track (frame 300) the outgoing gain never jumps or dips.
+    let cur_part = &left[..300];
+    // 30 frames frozen, so the fade only reaches 70/100 when the current track ends.
+    let (end_gain, _) = crossfade_gains(70, 100);
+    assert!(
+        cur_part.iter().all(|&g| g >= end_gain - 0.02),
+        "no dip toward zero"
+    );
+    for w in cur_part.windows(2) {
+        assert!(w[1] <= w[0] + 1e-6, "gain rose {} -> {}", w[0], w[1]);
+        assert!((w[0] - w[1]).abs() < 0.02, "gain jump {} -> {}", w[0], w[1]);
+    }
+}
+
+#[test]
+fn primed_next_that_starves_at_the_boundary_still_takes_over() {
+    let mut m: Mixer<Src> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_current(Some(Src::Const(Const::new(1.0, 300))));
+    m.set_next(Some(Src::Gated(Gated::new(1.0, 10, 300))));
     let mut out = vec![0.0f32; 2 * 450];
     let r = m.mix(&mut out);
-    // The whole current track is mixed out; only then does the (starved) next track buffer.
+    // The current track plays to its end; the primed next one takes over and buffers. This is
+    // ordinary buffering, not a preload failure.
     assert_eq!(r.samples, 600);
     assert_eq!(r.ended, 1);
     assert!(r.starved);
-    assert!(out[..400].iter().all(|&s| s == 1.0));
+    assert!(!r.next_unprimed);
+    assert!(m.current().is_some());
 }
