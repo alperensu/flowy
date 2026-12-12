@@ -13,6 +13,7 @@ flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
 keyring.workspace = true
 md-5 = "0.10"
+sha2.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

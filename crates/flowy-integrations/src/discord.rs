@@ -35,7 +35,7 @@ pub fn encode_frame(op: u32, payload: &[u8]) -> Vec<u8> {
     v
 }
 
-pub fn read_frame(r: &mut impl Read) -> io::Result<(u32, Vec<u8>)> {
+pub fn read_frame(r: &mut (impl Read + ?Sized)) -> io::Result<(u32, Vec<u8>)> {
     let mut head = [0u8; 8];
     r.read_exact(&mut head)?;
     let op = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
@@ -174,11 +174,11 @@ impl Connector for SystemConnector {
     #[cfg(unix)]
     fn connect(&self) -> io::Result<Box<dyn Pipe>> {
         use std::os::unix::net::UnixStream;
-        let mut dirs: Vec<std::path::PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        let dirs: Vec<std::path::PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
             .iter()
             .filter_map(|k| std::env::var_os(k).map(Into::into))
             .collect();
-        dirs.push("/tmp".into());
+        // /tmp kasıtlı olarak denenmez: başka kullanıcılar orada soket açabilir.
         for d in dirs {
             for i in 0..10 {
                 if let Ok(s) = UnixStream::connect(d.join(format!("discord-ipc-{i}"))) {
@@ -196,25 +196,66 @@ impl Connector for SystemConnector {
     }
 }
 
-/// Bağlı oturum: el sıkışma yapılmış boru.
+/// Tek bir isteğin (yaz + yanıtı oku) en uzun süresi; aşılırsa bağlantı bırakılır.
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bağlı oturum: el sıkışma yapılmış boru. Her istek kısa ömürlü bir iş parçacığında
+/// koşar ve süre aşımına uğrarsa boru terk edilir (Windows'ta boru okumasının zaman
+/// aşımı yoktur); takılan iş parçacığı Discord boruyu kapatınca kendiliğinden biter.
 pub struct Session {
-    pipe: Box<dyn Pipe>,
+    pipe: Option<Box<dyn Pipe>>,
     pid: u32,
     nonce: u64,
+    timeout: Duration,
+}
+
+/// Sıradaki FRAME yanıtını okur; PING'e PONG verir, CLOSE hata sayılır.
+fn read_reply(pipe: &mut dyn Pipe) -> io::Result<Value> {
+    for _ in 0..16 {
+        let (op, body) = read_frame(pipe)?;
+        match op {
+            OP_FRAME => {
+                return serde_json::from_slice(&body)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "geçersiz JSON"));
+            }
+            OP_PING => {
+                pipe.write_all(&encode_frame(OP_PONG, &body))?;
+                pipe.flush()?;
+            }
+            OP_CLOSE => {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Discord bağlantıyı kapattı",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "beklenmeyen çerçeve akışı",
+    ))
 }
 
 impl Session {
     /// Bağlanır ve el sıkışır (READY beklenir).
     pub fn open(c: &dyn Connector, app_id: &str, pid: u32) -> io::Result<Session> {
-        let mut pipe = c.connect()?;
-        pipe.write_all(&encode_frame(OP_HANDSHAKE, &handshake_payload(app_id)))?;
-        pipe.flush()?;
+        Self::open_with_timeout(c, app_id, pid, IO_TIMEOUT)
+    }
+
+    fn open_with_timeout(
+        c: &dyn Connector,
+        app_id: &str,
+        pid: u32,
+        timeout: Duration,
+    ) -> io::Result<Session> {
         let mut s = Session {
-            pipe,
+            pipe: Some(c.connect()?),
             pid,
             nonce: 0,
+            timeout,
         };
-        let v = s.read_reply()?;
+        let v = s.call(encode_frame(OP_HANDSHAKE, &handshake_payload(app_id)))?;
         if v["evt"] != "READY" {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -224,41 +265,40 @@ impl Session {
         Ok(s)
     }
 
-    /// Sıradaki FRAME yanıtını okur; PING'e PONG verir, CLOSE hata sayılır.
-    fn read_reply(&mut self) -> io::Result<Value> {
-        for _ in 0..16 {
-            let (op, body) = read_frame(&mut self.pipe)?;
-            match op {
-                OP_FRAME => {
-                    return serde_json::from_slice(&body)
-                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "geçersiz JSON"));
-                }
-                OP_PING => {
-                    self.pipe.write_all(&encode_frame(OP_PONG, &body))?;
-                    self.pipe.flush()?;
-                }
-                OP_CLOSE => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ConnectionAborted,
-                        "Discord bağlantıyı kapattı",
-                    ));
-                }
-                _ => {}
+    /// Çerçeveyi yazar ve yanıtı süre sınırıyla okur.
+    fn call(&mut self, frame: Vec<u8>) -> io::Result<Value> {
+        let mut pipe = self
+            .pipe
+            .take()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "bağlantı yok"))?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("flowy-discord-io".into())
+            .spawn(move || {
+                let r = pipe
+                    .write_all(&frame)
+                    .and_then(|_| pipe.flush())
+                    .and_then(|_| read_reply(pipe.as_mut()));
+                let _ = tx.send((pipe, r));
+            })?;
+        match rx.recv_timeout(self.timeout) {
+            Ok((pipe, r)) => {
+                self.pipe = Some(pipe);
+                r
             }
+            // Boru takılan iş parçacığında kalır; oturum kullanılamaz.
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Discord yanıt vermedi",
+            )),
         }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "beklenmeyen çerçeve akışı",
-        ))
     }
 
     /// Etkinliği ayarlar (`None` temizler).
     pub fn set_activity(&mut self, a: Option<&Activity>) -> io::Result<()> {
         self.nonce += 1;
         let payload = set_activity_payload(self.pid, a, &self.nonce.to_string());
-        self.pipe.write_all(&encode_frame(OP_FRAME, &payload))?;
-        self.pipe.flush()?;
-        let v = self.read_reply()?;
+        let v = self.call(encode_frame(OP_FRAME, &payload))?;
         if v["evt"] == "ERROR" {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -268,10 +308,12 @@ impl Session {
         Ok(())
     }
 
-    /// Nazikçe kapatır.
+    /// Nazikçe kapatır (boş boruya kısa bir yazma; takılırsa süreç çıkışında düşer).
     pub fn close(mut self) {
-        let _ = self.pipe.write_all(&encode_frame(OP_CLOSE, b"{}"));
-        let _ = self.pipe.flush();
+        if let Some(p) = self.pipe.as_mut() {
+            let _ = p.write_all(&encode_frame(OP_CLOSE, b"{}"));
+            let _ = p.flush();
+        }
     }
 }
 
@@ -660,6 +702,40 @@ mod tests {
         assert!(!w.dirty);
         let n = parse_frames(&written.lock().unwrap()).len();
         assert_eq!(n, 2); // handshake + SET_ACTIVITY
+    }
+
+    /// Hiç yanıt vermeyen boru: okuma sonsuza dek bloklanır.
+    struct HangingPipe(mpsc::Receiver<()>);
+    impl Read for HangingPipe {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            let _ = self.0.recv();
+            Ok(0)
+        }
+    }
+    impl Write for HangingPipe {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    struct HangingConnector(Mutex<Option<mpsc::Sender<()>>>);
+    impl Connector for HangingConnector {
+        fn connect(&self) -> io::Result<Box<dyn Pipe>> {
+            let (tx, rx) = mpsc::channel();
+            *self.0.lock().unwrap() = Some(tx);
+            Ok(Box::new(HangingPipe(rx)))
+        }
+    }
+
+    #[test]
+    fn unresponsive_discord_times_out() {
+        let c = HangingConnector(Mutex::new(None));
+        let t0 = Instant::now();
+        let r = Session::open_with_timeout(&c, "123456789012345678", 1, Duration::from_millis(150));
+        assert_eq!(r.err().map(|e| e.kind()), Some(io::ErrorKind::TimedOut));
+        assert!(t0.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

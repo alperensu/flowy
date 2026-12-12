@@ -110,13 +110,14 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE scrobble_queue (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         provider TEXT NOT NULL,
+        account TEXT NOT NULL DEFAULT '',
         payload TEXT NOT NULL,
         listened_at INTEGER NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt_at INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
     );
-    CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, next_attempt_at, listened_at);
+    CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
     ",
 ];
 

@@ -63,9 +63,41 @@ Protokol: `\\.\pipe\discord-ipc-0..9` (Unix: `discord-ipc-N` soketi). Çerçeve 
 etkinlik istekleri en az 4 sn arayla gider; duraklatmada (ayara göre) ve çıkışta temizlenir.
 Zaman damgaları saniye cinsindendir.
 
+## Scrobble kuralı
+
+Sağlayıcıların resmi kuralı: parça 30 sn'den uzun VE yarısı ya da 4 dakika (hangisi önce)
+dinlenmiş olmalı (süre bilinmiyorsa 4 dk). Bu kural yalnızca scrobble içindir
+(`tracker::scrobble_complete`); yerel geçmiş kuralı (`flowy_core::listen_complete`,
+>=30 sn veya >=%50) ayrıdır ve değişmez.
+
 ## Kuyruk
 
-`flowy-store` `scrobble_queue` tablosu (göç 3): en çok 10 000 kayıt (aşılırsa en eski silinir),
-50'lik gruplar, başarısızlıkta 30 sn * 2^deneme (en çok 6 saat) geri çekilme, sağlayıcı
-reddederse (401) kimlik bilgisi yeniden girilene kadar durur; bağlantı kesilince o
-sağlayıcının kuyruğu silinir.
+`flowy-store` `scrobble_queue` tablosu (göç 3): en çok 10 000 satır (iki sağlayıcı
+açıkken her dinleme 2 satır olduğundan etkin sınır 5 000 dinleme; aşılırsa en eski silinir),
+50'lik gruplar. Her satır hesap parmak izini (sağlayıcı + belirteç/oturumun SHA-256'sı,
+kısaltılmış) taşır; belirteç/oturum değişince veya silinince önceki hesabın bekleyen
+satırları silinir, yeni hesaba GİTMEZ. Başarısızlıkta 30 sn * 2^deneme (en çok 6 saat) geri
+çekilme uygulanır ve sağlayıcının kalan kuyruğu da aynı süre ertelenir. Kimlik reddedilirse
+(401, Last.fm 4/9/10/13/26) gönderim durur ama yeni dinlemeler kuyruğa girmeye devam eder.
+Kalıcı ret (400) alan grup ikiye bölünerek bulunur, yalnızca kötü kayıt atılır (günlüğe
+sadece sağlayıcı adı yazılır).
+
+ListenBrainz hız sınırı: istekler arası en az 1 sn; `X-RateLimit-Remaining: 0` ve 429'da
+`X-RateLimit-Reset-In`/`Retry-After` uygulanır (10 sn'den uzun beklemeler uyumadan ertelenir).
+
+## Durum (`status()`)
+
+Bellekteki anlık görüntüyü okur (ağ/anahtar deposu/SQL yok); UI iş parçacığında çağrılabilir.
+Motor iş parçacığı onu ~2 sn'de bir ve `refresh()` sonrası yeniler.
+
+## Kapanış ve sürüm geri alma
+
+- `Drop` en çok ~2 sn bekler; motor o anda ağ isteğindeyse Discord temizliği gönderilemeyebilir
+  (süreç çıkınca boru kapanır, Discord etkinliği kendisi siler). Gönderilmiş ama silinememiş
+  bir grup sonraki açılışta aynı `listened_at` ile yeniden gider; sağlayıcılar tekilleştirir.
+- Göç 3 `PRAGMA user_version=3` yazar. Daha eski bir Flowy sürümüne dönülürse veritabanını
+  "daha yeni sürüm" diye açmaz. Geri alma: `DROP TABLE scrobble_queue; PRAGMA user_version=2;`
+  (önce veritabanı yedeği alın). Birleştirmede başka bir dal da 3. göçü eklediyse numaralar
+  yeniden sıralanmalıdır.
+- Discord: takılı/yanıtsız boru 5 sn sonra bırakılır ve geri çekilmeyle yeniden bağlanılır.
+  Unix'te `/tmp` kasıtlı olarak denenmez (başka kullanıcıların soketi taklit edebilir).

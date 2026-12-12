@@ -1,15 +1,27 @@
-//! Çekirdek olay akışından "çalıyor" ve "dinleme tamamlandı" kararları. Tamamlanma
-//! kuralı çekirdekle aynıdır (`flowy_core::listen_complete`: >=30 sn veya >=%50).
+//! Çekirdek olay akışından "çalıyor" ve "dinleme tamamlandı" kararları. Scrobble kuralı
+//! sağlayıcıların resmi kuralıdır ([`scrobble_complete`]); yerel geçmiş kuralından
+//! (`flowy_core::listen_complete`) AYRIDIR.
 //! Dinlenen süre çekirdekteki gibi sayılır: yalnızca çalma sırasında, küçük konum
 //! adımlarının toplamı (atlamalar/aramalar saymaz).
 
 use flowy_audio::PlaybackState;
-use flowy_core::{NowPlaying, listen_complete, track_key};
+use flowy_core::{NowPlaying, track_key};
 
 use crate::model::{Scrobble, ScrobbleTrack};
 
 /// Bu kadardan büyük konum sıçraması arama sayılır, dinleme eklemez.
 const MAX_STEP_MS: u64 = 3000;
+
+/// Last.fm/ListenBrainz kuralı: parça 30 sn'den uzun olmalı VE yarısı ya da 4 dakika
+/// (hangisi önce) dinlenmeli. Süre bilinmiyorsa 4 dakika.
+pub fn scrobble_complete(listened_ms: u64, duration_ms: Option<u64>) -> bool {
+    const MIN_TRACK_MS: u64 = 30_000;
+    const FOUR_MIN_MS: u64 = 240_000;
+    match duration_ms.filter(|d| *d > 0) {
+        Some(d) => d > MIN_TRACK_MS && listened_ms >= (d / 2).min(FOUR_MIN_MS),
+        None => listened_ms >= FOUR_MIN_MS,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -105,7 +117,7 @@ impl ListenTracker {
         c.last_pos = ms;
         if !c.submitted
             && !c.private
-            && listen_complete(c.listened_ms, c.duration_ms)
+            && scrobble_complete(c.listened_ms, c.duration_ms)
             && let Some(t) = &c.track
         {
             c.submitted = true;
@@ -163,7 +175,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn announces_then_scrobbles_at_30s() {
+    fn announces_then_scrobbles_at_half() {
         let mut tr = ListenTracker::default();
         let a = tr.on_now_playing(
             &np(
@@ -174,15 +186,32 @@ pub(crate) mod tests {
             1000,
         );
         assert!(matches!(a[..], [Action::PlayingNow(_)]));
-        assert!(play(&mut tr, 29_000).is_empty());
-        let a = play(&mut tr, 30_000);
+        assert!(play(&mut tr, 99_000).is_empty());
+        let a = play(&mut tr, 100_000);
         assert!(matches!(&a[..], [Action::Listened(s)] if s.listened_at == 1000));
         // Only once per instance.
-        assert!(play(&mut tr, 31_000).is_empty());
+        assert!(play(&mut tr, 101_000).is_empty());
     }
 
     #[test]
-    fn short_track_counts_at_half() {
+    fn official_rule_half_or_four_minutes_and_over_30s() {
+        // 31 s skip of a 5 min track does not count (needs 150 s).
+        assert!(!scrobble_complete(31_000, Some(300_000)));
+        assert!(scrobble_complete(150_000, Some(300_000)));
+        // Long track: 4 minutes suffice.
+        assert!(!scrobble_complete(239_000, Some(1_200_000)));
+        assert!(scrobble_complete(240_000, Some(1_200_000)));
+        // Tracks of 30 s or less never count.
+        assert!(!scrobble_complete(20_000, Some(20_000)));
+        assert!(!scrobble_complete(30_000, Some(30_000)));
+        assert!(scrobble_complete(15_001, Some(30_001)));
+        // Unknown duration: 4 minutes.
+        assert!(!scrobble_complete(200_000, None));
+        assert!(scrobble_complete(240_000, None));
+    }
+
+    #[test]
+    fn tracks_of_30s_or_less_never_scrobble() {
         let mut tr = ListenTracker::default();
         tr.on_now_playing(
             &np(
@@ -192,8 +221,7 @@ pub(crate) mod tests {
             ),
             0,
         );
-        assert!(play(&mut tr, 9_000).is_empty());
-        assert_eq!(play(&mut tr, 10_000).len(), 1);
+        assert!(play(&mut tr, 20_000).is_empty());
     }
 
     #[test]

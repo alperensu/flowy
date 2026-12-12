@@ -36,6 +36,10 @@ pub struct HttpResponse {
     pub status: u16,
     pub body: String,
     pub retry_after_secs: Option<u64>,
+    /// ListenBrainz `X-RateLimit-Reset-In` (saniye).
+    pub rate_reset_in_secs: Option<u64>,
+    /// ListenBrainz `X-RateLimit-Remaining`.
+    pub rate_remaining: Option<u64>,
 }
 
 /// Ağ hatası; ayrıntı (URL, başlık) taşımaz.
@@ -109,6 +113,14 @@ impl HttpClient for ReqwestClient {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
+        let num = |h: &str| {
+            resp.headers()
+                .get(h)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        let rate_reset_in_secs = num("x-ratelimit-reset-in");
+        let rate_remaining = num("x-ratelimit-remaining");
         let mut buf = Vec::new();
         resp.take(MAX_BODY_BYTES)
             .read_to_end(&mut buf)
@@ -117,6 +129,8 @@ impl HttpClient for ReqwestClient {
             status,
             body: String::from_utf8_lossy(&buf).into_owned(),
             retry_after_secs,
+            rate_reset_in_secs,
+            rate_remaining,
         })
     }
 }
@@ -150,6 +164,17 @@ pub(crate) mod mock {
                 status,
                 body: body.into(),
                 retry_after_secs: None,
+                rate_reset_in_secs: None,
+                rate_remaining: None,
+            }));
+        }
+        pub fn push_rate(&self, status: u16, remaining: u64, reset_in: u64) {
+            self.responses.lock().unwrap().push_back(Ok(HttpResponse {
+                status,
+                body: "{}".into(),
+                retry_after_secs: None,
+                rate_reset_in_secs: Some(reset_in),
+                rate_remaining: Some(remaining),
             }));
         }
         pub fn push_err(&self) {
@@ -178,6 +203,8 @@ pub(crate) mod mock {
                     status: 200,
                     body: "{}".into(),
                     retry_after_secs: None,
+                    rate_reset_in_secs: None,
+                    rate_remaining: None,
                 }))
         }
     }

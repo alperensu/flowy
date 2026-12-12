@@ -137,7 +137,7 @@ impl LastFm {
     fn outcome(st: u16, v: &Value, retry_after: Option<u64>) -> Outcome {
         if let Some(code) = error_code(v) {
             return match code {
-                4 | 9 | 10 | 26 => Outcome::AuthFailed,
+                4 | 9 | 10 | 13 | 26 => Outcome::AuthFailed,
                 8 | 11 | 16 | 29 => Outcome::Retry {
                     after_secs: retry_after,
                 },
@@ -293,6 +293,7 @@ mod tests {
         };
         for (code, want) in [
             (9, Outcome::AuthFailed),
+            (13, Outcome::AuthFailed),
             (11, Outcome::Retry { after_secs: None }),
             (29, Outcome::Retry { after_secs: None }),
             (6, Outcome::Rejected),

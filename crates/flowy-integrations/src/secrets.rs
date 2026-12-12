@@ -64,3 +64,17 @@ impl SecretStore for MemorySecrets {
         }
     }
 }
+
+/// Hesap parmak izi (sağlayıcı + gizli değerin SHA-256'sının ilk 8 baytı). Kuyruk
+/// satırlarını hesaba bağlar; gizli değer geri elde edilemez ve hiçbir yere yazılmaz.
+pub fn fingerprint(provider: &str, secret: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(provider.as_bytes());
+    h.update([0]);
+    h.update(secret.as_bytes());
+    h.finalize()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}

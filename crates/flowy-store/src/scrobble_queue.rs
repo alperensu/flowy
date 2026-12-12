@@ -24,6 +24,7 @@ impl Store {
     pub fn scrobble_enqueue(
         &self,
         provider: &str,
+        account: &str,
         payload: &str,
         listened_at: i64,
     ) -> anyhow::Result<usize> {
@@ -31,9 +32,9 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO scrobble_queue (provider, payload, listened_at, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![provider, payload, listened_at, now],
+            "INSERT INTO scrobble_queue (provider, account, payload, listened_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![provider, account, payload, listened_at, now],
         )?;
         let dropped = tx.execute(
             "DELETE FROM scrobble_queue WHERE id IN (
@@ -45,20 +46,22 @@ impl Store {
         Ok(dropped)
     }
 
-    /// Zamanı gelmiş kayıtlar (en eski dinleme önce), en çok `limit` tane.
+    /// Zamanı gelmiş kayıtlar (en eski dinleme önce), en çok `limit` tane. Yalnızca
+    /// verilen hesabın kayıtları döner.
     pub fn scrobble_due(
         &self,
         provider: &str,
+        account: &str,
         now: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<QueuedScrobble>> {
         let conn = self.conn();
         let mut st = conn.prepare(
             "SELECT id, provider, payload, listened_at, attempts FROM scrobble_queue
-             WHERE provider = ?1 AND next_attempt_at <= ?2
+             WHERE provider = ?1 AND account = ?4 AND next_attempt_at <= ?2
              ORDER BY listened_at ASC, id ASC LIMIT ?3",
         )?;
-        let rows = st.query_map(params![provider, now, limit as i64], |r| {
+        let rows = st.query_map(params![provider, now, limit as i64, account], |r| {
             Ok(QueuedScrobble {
                 id: r.get(0)?,
                 provider: r.get(1)?,
@@ -94,6 +97,18 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Önceki hesaba ait kayıtları siler (hesap değişti): yalnızca `keep_account` kalır.
+    pub fn scrobble_drop_other_accounts(
+        &self,
+        provider: &str,
+        keep_account: &str,
+    ) -> anyhow::Result<usize> {
+        Ok(self.conn().execute(
+            "DELETE FROM scrobble_queue WHERE provider = ?1 AND account <> ?2",
+            params![provider, keep_account],
+        )?)
     }
 
     /// Sağlayıcının tüm bekleyen kayıtlarını `until` anına kadar erteler (deneme sayısı
@@ -139,12 +154,12 @@ mod tests {
         let path = dir.path().join("q.db");
         {
             let s = Store::open(&path).unwrap();
-            s.scrobble_enqueue("lb", "{\"b\":1}", 200).unwrap();
-            s.scrobble_enqueue("lb", "{\"a\":1}", 100).unwrap();
-            s.scrobble_enqueue("lastfm", "{}", 50).unwrap();
+            s.scrobble_enqueue("lb", "", "{\"b\":1}", 200).unwrap();
+            s.scrobble_enqueue("lb", "", "{\"a\":1}", 100).unwrap();
+            s.scrobble_enqueue("lastfm", "", "{}", 50).unwrap();
         }
         let s = Store::open(&path).unwrap();
-        let due = s.scrobble_due("lb", 1_000, 10).unwrap();
+        let due = s.scrobble_due("lb", "", 1_000, 10).unwrap();
         assert_eq!(due.len(), 2);
         assert_eq!(due[0].listened_at, 100);
         assert_eq!(s.scrobble_pending("lastfm"), 1);
@@ -153,13 +168,13 @@ mod tests {
     #[test]
     fn failure_defers_and_counts_attempts() {
         let s = Store::open_in_memory().unwrap();
-        s.scrobble_enqueue("lb", "{}", 10).unwrap();
-        let id = s.scrobble_due("lb", 0, 5).unwrap()[0].id;
-        s.scrobble_enqueue("lb", "{}", 11).unwrap();
+        s.scrobble_enqueue("lb", "", "{}", 10).unwrap();
+        let id = s.scrobble_due("lb", "", 0, 5).unwrap()[0].id;
+        s.scrobble_enqueue("lb", "", "{}", 11).unwrap();
         s.scrobble_mark_failed(&[id], 500).unwrap();
         s.scrobble_defer_provider("lb", 500).unwrap();
-        assert!(s.scrobble_due("lb", 499, 5).unwrap().is_empty());
-        let due = s.scrobble_due("lb", 500, 5).unwrap();
+        assert!(s.scrobble_due("lb", "", 499, 5).unwrap().is_empty());
+        let due = s.scrobble_due("lb", "", 500, 5).unwrap();
         assert_eq!(due[0].attempts, 1);
         assert_eq!(due.len(), 2);
         assert_eq!(due[1].attempts, 0);
@@ -168,16 +183,27 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_segregated_per_account() {
+        let s = Store::open_in_memory().unwrap();
+        s.scrobble_enqueue("lb", "A", "{}", 1).unwrap();
+        s.scrobble_enqueue("lb", "B", "{}", 2).unwrap();
+        assert_eq!(s.scrobble_due("lb", "B", 10, 10).unwrap().len(), 1);
+        assert_eq!(s.scrobble_drop_other_accounts("lb", "B").unwrap(), 1);
+        assert_eq!(s.scrobble_pending("lb"), 1);
+        assert!(s.scrobble_due("lb", "A", 10, 10).unwrap().is_empty());
+    }
+
+    #[test]
     fn cap_drops_oldest() {
         let s = Store::open_in_memory().unwrap();
         for i in 0..SCROBBLE_QUEUE_CAP as i64 {
-            s.scrobble_enqueue("lb", "{}", i).unwrap();
+            s.scrobble_enqueue("lb", "", "{}", i).unwrap();
         }
         let dropped = s
-            .scrobble_enqueue("lb", "{}", SCROBBLE_QUEUE_CAP as i64)
+            .scrobble_enqueue("lb", "", "{}", SCROBBLE_QUEUE_CAP as i64)
             .unwrap();
         assert_eq!(dropped, 1);
         assert_eq!(s.scrobble_pending("lb"), SCROBBLE_QUEUE_CAP);
-        assert_eq!(s.scrobble_due("lb", 0, 1).unwrap()[0].listened_at, 1);
+        assert_eq!(s.scrobble_due("lb", "", 0, 1).unwrap()[0].listened_at, 1);
     }
 }
