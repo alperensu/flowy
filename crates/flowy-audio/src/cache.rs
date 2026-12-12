@@ -112,6 +112,10 @@ impl AudioCache {
     /// Creates the directory and removes leftover temp files and stale partials.
     pub fn open(dir: PathBuf, listener: Arc<dyn CacheListener>) -> io::Result<Arc<AudioCache>> {
         std::fs::create_dir_all(&dir)?;
+        // A link or junction would send cache writes to another place.
+        if is_link(&dir)? {
+            return Err(io::Error::other("cache folder is a link"));
+        }
         let cache = Arc::new(AudioCache {
             dir,
             listener,
@@ -176,7 +180,11 @@ impl AudioCache {
 
     /// Length of the complete file of `stem`, if it exists.
     pub fn complete_len(&self, stem: &str) -> Option<u64> {
-        std::fs::metadata(self.path(stem, "m4a"))
+        let p = self.path(stem, "m4a");
+        if is_link(&p).unwrap_or(true) {
+            return None;
+        }
+        std::fs::symlink_metadata(p)
             .ok()
             .filter(|m| m.is_file())
             .map(|m| m.len())
@@ -186,7 +194,7 @@ impl AudioCache {
     /// WebM/EBML header). A file that does not is corrupt and must not be played from disk.
     pub fn looks_valid(&self, stem: &str) -> bool {
         let mut head = [0u8; 8];
-        let ok = File::open(self.path(stem, "m4a"))
+        let ok = open_plain(&self.path(stem, "m4a"), OpenOptions::new().read(true))
             .and_then(|mut f| f.read_exact(&mut head))
             .is_ok();
         ok && (&head[4..8] == b"ftyp" || head[..4] == [0x1A, 0x45, 0xDF, 0xA3])
@@ -294,7 +302,7 @@ impl CacheEntry {
             st.total = Some(len);
             st.complete = true;
         } else if let Some((total, mut have)) = read_map(&cache.path(&stem, "map")) {
-            let part_len = std::fs::metadata(cache.path(&stem, "part"))
+            let part_len = std::fs::symlink_metadata(cache.path(&stem, "part"))
                 .map(|m| m.len())
                 .unwrap_or(0);
             // A chunk only counts if the file really holds its bytes.
@@ -468,7 +476,7 @@ impl CacheEntry {
         } else {
             return None;
         };
-        let mut f = File::open(path).ok()?;
+        let mut f = open_plain(&path, OpenOptions::new().read(true)).ok()?;
         f.seek(SeekFrom::Start(idx * CHUNK)).ok()?;
         let mut buf = vec![0u8; len as usize];
         f.read_exact(&mut buf).ok()?;
@@ -492,11 +500,10 @@ impl CacheEntry {
         }
         let part = self.cache.path(&self.stem, "part");
         let res = (|| {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&part)?;
+            let mut f = open_plain(
+                &part,
+                OpenOptions::new().write(true).create(true).truncate(false),
+            )?;
             f.seek(SeekFrom::Start(idx * CHUNK))?;
             f.write_all(data)?;
             f.sync_data()?;
@@ -520,7 +527,7 @@ impl CacheEntry {
         let part = self.cache.path(&self.stem, "part");
         let fin = self.cache.path(&self.stem, "m4a");
         let res = (|| {
-            let f = OpenOptions::new().write(true).open(&part)?;
+            let f = open_plain(&part, OpenOptions::new().write(true))?;
             // Verified length: exactly the stream's content length.
             if f.metadata()?.len() != total {
                 f.set_len(total)?;
@@ -542,8 +549,17 @@ impl CacheEntry {
     }
 }
 
+/// Largest valid map: header plus one bit per chunk of a stream of `MAX_STREAM_LEN`.
+const MAP_MAX_LEN: u64 = 16 + (MAX_STREAM_LEN / CHUNK).div_ceil(8) + 1;
+
 fn read_map(path: &Path) -> Option<(u64, Vec<bool>)> {
-    let bytes = std::fs::read(path).ok()?;
+    // Bounded read: an oversized (tampered) map is rejected without loading it.
+    let f = open_plain(path, OpenOptions::new().read(true)).ok()?;
+    let mut bytes = Vec::new();
+    f.take(MAP_MAX_LEN + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAP_MAX_LEN {
+        return None;
+    }
     if bytes.len() < 16 || &bytes[..8] != MAP_MAGIC {
         return None;
     }
@@ -560,6 +576,40 @@ fn read_map(path: &Path) -> Option<(u64, Vec<bool>)> {
         total,
         (0..n).map(|i| bits[i / 8] & (1 << (i % 8)) != 0).collect(),
     ))
+}
+
+/// True if `p` is a symbolic link, junction or other reparse point (missing: false).
+fn is_link(p: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+                if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Ok(true);
+                }
+            }
+            Ok(m.file_type().is_symlink())
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Opens a cache file without following a link or reparse point at its path.
+fn open_plain(p: &Path, opts: &mut OpenOptions) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let f = opts.open(p)?;
+    if is_link(p)? {
+        return Err(io::Error::other("cache file is a link"));
+    }
+    Ok(f)
 }
 
 fn write_map(path: &Path, total: u64, have: &[bool]) -> io::Result<()> {

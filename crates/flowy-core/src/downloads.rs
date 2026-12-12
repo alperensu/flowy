@@ -33,6 +33,7 @@ const BACKOFF: [Duration; 3] = [
 const PIN_SIZES: [u32; 3] = [72, 128, 800];
 const BACKGROUND_SOURCE_PX: u32 = 400;
 const IDLE_WAKE: Duration = Duration::from_secs(30);
+const BUSY_WAIT: Duration = Duration::from_secs(5);
 
 pub const MSG_DISK_FULL: &str = "Disk dolu";
 const MSG_UNAVAILABLE: &str = "Bu şarkı indirilemiyor";
@@ -99,6 +100,8 @@ enum Attempt {
     Stopped,
     Retry(&'static str),
     Fail(&'static str),
+    /// The file is busy (a corrupt copy is still open): wait without using up a retry.
+    Busy,
 }
 
 impl DownloadManager {
@@ -481,13 +484,18 @@ fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job
                 attempt += 1;
                 let _ = msg;
             }
+            Attempt::Busy => {
+                if inner.sleep_or_stop(job, BUSY_WAIT) {
+                    break Attempt::Stopped;
+                }
+            }
             Attempt::Retry(msg) => break Attempt::Fail(msg),
             other => break other,
         }
     };
     let (p, id) = (&track.provider, &track.id);
     match outcome {
-        Attempt::Done => {}
+        Attempt::Done | Attempt::Busy => {}
         Attempt::Stopped => match job.reason.load(Ordering::SeqCst) {
             STOP_PAUSE => {
                 let _ = inner
@@ -557,7 +565,7 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
     let key = CacheKey::new(p, id, &format_of(&stream.url));
     if !inner.media.usable(&key.stem()) {
         // A corrupt file is still open (playing): try again once it is released.
-        return Attempt::Retry(MSG_NETWORK);
+        return Attempt::Busy;
     }
     let entry = inner.media.audio_cache().entry(&key);
     entry.set_loudness(stream.loudness_db);

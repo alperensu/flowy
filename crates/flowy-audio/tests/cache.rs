@@ -417,3 +417,54 @@ fn remove_reports_only_real_deletions_and_validity_needs_a_container_header() {
     assert!(cache.remove(&stem));
     assert!(!path.exists());
 }
+
+#[test]
+fn oversized_map_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let stem = key("bigmap").stem();
+    let mut map = b"FLWYMAP1".to_vec();
+    map.extend_from_slice(&(CHUNK * 2).to_le_bytes());
+    map.extend_from_slice(&[0xFF; 4096]);
+    std::fs::write(dir.path().join(format!("{stem}.map")), map).unwrap();
+    std::fs::write(dir.path().join(format!("{stem}.part")), vec![1u8; 10]).unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("bigmap"));
+    assert_eq!(e.total(), None, "the oversized map was not trusted");
+}
+
+#[cfg(windows)]
+#[test]
+fn junction_cache_folder_and_linked_files_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&target).unwrap();
+    let link = dir.path().join("audio-cache");
+    let ok = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("mklink /J unavailable: skipped");
+        return;
+    }
+    assert!(AudioCache::open(link, Arc::new(NoListener)).is_err());
+
+    // A complete file that is a junction is not read.
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let cache = AudioCache::open(real.clone(), Arc::new(NoListener)).unwrap();
+    let stem = key("lnk").stem();
+    let ok = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(real.join(format!("{stem}.m4a")))
+        .arg(&target)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    assert!(ok);
+    assert!(cache.complete_len(&stem).is_none());
+    assert!(!cache.looks_valid(&stem));
+}

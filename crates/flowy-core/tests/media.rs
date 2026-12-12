@@ -649,3 +649,88 @@ fn device_error_leaves_a_cached_file_alone() {
     assert!(r.store.audio_cache_get(&stem).is_some());
     assert_eq!(r.audio.calls_for("a"), 0);
 }
+
+// ---- 2nd round: budget and offline signals ---
+
+#[test]
+fn partial_files_count_against_the_cap_and_idle_ones_are_bounded() {
+    let r = rig();
+    r.store
+        .set(flowy_store::CACHE_MAX_BYTES_KEY, &5000u64)
+        .unwrap();
+    let cache = r.media.audio_cache();
+    let start = |id: &str| {
+        let e = cache.entry(&CacheKey::new("fake", id, "140"));
+        e.init_total(2000).unwrap();
+        CacheKey::new("fake", id, "140").stem()
+    };
+    start("p1");
+    start("p2");
+    let open = cache.entry(&CacheKey::new("fake", "p3", "140"));
+    open.init_total(2000).unwrap();
+    // 3 × 2000 reserved > 5000: an idle partial gave way at once; the open one stays.
+    assert_eq!(r.store.audio_cache_usage().entries, 2);
+    assert!(
+        r.store
+            .audio_cache_get(&CacheKey::new("fake", "p3", "140").stem())
+            .is_some()
+    );
+    drop(open);
+
+    r.store
+        .set(flowy_store::CACHE_MAX_BYTES_KEY, &u64::MAX)
+        .unwrap();
+    for i in 0..12 {
+        start(&format!("q{i}"));
+    }
+    let partials = r
+        .store
+        .audio_cache_all()
+        .unwrap()
+        .into_iter()
+        .filter(|c| !c.complete)
+        .count();
+    // The cap is applied when a file starts, while that newest one is still open.
+    assert_eq!(partials, flowy_core::MAX_IDLE_PARTIALS + 1);
+}
+
+#[test]
+fn failed_background_resolve_of_the_next_track_marks_offline() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.cache_track("b", &[4u8; 2000]);
+    r.audio.fail("y", ErrorKind::Network);
+    r.play(&["a", "y", "b"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.audio.calls_for("y") == 0 {
+        assert!(Instant::now() < end, "no preload resolve");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink
+        .wait_for("disk load of b", |c| is_cached_load(c, "b"));
+    assert_eq!(r.audio.calls_for("y"), 1, "y was not resolved again");
+}
+
+#[test]
+fn one_timeout_does_not_mark_offline() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.audio.fail("x", ErrorKind::Timeout);
+    r.play(&["x", "a", "y"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for("network load of y", |c| {
+        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
+            if key.track_id == "y" && !stream.url.is_empty())
+    });
+}

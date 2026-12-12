@@ -76,6 +76,8 @@ struct IndexListener {
 
 impl CacheListener for IndexListener {
     fn created(&self, key: &CacheKey, total: u64, loudness_db: Option<f32>) {
+        // The full length is reserved in the index as soon as a file starts, so partial files
+        // count against the cap and older ones give way now, not only when a file completes.
         let _ = self.store.audio_cache_register(
             &key.stem(),
             &key.provider,
@@ -84,6 +86,9 @@ impl CacheListener for IndexListener {
             total,
             loudness_db,
         );
+        if let Some(cache) = self.cache.get().and_then(Weak::upgrade) {
+            evict(&self.store, &cache);
+        }
     }
 
     fn completed(&self, key: &CacheKey, total: u64) {
@@ -116,10 +121,35 @@ fn max_bytes(store: &Store) -> u64 {
         .unwrap_or(CACHE_MAX_BYTES_DEFAULT)
 }
 
-/// Deletes the least valuable unpinned files until the cap holds.
+/// Abandoned partial files (not open, not pinned, no pending download) kept at most.
+pub const MAX_IDLE_PARTIALS: usize = 8;
+
+/// Deletes the least valuable unpinned files until the cap holds (partial files count with
+/// their full length), then the least valuable idle partial files beyond
+/// [`MAX_IDLE_PARTIALS`].
 fn evict(store: &Store, cache: &AudioCache) {
     let keep = cache.active_stems();
     for stem in store.audio_cache_evict_plan(max_bytes(store), &keep) {
+        if cache.remove(&stem) {
+            let _ = store.audio_cache_remove(&stem);
+        }
+    }
+    let Ok(rows) = store.audio_cache_all() else {
+        return;
+    };
+    let partial: HashSet<&str> = rows
+        .iter()
+        .filter(|r| !r.complete)
+        .map(|r| r.stem.as_str())
+        .collect();
+    // Evictable stems, least valuable first; open entries are not in the plan's result.
+    let idle: Vec<String> = store
+        .audio_cache_evict_plan(0, &keep)
+        .into_iter()
+        .filter(|s| partial.contains(s.as_str()))
+        .collect();
+    let extra = idle.len().saturating_sub(MAX_IDLE_PARTIALS);
+    for stem in idle.into_iter().take(extra) {
         if cache.remove(&stem) {
             let _ = store.audio_cache_remove(&stem);
         }

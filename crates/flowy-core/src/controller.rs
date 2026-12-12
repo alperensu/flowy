@@ -204,6 +204,8 @@ pub struct Controller {
     offline_notified: bool,
     /// Set by a resolve that failed for lack of connection, cleared by one that worked.
     offline_since: Option<Instant>,
+    /// Timeouts and internal errors in a row (two of them count as offline).
+    unclear_failures: u32,
     /// The current track plays from a complete cache file: `(track key, cache key)`. A decoder
     /// error then means the file is bad: it is dropped and the track is fetched again.
     disk_load: Option<(String, CacheKey)>,
@@ -439,6 +441,7 @@ impl Controller {
             prefetched_gen: 0,
             offline_notified: false,
             offline_since: None,
+            unclear_failures: 0,
             disk_load: None,
             preload_disk: None,
             disk_full_notice: None,
@@ -917,6 +920,23 @@ impl Controller {
     fn set_online(&mut self) {
         self.offline_since = None;
         self.offline_notified = false;
+        self.unclear_failures = 0;
+    }
+
+    /// Records a failed resolve: a network error means offline at once; a timeout or an
+    /// internal error (rustypipe panics when offline) only when it happens twice in a row, so
+    /// one bad track does not hide the others for a minute.
+    fn note_resolve_failure(&mut self, kind: ErrorKind) {
+        match kind {
+            ErrorKind::Network => self.offline_since = Some(Instant::now()),
+            ErrorKind::Timeout | ErrorKind::Internal => {
+                self.unclear_failures += 1;
+                if self.unclear_failures >= 2 {
+                    self.offline_since = Some(Instant::now());
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Cache key of a resolved stream when played tracks are cached.
@@ -1431,7 +1451,7 @@ impl Controller {
                             e.kind,
                             ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Internal
                         ) && {
-                            self.offline_since = Some(Instant::now());
+                            self.note_resolve_failure(e.kind);
                             self.skip_to_cached()
                         } => {}
                     // A provider panic is treated like an unplayable track: skip (capped by
@@ -1469,6 +1489,9 @@ impl Controller {
                 {
                     return;
                 }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind);
+                }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
@@ -1483,6 +1506,9 @@ impl Controller {
             } => {
                 if generation != self.track_gen {
                     return;
+                }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind);
                 }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
