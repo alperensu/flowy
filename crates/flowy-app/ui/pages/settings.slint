@@ -312,7 +312,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Hakkında"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Sözler", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
@@ -322,6 +322,7 @@ export component SettingsPage inherits Rectangle {
         "Geçmiş, istatistik ve kişiselleştirme.",
         "Yeni sürümler.",
         "Çizim, veri klasörü ve sıfırlama.",
+        "Söz paneli ve akor gösterimi.",
         "Sürüm ve lisans.",
     ];
     // Aramada satırın üstündeki kategori adı.
@@ -1151,7 +1152,29 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Hakkında (8) ---
-                    if SettingsState.shown("about", 8): Row {
+                    if SettingsState.shown("chords-panel", 8): Row {
+                        sid: "chords-panel";
+                        eyebrow: root.eyebrow(8);
+                        label: "Enstrüman bölümü";
+                        hint: "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir.";
+                        Toggle {
+                            label: "Enstrüman bölümü";
+                            on: SettingsState.chords-panel;
+                            toggled(v) => { SettingsState.set-chords-panel(v); }
+                        }
+                    }
+                    if SettingsState.shown("chords-instrument", 8): Row {
+                        sid: "chords-instrument";
+                        eyebrow: root.eyebrow(8);
+                        label: "Varsayılan enstrüman";
+                        hint: "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir.";
+                        for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
+                            text: p;
+                            selected: SettingsState.chords-instrument == i;
+                            clicked => { SettingsState.set-chords-instrument(i); }
+                        }
+                    }
+                    if SettingsState.shown("about", 9): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(8);
                         label: "Flowy " + SettingsState.version;

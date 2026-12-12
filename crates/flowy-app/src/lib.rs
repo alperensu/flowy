@@ -62,6 +62,10 @@ pub mod keys {
     pub const PAUSE_ON_MUTE: &str = "player.pause_on_mute";
     /// `u32` yüzde: 2, 5, 10 (ses kaydırıcısında ok tuşu adımı).
     pub const VOLUME_STEP: &str = "player.volume_step";
+    /// `bool`, varsayılan kapalı: Sözler panelinde Enstrüman (akor) bölümü.
+    pub const CHORDS_PANEL: &str = "lyrics.chords_panel";
+    /// `u8` 0..=2: varsayılan enstrüman (gitar, ukulele, piyano).
+    pub const CHORDS_INSTRUMENT: &str = "lyrics.chords_instrument";
 
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
@@ -82,6 +86,8 @@ pub mod keys {
         RESTORE_QUEUE,
         PAUSE_ON_MUTE,
         VOLUME_STEP,
+        CHORDS_PANEL,
+        CHORDS_INSTRUMENT,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,

@@ -46,6 +46,11 @@ mod tests {
         let j = to_json(&a).unwrap();
         assert_eq!(from_json(&j), Some(a));
         assert_eq!(from_json("{"), None);
-        assert_eq!(from_json("{\"segments\":[{\"start_ms\":9,\"end_ms\":1,\"chord\":{\"root\":0,\"quality\":\"None\"}}],\"key\":null,\"duration_ms\":9}"), None);
+        assert_eq!(
+            from_json(
+                "{\"segments\":[{\"start_ms\":9,\"end_ms\":1,\"chord\":{\"root\":0,\"quality\":\"None\"}}],\"key\":null,\"duration_ms\":9}"
+            ),
+            None
+        );
     }
 }

@@ -3,6 +3,7 @@
 //! Sunucudan gelen metinler her zaman düz metin olarak gösterilir (Slint `Text`).
 
 mod account_library;
+mod chords_ui;
 pub mod controller;
 pub mod detail;
 pub mod home;

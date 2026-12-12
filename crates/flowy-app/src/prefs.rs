@@ -293,7 +293,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 10] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -302,6 +302,7 @@ pub const CATEGORIES: [&str; 9] = [
     "Gizlilik",
     "Güncellemeler",
     "Gelişmiş",
+    "Sözler",
     "Hakkında",
 ];
 
@@ -444,7 +445,19 @@ pub const ENTRIES: &[SettingEntry] = &[
     ),
     e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
     e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
-    e("about", 8, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "chords-panel",
+        8,
+        "Enstrüman bölümü",
+        "akor akorlar gitar ukulele piyano söz enstrüman tab kapo transpoze",
+    ),
+    e(
+        "chords-instrument",
+        8,
+        "Varsayılan enstrüman",
+        "akor gitar ukulele piyano diyagram",
+    ),
+    e("about", 9, "Flowy hakkında", "sürüm lisans hakkında"),
 ];
 
 /// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.
@@ -649,6 +662,9 @@ mod tests {
         assert!(ids("yokboyleayar").is_empty());
         // Her sözcük eşleşmeli.
         assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+        assert!(ids("akor").contains(&"chords-panel"));
+        assert!(ids("enstrüman").contains(&"chords-panel"));
+        assert!(ids("gitar").contains(&"chords-instrument"));
     }
 
     #[test]

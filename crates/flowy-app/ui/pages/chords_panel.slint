@@ -1,0 +1,332 @@
+import { Theme, Motion } from "../theme.slint";
+import { NowState } from "../state.slint";
+import { Chip, ActionButton } from "../components/page_parts.slint";
+import { PillButton } from "../components/buttons.slint";
+
+// Sözler panelinin "Enstrüman" sekmesi: akor şeridi, akor diyagramı, enstrüman seçici,
+// transpoze ve kapo. Akorlar çalan şarkının sesinden otomatik çıkarılır (Rust: src/pages/chords_ui.rs).
+
+// Şerit: çalan akor büyük, sonraki üçü küçük. Şerit çalmayla kayar (Hareket düzeyine uyar).
+component ChordStrip inherits Rectangle {
+    in property <bool> large;
+    property <length> slot: root.large ? 170px : 130px;
+    property <int> idx: max(0, NowState.chord-index);
+    height: root.large ? 120px : 96px;
+    clip: true;
+    accessible-role: text;
+    accessible-label: NowState.chord-name == "" ? "Akor yok" : "Şimdi " + NowState.chord-name + (NowState.chord-index + 1 < NowState.chord-strip.length ? ", sıradaki " + NowState.chord-strip[NowState.chord-index + 1] : "");
+
+    Rectangle {
+        x: root.width * 0.12 - root.idx * root.slot;
+        width: max(root.slot * NowState.chord-strip.length, 1px);
+        height: root.height;
+        animate x { duration: Motion.slow; easing: Motion.ease; }
+
+        for name[i] in NowState.chord-strip: Text {
+            property <int> d: i - NowState.chord-index;
+            x: i * root.slot;
+            width: root.slot;
+            height: root.height;
+            text: name;
+            font-family: Theme.font-display;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: self.d == 0 ? Theme.fs-40 * (root.large ? 1.6 : 1.3) : Theme.fs-28 * (root.large ? 1.1 : 0.9);
+            color: self.d == 0 ? Theme.text.mix(Theme.accent, 0.82) : Theme.text;
+            opacity: self.d == 0 ? 1 : (self.d == 1 ? 0.7 : (self.d == 2 ? 0.5 : (self.d == 3 ? 0.3 : 0)));
+            animate font-size, color, opacity { duration: Motion.slow; easing: Motion.ease; }
+        }
+    }
+}
+
+// Gitar ve ukulele: tel sayısı kadar dikey çizgi, 5 perde.
+component FretDiagram inherits Rectangle {
+    property <[int]> frets: NowState.chord-frets;
+    property <int> n: root.frets.length;
+    property <int> base: NowState.chord-base-fret;
+    property <length> x0: 30px;
+    property <length> bw: 120px;
+    property <length> y0: 34px;
+    property <length> rh: 28px;
+    width: 180px;
+    height: 34px + 5 * 28px + 26px;
+
+    for i in root.n: Rectangle {
+        x: root.x0 + i * root.bw / max(1, root.n - 1) - 0.5px;
+        y: root.y0;
+        width: 1px;
+        height: 5 * root.rh;
+        background: Theme.text-3;
+    }
+    for j in 6: Rectangle {
+        x: root.x0;
+        y: root.y0 + j * root.rh - (j == 0 && root.base == 1 ? 2px : 0px);
+        width: root.bw + 1px;
+        height: j == 0 && root.base == 1 ? 4px : 1px;
+        background: j == 0 && root.base == 1 ? Theme.text : Theme.text-3;
+    }
+    for f[i] in root.frets: Rectangle {
+        property <length> cx: root.x0 + i * root.bw / max(1, root.n - 1);
+        if f > 0: Rectangle {
+            x: parent.cx - 10px;
+            y: root.y0 + (f - root.base) * root.rh + root.rh / 2 - 10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.accent;
+        }
+        if f == 0: Rectangle {
+            x: parent.cx - 6px;
+            y: root.y0 - 20px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            border-width: 1.5px;
+            border-color: Theme.text;
+        }
+        if f < 0: Text {
+            x: parent.cx - 8px;
+            y: root.y0 - 26px;
+            width: 16px;
+            text: "×";
+            font-size: Theme.fs-15;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+        }
+    }
+    if root.base > 1: Text {
+        x: 0px;
+        y: root.y0 + 5 * root.rh + 6px;
+        width: root.width;
+        text: root.base + ". perdeden";
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+    }
+}
+
+// Piyano: bir oktav; akor sesleri vurgulu.
+component PianoDiagram inherits Rectangle {
+    property <length> kw: 26px;
+    width: 7 * root.kw;
+    height: 124px;
+
+    for pc[i] in [0, 2, 4, 5, 7, 9, 11]: Rectangle {
+        x: i * root.kw;
+        width: root.kw - 2px;
+        height: 120px;
+        border-bottom-left-radius: 4px;
+        border-bottom-right-radius: 4px;
+        background: NowState.chord-keys[pc] ? (pc == NowState.chord-root-pc ? Theme.accent : Theme.accent.mix(#ffffff, 0.45)) : #f2f1ee;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+    for pc[i] in [1, 3, 6, 8, 10]: Rectangle {
+        property <int> after: [0, 1, 3, 4, 5][i];
+        x: (self.after + 1) * root.kw - 8px;
+        width: 15px;
+        height: 74px;
+        border-bottom-left-radius: 3px;
+        border-bottom-right-radius: 3px;
+        background: NowState.chord-keys[pc] ? (pc == NowState.chord-root-pc ? Theme.accent : Theme.accent.mix(#000000, 0.25)) : #16171c;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+}
+
+component Notice inherits VerticalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> action;
+    in property <float> progress: -1;
+    callback activate;
+    alignment: center;
+    spacing: Theme.sp-12;
+    Text {
+        text: root.text;
+        font-family: Theme.font-display;
+        font-size: Theme.fs-20;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.progress >= 0: HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 240px;
+            height: 6px;
+            border-radius: 3px;
+            background: #ffffff14;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.progress, 0, 1);
+                height: parent.height;
+                border-radius: 3px;
+                background: Theme.accent;
+                animate width { duration: Motion.base; easing: Motion.ease; }
+            }
+        }
+    }
+    if root.progress >= 0: Text {
+        text: Math.round(root.progress * 100) + "%";
+        font-size: Theme.fs-13;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+    }
+    if root.hint != "": Text {
+        text: root.hint;
+        font-size: Theme.fs-13;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.action != "": HorizontalLayout {
+        alignment: center;
+        PillButton {
+            text: root.action;
+            primary: true;
+            clicked => { root.activate(); }
+        }
+    }
+}
+
+export component ChordsView inherits Rectangle {
+    in property <bool> large;
+
+    if NowState.chords-state == 1: Notice {
+        text: "Akorlar çıkarılıyor…";
+        progress: NowState.chords-progress;
+        hint: "Şarkı çalmaya devam eder; sonuç hazır olunca burada akar.";
+    }
+    if NowState.chords-state == 3: Notice {
+        text: "Akorlar için şarkının önbellekte olması gerekiyor";
+        hint: "Akorlar şarkının kendi sesinden çıkarılır; ses ikinci kez indirilmez. Şarkı önbelleğe girince ya da indirilince tekrar dene.";
+        action: "Tekrar dene";
+        activate => { NowState.retry-chords(); }
+    }
+    if NowState.chords-state == 4: Notice {
+        text: "Bu şarkının akorları çıkarılamadı";
+        action: "Tekrar dene";
+        activate => { NowState.retry-chords(); }
+    }
+    if NowState.chords-state == 5: Notice {
+        text: "Pil tasarrufu ön ayarında akor analizi yapılmaz";
+        hint: "Ayarlar > Görünüm'den başka bir hazır ayar seçince akorlar çıkarılır.";
+        action: "Tekrar dene";
+        activate => { NowState.retry-chords(); }
+    }
+    if NowState.chords-state == 0: Notice {
+        text: "Çalan şarkı yok";
+    }
+
+    if NowState.chords-state == 2: Flickable {
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding-top: Theme.sp-8;
+            padding-bottom: Theme.sp-24;
+            spacing: Theme.sp-12;
+
+            ChordStrip { large: root.large; }
+
+            VerticalLayout {
+                spacing: 2px;
+                if NowState.chord-key-text != "": Text {
+                    text: NowState.chord-key-text;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Otomatik algılandı — hatalı olabilir";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-3;
+                    horizontal-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.sp-8;
+                for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
+                    text: p;
+                    selected: NowState.chord-instrument == i;
+                    clicked => { NowState.set-instrument(i); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                height: 140px * (root.large ? 1.4 : 1.0);
+                if NowState.chord-has-diagram: VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.sp-4;
+                    Text {
+                        text: NowState.chord-name;
+                        font-family: Theme.font-display;
+                        font-size: Theme.fs-20;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+                }
+                if NowState.chord-has-diagram && NowState.chord-instrument != 2: FretDiagram { }
+                if NowState.chord-has-diagram && NowState.chord-instrument == 2: PianoDiagram { }
+                if !NowState.chord-has-diagram: Text {
+                    text: "Bu bölümde akor yok";
+                    font-size: Theme.fs-15;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.sp-8;
+                Text {
+                    text: "Transpoze";
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    text: "−";
+                    accessible-label: "Yarım ses aşağı";
+                    clicked => { NowState.adjust-transpose(-1); }
+                }
+                Text {
+                    text: NowState.chord-transpose-text;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: max(36px, self.preferred-width);
+                }
+                ActionButton {
+                    text: "+";
+                    accessible-label: "Yarım ses yukarı";
+                    clicked => { NowState.adjust-transpose(1); }
+                }
+            }
+
+            if NowState.chord-instrument == 0: HorizontalLayout {
+                alignment: center;
+                spacing: Theme.sp-4;
+                Text {
+                    text: "Kapo";
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                for c in [0, 1, 2, 3, 4, 5, 6, 7]: Chip {
+                    text: c == 0 ? "Yok" : "" + c;
+                    accessible-label: c == 0 ? "Kapo yok" : "Kapo " + c + ". perde";
+                    selected: NowState.chord-capo == c;
+                    clicked => { NowState.set-capo(c); }
+                }
+            }
+        }
+    }
+}

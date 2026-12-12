@@ -210,7 +210,10 @@ pub enum CoreEvent {
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),
     /// Progress or result of `AppCommand::AnalyzeChords` for the track `key`.
-    Chords { key: String, state: ChordsState },
+    Chords {
+        key: String,
+        state: ChordsState,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
