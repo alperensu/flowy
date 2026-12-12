@@ -81,6 +81,38 @@ pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult 
     }
 }
 
+/// Çalışan pencerede zemini değiştirir (yeniden başlatma gerekmez): önce DWM sistem zemini
+/// (`DWMWA_SYSTEMBACKDROP_TYPE`, winit `set_system_backdrop`) ayarlanır; Mica/Acrylic için
+/// window-vibrancy yedek yoluyla desteklenmeyen Windows sürümü de saptanır. Pencere saydam
+/// oluşturulmuş olmalıdır (`Settings.backdrop-active` başlangıçta açıktır).
+#[cfg(target_os = "windows")]
+pub fn apply_backdrop_live(window: &slint::Window, kind: Backdrop) -> BackdropResult {
+    use slint::winit_030::winit::platform::windows::{BackdropType, WindowExtWindows};
+    if !window.has_winit_window() {
+        return BackdropResult::NotReady;
+    }
+    let dwm = match kind {
+        Backdrop::None => BackdropType::None,
+        Backdrop::Mica => BackdropType::MainWindow,
+        Backdrop::Acrylic => BackdropType::TransientWindow,
+    };
+    window.with_winit_window(|w| w.set_system_backdrop(dwm));
+    if kind == Backdrop::None {
+        // Eski yedek efekt (window-vibrancy) açılışta uygulanmış olabilir.
+        window.with_winit_window(|w| {
+            let _ = window_vibrancy::clear_mica(w);
+            let _ = window_vibrancy::clear_acrylic(w);
+        });
+        return BackdropResult::Applied;
+    }
+    apply_backdrop(window, kind)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_backdrop_live(window: &slint::Window, kind: Backdrop) -> BackdropResult {
+    apply_backdrop(window, kind)
+}
+
 /// Yerel başlık çubuğundaki simgeyi ve başlık metnini çizdirmez (kenar çubuğunda marka zaten
 /// var). Pencere başlığı ("Flowy") değişmez: görev çubuğu, Alt+Tab ve erişilebilirlik kullanır;
 /// küçült/büyüt/kapat düğmeleri, sürükleme ve yaslama etkilenmez.

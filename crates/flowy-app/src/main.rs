@@ -106,46 +106,6 @@ fn shutdown_core() {
     }
 }
 
-/// Flowy üst barını pencere hazır olunca (en çok ~3 sn) kurar; kurulamazsa Windows başlık
-/// çubuğu kalır ve içerik eski yerine döner.
-fn schedule_titlebar(weak: slint::Weak<AppWindow>, tries: u32) {
-    let delay = if tries == 0 {
-        Duration::ZERO
-    } else {
-        Duration::from_millis(16)
-    };
-    slint::Timer::single_shot(delay, move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let target = ui.as_weak();
-        let g = ui.global::<Settings>();
-        let result = titlebar::install(
-            ui.window(),
-            titlebar::Layout {
-                bar_h: g.get_tb_h(),
-                btn_w: g.get_tb_btn_w(),
-                btn_h: g.get_tb_btn_h(),
-                gap: g.get_tb_gap(),
-                margin: g.get_tb_margin(),
-            },
-            Box::new(move |s| {
-                if let Some(ui) = target.upgrade() {
-                    let g = ui.global::<Settings>();
-                    g.set_maximized(s.maximized);
-                    g.set_max_hover(s.max_hover);
-                    g.set_max_pressed(s.max_pressed);
-                }
-            }),
-        );
-        match result {
-            Ok(true) => return,
-            Ok(false) if tries < 180 => return schedule_titlebar(weak, tries + 1),
-            Ok(false) => warn("Flowy üst barı için pencere hazır olmadı"),
-            Err(e) => warn(format!("Flowy üst barı kurulamadı: {e}")),
-        }
-        g.set_titlebar(false);
-    });
-}
-
 /// Üst bardaki küçült, büyüt ve kapat düğmeleri. Kapat, sistemin kapatma isteğiyle aynı yoldan
 /// geçer (son kuyruk kaydedilir).
 fn wire_window_buttons(ui: &AppWindow) {
@@ -206,7 +166,7 @@ fn on_exit(store: &Store) {
     // Çekirdek kapanmadan: kuyruğu ancak o verebilir. Kapanışta en iyi çaba: yeniden başlatma
     // isteği, kuyruk kaydı `wire_restart`ta başarıyla bittikten sonra verilir. Yeni süreç bu
     // sürecin bitmesini bekler (restart.rs), bu yüzden bu kapanıştan sonra yazılanları okur.
-    if !save_queue(store) {
+    if !save_queue_with(store, flowy_app::restart::is_restarting()) {
         warn("kapanışta son kuyruk kaydedilemedi");
     }
     shutdown_core();
@@ -226,7 +186,7 @@ fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
     ui.global::<flowy_app::SettingsState>().on_restart(move || {
         // Bu kısa bekleme sırasında UI yeni ayar yazıları kuyruğa ekleyemez. Başarısız
         // olursa pencere açık kalır ve kullanıcı bildirimi görür.
-        match restart_gate(|| flush_store(&store_tx), || save_queue(&store)) {
+        match restart_gate(|| flush_store(&store_tx), || save_queue_with(&store, true)) {
             Ok(()) => flowy_app::pages::controller::restart_app(),
             Err(msg) => {
                 warn(format!("yeniden başlatma iptal edildi: {msg}"));
@@ -251,7 +211,7 @@ fn schedule_test_restart(store: &Store, store_tx: &Sender<StoreJob>) {
     };
     let (store, store_tx) = (store.clone(), store_tx.clone());
     slint::Timer::single_shot(Duration::from_millis(ms), move || {
-        match restart_gate(|| flush_store(&store_tx), || save_queue(&store)) {
+        match restart_gate(|| flush_store(&store_tx), || save_queue_with(&store, true)) {
             Ok(()) => flowy_app::pages::controller::restart_app(),
             Err(msg) => warn(format!("sınama yeniden başlatması iptal: {msg}")),
         }
@@ -284,7 +244,12 @@ const SNAPSHOT_WAIT: Duration = Duration::from_millis(800);
 /// var olan kayıt korunur (erken kapanış sağlam kaydı silmez). Çekirdek zamanında yanıt vermezse
 /// ya da yazma başarısızsa `false` döner: kayıt güncel değildir.
 fn save_queue(store: &Store) -> bool {
-    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+    save_queue_with(store, false)
+}
+
+/// `force`: yeniden başlatma için; "açılışta geri yükle" kapalı olsa da kuyruk yazılır.
+fn save_queue_with(store: &Store, force: bool) -> bool {
+    if !force && !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
         if let Err(e) = store.remove_settings(&[keys::LAST_QUEUE]) {
             warn(format!("son kuyruk silinemedi: {e:#}"));
             return false;
@@ -324,7 +289,13 @@ fn store_snapshot(
 
 /// Kaydedilmiş kuyruğu duraklatılmış olarak yükler (demo kipinde yapılmaz).
 fn restore_queue(store: &Store, handle: &ControllerHandle) {
-    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+    let args: Vec<String> = std::env::args().collect();
+    let plan = flowy_app::restart::restore_plan(
+        store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true),
+        flowy_app::restart::parse_restart_pid(&args).is_some(),
+        args.iter().any(|a| a == flowy_app::restart::RESUME_FLAG),
+    );
+    if !plan.restore {
         return;
     }
     // Aşırı büyük kayıt ayrıştırılmaz.
@@ -347,6 +318,10 @@ fn restore_queue(store: &Store, handle: &ControllerHandle) {
         source: flowy_app::pages::settings::source_from_string(&q.source),
         position_ms: q.position_ms,
     });
+    if plan.resume {
+        // Çekirdek yükleme bitince çalmaya başlar (duraklatılmış yükleme sürerken Play hatırlanır).
+        handle.send(AppCommand::TogglePlay);
+    }
 }
 
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
@@ -786,7 +761,8 @@ fn relaunch_software() -> bool {
     // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
     #[cfg(windows)]
     system::release_single_instance();
-    let mut args = flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id());
+    let mut args =
+        flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id(), false);
     args.push(SOFTWARE_FALLBACK_FLAG.into());
     flowy_app::restart::spawn(&exe, args).is_ok()
 }
@@ -899,7 +875,9 @@ fn main() {
 
     let settings = ui.global::<Settings>();
     settings.set_light_mode(light);
-    settings.set_backdrop_active(backdrop != Backdrop::None);
+    // Pencere (hafif mod dışında) saydam oluşturulur: Mica/Acrylic sonradan, yeniden
+    // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
+    settings.set_backdrop_active(!light && !switched);
     apply_ui_prefs(&ui, &prefs);
     ui.global::<AppState>().set_volume(volume);
 
@@ -929,6 +907,8 @@ fn main() {
         with_pages(|p| p.set_data_dir(dir));
     }
     with_pages(|p| p.set_thumbs(thumbs));
+    // Açılışta çalışan çizim arka ucu: bunu değiştiren ayar otomatik yeniden başlatma getirir.
+    with_pages(|p| p.set_renderer_baseline(light || switched));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
@@ -990,10 +970,16 @@ fn main() {
         system::prepare(dirs.images, &store, &store_tx);
         system::restore_window(ui.window(), &store);
     }
-    schedule_backdrop(ui.as_weak(), backdrop, |res| {
+    schedule_backdrop(ui.as_weak(), backdrop, move |res| {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
             system::attach(ui.window());
+        }
+        if res == BackdropResult::Applied
+            && let Some(ui) = sh_ui()
+        {
+            ui.global::<Settings>()
+                .set_backdrop_active(backdrop != Backdrop::None);
         }
         if let BackdropResult::Failed(e) = res {
             warn(format!("pencere zemini uygulanamadı: {e}"));
@@ -1010,7 +996,7 @@ fn main() {
         .set_titlebar(if flowy_bar { 0 } else { 1 });
     if flowy_bar {
         ui.global::<Settings>().set_titlebar(true);
-        schedule_titlebar(ui.as_weak(), 0);
+        titlebar::schedule_install(ui.as_weak(), 0);
     }
     wire_window_buttons(&ui);
     watch_minimized(&ui);

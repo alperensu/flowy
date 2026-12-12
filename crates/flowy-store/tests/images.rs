@@ -218,6 +218,27 @@ fn prune_disk_evicts_oldest_and_removes_stale_tmp() {
 }
 
 #[test]
+fn lowering_the_disk_limit_of_a_running_cache_evicts_right_away() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, name) in ["a.webp", "b.webp", "c.webp"].iter().enumerate() {
+        let p = dir.path().join(name);
+        std::fs::write(&p, vec![0u8; 1000]).unwrap();
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(300 - i as u64 * 100),
+        )
+        .unwrap();
+    }
+    let c = ImageCache::new(dir.path().to_path_buf(), 1 << 20).with_disk_limit(10_000);
+    assert!(dir.path().join("a.webp").exists());
+    c.set_disk_limit(1500);
+    assert_eq!(c.disk_limit(), 1500);
+    assert!(!dir.path().join("a.webp").exists());
+    assert!(!dir.path().join("b.webp").exists());
+    assert!(dir.path().join("c.webp").exists());
+}
+
+#[test]
 fn allowlist_blocks_redirect_to_other_host() {
     let (base, _) = serve();
     let dir = tempfile::tempdir().unwrap();

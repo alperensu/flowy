@@ -396,6 +396,13 @@ impl Shell {
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
     }
 
+    /// Görsel önbelleğinin disk sınırını canlı değiştirir.
+    pub fn set_image_disk_limit(&self, bytes: u64) {
+        if let Some(images) = &self.images {
+            images.set_disk_limit(bytes);
+        }
+    }
+
     pub fn set_images(&mut self, loader: ImageLoader) {
         self.images = Some(loader);
     }
@@ -735,6 +742,11 @@ impl Shell {
     pub fn cycle_repeat(&self) {
         let cur = self.state(|s| s.get_now().repeat).unwrap_or(0);
         self.send(AppCommand::SetRepeat(next_repeat(cur)));
+    }
+
+    /// Çalma sürüyor mu (yeniden başlatmadan sonra sürdürmek için).
+    pub fn is_playing(&self) -> bool {
+        self.playing
     }
 
     pub fn toggle_shuffle(&self) {

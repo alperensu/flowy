@@ -380,12 +380,11 @@ export global SettingsState {
     in-out property <bool> normalize;
     in-out property <bool> light-mode;
     in-out property <int> backdrop: 0;
-    // Üst bar: 0 Flowy, 1 Windows (yeniden başlatınca).
+    // Üst bar: 0 Flowy, 1 Windows (hemen uygulanır).
     in-out property <int> titlebar: 0;
     in-out property <bool> gl-failed;
     // Seçili Mica/Acrylic zemini bu oturumda uygulanamadı (düz zemin etkin).
     in-out property <bool> backdrop-failed;
-    in-out property <bool> restart-needed;
     in-out property <bool> private-session;
     in-out property <bool> search-personalize: true;
     in-out property <int> sleep: 0;

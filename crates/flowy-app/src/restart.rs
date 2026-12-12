@@ -6,6 +6,21 @@ use std::time::Duration;
 /// Yeni sürece eski sürecin pid'ini veren komut satırı bayrağı.
 pub const RESTART_FLAG: &str = "--yeniden-baslat";
 
+/// Çalma, yeniden başlatma sırasında sürüyorduysa yeni süreç kuyruğu geri yükleyince çalmaya devam eder.
+pub const RESUME_FLAG: &str = "--devam-et";
+
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bu süreç yeniden başlatma için kapanıyor: kapanış kuyruk kaydı, geri yükleme ayarı kapalı olsa
+/// da kaydı silmez.
+pub fn set_restarting(on: bool) {
+    RESTARTING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_restarting() -> bool {
+    RESTARTING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Eski sürecin bitmesi için en fazla beklenen süre.
 pub const OLD_EXIT_WAIT: Duration = Duration::from_secs(10);
 /// Eski süreç bittikten sonra tek örnek kilidi için en fazla beklenen süre.
@@ -28,8 +43,9 @@ where
     None
 }
 
-/// Var olan `--yeniden-baslat <pid>` çiftini atar ve bu sürecin pid'iyle yenisini ekler.
-pub fn relaunch_args<I, S>(args: I, own_pid: u32) -> Vec<String>
+/// Var olan `--yeniden-baslat <pid>` çiftini (ve `--devam-et`i) atar; bu sürecin pid'iyle yenisini,
+/// çalıyorsa `--devam-et`i ekler.
+pub fn relaunch_args<I, S>(args: I, own_pid: u32, resume: bool) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -41,11 +57,92 @@ where
             it.next();
             continue;
         }
+        if a.as_ref() == RESUME_FLAG {
+            continue;
+        }
         out.push(a.as_ref().to_string());
     }
     out.push(RESTART_FLAG.to_string());
     out.push(own_pid.to_string());
+    if resume {
+        out.push(RESUME_FLAG.to_string());
+    }
     out
+}
+
+/// Açılışta son kuyruğun geri yüklenip yüklenmeyeceği ve çalmaya devam edilip edilmeyeceği.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub restore: bool,
+    pub resume: bool,
+}
+
+/// Yeniden başlatılan süreç, "açılışta son kuyruğu geri yükle" kapalı olsa bile kuyruğu, parçayı
+/// ve konumu geri yükler; çalıyorsa devam eder. Normal açılış yalnız ayara bakar ve duraklatılmış
+/// yükler.
+pub fn restore_plan(restore_pref: bool, restarted: bool, resume_flag: bool) -> RestorePlan {
+    RestorePlan {
+        restore: restore_pref || restarted,
+        resume: restarted && resume_flag,
+    }
+}
+
+/// Bir ayar değişikliğinin nasıl uygulanacağı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apply {
+    /// Çalışan pencerede hemen.
+    Live,
+    /// Süreç yeniden başlayınca (otomatik yeniden başlatma).
+    Restart,
+}
+
+/// Ayar anahtarına göre uygulama biçimi. Çizim arka ucu (hafif mod, OpenGL) pencere
+/// oluşturulurken seçilir; diğer her şey canlı uygulanır.
+pub fn apply_mode(key: &str) -> Apply {
+    match key {
+        "ui.light_mode" | "ui.gl_failed" => Apply::Restart,
+        _ => Apply::Live,
+    }
+}
+
+/// Ardışık düğme basışları tek yeniden başlatmaya iner.
+pub const RESTART_DEBOUNCE: Duration = Duration::from_millis(600);
+
+/// Yeniden başlatma gerektiren ayarın açılıştaki ve şimdiki etkin değeri (hafif mod ya da OpenGL
+/// geri düşüşü = yazılım çizimi). Değer eski haline dönerse yeniden başlatma hiç yapılmaz.
+#[derive(Debug)]
+pub struct RestartGate {
+    original: bool,
+    current: bool,
+    changed_at: Option<Duration>,
+}
+
+impl RestartGate {
+    pub fn new(effective_software: bool) -> RestartGate {
+        RestartGate {
+            original: effective_software,
+            current: effective_software,
+            changed_at: None,
+        }
+    }
+
+    /// Yeni etkin değer (`now`: ttutarlı bir saatten geçen süre).
+    pub fn change(&mut self, effective_software: bool, now: Duration) {
+        self.current = effective_software;
+        self.changed_at = (self.current != self.original).then_some(now);
+    }
+
+    /// Son değişiklikten beri `RESTART_DEBOUNCE` geçtiyse ve değer hâlâ farklıysa `true`.
+    pub fn due(&self, now: Duration) -> bool {
+        self.current != self.original
+            && self
+                .changed_at
+                .is_some_and(|t| now.saturating_sub(t) >= RESTART_DEBOUNCE)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.current != self.original
+    }
 }
 
 /// Yeni süreci çalıştırılabilir dosyanın klasörü çalışma klasörü olacak biçimde açar
@@ -113,12 +210,16 @@ mod tests {
 
     #[test]
     fn relaunch_args_replace_the_old_pair() {
-        let a = relaunch_args(["--x", "--yeniden-baslat", "1", "--y"], 99);
+        let a = relaunch_args(
+            ["--x", "--yeniden-baslat", "1", "--devam-et", "--y"],
+            99,
+            false,
+        );
         assert_eq!(a, ["--x", "--y", "--yeniden-baslat", "99"]);
         assert_eq!(parse_restart_pid(&a), Some(99));
         assert_eq!(
-            relaunch_args(Vec::<String>::new(), 5),
-            ["--yeniden-baslat", "5"]
+            relaunch_args(Vec::<String>::new(), 5, true),
+            ["--yeniden-baslat", "5", "--devam-et"]
         );
     }
 
@@ -179,5 +280,78 @@ mod tests {
         let mut slept = false;
         let r = handover(|_| true, || true, |_| slept = true);
         assert!(r.locked && !slept);
+    }
+
+    #[test]
+    fn only_the_renderer_needs_a_restart() {
+        assert_eq!(apply_mode("ui.light_mode"), Apply::Restart);
+        assert_eq!(apply_mode("ui.gl_failed"), Apply::Restart);
+        for live in [
+            "ui.backdrop",
+            "appearance.titlebar",
+            "cache.images",
+            "ui.transparency",
+            "player.preload",
+            "motion.level",
+        ] {
+            assert_eq!(apply_mode(live), Apply::Live, "{live}");
+        }
+    }
+
+    #[test]
+    fn restart_restores_the_queue_and_resumes_only_when_it_was_playing() {
+        // Normal launch: only the setting decides, never auto-plays.
+        assert_eq!(
+            restore_plan(true, false, true),
+            RestorePlan {
+                restore: true,
+                resume: false
+            }
+        );
+        assert!(!restore_plan(false, false, false).restore);
+        // Restarted: restores even with the setting off; resumes only with the flag.
+        assert_eq!(
+            restore_plan(false, true, true),
+            RestorePlan {
+                restore: true,
+                resume: true
+            }
+        );
+        assert!(!restore_plan(true, true, false).resume);
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn gate_waits_out_the_debounce_after_the_last_change() {
+        let mut g = RestartGate::new(false);
+        assert!(!g.due(ms(10_000)));
+        g.change(true, ms(1000));
+        assert!(g.pending());
+        assert!(!g.due(ms(1599)));
+        assert!(g.due(ms(1600)));
+        // A second flip inside the window restarts the wait.
+        let mut g = RestartGate::new(false);
+        g.change(true, ms(0));
+        g.change(false, ms(300));
+        g.change(true, ms(500));
+        assert!(!g.due(ms(1000)));
+        assert!(g.due(ms(1100)));
+    }
+
+    #[test]
+    fn gate_does_not_restart_when_the_setting_is_back_to_its_original_value() {
+        let mut g = RestartGate::new(false);
+        g.change(true, ms(0));
+        g.change(false, ms(200));
+        assert!(!g.pending());
+        assert!(!g.due(ms(60_000)));
+        // Starting in software mode, switching to GL and back is a no-op as well.
+        let mut g = RestartGate::new(true);
+        g.change(false, ms(0));
+        g.change(true, ms(100));
+        assert!(!g.due(ms(60_000)));
     }
 }
