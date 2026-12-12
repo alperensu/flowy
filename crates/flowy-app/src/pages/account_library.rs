@@ -16,11 +16,17 @@ use tokio::sync::oneshot;
 use crate::bridge::with_shell;
 use crate::meta::Meta;
 use crate::{
-    AccountLibraryPhase, AccountLibraryRow, AccountLibraryState, AccountState, AppWindow, StoreJob,
+    AccountLibraryPhase, AccountLibraryRow, AccountLibraryState, AccountState, AppWindow,
+    DialogState, ImportState, MenuState, PaletteState, StoreJob,
 };
 
 use super::controller::with_pages;
 use super::{DISPLAY_MAX_CHARS, safe_text};
+
+/// The library dialog opens only for a signed-in user, once, and never on top of another modal.
+fn may_open_library(signed_in: bool, already_open: bool, other_modal: bool) -> bool {
+    signed_in && !already_open && !other_modal
+}
 
 const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekrar dene.";
 const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
@@ -99,7 +105,16 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     account.on_show_library(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dialog = ui.global::<AccountLibraryState>();
-        if !ui.global::<AccountState>().get_signed_in() || dialog.get_open() {
+        // Başka bir modal açıkken (palet, menü, iletişim, liste aktarma) üstüne açılmaz.
+        let other_modal = ui.global::<PaletteState>().get_open()
+            || ui.global::<DialogState>().get_open()
+            || ui.global::<MenuState>().get_open()
+            || ui.global::<ImportState>().get_open();
+        if !may_open_library(
+            ui.global::<AccountState>().get_signed_in(),
+            dialog.get_open(),
+            other_modal,
+        ) {
             return;
         }
         dialog.set_open(true);
@@ -601,6 +616,14 @@ fn dedupe_tracks(tracks: &mut Vec<Track>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_dialog_never_opens_over_another_modal() {
+        assert!(may_open_library(true, false, false));
+        assert!(!may_open_library(false, false, false));
+        assert!(!may_open_library(true, true, false));
+        assert!(!may_open_library(true, false, true));
+    }
 
     #[test]
     fn names_strip_bidi_and_keep_suffix_inside_character_limit() {
