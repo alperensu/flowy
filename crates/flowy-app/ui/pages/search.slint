@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { AutoListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { SearchState, Pages } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -133,7 +133,7 @@ export component SearchPage inherits Rectangle {
                     clicked => { SearchState.clear-recent(); }
                 }
             }
-            if SearchState.recent.length > 0: recent-list := ListView {
+            if SearchState.recent.length > 0: recent-list := AutoListView {
                 vertical-stretch: 1;
                 property <int> focus-tick: Pages.focus-tick;
                 changed focus-tick => {
@@ -225,7 +225,7 @@ export component SearchPage inherits Rectangle {
               }
             }
 
-            if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {
+            if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := AutoListView {
                 vertical-stretch: 1;
                 property <int> focus-tick: Pages.focus-tick;
                 changed focus-tick => {

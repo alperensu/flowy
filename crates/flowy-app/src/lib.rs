@@ -2,6 +2,7 @@
 
 slint::include_modules!();
 
+pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
 pub mod images;

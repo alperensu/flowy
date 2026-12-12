@@ -1,4 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
+import { AutoFlickable } from "../components/autoscroll.slint";
 import { NowState, AppState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { ActionButton } from "../components/page_parts.slint";
@@ -63,7 +64,7 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    fl := Flickable {
+    fl := AutoFlickable {
         visible: NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2;
         y: 42px;
         height: root.height - self.y - 44px;

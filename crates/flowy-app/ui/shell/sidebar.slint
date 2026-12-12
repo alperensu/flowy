@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { AutoListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Page, SidebarItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -247,7 +247,7 @@ export component Sidebar inherits GlassPanel {
                 height: 32px;
                 vertical-alignment: center;
             }
-            ListView {
+            AutoListView {
                 vertical-stretch: 1;
                 for item in AppState.playlists: LibraryRow {
                     item: item;

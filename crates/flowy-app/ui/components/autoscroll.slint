@@ -1,0 +1,157 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
+// fare, Esc, tekerlek ve odak olayları pencere düzeyinde izlenir; hız eğrisi, ölü bölge ve
+// kip makinesi orada test edilir. Bu dosya yalnız (1) Rust ile paylaşılan durumu, (2) her
+// kaydırılabilir alanın yanına konan `AutoScrollZone` köprüsünü ve (3) çapa işaretini içerir.
+// Hareket seviyesinden bağımsızdır: işlevsel olduğu için `Motion` kullanılmaz.
+export global AutoScroll {
+    // Rust yazar.
+    in property <bool> active: false;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    // Fare çapanın altındaysa -1, üstündeyse 1, ölü bölgedeyse 0.
+    in property <int> dir: 0;
+    // Her kare: bu karede kaydırılacak piksel (aşağı +) ve kare sayacı.
+    in property <length> step;
+    in property <int> tick: 0;
+    // Orta tuşa basıldığı nokta (pencere mantıksal koordinatı) ve basış sayacı.
+    in property <length> press-x;
+    in property <length> press-y;
+    in property <int> press-seq: 0;
+    // Bir pencere (iletişim, menü, içe aktarma, hızlı arama) açıkken sayfa alanları sahiplenemez.
+    in-out property <bool> modal-open: false;
+    // Basış noktasını sahiplenen en yüksek öncelik (-1: kimse). Rust her basışta -1'e sıfırlar.
+    in-out property <int> best-priority: -1;
+}
+
+// Kaydırılan alanın görünmez köprüsü; `AutoListView`, `AutoScrollView` ve `AutoFlickable`
+// içinde, kaydırılan içeriğin (görünüm penceresinin) bir çocuğu olarak durur. Fare olaylarını
+// almaz, yer kaplamaz. Pencere içindeki yerini kendi mutlak konumundan ve `content-y`den bulur.
+export component AutoScrollZone inherits Rectangle {
+    in-out property <length> content-y;
+    in property <length> content-height;
+    in property <length> visible-width;
+    in property <length> visible-height;
+    // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
+    in property <int> priority: 0;
+    // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.
+    in property <bool> modal: false;
+    callback scrolled;
+
+    x: 0px;
+    y: 0px;
+    width: 0px;
+    height: 0px;
+
+    property <bool> owns: false;
+    property <int> press-seq: AutoScroll.press-seq;
+    property <int> tick: AutoScroll.tick;
+    // Kaydırılan alanın sol üstü (içerik, `content-y` kadar yukarı kaymıştır).
+    property <length> left: self.absolute-position.x;
+    property <length> top: self.absolute-position.y - root.content-y;
+
+    changed press-seq => {
+        root.owns = AutoScroll.press-x >= root.left
+            && AutoScroll.press-x < root.left + root.visible-width
+            && AutoScroll.press-y >= root.top
+            && AutoScroll.press-y < root.top + root.visible-height
+            && root.content-height > root.visible-height + 1px
+            && (root.modal || !AutoScroll.modal-open);
+        if root.owns && root.priority > AutoScroll.best-priority {
+            AutoScroll.best-priority = root.priority;
+        }
+    }
+
+    changed tick => {
+        if root.owns && AutoScroll.active && root.priority == AutoScroll.best-priority {
+            root.content-y = Math.min(0px, Math.max(root.visible-height - root.content-height, root.content-y - AutoScroll.step));
+            root.scrolled();
+        }
+    }
+}
+
+export component AutoListView inherits ListView {
+    in property <int> zone-priority: 0;
+    in property <bool> zone-modal: false;
+    callback scrolled;
+    @children
+    AutoScrollZone {
+        content-y <=> root.content-y;
+        content-height: root.content-height;
+        visible-width: root.visible-width;
+        visible-height: root.visible-height;
+        priority: root.zone-priority;
+        modal: root.zone-modal;
+        scrolled => { root.scrolled(); }
+    }
+}
+
+export component AutoScrollView inherits ScrollView {
+    in property <int> zone-priority: 0;
+    in property <bool> zone-modal: false;
+    callback scrolled;
+    @children
+    AutoScrollZone {
+        content-y <=> root.content-y;
+        content-height: root.content-height;
+        visible-width: root.visible-width;
+        visible-height: root.visible-height;
+        priority: root.zone-priority;
+        modal: root.zone-modal;
+        scrolled => { root.scrolled(); }
+    }
+}
+
+export component AutoFlickable inherits Flickable {
+    in property <int> zone-priority: 0;
+    in property <bool> zone-modal: false;
+    callback scrolled;
+    @children
+    AutoScrollZone {
+        content-y <=> root.content-y;
+        content-height: root.content-height;
+        visible-width: root.width;
+        visible-height: root.height;
+        priority: root.zone-priority;
+        modal: root.zone-modal;
+        scrolled => { root.scrolled(); }
+    }
+}
+
+// Çapa işareti: yuvarlak, yukarı ve aşağı oklu. Kaydırma yönündeki ok vurgulanır.
+export component AutoScrollMarker inherits Rectangle {
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: #15161bf2;
+    border-width: 1.5px;
+    border-color: Theme.glass-border;
+    accessible-role: none;
+
+    Image {
+        source: @image-url("../icons/chevron-up.svg");
+        x: (parent.width - self.width) / 2;
+        y: 2px;
+        width: 14px;
+        height: 14px;
+        colorize: AutoScroll.dir < 0 ? Theme.accent : Theme.text-2;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.text-2;
+    }
+    Image {
+        source: @image-url("../icons/chevron-down.svg");
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 2px;
+        width: 14px;
+        height: 14px;
+        colorize: AutoScroll.dir > 0 ? Theme.accent : Theme.text-2;
+    }
+}

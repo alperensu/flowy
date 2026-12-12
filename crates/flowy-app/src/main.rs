@@ -182,7 +182,12 @@ fn wire_window_buttons(ui: &AppWindow) {
 fn watch_minimized(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = ui.as_weak();
-    ui.window().on_winit_window_event(move |_, event| {
+    // Slint pencere başına tek winit olay kaydı tutar: orta tuş kaydırma da buradan geçer.
+    let autoscroll = flowy_app::autoscroll::Driver::new(ui);
+    ui.window().on_winit_window_event(move |window, event| {
+        if let EventResult::PreventDefault = autoscroll.handle(window, event) {
+            return EventResult::PreventDefault;
+        }
         if matches!(event, WindowEvent::Resized(_)) {
             let weak = weak.clone();
             // Olay işlenirken Slint özelliklerine dokunulmaz: sonraki turda.

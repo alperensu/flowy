@@ -1,3 +1,4 @@
+import { AutoFlickable } from "autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState, DetailState } from "../state.slint";
 import { Card } from "cards.slint";
@@ -419,7 +420,7 @@ export component ShelfView inherits VerticalLayout {
 }
 
 // Kart ızgarası (yüzlerce öğeye kadar; kütüphane ve arama sekmeleri).
-export component CardGrid inherits Flickable {
+export component CardGrid inherits AutoFlickable {
     in property <[CardItem]> items;
     property <length> cell-w: 176px;
     property <length> cell-h: 228px;

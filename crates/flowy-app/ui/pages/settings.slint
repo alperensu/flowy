@@ -1,4 +1,5 @@
 import { Theme, Motion, Settings } from "../theme.slint";
+import { AutoFlickable } from "../components/autoscroll.slint";
 import { SettingsState, AppState, UpdateState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -344,7 +345,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
 
-    fl := Flickable {
+    fl := AutoFlickable {
         content-height: col.preferred-height;
 
         col := VerticalLayout {

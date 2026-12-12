@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { AutoListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { PaletteState, Pages, PaletteItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -158,7 +158,9 @@ export component QuickSearch inherits Rectangle {
                     }
                 }
 
-                list := ListView {
+                list := AutoListView {
+                    zone-priority: 2;
+                    zone-modal: true;
                     vertical-stretch: PaletteState.status == 2 ? 1 : 0;
                     visible: PaletteState.status == 2;
                     for it[i] in PaletteState.items: VerticalLayout {
