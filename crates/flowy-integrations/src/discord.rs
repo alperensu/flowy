@@ -63,6 +63,8 @@ pub struct Activity {
     pub end: Option<i64>,
     /// Yalnızca `https` adresleri kullanılır.
     pub cover_url: Option<String>,
+    /// Kapak yokken uygulamanın kendi `flowy` görselini kullan (yalnız yerleşik kimlikte yüklü).
+    pub fallback_image: bool,
 }
 
 impl Activity {
@@ -119,7 +121,7 @@ pub fn activity_json(a: &Activity) -> Value {
         if let Some(al) = &a.album {
             assets["large_text"] = json!(clip(al));
         }
-    } else {
+    } else if a.fallback_image {
         // Kapak yoksa uygulamanın kendi görseli (Developer Portal'daki `flowy` varlığı).
         assets["large_image"] = json!(FALLBACK_IMAGE_KEY);
         assets["large_text"] = json!("Flowy");
@@ -607,6 +609,7 @@ mod tests {
             start: Some(1000),
             end: Some(1200),
             cover_url: Some("https://img.example/c.jpg".into()),
+            fallback_image: true,
         }
     }
 
@@ -703,6 +706,9 @@ mod tests {
         let j = activity_json(&a);
         assert_eq!(j["assets"]["large_image"], "flowy");
         assert_eq!(j["type"], 2);
+        // Özel kimlikte `flowy` varlığı yüklü olmayabilir: görsel alanı hiç gönderilmez.
+        a.fallback_image = false;
+        assert!(activity_json(&a)["assets"].get("large_image").is_none());
     }
 
     #[test]

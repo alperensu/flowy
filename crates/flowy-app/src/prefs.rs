@@ -449,7 +449,7 @@ pub const ENTRIES: &[SettingEntry] = &[
         "conn-discord",
         8,
         "Discord'da dinlediğimi göster",
-        "discord etkinlik rich presence spotify gibi durum profil bağlantı",
+        "discord etkinlik rich presence spotify gibi durum profil dinlediğim şarkı görünsün bağlantı",
     ),
     e(
         "conn-discord-paused",

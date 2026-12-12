@@ -45,23 +45,19 @@ fn integrations() -> Option<Arc<Integrations>> {
 // ---- Saf yardımcılar (testli) ----------------------------------------------------------
 
 /// Durum noktası: 0 kapalı, 1 bekliyor, 2 bağlı, 3 sorun var.
-pub fn discord_line(state: DiscordLink, private: bool) -> (i32, &'static str) {
+pub fn discord_line(state: DiscordLink, showing: bool, private: bool) -> (i32, &'static str) {
     match state {
         DiscordLink::Disabled => (0, "Kapalı"),
         DiscordLink::NotConfigured => (3, "Uygulama kimliği eksik ya da geçersiz"),
         _ if private => (1, "Gizli oturumda gönderilmiyor"),
         DiscordLink::Waiting => (1, "Discord açık değil; açılınca bağlanılacak"),
-        DiscordLink::Connected => (2, "Bağlandı"),
+        DiscordLink::Connected if showing => (2, "Discord'da dinlediğin şarkı görünüyor"),
+        DiscordLink::Connected => (2, "Bağlandı; şarkı çalınca Discord'da görünecek"),
     }
 }
 
-/// ListenBrainz ve Last.fm için Türkçe durum satırı. `has_keys`: Last.fm API anahtarı kayıtlı mı.
-pub fn provider_line(
-    p: &ProviderStatus,
-    is_lastfm: bool,
-    has_keys: bool,
-    private: bool,
-) -> (i32, String) {
+/// ListenBrainz ve Last.fm için Türkçe durum satırı.
+pub fn provider_line(p: &ProviderStatus, is_lastfm: bool, private: bool) -> (i32, String) {
     match p.state {
         LinkState::Disabled => (0, "Kapalı".into()),
         LinkState::NotConfigured if p.message.starts_with("Anahtar deposuna") => {
@@ -69,7 +65,7 @@ pub fn provider_line(
         }
         LinkState::NotConfigured => (
             3,
-            match (is_lastfm, has_keys) {
+            match (is_lastfm, p.keys_ok) {
                 (false, _) => "Hesap bağlı değil",
                 (true, false) => "API anahtarı girilmemiş",
                 (true, true) => "Hesap bağlı değil",
@@ -155,6 +151,7 @@ fn reload(tx: &Sender<StoreJob>, weak: &Weak<AppWindow>, sync_id: bool) {
                 c.set_discord_id(custom.trim().into());
             }
             c.set_lb_on(lb_on);
+            // Bağlı bilgisi hizmetten gelir (aşağıda); hizmet henüz yayımlamadıysa kullanıcı adı.
             c.set_lb_connected(!lb_user.is_empty());
             c.set_lb_user(lb_user.into());
             c.set_lf_on(lf_on);
@@ -181,13 +178,20 @@ fn refresh_status(ui: &AppWindow) {
         return;
     };
     let st = i.status();
-    let (lvl, msg) = discord_line(st.discord.state, private);
+    // Oturum gerçekten var mı: kullanıcı adı eski kalmış olabilir (anahtar değişimi, depo
+    // reddi, sunucu reddi). Yoksa "yeniden bağlan" durumu gösterilir; kuyruk korunur.
+    if st.published {
+        c.set_lb_connected(st.listenbrainz.linked && !st.listenbrainz.reauth);
+        c.set_lf_connected(st.lastfm.linked && !st.lastfm.reauth);
+        c.set_lf_has_keys(st.lastfm.keys_ok);
+    }
+    let (lvl, msg) = discord_line(st.discord.state, st.discord.showing, private);
     c.set_discord_level(lvl);
     c.set_discord_status(msg.into());
-    let (lvl, msg) = provider_line(&st.listenbrainz, false, true, private);
+    let (lvl, msg) = provider_line(&st.listenbrainz, false, private);
     c.set_lb_level(lvl);
     c.set_lb_status(msg.into());
-    let (lvl, msg) = provider_line(&st.lastfm, true, c.get_lf_has_keys(), private);
+    let (lvl, msg) = provider_line(&st.lastfm, true, private);
     c.set_lf_level(lvl);
     c.set_lf_status(msg.into());
 }
@@ -314,10 +318,7 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
                     let c = ui.global::<ConnectionsState>();
                     c.set_lf_busy(false);
                     match r {
-                        Ok(()) => {
-                            c.set_lf_edit_keys(false);
-                            c.set_lf_connected(false);
-                        }
+                        Ok(()) => c.set_lf_edit_keys(false),
                         Err(e) => c.set_lf_error(e.into()),
                     }
                 });
@@ -426,20 +427,47 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
         });
     }
 
-    // Canlı durum: bölüm görünürken saniyede bir bellekteki anlık görüntü okunur.
+    // Canlı durum: yalnız bölüm görünürken saniyede bir bellekteki anlık görüntü okunur.
+    // Zamanlayıcı görünürlük değişince başlar, bölüm kapanınca kendini durdurur (pil).
     let timer = slint::Timer::default();
     let w = ui.as_weak();
     timer.start(slint::TimerMode::Repeated, POLL, move || {
         let Some(ui) = w.upgrade() else { return };
-        let visible = ui.global::<AppState>().get_page() == Page::Settings
-            && (ui.global::<SettingsState>().get_category() == CATEGORY
-                || ui.global::<SettingsState>().get_searching());
-        if visible {
+        if section_visible(&ui) {
             refresh_status(&ui);
+        } else {
+            TIMER.with(|t| {
+                if let Some(t) = t.borrow().as_ref() {
+                    t.stop();
+                }
+            });
         }
     });
+    timer.stop();
     TIMER.with(|t| *t.borrow_mut() = Some(timer));
+    {
+        let w = ui.as_weak();
+        c.on_visibility(move |visible| {
+            if !visible {
+                return;
+            }
+            if let Some(ui) = w.upgrade() {
+                refresh_status(&ui);
+            }
+            TIMER.with(|t| {
+                if let Some(t) = t.borrow().as_ref() {
+                    t.restart();
+                }
+            });
+        });
+    }
     reload(tx, &weak, true);
+}
+
+fn section_visible(ui: &AppWindow) -> bool {
+    ui.global::<AppState>().get_page() == Page::Settings
+        && (ui.global::<SettingsState>().get_category() == CATEGORY
+            || ui.global::<SettingsState>().get_searching())
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
@@ -461,77 +489,92 @@ mod tests {
             state,
             message: message.into(),
             pending,
+            linked: true,
+            keys_ok: true,
+            reauth: false,
         }
     }
 
     #[test]
     fn discord_status_maps_to_turkish_lines() {
-        assert_eq!(discord_line(DiscordLink::Disabled, false), (0, "Kapalı"));
         assert_eq!(
-            discord_line(DiscordLink::Waiting, false),
+            discord_line(DiscordLink::Disabled, false, false),
+            (0, "Kapalı")
+        );
+        assert_eq!(
+            discord_line(DiscordLink::Waiting, false, false),
             (1, "Discord açık değil; açılınca bağlanılacak")
         );
-        assert_eq!(discord_line(DiscordLink::Connected, false), (2, "Bağlandı"));
-        assert_eq!(discord_line(DiscordLink::NotConfigured, false).0, 3);
+        assert_eq!(
+            discord_line(DiscordLink::Connected, true, false),
+            (2, "Discord'da dinlediğin şarkı görünüyor")
+        );
+        assert_eq!(discord_line(DiscordLink::Connected, false, false).0, 2);
+        assert_eq!(discord_line(DiscordLink::NotConfigured, false, false).0, 3);
         // Gizli oturum bağlı ya da bekleyen bağlantıyı "gönderilmiyor" olarak gösterir;
         // kapalı ve eksik kimlik durumu değişmez.
         assert_eq!(
-            discord_line(DiscordLink::Connected, true),
+            discord_line(DiscordLink::Connected, true, true),
             (1, "Gizli oturumda gönderilmiyor")
         );
         assert_eq!(
-            discord_line(DiscordLink::Waiting, true).1,
+            discord_line(DiscordLink::Waiting, false, true).1,
             "Gizli oturumda gönderilmiyor"
         );
-        assert_eq!(discord_line(DiscordLink::Disabled, true), (0, "Kapalı"));
-        assert_eq!(discord_line(DiscordLink::NotConfigured, true).0, 3);
+        assert_eq!(
+            discord_line(DiscordLink::Disabled, false, true),
+            (0, "Kapalı")
+        );
+        assert_eq!(discord_line(DiscordLink::NotConfigured, false, true).0, 3);
     }
 
     #[test]
     fn provider_status_maps_to_turkish_lines() {
         let off = ps(LinkState::Disabled, "Kapalı", 0);
-        assert_eq!(
-            provider_line(&off, false, false, false),
-            (0, "Kapalı".into())
-        );
+        assert_eq!(provider_line(&off, false, false), (0, "Kapalı".into()));
         let nc = ps(
             LinkState::NotConfigured,
             "ListenBrainz belirteci girilmemiş",
             0,
         );
         assert_eq!(
-            provider_line(&nc, false, false, false),
+            provider_line(&nc, false, false),
             (3, "Hesap bağlı değil".into())
         );
         let lf = ps(LinkState::NotConfigured, "x", 0);
         assert_eq!(
-            provider_line(&lf, true, false, false).1,
+            provider_line(
+                &ProviderStatus {
+                    keys_ok: false,
+                    ..lf.clone()
+                },
+                true,
+                false
+            )
+            .1,
             "API anahtarı girilmemiş"
         );
-        assert_eq!(provider_line(&lf, true, true, false).1, "Hesap bağlı değil");
+        assert_eq!(provider_line(&lf, true, false).1, "Hesap bağlı değil");
         let denied = ps(
             LinkState::NotConfigured,
             "Anahtar deposuna erişim reddedildi; ayarlardan yeniden deneyin",
             0,
         );
         assert_eq!(
-            provider_line(&denied, false, true, false).1,
+            provider_line(&denied, false, false).1,
             "Anahtar deposuna erişilemedi; yeniden bağlan"
         );
         let auth = ps(LinkState::NeedsAuth, "x", 0);
-        assert_eq!(provider_line(&auth, false, true, false).0, 3);
+        assert_eq!(provider_line(&auth, false, false).0, 3);
         let ready = ps(LinkState::Ready, "x", 0);
-        assert_eq!(
-            provider_line(&ready, false, true, false),
-            (2, "Bağlandı".into())
-        );
+        assert_eq!(provider_line(&ready, false, false), (2, "Bağlandı".into()));
         let queued = ps(LinkState::Ready, "x", 3);
         assert_eq!(
-            provider_line(&queued, false, true, false).1,
+            provider_line(&queued, false, false).1,
             "Bağlandı (3 dinleme sırada)"
         );
         assert_eq!(
-            provider_line(&queued, false, true, true),
+            provider_line(&queued, false, true),
             (1, "Gizli oturumda gönderilmiyor".into())
         );
     }

@@ -620,6 +620,8 @@ fn start_core(
                 });
             }
             flowy_app::connections::set_integrations(None);
+            // Ayarlar sayfasında bir ağ işi hâlâ bir kopya tutsa bile kapanış burada biter.
+            integrations.shutdown();
             drop(integrations);
             drop(done_tx);
         });

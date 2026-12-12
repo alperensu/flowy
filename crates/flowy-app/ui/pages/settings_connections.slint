@@ -1,9 +1,9 @@
 import { Theme, Motion } from "../theme.slint";
-import { SettingsState } from "../state.slint";
+import { SettingsState, AppState, Page } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle, Row } from "settings_parts.slint";
 
-// Ayarlar → Bağlantılar (kategori 9): Discord etkinliği, ListenBrainz ve Last.fm.
+// Ayarlar → Bağlantılar (kategori 8): Discord etkinliği, ListenBrainz ve Last.fm.
 // Rust tarafı: src/connections.rs. Gizli değerler (belirteç, gizli anahtar) buradan okunmaz:
 // alanlar yalnız yazılır, gönderilince boşaltılır ve kayıtlı değer hiçbir yerde gösterilmez.
 export global ConnectionsState {
@@ -42,6 +42,8 @@ export global ConnectionsState {
     // Kayıtlı API anahtarı gizli değildir ama ekranda maskelenir (ilk 4 hane + noktalar).
     in-out property <string> lf-key-mask;
 
+    // Bölüm ekranda mı (durum yoklaması yalnız o zaman çalışır).
+    callback visibility(bool);
     callback set-discord(bool);
     callback set-discord-paused(bool);
     callback save-discord-id(string);
@@ -124,6 +126,9 @@ component GroupTitle inherits Text {
 
 export component ConnectionsSection inherits VerticalLayout {
     spacing: 6px;
+    property <bool> on-screen: AppState.page == Page.settings && (SettingsState.category == 8 || SettingsState.searching);
+    init => { ConnectionsState.visibility(self.on-screen); }
+    changed on-screen => { ConnectionsState.visibility(self.on-screen); }
 
     // --- Discord ---
     if !SettingsState.searching: GroupTitle {
@@ -135,7 +140,13 @@ export component ConnectionsSection inherits VerticalLayout {
         sid: "conn-discord";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Discord'da dinlediğimi göster";
-        hint: "Bu sürümde Flowy’nin kendi Discord uygulaması tanımlı değil. Etkinliği kullanmak için aşağıdaki Gelişmiş bölümüne kendi uygulama kimliğini gir.";
+        hint: ConnectionsState.discord-id != "" ? "Kayıtlı Discord uygulama kimliği geçersiz. Aşağıdaki Gelişmiş bölümünden düzelt ya da boşalt." : "Bu sürümde Flowy’nin kendi Discord uygulaması tanımlı değil. Etkinliği kullanmak için aşağıdaki Gelişmiş bölümüne kendi uygulama kimliğini gir.";
+        // Eski bir ayardan açık kalmışsa kapatılabilsin.
+        if ConnectionsState.discord-on: Toggle {
+            label: "Discord'da dinlediğimi göster";
+            on: ConnectionsState.discord-on;
+            toggled(v) => { ConnectionsState.set-discord(v); }
+        }
     }
     if SettingsState.shown("conn-discord", 8) && ConnectionsState.discord-available: Row {
         sid: "conn-discord";
@@ -214,9 +225,11 @@ export component ConnectionsSection inherits VerticalLayout {
     if SettingsState.shown("conn-lb-account", 8): Row {
         sid: "conn-lb-account";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
-        label: ConnectionsState.lb-connected ? "Bağlı hesap: " + ConnectionsState.lb-user : "ListenBrainz hesabı";
+        label: ConnectionsState.lb-connected ? "Bağlı hesap: " + ConnectionsState.lb-user :
+            ConnectionsState.lb-user != "" ? "ListenBrainz hesabı: " + ConnectionsState.lb-user + " (yeniden bağlan)" : "ListenBrainz hesabı";
         hint: ConnectionsState.lb-error != "" ? ConnectionsState.lb-error :
             ConnectionsState.lb-connected ? "Belirteç bu bilgisayarın güvenli anahtar deposunda tutulur." :
+            ConnectionsState.lb-user != "" ? "Oturum yok ya da reddedildi. Belirteci yeniden yapıştır; bekleyen dinlemeler korunur." :
             "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır.";
         if !ConnectionsState.lb-connected: HorizontalLayout {
             spacing: Theme.sp-8;
@@ -237,7 +250,7 @@ export component ConnectionsSection inherits VerticalLayout {
                 }
             }
         }
-        if ConnectionsState.lb-connected: PillButton {
+        if ConnectionsState.lb-user != "": PillButton {
             text: "Bağlantıyı kes";
             clicked => { ConnectionsState.disconnect-lb(); }
         }
@@ -287,17 +300,23 @@ export component ConnectionsSection inherits VerticalLayout {
                 }
             }
         }
+        if ConnectionsState.lf-has-keys: PillButton {
+            text: "Vazgeç";
+            clicked => { ConnectionsState.lf-edit-keys = false; }
+        }
     }
     if SettingsState.shown("conn-lf-account", 8) && ConnectionsState.lf-has-keys && !ConnectionsState.lf-edit-keys: Row {
         sid: "conn-lf-account";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
-        label: ConnectionsState.lf-connected ? "Bağlı hesap: " + ConnectionsState.lf-user : "Last.fm hesabı";
+        label: ConnectionsState.lf-connected ? "Bağlı hesap: " + ConnectionsState.lf-user :
+            ConnectionsState.lf-user != "" ? "Last.fm hesabı: " + ConnectionsState.lf-user + " (yeniden bağlan)" : "Last.fm hesabı";
         hint: ConnectionsState.lf-error != "" ? ConnectionsState.lf-error :
             ConnectionsState.lf-pending ? "Tarayıcıda Flowy’ye izin ver, sonra “İzni verdim” düğmesine bas." :
             ConnectionsState.lf-connected ? "API anahtarı " + ConnectionsState.lf-key-mask + ". Oturum anahtarı güvenli anahtar deposunda tutulur." :
+            ConnectionsState.lf-user != "" ? "Oturum yok ya da reddedildi. Yeniden bağlan; bekleyen dinlemeler korunur." :
             "API anahtarı " + ConnectionsState.lf-key-mask + ". Hesabını bağlamak için tarayıcıda izin vermen gerekir.";
         if !ConnectionsState.lf-connected && !ConnectionsState.lf-pending: PillButton {
-            text: ConnectionsState.lf-busy ? "Hazırlanıyor…" : "Last.fm ile bağlan";
+            text: ConnectionsState.lf-busy ? "Hazırlanıyor…" : ConnectionsState.lf-user != "" ? "Yeniden bağlan" : "Last.fm ile bağlan";
             primary: true;
             clicked => { if !ConnectionsState.lf-busy { ConnectionsState.start-lf(); } }
         }
@@ -310,7 +329,7 @@ export component ConnectionsSection inherits VerticalLayout {
             text: "Vazgeç";
             clicked => { ConnectionsState.cancel-lf(); }
         }
-        if ConnectionsState.lf-connected: PillButton {
+        if ConnectionsState.lf-user != "" && !ConnectionsState.lf-pending: PillButton {
             text: "Bağlantıyı kes";
             clicked => { ConnectionsState.disconnect-lf(); }
         }

@@ -43,11 +43,11 @@ pub mod keys {
     pub const DISCORD_SHOW_WHEN_PAUSED: &str = "discord.show_when_paused";
 }
 
-/// Flowy'nin yerleşik Discord uygulama kimliği (Discord Developer Portal'da "Flowy" uygulaması;
-/// büyük resim anahtarı `flowy` olarak yüklenmiş olmalı). `None` iken Discord etkinliği
-/// yalnızca kullanıcı kendi kimliğini (`discord.app_id`) girerse çalışır. Kimlik gizli değildir
-/// (her Rich Presence istemcisinde görünür); gerçek değer yayın öncesi buraya yazılır.
-pub const DEFAULT_DISCORD_APP_ID: Option<&str> = None;
+/// Flowy'nin yerleşik Discord uygulama kimliği (Discord Developer Portal'daki Flowy uygulaması;
+/// büyük resim anahtarı `flowy` olarak yüklenir). `None` olursa Discord etkinliği yalnızca
+/// kullanıcı kendi kimliğini (`discord.app_id`) girerse çalışır. Kimlik gizli değildir
+/// (her Rich Presence istemcisinde görünür).
+pub const DEFAULT_DISCORD_APP_ID: Option<&str> = Some("1581313092778852457");
 
 /// Kullanılacak Discord uygulama kimliği: ayardaki değer doluysa o, boşsa yerleşik olan.
 /// Ayardaki değer geçersizse olduğu gibi döner (durum "kimlik geçersiz" gösterir; sessizce
