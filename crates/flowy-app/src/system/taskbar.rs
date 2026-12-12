@@ -10,13 +10,15 @@ use windows::Win32::UI::Shell::{
     THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THUMBBUTTON, TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, DestroyIcon, HICON, IMAGE_FLAGS, RegisterWindowMessageW, WM_COMMAND,
-    WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+    CreateIconFromResourceEx, DestroyIcon, HICON, IMAGE_FLAGS, RegisterWindowMessageW, WM_ACTIVATE,
+    WM_COMMAND, WM_NCDESTROY, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
 };
 use windows::core::{Error, Result, w};
 
-use super::{Action, Buttons, post_action, post_taskbar_refresh};
+use super::{Action, Buttons, post_action, post_taskbar_reassert, post_taskbar_refresh};
 
+const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
+const WM_DWMNCRENDERINGCHANGED: u32 = 0x031F;
 const SUBCLASS_ID: usize = 1;
 const PREVIOUS: u32 = 0x6110;
 const TOGGLE: u32 = 0x6111;
@@ -32,7 +34,7 @@ pub(super) struct Taskbar {
     list: ITaskbarList3,
     hook: Rc<Hook>,
     added: bool,
-    icons: Option<IconSet>,
+    icons: Vec<IconSet>,
     last: Option<(Buttons, u8)>,
 }
 
@@ -78,7 +80,7 @@ impl Taskbar {
             list,
             hook,
             added: false,
-            icons: None,
+            icons: Vec::new(),
             last: None,
         })
     }
@@ -92,6 +94,8 @@ impl Taskbar {
         Ok(())
     }
 
+    /// Düğmeleri `state` ile eşler. Her oynat/duraklat, parça ve etkin/pasif değişiminde
+    /// UI iş parçacığından çağrılır.
     pub(super) fn refresh(&mut self, state: Buttons) -> Result<()> {
         if !self.hook.attached.get() {
             return Ok(());
@@ -100,39 +104,89 @@ impl Taskbar {
         if self.added && self.last == Some((state, color)) {
             return Ok(());
         }
-        let playing = state == Buttons::Pause;
-        if self.icons.as_ref().is_none_or(|set| set.color != color) {
-            self.icons = Some(IconSet {
-                color,
-                previous: Icon::new(Glyph::Previous, color)?,
-                play: Icon::new(Glyph::Play, color)?,
-                pause: Icon::new(Glyph::Pause, color)?,
-                next: Icon::new(Glyph::Next, color)?,
-            });
+        self.apply(state, color)
+    }
+
+    /// Önbellek denemesi olmadan aynı durumu görev çubuğuna yeniden yazar (DWM önizleme
+    /// geçişlerinde düğmeler kaybolursa geri getirir).
+    pub(super) fn reassert(&mut self) {
+        if let Some((state, color)) = self.last
+            && self.added
+            && let Err(e) = self.apply(state, color)
+        {
+            warn(format!("görev çubuğu düğmeleri yeniden yazılamadı: {e}"));
         }
-        let icons = self.icons.as_ref().expect("simgeler yukarıda oluşturuldu");
+    }
+
+    fn icon_set(&mut self, color: u8) -> Result<usize> {
+        // Simgeler uygulama ömrü boyunca canlı kalır: görev çubuğu yazdığımız HICON'ları
+        // kullanmaya devam edebilir, yok edilmeleri düğmeyi boşaltır.
+        if let Some(index) = self.icons.iter().position(|set| set.color == color) {
+            return Ok(index);
+        }
+        self.icons.push(IconSet {
+            color,
+            previous: Icon::new(Glyph::Previous, color)?,
+            play: Icon::new(Glyph::Play, color)?,
+            pause: Icon::new(Glyph::Pause, color)?,
+            next: Icon::new(Glyph::Next, color)?,
+        });
+        Ok(self.icons.len() - 1)
+    }
+
+    fn apply(&mut self, state: Buttons, color: u8) -> Result<()> {
+        let index = self.icon_set(color)?;
+        let icons = &self.icons[index];
+        let (face, tip) = toggle_face(state);
         let enabled = state != Buttons::Disabled;
         let buttons = [
             button(PREVIOUS, "Önceki", &icons.previous, enabled),
             button(
                 TOGGLE,
-                if playing { "Duraklat" } else { "Oynat" },
-                if playing { &icons.pause } else { &icons.play },
+                tip,
+                match face {
+                    ToggleFace::Pause => &icons.pause,
+                    ToggleFace::Play => &icons.play,
+                },
                 enabled,
             ),
             button(NEXT, "Sonraki", &icons.next, enabled),
         ];
-        // SAFETY: HWND ve simgeler çağrı boyunca canlıdır; görev çubuğu simgeleri kopyalar.
-        // Explorer yeniden başlarsa eski düğme kümesini artık güncelleyemeyiz; tekrar ekle.
+        // SAFETY: HWND ve simgeler çağrı boyunca (ve sonrasında da) canlıdır.
         unsafe {
             if self.added && self.list.ThumbBarUpdateButtons(self.hwnd, &buttons).is_ok() {
+                self.last = Some((state, color));
                 return Ok(());
             }
-            self.list.ThumbBarAddButtons(self.hwnd, &buttons)?;
+            if self.added {
+                // Güncelleme başarısız: Explorer düğme kümesini kaybetmiş olabilir. Yeni COM
+                // nesnesiyle baştan ekle (aynı nesnede ikinci ekleme zaten reddedilir).
+                self.list = create_list()?;
+            }
+            if self.list.ThumbBarAddButtons(self.hwnd, &buttons).is_err() {
+                // Ekleme HWND başına bir kez çalışır: düğmeler zaten varsa güncelle.
+                self.added = false;
+                self.list.ThumbBarUpdateButtons(self.hwnd, &buttons)?;
+            }
         }
         self.added = true;
         self.last = Some((state, color));
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToggleFace {
+    Play,
+    Pause,
+}
+
+/// Oynat/duraklat düğmesinin simgesi ve Türkçe ipucu: çalarken "Duraklat", aksi hâlde "Oynat".
+fn toggle_face(state: Buttons) -> (ToggleFace, &'static str) {
+    if state == Buttons::Pause {
+        (ToggleFace::Pause, "Duraklat")
+    } else {
+        (ToggleFace::Play, "Oynat")
     }
 }
 
@@ -189,6 +243,11 @@ unsafe extern "system" fn subclass(
             }
         } else if msg == hook.taskbar_created {
             post_taskbar_refresh(true);
+        } else if matches!(
+            msg,
+            WM_ACTIVATE | WM_DWMCOMPOSITIONCHANGED | WM_DWMNCRENDERINGCHANGED
+        ) {
+            post_taskbar_reassert();
         } else if matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE) {
             post_taskbar_refresh(false);
         } else if msg == WM_COMMAND && ((wparam.0 >> 16) & 0xffff) as u32 == THBN_CLICKED {
@@ -311,5 +370,31 @@ impl Drop for Icon {
         if let Err(e) = unsafe { DestroyIcon(self.0) } {
             warn(format!("görev çubuğu simgesi serbest bırakılamadı: {e}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_shows_pause_while_playing_and_play_otherwise() {
+        assert_eq!(toggle_face(Buttons::Pause), (ToggleFace::Pause, "Duraklat"));
+        assert_eq!(toggle_face(Buttons::Play), (ToggleFace::Play, "Oynat"));
+        assert_eq!(toggle_face(Buttons::Disabled), (ToggleFace::Play, "Oynat"));
+    }
+
+    #[test]
+    fn button_mask_carries_icon_tooltip_and_flags_with_stable_ids() {
+        let icon = Icon(HICON::default());
+        let on = button(TOGGLE, "Duraklat", &icon, true);
+        assert_eq!(on.dwMask, THB_FLAGS | THB_ICON | THB_TOOLTIP);
+        assert_eq!(on.iId, TOGGLE);
+        assert_eq!(on.dwFlags, THBF_ENABLED);
+        assert_eq!(String::from_utf16_lossy(&on.szTip[..8]), "Duraklat");
+        assert_eq!(on.szTip[8], 0);
+        let off = button(NEXT, "Sonraki", &icon, false);
+        assert_eq!(off.dwFlags, THBF_DISABLED);
+        std::mem::forget(icon);
     }
 }

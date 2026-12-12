@@ -239,6 +239,16 @@ fn post_taskbar_refresh(recreate: bool) {
     });
 }
 
+fn post_taskbar_reassert() {
+    let _ = slint::invoke_from_event_loop(|| {
+        with_integration(|integration| {
+            if let Some(taskbar) = &mut integration.taskbar {
+                taskbar.reassert();
+            }
+        });
+    });
+}
+
 impl Integration {
     fn buttons(&self) -> Buttons {
         self.now.as_ref().map_or(Buttons::Disabled, |now| {
