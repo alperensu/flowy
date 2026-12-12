@@ -963,3 +963,76 @@ async fn a_seek_after_the_crossfade_finished_moves_the_timer_to_the_incoming_tra
         Some(("c".to_string(), PlaybackState::Stopped))
     );
 }
+
+#[tokio::test]
+async fn late_radio_result_does_not_autoplay_a_cached_seed_after_the_sleep_stop() {
+    use flowy_audio::NoRewrite;
+    use flowy_audio::cache::CacheKey;
+    use flowy_audio::range_reader::CHUNK;
+    use flowy_core::{MediaCache, MediaOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let media = MediaCache::open(dir.path().join("audio-cache"), store.clone()).unwrap();
+    // The radio seed is fully cached: its load is synchronous (no resolve step to hold back).
+    let mut body = vec![7u8; 2000];
+    body[4..8].copy_from_slice(b"ftyp");
+    let e = media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "seed", "0"));
+    e.init_total(body.len() as u64).unwrap();
+    for (idx, c) in body.chunks(CHUNK as usize).enumerate() {
+        e.write_chunk(idx as u64, c).unwrap();
+    }
+    assert!(e.is_complete());
+
+    let sink = Arc::new(RecordingSink::default());
+    let (tx, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(tx.clone()));
+    let (h, _ev) = Controller::new_with_media(
+        Arc::new(SlowRadioMeta(Duration::from_millis(700))),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store,
+        MediaOptions {
+            media,
+            rewriter: Arc::new(NoRewrite),
+            images_dir: None,
+            cover_urls: None,
+        },
+    );
+    let pause = Duration::from_millis(150);
+    h.send(ctx(&["a"]));
+    std::thread::sleep(pause);
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    std::thread::sleep(pause);
+    // The radio request is issued before the timer stops playback; its answer comes later.
+    h.send(AppCommand::StartRadio(track("seed")));
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    std::thread::sleep(pause);
+    send(&tx, PlayerEvent::TrackEnded);
+    std::thread::sleep(pause);
+    assert!(
+        count(&sink, |c| matches!(c, PlayerCommand::Pause)) >= 1,
+        "the timer stopped playback"
+    );
+    std::thread::sleep(Duration::from_millis(1200));
+    let seed_loads = |sink: &RecordingSink| -> Vec<bool> {
+        sink.snapshot()
+            .iter()
+            .filter_map(|c| match c {
+                PlayerCommand::LoadCached { key, autoplay, .. } if key.track_id == "seed" => {
+                    Some(*autoplay)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(seed_loads(&sink), [false], "loaded but not started");
+    // An explicit user play lifts the stop again.
+    h.send(AppCommand::PlayTrack(track("seed")));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seed_loads(&sink).last(), Some(&true));
+}

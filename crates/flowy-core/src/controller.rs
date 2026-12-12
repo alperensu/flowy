@@ -631,6 +631,22 @@ impl Controller {
 
     // ---- commands -------------------------------------------------------------------------
 
+    /// Replaces the queue context and starts the start track. Does not touch the sleep-timer
+    /// latch: only a user command (see `on_command`) clears it.
+    fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        if start >= tracks.len() {
+            return;
+        }
+        // The user chose something new: a running preview is not restored.
+        self.restored_awaiting_play = false;
+        self.preview = None;
+        self.finish_listen(EndedReason::Skipped);
+        self.radio_epoch += 1;
+        self.queue.set_context(tracks, start, source);
+        self.skips = 0;
+        self.enter_current(true);
+    }
+
     fn on_command(&mut self, cmd: AppCommand) {
         if matches!(
             cmd,
@@ -650,19 +666,7 @@ impl Controller {
                 tracks,
                 start,
                 source,
-            } => {
-                if start >= tracks.len() {
-                    return;
-                }
-                // The user chose something new: a running preview is not restored.
-                self.restored_awaiting_play = false;
-                self.preview = None;
-                self.finish_listen(EndedReason::Skipped);
-                self.radio_epoch += 1;
-                self.queue.set_context(tracks, start, source);
-                self.skips = 0;
-                self.enter_current(true);
-            }
+            } => self.play_context(tracks, start, source),
             AppCommand::PlayTrack(t) => {
                 self.restored_awaiting_play = false;
                 self.preview = None;
@@ -2413,14 +2417,9 @@ impl Controller {
                     let seed_key = track_key(&seed);
                     tracks.retain(|t| track_key(t) != seed_key);
                     tracks.insert(0, seed);
-                    // A late result is not a user action: keep a sleep-timer stop in force.
-                    let stopped = self.sleep_stopped;
-                    self.on_command(AppCommand::PlayContext {
-                        tracks,
-                        start: 0,
-                        source: QueueSource::Radio,
-                    });
-                    self.sleep_stopped = stopped;
+                    // A late result is not a user action: the sleep-timer stop stays in force for
+                    // the whole call (the latch is never lifted, even for a fully cached seed).
+                    self.play_context(tracks, 0, QueueSource::Radio);
                 }
                 _ => self.toast("Radyo başlatılamadı"),
             },

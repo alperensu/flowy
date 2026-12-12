@@ -232,6 +232,38 @@ impl MetadataProvider for PanickingMeta {
     }
 }
 
+/// Metadata provider whose radio answers only after this delay (tokio time).
+pub struct SlowRadioMeta(pub Duration);
+
+#[async_trait]
+impl MetadataProvider for SlowRadioMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        tokio::time::sleep(self.0).await;
+        FakeMeta.radio(seed).await
+    }
+}
+
 /// Lyrics provider that always panics.
 pub struct PanickingLyrics;
 
