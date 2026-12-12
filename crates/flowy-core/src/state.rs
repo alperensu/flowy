@@ -32,6 +32,13 @@ pub enum AppCommand {
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     ClearUpcoming,
+    /// Plays one track as a short preview (playlist import). The first preview saves the
+    /// queue, the current track and the position; previews never reach the history or the
+    /// listening statistics.
+    Preview(Track),
+    /// Ends previewing: restores the saved queue and current track, paused at the saved
+    /// position (stopped if nothing was loaded). No-op when no preview is active.
+    EndPreview,
     /// Flushes the in-progress listen to the statistics and stops the controller loop.
     /// Send on app quit, then drain the `CoreEvent` receiver until it disconnects (with a
     /// short timeout) so the final write completes.

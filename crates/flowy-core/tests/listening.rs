@@ -332,3 +332,55 @@ fn listens_under_five_seconds_are_ignored() {
     r.wait_now_playing("b");
     assert_eq!(r.store.listen_event_count().unwrap(), 0);
 }
+
+#[test]
+fn preview_is_never_recorded_and_restores_the_queue_paused() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(12_000);
+    r.engine(PlayerEvent::Buffering(false), 12_000);
+    // Two previews (playlist import), each heard long enough to count normally.
+    for id in ["p", "q"] {
+        r.handle.send(AppCommand::Preview(track(id)));
+        r.wait_now_playing(id);
+        r.sink.wait_for("preview load", |c| {
+            matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with(&format!("/{id}.m4a")))
+        });
+        r.state(PlaybackState::Playing);
+        let mut ms = 0;
+        while ms <= 40_000 {
+            r.engine(PlayerEvent::Buffering(false), ms);
+            ms += 1_000;
+        }
+        r.advance(60_000);
+    }
+    r.handle.send(AppCommand::EndPreview);
+    r.wait_now_playing("a");
+    r.wait_event(
+        "restored queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.first().is_some_and(|t| t.id == "b")),
+    );
+    let c = r.sink.wait_for("paused reload", |c| {
+        matches!(
+            c,
+            PlayerCommand::Load {
+                start_ms: 12_000,
+                ..
+            }
+        )
+    });
+    assert!(matches!(
+        c,
+        PlayerCommand::Load { autoplay: false, ref stream, .. } if stream.url.ends_with("/a.m4a")
+    ));
+    // Only the user's own 12 s of "a" is in the statistics; previews are not in history.
+    let st = r.stats();
+    assert_eq!(st.total_events, 1, "{st:?}");
+    assert_eq!(st.total_listened_ms, 12_000);
+    let played = r.store.played_since(0).unwrap();
+    assert!(
+        !played.contains("fake:p") && !played.contains("fake:q"),
+        "{played:?}"
+    );
+}

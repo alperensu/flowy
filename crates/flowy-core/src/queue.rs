@@ -35,6 +35,7 @@ pub fn track_key(t: &Track) -> String {
     format!("{}:{}", t.provider, t.id)
 }
 
+#[derive(Clone)]
 pub struct Queue {
     /// Context tracks in their original order.
     tracks: Vec<Track>,

@@ -160,6 +160,14 @@ pub struct Controller {
     /// The current track instance for the listening statistics.
     listen: Option<ListenSession>,
     clock: ListenClock,
+    /// Set while previewing (playlist import): the user's queue and position to restore.
+    preview: Option<PreviewSnapshot>,
+}
+
+/// What `AppCommand::EndPreview` restores.
+struct PreviewSnapshot {
+    queue: Queue,
+    position_ms: u64,
 }
 
 struct Wiring {
@@ -307,6 +315,7 @@ impl Controller {
             buffering: false,
             listen: None,
             clock,
+            preview: None,
         };
         (
             Wiring {
@@ -409,6 +418,8 @@ impl Controller {
                 if start >= tracks.len() {
                     return;
                 }
+                // The user chose something new: a running preview is not restored.
+                self.preview = None;
                 self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(tracks, start, source);
@@ -416,6 +427,7 @@ impl Controller {
                 self.enter_current(true);
             }
             AppCommand::PlayTrack(t) => {
+                self.preview = None;
                 self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
@@ -479,7 +491,24 @@ impl Controller {
             }
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
-            AppCommand::StartRadio(seed) => self.start_radio(seed),
+            AppCommand::StartRadio(seed) => {
+                self.preview = None;
+                self.start_radio(seed)
+            }
+            AppCommand::Preview(t) => {
+                if self.preview.is_none() {
+                    self.preview = Some(PreviewSnapshot {
+                        queue: self.queue.clone(),
+                        position_ms: self.position_ms,
+                    });
+                }
+                self.finish_listen(EndedReason::Skipped);
+                self.radio_epoch += 1;
+                self.queue.set_context(vec![t], 0, QueueSource::Single);
+                self.skips = 0;
+                self.enter_current(true);
+            }
+            AppCommand::EndPreview => self.end_preview(),
             AppCommand::ToggleLike(t) => self.toggle_like(t),
             AppCommand::SetPrivateSession(on) => {
                 self.private_session = on;
@@ -504,6 +533,47 @@ impl Controller {
             // Handled by the run loop.
             AppCommand::Shutdown => {}
         }
+    }
+
+    /// Restores the queue saved by the first `Preview`, paused at the saved position.
+    fn end_preview(&mut self) {
+        let Some(snap) = self.preview.take() else {
+            return;
+        };
+        // The preview listen is private: nothing is recorded.
+        self.finish_listen(EndedReason::Skipped);
+        self.radio_epoch += 1;
+        self.skips = 0;
+        self.sink.send(PlayerCommand::Stop);
+        self.queue = snap.queue;
+        let Some(track) = self.queue.current().cloned() else {
+            self.listen = None;
+            self.track_gen += 1;
+            self.load_gen += 1;
+            self.preload_epoch += 1;
+            self.preload_key = None;
+            self.engine_ready = false;
+            self.position_ms = 0;
+            self.state = PlaybackState::Stopped;
+            self.emit_now_playing();
+            self.emit_queue();
+            self.emit(CoreEvent::Lyrics(None));
+            return;
+        };
+        self.enter_current(false);
+        // A paused load at the saved position follows; until the engine confirms it, its
+        // events still belong to the preview.
+        self.engine_ready = false;
+        self.position_ms = snap.position_ms;
+        self.last_pos = snap.position_ms;
+        self.last_active = PlaybackState::Paused;
+        self.state = PlaybackState::Paused;
+        self.emit_now_playing();
+        self.emit(CoreEvent::Position {
+            ms: snap.position_ms,
+            duration_ms: self.duration_ms,
+        });
+        self.spawn_resolve(track, snap.position_ms, false);
     }
 
     fn start_radio(&mut self, seed: Track) {
@@ -598,7 +668,8 @@ impl Controller {
             started_at_ms: flowy_store::unix_now_ms(),
             utc_offset_min: flowy_store::local_utc_offset_min(),
             acc: ListenAccumulator::default(),
-            private: self.private_session,
+            // Previews (playlist import) never reach the listening statistics.
+            private: self.private_session || self.preview.is_some(),
             audible: false,
         });
         self.track_gen += 1;
@@ -857,7 +928,7 @@ impl Controller {
     }
 
     fn maybe_record(&mut self) {
-        if self.recorded || self.private_session {
+        if self.recorded || self.private_session || self.preview.is_some() {
             return;
         }
         let half = self

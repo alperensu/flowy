@@ -1008,3 +1008,44 @@ fn manual_retry_after_the_cap_starts_a_fresh_run_of_skips() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(r.audio.calls.lock().unwrap().len(), before + 5);
 }
+
+#[test]
+fn end_preview_without_a_previous_track_stops_and_is_otherwise_a_no_op() {
+    let r = rig();
+    // No preview active: nothing happens.
+    r.handle.send(AppCommand::EndPreview);
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.sink
+        .wait_for("preview load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::EndPreview);
+    r.wait_event("stopped, no track", |e| {
+        matches!(e, CoreEvent::NowPlaying(n) if n.track.is_none() && n.state == PlaybackState::Stopped)
+    });
+    assert!(
+        r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Stop))
+    );
+}
+
+#[test]
+fn playing_something_new_drops_the_preview_snapshot() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.handle.send(AppCommand::PlayTrack(track("c")));
+    r.handle.send(AppCommand::EndPreview);
+    // EndPreview is a no-op now: "c" stays current, "a" is not loaded again.
+    r.handle.send(AppCommand::SetVolume(0.5));
+    std::thread::sleep(Duration::from_millis(300));
+    let loads = r.sink.loads();
+    assert_eq!(
+        loads.last().map(String::as_str),
+        Some("https://fake/c.m4a"),
+        "{loads:?}"
+    );
+    assert_eq!(loads.iter().filter(|u| u.ends_with("/a.m4a")).count(), 1);
+}
