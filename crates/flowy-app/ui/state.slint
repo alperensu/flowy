@@ -122,9 +122,12 @@ export global AppState {
     in-out property <[SidebarItem]> pinned;
     in-out property <[SidebarItem]> playlists;
     in-out property <[QueueItem]> queue;
+    in-out property <int> queue-model-tick;
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
     in-out property <int> queue-manual;
     in-out property <bool> queue-open;
+    in-out property <[bool]> queue-selected;
+    in-out property <int> queue-selected-count;
 
     // Uyku zamanlayıcısı
     in-out property <string> sleep-text;
@@ -138,6 +141,9 @@ export global AppState {
 
     // Pencere simge durumunda: kısa efektler iptal edilir (Rust günceller).
     in-out property <bool> window-minimized;
+    in-out property <bool> toast-undo-shown;
+    in-out property <string> toast-undo-text;
+    callback toast-undo();
 
     // Arka uç hazır mı (ses aygıtı açıldı ve denetleyici çalışıyor)
     in-out property <bool> core-ready;
@@ -157,6 +163,10 @@ export global AppState {
     callback queue-move(int, int);
     callback queue-remove(int);
     callback queue-clear();
+    callback queue-select(int, bool, bool);
+    callback queue-select-all();
+    callback queue-clear-selection();
+    callback queue-delete-selection(int);
     // Flowy üst barı: pencere düğmeleri (büyüt fareyle yerel iletiden de gelir).
     callback window-minimize();
     callback window-toggle-maximize();
@@ -292,6 +302,11 @@ export global DetailState {
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
     in-out property <bool> local;
+    in-out property <bool> selectable;
+    in-out property <[bool]> selected;
+    in-out property <int> selected-count;
+    in-out property <int> sort-field;
+    in-out property <bool> sort-descending;
     in-out property <bool> can-radio;
     // Sayfanın kaynağı şu an kuyrukta (çalıyor ya da duraklatılmış): "Çal" düğmesi
     // duraklat/devam eder.
@@ -303,6 +318,12 @@ export global DetailState {
     callback retry();
     callback rename();
     callback delete-list();
+    callback select-row(int, bool, bool);
+    callback select-all();
+    callback clear-selection();
+    callback delete-selection();
+    callback change-sort(int, bool);
+    callback find-duplicates();
 }
 
 export global NowState {
@@ -313,6 +334,12 @@ export global NowState {
     // Satır başlangıçları (ms): satıra tıklayınca oraya atlanır.
     in-out property <[int]> line-times;
     in-out property <int> current: -1;
+    in-out property <string> offset-text: "0,0 sn";
+    in-out property <bool> offset-ready;
+    in-out property <bool> fullscreen;
+    in-out property <image> fullscreen-background;
+    callback adjust-offset(int);
+    callback set-fullscreen(bool);
     in-out property <string> plain;
     // Düz sözler satır satır (Rust 64 KiB / 2000 satırla sınırlar; tek dev metin yerine).
     in-out property <[string]> plain-lines;

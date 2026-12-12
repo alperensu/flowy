@@ -783,7 +783,7 @@ fn queue_changed_reports_the_manual_count() {
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     let manual = |r: &Rig, want: usize, len: usize| {
         r.wait_event("queue", |e| {
-            matches!(e, CoreEvent::QueueChanged { tracks, manual }
+            matches!(e, CoreEvent::QueueChanged { tracks, manual, .. }
                 if *manual == want && tracks.len() == len)
         });
     };
@@ -797,6 +797,172 @@ fn queue_changed_reports_the_manual_count() {
     manual(&r, 1, 3);
     r.handle.send(AppCommand::ClearUpcoming);
     manual(&r, 0, 0);
+}
+
+fn queue_ids(r: &Rig, len: usize) -> (Vec<String>, u64) {
+    match r.wait_event(
+        "queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == len),
+    ) {
+        CoreEvent::QueueChanged {
+            tracks, revision, ..
+        } => (tracks.iter().map(|t| t.id.clone()).collect(), revision),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn stale_bulk_delete_is_rejected_and_its_undo_does_nothing() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, stale) = queue_ids(&r, 2);
+    // Another change lands first: the UI still thinks the revision is `stale`.
+    r.handle.send(AppCommand::AddLast(track("m")));
+    queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 7,
+        revision: stale,
+        indices: vec![0],
+    });
+    r.wait_event("rejection", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 7 })
+    });
+    // Undoing the rejected delete must not insert anything.
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 7 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 4);
+    assert_eq!(ids, ["m", "z", "b", "c"]);
+}
+
+#[test]
+fn confirmed_bulk_delete_undoes_once() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![1],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, count: 1 })
+    });
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 3);
+    assert_eq!(ids, ["b", "c", "d"]);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 4);
+    assert_eq!(ids, ["z", "b", "c", "d"]);
+}
+
+#[test]
+fn preview_drops_pending_undo_records() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::AddLast(track("m")));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Preview(track("p")));
+    r.handle.send(AppCommand::EndPreview);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match r.events.recv_timeout(left).expect("queue with z") {
+            CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "z") => {
+                let ids: Vec<_> = tracks.iter().map(|t| t.id.as_str()).collect();
+                assert_eq!(ids, ["z", "b", "c"]);
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn undo_after_a_track_change_is_rejected_without_duplicates() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Next);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.wait_event("rejection", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 1 })
+    });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 2);
+    assert_eq!(ids, ["z", "d"]);
+}
+
+#[test]
+fn second_delete_with_the_same_revision_is_rejected_and_the_first_stays_undoable() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    for (op_id, idx) in [(1, 0), (2, 1)] {
+        r.handle.send(AppCommand::RemoveUpcomingGroup {
+            op_id,
+            revision: rev,
+            indices: vec![idx],
+        });
+    }
+    r.wait_event("op 1 applied", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.wait_event("op 2 rejected", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 2 })
+    });
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 3);
+    assert_eq!(ids, ["b", "c", "d"]);
+}
+
+#[test]
+fn restart_with_empty_history_keeps_the_undo_valid() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 2);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Prev);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 2);
+    assert_eq!(ids, ["b", "c"]);
 }
 
 fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {

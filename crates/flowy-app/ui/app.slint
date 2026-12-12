@@ -16,6 +16,7 @@ import { ArtistPage } from "pages/artist.slint";
 import { AlbumPage } from "pages/album.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { NowPlayingPage } from "pages/now_playing.slint";
+import { FullscreenLyrics } from "pages/lyrics_panel.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
@@ -113,7 +114,7 @@ export component AppWindow inherits Window {
             // Ctrl basılıyken metin bazı sistemlerde denetim karakteri (U+000B) gelir.
             if e.modifiers.control && (e.text == "k" || e.text == "K" || e.text == "\u{b}") {
                 // Aktarma penceresi açıkken palet açılmaz (tek modal).
-                if ImportState.open || AccountLibraryState.open {
+                if ImportState.open || AccountLibraryState.open || NowState.fullscreen {
                     return accept;
                 }
                 if PaletteState.open {
@@ -128,10 +129,48 @@ export component AppWindow inherits Window {
                 MenuState.close();
                 return accept;
             }
-            // Esc kuyruk çekmecesini kapatır (palet ve iletişim kutusu kendi Esc'lerini alır).
-            if e.text == Key.Escape && AppState.queue-open && !PaletteState.open && !DialogState.open {
-                AppState.queue-open = false;
-                return accept;
+            if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !ImportState.open {
+                if NowState.fullscreen {
+                    NowState.set-fullscreen(false);
+                    return accept;
+                }
+                if AppState.queue-open {
+                    if AppState.queue-selected-count > 0 {
+                        AppState.queue-clear-selection();
+                    } else {
+                        AppState.queue-open = false;
+                    }
+                    return accept;
+                }
+                if AppState.page == Page.playlist && DetailState.selected-count > 0 {
+                    DetailState.clear-selection();
+                    return accept;
+                }
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if !MenuState.open && !PaletteState.open && !DialogState.open && !ImportState.open && !NowState.fullscreen {
+                if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                    if AppState.queue-open {
+                        AppState.queue-select-all();
+                        return accept;
+                    }
+                    if AppState.page == Page.playlist && DetailState.selectable {
+                        DetailState.select-all();
+                        return accept;
+                    }
+                }
+                if e.text == Key.Delete {
+                    if AppState.queue-open && AppState.queue-selected-count > 0 {
+                        AppState.queue-delete-selection(0);
+                        return accept;
+                    }
+                    if AppState.page == Page.playlist && DetailState.local && DetailState.selected-count > 0 {
+                        DetailState.delete-selection();
+                        return accept;
+                    }
+                }
             }
             reject
         }
@@ -149,6 +188,7 @@ export component AppWindow inherits Window {
         }
 
         router := Router {
+            visible: !NowState.fullscreen;
             x: root.content-x;
             y: root.top-y;
             width: root.width - root.content-x - root.inset;
@@ -241,6 +281,7 @@ export component AppWindow inherits Window {
         }
 
         Sidebar {
+            visible: !NowState.fullscreen;
             x: root.inset;
             y: root.top-y;
             width: root.side-w;
@@ -255,16 +296,34 @@ export component AppWindow inherits Window {
             width: self.w;
             height: root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
-            visible: self.opacity > 0.001;
+            visible: !NowState.fullscreen && self.opacity > 0.001;
             animate x { duration: Motion.slow; easing: Motion.spring; }
             animate opacity { duration: Motion.base; easing: Motion.ease; }
         }
 
         PlayerBar {
+            visible: !NowState.fullscreen;
             x: root.inset;
             y: root.height - root.bar-h - root.inset;
             width: root.width - 2 * root.inset;
             narrow: root.narrow;
+        }
+
+        if NowState.fullscreen: FullscreenLyrics {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        Toast {
+            x: (root.width - self.width) / 2;
+            y: root.height - (NowState.fullscreen ? 0px : root.bar-h) - root.inset - self.height
+                - Theme.sp-4 - (AppState.toast-shown ? self.height : 0px);
+            text: AppState.toast-undo-text;
+            shown: AppState.toast-undo-shown && !DialogState.open && !PaletteState.open && !ImportState.open;
+            can-undo: true;
+            undo => { AppState.toast-undo(); }
         }
 
         if MenuState.open: ContextMenu {
@@ -303,7 +362,7 @@ export component AppWindow inherits Window {
         }
 
         // Yeni sürüm hazır: küçük, kapatılabilir, engellemeyen bildirim (sağ altta).
-        if UpdateState.banner: UpdateBanner {
+        if UpdateState.banner && !NowState.fullscreen: UpdateBanner {
             width: min(440px, root.width - 2 * root.inset);
             x: root.width - self.width - root.inset;
             y: root.height - root.bar-h - root.inset - self.height - Theme.sp-8;
@@ -311,14 +370,14 @@ export component AppWindow inherits Window {
 
         Toast {
             x: (root.width - self.width) / 2;
-            y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
+            y: root.height - (NowState.fullscreen ? 0px : root.bar-h) - root.inset - self.height - Theme.sp-4;
             text: AppState.toast-text;
             shown: AppState.toast-shown;
             serial: AppState.toast-serial;
         }
 
         // En üstte: pencere düğmeleri katmanlar açıkken de kullanılabilir.
-        if Settings.titlebar: TitleBar {
+        if Settings.titlebar && !NowState.fullscreen: TitleBar {
             x: 0;
             y: 0;
             width: root.width;

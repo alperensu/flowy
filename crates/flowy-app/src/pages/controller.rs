@@ -15,7 +15,7 @@ use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
-use flowy_store::{PinKind, Store};
+use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
@@ -24,6 +24,10 @@ use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
     liked_playlist_name, pin_meta_key, sort_from_index,
 };
+use super::lyrics::{
+    MAX_OFFSET_MS, adjusted_active_line, lyric_seek_position, offset_label, step_offset,
+};
+use super::playlist::{PlaylistSort, SortField, duplicate_positions, sort_setting, sorted_entries};
 use super::search::{DEBOUNCE, debounce_key, search_tabs};
 use super::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_motion, apply_ui_prefs, backdrop_value, clear_dir,
@@ -32,13 +36,14 @@ use super::settings::{
 };
 use super::{
     FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
-    NOW_ART_PX, PaletteTarget, PlaylistRoute, active_line, card_route, lyric_text, menu_effect,
-    menu_entries, move_selection, palette_items, track_row,
+    NOW_ART_PX, PaletteTarget, PlaylistRoute, card_route, lyric_text, menu_effect, menu_entries,
+    move_selection, palette_items, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
 use crate::meta::{Meta, guarded};
 use crate::prefs::{ImageCacheSize, Preset};
+use crate::selection::Selection;
 use crate::{
     AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
     MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
@@ -89,12 +94,26 @@ enum RawDetail {
 }
 
 enum DialogCtx {
-    NewPlaylist { add: Vec<Track> },
+    NewPlaylist {
+        add: Vec<Track>,
+    },
     NewFolder,
     Rename(i64),
     Delete(i64),
+    RemoveDuplicates {
+        id: i64,
+        found: Vec<i64>,
+        snapshot: Vec<i64>,
+    },
     ClearStats,
     ResetSettings,
+}
+
+struct LocalPlaylistView {
+    name: String,
+    entries: Vec<PlaylistEntry>,
+    positions: Vec<i64>,
+    sort: PlaylistSort,
 }
 
 /// UI tarafı küçük resim önbelleği (LRU). Sınır görsel önbellek ayarından gelir
@@ -202,6 +221,8 @@ pub struct PagesCtl {
     /// Hazır ayar uygulanırken ayar yazıları burada toplanır, tek işlemde yazılır.
     batch: std::cell::RefCell<Option<Vec<(&'static str, serde_json::Value)>>>,
     detail_pin: Option<(PinKind, String, PinMeta)>,
+    local_view: Option<LocalPlaylistView>,
+    playlist_selection: Selection,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
     menu: Option<MenuCtx>,
@@ -215,6 +236,10 @@ pub struct PagesCtl {
     lyrics: LyricsTracker,
     lyric_lines: Vec<LyricsLine>,
     lyric_index: i32,
+    lyric_offset: i64,
+    lyric_offset_ready: bool,
+    lyric_track_gen: u64,
+    lyric_position: u64,
 }
 
 thread_local! {
@@ -429,6 +454,8 @@ impl PagesCtl {
             now_state: PlaybackState::Stopped,
             batch: std::cell::RefCell::new(None),
             detail_pin: None,
+            local_view: None,
+            playlist_selection: Selection::default(),
             detail_waiting: false,
             menu: None,
             dialog: None,
@@ -440,6 +467,10 @@ impl PagesCtl {
             lyrics: LyricsTracker::default(),
             lyric_lines: Vec::new(),
             lyric_index: -1,
+            lyric_offset: 0,
+            lyric_offset_ready: false,
+            lyric_track_gen: 0,
+            lyric_position: 0,
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
@@ -758,6 +789,8 @@ impl PagesCtl {
         if !same {
             // Yeni sayfanın kaynağı yüklenene kadar düğme "Çal" gösterir.
             self.detail_source = None;
+            self.local_view = None;
+            self.clear_playlist_selection();
             self.sync_source_active();
         }
         if !same {
@@ -1437,6 +1470,9 @@ impl PagesCtl {
         d.set_has_art(false);
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
+        d.set_selectable(false);
+        self.local_view = None;
+        self.clear_playlist_selection();
         d.set_can_pin(false);
         d.set_pinned(false);
         self.detail_pin = None;
@@ -1474,11 +1510,21 @@ impl PagesCtl {
                             .ok()
                             .and_then(|v| v.into_iter().find(|p| p.id == n))
                             .map(|p| p.name);
-                        let res = st.playlist_tracks(n);
+                        let res = st.playlist_entries(n);
+                        let sort = st.get(&sort_setting(n)).unwrap_or_default();
                         post_pages(move |p| match (name, res) {
-                            (Some(name), Ok(t)) => {
-                                p.detail_loaded(seq, page, local_vm("Çalma listen", &name, t))
+                            (Some(name), Ok(entries))
+                                if seq == p.route_gen && p.local_playlist_id() == Some(n) =>
+                            {
+                                p.local_view = Some(LocalPlaylistView {
+                                    name,
+                                    entries,
+                                    sort,
+                                    positions: Vec::new(),
+                                });
+                                p.show_local_playlist();
                             }
+                            (Some(_), Ok(_)) => {}
                             (None, _) => p.detail_failed(seq, "Bu liste artık yok."),
                             (_, Err(e)) => p.detail_failed(seq, &format!("{e:#}")),
                         });
@@ -1628,6 +1674,7 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
+        d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         d.set_eyebrow(vm.eyebrow.into());
         d.set_title(super::ui_text(&vm.title));
@@ -1771,6 +1818,162 @@ impl PagesCtl {
         }
     }
 
+    fn show_local_playlist(&mut self) {
+        let (Some(view), Some(ui)) = (&mut self.local_view, self.ui.upgrade()) else {
+            return;
+        };
+        let d = ui.global::<DetailState>();
+        d.set_sort_field(view.sort.field as i32);
+        d.set_sort_descending(view.sort.descending);
+        let sorted = sorted_entries(&view.entries, view.sort);
+        view.positions = sorted.iter().map(|entry| entry.position).collect();
+        let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
+        let mut vm = local_vm("Çalma listen", &view.name, tracks);
+        vm.art_url = view
+            .entries
+            .first()
+            .map(|entry| super::large_art_url(&entry.track.thumbnails))
+            .unwrap_or_default();
+        let id = self.route.1.clone();
+        self.show_detail(Page::Playlist, &id, vm);
+        self.publish_playlist_selection();
+    }
+
+    fn publish_playlist_selection(&self) {
+        if let Some(ui) = self.ui() {
+            let d = ui.global::<DetailState>();
+            d.set_selected(vec_model(
+                self.playlist_selection.mask(self.playlist_row_count()),
+            ));
+            d.set_selected_count(self.playlist_selection.rows().len() as i32);
+        }
+    }
+
+    fn playlist_row_count(&self) -> usize {
+        if self.route.0 == Page::Playlist {
+            self.ui()
+                .filter(|ui| ui.global::<DetailState>().get_status() == 1)
+                .and_then(|_| self.lists.get("detail"))
+                .map_or(0, Vec::len)
+        } else {
+            0
+        }
+    }
+
+    fn clear_playlist_selection(&mut self) {
+        self.playlist_selection.clear();
+        self.publish_playlist_selection();
+    }
+
+    fn change_playlist_sort(&mut self, index: i32, descending: bool) {
+        let (Some(id), Some(field)) = (self.local_playlist_id(), SortField::from_index(index))
+        else {
+            return;
+        };
+        let Some(view) = &mut self.local_view else {
+            return;
+        };
+        let sort = PlaylistSort { field, descending };
+        view.sort = sort;
+        self.playlist_selection.clear();
+        self.show_local_playlist();
+        self.store(move |st| {
+            if let Err(err) = st.set(&sort_setting(id), &sort) {
+                warn(format!("liste sıralaması kaydedilemedi: {err:#}"));
+                toast("Liste sıralaması kaydedilemedi");
+            }
+        });
+    }
+
+    fn delete_playlist_selection(&mut self) {
+        if let (Some(id), Some(view)) = (self.local_playlist_id(), &self.local_view) {
+            let positions = self
+                .playlist_selection
+                .rows()
+                .iter()
+                .filter_map(|&i| view.positions.get(i).copied())
+                .collect();
+            self.remove_playlist_rows(id, positions, None);
+        }
+    }
+
+    fn find_playlist_duplicates(&mut self) {
+        let (Some(id), Some(view)) = (self.local_playlist_id(), &self.local_view) else {
+            return;
+        };
+        let found = duplicate_positions(&view.entries);
+        if found.is_empty() {
+            toast("Yinelenen şarkı bulunamadı");
+            return;
+        }
+        let body = format!(
+            "{} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak.",
+            found.len()
+        );
+        let snapshot = view.entries.iter().map(|e| e.position).collect();
+        self.open_dialog(
+            DialogCtx::RemoveDuplicates {
+                id,
+                found,
+                snapshot,
+            },
+            "Yinelenen şarkılar",
+            &body,
+            false,
+            "",
+            "Yinelenenleri kaldır",
+            true,
+        );
+    }
+
+    fn remove_playlist_rows(&self, id: i64, positions: Vec<i64>, snapshot: Option<Vec<i64>>) {
+        if positions.is_empty() {
+            return;
+        }
+        self.store(move |st| {
+            match st.remove_playlist_entries(id, &positions, snapshot.as_deref()) {
+                Ok(entries) => post_pages(move |p| {
+                    let count = entries.len();
+                    p.refresh_playlist_after_edit(id);
+                    with_shell(|sh| {
+                        sh.show_undo_toast(
+                            &format!("{count} şarkı listeden çıkarıldı"),
+                            move || {
+                                // The toast runs inside Shell's borrow; restore on the next event-loop turn.
+                                post_pages(move |p| p.restore_playlist_rows(id, entries));
+                            },
+                        )
+                    });
+                }),
+                Err(err) => {
+                    warn(format!("listeden çıkarılamadı: {err:#}"));
+                    toast("Şarkılar listeden çıkarılamadı");
+                    post_pages(move |p| p.refresh_playlist_after_edit(id));
+                }
+            }
+        });
+    }
+
+    fn restore_playlist_rows(&self, id: i64, entries: Vec<PlaylistEntry>) {
+        self.store(move |st| match st.restore_playlist_entries(id, &entries) {
+            Ok(()) => post_pages(move |p| {
+                p.refresh_playlist_after_edit(id);
+                toast("Şarkılar listeye geri eklendi");
+            }),
+            Err(err) => {
+                warn(format!("listeye geri eklenemedi: {err:#}"));
+                toast("Şarkılar listeye geri eklenemedi");
+            }
+        });
+    }
+
+    fn refresh_playlist_after_edit(&mut self, id: i64) {
+        if self.local_playlist_id() == Some(id) {
+            self.reload_detail();
+        }
+        self.reload_library_and_sidebar();
+    }
+
     fn reload_detail(&mut self) {
         if matches!(self.route.0, Page::Album | Page::Artist | Page::Playlist) {
             let (page, id) = self.route.clone();
@@ -1892,17 +2095,12 @@ impl PagesCtl {
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
+                            && let Some(&position) = self
+                                .local_view
+                                .as_ref()
+                                .and_then(|v| v.positions.get(index))
                         {
-                            self.store(move |st| match st.remove_from_playlist(pid, index) {
-                                Ok(()) => post_pages(|p| {
-                                    p.reload_detail();
-                                    p.reload_library_and_sidebar();
-                                }),
-                                Err(e) => {
-                                    warn(format!("listeden çıkarılamadı: {e:#}"));
-                                    toast("Şarkı listeden çıkarılamadı");
-                                }
-                            });
+                            self.remove_playlist_rows(pid, vec![position], None);
                         }
                     }
                     None => {}
@@ -2123,6 +2321,15 @@ impl PagesCtl {
             return;
         };
         match ctx {
+            DialogCtx::RemoveDuplicates {
+                id,
+                found,
+                snapshot,
+            } => {
+                self.dialog_close();
+                self.remove_playlist_rows(id, found, Some(snapshot));
+                return;
+            }
             DialogCtx::ClearStats => {
                 self.dialog_close();
                 self.clear_stats();
@@ -2161,7 +2368,9 @@ impl PagesCtl {
                 DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
-                DialogCtx::ClearStats | DialogCtx::ResetSettings => Ok(()),
+                DialogCtx::ClearStats
+                | DialogCtx::ResetSettings
+                | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
                 Ok(()) => post_pages(move |p| {
@@ -2288,12 +2497,6 @@ impl PagesCtl {
         match view {
             LyricsView::Synced(lines) => {
                 n.set_lines(vec_model(lines.iter().map(lyric_text).collect()));
-                n.set_line_times(vec_model(
-                    lines
-                        .iter()
-                        .map(|l| l.start_ms.min(i32::MAX as u64) as i32)
-                        .collect(),
-                ));
                 n.set_plain(SharedString::new());
                 n.set_plain_lines(vec_model(Vec::new()));
                 self.lyric_lines = lines;
@@ -2311,6 +2514,73 @@ impl PagesCtl {
                 self.lyric_lines.clear();
             }
         }
+        self.publish_lyric_offset();
+    }
+
+    fn publish_lyric_offset(&mut self) {
+        if let Some(ui) = self.ui() {
+            let n = ui.global::<NowState>();
+            n.set_offset_text(offset_label(self.lyric_offset).into());
+            n.set_offset_ready(self.lyric_offset_ready);
+            n.set_line_times(vec_model(
+                self.lyric_lines
+                    .iter()
+                    .map(|l| lyric_seek_position(l.start_ms, self.lyric_offset))
+                    .collect(),
+            ));
+        }
+        self.sync_lyric_position();
+    }
+
+    fn sync_lyric_position(&mut self) {
+        let index = adjusted_active_line(&self.lyric_lines, self.lyric_position, self.lyric_offset);
+        if index != self.lyric_index {
+            self.lyric_index = index;
+            if let Some(ui) = self.ui() {
+                ui.global::<NowState>().set_current(index);
+            }
+        }
+    }
+
+    fn load_lyric_offset(&mut self) {
+        self.lyric_offset = 0;
+        self.lyric_position = 0;
+        self.lyric_offset_ready = false;
+        self.lyric_track_gen = self.lyric_track_gen.wrapping_add(1);
+        if self.now_key.is_empty() {
+            return;
+        }
+        let generation = self.lyric_track_gen;
+        let key = format!("lyrics.offset.{}", self.now_key);
+        self.store(move |st| {
+            let offset = st
+                .get::<i64>(&key)
+                .unwrap_or(0)
+                .clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS);
+            post_pages(move |p| {
+                if p.lyric_track_gen == generation {
+                    p.lyric_offset = offset;
+                    p.lyric_offset_ready = true;
+                    p.publish_lyric_offset();
+                }
+            });
+        });
+    }
+
+    fn adjust_lyric_offset(&mut self, direction: i32) {
+        if !self.lyric_offset_ready || self.lyric_lines.is_empty() {
+            return;
+        }
+        let offset = step_offset(self.lyric_offset, direction);
+        self.lyric_offset = offset;
+        self.publish_lyric_offset();
+        let key = format!("lyrics.offset.{}", self.now_key);
+        self.store(move |st| {
+            if let Err(err) = st.set(&key, &offset) {
+                warn(format!("söz zamanlaması kaydedilemedi: {err:#}"));
+                toast("Söz zamanlaması kaydedilemedi");
+            }
+        });
     }
 
     /// Çekirdek olayı (Shell uyguladıktan sonra). `with_shell` çağrılmaz.
@@ -2330,6 +2600,7 @@ impl PagesCtl {
                 if key != self.now_key {
                     self.now_key = key;
                     self.now_track = np.track.clone();
+                    self.load_lyric_offset();
                     if np.track.is_some() {
                         self.lyrics.track_changed();
                     } else {
@@ -2354,16 +2625,8 @@ impl PagesCtl {
                 self.apply_lyrics();
             }
             CoreEvent::Position { ms, .. } => {
-                if self.lyric_lines.is_empty() {
-                    return;
-                }
-                let i = active_line(&self.lyric_lines, *ms);
-                if i != self.lyric_index {
-                    self.lyric_index = i;
-                    if let Some(ui) = self.ui() {
-                        ui.global::<NowState>().set_current(i);
-                    }
-                }
+                self.lyric_position = *ms;
+                self.sync_lyric_position();
             }
             CoreEvent::LikedChanged { key, liked } => {
                 if *liked {
@@ -2781,6 +3044,28 @@ fn wire(ui: &AppWindow) {
     l.on_close_folder(|| with_pages(|p| p.navigate(Page::Library, "")));
 
     let d = ui.global::<DetailState>();
+    ui.global::<NowState>()
+        .on_adjust_offset(|direction| with_pages(|p| p.adjust_lyric_offset(direction)));
+    d.on_select_row(|index, control, shift| {
+        with_pages(|p| {
+            if let Ok(index) = usize::try_from(index) {
+                let count = p.playlist_row_count();
+                p.playlist_selection.click(index, count, control, shift);
+                p.publish_playlist_selection();
+            }
+        })
+    });
+    d.on_select_all(|| {
+        with_pages(|p| {
+            let count = p.playlist_row_count();
+            p.playlist_selection.select_all(count);
+            p.publish_playlist_selection();
+        })
+    });
+    d.on_clear_selection(|| with_pages(PagesCtl::clear_playlist_selection));
+    d.on_delete_selection(|| with_pages(|p| p.delete_playlist_selection()));
+    d.on_change_sort(|index, descending| with_pages(|p| p.change_playlist_sort(index, descending)));
+    d.on_find_duplicates(|| with_pages(|p| p.find_playlist_duplicates()));
     // "Çal" karıştırmayı kapatır, "Karıştır" açar: kuyruk karıştırma kipi çekirdekte tek
     // durumdur (ayar olarak kaydedilmez), bu iki düğme bilerek onu belirler.
     d.on_play_all(|| with_pages(|p| p.play_all()));

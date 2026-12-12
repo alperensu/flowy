@@ -29,6 +29,30 @@ fn context_plays_in_order_and_manual_tracks_come_first() {
 }
 
 #[test]
+fn group_move_keeps_selection_order_across_the_manual_boundary() {
+    let mut q = Queue::new();
+    ctx(&mut q, 5, 0);
+    for id in ["m1", "m2", "m3"] {
+        q.add_last(track(id));
+    }
+    q.move_upcoming_group(&[2, 4], 2, 1);
+    assert_eq!(q.manual_len(), 4);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["m1", "m3", "t2", "m2", "t1", "t3", "t4"]
+    );
+    q.move_upcoming_group(&[1, 2], 2, 6);
+    assert_eq!(q.manual_len(), 2);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["m1", "m2", "t1", "t3", "t4", "m3", "t2"]
+    );
+    q.remove_upcoming_group(&[0, 3, 3, usize::MAX]);
+    assert_eq!(ids(&q.upcoming()), ["m2", "t1", "t4", "m3", "t2"]);
+    assert_eq!(q.current().unwrap().id, "t0");
+}
+
+#[test]
 fn repeat_one_returns_the_same_track() {
     let mut q = Queue::new();
     ctx(&mut q, 3, 0);
@@ -145,4 +169,151 @@ fn removed_and_cleared_tracks_do_not_return_when_shuffle_toggles() {
     q.clear_upcoming();
     q.set_shuffle(true, &HashSet::new());
     assert!(q.upcoming().is_empty());
+}
+
+fn queue_with_manual() -> Queue {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 6, 0);
+    q.add_last(track("m1"));
+    q.add_last(track("m2"));
+    q.add_last(track("m3"));
+    q
+}
+
+#[test]
+fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
+    let mut q = queue_with_manual();
+    let before = q.upcoming();
+    let indices = [1, 2, 4, 7];
+    let items = q.describe_removal(&indices);
+    q.remove_upcoming_group(&indices);
+    assert_eq!(ids(&q.upcoming()), ["m1", "t1", "t3", "t4"]);
+    assert!(q.undo_removal(&items, q.revision()));
+    assert_eq!(ids(&q.upcoming()), ids(&before));
+    assert_eq!(q.manual_len(), 3);
+    // Undoing never duplicates: nothing to restore twice from a fresh description.
+    assert_eq!(q.upcoming().len(), before.len());
+}
+
+/// Removes `indices`, returns the undo rows and the revision right after the removal.
+fn remove(q: &mut Queue, indices: &[usize]) -> (Vec<flowy_core::RemovedUpcoming>, u64) {
+    let items = q.describe_removal(indices);
+    q.remove_upcoming_group(indices);
+    (items, q.revision())
+}
+
+/// The undo rule used by the controller: apply only if nothing changed since the removal.
+fn undo(q: &mut Queue, items: &[flowy_core::RemovedUpcoming], rev: u64) -> bool {
+    q.undo_removal(items, rev)
+}
+
+#[test]
+fn undo_with_duplicate_tracks_restores_the_exact_order() {
+    let mut q = Queue::with_seed(1);
+    for id in ["A", "B", "A", "X", "C"] {
+        q.add_last(track(id));
+    }
+    let (items, rev) = remove(&mut q, &[3]);
+    assert_eq!(ids(&q.upcoming()), ["A", "B", "A", "C"]);
+    assert!(undo(&mut q, &items, rev));
+    assert_eq!(ids(&q.upcoming()), ["A", "B", "A", "X", "C"]);
+}
+
+#[test]
+fn undo_after_any_other_change_does_nothing() {
+    type Change = fn(&mut Queue);
+    let changes: [(&str, Change); 8] = [
+        ("insert", |q| q.add_next(track("new"))),
+        ("append", |q| q.add_last(track("new"))),
+        ("next", |q| {
+            q.next();
+        }),
+        ("prev", |q| {
+            q.next();
+            q.prev();
+        }),
+        ("set_context", |q| ctx(q, 3, 0)),
+        ("move", |q| q.move_upcoming(0, 1)),
+        ("remove", |q| q.remove_upcoming(0)),
+        ("shuffle", |q| q.set_shuffle(true, &Default::default())),
+    ];
+    for (name, change) in changes {
+        let mut q = queue_with_manual();
+        let (items, rev) = remove(&mut q, &[1, 4]);
+        change(&mut q);
+        let after = ids(&q.upcoming());
+        assert!(!undo(&mut q, &items, rev), "{name}");
+        assert_eq!(ids(&q.upcoming()), after, "{name}: no duplicate or change");
+    }
+}
+
+#[test]
+fn undo_of_a_row_played_before_it_was_deleted_works_when_nothing_changed_since() {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 3, 0);
+    q.next();
+    q.prev();
+    let (items, rev) = remove(&mut q, &[0]);
+    assert_eq!(ids(&q.upcoming()), ["t2"]);
+    assert!(undo(&mut q, &items, rev));
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
+}
+
+#[test]
+fn restoring_a_snapshot_never_reuses_entry_ids() {
+    let mut q = Queue::with_seed(1);
+    q.add_last(track("a"));
+    q.add_last(track("b"));
+    let snapshot = q.clone();
+    q.add_last(track("p")); // preview-time ids move the counter on
+    q.add_last(track("x"));
+    let floor = q.next_entry_id();
+    q = snapshot;
+    q.raise_entry_id_floor(floor);
+    q.add_last(track("y"));
+    q.add_last(track("z"));
+    let all = q.upcoming_ids();
+    let unique: std::collections::HashSet<_> = all.iter().collect();
+    assert_eq!(unique.len(), all.len());
+    assert!(all[2] >= floor && all[3] >= floor);
+}
+
+#[test]
+fn no_op_mutations_do_not_change_the_revision() {
+    let mut q = Queue::with_seed(1);
+    assert_eq!(q.prev(), None); // empty history
+    assert_eq!(q.next(), None); // empty queue
+    q.remove_upcoming(3);
+    q.remove_upcoming_group(&[5]);
+    q.move_upcoming(0, 1);
+    q.move_upcoming_group(&[0, 1], 0, 1);
+    q.clear_upcoming();
+    q.set_repeat(RepeatMode::All);
+    q.set_shuffle(false, &Default::default());
+    assert_eq!(q.revision(), 0);
+    ctx(&mut q, 3, 0);
+    let rev = q.revision();
+    assert_eq!(q.prev(), None); // restart case: no history yet
+    q.set_repeat(RepeatMode::One);
+    q.next(); // repeat one keeps the track
+    assert_eq!(q.revision(), rev);
+    q.set_repeat(RepeatMode::Off);
+    q.next();
+    assert_ne!(q.revision(), rev);
+}
+
+#[test]
+fn undo_cannot_be_replayed_or_applied_while_the_row_plays() {
+    let mut q = Queue::with_seed(1);
+    q.add_last(track("x"));
+    q.add_last(track("y"));
+    let (items, rev) = remove(&mut q, &[0]);
+    assert!(q.undo_removal(&items, rev));
+    assert!(!q.undo_removal(&items, rev), "single use");
+    let (items, rev) = remove(&mut q, &[0]);
+    assert!(q.undo_removal(&items, rev));
+    let rev_now = q.revision();
+    q.next(); // x plays
+    assert!(!q.undo_removal(&items, rev_now));
+    assert_eq!(ids(&q.upcoming()), ["y"]);
 }

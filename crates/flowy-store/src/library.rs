@@ -5,6 +5,27 @@ use rusqlite::{OptionalExtension, params};
 use crate::Store;
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct PlaylistEntry {
+    pub position: i64,
+    pub track: Track,
+}
+
+fn playlist_next_position_key(id: i64) -> String {
+    format!("playlist.next_position.{id}")
+}
+
+fn preserve_next_position(tx: &rusqlite::Transaction<'_>, id: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO settings (key, value)
+         SELECT ?1, CAST(COALESCE(MAX(position) + 1, 0) AS TEXT)
+         FROM playlist_tracks WHERE playlist_id = ?2
+         ON CONFLICT(key) DO NOTHING",
+        params![playlist_next_position_key(id), id],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct LocalPlaylist {
     pub id: i64,
     pub name: String,
@@ -142,6 +163,13 @@ impl Store {
             "DELETE FROM pins WHERE kind = 'playlist' AND key = ?1",
             params![id.to_string()],
         )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![
+                playlist_next_position_key(id),
+                format!("playlist.sort.{id}")
+            ],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -158,11 +186,23 @@ impl Store {
         if exists.is_none() {
             bail!("liste bulunamadı: {id}");
         }
-        let start: i64 = tx.query_row(
+        let min_start: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
             params![id],
             |r| r.get(0),
         )?;
+        let key = playlist_next_position_key(id);
+        let start = tx
+            .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0)
+            .max(min_start);
+        let next = start
+            .checked_add(i64::try_from(tracks.len())?)
+            .context("liste konumu sınırı aşıldı")?;
         for (offset, t) in tracks.iter().enumerate() {
             let pos = start + offset as i64;
             tx.execute(
@@ -171,6 +211,11 @@ impl Store {
                 params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
             )?;
         }
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, next.to_string()],
+        )?;
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now, id],
@@ -181,28 +226,19 @@ impl Store {
 
     pub fn remove_from_playlist(&self, id: i64, position: usize) -> anyhow::Result<()> {
         let now = self.now();
-        let position = position as i64;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        preserve_next_position(&tx, id)?;
         let n = tx.execute(
-            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
-            params![id, position],
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = (
+                SELECT position FROM playlist_tracks WHERE playlist_id = ?1
+                ORDER BY position LIMIT 1 OFFSET ?2
+             )",
+            params![id, i64::try_from(position)?],
         )?;
         if n == 0 {
             bail!("pozisyon bulunamadı: {position}");
         }
-        // Two steps (negate, then shift back) so the primary key never collides
-        // regardless of the order SQLite visits the rows in.
-        tx.execute(
-            "UPDATE playlist_tracks SET position = -position
-             WHERE playlist_id = ?1 AND position > ?2",
-            params![id, position],
-        )?;
-        tx.execute(
-            "UPDATE playlist_tracks SET position = -position - 1
-             WHERE playlist_id = ?1 AND position < 0",
-            params![id],
-        )?;
         tx.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now, id],
@@ -212,11 +248,95 @@ impl Store {
     }
 
     pub fn playlist_tracks(&self, id: i64) -> anyhow::Result<Vec<Track>> {
+        Ok(self
+            .playlist_entries(id)?
+            .into_iter()
+            .map(|e| e.track)
+            .collect())
+    }
+
+    pub fn playlist_entries(&self, id: i64) -> anyhow::Result<Vec<PlaylistEntry>> {
         let conn = self.conn();
-        let mut stmt = conn
-            .prepare("SELECT json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position")?;
-        let rows = stmt.query_map(params![id], |r| track_from_json(r.get(0)?))?;
+        let mut stmt = conn.prepare(
+            "SELECT position, json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt.query_map([id], |r| {
+            Ok(PlaylistEntry {
+                position: r.get(0)?,
+                track: track_from_json(r.get(1)?)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Positions are stable insertion keys. Removal and undo each commit as one transaction.
+    pub fn remove_playlist_entries(
+        &self,
+        id: i64,
+        positions: &[i64],
+        expected_positions: Option<&[i64]>,
+    ) -> anyhow::Result<Vec<PlaylistEntry>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some(expected) = expected_positions {
+            let mut stmt = tx.prepare(
+                "SELECT position FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+            )?;
+            let actual = stmt
+                .query_map([id], |r| r.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if actual != expected {
+                bail!("liste onaydan önce değişti: {id}");
+            }
+        }
+        preserve_next_position(&tx, id)?;
+        let mut removed = Vec::with_capacity(positions.len());
+        {
+            let mut delete = tx.prepare(
+                "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2 RETURNING json",
+            )?;
+            for &position in positions {
+                let track =
+                    delete.query_row(params![id, position], |r| track_from_json(r.get(0)?))?;
+                removed.push(PlaylistEntry { position, track });
+            }
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    pub fn restore_playlist_entries(
+        &self,
+        id: i64,
+        entries: &[PlaylistEntry],
+    ) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for PlaylistEntry { position, track } in entries {
+            tx.execute(
+                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    id,
+                    position,
+                    track.provider,
+                    track.id,
+                    serde_json::to_string(track)?
+                ],
+            )?;
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn playlists(&self) -> anyhow::Result<Vec<LocalPlaylist>> {

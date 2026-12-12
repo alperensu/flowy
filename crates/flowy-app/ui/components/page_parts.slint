@@ -1,5 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
-import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState } from "../state.slint";
+import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState, DetailState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
@@ -534,6 +534,8 @@ export component TrackTableRow inherits Rectangle {
     in property <int> count;
     in property <bool> show-album: true;
     in property <bool> show-art: true;
+    in property <bool> selectable;
+    in property <bool> selected;
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
@@ -552,11 +554,20 @@ export component TrackTableRow inherits Rectangle {
     property <bool> entered: root.index >= 12 || Motion.level == 0;
     opacity: root.entered ? 1 : 0;
     animate opacity { delay: root.index * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
-    background: ta.pressed ? Theme.pressed : (root.hot ? Theme.hover : transparent);
+    background: root.selected ? Theme.accent.transparentize(0.78)
+        : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist;
-    accessible-action-default => { Pages.play-row(root.list, root.index); }
+    accessible-checkable: root.selectable;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        if root.selectable {
+            DetailState.select-row(root.index, false, false);
+        } else {
+            Pages.play-row(root.list, root.index);
+        }
+    }
 
     init => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
@@ -572,8 +583,24 @@ export component TrackTableRow inherits Rectangle {
     }
 
     ta := TouchArea {
-        double-clicked => { Pages.play-row(root.list, root.index); }
+        property <bool> control-click;
+        property <bool> shift-click;
+        clicked => {
+            if root.selectable {
+                kf.focus();
+                DetailState.select-row(root.index, self.control-click, self.shift-click);
+            }
+        }
+        double-clicked => {
+            if !root.selectable || (!self.control-click && !self.shift-click) {
+                Pages.play-row(root.list, root.index);
+            }
+        }
         pointer-event(e) => {
+            if root.selectable && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.control-click = e.modifiers.control;
+                self.shift-click = e.modifiers.shift;
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
                 Pages.row-menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -736,6 +763,16 @@ export component TrackTableRow inherits Rectangle {
             }
         }
         other(e) => {
+            if root.selectable {
+                if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                    DetailState.select-all();
+                    return accept;
+                }
+                if e.text == Key.Delete && DetailState.local {
+                    DetailState.delete-selection();
+                    return accept;
+                }
+            }
             if !e.modifiers.control && !e.modifiers.alt && (e.text == "l" || e.text == "L") {
                 Pages.row-like(root.list, root.index);
                 return accept;

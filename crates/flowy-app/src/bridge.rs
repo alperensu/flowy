@@ -15,7 +15,7 @@ use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 
 use crate::images::{DEFAULT_ACCENT, ImageKind, ImageLoader, ImageResult};
-use crate::{AppState, AppWindow, NowPlayingView, Page, QueueItem, SidebarItem, Theme};
+use crate::{AppState, AppWindow, NowPlayingView, NowState, Page, QueueItem, SidebarItem, Theme};
 
 /// Süre metni: `"3:05"`, bir saat ve üstünde `"1:02:03"`.
 pub fn format_ms(ms: u64) -> SharedString {
@@ -269,8 +269,30 @@ impl Default for ShellPrefs {
     }
 }
 
+/// Kapak zemini kapalıyken tam ekran sözler için istenen bulanık zeminin boyutu.
+const FULLSCREEN_BG_PX: u32 = 400;
+
 /// UI iş parçacığındaki köprü durumu.
+struct UndoToast {
+    until: Instant,
+    text: String,
+    action: Box<dyn FnOnce()>,
+    /// Queue revision the toast's undo is valid for (queue undo toasts only).
+    queue_revision: Option<u64>,
+    /// Queue removal operation this toast undoes.
+    queue_op: Option<u64>,
+}
+
 pub struct Shell {
+    queue_selection: crate::selection::Selection,
+    queue_size: usize,
+    queue_revision: u64,
+    queue_tracks: Vec<Track>,
+    queue_manual: usize,
+    /// Gönderilmiş toplu silmelerin işlem kimlikleri. "Geri al" yalnız çekirdeğin o işlem için
+    /// `QueueRemoved` onayıyla gösterilir; `QueueRemoveRejected` kimliği atar.
+    pending_queue_ops: std::collections::HashSet<u64>,
+    next_queue_op: u64,
     ui: slint::Weak<AppWindow>,
     pub handle: Option<ControllerHandle>,
     track: Option<Track>,
@@ -279,6 +301,8 @@ pub struct Shell {
     images: Option<ImageLoader>,
     muted_volume: f32,
     toast_seq: u64,
+    undo_toasts: Vec<UndoToast>,
+    lyrics_previous_fullscreen: bool,
     sleep_deadline: Option<Instant>,
     sleep_timer: slint::Timer,
     bg_has_image: bool,
@@ -331,6 +355,13 @@ pub fn post(f: impl FnOnce(&mut Shell) + Send + 'static) {
 impl Shell {
     pub fn install(ui: &AppWindow) {
         let shell = Shell {
+            queue_selection: Default::default(),
+            queue_size: 0,
+            queue_revision: 0,
+            queue_tracks: Vec::new(),
+            queue_manual: 0,
+            pending_queue_ops: std::collections::HashSet::new(),
+            next_queue_op: 0,
             ui: ui.as_weak(),
             handle: None,
             track: None,
@@ -339,6 +370,8 @@ impl Shell {
             images: None,
             muted_volume: 0.6,
             toast_seq: 0,
+            undo_toasts: Vec::new(),
+            lyrics_previous_fullscreen: false,
             sleep_deadline: None,
             sleep_timer: slint::Timer::default(),
             bg_has_image: false,
@@ -490,9 +523,136 @@ impl Shell {
         });
     }
 
+    pub fn show_undo_toast(&mut self, text: &str, undo: impl FnOnce() + 'static) {
+        let duration = Duration::from_secs(6);
+        self.undo_toasts.push(UndoToast {
+            until: Instant::now() + duration,
+            text: text.to_string(),
+            action: Box::new(undo),
+            queue_revision: None,
+            queue_op: None,
+        });
+        self.publish_undo_toast();
+        slint::Timer::single_shot(duration, || with_shell(Self::publish_undo_toast));
+    }
+
+    fn publish_undo_toast(&mut self) {
+        let now = Instant::now();
+        self.undo_toasts.retain(|toast| now < toast.until);
+        self.state(|s| {
+            if let Some(toast) = self.undo_toasts.last() {
+                s.set_toast_undo_text(toast.text.as_str().into());
+            }
+            s.set_toast_undo_shown(!self.undo_toasts.is_empty());
+        });
+    }
+
+    pub fn undo_toast(&mut self) {
+        if let Some(toast) = self.undo_toasts.pop() {
+            self.publish_undo_toast();
+            if Instant::now() < toast.until {
+                (toast.action)();
+            }
+        }
+    }
+
+    fn publish_queue_selection(&self) {
+        self.state(|s| {
+            s.set_queue_selected(ModelRc::new(VecModel::from(
+                self.queue_selection.mask(self.queue_size),
+            )));
+            s.set_queue_selected_count(self.queue_selection.rows().len() as i32);
+        });
+    }
+
+    pub fn select_queue_row(&mut self, index: usize, ctrl: bool, shift: bool) {
+        self.queue_selection
+            .click(index, self.queue_size, ctrl, shift);
+        self.publish_queue_selection();
+    }
+
+    pub fn select_all_queue(&mut self) {
+        self.queue_selection.select_all(self.queue_size);
+        self.publish_queue_selection();
+    }
+
+    pub fn clear_queue_selection(&mut self) {
+        self.queue_selection.clear();
+        self.publish_queue_selection();
+    }
+
+    pub fn delete_queue_selection(&mut self, fallback: usize) {
+        let mut indices: Vec<_> = self.queue_selection.rows().iter().copied().collect();
+        if indices.is_empty() && fallback < self.queue_size {
+            indices.push(fallback);
+        }
+        if let Some(&first) = indices.first() {
+            let remaining = self.queue_size - indices.len();
+            if let Some(ui) = self.ui.upgrade() {
+                if remaining == 0 {
+                    self.state(|s| s.invoke_restore_focus());
+                } else {
+                    let pages = ui.global::<crate::Pages>();
+                    pages.invoke_defer_focus("queue".into(), first.min(remaining - 1) as i32);
+                }
+            }
+            let revision = self.queue_revision;
+            self.next_queue_op += 1;
+            let op_id = self.next_queue_op;
+            self.pending_queue_ops.insert(op_id);
+            self.send(AppCommand::RemoveUpcomingGroup {
+                op_id,
+                revision,
+                indices,
+            });
+        }
+    }
+
+    pub fn move_queue_selection(&self, from: usize, to: usize) {
+        let indices = if self.queue_selection.rows().contains(&from) {
+            self.queue_selection.rows().iter().copied().collect()
+        } else {
+            vec![from]
+        };
+        self.send(AppCommand::MoveUpcomingGroup {
+            revision: self.queue_revision,
+            indices,
+            from,
+            to,
+        });
+    }
+
+    pub fn set_lyrics_fullscreen(&mut self, on: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let now = ui.global::<NowState>();
+        if now.get_fullscreen() == on || (on && self.track.is_none()) {
+            return;
+        }
+        if on {
+            self.lyrics_previous_fullscreen = ui.window().is_fullscreen();
+            let px = self.prefs.background_px.unwrap_or(FULLSCREEN_BG_PX);
+            if now.get_fullscreen_background().size().width == 0
+                && let (Some(track), Some(loader)) = (&self.track, &self.images)
+                && let Some(bg) = track.best_thumbnail(px)
+            {
+                loader.request(&self.key, &bg.url, ImageKind::Background(px));
+            }
+            self.state(|s| s.set_queue_open(false));
+        }
+        now.set_fullscreen(on);
+        ui.window()
+            .set_fullscreen(on || self.lyrics_previous_fullscreen);
+        if !on {
+            self.state(|s| s.invoke_restore_focus());
+        }
+    }
+
     // --- Yönlendirme ---
 
-    fn apply_route(&self, going_back: bool) {
+    fn apply_route(&mut self, going_back: bool) {
+        if self.nav.current().0 != Page::NowPlaying {
+            self.set_lyrics_fullscreen(false);
+        }
         let (page, id) = self.nav.current();
         let back = self.nav.can_go_back();
         self.state(|s| {
@@ -638,7 +798,23 @@ impl Shell {
                     }
                 });
             }
-            CoreEvent::QueueChanged { tracks, manual } => {
+            CoreEvent::QueueChanged {
+                tracks,
+                manual,
+                revision,
+            } => {
+                self.queue_size = tracks.len();
+                self.queue_revision = revision;
+                // A newer queue state makes an older queue undo toast obsolete.
+                let before = self.undo_toasts.len();
+                self.undo_toasts
+                    .retain(|t| t.queue_revision.is_none_or(|r| r == revision));
+                if self.undo_toasts.len() != before {
+                    self.publish_undo_toast();
+                }
+                self.queue_manual = manual.min(tracks.len());
+                self.queue_tracks = tracks.clone();
+                self.clear_queue_selection();
                 let items: Vec<QueueItem> = tracks
                     .iter()
                     .map(|t| QueueItem {
@@ -650,9 +826,36 @@ impl Shell {
                     .collect();
                 let manual = manual.min(items.len());
                 self.state(|s| {
+                    s.set_queue_model_tick(s.get_queue_model_tick().wrapping_add(1));
                     s.set_queue(ModelRc::new(VecModel::from(items)));
                     s.set_queue_manual(manual as i32);
                 });
+            }
+            CoreEvent::QueueRemoved { op_id, count } => {
+                if self.pending_queue_ops.remove(&op_id) && count > 0 {
+                    let text = if count == 1 {
+                        "1 şarkı kuyruktan çıkarıldı".to_string()
+                    } else {
+                        format!("{count} şarkı kuyruktan çıkarıldı")
+                    };
+                    let handle = self.handle.clone();
+                    self.show_undo_toast(&text, move || {
+                        if let Some(h) = handle {
+                            h.send(AppCommand::RestoreUpcomingGroup { op_id });
+                        }
+                    });
+                    let revision = self.queue_revision;
+                    if let Some(toast) = self.undo_toasts.last_mut() {
+                        toast.queue_revision = Some(revision);
+                        toast.queue_op = Some(op_id);
+                    }
+                }
+            }
+            CoreEvent::QueueRemoveRejected { op_id } => {
+                self.pending_queue_ops.remove(&op_id);
+                // The undo is gone; drop its toast, if still shown.
+                self.undo_toasts.retain(|t| t.queue_op != Some(op_id));
+                self.publish_undo_toast();
             }
             CoreEvent::LikedChanged { key, liked } => {
                 self.state(|s| {
@@ -702,15 +905,23 @@ impl Shell {
         if !changed {
             return;
         }
+        let fullscreen = self.ui.upgrade().is_some_and(|ui| {
+            let now = ui.global::<NowState>();
+            now.set_fullscreen_background(Image::default());
+            now.get_fullscreen()
+        });
         self.position_throttle.reset();
         self.position_second = Some(0);
         match np.track.as_ref() {
-            Some(t) => self.request_images(&key, t),
-            None => self.clear_images(),
+            Some(t) => self.request_images(&key, t, fullscreen),
+            None => {
+                self.set_lyrics_fullscreen(false);
+                self.clear_images();
+            }
         }
     }
 
-    fn request_images(&mut self, key: &str, t: &Track) {
+    fn request_images(&mut self, key: &str, t: &Track, fullscreen: bool) {
         let Some(loader) = &self.images else { return };
         // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
         self.state(|s| s.set_has_cover(false));
@@ -725,6 +936,9 @@ impl Shell {
                     loader.request(key, &bg.url, ImageKind::Background(px));
                     self.bg_expected = true;
                 } else {
+                    if fullscreen && let Some(bg) = t.best_thumbnail(FULLSCREEN_BG_PX) {
+                        loader.request(key, &bg.url, ImageKind::Background(FULLSCREEN_BG_PX));
+                    }
                     self.bg_has_image = false;
                     self.bg_pending = None;
                     self.bg_expected = false;
@@ -758,6 +972,7 @@ impl Shell {
         }
         if let ImageKind::Background(px) = res.kind
             && self.prefs.background_px != Some(px)
+            && px != FULLSCREEN_BG_PX
         {
             return;
         }
@@ -767,18 +982,27 @@ impl Shell {
             // Alınamadı: önceki şarkının vurgusu/zemini yerine varsayılanlar.
             match res.kind {
                 ImageKind::Cover => self.offer_accent(&res.key, DEFAULT_ACCENT),
-                ImageKind::Background(_) => {
+                ImageKind::Background(px) if self.prefs.background_px == Some(px) => {
                     self.bg_has_image = false;
                     s.set_has_bg(false);
                     self.release_accent();
                 }
+                // Yalnız tam ekran sözler için istenen zemin: kapak zemini etkilenmez.
+                ImageKind::Background(_) => {}
             }
             return;
         };
         let img = Image::from_rgba8(buf);
         match res.kind {
             ImageKind::Cover => self.show_cover(res.key, img, res.accent),
-            ImageKind::Background(_) => self.show_background(res.key, img),
+            ImageKind::Background(px) => {
+                // Tam ekran sözlerin zemini kapak zemini kapalıyken de istenir.
+                ui.global::<NowState>()
+                    .set_fullscreen_background(img.clone());
+                if self.prefs.background_px == Some(px) {
+                    self.show_background(res.key, img);
+                }
+            }
         }
     }
 

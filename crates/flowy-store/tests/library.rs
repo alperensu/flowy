@@ -53,6 +53,35 @@ fn playlist_lifecycle() {
 }
 
 #[test]
+fn playlist_batch_edits_are_atomic_and_undo_preserves_insertion_order() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("Yol", None).unwrap();
+    s.add_to_playlist(id, &[track("a"), track("a"), track("b")])
+        .unwrap();
+    let original = s.playlist_entries(id).unwrap();
+    let snapshot: Vec<_> = original.iter().map(|e| e.position).collect();
+    assert!(
+        s.remove_playlist_entries(id, &[snapshot[1], 99], None)
+            .is_err()
+    );
+    assert_eq!(s.playlist_entries(id).unwrap(), original);
+
+    let removed = s
+        .remove_playlist_entries(id, &snapshot[1..], Some(&snapshot))
+        .unwrap();
+    assert!(
+        s.remove_playlist_entries(id, &snapshot[..1], Some(&snapshot))
+            .is_err()
+    );
+    s.add_to_playlist(id, &[track("c")]).unwrap();
+    s.restore_playlist_entries(id, &removed).unwrap();
+    let restored = s.playlist_entries(id).unwrap();
+    assert_eq!(restored[..3], original);
+    assert_eq!(restored[3].track.id, "c");
+    assert!(restored[3].position > original[2].position);
+}
+
+#[test]
 fn folders_and_sorting() {
     let t = Arc::new(AtomicI64::new(100));
     let clock = t.clone();

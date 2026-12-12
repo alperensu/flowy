@@ -49,6 +49,25 @@ pub enum AppCommand {
     SetSleepTimer(Option<SleepTimer>),
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
+    /// Removes rows of the queue as of `revision`; `op_id` (chosen by the caller) names the
+    /// operation in the [`CoreEvent::QueueRemoved`] / [`CoreEvent::QueueRemoveRejected`] reply.
+    RemoveUpcomingGroup {
+        op_id: u64,
+        revision: u64,
+        indices: Vec<usize>,
+    },
+    /// Undoes the confirmed `RemoveUpcomingGroup` named `op_id`, putting the rows back at their
+    /// old positions. Only while the queue is exactly as the removal left it (no other change
+    /// and no track change); otherwise `QueueRemoveRejected` is sent. Single use.
+    RestoreUpcomingGroup {
+        op_id: u64,
+    },
+    MoveUpcomingGroup {
+        revision: u64,
+        indices: Vec<usize>,
+        from: usize,
+        to: usize,
+    },
     ClearUpcoming,
     /// Replies with the user's real queue (during a preview: the saved one), or `None` when
     /// nothing is queued. Used to save the queue on exit.
@@ -134,6 +153,18 @@ pub enum CoreEvent {
     QueueChanged {
         tracks: Vec<Track>,
         manual: usize,
+        revision: u64,
+    },
+    /// The `RemoveUpcomingGroup` named `op_id` was applied and removed `count` rows; it can
+    /// be undone once with `RestoreUpcomingGroup`.
+    QueueRemoved {
+        op_id: u64,
+        count: usize,
+    },
+    /// The `RemoveUpcomingGroup` named `op_id` changed nothing, or its undo is no longer
+    /// possible (the queue changed since).
+    QueueRemoveRejected {
+        op_id: u64,
     },
     Lyrics(Option<Lyrics>),
     LikedChanged {

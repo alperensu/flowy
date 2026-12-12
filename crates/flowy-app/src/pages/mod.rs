@@ -8,6 +8,8 @@ pub mod detail;
 pub mod home;
 pub mod import;
 pub mod library;
+mod lyrics;
+mod playlist;
 pub mod search;
 pub mod settings;
 

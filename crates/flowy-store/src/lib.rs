@@ -20,7 +20,7 @@ pub use audio_cache::{
 };
 pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use images::ImageCache;
-pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind};
+pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind, PlaylistEntry};
 pub use listening::{
     COUNTED_LISTEN_MS, EndedReason, ImportStats, ListenArtist, ListenEvent, MIN_LISTEN_MS,
     RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET, local_utc_offset_min, unix_now_ms,

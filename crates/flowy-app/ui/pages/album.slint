@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page } from "../state.slint";
-import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton } from "../components/page_parts.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
@@ -137,6 +137,46 @@ export component DetailHeader inherits Rectangle {
     }
 }
 
+component LocalPlaylistActions inherits VerticalLayout {
+    spacing: Theme.sp-8;
+    padding-bottom: Theme.sp-8;
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.sp-8;
+        Text {
+            text: "Sırala";
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        for field[i] in ["Eklenme tarihi", "Ad", "Sanatçı", "Albüm", "Süre"]: Chip {
+            text: field;
+            selected: DetailState.sort-field == i;
+            clicked => { DetailState.change-sort(i, DetailState.sort-descending); }
+        }
+        Chip {
+            text: DetailState.sort-descending ? "↓ Azalan" : "↑ Artan";
+            clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.sp-12;
+        Chip {
+            text: "Yinelenenleri bul";
+            clicked => { DetailState.find-duplicates(); }
+        }
+        if DetailState.selected-count > 0: Text {
+            text: DetailState.selected-count + " şarkı seçili";
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
     in property <string> empty-title: "Bu listede şarkı yok";
@@ -164,6 +204,7 @@ export component TrackListPage inherits Rectangle {
         DetailHeader {
             compact: root.compact;
         }
+        if DetailState.local: LocalPlaylistActions {}
         EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/music.svg");
@@ -187,6 +228,7 @@ export component TrackListPage inherits Rectangle {
             if i == 0: DetailHeader {
                 compact: root.compact;
             }
+            if i == 0 && DetailState.local: LocalPlaylistActions {}
             if i == 0: TableHeader {
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
@@ -197,6 +239,8 @@ export component TrackListPage inherits Rectangle {
                 list: "detail";
                 index: i;
                 count: DetailState.tracks.length;
+                selectable: DetailState.selectable;
+                selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }

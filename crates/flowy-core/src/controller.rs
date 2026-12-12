@@ -1,7 +1,7 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,6 +27,8 @@ use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SleepState, SleepTimer};
 use crate::state::{AppCommand, CoreEvent, NowPlaying, PreloadMode};
 
+/// Bulk queue removals that stay undoable.
+const MAX_QUEUE_UNDOS: usize = 8;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Resolve timeout once the connection is known to be down (also bounds a recheck).
 const OFFLINE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -145,6 +147,10 @@ enum Internal {
 }
 
 pub struct Controller {
+    queue_revision: u64,
+    /// Applied bulk removals that can still be undone: `(op_id, `Queue::revision` right after
+    /// the removal, rows)`. An undo applies only if that revision is still current.
+    queue_undos: VecDeque<(u64, u64, Vec<crate::queue::RemovedUpcoming>)>,
     queue: Queue,
     sink: Arc<dyn AudioSink>,
     meta: Arc<dyn MetadataProvider>,
@@ -419,6 +425,8 @@ impl Controller {
             d
         });
         let core = Controller {
+            queue_revision: 0,
+            queue_undos: VecDeque::new(),
             queue: Queue::new(),
             sink,
             meta,
@@ -563,10 +571,12 @@ impl Controller {
         }));
     }
 
-    fn emit_queue(&self) {
+    fn emit_queue(&mut self) {
+        self.queue_revision = self.queue_revision.wrapping_add(1);
         self.emit(CoreEvent::QueueChanged {
             tracks: self.queue.upcoming(),
             manual: self.queue.manual_len(),
+            revision: self.queue_revision,
         });
     }
 
@@ -678,6 +688,7 @@ impl Controller {
                 self.start_radio(seed)
             }
             AppCommand::Preview(t) => {
+                self.queue_undos.clear();
                 if self.preview.is_none() {
                     self.preview = Some(PreviewSnapshot {
                         queue: self.queue.clone(),
@@ -732,6 +743,55 @@ impl Controller {
             AppCommand::MoveUpcoming(from, to) => {
                 self.queue.move_upcoming(from, to);
                 self.queue_mutated();
+            }
+            AppCommand::RemoveUpcomingGroup {
+                op_id,
+                revision,
+                indices,
+            } => {
+                let items = if revision == self.queue_revision {
+                    self.queue.describe_removal(&indices)
+                } else {
+                    Vec::new()
+                };
+                if items.is_empty() {
+                    self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                } else {
+                    self.queue.remove_upcoming_group(&indices);
+                    self.queue_mutated();
+                    self.queue_undos
+                        .push_back((op_id, self.queue.revision(), items.clone()));
+                    while self.queue_undos.len() > MAX_QUEUE_UNDOS {
+                        self.queue_undos.pop_front();
+                    }
+                    self.emit(CoreEvent::QueueRemoved {
+                        op_id,
+                        count: items.len(),
+                    });
+                }
+            }
+            AppCommand::RestoreUpcomingGroup { op_id } => {
+                if let Some(at) = self.queue_undos.iter().position(|u| u.0 == op_id)
+                    && let Some((_, after, items)) = self.queue_undos.remove(at)
+                {
+                    // Single use; only valid while nothing at all changed since the removal.
+                    if self.queue.undo_removal(&items, after) {
+                        self.queue_mutated();
+                    } else {
+                        self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                    }
+                }
+            }
+            AppCommand::MoveUpcomingGroup {
+                revision,
+                indices,
+                from,
+                to,
+            } => {
+                if revision == self.queue_revision {
+                    self.queue.move_upcoming_group(&indices, from, to);
+                    self.queue_mutated();
+                }
             }
             AppCommand::ClearUpcoming => {
                 self.queue.clear_upcoming();
@@ -805,7 +865,10 @@ impl Controller {
         self.radio_epoch += 1;
         self.skips = 0;
         self.sink.send(PlayerCommand::Stop);
+        self.queue_undos.clear();
+        let floor = self.queue.next_entry_id();
         self.queue = snap.queue;
+        self.queue.raise_entry_id_floor(floor);
         self.restored_awaiting_play = snap.restored_awaiting_play;
         let Some(track) = self.queue.current().cloned() else {
             self.listen = None;
