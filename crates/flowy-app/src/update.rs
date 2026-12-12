@@ -1,0 +1,763 @@
+//! Otomatik güncelleme: arka plan işçisi, Ayarlar → Güncellemeler köprüsü ve
+//! durumdan metne saf eşleme.
+//!
+//! Açılış sırası (update-report.md): `main` başında `apply_pending_update_and_exit`,
+//! sonra bu modülün işçisi `Updater::new` → `resume_pending` →
+//! `cleanup_stale_downloads` → önbellek → denetim. Her şey ayrı bir iş
+//! parçacığında çalışır; arayüz iş parçacığı hiçbir ağ ya da dosya işini beklemez.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use flowy_store::Store;
+use flowy_update::policy::{SETTING_CACHE, SETTING_CHECK_FAILURES, SETTING_LAST_CHECK};
+use flowy_update::{
+    CancelToken, CheckOutcome, DownloadEvent, InstallKind, InstallerUi, LaunchedInstaller,
+    UpdateError, UpdateInfo, UpdatePolicy, Updater, VerifiedInstaller,
+};
+use slint::ComponentHandle;
+
+use crate::{AppWindow, UpdateState, warn};
+
+/// `bool`, varsayılan açık: yeni sürümü kendiliğinden denetle ve indir.
+pub const AUTO_KEY: &str = "update.auto";
+/// Arayüzde gösterilen sürüm notlarının en fazla karakter sayısı.
+pub const NOTES_MAX_CHARS: usize = 600;
+/// Zamanlama denetimi aralığı; asıl sıklığı `UpdatePolicy` belirler (6 sa, hata sonrası geri çekilme).
+const TICK: Duration = Duration::from_secs(15 * 60);
+/// Gizli bayrak (yalnız geliştirme derlemesi): `--demo-update <durum>` ekran görüntüsü için
+/// durumu gösterir, ağa çıkmaz.
+pub const DEMO_FLAG: &str = "--demo-update";
+
+const PORTABLE_TEXT: &str =
+    "Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir.";
+
+/// Güncelleyicinin bu kopyada ne yapabildiği.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Kurulu kopya: denetler, indirir, kurar.
+    Installed,
+    /// Taşınabilir kopya: yalnız denetler.
+    Portable,
+    /// Derlemede gerçek imza anahtarı yok: hiçbir şey yapılmaz.
+    NotConfigured,
+}
+
+/// Ayarlar sayfasındaki durum satırı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Checking,
+    UpToDate,
+    /// GitHub'da yayımlanmış kararlı sürüm yok (ya da depo henüz yok).
+    NoRelease,
+    /// Etiket var, kurulum dosyası henüz yüklenmemiş.
+    NotYetAvailable(String),
+    /// Sürüm yakın zamanda kurulamadı; bir süre önerilmez.
+    Deferred(String),
+    /// Taşınabilir kopya: yeni sürüm var ama burada kurulmaz.
+    PortableNewer(String),
+    Downloading {
+        version: String,
+        percent: u8,
+    },
+    Verifying(String),
+    Ready(String),
+    InstallOnExit(String),
+    Launching(String),
+    NotConfigured,
+    /// Kullanıcıya gösterilecek (sabit, Türkçe) hata metni.
+    Failed(String),
+}
+
+/// Durum satırı metni.
+pub fn status_text(s: &Status) -> String {
+    match s {
+        Status::Idle => "Henüz denetlenmedi.".into(),
+        Status::Checking => "Denetleniyor…".into(),
+        Status::UpToDate => "Güncelsin.".into(),
+        Status::NoRelease => "Güncelsin. GitHub'da henüz yayımlanmış bir sürüm yok.".into(),
+        Status::NotYetAvailable(v) => {
+            format!("{v} yayımlanıyor; kurulum dosyası henüz hazır değil. Sonra yeniden denenecek.")
+        }
+        Status::Deferred(v) => {
+            format!("{v} yakın zamanda kurulamadı; bir süre sonra yeniden denenecek.")
+        }
+        Status::PortableNewer(v) => format!("Yeni sürüm var: {v}."),
+        Status::Downloading { version, percent } => format!("{version} indiriliyor %{percent}"),
+        Status::Verifying(v) => format!("{v} doğrulanıyor…"),
+        Status::Ready(v) => format!("{v} kurulmaya hazır."),
+        Status::InstallOnExit(v) => format!("{v}, Flowy kapanınca kurulacak."),
+        Status::Launching(v) => format!("{v} kuruluyor; Flowy yeniden açılacak."),
+        Status::NotConfigured => "Bu derlemede otomatik güncelleme yapılandırılmadı.".into(),
+        Status::Failed(t) => t.clone(),
+    }
+}
+
+/// Kipin açıklaması (Ayarlar'daki ilk satırın alt metni).
+pub fn mode_hint(m: Mode) -> &'static str {
+    match m {
+        Mode::Installed => {
+            "Yeni sürüm arka planda indirilir, imzası doğrulanır; kurmadan önce sorulur."
+        }
+        Mode::Portable => PORTABLE_TEXT,
+        Mode::NotConfigured => "Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz.",
+    }
+}
+
+/// Hatanın kullanıcı metni. Ağ ve sunucu ayrıntısı (adres, reqwest iletisi) arayüze
+/// çıkmaz; yalnız `warn` kaydına yazılır.
+pub fn error_text(e: &UpdateError) -> String {
+    match e {
+        UpdateError::Network(_) => {
+            "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek.".into()
+        }
+        UpdateError::RateLimited { .. } => {
+            "GitHub şu an çok fazla istek alıyor; daha sonra yeniden denenecek.".into()
+        }
+        UpdateError::HttpStatus(code) => {
+            format!("Güncelleme bilgisi alınamadı (HTTP {code}); daha sonra yeniden denenecek.")
+        }
+        UpdateError::InvalidMetadata(_) => {
+            "Sürüm bilgisi okunamadı; daha sonra yeniden denenecek.".into()
+        }
+        UpdateError::DisallowedUrl(_) => {
+            "Güncelleme izin verilmeyen bir adresten geldi; reddedildi.".into()
+        }
+        UpdateError::InstallerMissing(_) => {
+            "Sürümde Windows kurulum dosyası bulunamadı.".into()
+        }
+        UpdateError::Io(_) => "Güncelleme dosyası diske yazılamadı.".into(),
+        UpdateError::Launch(_) => "Kurulum başlatılamadı.".into(),
+        // Geri kalanların metni sabit ve Türkçe (flowy-update/src/error.rs).
+        other => other.to_string(),
+    }
+}
+
+/// Sürüm notları: düz metin (flowy-update bağlantıları zaten temizler), baştaki ve
+/// sondaki boşluk atılır, en fazla [`NOTES_MAX_CHARS`] karakter.
+pub fn notes_text(notes: &str) -> String {
+    let t = notes.trim();
+    match t.char_indices().nth(NOTES_MAX_CHARS) {
+        Some((i, _)) => format!("{}…", t[..i].trim_end()),
+        None => t.to_string(),
+    }
+}
+
+/// `update.auto` (varsayılan açık).
+pub fn load_auto(st: &Store) -> bool {
+    st.get(AUTO_KEY).unwrap_or(true)
+}
+
+/// Kalıcı zamanlama durumu; `auto` hem denetimi hem indirmeyi yönetir.
+pub fn load_policy(st: &Store, auto: bool) -> UpdatePolicy {
+    UpdatePolicy {
+        auto_check: auto,
+        auto_download: auto,
+        last_check_unix: st.get(SETTING_LAST_CHECK),
+        failed_checks: st.get(SETTING_CHECK_FAILURES).unwrap_or(0),
+        ..UpdatePolicy::default()
+    }
+}
+
+/// Son denetim zamanı ve ardışık hata sayısı.
+pub fn save_policy(st: &Store, p: &UpdatePolicy) -> anyhow::Result<()> {
+    if let Some(t) = p.last_check_unix {
+        st.set(SETTING_LAST_CHECK, &t)?;
+    }
+    st.set(SETTING_CHECK_FAILURES, &p.failed_checks)
+}
+
+/// Güncelleme klasörü: `FLOWY_DATA_DIR` verilmişse o, yoksa `%LOCALAPPDATA%\Flowy`.
+/// `apply_pending_update_and_exit` ve `Updater::new` aynı klasörü almalı.
+pub fn update_dir(override_dir: Option<PathBuf>, local: &Path) -> PathBuf {
+    override_dir.unwrap_or_else(|| local.join("Flowy"))
+}
+
+/// Arayüze yansıyan görünüm (saf; testlerde doğrulanır).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    pub status: String,
+    pub hint: &'static str,
+    pub busy: bool,
+    pub ready: bool,
+    pub on_exit: bool,
+}
+
+pub fn view(status: &Status, mode: Mode, has_pending: bool, on_exit: bool) -> View {
+    let busy = matches!(
+        status,
+        Status::Checking | Status::Downloading { .. } | Status::Verifying(_) | Status::Launching(_)
+    );
+    View {
+        status: status_text(status),
+        hint: mode_hint(mode),
+        busy,
+        ready: mode == Mode::Installed && has_pending && !matches!(status, Status::Launching(_)),
+        on_exit,
+    }
+}
+
+// --- Paylaşılan durum ---
+
+enum Cmd {
+    CheckNow,
+    SetAuto(bool),
+}
+
+struct Shared {
+    tx: Sender<Cmd>,
+    pending: Mutex<Option<VerifiedInstaller>>,
+    launched: Mutex<Option<LaunchedInstaller>>,
+    on_exit: AtomicBool,
+    cancel: CancelToken,
+    mode: Mutex<Mode>,
+    status: Mutex<Status>,
+    notes: Mutex<String>,
+    /// Ekran görüntüsü kipi: işçi yok, düğmeler bir şey yapmaz.
+    demo: bool,
+}
+
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+thread_local! {
+    static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Durumu kaydeder ve arayüze yansıtır (herhangi bir iş parçacığından).
+fn publish(status: Status, banner: Option<bool>) {
+    let Some(sh) = SHARED.get() else { return };
+    *lock(&sh.status) = status.clone();
+    let mode = *lock(&sh.mode);
+    let demo_ready = sh.demo && matches!(status, Status::Ready(_));
+    let has_pending = demo_ready || lock(&sh.pending).is_some();
+    let v = view(
+        &status,
+        mode,
+        has_pending,
+        sh.on_exit.load(Ordering::SeqCst),
+    );
+    let notes = lock(&sh.notes).clone();
+    let banner_version = match &status {
+        Status::Ready(v) => Some(v.clone()),
+        _ => None,
+    };
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) else {
+            return;
+        };
+        let s = ui.global::<UpdateState>();
+        s.set_status(v.status.into());
+        s.set_hint(v.hint.into());
+        s.set_busy(v.busy);
+        s.set_ready(v.ready);
+        s.set_on_exit(v.on_exit);
+        s.set_portable(mode == Mode::Portable);
+        s.set_configured(mode != Mode::NotConfigured);
+        s.set_notes(notes.into());
+        if let Some(b) = banner {
+            if let Some(ver) = banner_version {
+                s.set_banner_version(ver.into());
+            }
+            s.set_banner(b && v.ready);
+        }
+        if !v.ready {
+            s.set_banner(false);
+        }
+    });
+}
+
+fn set_notes(n: &str) {
+    if let Some(sh) = SHARED.get() {
+        *lock(&sh.notes) = notes_text(n);
+    }
+}
+
+/// Arayüzü bağlar ve işçiyi başlatır. `ui` iş parçacığından bir kez çağrılır.
+pub fn start(ui: &AppWindow, store: Store, data_dir: PathBuf) {
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    let auto = load_auto(&store);
+    let demo = demo_state();
+    let (tx, rx) = unbounded();
+    let shared = Shared {
+        tx,
+        pending: Mutex::new(None),
+        launched: Mutex::new(None),
+        on_exit: AtomicBool::new(false),
+        cancel: CancelToken::new(),
+        mode: Mutex::new(Mode::Installed),
+        status: Mutex::new(Status::Idle),
+        notes: Mutex::new(String::new()),
+        demo: demo.is_some(),
+    };
+    if SHARED.set(shared).is_err() {
+        return;
+    }
+    let s = ui.global::<UpdateState>();
+    s.set_auto(auto);
+    s.set_status(status_text(&Status::Idle).into());
+    s.set_hint(mode_hint(Mode::Installed).into());
+    wire(ui, store.clone());
+
+    if let Some((mode, status, notes)) = demo {
+        let sh = SHARED.get().expect("az önce kuruldu");
+        *lock(&sh.mode) = mode;
+        set_notes(notes);
+        publish(status, Some(true));
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("flowy-update".into())
+        .spawn(move || worker(store, data_dir, rx, auto));
+}
+
+fn wire(ui: &AppWindow, store: Store) {
+    let s = ui.global::<UpdateState>();
+    s.on_set_auto(move |on| {
+        if let Some(ui) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) {
+            ui.global::<UpdateState>().set_auto(on);
+        }
+        if let Some(sh) = SHARED.get() {
+            if sh.demo {
+                return;
+            }
+            let _ = sh.tx.send(Cmd::SetAuto(on));
+        } else if let Err(e) = store.set(AUTO_KEY, &on) {
+            warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
+        }
+    });
+    s.on_check(|| {
+        let Some(sh) = SHARED.get() else { return };
+        if sh.demo {
+            return;
+        }
+        let _ = sh.tx.send(Cmd::CheckNow);
+    });
+    s.on_install_now(install_now);
+    s.on_install_on_exit(|| {
+        let Some(sh) = SHARED.get() else { return };
+        if sh.demo {
+            return;
+        }
+        let version = lock(&sh.pending).as_ref().map(|i| i.version().to_string());
+        if let Some(v) = version {
+            sh.on_exit.store(true, Ordering::SeqCst);
+            publish(Status::InstallOnExit(v), Some(false));
+        }
+    });
+    s.on_dismiss_banner(|| {
+        if let Some(ui) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) {
+            ui.global::<UpdateState>().set_banner(false);
+        }
+    });
+}
+
+/// "Şimdi kur ve yeniden başlat": yardımcıyı arka planda başlatır; başarılıysa uygulama
+/// kapanır (yardımcı kurulumdan sonra Flowy'yi yeniden açar), değilse kurulum geri saklanır.
+fn install_now() {
+    let Some(sh) = SHARED.get() else { return };
+    if sh.demo {
+        return;
+    }
+    // Kilit, `publish` (aynı kilidi alır) çağrılmadan önce bırakılsın.
+    let taken = lock(&sh.pending).take();
+    let Some(inst) = taken else {
+        publish(
+            Status::Failed("Kurulum dosyası bulunamadı; yeniden denetle.".into()),
+            None,
+        );
+        return;
+    };
+    let version = inst.version().to_string();
+    publish(Status::Launching(version.clone()), Some(false));
+    let _ = std::thread::Builder::new()
+        .name("flowy-update-launch".into())
+        .spawn(
+            move || match inst.launch_after_exit(InstallerUi::Passive, true) {
+                Ok(launched) => {
+                    *lock(&sh.launched) = Some(launched);
+                    let _ = slint::invoke_from_event_loop(|| {
+                        let _ = slint::quit_event_loop();
+                    });
+                }
+                Err(e) => {
+                    warn(format!("kurulum başlatılamadı: {}", e.error));
+                    let text = error_text(&e.error);
+                    *lock(&sh.pending) = Some(e.installer);
+                    publish(Status::Failed(text), None);
+                }
+            },
+        );
+}
+
+/// Kapanışın ilk adımı: süren indirmeyi keser.
+pub fn begin_shutdown() {
+    if let Some(sh) = SHARED.get() {
+        sh.cancel.cancel();
+    }
+}
+
+/// Kapanışın son adımı (çekirdek kapandıktan sonra): "Kapatınca kur" seçildiyse yardımcıyı
+/// başlatır. Dönüşten sonra süreç hemen çıkmalı (`EXIT_DEADLINE`).
+pub fn finish_shutdown() {
+    let Some(sh) = SHARED.get() else { return };
+    if sh.demo || lock(&sh.launched).is_some() {
+        return;
+    }
+    if !sh.on_exit.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(inst) = lock(&sh.pending).take() else {
+        return;
+    };
+    match inst.launch_after_exit(InstallerUi::Passive, false) {
+        Ok(launched) => *lock(&sh.launched) = Some(launched),
+        Err(e) => warn(format!("kapanışta kurulum başlatılamadı: {}", e.error)),
+    }
+}
+
+// --- İşçi ---
+
+fn worker(store: Store, data_dir: PathBuf, rx: Receiver<Cmd>, auto: bool) {
+    let Some(sh) = SHARED.get() else { return };
+    if !flowy_update::signing_key_configured() {
+        *lock(&sh.mode) = Mode::NotConfigured;
+        publish(Status::NotConfigured, None);
+        return idle(&store, &rx, Status::NotConfigured);
+    }
+    let updater = match Updater::new(env!("CARGO_PKG_VERSION"), &data_dir) {
+        Ok(u) => u,
+        Err(e) => {
+            warn(format!("güncelleyici başlatılamadı: {e}"));
+            let st = Status::Failed(error_text(&e));
+            publish(st.clone(), None);
+            return idle(&store, &rx, st);
+        }
+    };
+    let portable = updater.install_kind() == InstallKind::Portable;
+    *lock(&sh.mode) = if portable {
+        Mode::Portable
+    } else {
+        Mode::Installed
+    };
+    // Taşınabilir kopya güncelleme durumunu yazmaz: zamanlama yalnız bellekte.
+    let mut policy = if portable {
+        UpdatePolicy {
+            auto_check: auto,
+            auto_download: auto,
+            ..UpdatePolicy::default()
+        }
+    } else {
+        load_policy(&store, auto)
+    };
+    publish(Status::Idle, None);
+
+    if !portable {
+        match updater.resume_pending() {
+            Ok(Some(inst)) => {
+                let v = inst.version().to_string();
+                *lock(&sh.pending) = Some(inst);
+                publish(Status::Ready(v), Some(true));
+            }
+            Ok(None) => {}
+            Err(e) => warn(format!("bekleyen güncelleme okunamadı: {e}")),
+        }
+        flowy_update::cleanup_stale_downloads(&data_dir);
+        if let Some(c) = store.get::<String>(SETTING_CACHE) {
+            updater.restore_cache(&c);
+        }
+    }
+
+    let mut at_startup = true;
+    loop {
+        if policy.should_check(now_unix(), at_startup) && !holding_installer() {
+            run_check(&updater, &store, &mut policy, portable, false);
+        }
+        at_startup = false;
+        match rx.recv_timeout(TICK) {
+            Ok(Cmd::CheckNow) => run_check(&updater, &store, &mut policy, portable, true),
+            Ok(Cmd::SetAuto(on)) => {
+                policy.auto_check = on;
+                policy.auto_download = on;
+                if let Err(e) = store.set(AUTO_KEY, &on) {
+                    warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Güncelleyici kullanılamıyorsa yalnız ayarı kaydeder ve "Şimdi denetle"ye aynı durumu gösterir.
+fn idle(store: &Store, rx: &Receiver<Cmd>, status: Status) {
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            Cmd::CheckNow => publish(status.clone(), None),
+            Cmd::SetAuto(on) => {
+                if let Err(e) = store.set(AUTO_KEY, &on) {
+                    warn(format!("ayar kaydedilemedi ({AUTO_KEY}): {e:#}"));
+                }
+            }
+        }
+    }
+}
+
+/// İndirilmiş bir kurulum bekliyor ya da başlatıldı: yeni denetim gerekmez.
+fn holding_installer() -> bool {
+    SHARED
+        .get()
+        .is_some_and(|sh| lock(&sh.pending).is_some() || lock(&sh.launched).is_some())
+}
+
+fn run_check(
+    updater: &Updater,
+    store: &Store,
+    policy: &mut UpdatePolicy,
+    portable: bool,
+    manual: bool,
+) {
+    let Some(sh) = SHARED.get() else { return };
+    if sh.cancel.is_cancelled() {
+        return;
+    }
+    if holding_installer() {
+        // Hazır kurulum varken yeniden denetleme; mevcut durumu yinele.
+        let st = lock(&sh.status).clone();
+        publish(st, None);
+        return;
+    }
+    publish(Status::Checking, None);
+    let result = updater.check();
+    policy.record_check(now_unix(), result.is_ok());
+    if !portable {
+        if let Err(e) = save_policy(store, policy) {
+            warn(format!("güncelleme zamanı kaydedilemedi: {e:#}"));
+        }
+        if let Some(c) = updater.cache_snapshot()
+            && let Err(e) = store.set(SETTING_CACHE, &c)
+        {
+            warn(format!("güncelleme önbelleği kaydedilemedi: {e:#}"));
+        }
+    }
+    let status = match result {
+        Ok(CheckOutcome::UpToDate { latest: Some(_) }) => Status::UpToDate,
+        Ok(CheckOutcome::UpToDate { latest: None }) => Status::NoRelease,
+        Ok(CheckOutcome::NotYetAvailable { version }) => {
+            Status::NotYetAvailable(version.to_string())
+        }
+        Ok(CheckOutcome::Deferred { version, .. }) => Status::Deferred(version.to_string()),
+        Ok(CheckOutcome::Available(info)) => {
+            set_notes(&info.notes);
+            if portable {
+                Status::PortableNewer(info.version.to_string())
+            } else {
+                // Otomatik açıkken ya da kullanıcı "Şimdi denetle" dediğinde indirilir;
+                // otomatik kapalıyken kendiliğinden denetim zaten yapılmaz.
+                debug_assert!(policy.auto_download || manual);
+                return download(updater, &info);
+            }
+        }
+        Err(UpdateError::KeyNotConfigured) => Status::NotConfigured,
+        Err(e) => {
+            warn(format!("güncelleme denetimi başarısız: {e}"));
+            Status::Failed(error_text(&e))
+        }
+    };
+    publish(status, None);
+}
+
+fn download(updater: &Updater, info: &UpdateInfo) {
+    let Some(sh) = SHARED.get() else { return };
+    let version = info.version.to_string();
+    let mut last = u8::MAX;
+    let result = updater.download(info, &sh.cancel, |ev| match ev {
+        DownloadEvent::Downloading { downloaded, total } => {
+            let percent = downloaded
+                .saturating_mul(100)
+                .checked_div(total)
+                .map_or(0, |p| p.min(100) as u8);
+            if percent != last {
+                last = percent;
+                publish(
+                    Status::Downloading {
+                        version: version.clone(),
+                        percent,
+                    },
+                    None,
+                );
+            }
+        }
+        DownloadEvent::Verifying => publish(Status::Verifying(version.clone()), None),
+    });
+    match result {
+        Ok(inst) => {
+            *lock(&sh.pending) = Some(inst);
+            publish(Status::Ready(version), Some(true));
+        }
+        Err(UpdateError::Cancelled) => {}
+        Err(e) => {
+            warn(format!("güncelleme indirilemedi: {e}"));
+            publish(Status::Failed(error_text(&e)), None);
+        }
+    }
+}
+
+// --- Ekran görüntüsü kipi ---
+
+/// `--demo-update <ad>`: ağa çıkmadan bir durumu gösterir (yalnız ekran görüntüsü için).
+fn demo_state() -> Option<(Mode, Status, &'static str)> {
+    // Yalnız geliştirme derlemesinde; dağıtımda yok sayılır.
+    if cfg!(not(debug_assertions)) {
+        return None;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let name = args
+        .iter()
+        .position(|a| a == DEMO_FLAG)
+        .and_then(|i| args.get(i + 1))?;
+    const NOTES: &str = "Bu bir örnek sürüm notudur (ekran görüntüsü kipi).\n\n- Arama daha hızlı\n- Ayarlar'a Güncellemeler bölümü eklendi";
+    let v = "0.2.0".to_string();
+    Some(match name.as_str() {
+        "downloading" => (
+            Mode::Installed,
+            Status::Downloading {
+                version: v,
+                percent: 42,
+            },
+            "",
+        ),
+        "ready" => (Mode::Installed, Status::Ready(v), NOTES),
+        "portable" => (Mode::Portable, Status::PortableNewer(v), NOTES),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_texts_are_turkish_and_formatted() {
+        assert_eq!(status_text(&Status::Checking), "Denetleniyor…");
+        assert_eq!(status_text(&Status::UpToDate), "Güncelsin.");
+        assert!(status_text(&Status::NoRelease).starts_with("Güncelsin."));
+        assert_eq!(
+            status_text(&Status::Downloading {
+                version: "1.2.3".into(),
+                percent: 7
+            }),
+            "1.2.3 indiriliyor %7"
+        );
+        assert_eq!(
+            status_text(&Status::Ready("1.2.3".into())),
+            "1.2.3 kurulmaya hazır."
+        );
+        assert_eq!(status_text(&Status::Failed("x".into())), "x");
+        assert_eq!(mode_hint(Mode::Portable), PORTABLE_TEXT);
+    }
+
+    #[test]
+    fn errors_hide_server_detail() {
+        let net = error_text(&UpdateError::Network(
+            "error sending request for url (https://api.github.com/...)".into(),
+        ));
+        assert!(!net.contains("http") && !net.contains("request"));
+        let meta = error_text(&UpdateError::InvalidMetadata(
+            "expected value at line 1".into(),
+        ));
+        assert!(!meta.contains("line"));
+        assert!(error_text(&UpdateError::HttpStatus(502)).contains("HTTP 502"));
+        let rl = error_text(&UpdateError::RateLimited {
+            reset_unix: None,
+            retry_after_secs: None,
+        });
+        assert!(rl.contains("daha sonra"));
+        assert_eq!(
+            error_text(&UpdateError::PortableUnsupported),
+            UpdateError::PortableUnsupported.to_string()
+        );
+    }
+
+    #[test]
+    fn notes_are_capped_by_chars() {
+        assert_eq!(notes_text("  merhaba \n"), "merhaba");
+        let long = "ş".repeat(NOTES_MAX_CHARS + 50);
+        let out = notes_text(&long);
+        assert_eq!(out.chars().count(), NOTES_MAX_CHARS + 1);
+        assert!(out.ends_with('…'));
+        let exact = "a".repeat(NOTES_MAX_CHARS);
+        assert_eq!(notes_text(&exact), exact);
+    }
+
+    #[test]
+    fn view_flags() {
+        let v = view(&Status::Checking, Mode::Installed, false, false);
+        assert!(v.busy && !v.ready);
+        let v = view(&Status::Ready("1.0.1".into()), Mode::Installed, true, false);
+        assert!(!v.busy && v.ready);
+        // Taşınabilir ya da yapılandırılmamış kopyada kurulum düğmesi yok.
+        let v = view(&Status::Ready("1.0.1".into()), Mode::Portable, true, false);
+        assert!(!v.ready);
+        let v = view(
+            &Status::Launching("1.0.1".into()),
+            Mode::Installed,
+            true,
+            false,
+        );
+        assert!(v.busy && !v.ready);
+        // Kurulum hatasında kurulum geri saklanır: düğmeler kalır.
+        let v = view(&Status::Failed("x".into()), Mode::Installed, true, false);
+        assert!(v.ready && !v.busy);
+        assert_eq!(
+            view(&Status::Idle, Mode::NotConfigured, false, false).hint,
+            mode_hint(Mode::NotConfigured)
+        );
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let st = Store::open_in_memory().unwrap();
+        assert!(load_auto(&st), "varsayılan açık");
+        st.set(AUTO_KEY, &false).unwrap();
+        assert!(!load_auto(&st));
+        let p = load_policy(&st, false);
+        assert!(!p.auto_check && !p.auto_download);
+        assert_eq!(p.last_check_unix, None);
+        assert_eq!(p.failed_checks, 0);
+
+        let mut p = load_policy(&st, true);
+        p.record_check(1_000, false);
+        p.record_check(2_000, false);
+        save_policy(&st, &p).unwrap();
+        let back = load_policy(&st, true);
+        assert_eq!(back.last_check_unix, Some(2_000));
+        assert_eq!(back.failed_checks, 2);
+        assert!(back.auto_check && back.auto_download);
+    }
+
+    #[test]
+    fn update_dir_follows_override() {
+        let local = PathBuf::from("L:/local");
+        assert_eq!(update_dir(None, &local), PathBuf::from("L:/local/Flowy"));
+        assert_eq!(
+            update_dir(Some(PathBuf::from("X:/tmp/f")), &local),
+            PathBuf::from("X:/tmp/f")
+        );
+    }
+}

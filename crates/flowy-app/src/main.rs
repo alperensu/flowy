@@ -2,9 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use flowy_app::backend::{self, FALLBACK_TOAST, SOFTWARE_FALLBACK_FLAG};
 use flowy_app::bridge::{self, Shell, post, with_shell};
 use flowy_app::images::ImageLoader;
@@ -39,6 +40,73 @@ fn resolve_dirs() -> DataDirs {
     )
 }
 
+/// Güncelleme klasörü (`%LOCALAPPDATA%\Flowy` ya da `FLOWY_DATA_DIR`); yardımcı ve
+/// güncelleyici aynı klasörü kullanmalı.
+fn resolve_update_dir() -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    flowy_app::update::update_dir(
+        std::env::var_os("FLOWY_DATA_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        &local,
+    )
+}
+
+/// DLL'ler yalnız System32'den ve açıkça eklenen klasörlerden yüklensin; çalışma klasörüne
+/// (ör. güncelleme yardımcısının `updates/run-*` klasörü) bırakılan DLL'ler aranmasın.
+#[cfg(windows)]
+fn harden_dll_search() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS, SetDefaultDllDirectories,
+    };
+    // SAFETY: yalnız bayrak alan, süreç genelindeki DLL arama sırasını daraltan çağrı.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+    }
+}
+
+/// Dağıtım derlemesinde panik iletisi (üçüncü taraf `unwrap` metni, sunucu yanıtı) kayda
+/// yazılmaz; yalnız konum yazılır.
+#[cfg(not(debug_assertions))]
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "?".into());
+        warn(format!("beklenmeyen hata ({at})"));
+    }));
+}
+
+/// Kapanışta çekirdeğin bitmesi (dinleme kaydı yazılır) için en fazla beklenen süre.
+const CORE_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// Son başlatılan çekirdeğin olay pompası bitince kopan kanal.
+static CORE_DONE: Mutex<Option<Receiver<()>>> = Mutex::new(None);
+
+/// Çekirdeğe `Shutdown` gönderir ve olay pompası boşalana kadar (sınırlı) bekler.
+fn shutdown_core() {
+    let mut handle = None;
+    with_shell(|sh| handle = sh.handle.take());
+    let Some(handle) = handle else { return };
+    handle.send(AppCommand::Shutdown);
+    let done = CORE_DONE.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(done) = done
+        && let Err(RecvTimeoutError::Timeout) = done.recv_timeout(CORE_SHUTDOWN_WAIT)
+    {
+        warn("çekirdek zamanında kapanmadı");
+    }
+}
+
+/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, sonra (seçildiyse) kurulumu başlat.
+fn on_exit() {
+    flowy_app::update::begin_shutdown();
+    shutdown_core();
+    flowy_app::update::finish_shutdown();
+}
+
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
 fn spawn_store_worker(store: Store) -> Sender<StoreJob> {
     let (tx, rx) = unbounded::<StoreJob>();
@@ -71,6 +139,10 @@ fn persist<T: serde::Serialize + Send + 'static>(
 
 /// `--demo-play "sorgu"`: gerçek arama + gerçek çalma (ölçüm ve ekran görüntüsü için).
 fn demo_query() -> Option<String> {
+    // Yalnız geliştirme derlemesinde: dağıtımda gizli bayraklar yok sayılır.
+    if cfg!(not(debug_assertions)) {
+        return None;
+    }
     let args: Vec<String> = std::env::args().collect();
     args.iter()
         .position(|a| a == "--demo-play")
@@ -154,12 +226,14 @@ fn start_core(store: Store, volume: f32, ytmusic_dir: PathBuf) {
                 let yt = yt.clone();
                 meta.spawn(async move { demo_play(yt, handle, &q).await });
             }
-            // Olay pompası: her olay UI iş parçacığında uygulanır.
+            let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(0);
+            *CORE_DONE.lock().unwrap_or_else(|p| p.into_inner()) = Some(done_rx);
+            // Olay pompası: her olay UI iş parçacığında uygulanır. Olay döngüsü bittiyse
+            // (kapanış) olaylar atılır, çekirdek kapanana kadar kanal boşaltılır.
             while let Ok(ev) = events.recv() {
-                if slint::invoke_from_event_loop(move || with_shell(|sh| sh.apply(ev))).is_err() {
-                    break;
-                }
+                let _ = slint::invoke_from_event_loop(move || with_shell(|sh| sh.apply(ev)));
             }
+            drop(done_tx);
         });
 }
 
@@ -237,6 +311,10 @@ const DEMO_QUERY_DELAY: std::time::Duration = std::time::Duration::from_secs(4);
 /// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar.
 fn apply_demo_route(ui: &AppWindow) {
     use flowy_app::Page;
+    // Yalnız geliştirme derlemesinde: dağıtımda gizli bayraklar yok sayılır.
+    if cfg!(not(debug_assertions)) {
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     let Some(spec) = args
         .iter()
@@ -303,6 +381,18 @@ fn relaunch_software() -> bool {
 }
 
 fn main() {
+    #[cfg(windows)]
+    harden_dll_search();
+    #[cfg(not(debug_assertions))]
+    install_panic_hook();
+    // `--apply-update` ile başlatıldıysa güncellemeyi uygular ve çıkar; yoksa hemen döner.
+    let update_dir = resolve_update_dir();
+    flowy_update::apply_pending_update_and_exit(
+        std::env::args_os(),
+        env!("CARGO_PKG_VERSION"),
+        &update_dir,
+    );
+
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
     let dirs = resolve_dirs();
 
@@ -378,6 +468,7 @@ fn main() {
     wire_callbacks(&ui, &store_tx);
     PagesCtl::install(&ui, store_tx.clone(), dirs.images.clone());
     with_pages(|p| p.set_thumbs(thumbs));
+    flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
         let (pinned, lists) = bridge::load_sidebar(st);
@@ -414,7 +505,9 @@ fn main() {
         }
     });
 
-    if let Err(e) = ui.run() {
+    let run = ui.run();
+    on_exit();
+    if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));
         if !light && relaunch_software() {
             return;

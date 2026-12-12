@@ -360,3 +360,23 @@ export global SettingsState {
     callback clear-cache();
     callback clear-history();
 }
+
+// Ayarlar → Güncellemeler ve "Yeni sürüm hazır" bildirimi (Rust: src/update.rs).
+export global UpdateState {
+    in-out property <bool> auto: true;
+    in-out property <string> status;
+    in-out property <string> hint;
+    in-out property <bool> busy;
+    in-out property <bool> ready;
+    in-out property <bool> on-exit;
+    in-out property <bool> portable;
+    in-out property <bool> configured: true;
+    in-out property <string> notes;
+    in-out property <bool> banner;
+    in-out property <string> banner-version;
+    callback set-auto(bool);
+    callback check();
+    callback install-now();
+    callback install-on-exit();
+    callback dismiss-banner();
+}

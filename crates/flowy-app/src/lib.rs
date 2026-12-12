@@ -7,6 +7,7 @@ pub mod bridge;
 pub mod images;
 pub mod meta;
 pub mod pages;
+pub mod update;
 pub mod window;
 
 /// Ayar anahtarları (`Store::get`/`set`).

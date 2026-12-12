@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "../theme.slint";
-import { SettingsState, AppState } from "../state.slint";
+import { SettingsState, AppState, UpdateState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -351,6 +351,74 @@ export component SettingsPage inherits Rectangle {
                             text: "Temizle";
                             clicked => { SettingsState.clear-cache(); }
                         }
+                    }
+                }
+            }
+
+            Section {
+                title: "Güncellemeler";
+                Row {
+                    label: "Yüklü sürüm: " + SettingsState.version;
+                    hint: UpdateState.hint;
+                    if UpdateState.configured: PillButton {
+                        y: (parent.height - self.height) / 2;
+                        text: UpdateState.busy ? "Denetleniyor…" : "Şimdi denetle";
+                        clicked => {
+                            if !UpdateState.busy {
+                                UpdateState.check();
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                Row {
+                    label: "Otomatik güncelle";
+                    hint: UpdateState.portable ? "Açıkken yeni sürüm olup olmadığı arada bir denetlenir." : "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.";
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        label: "Otomatik güncelle";
+                        on: UpdateState.auto;
+                        toggled(v) => { UpdateState.set-auto(v); }
+                    }
+                }
+                Divider { }
+                Row {
+                    label: "Durum";
+                    hint: UpdateState.status;
+                }
+                if UpdateState.notes != "": Divider { }
+                if UpdateState.notes != "": VerticalLayout {
+                    padding-top: Theme.sp-12;
+                    padding-bottom: Theme.sp-12;
+                    spacing: Theme.sp-4;
+                    Text {
+                        text: "Sürüm notları";
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    // Düz metin; bağlantılar güncelleyicide zaten silinir, burada tıklanamaz.
+                    Text {
+                        text: UpdateState.notes;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                }
+                if UpdateState.ready: Divider { }
+                if UpdateState.ready: HorizontalLayout {
+                    padding-top: Theme.sp-12;
+                    padding-bottom: Theme.sp-12;
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    PillButton {
+                        text: "Şimdi kur ve yeniden başlat";
+                        primary: true;
+                        clicked => { UpdateState.install-now(); }
+                    }
+                    if !UpdateState.on-exit: PillButton {
+                        text: "Kapatınca kur";
+                        clicked => { UpdateState.install-on-exit(); }
                     }
                 }
             }

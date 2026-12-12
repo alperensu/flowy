@@ -1554,6 +1554,7 @@ dependencies = [
  "flowy-lrclib",
  "flowy-plugin-api",
  "flowy-store",
+ "flowy-update",
  "flowy-ytmusic",
  "image",
  "serde",

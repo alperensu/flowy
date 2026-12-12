@@ -20,6 +20,7 @@ flowy-core = { path = "../flowy-core" }
 flowy-lrclib = { path = "../flowy-lrclib" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
+flowy-update = { path = "../flowy-update" }
 flowy-ytmusic = { path = "../flowy-ytmusic" }
 image.workspace = true
 serde.workspace = true
@@ -29,8 +30,8 @@ tokio.workspace = true
 window-vibrancy.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# Yalnız yerel tarih (GetLocalTime) için; sürüm kilit dosyasındaki mevcut sürüm.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+# Yerel tarih (GetLocalTime) ve DLL arama yolu sertleştirmesi (SetDefaultDllDirectories).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 
 [build-dependencies]
 slint-build.workspace = true
