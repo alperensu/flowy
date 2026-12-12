@@ -154,28 +154,34 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if NowState.chords-enabled: HorizontalLayout {
-        y: 0;
-        spacing: Theme.sp-4;
-        for t[i] in ["Sözler", "Enstrüman"]: Chip {
-            text: t;
-            selected: NowState.panel-tab == i;
-            clicked => { NowState.panel-tab = i; }
-        }
-    }
-
     if root.chords-tab: ChordsView {
         y: 42px;
         height: root.height - self.y;
         large: root.large;
     }
 
-    HorizontalLayout {
+    // Üst şerit: sekmeler kalan genişliği alır, tam ekran düğmesi kendi genişliğinde kalır;
+    // tek yerleşimde oldukları için üst üste binemezler.
+    header := HorizontalLayout {
         y: 0;
         width: root.width;
-        alignment: end;
+        height: 36px;
+        spacing: Theme.sp-8;
+        if NowState.chords-enabled: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.sp-4;
+            for t[i] in ["Sözler", "Enstrüman"]: Chip {
+                text: t;
+                horizontal-stretch: 1;
+                selected: NowState.panel-tab == i;
+                clicked => { NowState.panel-tab = i; }
+            }
+        }
+        if !NowState.chords-enabled: Rectangle { horizontal-stretch: 1; }
         PillButton {
-            text: root.large ? "Tam ekrandan çık" : "Tam ekran sözler";
+            horizontal-stretch: 0;
+            text: root.large ? (root.width < 480px ? "Küçült" : "Tam ekrandan çık") : (root.width < 480px ? "Tam ekran" : "Tam ekran sözler");
+            accessible-label: root.large ? "Tam ekrandan çık" : "Tam ekran sözler";
             clicked => { NowState.set-fullscreen(!root.large); }
         }
     }

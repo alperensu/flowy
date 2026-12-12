@@ -126,6 +126,8 @@ export component Chip inherits Rectangle {
 
     label := Text {
         text: root.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
         font-size: Theme.fs-13;
         font-weight: root.selected ? 600 : 400;
         color: root.selected ? Theme.bg : Theme.text;

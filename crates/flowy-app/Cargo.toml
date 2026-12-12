@@ -49,7 +49,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 slint-build.workspace = true
 
 [dev-dependencies]
-slint = { workspace = true, features = ["renderer-software"] }
+slint = { workspace = true, features = ["renderer-software", "software-renderer-systemfonts"] }
 i-slint-backend-testing = "=1.19.1"
 
 [target.'cfg(windows)'.build-dependencies]

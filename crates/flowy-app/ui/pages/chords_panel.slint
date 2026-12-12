@@ -1,8 +1,9 @@
 import { Theme, Motion } from "../theme.slint";
 import { NowState } from "../state.slint";
-import { Chip, ActionButton } from "../components/page_parts.slint";
+import { Chip } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
+import { KeyFocus } from "../components/focus.slint";
 
 // Sözler panelinin "Enstrüman" sekmesi: akor şeridi, akor diyagramı, enstrüman seçici,
 // transpoze ve kapo. Akorlar çalan şarkının sesinden otomatik çıkarılır (Rust: src/pages/chords_ui.rs).
@@ -51,8 +52,9 @@ component FretDiagram inherits Rectangle {
     property <length> bw: 120px;
     property <length> y0: 34px;
     property <length> rh: 28px;
+    // Yükseklik içerikten türer: işaret satırı + 5 perde + alt not payı.
     width: 180px;
-    height: 34px + 5 * 28px + 26px;
+    height: root.y0 + 5 * root.rh + 26px;
 
     for i in root.n: Rectangle {
         x: root.x0 + i * root.bw / max(1, root.n - 1) - 0.5px;
@@ -105,6 +107,42 @@ component FretDiagram inherits Rectangle {
         font-size: Theme.fs-12;
         color: Theme.text-2;
         horizontal-alignment: center;
+    }
+}
+
+// Transpoze ve kapo için kompakt, simetrik yuvarlak düğme; simge tam ortada.
+component StepButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: !root.enabled ? #ffffff08 : (ta.has-hover ? Theme.pressed : #ffffff0f);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: Theme.fs-15;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
     }
 }
 
@@ -228,6 +266,7 @@ export component ChordsView inherits Rectangle {
     if NowState.chords-state == 2: AutoFlickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
+            alignment: start;
             padding-top: Theme.sp-8;
             padding-bottom: Theme.sp-24;
             spacing: Theme.sp-12;
@@ -261,32 +300,39 @@ export component ChordsView inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
+            // Çizim satırı: yükseklik çizimin kendi yüksekliğinden gelir. Akor adı solda, sağda aynı
+            // genişlikte boş sütun var; çizim ortada kalır.
+            diagram-row := HorizontalLayout {
                 alignment: center;
-                height: 140px * (root.large ? 1.4 : 1.0);
+                spacing: Theme.sp-8;
                 if NowState.chord-has-diagram: VerticalLayout {
+                    width: 48px;
                     alignment: center;
-                    spacing: Theme.sp-4;
+                    // Adı perde ızgarasının hizasına oturt (işaret satırı ve alt payı hariç).
+                    padding-top: NowState.chord-instrument == 2 ? 0px : 34px;
+                    padding-bottom: NowState.chord-instrument == 2 ? 0px : 26px;
                     Text {
                         text: NowState.chord-name;
                         font-family: Theme.font-display;
                         font-size: Theme.fs-20;
                         font-weight: 700;
                         color: Theme.text;
-                        horizontal-alignment: center;
+                        horizontal-alignment: right;
                     }
                 }
                 if NowState.chord-has-diagram && NowState.chord-instrument != 2: FretDiagram { }
                 if NowState.chord-has-diagram && NowState.chord-instrument == 2: PianoDiagram { }
+                if NowState.chord-has-diagram: Rectangle { width: 48px; }
                 if !NowState.chord-has-diagram: Text {
                     text: "Bu bölümde akor yok";
                     font-size: Theme.fs-15;
                     color: Theme.text-2;
                     vertical-alignment: center;
+                    min-height: 60px;
                 }
             }
 
-            HorizontalLayout {
+            transpose-row := HorizontalLayout {
                 alignment: center;
                 spacing: Theme.sp-8;
                 Text {
@@ -295,7 +341,7 @@ export component ChordsView inherits Rectangle {
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
-                ActionButton {
+                StepButton {
                     text: "−";
                     accessible-label: "Yarım ses aşağı";
                     clicked => { NowState.adjust-transpose(-1); }
@@ -309,7 +355,7 @@ export component ChordsView inherits Rectangle {
                     vertical-alignment: center;
                     width: max(36px, self.preferred-width);
                 }
-                ActionButton {
+                StepButton {
                     text: "+";
                     accessible-label: "Yarım ses yukarı";
                     clicked => { NowState.adjust-transpose(1); }
@@ -342,7 +388,7 @@ export component ChordsView inherits Rectangle {
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
-                ActionButton {
+                StepButton {
                     text: "−";
                     accessible-label: "Kapoyu bir perde aşağı";
                     enabled: NowState.chord-capo > 0;
@@ -357,7 +403,7 @@ export component ChordsView inherits Rectangle {
                     vertical-alignment: center;
                     width: max(44px, self.preferred-width);
                 }
-                ActionButton {
+                StepButton {
                     text: "+";
                     accessible-label: "Kapoyu bir perde yukarı";
                     enabled: NowState.chord-capo < 7;
