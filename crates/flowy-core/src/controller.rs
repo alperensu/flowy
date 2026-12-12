@@ -1291,7 +1291,8 @@ impl Controller {
                     && track_key(&track) == k
                     && let Some(m) = self.media.clone()
                 {
-                    m.invalidate(&key.provider, &key.track_id, &key.stem());
+                    // Only a corrupt file is dropped; an unreadable one stays on disk.
+                    m.playback_failed(&key.provider, &key.track_id, &key.stem());
                     self.load_gen += 1;
                     self.engine_ready = false;
                     let at = self.position_ms;

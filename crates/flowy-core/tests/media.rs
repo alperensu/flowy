@@ -769,3 +769,69 @@ fn unclear_failures_of_one_track_or_after_a_real_answer_do_not_mark_offline() {
             if key.track_id == "z" && !stream.url.is_empty())
     });
 }
+
+/// Holds `path` open with no sharing: every other open fails (an injected I/O error).
+#[cfg(windows)]
+fn lock_file(path: &std::path::Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_downloaded_file_is_skipped_never_dropped_or_requeued() {
+    let r = rig();
+    r.cache_track("p", &[3u8; 2000]);
+    let t = track("p");
+    r.handle.send(AppCommand::DownloadTrack(t.clone()));
+    r.wait_event("done", |e| {
+        matches!(e, CoreEvent::DownloadChanged(u) if u.track.id == "p" && u.state == DownloadState::Done)
+    });
+    let stem = CacheKey::new("fake", "p", "140").stem();
+    let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
+    let lock = lock_file(&path);
+    assert!(r.media.lookup(&t).is_none(), "skipped this time");
+    std::thread::sleep(Duration::from_millis(200));
+    drop(lock);
+    assert!(path.exists());
+    let row = r.store.audio_cache_get(&stem).unwrap();
+    assert!(row.pinned && row.complete);
+    assert_eq!(
+        r.store.download_get("fake", "p").unwrap().state,
+        DownloadState::Done
+    );
+    assert!(r.media.lookup(&t).is_some(), "readable again: used again");
+}
+
+#[cfg(windows)]
+#[test]
+fn playback_error_on_an_unreadable_file_keeps_it_and_plays_from_network() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.play(&["a"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    let stem = CacheKey::new("fake", "a", "140").stem();
+    let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
+    let lock = lock_file(&path);
+    r.player
+        .send(PlayerEvent::Error("read failed".into()))
+        .unwrap();
+    // Played from the network; the unreadable file is not used this session.
+    let st = stem.clone();
+    r.sink.wait_for("network load of a", move |c| match c {
+        PlayerCommand::Load { stream, .. } => stream.url.contains("/a."),
+        PlayerCommand::LoadCached { stream, key, .. } => {
+            stream.url.contains("/a.") && key.stem() != st
+        }
+        _ => false,
+    });
+    drop(lock);
+    assert!(path.exists());
+    assert!(r.store.audio_cache_get(&stem).is_some());
+}

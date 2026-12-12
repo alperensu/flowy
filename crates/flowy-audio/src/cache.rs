@@ -197,13 +197,47 @@ impl AudioCache {
     }
 
     /// True if the complete file of `stem` starts like an audio container (MP4 `ftyp` box or
-    /// WebM/EBML header). A file that does not is corrupt and must not be played from disk.
+    /// WebM/EBML header).
     pub fn looks_valid(&self, stem: &str) -> bool {
+        self.check_header(stem) == FileCheck::Valid
+    }
+
+    /// Checks the complete file of `stem`: its length must be `expected` and it must start
+    /// like an audio container. Only [`FileCheck::Corrupt`] (the file is missing, or was read
+    /// and is wrong) justifies dropping it; an I/O error is [`FileCheck::Unavailable`].
+    pub fn check_complete(&self, stem: &str, expected: u64) -> FileCheck {
+        let p = self.path(stem, "m4a");
+        match is_link(&p) {
+            Ok(false) => {}
+            _ => return FileCheck::Unavailable,
+        }
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_file() && m.len() == expected => self.check_header(stem),
+            Ok(_) => FileCheck::Corrupt,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => FileCheck::Corrupt,
+            Err(_) => FileCheck::Unavailable,
+        }
+    }
+
+    fn check_header(&self, stem: &str) -> FileCheck {
         let mut head = [0u8; 8];
-        let ok = open_plain(&self.path(stem, "m4a"), OpenOptions::new().read(true))
-            .and_then(|mut f| f.read_exact(&mut head))
-            .is_ok();
-        ok && (&head[4..8] == b"ftyp" || head[..4] == [0x1A, 0x45, 0xDF, 0xA3])
+        let read = open_plain(&self.path(stem, "m4a"), OpenOptions::new().read(true))
+            .and_then(|mut f| f.read_exact(&mut head));
+        match read {
+            Ok(()) if &head[4..8] == b"ftyp" || head[..4] == [0x1A, 0x45, 0xDF, 0xA3] => {
+                FileCheck::Valid
+            }
+            Ok(()) => FileCheck::Corrupt,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::NotFound
+                ) =>
+            {
+                FileCheck::Corrupt
+            }
+            Err(_) => FileCheck::Unavailable,
+        }
     }
 
     /// Stems with a live entry handle (playing, prefetching, downloading).
@@ -265,6 +299,16 @@ impl AudioCache {
     pub fn take_disk_full(&self) -> bool {
         self.disk_full.swap(false, Ordering::Relaxed)
     }
+}
+
+/// Result of checking a complete cache file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileCheck {
+    Valid,
+    /// Missing, wrong length or not an audio container (read successfully).
+    Corrupt,
+    /// Could not be checked (locked, offline cloud file, permission, link): left alone.
+    Unavailable,
 }
 
 struct EntryState {

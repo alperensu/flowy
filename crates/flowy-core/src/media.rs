@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use flowy_audio::cache::{AudioCache, CacheKey, CacheListener};
+use flowy_audio::cache::{AudioCache, CacheKey, CacheListener, FileCheck};
 use flowy_plugin_api::{AudioCodec, AudioStream, Track};
 use flowy_store::{
     CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheUsage,
@@ -166,6 +166,9 @@ pub struct MediaCache {
     /// Corrupt complete files that could not be deleted yet (in use): never played from disk
     /// again in this session.
     bad: Mutex<HashSet<String>>,
+    /// Files that could not be read (I/O error) after a playback error: played from the
+    /// network without the cache for this session, never deleted.
+    skipped: Mutex<HashSet<String>>,
     requeue_hook: OnceLock<RequeueHook>,
 }
 
@@ -183,6 +186,7 @@ impl MediaCache {
             store,
             cache,
             bad: Mutex::new(HashSet::new()),
+            skipped: Mutex::new(HashSet::new()),
             requeue_hook: OnceLock::new(),
         });
         m.reconcile();
@@ -296,6 +300,14 @@ impl MediaCache {
     /// False while `stem` holds a corrupt file that is still open: it must then be played and
     /// downloaded without the cache. Retries the deletion first.
     pub fn usable(&self, stem: &str) -> bool {
+        if self
+            .skipped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(stem)
+        {
+            return false;
+        }
         let mut bad = self.bad.lock().unwrap_or_else(|e| e.into_inner());
         if !bad.contains(stem) {
             return true;
@@ -328,17 +340,56 @@ impl MediaCache {
             );
             return None;
         }
-        if self.cache.complete_len(&row.stem) != Some(row.bytes)
-            || !self.cache.looks_valid(&row.stem)
+        if self
+            .skipped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&row.stem)
         {
-            self.invalidate(&row.provider, &row.track_id, &row.stem);
             return None;
+        }
+        match self.cache.check_complete(&row.stem, row.bytes) {
+            FileCheck::Valid => {}
+            FileCheck::Corrupt => {
+                self.invalidate(&row.provider, &row.track_id, &row.stem);
+                return None;
+            }
+            FileCheck::Unavailable => {
+                // Not readable right now: skip it this time, never delete or re-queue.
+                eprintln!(
+                    "[uyarı] flowy: önbellek dosyası okunamadı, ağdan çalınacak: {}",
+                    row.stem
+                );
+                return None;
+            }
         }
         Some(CacheHit {
             key,
             bytes: row.bytes,
             loudness_db: row.loudness_db,
         })
+    }
+
+    /// After a playback error on a file served from disk: drops it if it is corrupt (or
+    /// decoded wrong despite a valid header); if it cannot be read, leaves it on disk and
+    /// keeps it out of use for this session. True if it was dropped.
+    pub fn playback_failed(&self, provider: &str, track_id: &str, stem: &str) -> bool {
+        let Some(bytes) = self.store.audio_cache_get(stem).map(|r| r.bytes) else {
+            return false;
+        };
+        match self.cache.check_complete(stem, bytes) {
+            FileCheck::Unavailable => {
+                self.skipped
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(stem.to_string());
+                false
+            }
+            FileCheck::Valid | FileCheck::Corrupt => {
+                self.invalidate(provider, track_id, stem);
+                true
+            }
+        }
     }
 
     /// Records a play served from the cache.

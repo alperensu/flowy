@@ -478,3 +478,31 @@ fn only_junction_and_symlink_tags_count_as_links() {
     assert!(!is_link_tag(0x8000_0013)); // dedup
     assert!(!is_link_tag(0x8000_0017)); // WOF compressed
 }
+
+#[cfg(windows)]
+#[test]
+fn locked_file_is_unavailable_not_corrupt() {
+    use flowy_audio::cache::FileCheck;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let stem = key("lock").stem();
+    let path = dir.path().join(format!("{stem}.m4a"));
+    let mut body = vec![0u8; 64];
+    body[4..8].copy_from_slice(b"ftyp");
+    std::fs::write(&path, &body).unwrap();
+    assert_eq!(cache.check_complete(&stem, 64), FileCheck::Valid);
+    assert_eq!(cache.check_complete(&stem, 65), FileCheck::Corrupt);
+    // Injected I/O error: another handle holds the file with no sharing.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    assert_eq!(cache.check_complete(&stem, 64), FileCheck::Unavailable);
+    drop(lock);
+    std::fs::write(&path, [0u8; 64]).unwrap();
+    assert_eq!(cache.check_complete(&stem, 64), FileCheck::Corrupt);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(cache.check_complete(&stem, 64), FileCheck::Corrupt);
+}
