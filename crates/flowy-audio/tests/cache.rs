@@ -468,3 +468,13 @@ fn junction_cache_folder_and_linked_files_are_refused() {
     assert!(cache.complete_len(&stem).is_none());
     assert!(!cache.looks_valid(&stem));
 }
+
+#[test]
+fn only_junction_and_symlink_tags_count_as_links() {
+    use flowy_audio::cache::is_link_tag;
+    assert!(is_link_tag(0xA000_0003)); // mount point (junction)
+    assert!(is_link_tag(0xA000_000C)); // symbolic link
+    assert!(!is_link_tag(0x9000_601A)); // OneDrive cloud placeholder
+    assert!(!is_link_tag(0x8000_0013)); // dedup
+    assert!(!is_link_tag(0x8000_0017)); // WOF compressed
+}

@@ -190,6 +190,12 @@ impl AudioCache {
             .map(|m| m.len())
     }
 
+    /// True if the complete file of `stem` is a junction or symbolic link (or its reparse tag
+    /// cannot be read). Such an entry is skipped, never deleted.
+    pub fn is_linked(&self, stem: &str) -> bool {
+        is_link(&self.path(stem, "m4a")).unwrap_or(true)
+    }
+
     /// True if the complete file of `stem` starts like an audio container (MP4 `ftyp` box or
     /// WebM/EBML header). A file that does not is corrupt and must not be played from disk.
     pub fn looks_valid(&self, stem: &str) -> bool {
@@ -578,32 +584,86 @@ fn read_map(path: &Path) -> Option<(u64, Vec<bool>)> {
     ))
 }
 
-/// True if `p` is a symbolic link, junction or other reparse point (missing: false).
-fn is_link(p: &Path) -> io::Result<bool> {
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+
+/// Only junctions (mount points) and symbolic links redirect cache I/O elsewhere. Other
+/// reparse points (OneDrive and other cloud placeholders, dedup, ...) are ordinary files.
+pub fn is_link_tag(tag: u32) -> bool {
+    tag == IO_REPARSE_TAG_MOUNT_POINT || tag == IO_REPARSE_TAG_SYMLINK
+}
+
+/// Reparse tag of `p` if it is a reparse point (missing or plain: `None`).
+#[cfg(windows)]
+fn reparse_tag(p: &Path) -> io::Result<Option<u32>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FileAttributeTagInfo,
+        GetFileInformationByHandleEx,
+    };
+    let m = match std::fs::symlink_metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return Ok(None);
+    }
+    let f = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(p)?;
+    let mut info = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    // SAFETY: valid open handle; `info` is a writable buffer of the size passed.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            f.as_raw_handle() as _,
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Some(info.ReparseTag))
+}
+
+/// True if `p` is a junction or symbolic link (missing: false). An unreadable tag counts as a
+/// link (refused, never deleted on that basis).
+pub(crate) fn is_link(p: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        Ok(reparse_tag(p)?.is_some_and(is_link_tag))
+    }
+    #[cfg(not(windows))]
     match std::fs::symlink_metadata(p) {
-        Ok(m) => {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-                if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                    return Ok(true);
-                }
-            }
-            Ok(m.file_type().is_symlink())
-        }
+        Ok(m) => Ok(m.file_type().is_symlink()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
 }
 
-/// Opens a cache file without following a link or reparse point at its path.
+/// Opens a cache file without following a junction or symbolic link at its path. A cloud or
+/// other non-link reparse point is opened normally (so its data can be read).
 fn open_plain(p: &Path, opts: &mut OpenOptions) -> io::Result<File> {
+    if is_link(p)? {
+        return Err(io::Error::other("cache file is a link"));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        // Plain files only: a link created after the check above is then opened itself, not
+        // followed, and refused below.
+        if reparse_tag(p)?.is_none() {
+            opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
     }
     let f = opts.open(p)?;
     if is_link(p)? {

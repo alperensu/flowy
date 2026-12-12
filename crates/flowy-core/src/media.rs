@@ -320,6 +320,14 @@ impl MediaCache {
         {
             return None;
         }
+        if self.cache.is_linked(&row.stem) {
+            // Never deleted or re-downloaded on this basis (a pinned download stays put).
+            eprintln!(
+                "[uyarı] flowy: önbellek dosyası bir bağlantı, atlanıyor: {}",
+                row.stem
+            );
+            return None;
+        }
         if self.cache.complete_len(&row.stem) != Some(row.bytes)
             || !self.cache.looks_valid(&row.stem)
         {

@@ -1584,6 +1584,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiny_http",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

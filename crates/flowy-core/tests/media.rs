@@ -734,3 +734,38 @@ fn one_timeout_does_not_mark_offline() {
             if key.track_id == "y" && !stream.url.is_empty())
     });
 }
+
+#[test]
+fn unclear_failures_of_one_track_or_after_a_real_answer_do_not_mark_offline() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.cache_track("b", &[4u8; 2000]);
+    r.cache_track("c", &[5u8; 2000]);
+    // "y" times out twice (prefetch-like preload and its load): one track counts once.
+    r.audio.fail("y", ErrorKind::Timeout);
+    r.play(&["a", "y", "b", "z", "c"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.audio.calls_for("y") == 0 {
+        assert!(Instant::now() < end, "no preload resolve");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    // Not known offline: y is tried (and fails), then b plays from disk.
+    r.sink
+        .wait_for("disk load of b", |c| is_cached_load(c, "b"));
+    assert_eq!(r.audio.calls_for("y"), 2);
+    std::thread::sleep(Duration::from_millis(100));
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    // Still online: z is resolved, not skipped to c.
+    r.sink.wait_for("network load of z", |c| {
+        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
+            if key.track_id == "z" && !stream.url.is_empty())
+    });
+}

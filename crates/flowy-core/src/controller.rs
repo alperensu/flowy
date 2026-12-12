@@ -206,6 +206,10 @@ pub struct Controller {
     offline_since: Option<Instant>,
     /// Timeouts and internal errors in a row (two of them count as offline).
     unclear_failures: u32,
+    /// When the first of those failures happened, and the tracks that failed (a track that
+    /// fails in prefetch and again in preload counts once).
+    unclear_since: Option<Instant>,
+    unclear_tracks: Vec<String>,
     /// The current track plays from a complete cache file: `(track key, cache key)`. A decoder
     /// error then means the file is bad: it is dropped and the track is fetched again.
     disk_load: Option<(String, CacheKey)>,
@@ -442,6 +446,8 @@ impl Controller {
             offline_notified: false,
             offline_since: None,
             unclear_failures: 0,
+            unclear_since: None,
+            unclear_tracks: Vec::new(),
             disk_load: None,
             preload_disk: None,
             disk_full_notice: None,
@@ -920,22 +926,43 @@ impl Controller {
     fn set_online(&mut self) {
         self.offline_since = None;
         self.offline_notified = false;
+        self.reset_unclear();
+    }
+
+    fn reset_unclear(&mut self) {
         self.unclear_failures = 0;
+        self.unclear_since = None;
+        self.unclear_tracks.clear();
     }
 
     /// Records a failed resolve: a network error means offline at once; a timeout or an
     /// internal error (rustypipe panics when offline) only when it happens twice in a row, so
     /// one bad track does not hide the others for a minute.
-    fn note_resolve_failure(&mut self, kind: ErrorKind) {
+    ///
+    /// The count covers two different tracks within [`OFFLINE_RECHECK`]; any other kind of
+    /// error (the provider answered) starts it over.
+    fn note_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
         match kind {
             ErrorKind::Network => self.offline_since = Some(Instant::now()),
             ErrorKind::Timeout | ErrorKind::Internal => {
+                if self
+                    .unclear_since
+                    .is_some_and(|t| t.elapsed() >= OFFLINE_RECHECK)
+                {
+                    self.reset_unclear();
+                }
+                let key = track_key(track);
+                if self.unclear_tracks.contains(&key) {
+                    return;
+                }
+                self.unclear_tracks.push(key);
+                self.unclear_since.get_or_insert_with(Instant::now);
                 self.unclear_failures += 1;
                 if self.unclear_failures >= 2 {
                     self.offline_since = Some(Instant::now());
                 }
             }
-            _ => {}
+            _ => self.reset_unclear(),
         }
     }
 
@@ -1435,6 +1462,9 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
+                if let Err(e) = &result {
+                    self.note_resolve_failure(e.kind, &track);
+                }
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
@@ -1450,10 +1480,7 @@ impl Controller {
                         if matches!(
                             e.kind,
                             ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Internal
-                        ) && {
-                            self.note_resolve_failure(e.kind);
-                            self.skip_to_cached()
-                        } => {}
+                        ) && self.skip_to_cached() => {}
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
                     Err(e)
@@ -1490,7 +1517,7 @@ impl Controller {
                     return;
                 }
                 if let Err(e) = &result {
-                    self.note_resolve_failure(e.kind);
+                    self.note_resolve_failure(e.kind, &track);
                 }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
@@ -1508,7 +1535,7 @@ impl Controller {
                     return;
                 }
                 if let Err(e) = &result {
-                    self.note_resolve_failure(e.kind);
+                    self.note_resolve_failure(e.kind, &track);
                 }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
