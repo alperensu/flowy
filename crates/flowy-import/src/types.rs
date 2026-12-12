@@ -52,10 +52,39 @@ pub enum MatchOutcome {
         alternatives: Vec<Track>,
     },
     NotFound,
-    /// Searching failed (network, rate limit, timeout); `reason` is Turkish.
+    /// Searching or reading failed (network, rate limit, timeout); `reason` is Turkish.
+    /// `kind` says which kind of failure it was (and whether trying again can help).
     Failed {
         reason: String,
+        kind: FailKind,
     },
+}
+
+/// Why a track did not make it into the result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FailKind {
+    /// Spotify or YouTube Music has no such track.
+    NotFound,
+    /// Spotify kept rate limiting and the track could not be read in time.
+    SpotifyLimit,
+    /// Network trouble or a search service error.
+    Network,
+}
+
+impl FailKind {
+    /// Turkish category label for the result list.
+    pub fn label(self) -> &'static str {
+        match self {
+            FailKind::NotFound => "Bulunamadı",
+            FailKind::SpotifyLimit => "Spotify sınırı",
+            FailKind::Network => "Ağ hatası",
+        }
+    }
+
+    /// Trying again may help.
+    pub fn retryable(self) -> bool {
+        !matches!(self, FailKind::NotFound)
+    }
 }
 
 impl MatchOutcome {
@@ -140,6 +169,12 @@ pub enum ImportProgress {
     /// One more track finished (`index` is its source position).
     Track {
         index: usize,
+        done: usize,
+        total: usize,
+    },
+    /// Spotify asked us to slow down; reading resumes by itself in `secs` seconds.
+    Waiting {
+        secs: u64,
         done: usize,
         total: usize,
     },

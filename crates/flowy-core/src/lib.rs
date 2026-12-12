@@ -17,6 +17,10 @@ pub use controller::{
     PROVIDER_PANIC_MESSAGE,
 };
 pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
+pub use flowy_audio::{
+    CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams,
+    EqPreset, EqSettings, FLAT_PRESET_ID,
+};
 pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use listen::{LISTEN_COMPLETE_MS, ListenClock, listen_complete};
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
@@ -26,5 +30,7 @@ pub use personalize::{
 };
 pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, track_key};
 pub use shuffle::{shuffle_less_repetition, shuffle_spread};
-pub use sleep::SleepTimer;
-pub use state::{AppCommand, CoreEvent, DownloadUpdate, NowPlaying, PreloadMode, QueueSnapshot};
+pub use sleep::{SLEEP_FADE_DEFAULT_SECS, SLEEP_FADE_MAX_SECS, SLEEP_FADE_MIN_SECS, SleepTimer};
+pub use state::{
+    AppCommand, AudioSettings, CoreEvent, DownloadUpdate, NowPlaying, PreloadMode, QueueSnapshot,
+};

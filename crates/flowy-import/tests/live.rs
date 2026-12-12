@@ -80,7 +80,7 @@ async fn spotify_import_and_match() {
                 )
             }
             MatchOutcome::NotFound => "--".into(),
-            MatchOutcome::Failed { reason } => format!("!! {reason}"),
+            MatchOutcome::Failed { reason, .. } => format!("!! {reason}"),
         };
         println!("{} - {:?} => {tag}", it.source.title, it.source.artists);
     }

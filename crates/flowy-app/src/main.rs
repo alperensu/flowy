@@ -165,6 +165,12 @@ fn wire_window_buttons(ui: &AppWindow) {
     let w = ui.as_weak();
     s.on_window_close(move || {
         if let Some(ui) = w.upgrade() {
+            // Windows'ta X düğmesi sistem düğmesiyle aynı yoldan (WM_CLOSE) gider: tepsiye
+            // küçültme politikası tek yerde (system/shell.rs) uygulanır.
+            #[cfg(windows)]
+            if system::request_close(ui.window()) {
+                return;
+            }
             ui.window()
                 .dispatch_event(slint::platform::WindowEvent::CloseRequested);
         }
@@ -208,12 +214,47 @@ fn on_exit(store: &Store, store_tx: &Sender<StoreJob>) {
     // Ayarlar'dan yeniden başlatma: ayarlar `wire_restart`ta boşaltıldı; kapanış sırasında
     // eklenen son yazılar da bitmeden yeni süreç açılmaz.
     if let Some((exe, args)) = flowy_app::pages::controller::take_relaunch() {
-        if !flush_store(store_tx) {
-            warn("yeniden başlatılamadı: ayar kuyruğu zamanında boşalmadı");
-        } else if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
-            warn(format!("yeniden başlatılamadı: {e}"));
+        let spawned = relaunch_sequence(
+            || flush_store(store_tx),
+            || {
+                // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
+                #[cfg(windows)]
+                system::release_single_instance();
+            },
+            || {
+                std::process::Command::new(exe)
+                    .args(args)
+                    .spawn()
+                    .map(|_| ())
+            },
+        );
+        match spawned {
+            Ok(()) => {}
+            Err(RelaunchError::Flush) => {
+                warn("yeniden başlatılamadı: ayar kuyruğu zamanında boşalmadı")
+            }
+            Err(RelaunchError::Spawn(e)) => warn(format!("yeniden başlatılamadı: {e}")),
         }
     }
+}
+
+enum RelaunchError {
+    Flush,
+    Spawn(std::io::Error),
+}
+
+/// Yeniden başlatma sırası: önce ayar yazıları boşalır, sonra tek örnek kilidi bırakılır, en son
+/// yeni süreç açılır (yoksa yeni süreç kilidi alamayıp çıkar).
+fn relaunch_sequence(
+    flush: impl FnOnce() -> bool,
+    release_lock: impl FnOnce(),
+    spawn: impl FnOnce() -> std::io::Result<()>,
+) -> Result<(), RelaunchError> {
+    if !flush() {
+        return Err(RelaunchError::Flush);
+    }
+    release_lock();
+    spawn().map_err(RelaunchError::Spawn)
 }
 
 /// Depo işçisinin kuyruğundaki işler bitene kadar (en çok 3 sn) bekler.
@@ -881,7 +922,7 @@ fn main() {
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
-    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs)));
+    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
         prefs.perf.image_cache.disk_bytes(),
@@ -1021,6 +1062,40 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relaunch_releases_the_lock_after_flush_and_before_spawn() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let r = relaunch_sequence(
+            || {
+                log.borrow_mut().push("flush");
+                true
+            },
+            || log.borrow_mut().push("release"),
+            || {
+                log.borrow_mut().push("spawn");
+                Ok(())
+            },
+        );
+        assert!(r.is_ok());
+        assert_eq!(*log.borrow(), ["flush", "release", "spawn"]);
+    }
+
+    #[test]
+    fn relaunch_keeps_the_lock_when_flush_fails() {
+        let mut released = false;
+        let mut spawned = false;
+        let r = relaunch_sequence(
+            || false,
+            || released = true,
+            || {
+                spawned = true;
+                Ok(())
+            },
+        );
+        assert!(matches!(r, Err(RelaunchError::Flush)));
+        assert!(!released && !spawned);
+    }
 
     #[test]
     fn restart_is_aborted_when_the_queue_was_not_saved() {

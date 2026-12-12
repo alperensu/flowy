@@ -854,7 +854,9 @@ pub(crate) fn fill_with(
 }
 
 /// Prefetch: puts the first chunk of `stream` into `entry` (or, without an entry or when it
-/// is already cached, makes a 1-byte request) so the connection to its host is warm.
+/// is already cached, makes a 1-byte request) so the connection to its host is warm. Only
+/// partial (206) answers are accepted: a server that ignores `Range` fails the prefetch instead
+/// of sending a whole body.
 pub fn prefetch(
     client: reqwest::blocking::Client,
     stream: &AudioStream,
@@ -867,17 +869,17 @@ pub fn prefetch(
             let total = match e.total().or(stream.content_length) {
                 Some(t) => t,
                 None => shared
-                    .fetch_now(0, 0)?
+                    .fetch_range_only_now(0, 0)?
                     .total
                     .ok_or_else(|| RangeError::Protocol("unknown content length".into()))?,
             };
             e.init_total(total).map_err(FillError::Disk)?;
-            let f = shared.fetch_now(0, chunk_len(total, 0) - 1)?;
+            let f = shared.fetch_range_only_now(0, chunk_len(total, 0) - 1)?;
             e.write_chunk(0, &f.data).map_err(FillError::Disk)?;
         }
         Some(e) if e.is_complete() => {}
         _ => {
-            shared.fetch_now(0, 0)?;
+            shared.fetch_range_only_now(0, 0)?;
         }
     }
     Ok(())

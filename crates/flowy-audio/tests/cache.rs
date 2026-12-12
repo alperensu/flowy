@@ -267,6 +267,22 @@ fn prefetch_stores_only_the_first_chunk() {
     assert_eq!(srv.hits.load(Ordering::SeqCst), before + 1);
 }
 
+#[test]
+fn prefetch_refuses_a_server_that_ignores_range() {
+    let body = pattern((CHUNK * 2 + 5) as usize);
+    let srv = serve(body.clone(), Behavior::IgnoreRange);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("t10"));
+    let s = stream(srv.url("/a"), Some(body.len() as u64));
+    assert!(prefetch(default_client(), &s, Arc::new(NoRewrite), Some(&e)).is_err());
+    assert!(!e.has_chunk(0), "no full body was cached");
+    // No entry: the warm-up request is refused the same way, and not retried.
+    let before = srv.hits.load(Ordering::SeqCst);
+    assert!(prefetch(default_client(), &s, Arc::new(NoRewrite), None).is_err());
+    assert_eq!(srv.hits.load(Ordering::SeqCst), before + 1);
+}
+
 fn decode_all(s: &mut TrackSource) -> usize {
     let mut n_total = 0;
     let mut buf = vec![0.0f32; 2048];

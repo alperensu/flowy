@@ -12,6 +12,8 @@ use tiny_http::{Header, Response, Server};
 #[derive(Clone)]
 pub enum Behavior {
     Normal,
+    /// Ignore `Range` and always answer 200 with the whole body.
+    IgnoreRange,
     /// Always answer 403 (expired signed URL).
     Forbidden,
     /// Answer 302 to this absolute URL.
@@ -73,14 +75,16 @@ pub fn serve(body: Vec<u8>, behavior: Behavior) -> TestServer {
                     let _ = rq.respond(Response::empty(302).with_header(h));
                     continue;
                 }
-                Behavior::Normal | Behavior::StallAfter(..) => {}
+                Behavior::Normal | Behavior::StallAfter(..) | Behavior::IgnoreRange => {}
             }
             let total = body.len() as u64;
+            let ignore = matches!(behavior, Behavior::IgnoreRange);
             let range = rq
                 .headers()
                 .iter()
                 .find(|h| h.field.equiv("Range"))
-                .and_then(|h| h.value.as_str().strip_prefix("bytes=").map(str::to_string));
+                .and_then(|h| h.value.as_str().strip_prefix("bytes=").map(str::to_string))
+                .filter(|_| !ignore);
             match range {
                 Some(r) => {
                     let (a, b) = r.split_once('-').unwrap();

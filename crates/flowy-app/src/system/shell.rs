@@ -346,6 +346,12 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
     }
 }
 
+/// Pencereye WM_CLOSE kuyruğa atar (özel kapat düğmesi); `handle` aynı politikayı uygular.
+pub(super) fn post_close(hwnd: HWND) -> bool {
+    // SAFETY: HWND bu sürece ait ana pencere; başarısızlık `Err` döner.
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
 fn post(f: impl FnOnce() + Send + 'static) {
     let _ = slint::invoke_from_event_loop(f);
 }

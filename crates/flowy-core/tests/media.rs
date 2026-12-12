@@ -110,6 +110,7 @@ impl Rig {
                 .send(PlayerEvent::Position {
                     ms,
                     duration_ms: Some(100_000),
+                    seek_gen: 0,
                 })
                 .unwrap();
             ms += 1000;
@@ -251,6 +252,20 @@ fn prefetch_mode_next2_and_off() {
 }
 
 #[test]
+fn url_only_preload_mode_does_not_prefetch_audio() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetPreload(flowy_core::PreloadMode::UrlOnly));
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::LoadCached { .. }));
+    r.playing_until(8000);
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(r.prefetches().is_empty());
+    assert_eq!(r.audio.calls_for("b"), 0);
+}
+
+#[test]
 fn offline_skips_uncached_tracks_to_the_next_cached_one() {
     let r = rig();
     r.cache_track("z", &[3u8; 2000]);
@@ -301,7 +316,7 @@ fn cached_preload_counts_as_a_play() {
         .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
         .unwrap();
     r.sink.wait_for("preload b", |c| {
-        matches!(c, PlayerCommand::PreloadCached { stream, key }
+        matches!(c, PlayerCommand::PreloadCached { stream, key, .. }
             if key.track_id == "b" && stream.url.is_empty())
     });
     let stem = CacheKey::new("fake", "b", "140").stem();

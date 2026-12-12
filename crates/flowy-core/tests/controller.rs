@@ -76,6 +76,7 @@ impl Rig {
                 .send(PlayerEvent::Position {
                     ms,
                     duration_ms: Some(100_000),
+                    seek_gen: 0,
                 })
                 .unwrap();
             ms += 1000;
@@ -120,7 +121,7 @@ fn near_end_preloads_the_next_track() {
         .sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     match c {
-        PlayerCommand::Preload { stream } => assert_eq!(stream.url, "https://fake/b.m4a"),
+        PlayerCommand::Preload { stream, .. } => assert_eq!(stream.url, "https://fake/b.m4a"),
         _ => unreachable!(),
     }
 }
@@ -144,6 +145,120 @@ fn track_ended_after_preload_does_not_reload() {
     drop(e);
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
+}
+
+#[test]
+fn queue_change_during_a_pending_handover_keeps_the_heard_successor() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    // A -> B took over in the engine; A's end is still queued for the device. The user now
+    // removes B from the queue, which brings C into the engine's next slot (id 2).
+    r.handle.send(AppCommand::RemoveUpcoming(0));
+    r.sink.wait_for(
+        "preload c",
+        |c| matches!(c, PlayerCommand::Preload { id: 2, stream } if stream.url.contains("/c.")),
+    );
+    // The engine reports the end it heard together with the track that took over there.
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing b",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+}
+
+#[test]
+fn handover_drops_the_engines_slot_successor_the_core_forgot() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    r.handle.send(AppCommand::RemoveUpcoming(0));
+    r.sink.wait_for(
+        "preload c",
+        |c| matches!(c, PlayerCommand::Preload { id: 2, stream } if stream.url.contains("/c.")),
+    );
+    let clears = |r: &Rig| {
+        r.sink
+            .snapshot()
+            .iter()
+            .filter(|c| matches!(c, PlayerCommand::ClearPreload))
+            .count()
+    };
+    let before = clears(&r);
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing b",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+    // C (id 2) is still in the engine's slot but no longer tracked by the core: it is dropped.
+    let start = Instant::now();
+    while clears(&r) <= before {
+        assert!(start.elapsed() < Duration::from_secs(5), "no ClearPreload");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn take_over_of_a_replaced_track_is_not_remembered_for_the_next_end() {
+    let r = rig();
+    r.sink.set_auto_ack(None);
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    // The user skips ahead; the engine's old hand-over (id 1) is reported while the new load
+    // is still in flight, and must be ignored together with its end.
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.contains("/b.")),
+    );
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload c",
+        |c| matches!(c, PlayerCommand::Preload { id: 2, stream } if stream.url.contains("/c.")),
+    );
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing c",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "c")),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !r.sink.loads().iter().any(|u| u.contains("/c.")),
+        "c was loaded again: {:?}",
+        r.sink.loads()
+    );
 }
 
 #[test]
@@ -266,6 +381,7 @@ fn history_is_recorded_after_half_of_a_short_track() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(20_000),
+                seek_gen: 0,
             })
             .unwrap();
         ms += 1000;
@@ -301,6 +417,7 @@ fn seeking_does_not_count_as_listening() {
             .send(PlayerEvent::Position {
                 ms,
                 duration_ms: Some(1_000_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -358,6 +475,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 5_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -371,6 +489,7 @@ fn prev_restarts_after_three_seconds_else_goes_back() {
         .send(PlayerEvent::Position {
             ms: 1_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| {
@@ -548,6 +667,7 @@ fn stale_stream_expired_is_ignored_until_the_engine_confirms_the_new_load() {
         .send(PlayerEvent::Position {
             ms: 0,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("pos", |e| matches!(e, CoreEvent::Position { ms: 0, .. }));
@@ -573,7 +693,10 @@ fn preload_failure_does_not_skip_the_current_track() {
     r.sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     r.player
-        .send(PlayerEvent::PreloadFailed("bad".into()))
+        .send(PlayerEvent::PreloadFailed {
+            id: 1,
+            reason: "bad".into(),
+        })
         .unwrap();
     // The same ordered channel guarantees the failure was handled before TrackEnded.
     r.player.send(PlayerEvent::TrackEnded).unwrap();
@@ -607,6 +730,7 @@ fn old_track_positions_do_not_reset_the_skip_cap() {
             .send(PlayerEvent::Position {
                 ms: ms * 100,
                 duration_ms: Some(100_000),
+                seek_gen: 0,
             })
             .unwrap();
     }
@@ -680,7 +804,7 @@ fn expiry_reload_drops_an_in_flight_preload() {
 }
 
 #[test]
-fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
+fn end_of_track_timer_set_after_preload_drops_it_and_stops_after_the_track() {
     let r = rig();
     r.play(&["a", "b"]);
     r.sink
@@ -696,13 +820,20 @@ fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
     r.wait_event("timer", |e| {
         matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
     });
+    // The engine is told not to mix in the next track (its preload slot is cleared).
+    r.sink.wait_for("stop after current", |c| {
+        matches!(c, PlayerCommand::SetStopAfterCurrent(true))
+    });
+    // (The rig's sink answers like the engine: `PreloadFailed`, no crossfade was running.)
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
-    r.wait_event("b paused", |e| {
-        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused
+    // b is selected but not loaded: Play loads it.
+    r.wait_event("b selected, stopped", |e| {
+        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped
             && n.track.as_ref().is_some_and(|t| t.id == "b"))
     });
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
 }
 
 #[test]
@@ -725,6 +856,7 @@ fn rapid_double_next_with_a_single_buffering_event_still_delivers_events() {
         .send(PlayerEvent::Position {
             ms: 7_000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("position of c", |e| {
@@ -1462,6 +1594,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
         .send(PlayerEvent::Position {
             ms: 1000,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("initial position", |e| {
@@ -1485,6 +1618,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
             id: first,
             ms: 34_050,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("old seek position", |e| {
@@ -1496,6 +1630,7 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
             id: latest,
             ms: 40_050,
             duration_ms: Some(100_000),
+            seek_gen: 0,
         })
         .unwrap();
     r.wait_event("latest seek position", |e| {
@@ -1535,7 +1670,7 @@ fn preload_toggle_drops_the_pending_result_and_restarts_near_end() {
         .send(AppCommand::SetPreload(PreloadMode::FirstChunk));
     r.sink.wait_for(
         "preload after enabling",
-        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+        |c| matches!(c, PlayerCommand::Preload { stream, .. } if stream.url.ends_with("/b.m4a")),
     );
     assert_eq!(r.audio.calls_for("b"), 2);
 }
@@ -1553,7 +1688,7 @@ fn smooth_preloads_the_next_track_and_primes_the_one_after_it() {
         .unwrap();
     r.sink.wait_for(
         "preload b",
-        |c| matches!(c, PlayerCommand::Preload { stream } if stream.url.ends_with("/b.m4a")),
+        |c| matches!(c, PlayerCommand::Preload { stream, .. } if stream.url.ends_with("/b.m4a")),
     );
     r.sink.wait_for(
         "prime c",

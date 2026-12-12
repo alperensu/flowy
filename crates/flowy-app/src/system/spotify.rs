@@ -270,6 +270,7 @@ pub(super) fn refresh_detection() {
     let Some(ui) = crate::sh_ui() else { return };
     let state = ui.global::<ImportState>();
     let dialog_open = state.get_open();
+    let on_library = ui.global::<flowy_app::AppState>().get_page() == flowy_app::Page::Library;
     let running = WATCH.with_borrow_mut(|slot| {
         let watch = slot.as_mut()?;
         // SAFETY: pencere yok edildiğinde kayıt alt sınıf yordamından kaldırılır.
@@ -286,9 +287,10 @@ pub(super) fn refresh_detection() {
                 .detect
                 .start(TimerMode::Repeated, DETECT_EVERY, refresh_detection);
         }
-        watch
-            .detection
-            .poll(Instant::now(), eligible, spotify_running)
+        // Süreç listesi yalnız kartın gösterildiği Kütüphane sayfasında ya da aktarma
+        // penceresi açıkken taranır (arayüz iş parçacığı boşuna yorulmasın).
+        let probe = eligible && (dialog_open || on_library);
+        watch.detection.poll(Instant::now(), probe, spotify_running)
     });
     if let Some(running) = running {
         state.set_spotify_available(running);
@@ -355,8 +357,13 @@ fn clipboard_updated(arm: Arm, attempt: u32) {
         Read::Text(text) => text,
     };
     let Some(input) = clipboard_import(&text) else {
-        ui.global::<ImportState>()
-            .set_spotify_note(NOT_DETECTED.into());
+        let state = ui.global::<ImportState>();
+        state.set_spotify_note(NOT_DETECTED.into());
+        if !(state.get_open() && state.get_step() == 0) {
+            // Not yalnız bağlantı adımında görünür: pencere kapalıyken ya da başka
+            // adımdayken de geri bildirim ver.
+            flowy_app::bridge::post(|sh| sh.show_toast(NOT_DETECTED));
+        }
         return;
     };
     // Pano sahibinin gecikmeli verisi işlenirken pencere iletileri çalışmış olabilir.

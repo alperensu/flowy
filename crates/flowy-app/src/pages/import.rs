@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use flowy_import::link::{episode_id, spotify_link_tokens};
 use flowy_import::{
-    ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MAX_TRACK_LINKS,
-    MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input, parse_link,
-    parse_track_links,
+    FailKind, ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer,
+    MAX_TRACK_LINKS, MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input,
+    parse_link, parse_track_links,
 };
 use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -179,7 +179,12 @@ impl Throttle {
     /// Yeni olay; hemen arayüze gidecek olayları sırayla döner.
     pub fn offer(&mut self, p: ImportProgress, now: Duration) -> Vec<ImportProgress> {
         let mut out = vec![];
-        let milestone = matches!(p, ImportProgress::Fetching | ImportProgress::Listed { .. });
+        let milestone = matches!(
+            p,
+            ImportProgress::Fetching
+                | ImportProgress::Listed { .. }
+                | ImportProgress::Waiting { .. }
+        );
         // Önceki aşamanın son durumu gösterilir; aynı aşamada yeni olay eskisinin yerini
         // alır.
         if let Some(q) = self.pending.take()
@@ -324,8 +329,6 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
                 "Liste okunamadı; birazdan tekrar dene.".into()
             }
         }
-        // Spotify art arda hız sınırı bildirdi: arka uç metni zaten sakin ve Türkçe.
-        ImportError::Network(m) if flowy_import::is_rate_limit_message(m) => m.clone(),
         ImportError::Network(_) | ImportError::Provider(_) => {
             if spotify && stage == Stage::Inspect {
                 OFFLINE_SPOTIFY.into()
@@ -463,12 +466,16 @@ pub struct Review {
     pub truncated: bool,
     pub source_total: Option<u32>,
     pub stopped: Option<String>,
+    /// Yapıştırılan şarkılarda `items` ile aynı sırada Spotify kimlikleri (aksi halde boş):
+    /// başarısız olanlar bunlarla yeniden denenir.
+    pub ids: Vec<String>,
 }
 
 impl Review {
     pub fn new(r: ImportResult) -> Review {
         let picks = vec![Pick::Undecided; r.items.len()];
         Review {
+            ids: vec![],
             title: r.title,
             kind: r.kind,
             items: r.items,
@@ -577,6 +584,62 @@ impl Review {
         candidates(&it.outcome).get(cand).map(|t| (*t).clone())
     }
 
+    /// Yeniden denenebilecek (Spotify sınırı ya da ağ hatası) şarkıların dizinleri;
+    /// yalnız kimliği bilinen (yapıştırılmış) şarkılar.
+    pub fn retry_indices(&self) -> Vec<usize> {
+        if self.ids.len() != self.items.len() {
+            return vec![];
+        }
+        (0..self.items.len())
+            .filter(|&i| {
+                matches!(&self.items[i].outcome, MatchOutcome::Failed { kind, .. } if kind.retryable())
+            })
+            .collect()
+    }
+
+    /// Eşleşmeyenler sekmesinin özeti: "Bulunamadı 3 · Spotify sınırı 40 · Ağ hatası 2".
+    pub fn missing_summary(&self) -> String {
+        let mut counts = [0usize; 3];
+        for it in &self.items {
+            match &it.outcome {
+                MatchOutcome::NotFound => counts[0] += 1,
+                MatchOutcome::Failed { kind, .. } => {
+                    counts[match kind {
+                        FailKind::NotFound => 0,
+                        FailKind::SpotifyLimit => 1,
+                        FailKind::Network => 2,
+                    }] += 1
+                }
+                _ => {}
+            }
+        }
+        [
+            FailKind::NotFound,
+            FailKind::SpotifyLimit,
+            FailKind::Network,
+        ]
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{} {n}", k.label()))
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+
+    /// Yeniden denemenin sonucunu yerine koyar: `idx[k]` dizinli şarkı `r.items[k]` olur
+    /// (eski kararı sıfırlanır). Sayılar uymazsa hiçbir şey değişmez.
+    pub fn merge_retry(&mut self, idx: &[usize], r: ImportResult) -> bool {
+        if r.items.len() != idx.len() || idx.iter().any(|&i| i >= self.items.len()) {
+            return false;
+        }
+        for (&i, it) in idx.iter().zip(r.items) {
+            self.items[i] = it;
+            self.picks[i] = Pick::Undecided;
+        }
+        self.stopped = r.stopped;
+        true
+    }
+
     /// Kırpılma uyarısı: yalnız arka uç Spotify listesinin kırpıldığını bildirdiyse.
     pub fn cap_warning(&self) -> bool {
         self.truncated && is_spotify(self.kind)
@@ -603,11 +666,21 @@ impl Review {
     }
 }
 
+/// Spotify hız sınırı beklemesi: "Spotify bekletiyor, 30 sn…" (beklenmiyorsa boş).
+pub fn wait_text(secs: Option<u64>) -> String {
+    match secs {
+        Some(n) if n > 0 => {
+            format!("Spotify bekletiyor, {n} sn… Sonra kendiliğinden devam edecek.")
+        }
+        _ => String::new(),
+    }
+}
+
 /// Bulunamayan satırın açıklaması.
 pub fn missing_note(o: &MatchOutcome) -> String {
     match o {
-        MatchOutcome::Failed { reason } => format!("Aranamadı: {reason}"),
-        _ => "YouTube Music'te bulunamadı".into(),
+        MatchOutcome::Failed { reason, kind } => format!("{}: {reason}", kind.label()),
+        _ => "Bulunamadı: YouTube Music'te bulunamadı".into(),
     }
 }
 
@@ -671,6 +744,10 @@ pub struct Flow {
     pub pasted: Option<TrackLinks>,
     /// Oluşturulan liste (sonuç ekranı ve "kalanları ekle").
     pub created: Option<CreatedList>,
+    /// Spotify bekletiyor: kalan saniye (okuma kendiliğinden sürer).
+    pub waiting: Option<u64>,
+    /// Başarısız şarkılar yeniden deneniyor: `review` içindeki dizinleri.
+    pub retrying: Option<Vec<usize>>,
 }
 
 impl Default for Flow {
@@ -685,6 +762,8 @@ impl Default for Flow {
             reading: false,
             pasted: None,
             created: None,
+            waiting: None,
+            retrying: None,
         }
     }
 }
@@ -788,6 +867,8 @@ impl Flow {
         let total = s.track_count.map(|n| n as usize).unwrap_or(0);
         self.seq += 1;
         self.review = None;
+        self.waiting = None;
+        self.retrying = None;
         // Yapıştırılan şarkılarda iş Spotify okumasıyla başlar: ilk okumadan önceki
         // hatalar da Spotify'ı anar.
         self.reading = s.kind == SourceKind::SpotifyTracks;
@@ -802,8 +883,21 @@ impl Flow {
         let Phase::Matching { done, total } = &mut self.phase else {
             return false;
         };
+        if !matches!(p, ImportProgress::Waiting { .. }) {
+            self.waiting = None;
+        }
         match p {
             ImportProgress::Fetching => {}
+            ImportProgress::Waiting {
+                secs,
+                done: d,
+                total: t,
+            } => {
+                self.reading = true;
+                self.waiting = Some(*secs);
+                *total = *t;
+                *done = (*d).min(*t);
+            }
             ImportProgress::Reading { done: d, total: t } => {
                 self.reading = true;
                 *total = *t;
@@ -829,9 +923,44 @@ impl Flow {
         if seq != self.seq || !matches!(self.phase, Phase::Matching { .. }) {
             return false;
         }
+        self.waiting = None;
+        if let Some(idx) = self.retrying.take() {
+            // Yeniden deneme: sonuçlar gözden geçirmeye döner; hata olursa eski sonuçlar
+            // kalır ve nedeni üst bilgide gösterilir.
+            let stage = if self.reading {
+                Stage::Inspect
+            } else {
+                Stage::Match
+            };
+            self.reading = false;
+            self.phase = Phase::Review;
+            if let Some(rev) = self.review.as_mut() {
+                match r {
+                    Ok(res) => {
+                        if !rev.merge_retry(&idx, res) {
+                            rev.stopped = Some("yeniden deneme sonucu uyuşmadı".into());
+                        }
+                    }
+                    Err(ImportError::Cancelled) => {}
+                    Err(e) => {
+                        rev.stopped = Some(
+                            error_text(&e, &self.url, stage)
+                                .unwrap_or_else(|| "yeniden deneme durdu".into()),
+                        );
+                    }
+                }
+            }
+            return true;
+        }
         match r {
             Ok(res) => {
-                self.review = Some(Review::new(res));
+                let mut rev = Review::new(res);
+                if let Some(p) = &self.pasted
+                    && p.ids.len() == rev.items.len()
+                {
+                    rev.ids = p.ids.clone();
+                }
+                self.review = Some(rev);
                 self.phase = Phase::Review;
             }
             Err(e) => {
@@ -865,15 +994,66 @@ impl Flow {
         }
         self.seq += 1;
         self.reading = false;
-        self.phase = self.back_to_source();
+        self.waiting = None;
+        // Yeniden denemeyi iptal etmek sonuçları atmaz.
+        self.phase = if self.retrying.take().is_some() {
+            Phase::Review
+        } else if self.leave_append() {
+            Phase::Created
+        } else {
+            self.back_to_source()
+        };
         true
+    }
+
+    /// Başarısız şarkıları yeniden dener: sonuçlar saklı kalır, yalnız o şarkılar okunur.
+    /// Dönen: kuşak ve denenecek Spotify kimlikleri.
+    pub fn begin_retry(&mut self) -> Option<(u64, Vec<String>)> {
+        if self.phase != Phase::Review {
+            return None;
+        }
+        let rev = self.review.as_ref()?;
+        let idx = rev.retry_indices();
+        if idx.is_empty() {
+            return None;
+        }
+        let ids: Vec<String> = idx.iter().map(|&i| rev.ids[i].clone()).collect();
+        self.seq += 1;
+        self.reading = true;
+        self.waiting = None;
+        self.phase = Phase::Matching {
+            done: 0,
+            total: ids.len(),
+        };
+        self.retrying = Some(idx);
+        Some((self.seq, ids))
     }
 
     /// Sonuçlardan bağlantı adımına döner (sonuçlar atılır).
     pub fn restart(&mut self) {
         self.seq += 1;
         self.review = None;
-        self.phase = self.back_to_source();
+        self.phase = if self.leave_append() {
+            Phase::Created
+        } else {
+            self.back_to_source()
+        };
+    }
+
+    /// Ekleme akışı bırakıldı: başka bir listenin şarkıları bu listeye eklenmesin.
+    /// `true`: sonuç ekranına dönülür.
+    fn leave_append(&mut self) -> bool {
+        match self.created.as_mut() {
+            Some(c) if c.appending => {
+                c.appending = false;
+                self.source = None;
+                self.pasted = None;
+                self.url.clear();
+                self.shown.clear();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Eşleştirme hatasından sonra (kaynak geçerli) kaynak kartına döner.
@@ -944,6 +1124,7 @@ impl Flow {
         };
         let (rest, skipped) = c.known.filter_links(links);
         c.waiting = false;
+        c.notice = None;
         c.pre_skipped = skipped;
         if rest.ids.is_empty() {
             c.offer = false;
@@ -1067,8 +1248,11 @@ pub struct AppendPlan {
     pub skipped: usize,
 }
 
-/// Aynı Spotify kimliği ya da aynı normalleştirilmiş ad + sanatçı olan şarkıyı atlar
-/// (listede olanlar, daha önce aktarılanlar ve aynı grup içindeki tekrarlar).
+/// Daha önce listeye girmiş şarkıyı atlar. Karşılaştırma seçilen YouTube sürümüne
+/// göredir: aynı kaynak şarkının iki farklı sürümü de eklenir; yalnız aynı sürümün
+/// (provider + kimlik) grup içinde tekrarı elenir. Spotify kimliği bilinen şarkı kimlikle
+/// ayrılır; ad + sanatçı anahtarı yalnız kimliği olmayan şarkılar (ya da kimlik bilgisi
+/// hiç yoksa) için kullanılır, böylece aynı adlı farklı şarkılar atlanmaz.
 pub fn plan_append(
     known: &Known,
     existing: &[Track],
@@ -1076,7 +1260,6 @@ pub fn plan_append(
 ) -> AppendPlan {
     let mut keys = known.keys.clone();
     keys.extend(existing.iter().map(list_track_key));
-    let mut ids = known.ids.clone();
     let mut yt: std::collections::HashSet<(String, String)> = existing
         .iter()
         .map(|t| (t.provider.clone(), t.id.clone()))
@@ -1086,25 +1269,25 @@ pub fn plan_append(
         skipped: 0,
     };
     for (s, t) in pairs {
-        let (sk, tk) = (source_key(s), list_track_key(t));
-        let dup = s.spotify_id.as_ref().is_some_and(|id| ids.contains(id))
-            || keys.contains(&sk)
-            || keys.contains(&tk)
-            || yt.contains(&(t.provider.clone(), t.id.clone()));
-        if dup {
+        let by_id = s
+            .spotify_id
+            .as_ref()
+            .is_some_and(|id| known.ids.contains(id));
+        let by_name = (s.spotify_id.is_none() || known.ids.is_empty())
+            && (keys.contains(&source_key(s)) || keys.contains(&list_track_key(t)));
+        let same_version = yt.contains(&(t.provider.clone(), t.id.clone()));
+        if by_id || by_name || same_version {
             plan.skipped += 1;
             continue;
         }
-        if let Some(id) = &s.spotify_id {
-            ids.insert(id.clone());
-        }
-        keys.insert(sk);
-        keys.insert(tk);
         yt.insert((t.provider.clone(), t.id.clone()));
         plan.to_add.push(t.clone());
     }
     plan
 }
+
+/// Kopyalanan metinde şarkı bağlantısı yoktu (yalnız podcast bölümü).
+pub const NO_TRACKS_COPIED: &str = "Kopyalanan metinde şarkı bağlantısı yoktu (yalnız podcast bölümleri). Spotify’da şarkı listesini açıp Ctrl+A, Ctrl+C yap ve düğmeye yeniden bas.";
 
 /// Ekleme bittiğinde gösterilen sayılar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1126,6 +1309,8 @@ pub struct CreatedList {
     pub waiting: bool,
     /// Kopyalanan şarkılar eşleştiriliyor / gözden geçiriliyor.
     pub appending: bool,
+    /// Son kopyada şarkı bulunamadıysa sabit bilgi metni.
+    pub notice: Option<&'static str>,
     /// Bilinen kimlik olduğu için baştan atlananlar.
     pub pre_skipped: usize,
     pub result: Option<AppendResult>,
@@ -1141,6 +1326,7 @@ impl CreatedList {
             offer,
             waiting: false,
             appending: false,
+            notice: None,
             pre_skipped: 0,
             result: None,
         }
@@ -1159,6 +1345,10 @@ impl CreatedList {
                 self.added
             ),
             None => format!("{} şarkı eklendi.", self.added),
+        };
+        let body = match self.notice {
+            Some(n) if self.result.is_none() => format!("{body}\n\n{n}"),
+            _ => body,
         };
         (title, body)
     }
@@ -1432,6 +1622,7 @@ pub fn install(ui: &AppWindow) {
     s.on_submit(|| with_ctl(|c| c.submit()));
     s.on_cancel(|| with_ctl(|c| c.cancel()));
     s.on_restart(|| with_ctl(|c| c.restart()));
+    s.on_retry_failed(|| with_ctl(|c| c.retry_failed()));
     s.on_pick(|row, cand| with_ctl(|c| c.pick(row, cand)));
     s.on_accept_all(|| with_ctl(|c| c.accept_all()));
     s.on_preview(|row, cand| with_ctl(|c| c.preview(row, cand)));
@@ -1560,12 +1751,9 @@ impl ImportCtl {
         let Some(links) = request.input.pasted else {
             // Yalnız podcast bölümü kopyalandı: eklenecek şarkı yok.
             if let Some(c) = self.flow.created.as_mut() {
+                // Teklif açık kalır: yanlış kopya yüzünden yeniden denemek engellenmez.
                 c.waiting = false;
-                c.result = Some(AppendResult {
-                    added: 0,
-                    skipped: 0,
-                });
-                c.offer = false;
+                c.notice = Some(NO_TRACKS_COPIED);
             }
             self.render();
             return;
@@ -1810,6 +1998,11 @@ impl ImportCtl {
             s.set_tab(0);
         }
         self.render();
+        Self::run_job(meta, importer, seq, url);
+    }
+
+    /// Eşleştirme işini başlatır (ilk eşleştirme ve başarısızları yeniden deneme).
+    fn run_job(meta: Meta, importer: Importer, seq: u64, url: String) {
         meta.spawn(async move {
             let (mut rx, handle) = importer.import(&url);
             let abort = handle.abort_handle();
@@ -1859,6 +2052,27 @@ impl ImportCtl {
         });
     }
 
+    /// "Tekrar dene": Spotify sınırı ya da ağ hatasıyla düşen şarkıları yeniden okur ve
+    /// eşleştirir; diğer sonuçlar ve kararlar korunur.
+    fn retry_failed(&mut self) {
+        let Some((seq, ids)) = self.flow.begin_retry() else {
+            return;
+        };
+        let text = ids
+            .iter()
+            .map(|i| format!("spotify:track:{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let Some((meta, importer)) = meta().and_then(|m| self.importer(&m).map(|i| (m, i))) else {
+            self.flow
+                .match_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return;
+        };
+        self.render();
+        Self::run_job(meta, importer, seq, text);
+    }
+
     fn on_progress(&mut self, seq: u64, p: ImportProgress) {
         if self.flow.progress(seq, &p) {
             self.render_progress();
@@ -1869,17 +2083,20 @@ impl ImportCtl {
         if matches!(&self.abort, Some((g, _)) if *g == seq) {
             self.abort = None;
         }
+        let retried = self.flow.retrying.is_some();
         if !self.flow.match_done(seq, r) {
             return;
         }
         if let (Some(ui), Some(rev)) = (self.ui(), &self.flow.review) {
             let s = ui.global::<ImportState>();
-            // Belirsiz varsa önce onlar gösterilir.
-            s.set_tab(if rev.count(Group::Uncertain) > 0 {
-                1
-            } else {
-                0
-            });
+            // Belirsiz varsa önce onlar gösterilir; yeniden denemeden sonra sekme kalır.
+            if !retried {
+                s.set_tab(if rev.count(Group::Uncertain) > 0 {
+                    1
+                } else {
+                    0
+                });
+            }
             set_rows(&s, rev);
         }
         self.render();
@@ -2061,6 +2278,7 @@ impl ImportCtl {
             s.set_total(total as i32);
         }
         s.set_reading(self.flow.reading);
+        s.set_wait_text(wait_text(self.flow.waiting).into());
     }
 
     fn render_counts(&self) {
@@ -2070,6 +2288,8 @@ impl ImportCtl {
         s.set_n_matched(r.count(Group::Matched) as i32);
         s.set_n_uncertain(r.count(Group::Uncertain) as i32);
         s.set_n_missing(r.count(Group::Missing) as i32);
+        s.set_n_retry(r.retry_indices().len() as i32);
+        s.set_missing_summary(ui_text(&r.missing_summary()));
         s.set_n_undecided(r.undecided() as i32);
         s.set_n_final(r.final_tracks().len() as i32);
         s.set_create_hint(create_hint(r).into());
@@ -2296,6 +2516,7 @@ mod tests {
                     "e",
                     MatchOutcome::Failed {
                         reason: "arama zaman aşımına uğradı".into(),
+                        kind: FailKind::Network,
                     },
                 ),
                 item("f", matched("F")),
@@ -2413,11 +2634,6 @@ mod tests {
         let g = f.begin_match().unwrap();
         f.match_done(g, Err(ImportError::Network(String::new())));
         assert_eq!(f.phase, Phase::Failed(OFFLINE_SPOTIFY.into()));
-        // Art arda hız sınırı kendi sakin metniyle gösterilir.
-        let m = flowy_import::rate_limit_message(Some(Duration::from_secs(90)));
-        assert!(m.contains("yaklaşık 2 dakika"), "{m}");
-        let e = ImportError::Network(m.clone());
-        assert_eq!(error_text(&e, text, Stage::Match), Some(m));
     }
 
     #[test]
@@ -2656,11 +2872,11 @@ mod tests {
         assert_eq!(r.undecided(), 2);
         assert_eq!(
             missing_note(&r.items[4].outcome),
-            "Aranamadı: arama zaman aşımına uğradı"
+            "Ağ hatası: arama zaman aşımına uğradı"
         );
         assert_eq!(
             missing_note(&r.items[2].outcome),
-            "YouTube Music'te bulunamadı"
+            "Bulunamadı: YouTube Music'te bulunamadı"
         );
     }
 
@@ -3090,21 +3306,76 @@ mod tests {
         let batch = [
             // Aynı Spotify kimliği.
             pair(Some("id1"), "Başka ad", "Başka", "y9"),
-            // Aynı ad + sanatçı (büyük/küçük harf ve noktalama farkıyla).
-            pair(Some("id2"), "HEAVEN!", "bryan adams", "y2"),
+            // Kimliği olmayan, aynı ad + sanatçı (büyük/küçük harf ve noktalama farkıyla).
+            pair(None, "HEAVEN!", "bryan adams", "y2"),
             // Yeni şarkı.
             pair(Some("id3"), "Take on Me", "a-ha", "y3"),
-            // Aynı grupta tekrar.
-            pair(Some("id3"), "Take on Me", "a-ha", "y3b"),
+            // Aynı sürümün grup içinde tekrarı.
+            pair(Some("id4"), "Take on Me (canlı)", "a-ha", "y3"),
             // Yeni, kimliksiz.
             pair(None, "Africa", "Toto", "y4"),
         ];
         let plan = plan_append(&known, &existing, &batch);
         assert_eq!(ids(&plan.to_add), vec!["y3", "y4"]);
         assert_eq!(plan.skipped, 3);
-        // Listede olan YouTube şarkısı da atlanır.
-        let dup = [pair(None, "Farklı", "Sanatçı", "y1")];
+        // Listede olan YouTube sürümü de atlanır.
+        let dup = [pair(Some("id7"), "Farklı", "Sanatçı", "y1")];
         assert_eq!(plan_append(&known, &existing, &dup).skipped, 1);
+        // Kimliği farklı, adı aynı iki ayrı şarkı (ör. iki albümde "Intro") atlanmaz.
+        let intro = [pair(Some("id8"), "Heaven", "Bryan Adams", "y8")];
+        assert_eq!(plan_append(&known, &existing, &intro).to_add.len(), 1);
+    }
+
+    #[test]
+    fn append_adds_every_selected_version_of_the_same_source_song() {
+        let known = Known::default();
+        let one = pair(Some("idA"), "Song", "Art", "v1");
+        let two = (one.0.clone(), t("v2", "Song (live)"));
+        let plan = plan_append(&known, &[], &[one.clone(), two]);
+        assert_eq!(ids(&plan.to_add), vec!["v1", "v2"]);
+        assert_eq!(plan.skipped, 0);
+        // Aynı sürüm iki kez seçilmiş gibi gelirse biri atlanır.
+        let plan = plan_append(&known, &[], &[one.clone(), one]);
+        assert_eq!((plan.to_add.len(), plan.skipped), (1, 1));
+    }
+
+    #[test]
+    fn cancel_or_restart_in_append_mode_returns_to_the_result_screen() {
+        let a = "4aawyAB9vmqN3uQ7FjRGTy";
+        let both = TrackLinks {
+            ids: vec![a.into()],
+            ..TrackLinks::default()
+        };
+        for restart in [false, true] {
+            let mut f = Flow::default();
+            f.finish_create(CreatedList::new(1, "L".into(), 5, Known::default(), true));
+            f.append_wait();
+            assert!(f.append_prepare(&both));
+            assert!(f.begin_match().is_some());
+            if restart {
+                f.phase = Phase::Review;
+                f.restart();
+            } else {
+                assert!(f.cancel());
+            }
+            assert_eq!(f.phase, Phase::Created);
+            assert!(!f.is_appending());
+            // Yeni bir bağlantı eski listeye eklenmez.
+            assert!(f.source.is_none() && f.url.is_empty());
+        }
+    }
+
+    #[test]
+    fn podcast_only_copy_keeps_the_offer_and_explains() {
+        let mut f = Flow::default();
+        f.finish_create(CreatedList::new(1, "L".into(), 5, Known::default(), true));
+        f.append_wait();
+        let c = f.created.as_mut().unwrap();
+        c.waiting = false;
+        c.notice = Some(NO_TRACKS_COPIED);
+        assert!(c.offer && c.result.is_none());
+        assert!(c.text().1.contains("podcast"));
+        assert!(f.append_wait());
     }
 
     #[test]
@@ -3178,5 +3449,163 @@ mod tests {
         let mut f = Flow::default();
         f.finish_create(CreatedList::new(1, "L".into(), 10, Known::default(), false));
         assert!(!f.append_wait());
+    }
+
+    fn failed(kind: FailKind) -> MatchOutcome {
+        MatchOutcome::Failed {
+            reason: "x".into(),
+            kind,
+        }
+    }
+
+    fn pasted_review() -> Review {
+        let mut r = Review::new(result(
+            vec![
+                item("a", matched("A")),
+                item("b", failed(FailKind::SpotifyLimit)),
+                item("c", MatchOutcome::NotFound),
+                item("d", failed(FailKind::NotFound)),
+                item("e", failed(FailKind::Network)),
+            ],
+            SourceKind::SpotifyTracks,
+            false,
+        ));
+        r.ids = ["i1", "i2", "i3", "i4", "i5"].map(String::from).to_vec();
+        r
+    }
+
+    #[test]
+    fn retry_targets_only_limit_and_network_failures_with_known_ids() {
+        let r = pasted_review();
+        assert_eq!(r.retry_indices(), vec![1, 4]);
+        assert_eq!(
+            r.missing_summary(),
+            "Bulunamadı 2 · Spotify sınırı 1 · Ağ hatası 1"
+        );
+        // Kimlikleri bilinmeyen (liste bağlantısı) sonuçlarda tekrar dene sunulmaz.
+        let mut no_ids = pasted_review();
+        no_ids.ids.clear();
+        assert!(no_ids.retry_indices().is_empty());
+    }
+
+    #[test]
+    fn retry_merge_replaces_only_the_retried_items_and_keeps_the_rest() {
+        let mut r = pasted_review();
+        r.picks[0] = Pick::Nothing;
+        let res = result(
+            vec![
+                item("b", matched("B")),
+                item("e", failed(FailKind::SpotifyLimit)),
+            ],
+            SourceKind::SpotifyTracks,
+            false,
+        );
+        assert!(r.merge_retry(&[1, 4], res));
+        assert_eq!(r.items.len(), 5);
+        assert!(matches!(r.items[1].outcome, MatchOutcome::Matched { .. }));
+        assert!(matches!(
+            r.items[4].outcome,
+            MatchOutcome::Failed {
+                kind: FailKind::SpotifyLimit,
+                ..
+            }
+        ));
+        assert_eq!(r.picks[0], Pick::Nothing);
+        // Sayılar uymazsa hiçbir şey değişmez (sessizce şarkı kaybolmaz).
+        let before = r.items.clone();
+        assert!(!r.merge_retry(&[1, 4], result(vec![], SourceKind::SpotifyTracks, false)));
+        assert_eq!(r.items, before);
+        assert_eq!(r.retry_indices(), vec![4]);
+    }
+
+    fn review_flow() -> Flow {
+        let mut f = Flow {
+            phase: Phase::Review,
+            review: Some(pasted_review()),
+            ..Flow::default()
+        };
+        f.seq = 7;
+        f
+    }
+
+    #[test]
+    fn retry_flow_keeps_results_and_returns_to_review() {
+        let mut f = review_flow();
+        let (g, ids) = f.begin_retry().unwrap();
+        assert_eq!(ids, vec!["i2", "i5"]);
+        assert_eq!(f.phase, Phase::Matching { done: 0, total: 2 });
+        assert!(f.review.is_some() && f.reading);
+        let res = result(
+            vec![item("b", matched("B")), item("e", matched("E"))],
+            SourceKind::SpotifyTracks,
+            false,
+        );
+        assert!(f.match_done(g, Ok(res)));
+        assert_eq!(f.phase, Phase::Review);
+        let r = f.review.as_ref().unwrap();
+        assert_eq!(r.count(Group::Matched), 3);
+        assert!(r.retry_indices().is_empty());
+        // Hiç denenecek şey kalmadı.
+        assert!(f.begin_retry().is_none());
+    }
+
+    #[test]
+    fn cancelling_or_failing_a_retry_keeps_the_review() {
+        let mut f = review_flow();
+        let _ = f.begin_retry().unwrap();
+        assert!(f.cancel());
+        assert_eq!(f.phase, Phase::Review);
+        assert_eq!(f.review.as_ref().unwrap().items.len(), 5);
+        let (g, _) = f.begin_retry().unwrap();
+        f.match_done(g, Err(ImportError::Network(String::new())));
+        assert_eq!(f.phase, Phase::Review);
+        let r = f.review.as_ref().unwrap();
+        assert_eq!(r.items.len(), 5);
+        assert!(r.stopped.is_some());
+        assert_eq!(r.retry_indices(), vec![1, 4]);
+    }
+
+    #[test]
+    fn waiting_progress_shows_the_pause_and_clears_on_next_event() {
+        let mut f = Flow {
+            phase: Phase::Matching { done: 0, total: 9 },
+            ..Flow::default()
+        };
+        assert!(f.progress(
+            0,
+            &ImportProgress::Waiting {
+                secs: 30,
+                done: 4,
+                total: 9
+            }
+        ));
+        assert_eq!(f.waiting, Some(30));
+        assert_eq!(f.phase, Phase::Matching { done: 4, total: 9 });
+        assert_eq!(
+            wait_text(f.waiting),
+            "Spotify bekletiyor, 30 sn… Sonra kendiliğinden devam edecek."
+        );
+        f.progress(0, &ImportProgress::Reading { done: 5, total: 9 });
+        assert_eq!(f.waiting, None);
+        assert_eq!(wait_text(f.waiting), "");
+    }
+
+    #[test]
+    fn throttle_never_swallows_a_wait_notice() {
+        let mut t = Throttle::default();
+        let w = ImportProgress::Waiting {
+            secs: 5,
+            done: 1,
+            total: 2,
+        };
+        assert!(
+            t.offer(
+                ImportProgress::Reading { done: 1, total: 2 },
+                Duration::ZERO
+            )
+            .len()
+                == 1
+        );
+        assert_eq!(t.offer(w.clone(), Duration::from_millis(1)), vec![w]);
     }
 }
