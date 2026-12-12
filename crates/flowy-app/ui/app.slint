@@ -55,8 +55,18 @@ export component AppWindow inherits Window {
     property <length> content-x: root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
     // Pencere açıkken sayfa alanları orta tuş kaydırmasını sahiplenmez (yalnız pencerenin kendi listeleri).
-    property <bool> modal-open: PaletteState.open || DialogState.open || MenuState.open || ImportState.open || AccountLibraryState.open || root.shortcuts-help-open;
-    changed modal-open => { AutoScroll.modal-open = self.modal-open; }
+    property <int> modal-mask: (PaletteState.open ? 1 : 0) + (DialogState.open ? 2 : 0)
+        + (MenuState.open ? 4 : 0) + (ImportState.open ? 8 : 0)
+        + (AccountLibraryState.open ? 16 : 0) + (root.shortcuts-help-open ? 32 : 0);
+    changed modal-mask => {
+        AutoScroll.modal-open = self.modal-mask != 0;
+        AutoScroll.cancel-session();
+    }
+
+    public pure function autoscroll-over-queue(x: length, y: length) -> bool {
+        return drawer.visible && x >= drawer.x && x < drawer.x + drawer.width
+            && y >= drawer.y && y < drawer.y + drawer.height;
+    }
 
     // Klavye kısayolları: Ctrl+K hızlı arama, Esc menüyü kapatır. Odak bir metin kutusundayken
     // de çalışır (yakalama aşaması).
@@ -86,12 +96,23 @@ export component AppWindow inherits Window {
     property <bool> dialog-open: DialogState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
-    changed drawer-open => { if !self.drawer-open { root.restore-focus(); } }
+    changed drawer-open => {
+        AutoScroll.cancel-session();
+        if !self.drawer-open { root.restore-focus(); }
+    }
+    property <bool> fullscreen: NowState.fullscreen;
+    changed fullscreen => { AutoScroll.cancel-session(); }
     // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
-    changed page => { if self.page != Page.search { root.restore-focus(); } }
+    changed page => {
+        AutoScroll.cancel-session();
+        if self.page != Page.search { root.restore-focus(); }
+    }
     property <string> route-id: AppState.route-id;
-    changed route-id => { if self.page != Page.search { root.restore-focus(); } }
+    changed route-id => {
+        AutoScroll.cancel-session();
+        if self.page != Page.search { root.restore-focus(); }
+    }
 
     shortcuts := FocusScope {
         x: 0;
@@ -294,7 +315,7 @@ export component AppWindow inherits Window {
             compact: root.compact;
         }
 
-        QueueDrawer {
+        drawer := QueueDrawer {
             property <length> w: min(340px, root.width * 0.36);
             x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
             y: root.top-y;

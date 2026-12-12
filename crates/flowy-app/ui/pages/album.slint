@@ -1,4 +1,4 @@
-import { AutoListView } from "../components/autoscroll.slint";
+import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page } from "../state.slint";
 import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip } from "../components/page_parts.slint";
@@ -213,7 +213,7 @@ export component TrackListPage inherits Rectangle {
         }
     }
 
-    if DetailState.status == 1 && DetailState.tracks.length > 0: lv := AutoListView {
+    if DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: Theme.sp-16;
         property <int> focus-tick: Pages.focus-tick;
         changed focus-tick => {

@@ -195,7 +195,7 @@ impl Machine {
         self.escape()
     }
 
-    /// Odak veya pencere kaybı, ya da sahiplenen alan bulunamadı.
+    /// Odak veya pencere kaybı.
     pub fn cancel(&mut self) -> Reaction {
         self.swallow = [false; 4];
         self.stop()
@@ -251,7 +251,7 @@ fn btn(b: MouseButton) -> Btn {
 
 impl Driver {
     pub fn new(ui: &AppWindow) -> Self {
-        Driver(Rc::new(RefCell::new(Inner {
+        let driver = Driver(Rc::new(RefCell::new(Inner {
             machine: Machine::new(),
             weak: ui.as_weak(),
             timer: Timer::default(),
@@ -259,7 +259,22 @@ impl Driver {
             last: Instant::now(),
             generation: 0,
             shown_dir: 0,
-        })))
+        })));
+        let weak_driver = Rc::downgrade(&driver.0);
+        ui.global::<AutoScroll>().on_cancel_session(move || {
+            if let Some(inner) = weak_driver.upgrade() {
+                Driver(inner).cancel_session();
+            }
+        });
+        driver
+    }
+
+    fn cancel_session(&self) {
+        // Pencere odağı bizde: tüketilen basışın bırakışını da tüketmeye devam et.
+        let stopped = self.0.borrow_mut().machine.stop().stopped;
+        if stopped {
+            self.sync_stopped();
+        }
     }
 
     /// Pencere olayı. `PreventDefault` dönerse Slint olayı görmez.
@@ -330,6 +345,7 @@ impl Driver {
         g.set_best_priority(-1);
         g.set_press_x(at.0 as f32);
         g.set_press_y(at.1 as f32);
+        g.set_press_over_queue(ui.invoke_autoscroll_over_queue(at.0 as f32, at.1 as f32));
         g.set_press_seq(g.get_press_seq().wrapping_add(1));
         let me = self.clone();
         Timer::single_shot(CLAIM_WAIT, move || me.claimed(generation));
@@ -351,15 +367,15 @@ impl Driver {
         }
         if g.get_best_priority() < 0 {
             // Altında kaydırılabilir alan yok (kenar çubuğu boşluğu, kısa liste...).
-            inner.machine.cancel();
             drop(inner);
-            self.sync_stopped();
+            self.cancel_session();
             return;
         }
         let (ax, ay) = inner.machine.anchor();
         g.set_anchor_x(ax as f32);
         g.set_anchor_y(ay as f32);
         g.set_dir(0);
+        g.set_owner_tick(g.get_tick());
         g.set_active(true);
         inner.shown_dir = 0;
         inner.last = Instant::now();
@@ -380,19 +396,25 @@ impl Driver {
             return;
         }
         let Some(ui) = inner.weak.upgrade() else {
+            inner.machine.stop();
+            inner.timer.stop();
             return;
         };
+        let g = ui.global::<AutoScroll>();
+        // Slint önceki kareyi yaşayan ve hâlâ kaydırılabilen sahip alanda işler.
+        if g.get_owner_tick() != g.get_tick() {
+            drop(inner);
+            self.cancel_session();
+            return;
+        }
         let step = inner.machine.step(dt);
         let dir = inner.machine.dir();
-        let g = ui.global::<AutoScroll>();
         if dir != inner.shown_dir {
             inner.shown_dir = dir;
             g.set_dir(dir);
         }
-        if step != 0.0 {
-            g.set_step(step as f32);
-            g.set_tick(g.get_tick().wrapping_add(1));
-        }
+        g.set_step(step as f32);
+        g.set_tick(g.get_tick().wrapping_add(1));
     }
 
     /// Kaydırma bitti: zamanlayıcıyı durdur, çapayı gizle.
@@ -411,8 +433,208 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AppState, HomeState, Page, PaletteState, QueueItem, Settings, Shelf};
+    use i_slint_backend_testing::{init_no_event_loop, mock_elapsed_time};
+    use slint::winit_030::winit::event::DeviceId;
 
     const A: (f64, f64) = (100.0, 200.0);
+    const HOME_ANCHOR: (f64, f64) = (1100.0, 300.0);
+
+    fn home_window() -> (AppWindow, Driver) {
+        init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        ui.global::<Settings>().set_motion_level(0);
+        let home = ui.global::<HomeState>();
+        // Regresyon: sarmalayıcı `ListView` adını taşımazsa Slint satırları sanallaştırmaz, alt alta
+        // dizmez ve `content-height` görünür yüksekliğe eşit kalır; o zaman ana sayfa hiç
+        // sahiplenemez ve aşağıdaki testlerin hepsi `get_active()` adımında düşer.
+        home.set_shelves(Rc::new(slint::VecModel::from(vec![Shelf::default(); 30])).into());
+        home.set_status(1);
+        ui.show().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1280, 800));
+        for _ in 0..40 {
+            mock_elapsed_time(Duration::from_millis(16));
+        }
+        let driver = Driver::new(&ui);
+        (ui, driver)
+    }
+
+    fn mouse_button(
+        ui: &AppWindow,
+        driver: &Driver,
+        button: MouseButton,
+        state: ElementState,
+    ) -> EventResult {
+        driver.handle(
+            ui.window(),
+            &WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button,
+            },
+        )
+    }
+
+    fn middle_press(ui: &AppWindow, driver: &Driver, (x, y): (f64, f64)) {
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x as f32, y as f32),
+            });
+        let auto = ui.global::<AutoScroll>();
+        let press_before = auto.get_press_seq();
+        driver.handle(
+            ui.window(),
+            &WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new(x, y),
+            },
+        );
+        assert!(matches!(
+            mouse_button(ui, driver, MouseButton::Middle, ElementState::Pressed),
+            EventResult::PreventDefault
+        ));
+        mock_elapsed_time(Duration::ZERO);
+        assert_ne!(auto.get_press_seq(), press_before);
+    }
+
+    #[test]
+    fn toggle_autoscroll_moves_home_rows_down_the_list() {
+        let (ui, driver) = home_window();
+        let auto = ui.global::<AutoScroll>();
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+        // Bırakış ölü bölgede: tıkla-aç kipi sürer.
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+        assert!(auto.get_active());
+        assert_eq!(auto.get_owner_content_y(), 0.0);
+        driver.handle(
+            ui.window(),
+            &WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: PhysicalPosition::new(HOME_ANCHOR.0, HOME_ANCHOR.1 + 200.0),
+            },
+        );
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(5));
+            mock_elapsed_time(FRAME);
+        }
+        assert!(auto.get_active());
+        assert_eq!(auto.get_dir(), 1);
+        let y = auto.get_owner_content_y();
+        assert!(y < 0.0, "ana sayfa listesi kaymadı: content-y = {y}");
+    }
+
+    #[test]
+    fn opening_modal_cancels_autoscroll_and_keeps_release_routing() {
+        let (ui, driver) = home_window();
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        let auto = ui.global::<AutoScroll>();
+        assert!(auto.get_active());
+
+        ui.global::<PaletteState>().set_open(true);
+        mock_elapsed_time(Duration::ZERO);
+        assert!(!auto.get_active());
+        assert!(!driver.0.borrow().timer.running());
+        assert!(!driver.0.borrow_mut().machine.escape().consume);
+        assert!(matches!(
+            mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released),
+            EventResult::PreventDefault
+        ));
+        assert!(matches!(
+            mouse_button(&ui, &driver, MouseButton::Left, ElementState::Pressed),
+            EventResult::Propagate
+        ));
+    }
+
+    #[test]
+    fn disappearing_owner_stops_autoscroll_in_the_dead_zone() {
+        let (ui, driver) = home_window();
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        let auto = ui.global::<AutoScroll>();
+        mock_elapsed_time(FRAME);
+        assert!(auto.get_active());
+        assert_ne!(auto.get_tick(), 0);
+        assert_eq!(auto.get_owner_tick(), auto.get_tick());
+
+        ui.global::<HomeState>().set_status(3);
+        mock_elapsed_time(Duration::ZERO);
+        mock_elapsed_time(FRAME);
+        mock_elapsed_time(FRAME);
+        assert!(!auto.get_active());
+        assert!(!driver.0.borrow().timer.running());
+    }
+
+    #[test]
+    fn page_and_route_changes_cancel_active_and_pending_autoscroll() {
+        let (ui, driver) = home_window();
+        let auto = ui.global::<AutoScroll>();
+        let app = ui.global::<AppState>();
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+
+        app.set_route_id("other".into());
+        mock_elapsed_time(Duration::ZERO);
+        assert!(!auto.get_active());
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+        app.set_page(Page::Settings);
+        mock_elapsed_time(Duration::ZERO);
+        assert!(!auto.get_active());
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+
+        app.set_page(Page::Home);
+        mock_elapsed_time(Duration::ZERO);
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        assert_eq!(auto.get_best_priority(), 0);
+        app.set_route_id("latest".into());
+        mock_elapsed_time(Duration::ZERO);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(!auto.get_active());
+        assert!(!driver.0.borrow().timer.running());
+    }
+
+    #[test]
+    fn queue_footprint_blocks_page_and_only_scrollable_queue_can_claim() {
+        let (ui, driver) = home_window();
+        let auto = ui.global::<AutoScroll>();
+        let app = ui.global::<AppState>();
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+        assert_eq!(auto.get_best_priority(), 0);
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+
+        app.set_queue(Rc::new(slint::VecModel::from(vec![QueueItem::default()])).into());
+        app.set_queue_open(true);
+        mock_elapsed_time(Duration::ZERO);
+        assert!(!auto.get_active());
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(!auto.get_active());
+        assert_eq!(auto.get_best_priority(), -1);
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+
+        middle_press(&ui, &driver, (500.0, HOME_ANCHOR.1));
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+        assert_eq!(auto.get_best_priority(), 0);
+        driver.cancel_session();
+        mouse_button(&ui, &driver, MouseButton::Middle, ElementState::Released);
+
+        app.set_queue(Rc::new(slint::VecModel::from(vec![QueueItem::default(); 30])).into());
+        mock_elapsed_time(Duration::ZERO);
+        middle_press(&ui, &driver, HOME_ANCHOR);
+        mock_elapsed_time(CLAIM_WAIT);
+        assert!(auto.get_active());
+        assert_eq!(auto.get_best_priority(), auto.get_queue_priority());
+    }
 
     #[test]
     fn speed_is_zero_inside_dead_zone() {

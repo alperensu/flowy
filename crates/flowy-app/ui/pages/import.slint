@@ -1,4 +1,4 @@
-import { AutoListView } from "../components/autoscroll.slint";
+import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { Pages } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -895,7 +895,7 @@ export component ImportDialog inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                             }
-                            AutoListView {
+                            ListView {
                                 zone-priority: 2;
                                 zone-modal: true;
                                 vertical-stretch: 1;
@@ -906,7 +906,7 @@ export component ImportDialog inherits Rectangle {
                                 }
                             }
                         }
-                        if ImportState.tab == 1 && ImportState.n-uncertain > 0: AutoListView {
+                        if ImportState.tab == 1 && ImportState.n-uncertain > 0: ListView {
                             zone-priority: 2;
                             zone-modal: true;
                             width: 100%;
@@ -917,7 +917,7 @@ export component ImportDialog inherits Rectangle {
                                 UncertainCard { item: r; }
                             }
                         }
-                        if ImportState.tab == 2 && ImportState.n-missing > 0: AutoListView {
+                        if ImportState.tab == 2 && ImportState.n-missing > 0: ListView {
                             zone-priority: 2;
                             zone-modal: true;
                             width: 100%;

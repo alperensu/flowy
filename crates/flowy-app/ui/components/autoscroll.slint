@@ -1,17 +1,17 @@
-import { ListView, ScrollView } from "std-widgets.slint";
+import { ListView as StdListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 
 // Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
 // fare, Esc, tekerlek ve odak olayları pencere düzeyinde izlenir; hız eğrisi, ölü bölge ve
 // kip makinesi orada test edilir. Bu dosya yalnız (1) Rust ile paylaşılan durumu, (2) her
-// kaydırılabilir alanın kendisi olan `AutoListView`, `AutoScrollView` ve `AutoFlickable` sarmalayıcılarını ve (3) çapa işaretini içerir.
+// kaydırılabilir alanın kendisi olan `ListView`, `AutoScrollView` ve `AutoFlickable` sarmalayıcılarını ve (3) çapa işaretini içerir.
 // Hareket seviyesinden bağımsızdır: işlevsel olduğu için `Motion` kullanılmaz.
 export global AutoScroll {
     // Rust yazar.
     in property <bool> active: false;
     in property <length> anchor-x;
     in property <length> anchor-y;
-    // Fare çapanın altındaysa -1, üstündeyse 1, ölü bölgedeyse 0.
+    // Fare çapanın üstündeyse -1 (yukarı), altındaysa 1 (aşağı), ölü bölgedeyse 0.
     in property <int> dir: 0;
     // Her kare: bu karede kaydırılacak piksel (aşağı +) ve kare sayacı.
     in property <length> step;
@@ -20,16 +20,25 @@ export global AutoScroll {
     in property <length> press-x;
     in property <length> press-y;
     in property <int> press-seq: 0;
+    in property <bool> press-over-queue;
     // Bir pencere (iletişim, menü, içe aktarma, hızlı arama) açıkken sayfa alanları sahiplenemez.
     in-out property <bool> modal-open: false;
     // Basış noktasını sahiplenen en yüksek öncelik (-1: kimse). Rust her basışta -1'e sıfırlar.
     in-out property <int> best-priority: -1;
-    // Basış noktası bu alanın içinde mi ve kaydırılacak içerik var mı (saf işlev).
-    public pure function claims(left: length, top: length, w: length, h: length, content-h: length, modal: bool) -> bool {
-        return AutoScroll.press-x >= left && AutoScroll.press-x < left + w
-            && AutoScroll.press-y >= top && AutoScroll.press-y < top + h
-            && content-h > h + 1px
-            && (modal || !AutoScroll.modal-open);
+    out property <int> queue-priority: 1;
+    // Sahip alan hareketsiz karelerde de yanıt verir. Alan yok olursa Rust zamanlayıcıyı durdurur.
+    in-out property <int> owner-tick;
+    // Sahibin son karedeki içerik konumu (tanılama ve testler için; kaydırmayı etkilemez).
+    in-out property <length> owner-content-y;
+    callback cancel-session();
+
+    // Basış bu alanın içinde mi ve alan öndeki katmana mı ait?
+    public pure function claims(left: length, top: length, w: length, h: length, modal: bool, priority: int) -> bool {
+        let is-queue = priority == AutoScroll.queue-priority;
+        return priority > AutoScroll.best-priority
+            && (modal || (!AutoScroll.modal-open && is-queue == AutoScroll.press-over-queue))
+            && AutoScroll.press-x >= left && AutoScroll.press-x < left + w
+            && AutoScroll.press-y >= top && AutoScroll.press-y < top + h;
     }
     // İçerik konumunu [görünür - içerik, 0] aralığına sıkıştırır.
     public pure function clamp-y(y: length, visible-h: length, content-h: length) -> length {
@@ -37,7 +46,11 @@ export global AutoScroll {
     }
 }
 
-export component AutoListView inherits ListView {
+// Adı bilerek `ListView`: Slint derleyicisi `for` içeren öğenin tür adını "ListView" diye
+// karşılaştırır (i-slint-compiler object_tree.rs `parent_is_listview`). Başka bir adla
+// (ör. AutoListView) satırlar sanallaştırılmaz, alt alta dizilmez, `content-height` hesaplanmaz ve
+// `ensure-row-visible` boş kalır.
+export component ListView inherits StdListView {
     // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
     in property <int> zone-priority: 0;
     // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.
@@ -45,17 +58,22 @@ export component AutoListView inherits ListView {
     property <bool> auto-owns: false;
     property <int> auto-press: AutoScroll.press-seq;
     property <int> auto-tick: AutoScroll.tick;
+    property <bool> auto-eligible: self.visible && self.visible-height > 0px && self.content-height > self.visible-height + 1px;
 
     changed auto-press => {
-        root.auto-owns = AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.content-height, root.zone-modal);
-        if root.auto-owns && root.zone-priority > AutoScroll.best-priority {
+        root.auto-owns = root.auto-eligible && AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.zone-modal, root.zone-priority);
+        if root.auto-owns {
             AutoScroll.best-priority = root.zone-priority;
         }
     }
 
     changed auto-tick => {
-        if root.auto-owns && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
-            root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.visible-height, root.content-height);
+        if root.auto-owns && root.auto-eligible && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
+            AutoScroll.owner-tick = root.auto-tick;
+            if AutoScroll.step != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.visible-height, root.content-height);
+            }
+            AutoScroll.owner-content-y = root.content-y;
         }
     }
 }
@@ -68,17 +86,22 @@ export component AutoScrollView inherits ScrollView {
     property <bool> auto-owns: false;
     property <int> auto-press: AutoScroll.press-seq;
     property <int> auto-tick: AutoScroll.tick;
+    property <bool> auto-eligible: self.visible && self.visible-height > 0px && self.content-height > self.visible-height + 1px;
 
     changed auto-press => {
-        root.auto-owns = AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.content-height, root.zone-modal);
-        if root.auto-owns && root.zone-priority > AutoScroll.best-priority {
+        root.auto-owns = root.auto-eligible && AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.zone-modal, root.zone-priority);
+        if root.auto-owns {
             AutoScroll.best-priority = root.zone-priority;
         }
     }
 
     changed auto-tick => {
-        if root.auto-owns && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
-            root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.visible-height, root.content-height);
+        if root.auto-owns && root.auto-eligible && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
+            AutoScroll.owner-tick = root.auto-tick;
+            if AutoScroll.step != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.visible-height, root.content-height);
+            }
+            AutoScroll.owner-content-y = root.content-y;
         }
     }
 }
@@ -92,18 +115,23 @@ export component AutoFlickable inherits Flickable {
     property <bool> auto-owns: false;
     property <int> auto-press: AutoScroll.press-seq;
     property <int> auto-tick: AutoScroll.tick;
+    property <bool> auto-eligible: self.visible && self.height > 0px && self.content-height > self.height + 1px;
 
     changed auto-press => {
-        root.auto-owns = AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.width, root.height, root.content-height, root.zone-modal);
-        if root.auto-owns && root.zone-priority > AutoScroll.best-priority {
+        root.auto-owns = root.auto-eligible && AutoScroll.claims(self.absolute-position.x, self.absolute-position.y, root.width, root.height, root.zone-modal, root.zone-priority);
+        if root.auto-owns {
             AutoScroll.best-priority = root.zone-priority;
         }
     }
 
     changed auto-tick => {
-        if root.auto-owns && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
-            root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.height, root.content-height);
-            root.auto-scrolled();
+        if root.auto-owns && root.auto-eligible && AutoScroll.active && root.zone-priority == AutoScroll.best-priority {
+            AutoScroll.owner-tick = root.auto-tick;
+            if AutoScroll.step != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.height, root.content-height);
+                root.auto-scrolled();
+            }
+            AutoScroll.owner-content-y = root.content-y;
         }
     }
 }
