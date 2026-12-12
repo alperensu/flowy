@@ -21,6 +21,9 @@ const MAX_ARTISTS_PER_LISTEN: usize = 3;
 pub const HIDDEN_ARTISTS_CAP: usize = 500;
 /// Saklanan sanatçı adı ve kimliği bu kadar karakterle sınırlı.
 const MAX_TEXT_CHARS: usize = 200;
+/// "Dinleme geçmişini temizle" anı (Unix ms). Ana sayfa zevk profili bundan önceki
+/// dinlemeleri kullanmaz; istatistikler (ayrı ayar) silinmez.
+pub const HISTORY_CLEARED_AT_KEY: &str = "home.history_cleared_at";
 
 /// Son dönemde çok dinlenen sanatçı.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,7 +156,10 @@ impl Store {
         days: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<TopArtist>> {
-        let since_ms = now_ms.saturating_sub(days.saturating_mul(MS_PER_DAY));
+        let cleared_ms: i64 = self.get(HISTORY_CLEARED_AT_KEY).unwrap_or(0);
+        let since_ms = now_ms
+            .saturating_sub(days.saturating_mul(MS_PER_DAY))
+            .max(cleared_ms);
         let events: Vec<(String, i64)> = {
             let conn = self.conn();
             let mut stmt = conn.prepare(
@@ -182,7 +188,8 @@ impl Store {
             let mut stmt = conn.prepare(
                 "SELECT json, at FROM plays WHERE at >= ?1 ORDER BY at DESC, seq DESC LIMIT ?2",
             )?;
-            stmt.query_map(params![since_ms / 1000, MAX_ROWS_READ], |r| {
+            // `plays.at` saniye: temizleme anının saniyesi de dışarıda kalsın.
+            stmt.query_map(params![(since_ms + 999) / 1000, MAX_ROWS_READ], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?
             .collect::<Result<_, _>>()?
@@ -232,13 +239,40 @@ impl Store {
         Ok(Some(row))
     }
 
-    /// Gizlemeyi kaldırır. Kayıt yoksa `Ok(false)`.
-    pub fn unhide_artist(&self, key: &str) -> anyhow::Result<bool> {
-        let n = self.conn().execute(
-            "DELETE FROM home_hidden_artists WHERE key = ?1",
-            params![key],
-        )?;
-        Ok(n > 0)
+    /// Gizlemeyi kaldırır: verilen kayıtla birlikte aynı sanatçının (normalleştirilmiş adı
+    /// aynı) diğer gizleme kayıtları da silinir; yoksa ada göre eşleşen eski bir kayıt
+    /// sanatçıyı gizli tutardı. Silinen anahtarlar döner (kayıt yoksa boş).
+    pub fn unhide_artist(&self, key: &str) -> anyhow::Result<Vec<String>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let name: Option<String> = tx
+            .query_row(
+                "SELECT name FROM home_hidden_artists WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(name) = name else {
+            return Ok(Vec::new());
+        };
+        let target = normalize_name(&name);
+        let mut keys = vec![key.to_string()];
+        if !target.is_empty() {
+            let mut stmt = tx.prepare("SELECT key, name FROM home_hidden_artists")?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (k, n) = row?;
+                if k != key && normalize_name(&n) == target {
+                    keys.push(k);
+                }
+            }
+        }
+        for k in &keys {
+            tx.execute("DELETE FROM home_hidden_artists WHERE key = ?1", params![k])?;
+        }
+        tx.commit()?;
+        Ok(keys)
     }
 
     /// Gizlenen sanatçılar, en son gizlenen önce.
@@ -421,10 +455,46 @@ mod tests {
         // Aynı sanatçı ikinci kez eklenmez.
         s.hide_artist(Some("UC_K"), "Kürtçe Sanatçı").unwrap();
         assert_eq!(s.hidden_artists().unwrap().len(), 2);
-        assert!(s.unhide_artist("id:UC_K").unwrap());
-        assert!(!s.unhide_artist("id:UC_K").unwrap());
+        assert_eq!(s.unhide_artist("id:UC_K").unwrap(), ["id:UC_K"]);
+        assert!(s.unhide_artist("id:UC_K").unwrap().is_empty());
         assert!(s.hidden_artist("id:UC_K").unwrap().is_none());
         assert_eq!(s.hidden_artists().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unhide_removes_every_record_of_the_same_artist() {
+        let s = store();
+        // Önce kimliksiz kartta ada göre, sonra kimlikli kartta gizlendi.
+        s.hide_artist(None, "Ceza").unwrap();
+        s.hide_artist(Some("UC_C"), "CEZA").unwrap();
+        s.hide_artist(Some("UC_X"), "Başkası").unwrap();
+        let mut gone = s.unhide_artist("id:UC_C").unwrap();
+        gone.sort();
+        assert_eq!(gone, ["id:UC_C", "name:ceza"]);
+        let left: Vec<String> = s
+            .hidden_artists()
+            .unwrap()
+            .into_iter()
+            .map(|h| h.key)
+            .collect();
+        assert_eq!(left, ["id:UC_X"]);
+    }
+
+    #[test]
+    fn cleared_history_is_not_used_for_home_taste() {
+        let s = store();
+        listen(&s, "1", &[(Some("UC_A"), "Ahmet")], NOW_MS - 2 * DAY);
+        s.record_play(
+            &track("p", &[(Some("UC_P"), "Pinhani")]),
+            (NOW_MS - DAY) / 1000,
+        )
+        .unwrap();
+        s.set(HISTORY_CLEARED_AT_KEY, &(NOW_MS - DAY / 2)).unwrap();
+        assert!(s.home_top_artists(NOW_MS, 90, 15).unwrap().is_empty());
+        listen(&s, "2", &[(Some("UC_B"), "Bora")], NOW_MS - 1000);
+        let top = s.home_top_artists(NOW_MS, 90, 15).unwrap();
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].name, "Bora");
     }
 
     #[test]

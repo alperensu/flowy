@@ -65,6 +65,9 @@ pub mod keys {
 
     /// `bool`, varsayılan kapalı: ana sayfada genel (bölge) raflar süzülmeden gösterilir.
     pub const HOME_SHOW_GENERIC: &str = "home.show_generic";
+    /// `bool`, varsayılan açık: ana sayfa zevk profili yerel dinleme geçmişini kullanır
+    /// (en çok dinlenen sanatçıların sayfaları sağlayıcıdan istenir).
+    pub const HOME_PERSONALIZE: &str = "home.personalize";
     /// `Vec<pages::home::SeedArtist>`: ilk açılışta seçilen ya da türlerden bulunan sanatçılar.
     pub const HOME_SEED_ARTISTS: &str = "home.seed_artists";
     /// `Vec<String>`: ilk açılışta seçilen türler (`pages::home::GENRES`).
@@ -92,6 +95,7 @@ pub mod keys {
         PAUSE_ON_MUTE,
         VOLUME_STEP,
         HOME_SHOW_GENERIC,
+        HOME_PERSONALIZE,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,

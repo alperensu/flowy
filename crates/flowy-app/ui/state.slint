@@ -244,8 +244,9 @@ export global HomeState {
     in-out property <bool> finishing;
     callback toggle-genre(int);
     callback seed-search(string);
-    callback pick-seed(int);
-    callback unpick-seed(int);
+    // Sanatçı kimliğiyle (model tıklama anında değişmiş olabilir).
+    callback pick-seed(string);
+    callback unpick-seed(string);
     callback finish-onboarding();
     callback skip-onboarding();
 }
@@ -487,6 +488,8 @@ export global SettingsState {
     callback set-search-personalize(bool);
     // Ana sayfa: genel (bölge) rafları süzülmeden göster; gizlenen sanatçılar.
     in-out property <bool> home-generic: false;
+    in-out property <bool> home-personalize: true;
+    callback set-home-personalize(bool);
     in-out property <[HiddenArtistRow]> hidden-artists;
     callback set-home-generic(bool);
     callback unhide-artist(string);

@@ -978,6 +978,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-search-personalize(v); }
                         }
                     }
+                    if SettingsState.shown("home-personalize", 5): Row {
+                        sid: "home-personalize";
+                        eyebrow: root.eyebrow(5);
+                        label: "Ana sayfayı dinleme geçmişime göre kişiselleştir";
+                        hint: "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır.";
+                        Toggle {
+                            label: "Ana sayfayı kişiselleştir";
+                            on: SettingsState.home-personalize;
+                            toggled(v) => { SettingsState.set-home-personalize(v); }
+                        }
+                    }
                     if SettingsState.shown("home-generic", 5): Row {
                         sid: "home-generic";
                         eyebrow: root.eyebrow(5);

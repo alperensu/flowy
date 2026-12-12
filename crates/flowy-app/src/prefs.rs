@@ -406,6 +406,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "kişiselleştirme öneri",
     ),
     e(
+        "home-personalize",
+        5,
+        "Ana sayfayı dinleme geçmişime göre kişiselleştir",
+        "ana sayfa öneri kişisel gizlilik geçmiş sanatçı istek",
+    ),
+    e(
         "home-generic",
         5,
         "Ana sayfada genel listeleri göster",

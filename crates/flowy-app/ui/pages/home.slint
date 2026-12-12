@@ -94,7 +94,7 @@ component Onboarding inherits VerticalLayout {
                 alignment: start;
                 for a[i] in HomeState.seed-results: Chip {
                     text: "+ " + a.name;
-                    clicked => { HomeState.pick-seed(i); }
+                    clicked => { HomeState.pick-seed(a.id); }
                 }
             }
         }
@@ -107,7 +107,7 @@ component Onboarding inherits VerticalLayout {
                 for a[i] in HomeState.seed-picked: Chip {
                     text: a.name + "  ×";
                     selected: true;
-                    clicked => { HomeState.unpick-seed(i); }
+                    clicked => { HomeState.unpick-seed(a.id); }
                 }
             }
         }
@@ -124,7 +124,7 @@ component Onboarding inherits VerticalLayout {
             enabled: !HomeState.finishing;
             clicked => { HomeState.finish-onboarding(); }
         }
-        PillButton {
+        if !HomeState.finishing: PillButton {
             text: "Geç";
             clicked => { HomeState.skip-onboarding(); }
         }

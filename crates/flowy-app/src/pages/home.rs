@@ -116,31 +116,32 @@ pub enum TasteSource {
     History,
     Account,
     Seeds,
+    /// Geçmiş, hesap beğenileri ve tohumlar birlikte.
+    Mixed,
     None,
 }
 
-/// Zevk profili: önce yerel dinleme geçmişi; yoksa bağlı hesabın beğenileri; o da yoksa
-/// ilk açılışta seçilen tohum sanatçılar. Gizlenen sanatçılar çıkarılır; en çok
-/// [`TOP_ARTIST_LIMIT`] sanatçı.
+/// Geçmiş bu toplam puana (yaklaşık dinleme sayısı × 1..2) ulaşınca zevk profili tümüyle
+/// geçmişten gelir; altında hesap beğenileri ve tohumlara pay ayrılır.
+pub const HISTORY_FULL_WEIGHT: f64 = 40.0;
+
+/// Zevk profili: yerel dinleme geçmişi, bağlı hesabın beğenileri ve ilk açılışta seçilen
+/// tohum sanatçılar harmanlanır. Geçmiş azken (toplam puanı [`HISTORY_FULL_WEIGHT`]
+/// altında) sayfası alınacak ilk [`FETCH_ARTISTS`] yerin bir kısmı hesap ve tohumlara
+/// ayrılır; böylece tek bir dinleme seçilen türleri silmez. Geçmiş biriktikçe pay
+/// geçmişe kayar. Gizlenen sanatçılar çıkarılır; en çok [`TOP_ARTIST_LIMIT`] sanatçı.
 pub fn taste_artists(
     top: &[TopArtist],
     account: &[HomeShelf],
     seeds: &[SeedArtist],
     hidden: &ArtistSet,
 ) -> (Vec<TasteArtist>, TasteSource) {
-    let keep = |v: Vec<TasteArtist>| -> Vec<TasteArtist> {
-        let mut seen = ArtistSet::default();
+    let visible = |v: Vec<TasteArtist>| -> Vec<TasteArtist> {
         v.into_iter()
             .filter(|a| !hidden.contains(a.id.as_deref(), &a.name))
-            .filter(|a| {
-                let fresh = !seen.contains(a.id.as_deref(), &a.name);
-                seen.insert(a.id.as_deref(), &a.name);
-                fresh
-            })
-            .take(TOP_ARTIST_LIMIT)
             .collect()
     };
-    let from_top = keep(
+    let history = visible(
         top.iter()
             .map(|t| TasteArtist {
                 id: t.id.clone(),
@@ -148,14 +149,13 @@ pub fn taste_artists(
             })
             .collect(),
     );
-    if !from_top.is_empty() {
-        return (from_top, TasteSource::History);
-    }
-    let from_account = keep(account_artists(account));
-    if !from_account.is_empty() {
-        return (from_account, TasteSource::Account);
-    }
-    let from_seeds = keep(
+    let weight: f64 = top
+        .iter()
+        .filter(|t| !hidden.contains(t.id.as_deref(), &t.name))
+        .map(|t| t.score)
+        .sum();
+    let acc = visible(account_artists(account));
+    let seeds = visible(
         seeds
             .iter()
             .map(|s| TasteArtist {
@@ -164,10 +164,98 @@ pub fn taste_artists(
             })
             .collect(),
     );
-    if !from_seeds.is_empty() {
-        return (from_seeds, TasteSource::Seeds);
+    // Hesap ve tohumlar dönüşümlü (ikisi de kullanıcının açık seçimi).
+    let others = interleave(acc.clone(), seeds.clone(), FETCH_ARTISTS + TOP_ARTIST_LIMIT);
+
+    let maturity = (weight / HISTORY_FULL_WEIGHT).clamp(0.0, 1.0);
+    let other_slots = (((1.0 - maturity) * FETCH_ARTISTS as f64).round() as usize)
+        .min(others.len())
+        // Geçmiş varsa en az iki yer onun.
+        .min(if history.is_empty() {
+            FETCH_ARTISTS
+        } else {
+            FETCH_ARTISTS.saturating_sub(2)
+        });
+    let hist_slots = FETCH_ARTISTS - other_slots;
+
+    // İlk pencere: kotalarla dönüşümlü; sonra geçmişin, sonra diğerlerinin kalanı.
+    let (h_head, h_tail) = split(history.clone(), hist_slots);
+    let (o_head, o_tail) = split(others, other_slots);
+    let mut all = interleave(h_head, o_head, usize::MAX);
+    all.extend(h_tail);
+    all.extend(o_tail);
+
+    let mut seen = ArtistSet::default();
+    let out: Vec<TasteArtist> = all
+        .into_iter()
+        .filter(|a| {
+            let fresh = !seen.contains(a.id.as_deref(), &a.name);
+            seen.insert(a.id.as_deref(), &a.name);
+            fresh
+        })
+        .take(TOP_ARTIST_LIMIT)
+        .collect();
+
+    let from = |set: &[TasteArtist]| {
+        out.iter().any(|a| {
+            set.iter().any(|b| {
+                artist_key(a.id.as_deref(), &a.name) == artist_key(b.id.as_deref(), &b.name)
+            })
+        })
+    };
+    let used = [from(&history), from(&acc), from(&seeds)];
+    let source = match used {
+        [false, false, false] => TasteSource::None,
+        [true, false, false] => TasteSource::History,
+        [false, true, false] => TasteSource::Account,
+        [false, false, true] => TasteSource::Seeds,
+        _ => TasteSource::Mixed,
+    };
+    (out, source)
+}
+
+fn split<T>(mut v: Vec<T>, n: usize) -> (Vec<T>, Vec<T>) {
+    let tail = v.split_off(n.min(v.len()));
+    (v, tail)
+}
+
+/// İki listeyi dönüşümlü birleştirir (biri bitince diğeri sürer), en çok `limit` öğe.
+fn interleave<T>(a: Vec<T>, b: Vec<T>, limit: usize) -> Vec<T> {
+    let mut out = Vec::new();
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        let x = a.next();
+        let y = b.next();
+        if x.is_none() && y.is_none() {
+            break;
+        }
+        out.extend(x);
+        out.extend(y);
     }
-    (Vec::new(), TasteSource::None)
+    out.truncate(limit);
+    out
+}
+
+/// Yükleme sürerken gizleme listesi değiştiyse (nesil sayacı arttıysa) bellekteki güncel
+/// liste kalır; yüklemenin başında okunan liste eskidir. Değişmediyse depodan okunan
+/// liste kullanılır.
+pub fn hidden_after_load(
+    fetched: Vec<HiddenArtist>,
+    current: &[HiddenArtist],
+    gen_at_start: u64,
+    gen_now: u64,
+) -> Vec<HiddenArtist> {
+    if gen_now != gen_at_start {
+        current.to_vec()
+    } else {
+        fetched
+    }
+}
+
+/// Oturum çerezi olduğu için seçici atlandıysa ama hesap rafları gelmediyse (oturum
+/// süresi dolmuş) ve başka sinyal de yoksa ilk açılış seçicisi yine gösterilir.
+pub fn onboard_after_fetch(fallback: bool, raw: &HomeRaw) -> bool {
+    fallback && raw.account.is_empty() && raw.taste.is_empty()
 }
 
 /// Hesap raflarındaki şarkıların sanatçıları, geçiş sayısına göre sıralı.
@@ -657,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn taste_prefers_history_then_account_then_seeds() {
+    fn taste_sources_when_alone() {
         let none = ArtistSet::default();
         let account = vec![HomeShelf {
             title: "Beğendiğin şarkılar".into(),
@@ -669,11 +757,11 @@ mod tests {
         }];
         let seeds = vec![seed("UC_S", "Sezen Aksu")];
 
-        let (t, src) = taste_artists(&[top(Some("UC_A"), "Athena")], &account, &seeds, &none);
+        let (t, src) = taste_artists(&[top(Some("UC_A"), "Athena")], &[], &[], &none);
         assert_eq!(src, TasteSource::History);
         assert_eq!(t[0].name, "Athena");
 
-        let (t, src) = taste_artists(&[], &account, &seeds, &none);
+        let (t, src) = taste_artists(&[], &account, &[], &none);
         assert_eq!(src, TasteSource::Account);
         assert_eq!(
             t.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
@@ -688,6 +776,134 @@ mod tests {
         assert_eq!(taste_artists(&[], &[], &[], &none).1, TasteSource::None);
     }
 
+    fn weighted(i: usize, score: f64) -> TopArtist {
+        TopArtist {
+            id: Some(format!("h{i}")),
+            name: format!("Geçmiş {i}"),
+            score,
+        }
+    }
+
+    fn genre_seeds() -> Vec<SeedArtist> {
+        (0..12)
+            .map(|i| seed(&format!("s{i}"), &format!("Tohum {i}")))
+            .collect()
+    }
+
+    #[test]
+    fn one_listen_does_not_wipe_out_genre_seeds() {
+        let none = ArtistSet::default();
+        // Tür seçiminden 12 tohum, sonra tek şarkı dinlendi.
+        let (t, src) = taste_artists(&[weighted(0, 2.0)], &[], &genre_seeds(), &none);
+        assert_eq!(src, TasteSource::Mixed);
+        let ids = fetch_ids(&t);
+        assert_eq!(ids[0], "h0");
+        // Sayfası alınacak 8 sanatçının 7'si tohum.
+        assert_eq!(ids.iter().filter(|i| i.starts_with('s')).count(), 7);
+        assert!(t.len() >= 12);
+    }
+
+    #[test]
+    fn growing_history_gradually_takes_over() {
+        let none = ArtistSet::default();
+        let seeds = genre_seeds();
+        let history =
+            |n: usize, each: f64| -> Vec<TopArtist> { (0..n).map(|i| weighted(i, each)).collect() };
+        let seeds_fetched = |top: &[TopArtist]| {
+            fetch_ids(&taste_artists(top, &[], &seeds, &none).0)
+                .iter()
+                .filter(|i| i.starts_with('s'))
+                .count()
+        };
+        // ~10 dinleme: tohumlar hâlâ çoğunlukta.
+        let few = seeds_fetched(&history(5, 2.0));
+        // ~20 dinleme: yarı yarıya.
+        let some = seeds_fetched(&history(10, 2.0));
+        // 40+ puan: yalnız geçmiş.
+        let many = seeds_fetched(&history(10, 5.0));
+        assert!(few > some, "{few} {some}");
+        assert!(some > many, "{some} {many}");
+        assert_eq!(many, 0);
+        // Geçmiş her zaman en az iki yer alır.
+        let (t, _) = taste_artists(&history(3, 0.1), &[], &seeds, &none);
+        assert_eq!(
+            fetch_ids(&t).iter().filter(|i| i.starts_with('h')).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn account_likes_and_seeds_blend_with_small_history() {
+        let none = ArtistSet::default();
+        let account = vec![HomeShelf {
+            title: "Beğendiğin şarkılar".into(),
+            items: (0..6)
+                .map(|i| {
+                    MediaItem::Track(track(
+                        &i.to_string(),
+                        (&format!("a{i}"), &format!("Hesap {i}")),
+                    ))
+                })
+                .collect(),
+        }];
+        let (t, src) = taste_artists(&[weighted(0, 1.0)], &account, &genre_seeds(), &none);
+        assert_eq!(src, TasteSource::Mixed);
+        let ids = fetch_ids(&t);
+        assert!(ids.iter().any(|i| i.starts_with('a')));
+        assert!(ids.iter().any(|i| i.starts_with('s')));
+        // Aynı sanatçı geçmişte ve tohumda: bir kez.
+        let (t, _) = taste_artists(
+            &[top(Some("s0"), "Tohum 0")],
+            &[],
+            &[seed("s0", "Tohum 0")],
+            &none,
+        );
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn hidden_changed_during_load_keeps_live_list() {
+        let row = |k: &str| HiddenArtist {
+            key: k.into(),
+            id: None,
+            name: k.into(),
+            hidden_at: 1,
+        };
+        let fetched = vec![row("name:eski")];
+        let live = vec![row("name:yeni"), row("name:eski")];
+        // Yükleme sürerken "İlgilenmiyorum": canlı liste kalır.
+        assert_eq!(hidden_after_load(fetched.clone(), &live, 4, 5), live);
+        // Değişiklik yoksa depodan okunan liste.
+        assert_eq!(hidden_after_load(fetched.clone(), &live, 5, 5), fetched);
+
+        // Canlı listeyle süzülen raflarda yükleme sırasında gizlenen sanatçı görünmez.
+        let raw = HomeRaw {
+            feed: PersonalFeed {
+                new_releases: vec![album("x", Some(("A", "Ana")), None)],
+                ..PersonalFeed::default()
+            },
+            ..HomeRaw::default()
+        };
+        let mut live_set = ArtistSet::default();
+        live_set.insert(Some("A"), "Ana");
+        assert!(compose_remote(&raw, &live_set, false).is_empty());
+    }
+
+    #[test]
+    fn expired_session_still_gets_onboarding() {
+        let empty = HomeRaw::default();
+        assert!(onboard_after_fetch(true, &empty));
+        assert!(!onboard_after_fetch(false, &empty));
+        let with_account = HomeRaw {
+            account: vec![HomeShelf {
+                title: "x".into(),
+                items: vec![MediaItem::Track(track("1", ("A", "Ana")))],
+            }],
+            ..HomeRaw::default()
+        };
+        assert!(!onboard_after_fetch(true, &with_account));
+    }
+
     #[test]
     fn taste_drops_hidden_and_caps() {
         let mut hidden = ArtistSet::default();
@@ -699,7 +915,7 @@ mod tests {
         let (t, _) = taste_artists(&many, &[], &[], &hidden);
         assert_eq!(t.len(), TOP_ARTIST_LIMIT);
         assert!(t.iter().all(|a| a.name != "Gizli"));
-        // Gizlenen tek sanatçıysa tohumlara düşülür.
+        // Gizlenen tek sanatçıysa yalnız tohumlar kalır.
         let (t, src) = taste_artists(
             &[top(Some("UC_H"), "Gizli")],
             &[],
@@ -967,7 +1183,7 @@ mod tests {
             assert!(home.contains(&format!("\"{g}\"")), "{g}");
         }
         let settings = include_str!("../../ui/pages/settings.slint");
-        for id in ["home-generic", "home-hidden"] {
+        for id in ["home-personalize", "home-generic", "home-hidden"] {
             assert!(settings.contains(&format!("sid: \"{id}\"")), "{id}");
             assert!(crate::prefs::ENTRIES.iter().any(|e| e.id == id), "{id}");
         }
@@ -975,6 +1191,7 @@ mod tests {
         assert!(ids("genel listeler").contains(&"home-generic"));
         assert!(ids("ilgilenmiyorum").contains(&"home-hidden"));
         assert!(crate::keys::RESETTABLE.contains(&crate::keys::HOME_SHOW_GENERIC));
+        assert!(crate::keys::RESETTABLE.contains(&crate::keys::HOME_PERSONALIZE));
     }
 
     #[test]
