@@ -28,8 +28,8 @@ use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 use crate::smart::{
-    NO_RECOMMENDATIONS_TOAST, POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, filter_recommendations,
-    local_playlist_id,
+    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, filter_recommendations,
+    local_playlist_id, pick_seeds, smart_status,
 };
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
 
@@ -51,6 +51,8 @@ const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
+/// After a smart-shuffle batch that brought nothing, wait this long before asking again.
+const SMART_RETRY: Duration = Duration::from_secs(45);
 /// "Prev" restarts the current track when it is past this position.
 const PREV_RESTART_MS: u64 = 3000;
 /// Position jumps bigger than this (seeks) do not count as listening.
@@ -250,8 +252,16 @@ pub struct Controller {
     /// Bumped when the smart-shuffle context changes (guards late batches).
     rec_epoch: u64,
     rec_inflight: bool,
-    /// The "Öneri bulunamadı" notice was shown for the current context.
-    rec_notified: bool,
+    /// The last batch brought nothing (offline or empty): plain shuffle, quiet hint.
+    rec_failed: bool,
+    /// No new batch before this moment after a failed one (no hammering while offline).
+    rec_retry_at: Option<Instant>,
+    /// Batches asked so far; rotates the taste seeds.
+    rec_round: usize,
+    /// Smart shuffle is chosen (survives context changes; implies shuffle).
+    smart_pref: bool,
+    /// The hint state last announced in `NowPlaying`.
+    rec_status: SmartStatus,
     /// True once the engine confirmed our latest Load (its `LoadStarted`). Until then,
     /// playback events still belong to the previous track and are ignored.
     engine_ready: bool,
@@ -550,7 +560,11 @@ impl Controller {
             rec_seen: HashSet::new(),
             rec_epoch: 0,
             rec_inflight: false,
-            rec_notified: false,
+            rec_failed: false,
+            rec_retry_at: None,
+            rec_round: 0,
+            smart_pref: false,
+            rec_status: SmartStatus::Idle,
             engine_ready: false,
             paused_resolve: false,
             pending_play: false,
@@ -733,6 +747,8 @@ impl Controller {
             private_session: self.private_session,
             source: self.queue.source().cloned(),
             recommended: self.queue.current_recommended(),
+            smart: self.queue.smart_active(),
+            smart_status: self.rec_status,
         }));
     }
 
@@ -858,34 +874,11 @@ impl Controller {
                 self.queue_mutated();
             }
             AppCommand::SetShuffle(on) => {
-                let recent = self
-                    .store
-                    .played_since(now_unix() - RECENT_WINDOW_SECS)
-                    .unwrap_or_default();
-                self.queue.set_shuffle(on, &recent);
-                // A reshuffle drops the placed recommendations; the pool refills the queue.
-                if !on {
-                    self.smart_reset();
-                }
-                self.emit_now_playing();
-                self.queue_mutated();
-                self.smart_refill();
+                // Plain shuffle keeps a chosen smart mode; shuffle off ends it too.
+                let mode = ShuffleMode::from_flags(on, self.smart_pref);
+                self.set_shuffle_mode(mode);
             }
-            AppCommand::SetSmartShuffle { playlist, on } => {
-                if let Err(e) = self.store.set_smart_shuffle(&playlist, on) {
-                    eprintln!("[uyarı] flowy-core: akıllı karıştırma kaydedilemedi: {e:#}");
-                }
-                if matches!(self.queue.source(), Some(QueueSource::Playlist(k)) if *k == playlist) {
-                    let revision = self.queue.revision();
-                    self.queue.set_smart(on);
-                    self.smart_reset();
-                    if self.queue.revision() != revision {
-                        self.emit_now_playing();
-                        self.queue_mutated();
-                    }
-                    self.smart_refill();
-                }
-            }
+            AppCommand::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
             AppCommand::AcceptRecommendation { revision, index } => {
                 self.accept_recommendation(revision, index);
             }
@@ -1209,13 +1202,31 @@ impl Controller {
 
     // ---- smart shuffle ----------------------------------------------------------------
 
-    /// A new queue context: smart shuffle follows the playlist's saved setting.
+    /// The shuffle button: off, shuffle or smart shuffle, in any queue context.
+    fn set_shuffle_mode(&mut self, mode: ShuffleMode) {
+        self.smart_pref = mode.smart();
+        let revision = self.queue.revision();
+        if self.queue.shuffle() != mode.shuffle() {
+            let recent = self
+                .store
+                .played_since(now_unix() - RECENT_WINDOW_SECS)
+                .unwrap_or_default();
+            self.queue.set_shuffle(mode.shuffle(), &recent);
+        }
+        // Turning smart shuffle off removes the recommendations that have not played yet.
+        self.queue.set_smart(mode.smart());
+        self.smart_reset();
+        if self.queue.revision() != revision {
+            self.queue_mutated();
+        }
+        self.smart_refill();
+        self.sync_smart_status();
+        self.emit_now_playing();
+    }
+
+    /// A new queue context: smart shuffle stays as the user chose it.
     fn smart_context_changed(&mut self) {
-        let on = match self.queue.source() {
-            Some(QueueSource::Playlist(key)) => self.store.smart_shuffle(key).unwrap_or(false),
-            _ => false,
-        };
-        self.queue.set_smart(on);
+        self.queue.set_smart(self.smart_pref && self.queue.shuffle());
         self.smart_reset();
     }
 
@@ -1223,19 +1234,29 @@ impl Controller {
     fn smart_reset(&mut self) {
         self.rec_epoch += 1;
         self.rec_inflight = false;
-        self.rec_notified = false;
+        self.rec_failed = false;
+        self.rec_retry_at = None;
         self.rec_pool.clear();
+        self.rec_status = SmartStatus::Idle;
     }
 
-    fn smart_notify_none(&mut self) {
-        if !self.rec_notified {
-            self.rec_notified = true;
-            self.toast(NO_RECOMMENDATIONS_TOAST);
-        }
+    /// Recomputes the inline hint; returns whether it changed.
+    fn sync_smart_status(&mut self) -> bool {
+        let status = smart_status(
+            self.queue.smart_active(),
+            self.rec_inflight,
+            self.known_offline(),
+            self.queue.pending_recommendations(),
+            self.rec_failed,
+        );
+        let changed = status != self.rec_status;
+        self.rec_status = status;
+        changed
     }
 
     /// Places pooled recommendations into the queue and, when the pool runs low, asks the
-    /// radio for a new batch seeded by recent playlist tracks.
+    /// radio (off-thread, never blocking) for a new batch seeded by the context and the
+    /// user's taste.
     fn smart_refill(&mut self) {
         if !self.queue.smart_active() || self.preview.is_some() {
             return;
@@ -1243,24 +1264,44 @@ impl Controller {
         if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
             self.queue_mutated();
         }
+        self.smart_fetch();
+        if self.sync_smart_status() {
+            self.emit_now_playing();
+        }
+    }
+
+    fn smart_fetch(&mut self) {
         if self.rec_pool.len() >= POOL_LOW || self.rec_inflight {
             return;
         }
         if self.known_offline() {
-            if self.queue.pending_recommendations() == 0 {
-                self.smart_notify_none();
-            }
             return;
         }
-        let seeds = self.queue.recent_seeds(SEEDS_PER_BATCH);
-        if seeds.is_empty() {
+        if self.rec_retry_at.is_some_and(|t| Instant::now() < t) {
             return;
         }
+        let context = self.queue.recent_seeds(SEEDS_PER_BATCH);
+        let round = self.rec_round;
+        self.rec_round += 1;
         self.rec_inflight = true;
         let epoch = self.rec_epoch;
         let meta = self.meta.clone();
+        let store = self.store.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
+            // The taste (likes, history) is read off the controller thread.
+            let seeds = tokio::task::spawn_blocking(move || {
+                let liked = store.liked().unwrap_or_default();
+                let history: Vec<Track> = store
+                    .recent_plays(200)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(t, _)| t)
+                    .collect();
+                pick_seeds(&context, &liked, &history, round, SEEDS_PER_BATCH)
+            })
+            .await
+            .unwrap_or_default();
             let mut answers = Vec::new();
             for seed in seeds {
                 let meta = meta.clone();
@@ -1283,9 +1324,25 @@ impl Controller {
             return;
         }
         let batches: Vec<Vec<Track>> = answers.into_iter().filter_map(Result::ok).collect();
-        let playlist = self.queue.context_keys();
+        let context = self.queue.context_keys();
         let blocked = self.store.blocked_recommendations().unwrap_or_default();
-        let mut fresh = filter_recommendations(batches, &[&playlist, &blocked], &mut self.rec_seen);
+        let recent = self
+            .store
+            .played_since(now_unix() - RECENT_WINDOW_SECS)
+            .unwrap_or_default();
+        let hidden: HashSet<String> = self
+            .store
+            .hidden_artists()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|h| h.key)
+            .collect();
+        let mut fresh = filter_recommendations(
+            batches,
+            &[&context, &blocked, &recent],
+            &hidden,
+            &mut self.rec_seen,
+        );
         let room = POOL_MAX.saturating_sub(self.rec_pool.len());
         fresh.truncate(room);
         let got = !fresh.is_empty();
@@ -1293,9 +1350,12 @@ impl Controller {
         if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
             self.queue_mutated();
         }
-        if !got && self.rec_pool.is_empty() && self.queue.pending_recommendations() == 0 {
-            self.smart_notify_none();
-        }
+        // An empty answer is a quiet fallback to plain shuffle: a hint, and a pause before
+        // the next try.
+        self.rec_failed = !got && self.rec_pool.is_empty();
+        self.rec_retry_at = self.rec_failed.then(|| Instant::now() + SMART_RETRY);
+        self.sync_smart_status();
+        self.emit_now_playing();
     }
 
     fn accept_recommendation(&mut self, revision: u64, index: usize) {

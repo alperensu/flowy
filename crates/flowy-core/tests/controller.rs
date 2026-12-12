@@ -1755,19 +1755,21 @@ fn rig_with_meta(meta: Arc<dyn flowy_plugin_api::MetadataProvider>) -> Rig {
 impl Rig {
     /// Plays a ten track local playlist with smart shuffle and shuffle on.
     fn play_smart(&self, playlist: &str) {
-        self.handle.send(AppCommand::SetSmartShuffle {
-            playlist: playlist.into(),
-            on: true,
-        });
+        self.play_smart_in(QueueSource::Playlist(playlist.into()));
+    }
+
+    /// The same in any context: smart shuffle is a mode, not a playlist setting.
+    fn play_smart_in(&self, source: QueueSource) {
         self.handle.send(AppCommand::PlayContext {
             tracks: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
                 .iter()
                 .map(|i| track(i))
                 .collect(),
             start: 0,
-            source: QueueSource::Playlist(playlist.into()),
+            source,
         });
-        self.handle.send(AppCommand::SetShuffle(true));
+        self.handle
+            .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
     }
 
     fn wait_recs(&self) -> (Vec<flowy_plugin_api::Track>, Vec<bool>, u64) {
@@ -1807,9 +1809,88 @@ fn smart_shuffle_recommends_from_the_radio_without_playlist_tracks_or_duplicates
             .zip(&flags)
             .any(|(t, f)| !*f && t.id.contains("-r"))
     );
-    // Persisted per playlist.
-    assert!(r.store.smart_shuffle("local:1").unwrap());
-    assert!(!r.store.smart_shuffle("local:2").unwrap());
+}
+
+#[test]
+fn smart_shuffle_works_in_every_context_and_follows_the_next_one() {
+    for source in [
+        QueueSource::Album("alb".into()),
+        QueueSource::Playlist("PLyt".into()),
+        QueueSource::Artist("art".into()),
+        QueueSource::Liked,
+        QueueSource::Search,
+    ] {
+        let r = rig();
+        r.play_smart_in(source.clone());
+        let (_, flags, _) = r.wait_recs();
+        assert!(flags.iter().any(|f| *f), "{source:?}");
+    }
+    // The mode outlives the context: a new context is smart right away.
+    let r = rig();
+    r.play_smart_in(QueueSource::Liked);
+    r.wait_recs();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r", "s", "t", "u"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Album("other".into()),
+    });
+    let (tracks, flags, _) = r.wait_recs();
+    assert!(
+        tracks
+            .iter()
+            .zip(&flags)
+            .any(|(t, f)| *f && t.id.starts_with("p-r"))
+    );
+}
+
+#[test]
+fn cycling_modes_announces_smart_and_plain_shuffle() {
+    let r = rig();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b", "c", "d"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Liked,
+    });
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Shuffle));
+    r.wait_event(
+        "plain shuffle",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle && !n.smart),
+    );
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    r.wait_event(
+        "smart shuffle",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle && n.smart),
+    );
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Off));
+    r.wait_event(
+        "off",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if !n.shuffle && !n.smart),
+    );
+}
+
+#[test]
+fn recently_played_tracks_are_not_recommended() {
+    let r = rig();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    r.store.record_play(&track("a-r1"), now - 60).unwrap();
+    r.play_smart("local:1");
+    let (tracks, flags, _) = r.wait_recs();
+    let recs: Vec<&str> = tracks
+        .iter()
+        .zip(&flags)
+        .filter(|(_, f)| **f)
+        .map(|(t, _)| t.id.as_str())
+        .collect();
+    assert!(!recs.contains(&"a-r1"), "{recs:?}");
+    assert!(recs.contains(&"a-r2"), "{recs:?}");
+    // The listening history is a taste seed too: the played track's own radio is asked.
+    assert!(recs.contains(&"a-r1-r1"), "{recs:?}");
 }
 
 #[test]
@@ -1817,17 +1898,14 @@ fn turning_smart_shuffle_off_drops_pending_recommendations() {
     let r = rig();
     r.play_smart("local:1");
     r.wait_recs();
-    r.handle.send(AppCommand::SetSmartShuffle {
-        playlist: "local:1".into(),
-        on: false,
-    });
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Shuffle));
     let e = r.wait_event("queue without recommendations", |e| {
         matches!(e, CoreEvent::QueueChanged { recommended, .. } if !recommended.iter().any(|x| *x))
     });
     if let CoreEvent::QueueChanged { tracks, .. } = e {
         assert_eq!(tracks.len(), 9);
     }
-    assert!(!r.store.smart_shuffle("local:1").unwrap());
 }
 
 #[test]
@@ -1908,7 +1986,6 @@ fn accepting_a_stale_recommendation_does_not_modify_the_new_playlist() {
     let index = flags.iter().position(|f| *f).unwrap();
 
     let b_key = format!("local:{b}");
-    r.store.set_smart_shuffle(&b_key, true).unwrap();
     r.handle.send(AppCommand::PlayContext {
         tracks: ["p", "q", "r", "s"].into_iter().map(track).collect(),
         start: 0,
@@ -1943,9 +2020,10 @@ fn no_recommendations_means_plain_shuffle_with_a_toast() {
     if let CoreEvent::QueueChanged { recommended, .. } = e {
         assert!(!recommended.iter().any(|x| *x));
     }
+    // Quiet fallback: no toast, an inline hint state instead.
     r.wait_event(
-        "toast",
-        |e| matches!(e, CoreEvent::Toast(m) if m == "Öneri bulunamadı, normal karıştırma"),
+        "unavailable hint",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.smart_status == flowy_core::SmartStatus::Unavailable),
     );
 }
 
@@ -1956,15 +2034,20 @@ fn listening_to_a_recommendation_counts_in_the_history() {
     r.wait_recs();
     // Skip until the recommendation plays.
     let mut rec = None;
+    let mut last = Some("a".to_string());
     for _ in 0..4 {
         r.handle.send(AppCommand::Next);
-        if let CoreEvent::NowPlaying(n) = r.wait_event(
-            "now playing",
-            |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.is_some()),
-        ) && n.recommended
-        {
-            rec = n.track;
-            break;
+        // Status hints re-announce the same track: wait for a different one.
+        let prev = last.clone();
+        if let CoreEvent::NowPlaying(n) = r.wait_event("now playing", |e| {
+            matches!(e, CoreEvent::NowPlaying(n)
+                if n.track.is_some() && n.track.as_ref().map(|t| t.id.clone()) != prev)
+        }) {
+            last = n.track.as_ref().map(|t| t.id.clone());
+            if n.recommended {
+                rec = n.track;
+                break;
+            }
         }
     }
     let rec = rec.expect("a recommended track played");
