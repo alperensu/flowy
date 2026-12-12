@@ -377,22 +377,41 @@ impl Default for Flow {
     }
 }
 
+/// `Flow::set_url` sonucu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlChange {
+    /// Metin aynı (yapıştırma `edited`i iki kez tetikler) ya da adım değiştirilemez.
+    Unchanged,
+    /// Yeni metin incelemeye değer bir bağlantı.
+    Link,
+    /// Yeni metin bağlantı değil.
+    NotLink,
+}
+
 impl Flow {
-    /// Bağlantı değişti. Aynı metin tekrar gelirse (yapıştırma + edited) bir şey olmaz.
-    /// Dönen `true`: incelemeye değer bir bağlantı (çağıran incelemeyi başlatır).
-    pub fn set_url(&mut self, url: &str) -> bool {
+    /// Baştan başlar; sıra numarası korunur ki eski işlerin sonuçları yeni oturuma karışmasın.
+    pub fn reset(&mut self) {
+        *self = Flow {
+            seq: self.seq + 1,
+            ..Flow::default()
+        };
+    }
+
+    /// Bağlantı değişti.
+    pub fn set_url(&mut self, url: &str) -> UrlChange {
         let url = url.trim();
-        if url == self.url {
-            return false;
-        }
-        if self.phase.step() != 0 {
-            return false;
+        if url == self.url || self.phase.step() != 0 {
+            return UrlChange::Unchanged;
         }
         self.url = url.to_string();
         self.seq += 1;
         self.source = None;
         self.phase = Phase::Empty;
-        is_import_link(url)
+        if is_import_link(url) {
+            UrlChange::Link
+        } else {
+            UrlChange::NotLink
+        }
     }
 
     /// İnceleme başlar; kuşak döner. Bağlantı geçersizse hemen `Failed`.
@@ -722,7 +741,7 @@ impl ImportCtl {
         // Palet ve kuyruk çekmecesi kapanır (tek modal).
         ui.global::<AppState>().set_queue_open(false);
         if !s.get_open() {
-            self.flow = Flow::default();
+            self.flow.reset();
             s.set_text(SharedString::new());
             s.set_name(SharedString::new());
             s.set_tab(0);
@@ -732,7 +751,7 @@ impl ImportCtl {
         let url = url.trim();
         if !url.is_empty() && self.flow.phase.step() == 0 {
             s.set_text(url.into());
-            if self.flow.set_url(url) {
+            if self.flow.set_url(url) == UrlChange::Link {
                 self.inspect();
             }
         }
@@ -745,7 +764,7 @@ impl ImportCtl {
         }
         self.abort_running();
         self.inspect_timer.stop();
-        self.flow = Flow::default();
+        self.flow.reset();
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
             s.set_open(false);
@@ -763,15 +782,16 @@ impl ImportCtl {
     }
 
     fn edited(&mut self, text: &str) {
-        if self.flow.set_url(text) {
+        match self.flow.set_url(text) {
             // Yazarken her harfte ağa gitme: kısa bekleme.
-            self.inspect_timer.start(
+            UrlChange::Link => self.inspect_timer.start(
                 slint::TimerMode::SingleShot,
                 Duration::from_millis(350),
                 || with_ctl(|c| c.inspect()),
-            );
-        } else {
-            self.inspect_timer.stop();
+            ),
+            UrlChange::NotLink => self.inspect_timer.stop(),
+            // Yapıştırma `edited`i iki kez çağırır: başlamış incelemeyi durdurma.
+            UrlChange::Unchanged => {}
         }
         self.render();
     }
@@ -1454,10 +1474,10 @@ mod tests {
     fn flow_inspect_then_match_then_review() {
         let mut f = Flow::default();
         assert_eq!(f.phase.step(), 0);
-        assert!(!f.set_url("tarkan"));
-        assert!(f.set_url(SP));
+        assert_eq!(f.set_url("tarkan"), UrlChange::NotLink);
+        assert_eq!(f.set_url(SP), UrlChange::Link);
         // Aynı metin (yapıştır + edited) ikinci kez incelemeyi tetiklemez.
-        assert!(!f.set_url(SP));
+        assert_eq!(f.set_url(SP), UrlChange::Unchanged);
         let g = f.begin_inspect().unwrap();
         assert_eq!(f.phase, Phase::Inspecting);
         let s = source(SourceKind::SpotifyPlaylist, Some(3));
@@ -1483,7 +1503,10 @@ mod tests {
         ));
         assert_eq!(f.phase, Phase::Matching { done: 1, total: 2 });
         // URL alanı eşleştirme sırasında değişmez.
-        assert!(!f.set_url("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"));
+        assert_eq!(
+            f.set_url("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"),
+            UrlChange::Unchanged
+        );
         let r = result(
             vec![item("a", matched("A")), item("b", MatchOutcome::NotFound)],
             SourceKind::SpotifyPlaylist,
@@ -1520,6 +1543,21 @@ mod tests {
         assert!(!f.match_done(g3, Ok(result(vec![], SourceKind::SpotifyAlbum, false))));
         assert!(matches!(f.phase, Phase::Inspected(_)));
         assert!(!f.cancel());
+    }
+
+    #[test]
+    fn reset_keeps_sequence_so_late_results_are_ignored() {
+        let mut f = Flow::default();
+        f.set_url(SP);
+        let old = f.begin_inspect().unwrap();
+        // Pencere kapandı ve yeniden açıldı, başka bağlantı incelemede.
+        f.reset();
+        f.set_url("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy");
+        let new = f.begin_inspect().unwrap();
+        assert_ne!(old, new);
+        assert!(!f.inspect_done(old, Ok(source(SourceKind::SpotifyPlaylist, Some(9)))));
+        assert_eq!(f.phase, Phase::Inspecting);
+        assert!(f.inspect_done(new, Ok(source(SourceKind::SpotifyAlbum, Some(9)))));
     }
 
     #[test]
