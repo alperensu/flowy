@@ -337,7 +337,13 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
         let result = tokio::select! {
             biased;
             _ = stop => None,
-            result = yt.library_playlists() => Some(result),
+            result = async {
+                if cookie_library {
+                    yt.library_playlists().await.map(|lists| (lists, false))
+                } else {
+                    yt.tv_account_library_playlists().await
+                }
+            } => Some(result),
         };
         let caps = yt.capabilities();
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -347,7 +353,15 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
                 (vec![], "Kitaplık okuma iptal edildi.", true)
             } else {
                 match result {
-                    Some(Ok(lists)) => (library_rows(lists, cookie_library), "", false),
+                    Some(Ok((lists, truncated))) => (
+                        library_rows(lists, cookie_library),
+                        if truncated {
+                            "YouTube kitaplığının yalnızca ilk 5000 listesi gösteriliyor."
+                        } else {
+                            ""
+                        },
+                        false,
+                    ),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
                         (vec![], LIBRARY_SESSION_ERROR, false)
                     }

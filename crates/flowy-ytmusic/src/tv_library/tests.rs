@@ -73,6 +73,21 @@ fn last_page() -> Value {
     })
 }
 
+fn page_with_side_shelf() -> Value {
+    json!({
+        "contents": {
+            "playlistVideoListRenderer": {"contents": [
+                {"playlistVideoRenderer": {
+                    "videoId":"abcdefghij5", "title":"Ana içerik"
+                }}
+            ]},
+            "related": {"shelfRenderer": {"content": {
+                "videoRenderer": {"videoId":"abcdefghij6", "title":"Yan raf"}
+            }}}
+        }
+    })
+}
+
 fn deadline() -> Instant {
     Instant::now() + PLAYLIST_DEADLINE
 }
@@ -89,6 +104,45 @@ fn extracts_playlists_without_count_guessing_or_video_tile_false_positives() {
     assert_eq!(result[1].id, "PLsecond");
     assert_eq!(result[1].track_count, Some(0));
     assert!(parser::playlists(&json!({"error": "unknown"})).is_empty());
+}
+
+#[test]
+fn track_parser_ignores_side_shelf_items() {
+    let page = parser::tracks(&page_with_side_shelf(), 10);
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect::<Vec<_>>(),
+        ["abcdefghij5"]
+    );
+}
+
+#[test]
+fn track_parser_sanitizes_tv_titles_and_artists() {
+    let title = format!("A\u{202e}B\u{0007}{}", "x".repeat(305));
+    let page = parser::tracks(
+        &json!({"playlistVideoListRenderer":{"contents":[
+            {"playlistVideoRenderer":{
+                "videoId":"abcdefghij7",
+                "title":title,
+                "shortBylineText":"San\u{202e}atçı\u{0085}"
+            }}
+        ]}}),
+        10,
+    );
+    assert_eq!(page.items[0].title, format!("AB{}", "x".repeat(298)));
+    assert_eq!(page.items[0].artist_line(), "Sanatçı");
+}
+
+#[test]
+fn library_parser_reads_continuation_token() {
+    let page = parser::library_page(&json!({
+        "contents":{"gridPlaylistRenderer":{"playlistId":"PLsynthetic","title":"Liste"}},
+        "continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}
+    }));
+    assert_eq!(page.playlists.len(), 1);
+    assert_eq!(page.continuation.as_deref(), Some("next"));
 }
 
 #[tokio::test]
@@ -212,6 +266,28 @@ async fn missing_items_are_typed_and_later_network_errors_keep_items() {
     .await
     .unwrap_err();
     assert_eq!(denied.kind, ErrorKind::Auth);
+}
+
+#[test]
+fn liked_video_fallback_only_accepts_missing_or_unsupported_errors() {
+    assert!(liked_fallback_error(&ProviderError::new(
+        ErrorKind::NotFound,
+        "synthetic"
+    )));
+    assert!(liked_fallback_error(&ProviderError::new(
+        ErrorKind::Unavailable,
+        "synthetic"
+    )));
+    for kind in [
+        ErrorKind::Network,
+        ErrorKind::Timeout,
+        ErrorKind::RateLimited,
+    ] {
+        assert!(!liked_fallback_error(&ProviderError::new(
+            kind,
+            "synthetic"
+        )));
+    }
 }
 
 #[cfg(debug_assertions)]

@@ -27,6 +27,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 5_000;
 const MAX_PAGES: usize = 250;
+const MAX_LIBRARY_PAGES: usize = 50;
 
 enum Page {
     Browse(String),
@@ -44,7 +45,11 @@ struct TvBrowse<'a> {
 
 impl<'a> TvBrowse<'a> {
     fn new(yt: &'a YtMusic) -> ProviderResult<Self> {
-        let client_version = std::env::var("FLOWY_YT_TV_CLIENT_VERSION").ok();
+        let client_version = if cfg!(debug_assertions) {
+            std::env::var("FLOWY_YT_TV_CLIENT_VERSION").ok()
+        } else {
+            None
+        };
         let client_version = client_version
             .as_deref()
             .filter(|s| {
@@ -168,13 +173,49 @@ impl<'a> TvBrowse<'a> {
     }
 
     async fn library(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        let value = self.request(Page::Browse("FEmy_youtube".into())).await?;
-        let playlists = parser::playlists(&value);
+        self.library_with_status()
+            .await
+            .map(|(playlists, _)| playlists)
+    }
+
+    async fn library_with_status(&self) -> ProviderResult<(Vec<PlaylistSummary>, bool)> {
+        let mut value = self.request(Page::Browse("FEmy_youtube".into())).await?;
+        let mut playlists = Vec::new();
+        let mut seen_ids = HashSet::new();
+        let mut seen_tokens = HashSet::new();
+        let mut truncated = false;
+        for page_number in 0..MAX_LIBRARY_PAGES {
+            let mut page = parser::library_page(&value);
+            for playlist in page.playlists.drain(..) {
+                if seen_ids.insert(playlist.id.clone()) {
+                    if playlists.len() == MAX_ITEMS {
+                        truncated = true;
+                        break;
+                    }
+                    playlists.push(playlist);
+                }
+            }
+            if truncated {
+                break;
+            }
+            let Some(token) = page.continuation else {
+                break;
+            };
+            if !seen_tokens.insert(token.clone()) {
+                truncated = true;
+                break;
+            }
+            if page_number + 1 == MAX_LIBRARY_PAGES || playlists.len() == MAX_ITEMS {
+                truncated = true;
+                break;
+            }
+            value = self.request(Page::Continuation(token)).await?;
+        }
         self.check_session()?;
         if playlists.is_empty() {
             Err(empty_error())
         } else {
-            Ok(playlists)
+            Ok((playlists, truncated))
         }
     }
 
@@ -305,6 +346,13 @@ impl YtMusic {
             .await
     }
 
+    pub async fn tv_account_library_playlists(
+        &self,
+    ) -> ProviderResult<(Vec<PlaylistSummary>, bool)> {
+        self.guard(async { TvBrowse::new(self)?.library_with_status().await })
+            .await
+    }
+
     pub(crate) async fn tv_account_playlist(
         &self,
         id: &str,
@@ -314,7 +362,7 @@ impl YtMusic {
         self.guard(async {
             let tv = TvBrowse::new(self)?;
             let result = tv.playlist(id, max_items, &mut progress).await;
-            if id == "LM" && result.is_err() {
+            if id == "LM" && result.as_ref().is_err_and(liked_fallback_error) {
                 tv.check_session()?;
                 tv.playlist("LL", max_items, &mut progress).await
             } else {
@@ -345,6 +393,10 @@ impl YtMusic {
         tv.probe_playlist("LM", "LM").await;
         Ok(())
     }
+}
+
+fn liked_fallback_error(error: &ProviderError) -> bool {
+    matches!(error.kind, ErrorKind::NotFound | ErrorKind::Unavailable)
 }
 
 #[cfg(debug_assertions)]

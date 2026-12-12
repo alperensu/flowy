@@ -354,12 +354,18 @@ fn track(kind: &str, item: &Value) -> Option<Track> {
             text(&tile_metadata(item)["subtitle"]).or_else(|| tile_lines(item).next())?;
         clock_ms(&subtitle).is_none().then_some(subtitle)
     });
+    let title = ui_text(&title(item)?);
+    if title.is_empty() {
+        return None;
+    }
     Some(Track {
         provider: PROVIDER_ID.to_string(),
         id: id.to_owned(),
-        title: title(item)?,
+        title,
         artists: artist
             .into_iter()
+            .map(|name| ui_text(&name))
+            .filter(|name| !name.is_empty())
             .map(|name| ArtistRef { id: None, name })
             .collect(),
         album: None,
@@ -367,6 +373,20 @@ fn track(kind: &str, item: &Value) -> Option<Track> {
         thumbnails: thumbnails(item),
         explicit: false,
     })
+}
+
+fn ui_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| {
+            !(c.is_control() && *c != '\t')
+                && !('\u{202A}'..='\u{202E}').contains(c)
+                && !('\u{2066}'..='\u{2069}').contains(c)
+        })
+        .take(300)
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 pub(super) struct TrackPage {
@@ -382,33 +402,17 @@ fn continuation(value: &Value, pointers: &[&str]) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
-    let mut page = TrackPage {
-        items: Vec::new(),
+pub(super) struct LibraryPage {
+    pub(super) playlists: Vec<PlaylistSummary>,
+    pub(super) continuation: Option<String>,
+}
+
+pub(super) fn library_page(root: &Value) -> LibraryPage {
+    let mut page = LibraryPage {
+        playlists: playlists(root),
         continuation: None,
-        recognized: false,
-        truncated: false,
     };
     walk(root, &mut |key, item| match key {
-        "playlistVideoRenderer"
-        | "playlistPanelVideoRenderer"
-        | "videoRenderer"
-        | "gridVideoRenderer"
-        | "tileRenderer" => {
-            if let Some(track) = track(key, item) {
-                page.recognized = true;
-                if page.items.len() < limit {
-                    page.items.push(track);
-                } else {
-                    page.truncated = true;
-                }
-            }
-            false
-        }
-        "playlistRenderer"
-        | "gridPlaylistRenderer"
-        | "compactPlaylistRenderer"
-        | "lockupViewModel" => false,
         "continuationItemRenderer" => {
             if page.continuation.is_none() {
                 page.continuation = continuation(
@@ -427,17 +431,98 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
             }
             false
         }
-        "playlistVideoListRenderer"
-        | "playlistVideoListContinuation"
-        | "playlistPanelRenderer"
-        | "playlistPanelContinuation"
-        | "gridContinuation"
-        | "continuationItems" => {
-            page.recognized = true;
-            true
-        }
         _ => true,
     });
+    page
+}
+
+fn main_playlist_containers(root: &Value) -> Vec<&Value> {
+    fn find<'a>(value: &'a Value, containers: &mut Vec<&'a Value>) {
+        let Value::Object(fields) = value else {
+            if let Value::Array(items) = value {
+                for item in items {
+                    find(item, containers);
+                }
+            }
+            return;
+        };
+        for (key, value) in fields {
+            if matches!(
+                key.as_str(),
+                "playlistVideoListRenderer"
+                    | "playlistVideoListContinuation"
+                    | "playlistPanelRenderer"
+                    | "playlistPanelContinuation"
+                    | "gridContinuation"
+                    | "continuationItems"
+            ) {
+                containers.push(value);
+            } else if !matches!(
+                key.as_str(),
+                "shelfRenderer" | "horizontalListRenderer" | "reelShelfRenderer"
+            ) {
+                find(value, containers);
+            }
+        }
+    }
+
+    let mut containers = Vec::new();
+    find(root, &mut containers);
+    containers
+}
+
+pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
+    let mut page = TrackPage {
+        items: Vec::new(),
+        continuation: None,
+        recognized: false,
+        truncated: false,
+    };
+    for container in main_playlist_containers(root) {
+        page.recognized = true;
+        walk(container, &mut |key, item| match key {
+            "playlistVideoRenderer"
+            | "playlistPanelVideoRenderer"
+            | "videoRenderer"
+            | "gridVideoRenderer"
+            | "tileRenderer" => {
+                if let Some(track) = track(key, item) {
+                    if page.items.len() < limit {
+                        page.items.push(track);
+                    } else {
+                        page.truncated = true;
+                    }
+                }
+                false
+            }
+            "playlistRenderer"
+            | "gridPlaylistRenderer"
+            | "compactPlaylistRenderer"
+            | "lockupViewModel"
+            | "shelfRenderer"
+            | "horizontalListRenderer"
+            | "reelShelfRenderer" => false,
+            "continuationItemRenderer" => {
+                if page.continuation.is_none() {
+                    page.continuation = continuation(
+                        item,
+                        &[
+                            "/continuationEndpoint/continuationCommand/token",
+                            "/button/buttonRenderer/command/continuationCommand/token",
+                        ],
+                    );
+                }
+                false
+            }
+            "nextContinuationData" => {
+                if page.continuation.is_none() {
+                    page.continuation = continuation(item, &["/continuation"]);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
     page.recognized |= page.continuation.is_some();
     page
 }
