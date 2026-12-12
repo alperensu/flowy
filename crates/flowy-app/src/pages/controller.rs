@@ -2390,6 +2390,7 @@ impl PagesCtl {
             // "Özel": ayrıntılı ayarlarda hareket kategorisi açılır.
             let s = ui.global::<SettingsState>();
             s.set_query(SharedString::new());
+            s.set_searching(false);
             s.set_category(1);
             return;
         };
@@ -2439,7 +2440,10 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         let hits = crate::prefs::search(q);
         let s = ui.global::<SettingsState>();
-        s.set_query(q.trim().into());
+        if s.get_query().as_str() != q {
+            s.set_query(q.into());
+        }
+        s.set_searching(!q.trim().is_empty());
         s.set_hits(crate::prefs::hits_string(&hits).into());
         s.set_hit_count(hits.len() as i32);
         s.set_first_hit(hits.first().map(|h| h.id).unwrap_or("").into());

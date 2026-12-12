@@ -350,7 +350,8 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
 const DEMO_QUERY_DELAY: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// `--demo-route <sayfa>[:kimlik]` (ekran görüntüsü için gizli bayrak): açılışta o sayfaya
-/// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar.
+/// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar;
+/// `settings:<kategori no>` ayrıntılı ayar kategorisini, `settings:?<sorgu>` ayar aramasını açar.
 fn apply_demo_route(ui: &AppWindow) {
     use flowy_app::Page;
     // Yalnız geliştirme derlemesinde: dağıtımda gizli bayraklar yok sayılır.
@@ -405,6 +406,17 @@ fn apply_demo_route(ui: &AppWindow) {
                 ui.global::<SearchState>().invoke_submit(q);
             }
         });
+        return;
+    }
+    if page == Page::Settings && !id.is_empty() {
+        // `settings:<kategori no>` ya da `settings:?<arama>`.
+        with_shell(|sh| sh.navigate(page, ""));
+        with_pages(|p| p.route_changed());
+        let st = ui.global::<flowy_app::SettingsState>();
+        match id.strip_prefix('?') {
+            Some(q) => st.invoke_search(q.into()),
+            None => st.set_category(id.parse().unwrap_or(0)),
+        }
         return;
     }
     let id = id.to_string();

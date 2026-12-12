@@ -375,14 +375,16 @@ export global SettingsState {
     in-out property <string> data-dir;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
+    // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
     in-out property <string> query;
+    in-out property <bool> searching;
     in-out property <string> hits: "|";
     in-out property <int> hit-count;
     // Aramada ilk eşleşen ayar (vurgulanır).
     in-out property <string> first-hit;
     // Kimliği verilen ayar satırı görünsün mü: arama varsa eşleşenler, yoksa seçili kategori.
     public pure function shown(id: string, cat: int) -> bool {
-        return self.query == "" ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits;
+        return !self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits;
     }
     callback set-preset(int);
     callback set-motion-level(int);

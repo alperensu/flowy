@@ -94,6 +94,8 @@ export component DetailHeader inherits Rectangle {
                     icon: self.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
                     text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
                     primary: true;
+                    // Metin değişince yandaki düğmeler kaymasın.
+                    min-width: 124px;
                     enabled: DetailState.tracks.length > 0;
                     clicked => { DetailState.play-all(); }
                 }

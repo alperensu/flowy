@@ -54,7 +54,7 @@ component Row inherits Rectangle {
     property <length> ctl-h: ctl.preferred-height;
     property <bool> stack: root.ctl-w > (root.width - 2 * root.pad) * 0.5;
     property <length> text-w: root.stack || root.ctl-w == 0 ? root.width - 2 * root.pad : root.width - 2 * root.pad - root.ctl-w - 20px;
-    property <bool> hit: SettingsState.query != "" && SettingsState.first-hit == root.sid;
+    property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
     border-radius: 10px;
@@ -116,12 +116,17 @@ component PresetCard inherits Rectangle {
     callback clicked;
 
     property <bool> hot: ta.has-hover || kf.has-focus;
-    // Önizleme yalnız kartın üzerine gelinince ya da kart seçiliyken ve hareket açıkken oynar.
-    property <bool> live: (root.hot || root.selected) && Motion.level > 0 && root.level > 0;
+    // Önizleme yalnız kartın üzerine gelinince (ya da klavye odağında) ve hareket açıkken oynar:
+    // Ayarlar sayfası açık dururken sürekli yeniden çizim olmaz.
+    property <bool> live: root.hot && Motion.level > 0 && root.level > 0;
     property <float> t: root.live ? animation-tick() / 1ms : 0;
     property <float> speed: root.level >= 3 ? 0.0052 : root.level == 2 ? 0.0034 : 0.0022;
 
     min-height: 172px;
+    // Kartlar eşit genişlikte: tercih edilen genişlik metinden gelmesin.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
     border-radius: 14px;
     background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? #ffffff0f : #ffffff08);
     border-width: root.selected ? 1.5px : 1px;
@@ -289,7 +294,7 @@ component NavItem inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
-    property <bool> searching: SettingsState.query != "";
+    property <bool> searching: SettingsState.searching;
     property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
@@ -442,8 +447,8 @@ export component SettingsPage inherits Rectangle {
                     width: root.narrow ? 220px : 300px;
                     height: search.height;
                     capture-key-pressed(e) => {
-                        if e.text == Key.Escape && search.text != "" {
-                            search.text = "";
+                        if e.text == Key.Escape && SettingsState.query != "" {
+                            SettingsState.query = "";
                             SettingsState.search("");
                             return accept;
                         }
@@ -454,6 +459,7 @@ export component SettingsPage inherits Rectangle {
                         height: 40px;
                         icon: @image-url("../icons/search.svg");
                         placeholder: "Ayar ara";
+                        text <=> SettingsState.query;
                         edited(t) => { SettingsState.search(t); }
                     }
                 }
@@ -461,11 +467,11 @@ export component SettingsPage inherits Rectangle {
 
             HorizontalLayout {
                 spacing: Theme.sp-24;
-                alignment: start;
 
                 // Kategori listesi; seçili öğenin solunda kayan vurgu çizgisi.
                 nav := Rectangle {
                     width: root.narrow ? 150px : 196px;
+                    horizontal-stretch: 0;
                     height: navcol.preferred-height;
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -476,8 +482,8 @@ export component SettingsPage inherits Rectangle {
                             text: c;
                             selected: !root.searching && SettingsState.category == i;
                             clicked => {
-                                if root.searching {
-                                    search.text = "";
+                                if SettingsState.query != "" {
+                                    SettingsState.query = "";
                                     SettingsState.search("");
                                 }
                                 root.go-category(i);
@@ -500,7 +506,8 @@ export component SettingsPage inherits Rectangle {
 
                 content := VerticalLayout {
                     horizontal-stretch: 1;
-                    max-width: 820px;
+                    min-width: 0px;
+                    preferred-width: 0px;
                     alignment: start;
                     spacing: 6px;
 
