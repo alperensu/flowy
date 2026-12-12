@@ -31,6 +31,10 @@ pub struct SourceTrack {
     pub duration_ms: Option<u64>,
     /// Not exposed by the anonymous Spotify pages; kept for future sources.
     pub isrc: Option<String>,
+    /// Spotify track id when the source exposes it (pasted links; playlist embeds that
+    /// carry a `spotify:track:` uri). Used to skip duplicates when appending.
+    #[serde(default)]
+    pub spotify_id: Option<String>,
 }
 
 /// How a source track resolved to YouTube Music.

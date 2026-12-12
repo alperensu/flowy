@@ -4,16 +4,18 @@ mod media_controls;
 mod placement;
 mod shell;
 mod single;
+mod spotify;
 mod taskbar;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crossbeam_channel::Sender;
-use flowy_app::{StoreJob, keys, warn, window::win32_hwnd};
+use flowy_app::{AppWindow, StoreJob, keys, warn, window::win32_hwnd};
 use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, NowPlaying, track_key};
 use flowy_store::Store;
+use slint::ComponentHandle;
 
 use media_controls::{Apartment, MediaControls};
 use shell::Shell;
@@ -53,6 +55,7 @@ struct Integration {
     taskbar: Option<Taskbar>,
     shell: Option<Shell>,
     persist: Option<Sender<StoreJob>>,
+    spotify_dismissed: bool,
     handle: Option<ControllerHandle>,
     now: Option<NowPlaying>,
     position: u64,
@@ -90,6 +93,7 @@ pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
         *slot = Some(Integration {
             images,
             persist: Some(tx.clone()),
+            spotify_dismissed: store.get(keys::SPOTIFY_IMPORT_DISMISSED).unwrap_or(false),
             ..Integration::default()
         });
     });
@@ -148,13 +152,16 @@ fn persist_bool(tx: &Sender<StoreJob>, key: &'static str, value: bool) {
     }));
 }
 
-pub(super) fn attach(window: &slint::Window) {
-    let Some(hwnd) = win32_hwnd(window) else {
+pub(super) fn attach(ui: &AppWindow) {
+    let Some(hwnd) = win32_hwnd(ui.window()) else {
         warn("Windows medya denetimleri için pencere bulunamadı");
         return;
     };
     with_integration(|integration| {
         let mut shell = Shell::new(hwnd);
+        if shell.is_subclassed() {
+            spotify::install(ui, hwnd.0, integration.spotify_dismissed);
+        }
         shell.set_hotkeys(flowy_app::window::global_hotkeys());
         integration.shell = Some(shell);
         match Apartment::enter() {
@@ -178,6 +185,7 @@ pub(super) fn attach(window: &slint::Window) {
 }
 
 pub(super) fn shutdown() {
+    spotify::uninstall();
     let integration = INTEGRATION.with_borrow_mut(Option::take);
     drop(integration);
 }

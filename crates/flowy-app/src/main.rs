@@ -993,7 +993,7 @@ fn main() {
     schedule_backdrop(ui.as_weak(), backdrop, move |res| {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
-            system::attach(ui.window());
+            system::attach(&ui);
         }
         if res == BackdropResult::Applied
             && let Some(ui) = sh_ui()

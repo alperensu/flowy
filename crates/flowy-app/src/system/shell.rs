@@ -22,12 +22,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY,
-    WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_WINDOWPOSCHANGED,
+    TrackPopupMenu, WM_ACTIVATE, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION,
+    WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP,
+    WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED,
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Action, placement, with_integration};
+use super::{Action, placement, spotify, with_integration};
 
 const SUBCLASS_ID: usize = 2;
 const TRAY_UID: u32 = 1;
@@ -90,6 +91,10 @@ fn load_icon() -> Option<(HICON, bool)> {
 }
 
 impl Shell {
+    pub(super) fn is_subclassed(&self) -> bool {
+        self.subclassed
+    }
+
     pub(super) fn new(hwnd: HWND) -> Self {
         // SAFETY: sabit, NUL sonlu ileti adı.
         let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -253,13 +258,36 @@ unsafe extern "system" fn subclass(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
+/// Bu ileti pencereyi gizliyor, küçültüyor ya da kapatıyor mu (pano dinlemesi biter).
+fn hides_window(msg: u32, wparam: usize) -> bool {
+    const SIZE_MINIMIZED: usize = 1;
+    msg == WM_CLOSE
+        || (msg == WM_SHOWWINDOW && wparam == 0)
+        || (msg == WM_SIZE && wparam == SIZE_MINIMIZED)
+}
+
 fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    if hides_window(msg, wparam.0) {
+        spotify::window_hidden();
+    }
     match msg {
         WM_WINDOWPOSCHANGED | WM_SIZE => {
             placement::track(hwnd);
+            if msg == WM_SIZE {
+                post(spotify::refresh_detection);
+            }
+            None
+        }
+        WM_ACTIVATE | WM_SHOWWINDOW => {
+            post(spotify::refresh_detection);
+            None
+        }
+        WM_CLIPBOARDUPDATE => {
+            spotify::queue_clipboard_update();
             None
         }
         WM_NCDESTROY => {
+            spotify::uninstall();
             // Pencere ölüyor: kayıtları bırak (Drop yeniden denerse zararsızdır).
             // SAFETY: aynı iş parçacığı.
             unsafe {
@@ -460,4 +488,19 @@ fn show_menu(hwnd: HWND) {
         }
     }
     MENU_OPEN.store(false, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_hiding_or_minimizing_ends_clipboard_listening() {
+        assert!(hides_window(WM_CLOSE, 0));
+        assert!(hides_window(WM_SHOWWINDOW, 0));
+        assert!(hides_window(WM_SIZE, 1));
+        assert!(!hides_window(WM_SHOWWINDOW, 1));
+        assert!(!hides_window(WM_SIZE, 0));
+        assert!(!hides_window(WM_CLIPBOARDUPDATE, 0));
+    }
 }

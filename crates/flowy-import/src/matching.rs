@@ -558,6 +558,7 @@ mod tests {
             album: None,
             duration_ms: Some(secs * 1000),
             isrc: None,
+            spotify_id: None,
         }
     }
 

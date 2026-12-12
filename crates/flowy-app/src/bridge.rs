@@ -948,6 +948,7 @@ impl Shell {
             self.paused_by_mute = false;
         }
         self.playing = playing;
+        crate::pages::import::player_state(playing, np.state == PlaybackState::Stopped);
         let changed = key != self.key;
         self.key = key.clone();
         self.state(|s| {
