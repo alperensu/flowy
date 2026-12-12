@@ -137,7 +137,8 @@ struct Detector {
     /// bilgisinin kaynağı algılayıcıya bağlı değildir: algılayıcı takılsa da Flowy'ye geçince
     /// arayüz katmanı kalkar.
     own_focus: Option<bool>,
-    /// Son kabul edilen yoklamanın odak dışı alanları (odak değişince yeniden uygulamak için).
+    /// Son kabul edilen yoklamanın (izleniyor, Flowy odakta) değerleri: odak ya da ayar
+    /// değişince yoklamayı beklemeden yeniden uygulamak için.
     last: Option<(bool, bool)>,
 }
 
@@ -193,13 +194,21 @@ pub(super) fn start() {
     });
     game::set_config_listener(Box::new(|cfg| {
         let cfg = cfg.clone();
+        let mut plan = Vec::new();
         DETECTOR.with_borrow_mut(|d| {
             if let Some(d) = d {
                 d.cfg = cfg;
                 // Eski ayarla yapılmış yoklamalar atılır (ör. mod kapatıldı, oyun hariç tutuldu).
                 d.handoff.invalidate();
+                // Ayar değişikliği (ör. mod "Kapalı") algılayıcıyı beklemeden hemen uygulanır:
+                // algılayıcı takılı olsa da katmanlar kalkar.
+                if let Some((tracking, focused)) = d.last {
+                    let focused = d.own_focus.unwrap_or(focused);
+                    reapply(d, focused, tracking, &mut plan);
+                }
             }
         });
+        run_plan(plan);
         evaluate();
     }));
     evaluate();
@@ -304,7 +313,7 @@ fn apply(probe: Probe) {
             }
         }
         let focused = d.own_focus.unwrap_or(probe.focused);
-        d.last = Some((probe.tracking, probe.could_go_fullscreen));
+        d.last = Some((probe.tracking, focused));
         let next = reapply(d, focused, probe.tracking, &mut plan);
         let every = game::recheck_interval(
             d.cfg.mode,
@@ -361,6 +370,7 @@ pub(super) fn own_focus(active: bool) {
         let Some(d) = d else { return };
         d.own_focus = Some(active);
         if let Some((tracking, _)) = d.last {
+            d.last = Some((tracking, active));
             reapply(d, active, tracking, &mut plan);
         }
     });
@@ -574,7 +584,7 @@ impl DetectorThread {
         });
         let raw = {
             let names = &mut self.names;
-            let handle = &self.handle;
+            let handle = &mut self.handle;
             self.sticky.update(foreground, cfg, Instant::now(), |id| {
                 process_alive(id, handle, names)
             })
@@ -719,10 +729,11 @@ impl DetectorThread {
 /// İzlenen süreç hâlâ çalışıyor ve aynı süreç mi.
 fn process_alive(
     id: &ProcId,
-    handle: &Option<(u32, OwnedProcess)>,
+    handle: &mut Option<(u32, OwnedProcess)>,
     names: &mut HashMap<u32, (String, u32)>,
 ) -> bool {
-    if let Some((pid, h)) = handle
+    let mut release = false;
+    if let Some((pid, h)) = handle.as_ref()
         && *pid == id.pid
     {
         // Tutamak açıkken pid yeniden kullanılamaz: tek soru sürecin bitip bitmediği.
@@ -733,6 +744,13 @@ fn process_alive(
         if let Some(alive) = game::wait_result_alive(code) {
             return alive;
         }
+        // Tutamak işe yaramıyor (hakları silinmiş): bırakılır, böylece bitmiş süreç tutamakla
+        // açık tutulmaz ve anlık görüntü karşılaştırması doğru sonuç verir. `opened_for`
+        // korunduğu için aynı pid için yeniden açılmaz.
+        release = true;
+    }
+    if release {
+        *handle = None;
     }
     refresh_names(names);
     let Some((exe, parent)) = names.get(&id.pid).cloned() else {
