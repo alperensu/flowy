@@ -1,6 +1,6 @@
 //! The play queue: a context (album, playlist, ...) plus manually added tracks ("Sıradakiler").
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use flowy_plugin_api::Track;
 use rand::SeedableRng;
@@ -45,10 +45,6 @@ pub struct RemovedUpcoming {
     /// Stable entry id (see [`Queue::upcoming_ids`]); the row returns under the same id.
     pub id: u64,
     pub track: Track,
-    /// [`Queue`] play sequence when the row was removed; a later play blocks the undo.
-    pub seq: u64,
-    /// Entry id of the nearest preceding row that survived the removal, if any.
-    pub anchor: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -67,15 +63,10 @@ pub struct Queue {
     ids: Vec<u64>,
     /// Next stable entry id; ids are never reused within a queue.
     next_id: u64,
-    /// Last play sequence of entry ids that left the upcoming list by being played; an undo
-    /// must not bring back a row played after its removal.
-    played: HashMap<u64, u64>,
-    /// Counts plays; `played` stores the last play of each entry.
-    play_seq: u64,
-    /// Records made before the last `set_context` are void (their ids are gone).
-    play_floor: u64,
     /// Context indices the user removed from the upcoming list; kept out of rebuilt orders.
     removed: HashSet<usize>,
+    /// Structural revision: bumped by every mutation (including track changes).
+    rev: u64,
     history: Vec<(Track, Option<usize>)>,
     repeat: RepeatMode,
     shuffle: bool,
@@ -110,9 +101,7 @@ impl Queue {
             manual: VecDeque::new(),
             ids: vec![],
             next_id: 0,
-            played: HashMap::new(),
-            play_seq: 0,
-            play_floor: 0,
+            rev: 0,
             removed: HashSet::new(),
             history: vec![],
             repeat: RepeatMode::Off,
@@ -141,9 +130,8 @@ impl Queue {
 
     /// Replaces the context and makes `tracks[start]` current. Manually added tracks are kept.
     pub fn set_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        self.touch();
         self.history.clear();
-        self.played.clear();
-        self.play_floor = self.play_seq;
         self.removed.clear();
         self.source = Some(source);
         if start >= tracks.len() {
@@ -158,7 +146,7 @@ impl Queue {
         self.ids = tracks.iter().map(|_| self.fresh_id()).collect();
         self.tracks = tracks;
         self.cur = Some(self.tracks[start].clone());
-        self.mark_played(self.ids[start]);
+
         self.cur_idx = Some(start);
         self.rebuild_order(Some(start));
     }
@@ -200,9 +188,13 @@ impl Queue {
         self.next_id = self.next_id.max(floor);
     }
 
-    fn mark_played(&mut self, id: u64) {
-        self.play_seq += 1;
-        self.played.insert(id, self.play_seq);
+    /// Structural revision; changes on every mutation of the queue or the playing track.
+    pub fn revision(&self) -> u64 {
+        self.rev
+    }
+
+    fn touch(&mut self) {
+        self.rev += 1;
     }
 
     fn fresh_id(&mut self) -> u64 {
@@ -211,11 +203,13 @@ impl Queue {
     }
 
     pub fn add_next(&mut self, t: Track) {
+        self.touch();
         let id = self.fresh_id();
         self.manual.push_front((id, t));
     }
 
     pub fn add_last(&mut self, t: Track) {
+        self.touch();
         let id = self.fresh_id();
         self.manual.push_back((id, t));
     }
@@ -244,21 +238,19 @@ impl Queue {
     #[allow(clippy::should_implement_trait)]
     /// Advances to the next track. `None` at the end of the queue (current stays as is).
     pub fn next(&mut self) -> Option<Track> {
+        self.touch();
         if self.repeat == RepeatMode::One
             && let Some(c) = &self.cur
         {
             return Some(c.clone());
         }
-        let (track, idx) = if let Some((id, t)) = self.manual.pop_front() {
-            self.mark_played(id);
+        let (track, idx) = if let Some((_, t)) = self.manual.pop_front() {
             (t, None)
         } else if let Some(&i) = self.order.get(self.next_ctx) {
             self.next_ctx += 1;
-            self.mark_played(self.ids[i]);
             (self.tracks[i].clone(), Some(i))
         } else if self.repeat == RepeatMode::All && !self.order.is_empty() {
             let i = self.order[0];
-            self.mark_played(self.ids[i]);
             self.next_ctx = 1;
             (self.tracks[i].clone(), Some(i))
         } else {
@@ -289,6 +281,7 @@ impl Queue {
     /// Goes back to the previously played track. Whether to restart the current track instead
     /// (position > 3 s) is the controller's decision.
     pub fn prev(&mut self) -> Option<Track> {
+        self.touch();
         let (track, idx) = self.history.pop()?;
         if let Some(left) = self.cur.take() {
             match self.cur_idx {
@@ -357,7 +350,6 @@ impl Queue {
             .copied()
             .filter(|&i| i < upcoming.len())
             .collect();
-        let mut anchor: Option<u64> = None;
         let mut out = Vec::new();
         for (i, track) in upcoming.into_iter().enumerate() {
             if removed.contains(&i) {
@@ -366,17 +358,14 @@ impl Queue {
                     manual: i < manual,
                     id: ids[i],
                     track,
-                    seq: self.play_seq,
-                    anchor,
                 });
-            } else {
-                anchor = Some(ids[i]);
             }
         }
         out
     }
 
     pub fn remove_upcoming(&mut self, i: usize) {
+        self.touch();
         let m = self.manual.len();
         if i < m {
             self.manual.remove(i);
@@ -388,6 +377,7 @@ impl Queue {
 
     /// Removes indices from a single upcoming snapshot, preserving playback and relative order.
     pub fn remove_upcoming_group(&mut self, indices: &[usize]) {
+        self.touch();
         let manual = self.manual.len();
         let mut indices: HashSet<_> = indices.iter().copied().collect();
         let mut index = 0;
@@ -409,40 +399,21 @@ impl Queue {
         });
     }
 
-    /// Puts rows removed by [`Queue::remove_upcoming_group`] back. With `exact` (the list is
-    /// still as the removal left it) every row returns to its old index; otherwise each row
-    /// goes right after the surviving neighbour it followed (or at its old index when that
-    /// neighbour is gone). `items` must be in ascending index order.
-    pub fn restore_upcoming(&mut self, items: &[RemovedUpcoming], exact: bool) {
-        let mut last: Option<(Option<u64>, usize)> = None;
+    /// Puts rows removed by [`Queue::remove_upcoming_group`] back at their old indices, under
+    /// their old entry ids. Only valid while the queue is exactly as the removal left it (the
+    /// caller compares [`Queue::revision`]); `items` must be in ascending index order.
+    pub fn restore_upcoming(&mut self, items: &[RemovedUpcoming]) {
+        self.touch();
         for item in items {
-            let ids = self.upcoming_ids();
-            if ids.contains(&item.id)
-                || item.seq < self.play_floor
-                || self.played.get(&item.id).is_some_and(|&p| p > item.seq)
-            {
+            if self.upcoming_ids().contains(&item.id) {
                 continue;
             }
             let manual_len = self.manual.len();
             let total = manual_len + self.order.len().saturating_sub(self.next_ctx);
-            let mut at = if exact {
-                item.index
-            } else {
-                let after = match &item.anchor {
-                    None => Some(0),
-                    Some(id) => ids.iter().position(|x| x == id).map(|p| p + 1),
-                };
-                match (after, &last) {
-                    (Some(_), Some((a, p))) if *a == item.anchor => p + 1,
-                    (Some(p), _) => p,
-                    (None, _) => item.index,
-                }
-            };
-            at = at.min(total);
+            let at = item.index.min(total);
             if item.manual {
-                let at = at.min(manual_len);
-                self.manual.insert(at, (item.id, item.track.clone()));
-                last = Some((item.anchor, at));
+                self.manual
+                    .insert(at.min(manual_len), (item.id, item.track.clone()));
             } else {
                 let at = at.max(manual_len);
                 self.tracks.push(item.track.clone());
@@ -450,13 +421,13 @@ impl Queue {
                 let new = self.tracks.len() - 1;
                 let slot = (self.next_ctx + (at - manual_len)).min(self.order.len());
                 self.order.insert(slot, new);
-                last = Some((item.anchor, at));
             }
         }
     }
 
     /// Moves upcoming item `from` so that it ends up at index `to` of the upcoming list.
     pub fn move_upcoming(&mut self, from: usize, to: usize) {
+        self.touch();
         let total = self.manual.len() + self.order.len().saturating_sub(self.next_ctx);
         if from >= total || to >= total || from == to {
             return;
@@ -497,6 +468,7 @@ impl Queue {
     /// Moves sorted distinct upcoming indices as a block, anchoring the grabbed row at `to`
     /// where possible. Crossing the manual/context boundary uses the single-row rules.
     pub fn move_upcoming_group(&mut self, indices: &[usize], from: usize, to: usize) {
+        self.touch();
         let Ok(grabbed) = indices.binary_search(&from) else {
             return;
         };
@@ -565,6 +537,7 @@ impl Queue {
     }
 
     pub fn clear_upcoming(&mut self) {
+        self.touch();
         self.manual.clear();
         self.removed
             .extend(self.order.iter().skip(self.next_ctx).copied());
@@ -572,12 +545,14 @@ impl Queue {
     }
 
     pub fn set_repeat(&mut self, r: RepeatMode) {
+        self.touch();
         self.repeat = r;
     }
 
     /// Turns shuffling on or off. `recent` holds `provider:id` keys of recently played tracks,
     /// which are pushed to the end of the shuffled order.
     pub fn set_shuffle(&mut self, on: bool, recent: &HashSet<String>) {
+        self.touch();
         self.recent = recent.clone();
         if self.shuffle == on && !on {
             return;

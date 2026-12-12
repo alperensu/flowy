@@ -891,6 +891,31 @@ fn preview_drops_pending_undo_records() {
     }
 }
 
+#[test]
+fn undo_after_a_track_change_is_rejected_without_duplicates() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Next);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    r.wait_event("rejection", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 1 })
+    });
+    r.handle.send(AppCommand::AddLast(track("z")));
+    let (ids, _) = queue_ids(&r, 2);
+    assert_eq!(ids, ["z", "d"]);
+}
+
 fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();

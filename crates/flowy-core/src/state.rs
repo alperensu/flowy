@@ -46,9 +46,9 @@ pub enum AppCommand {
         revision: u64,
         indices: Vec<usize>,
     },
-    /// Undoes the confirmed `RemoveUpcomingGroup` named `op_id`: exact positions when the
-    /// queue is unchanged since, otherwise relative to the surviving neighbours. Single use;
-    /// unknown, rejected or already-undone operations do nothing.
+    /// Undoes the confirmed `RemoveUpcomingGroup` named `op_id`, putting the rows back at their
+    /// old positions. Only while the queue is exactly as the removal left it (no other change
+    /// and no track change); otherwise `QueueRemoveRejected` is sent. Single use.
     RestoreUpcomingGroup {
         op_id: u64,
     },
@@ -126,7 +126,8 @@ pub enum CoreEvent {
         op_id: u64,
         count: usize,
     },
-    /// The `RemoveUpcomingGroup` named `op_id` changed nothing (stale revision or no valid row).
+    /// The `RemoveUpcomingGroup` named `op_id` changed nothing, or its undo is no longer
+    /// possible (the queue changed since).
     QueueRemoveRejected {
         op_id: u64,
     },

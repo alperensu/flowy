@@ -118,7 +118,8 @@ enum Internal {
 
 pub struct Controller {
     queue_revision: u64,
-    /// Applied bulk removals that can still be undone: `(op_id, revision after, rows)`.
+    /// Applied bulk removals that can still be undone: `(op_id, `Queue::revision` right after
+    /// the removal, rows)`. An undo applies only if that revision is still current.
     queue_undos: VecDeque<(u64, u64, Vec<crate::queue::RemovedUpcoming>)>,
     queue: Queue,
     sink: Arc<dyn AudioSink>,
@@ -588,7 +589,7 @@ impl Controller {
                     self.queue.remove_upcoming_group(&indices);
                     self.queue_mutated();
                     self.queue_undos
-                        .push_back((op_id, self.queue_revision, items.clone()));
+                        .push_back((op_id, self.queue.revision(), items.clone()));
                     while self.queue_undos.len() > MAX_QUEUE_UNDOS {
                         self.queue_undos.pop_front();
                     }
@@ -602,9 +603,13 @@ impl Controller {
                 if let Some(at) = self.queue_undos.iter().position(|u| u.0 == op_id)
                     && let Some((_, after, items)) = self.queue_undos.remove(at)
                 {
-                    let exact = after == self.queue_revision;
-                    self.queue.restore_upcoming(&items, exact);
-                    self.queue_mutated();
+                    // Single use; only valid while nothing at all changed since the removal.
+                    if after == self.queue.revision() {
+                        self.queue.restore_upcoming(&items);
+                        self.queue_mutated();
+                    } else {
+                        self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                    }
                 }
             }
             AppCommand::MoveUpcomingGroup {

@@ -274,6 +274,8 @@ struct UndoToast {
     until: Instant,
     text: String,
     action: Box<dyn FnOnce()>,
+    /// Queue revision the toast's undo is valid for (queue undo toasts only).
+    queue_revision: Option<u64>,
 }
 
 pub struct Shell {
@@ -448,6 +450,7 @@ impl Shell {
             until: Instant::now() + duration,
             text: text.to_string(),
             action: Box::new(undo),
+            queue_revision: None,
         });
         self.publish_undo_toast();
         slint::Timer::single_shot(duration, || with_shell(Self::publish_undo_toast));
@@ -721,6 +724,13 @@ impl Shell {
             } => {
                 self.queue_size = tracks.len();
                 self.queue_revision = revision;
+                // A newer queue state makes an older queue undo toast obsolete.
+                let before = self.undo_toasts.len();
+                self.undo_toasts
+                    .retain(|t| t.queue_revision.is_none_or(|r| r == revision));
+                if self.undo_toasts.len() != before {
+                    self.publish_undo_toast();
+                }
                 self.queue_manual = manual.min(tracks.len());
                 self.queue_tracks = tracks.clone();
                 self.clear_queue_selection();
@@ -753,10 +763,18 @@ impl Shell {
                             h.send(AppCommand::RestoreUpcomingGroup { op_id });
                         }
                     });
+                    let revision = self.queue_revision;
+                    if let Some(toast) = self.undo_toasts.last_mut() {
+                        toast.queue_revision = Some(revision);
+                    }
                 }
             }
             CoreEvent::QueueRemoveRejected { op_id } => {
                 self.pending_queue_ops.remove(&op_id);
+                // The undo is gone; drop its toast, if still shown.
+                self.undo_toasts
+                    .retain(|t| t.queue_revision.is_none_or(|r| r != self.queue_revision));
+                self.publish_undo_toast();
             }
             CoreEvent::LikedChanged { key, liked } => {
                 self.state(|s| {

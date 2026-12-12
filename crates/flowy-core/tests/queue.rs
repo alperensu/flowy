@@ -188,57 +188,79 @@ fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
     let items = q.describe_removal(&indices);
     q.remove_upcoming_group(&indices);
     assert_eq!(ids(&q.upcoming()), ["m1", "t1", "t3", "t4"]);
-    q.restore_upcoming(&items, true);
+    q.restore_upcoming(&items);
     assert_eq!(ids(&q.upcoming()), ids(&before));
     assert_eq!(q.manual_len(), 3);
     // Undoing never duplicates: nothing to restore twice from a fresh description.
     assert_eq!(q.upcoming().len(), before.len());
 }
 
-#[test]
-fn undo_after_the_queue_changed_uses_surviving_neighbours() {
-    let mut q = queue_with_manual();
-    let indices = [1, 4];
-    let items = q.describe_removal(&indices);
-    q.remove_upcoming_group(&indices); // m1 m3 t1 t3 t4 t5
-    q.add_next(track("new")); // new m1 m3 t1 t3 t4 t5
-    q.restore_upcoming(&items, false);
-    assert_eq!(
-        ids(&q.upcoming()),
-        ["new", "m1", "m2", "m3", "t1", "t2", "t3", "t4", "t5"]
-    );
-    assert_eq!(q.manual_len(), 4);
+/// Removes `indices`, returns the undo rows and the revision right after the removal.
+fn remove(q: &mut Queue, indices: &[usize]) -> (Vec<flowy_core::RemovedUpcoming>, u64) {
+    let items = q.describe_removal(indices);
+    q.remove_upcoming_group(indices);
+    (items, q.revision())
+}
+
+/// The undo rule used by the controller: apply only if nothing changed since the removal.
+fn undo(q: &mut Queue, items: &[flowy_core::RemovedUpcoming], rev: u64) -> bool {
+    if q.revision() != rev {
+        return false;
+    }
+    q.restore_upcoming(items);
+    true
 }
 
 #[test]
-fn undo_falls_back_to_the_old_index_when_the_neighbour_is_gone() {
-    let mut q = queue_with_manual();
-    let indices = [3, 4];
-    let items = q.describe_removal(&indices);
-    q.remove_upcoming_group(&indices); // m1 m2 m3 t3 t4 t5
-    q.remove_upcoming_group(&[2]); // anchor m3 gone
-    q.restore_upcoming(&items, false);
-    let after = ids(&q.upcoming());
-    assert_eq!(after.len(), 7);
-    assert_eq!(after.iter().filter(|i| *i == "t1").count(), 1);
-    assert_eq!(after.iter().filter(|i| *i == "t2").count(), 1);
-    assert!(after.iter().position(|i| i == "t1") < after.iter().position(|i| i == "t2"));
-}
-
-#[test]
-fn undo_with_duplicate_tracks_anchors_on_the_exact_neighbour() {
+fn undo_with_duplicate_tracks_restores_the_exact_order() {
     let mut q = Queue::with_seed(1);
     for id in ["A", "B", "A", "X", "C"] {
         q.add_last(track(id));
     }
-    let items = q.describe_removal(&[3]);
-    q.remove_upcoming_group(&[3]); // A B A C
-    q.add_next(track("N")); // N A B A C
-    q.restore_upcoming(&items, false);
-    assert_eq!(ids(&q.upcoming()), ["N", "A", "B", "A", "X", "C"]);
-    // A second replay of the same description is a no-op (no duplication).
-    q.restore_upcoming(&items, false);
-    assert_eq!(q.upcoming().len(), 6);
+    let (items, rev) = remove(&mut q, &[3]);
+    assert_eq!(ids(&q.upcoming()), ["A", "B", "A", "C"]);
+    assert!(undo(&mut q, &items, rev));
+    assert_eq!(ids(&q.upcoming()), ["A", "B", "A", "X", "C"]);
+}
+
+#[test]
+fn undo_after_any_other_change_does_nothing() {
+    type Change = fn(&mut Queue);
+    let changes: [(&str, Change); 8] = [
+        ("insert", |q| q.add_next(track("new"))),
+        ("append", |q| q.add_last(track("new"))),
+        ("next", |q| {
+            q.next();
+        }),
+        ("prev", |q| {
+            q.next();
+            q.prev();
+        }),
+        ("set_context", |q| ctx(q, 3, 0)),
+        ("move", |q| q.move_upcoming(0, 1)),
+        ("remove", |q| q.remove_upcoming(0)),
+        ("shuffle", |q| q.set_shuffle(true, &Default::default())),
+    ];
+    for (name, change) in changes {
+        let mut q = queue_with_manual();
+        let (items, rev) = remove(&mut q, &[1, 4]);
+        change(&mut q);
+        let after = ids(&q.upcoming());
+        assert!(!undo(&mut q, &items, rev), "{name}");
+        assert_eq!(ids(&q.upcoming()), after, "{name}: no duplicate or change");
+    }
+}
+
+#[test]
+fn undo_of_a_row_played_before_it_was_deleted_works_when_nothing_changed_since() {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 3, 0);
+    q.next();
+    q.prev();
+    let (items, rev) = remove(&mut q, &[0]);
+    assert_eq!(ids(&q.upcoming()), ["t2"]);
+    assert!(undo(&mut q, &items, rev));
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
 }
 
 #[test]
@@ -258,31 +280,4 @@ fn restoring_a_snapshot_never_reuses_entry_ids() {
     let unique: std::collections::HashSet<_> = all.iter().collect();
     assert_eq!(unique.len(), all.len());
     assert!(all[2] >= floor && all[3] >= floor);
-}
-
-#[test]
-fn undo_does_not_bring_back_a_row_that_is_now_playing() {
-    let mut q = Queue::with_seed(1);
-    q.add_last(track("x"));
-    q.add_last(track("y"));
-    let items = q.describe_removal(&[0]);
-    q.remove_upcoming_group(&[0]);
-    q.restore_upcoming(&items, true); // x is back and plays now
-    assert_eq!(q.next().map(|t| t.id), Some("x".to_string()));
-    q.restore_upcoming(&items, false); // replayed stale undo
-    assert_eq!(ids(&q.upcoming()), ["y"]);
-}
-
-#[test]
-fn undo_still_works_for_a_row_played_before_it_was_deleted() {
-    let mut q = Queue::with_seed(1);
-    ctx(&mut q, 3, 0); // t0 playing; upcoming t1 t2
-    assert_eq!(q.next().map(|t| t.id), Some("t1".to_string()));
-    assert_eq!(q.prev().map(|t| t.id), Some("t0".to_string()));
-    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
-    let items = q.describe_removal(&[0]);
-    q.remove_upcoming_group(&[0]);
-    assert_eq!(ids(&q.upcoming()), ["t2"]);
-    q.restore_upcoming(&items, true);
-    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
 }
