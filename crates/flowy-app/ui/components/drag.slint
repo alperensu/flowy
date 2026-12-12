@@ -1,0 +1,238 @@
+import { Theme, Motion } from "../theme.slint";
+import { CardItem } from "../state.slint";
+
+// Sürükle-bırak durumu (Slint'te yerel sürükle-bırak yok). Mantık Rust'ta (`src/drag.rs`):
+// basış, 4 px eşik, imleç izleme, bırakma, Esc ve odak kaybı pencere düzeyinde izlenir.
+// Satırlar ve kartlar sol tuş basışında `arm` ile neyin sürükleneceğini yazar; bırakma
+// hedefleri (`DropZone`) imleci kendi dikdörtgenleriyle karşılaştırıp `claim` eder.
+export global Drag {
+    // Rust yazar: sürükleme sürüyor, imleç (pencere mantıksal koordinatı).
+    in-out property <bool> active;
+    in-out property <length> x;
+    in-out property <length> y;
+    // İmleç kuyruk çekmecesinin üstünde (sayfa hedefleri o zaman sahiplenmez).
+    in-out property <bool> over-queue;
+
+    // Kaynak (basışta satır/kart yazar; Rust her bırakmada sıfırlar).
+    in-out property <bool> armed;
+    // "track" (şarkı listesi), "queue" (kuyruk satırı), "card" (kart ya da indirilen
+    // koleksiyon), "download" (indirilenler satırı), "sidebar" (kenar çubuğu listesi).
+    in-out property <string> kind;
+    // Şarkı listesi kimliği ("search", "detail") ya da "queue", "sidebar".
+    in-out property <string> list;
+    in-out property <int> index: -1;
+    in-out property <CardItem> card;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <image> art;
+    // Rust yazar (başlarken): taşınan şarkı sayısı (bilinmiyorsa 0) ve kaynak satır seçimin
+    // parçası mı (seçili satırlar birlikte taşınır ve birlikte soluklaşır).
+    in-out property <int> count;
+    in-out property <bool> multi;
+
+    // Hedef: son karede imlecin altındaki bırakma alanı.
+    in-out property <string> owner;
+    // "playlist" | "liked" | "queue" | "player" | "gap"
+    in-out property <string> target;
+    // playlist: rota kimliği ("local:N"); gap: liste ("detail" | "queue" | "sidebar").
+    in-out property <string> target-id;
+    in-out property <string> target-name;
+    // Aralık kipi: bırakma yeri (satır `gap`in hemen önü; satır sayısı = sona).
+    in-out property <int> gap: -1;
+
+    // Rust: sürükleme başlıyor (yükü hazırla; `false` dönerse başlamaz), bırakıldı, iptal.
+    callback started() -> bool;
+    callback dropped();
+    callback cancel();
+
+    public function arm(kind: string, list: string, index: int, title: string, subtitle: string, art: image) {
+        self.armed = true;
+        self.kind = kind;
+        self.list = list;
+        self.index = index;
+        self.title = title;
+        self.subtitle = subtitle;
+        self.art = art;
+    }
+    public function arm-card(card: CardItem) {
+        self.arm("card", "", -1, card.title, card.subtitle, card.art);
+        self.card = card;
+    }
+    public function claim(owner: string, target: string, id: string, name: string, gap: int) {
+        self.owner = owner;
+        self.target = target;
+        self.target-id = id;
+        self.target-name = name;
+        self.gap = gap;
+    }
+    public function release(owner: string) {
+        if self.owner == owner {
+            self.owner = "";
+            self.target = "";
+            self.target-id = "";
+            self.target-name = "";
+            self.gap = -1;
+        }
+    }
+    public pure function inside(left: length, top: length, w: length, h: length) -> bool {
+        return self.active && self.x >= left && self.x < left + w && self.y >= top && self.y < top + h;
+    }
+    // Bu listede bu satır taşınıyor mu (kaynak satır ya da onunla birlikte taşınan seçim).
+    public pure function moving(list: string, index: int, selected: bool) -> bool {
+        return self.active && self.list == list && self.kind != "card"
+            && (self.index == index || (self.multi && selected));
+    }
+    // Aralık kipinde bu satır aşağı kayar mı (bırakma yeri satırın önünde ya da üstünde).
+    public pure function shifted(list: string, index: int) -> bool {
+        return self.active && self.target == "gap" && self.target-id == list && self.gap >= 0 && index >= self.gap;
+    }
+}
+
+// Bırakma alanı: üst öğesini kaplar, olay almaz. İmleç üzerindeyken hedefi sahiplenir.
+// `row-index >= 0` ise aralık kipi: imleç satırın alt yarısındaysa aralık `row-index + 1`.
+export component DropZone inherits Rectangle {
+    in property <bool> enabled: true;
+    // Kuyruk çekmecesindeki alanlar `true`; diğerleri imleç çekmecenin üstündeyken sahiplenmez.
+    in property <bool> in-queue: false;
+    in property <string> owner;
+    in property <string> target;
+    in property <string> target-id;
+    in property <string> target-name;
+    in property <int> row-index: -1;
+    // Bütün alanı vurgula (aralık kipinde çizgi satırlar tarafından çizilir).
+    in property <bool> highlight: true;
+    in property <length> radius: 8px;
+    out property <bool> over: root.enabled && Drag.over-queue == root.in-queue
+        && Drag.inside(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+    property <int> gap: !root.over || root.row-index < 0 ? -1
+        : (Drag.y - self.absolute-position.y >= self.height / 2 ? root.row-index + 1 : root.row-index);
+    property <string> key: root.over ? root.target + "|" + root.target-id + "|" + root.gap : "";
+    // Sürükleme başlarken imleç zaten alanın üstündeyse de sahiplenir.
+    init => {
+        if root.key != "" {
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
+        }
+    }
+    changed key => {
+        if root.key != "" {
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
+        } else {
+            Drag.release(root.owner);
+        }
+    }
+    accessible-role: none;
+    border-radius: root.radius;
+    property <bool> lit: root.highlight && root.over && Drag.owner == root.owner;
+    background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
+    border-width: root.lit ? 1.5px : 0px;
+    border-color: Theme.accent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+}
+
+// Aralık kipinde satırların açılan boşluğu ve bırakma çizgisi.
+export global DragGap {
+    out property <length> size: 18px;
+}
+
+export component DropLine inherits Rectangle {
+    height: 2px;
+    border-radius: 1px;
+    background: Theme.accent;
+    accessible-role: none;
+}
+
+// İmleci izleyen hayalet: kapak, başlık, adet ve hedefe göre ne olacağı.
+export component DragGhost inherits Rectangle {
+    property <string> hint: Drag.target == "playlist" ? "Listeye ekle: " + Drag.target-name
+        : Drag.target == "liked" ? "Beğenilenlere ekle"
+        : Drag.target == "queue" ? "Sıranın sonuna ekle"
+        : Drag.target == "player" ? "Sıradaki olarak çal"
+        : Drag.target == "gap" ? "Buraya taşı" : "";
+    property <bool> shown: Drag.active;
+    width: 260px;
+    height: Drag.target != "" ? 66px : 48px;
+    animate height { duration: Motion.fast; easing: Motion.ease; }
+    border-radius: 10px;
+    background: #1c1d23f2;
+    border-width: 1px;
+    border-color: Drag.target != "" ? Theme.accent.transparentize(0.4) : Theme.glass-border;
+    drop-shadow-blur: Theme.lite ? 0px : 18px;
+    drop-shadow-offset-y: Theme.lite ? 0px : 6px;
+    drop-shadow-color: #00000090;
+    opacity: root.shown ? 0.97 : 0;
+    accessible-role: none;
+    clip: true;
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: Drag.kind == "card" && Drag.card.round ? 16px : 5px;
+        clip: !Theme.lite;
+        background: #ffffff14;
+        Image {
+            source: @image-url("../icons/music.svg");
+            width: 16px;
+            height: 16px;
+            colorize: Theme.text-3;
+            visible: Drag.art.width == 0;
+        }
+        Image {
+            source: Drag.art;
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+        }
+    }
+    Text {
+        x: 48px;
+        y: 8px;
+        width: root.width - 48px - (badge.visible ? badge.width + 14px : 10px);
+        height: 16px;
+        text: Drag.title;
+        font-size: Theme.fs-13;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 48px;
+        y: 25px;
+        width: root.width - 58px;
+        height: 15px;
+        text: Drag.subtitle;
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    badge := Rectangle {
+        visible: Drag.count > 1;
+        x: root.width - self.width - 8px;
+        y: 8px;
+        width: badge-text.preferred-width + 12px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.accent;
+        badge-text := Text {
+            text: Drag.count;
+            font-size: Theme.fs-12;
+            font-weight: 600;
+            color: Theme.bg;
+        }
+    }
+    if Drag.target != "": Text {
+        x: 10px;
+        y: 46px;
+        width: root.width - 20px;
+        height: 14px;
+        text: root.hint;
+        font-size: Theme.fs-12;
+        font-weight: 600;
+        color: Theme.accent;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}

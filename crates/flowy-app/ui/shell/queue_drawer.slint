@@ -3,9 +3,11 @@ import { AppState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
 import { QueuePanel } from "../pages/queue_panel.slint";
+import { Drag, DropZone } from "../components/drag.slint";
 
 // Kuyruk çekmecesi (QueueChanged ile beslenir): şimdi çalan, Sıradakiler, bağlamdan
-// sonrakiler; sürükle-bırak sıralama, kaldır, temizle.
+// sonrakiler; sürükle-bırak sıralama, kaldır, temizle. Listelerden sürüklenen şarkılar
+// çekmeceye bırakılınca sıranın sonuna eklenir.
 export component QueueDrawer inherits GlassPanel {
     elevated: true;
 
@@ -32,5 +34,17 @@ export component QueueDrawer inherits GlassPanel {
         QueuePanel {
             vertical-stretch: 1;
         }
+    }
+
+    if Drag.active: DropZone {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        in-queue: true;
+        radius: Theme.r-panel;
+        enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+        owner: "queue";
+        target: "queue";
     }
 }

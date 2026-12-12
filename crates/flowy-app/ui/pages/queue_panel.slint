@@ -4,6 +4,7 @@ import { AppState, Pages, QueueItem } from "../state.slint";
 import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
+import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component SectionHead inherits Text {
     font-size: Theme.fs-12;
@@ -13,31 +14,17 @@ component SectionHead inherits Text {
     vertical-alignment: center;
 }
 
-// Sürüklenebilir kuyruk satırı. Tutamaçtan sürükleyince satır imleci izler; bırakınca
-// yeni konuma taşınır. Sağda kaldır düğmesi.
+// Sürüklenebilir kuyruk satırı: satırın herhangi bir yerinden (ya da tutamaçtan) 4 px
+// sürükleyince taşınır (seçiliyse seçimle birlikte); diğer satırlar yer açar. Sağda kaldır.
 component QueueRow inherits Rectangle {
     in property <QueueItem> item;
     in property <int> index;
     in property <int> count;
     in property <bool> selected;
-    // Sürükleme durumu (panelde ortak)
-    in-out property <int> drag-from;
-    in-out property <length> drag-dy;
-    // Elle eklenenlerin sayısı: "Sonra çalacaklar" başlığı (28 px) bu sıradan önce durur.
-    in property <int> manual;
-    // Sürüklenen satırın pencere koordinatında imleç konumu (kenarda otomatik kaydırma için).
-    out property <length> pointer-y;
-    // Sürüklenen satır yaşadıkça artan sayaç: sanal liste satırı yok ederse durur ve panel
-    // sürüklemeyi temizce bitirir (bırakma olayı artık gelmez).
-    in-out property <int> beat;
-    property <bool> dragging: root.drag-from == root.index;
-    property <length> head: root.manual > 0 ? 28px : 0px;
-    property <length> from-top: root.drag-from * 52px + (root.drag-from >= root.manual ? root.head : 0px);
-    property <length> drop-top: root.from-top + root.drag-dy;
-    property <int> raw-target: root.drop-top < root.manual * 52px + root.head / 2
-        ? round(root.drop-top / 52px)
-        : root.manual + round((root.drop-top - root.manual * 52px - root.head) / 52px);
-    property <int> target: root.drag-from < 0 ? -1 : max(0, min(root.count - 1, root.raw-target));
+    // Bu satır (ya da birlikte taşındığı seçim) sürükleniyor: soluk kalır.
+    property <bool> dragging: Drag.moving("queue", root.index, root.selected);
+    // Bırakma yeri bu satırın önünde ya da üstünde: satır aşağı kayar.
+    property <bool> shifted: Drag.shifted("queue", root.index);
     callback moved(int, int);
 
     height: 52px;
@@ -46,12 +33,6 @@ component QueueRow inherits Rectangle {
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => { AppState.queue-select(root.index, false, false); }
-
-    Timer {
-        interval: 100ms;
-        running: root.dragging;
-        triggered => { root.beat += 1; }
-    }
 
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
@@ -109,27 +90,32 @@ component QueueRow inherits Rectangle {
         }
     }
 
-    // Bırakma yeri göstergesi
-    if root.drag-from >= 0 && !root.dragging && root.target == root.index: Rectangle {
-        y: root.drag-from < root.index ? root.height - 2px : 0px;
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.accent;
+    // Bırakma yeri göstergesi: açılan boşluğun ortasında (sona bırakmada son satırın altında).
+    if Drag.shifted("queue", root.index) && Drag.gap == root.index: DropLine {
+        x: Theme.sp-4;
+        y: DragGap.size / 2 - 1px;
+        width: root.width - 2 * Theme.sp-4;
+    }
+    if Drag.active && Drag.target == "gap" && Drag.target-id == "queue" && Drag.gap == root.count && root.index == root.count - 1: DropLine {
+        x: Theme.sp-4;
+        y: root.height - 2px;
+        width: root.width - 2 * Theme.sp-4;
     }
 
     body := Rectangle {
-        y: root.dragging ? root.drag-dy : 0px;
+        y: root.shifted ? DragGap.size : 0px;
+        animate y { duration: Motion.fast; easing: Motion.ease; }
         height: root.height;
         border-radius: 10px;
-        background: root.dragging ? #2a2b32f0
-            : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover ? Theme.hover : transparent;
-        drop-shadow-blur: root.dragging ? 16px : 0px;
-        drop-shadow-color: #00000080;
+        opacity: root.dragging ? 0.4 : 1;
+        background: root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover && !Drag.active ? Theme.hover : transparent;
 
         row-ta := TouchArea {
             property <bool> control-click;
             property <bool> shift-click;
             clicked => {
+                // Sürükleme bırakması tıklama sayılmaz.
+                if Drag.active { return; }
                 kf.focus();
                 AppState.queue-select(root.index, self.control-click, self.shift-click);
             }
@@ -137,6 +123,7 @@ component QueueRow inherits Rectangle {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.control-click = e.modifiers.control;
                     self.shift-click = e.modifiers.shift;
+                    Drag.arm("queue", "queue", root.index, root.item.title, root.item.artist, root.item.art);
                 }
             }
             HorizontalLayout {
@@ -157,32 +144,9 @@ component QueueRow inherits Rectangle {
                         mouse-cursor: MouseCursor.grab;
                         accessible-role: none;
                         pointer-event(e) => {
-                            if e.button != PointerEventButton.left {
-                                return;
-                            }
-                            if e.kind == PointerEventKind.down {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                                 kf.focus();
-                                if !root.selected {
-                                    AppState.queue-select(root.index, false, false);
-                                }
-                                root.drag-from = root.index;
-                                root.drag-dy = 0px;
-                            } else if e.kind == PointerEventKind.up {
-                                if root.dragging {
-                                    if root.target >= 0 && root.target != root.index {
-                                        root.moved(root.index, root.target);
-                                    }
-                                    root.drag-from = -1;
-                                    root.drag-dy = 0px;
-                                }
-                            }
-                        }
-                        moved => {
-                            // Tutamaç sürüklenen satırla birlikte kayar: fare konumu satıra
-                            // göredir, bu yüzden fark birikimli eklenir (aksi hâlde yarıya yakınsar).
-                            if self.pressed && root.dragging {
-                                root.drag-dy += self.mouse-y - self.pressed-y;
-                                root.pointer-y = self.absolute-position.y + self.mouse-y;
+                                Drag.arm("queue", "queue", root.index, root.item.title, root.item.artist, root.item.art);
                             }
                         }
                     }
@@ -271,16 +235,28 @@ component QueueRow inherits Rectangle {
         }
     }
 
+    // Aralık kipi bırakma alanı (yalnız kuyruk satırı sürüklenirken).
+    if Drag.active: DropZone {
+        width: root.width;
+        height: root.height;
+        enabled: Drag.kind == "queue";
+        in-queue: true;
+        owner: "queue-row-" + root.index;
+        target: "gap";
+        target-id: "queue";
+        row-index: root.index;
+        highlight: false;
+    }
 }
 
 // Kuyruk paneli içeriği: şimdi çalan, Sıradakiler (elle eklenenler), bağlamdan sonrakiler.
 export component QueuePanel inherits VerticalLayout {
-    property <int> drag-from: -1;
-    property <length> drag-dy;
+    // Kuyruk değişti (şarkı ilerledi, başka bir düzenleme): dizinler eskidi, satır sürüklemesi biter.
     property <int> model-tick: AppState.queue-model-tick;
     changed model-tick => {
-        root.drag-from = -1;
-        root.drag-dy = 0px;
+        if Drag.active && Drag.kind == "queue" {
+            Drag.cancel();
+        }
     }
 
     spacing: Theme.sp-8;
@@ -364,49 +340,7 @@ export component QueuePanel inherits VerticalLayout {
         }
     }
 
-    // Sürüklerken imleç listenin üst/alt kenarına yaklaşınca liste kayar; sürüklenen satır
-    // imleçte kalsın diye kayma miktarı drag-dy'ye eklenir.
-    property <length> pointer-y;
-    property <length> edge: 40px;
-    property <length> step: root.pointer-y < list.absolute-position.y + root.edge ? 8px
-        : root.pointer-y > list.absolute-position.y + list.height - root.edge ? -8px : 0px;
-    // Sürüklenen satırın liste içeriğindeki asıl yeri (bölüm başlıkları dahil). Otomatik
-    // kaydırma bu satırı görünür alandan çıkarmaz: çıkarsa sanal liste onu yok eder.
-    property <length> drag-base: 28px + root.drag-from * 52px
-        + (AppState.queue-manual > 0 && root.drag-from >= AppState.queue-manual ? 28px : 0px);
-    property <bool> can-scroll: root.step > 0px
-        ? root.drag-base + list.content-y + root.step + 52px < list.height
-        : root.drag-base + list.content-y + root.step > 0px;
-    property <int> beat;
-    property <int> seen-beat;
-    changed drag-from => {
-        // Bayat imleç konumu yeni sürüklemede listeyi kendiliğinden kaydırmasın.
-        root.pointer-y = list.absolute-position.y + list.height / 2;
-        root.seen-beat = root.beat;
-    }
-    // Bekçi: sürüklenen satır yok olduysa (sayaç durdu) sürüklemeyi bitir.
-    Timer {
-        interval: 350ms;
-        running: root.drag-from >= 0;
-        triggered => {
-            if root.beat == root.seen-beat {
-                root.drag-from = -1;
-                root.drag-dy = 0px;
-            }
-            root.seen-beat = root.beat;
-        }
-    }
-    Timer {
-        interval: 16ms;
-        running: root.drag-from >= 0 && root.step != 0px && root.can-scroll;
-        triggered => {
-            let max-scroll = min(0px, list.height - list.content-height);
-            let next = max(max-scroll, min(0px, list.content-y + root.step));
-            root.drag-dy -= next - list.content-y;
-            list.content-y = next;
-        }
-    }
-
+    // Sürüklerken kenara yaklaşınca liste kayar (autoscroll.slint `drag-step`).
     list := ListView {
         zone-priority: AutoScroll.queue-priority;
         vertical-stretch: 1;
@@ -428,12 +362,7 @@ export component QueuePanel inherits VerticalLayout {
                 index: i;
                 count: AppState.queue.length;
                 selected: i < AppState.queue-selected.length && AppState.queue-selected[i];
-                manual: AppState.queue-manual;
-                beat <=> root.beat;
-                drag-from <=> root.drag-from;
-                drag-dy <=> root.drag-dy;
                 moved(from, to) => { AppState.queue-move(from, to); }
-                changed pointer-y => { root.pointer-y = self.pointer-y; }
             }
         }
     }

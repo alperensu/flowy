@@ -32,6 +32,15 @@ export global AutoScroll {
     in-out property <length> owner-content-y;
     callback cancel-session();
 
+    // Sürükle-bırak kenar kaydırması (Rust `drag.rs` her karede yazar): imleç bir alanın üst
+    // ya da alt kenarına yaklaşınca o alan kayar. Sahiplenme yok: imleç hangi alanın içindeyse
+    // o kayar (kuyruk çekmecesi kuralı aynı).
+    in property <bool> drag-active: false;
+    in property <length> drag-x;
+    in property <length> drag-y;
+    in property <bool> drag-over-queue;
+    in property <int> drag-tick: 0;
+
     // Basış bu alanın içinde mi ve alan öndeki katmana mı ait?
     public pure function claims(left: length, top: length, w: length, h: length, modal: bool, priority: int) -> bool {
         let is-queue = priority == AutoScroll.queue-priority;
@@ -39,6 +48,24 @@ export global AutoScroll {
             && (modal || (!AutoScroll.modal-open && is-queue == AutoScroll.press-over-queue))
             && AutoScroll.press-x >= left && AutoScroll.press-x < left + w
             && AutoScroll.press-y >= top && AutoScroll.press-y < top + h;
+    }
+    // Sürüklerken bu karede kaydırılacak piksel (aşağı +): imleç alanın içinde ve kenara
+    // `edge` kadar yakınsa, kenara yaklaştıkça artar (en çok 18 px/kare ≈ 1100 px/sn).
+    public pure function drag-step(left: length, top: length, w: length, h: length, modal: bool, priority: int) -> length {
+        let edge = Math.min(56px, h / 4);
+        let is-queue = priority == AutoScroll.queue-priority;
+        if !AutoScroll.drag-active || (AutoScroll.modal-open && !modal) || is-queue != AutoScroll.drag-over-queue
+            || AutoScroll.drag-x < left || AutoScroll.drag-x >= left + w
+            || AutoScroll.drag-y < top || AutoScroll.drag-y >= top + h || edge <= 0px {
+            return 0px;
+        }
+        if AutoScroll.drag-y < top + edge {
+            return -18px * (top + edge - AutoScroll.drag-y) / edge;
+        }
+        if AutoScroll.drag-y > top + h - edge {
+            return 18px * (AutoScroll.drag-y - (top + h - edge)) / edge;
+        }
+        return 0px;
     }
     // İçerik konumunu [görünür - içerik, 0] aralığına sıkıştırır.
     public pure function clamp-y(y: length, visible-h: length, content-h: length) -> length {
@@ -76,6 +103,16 @@ export component ListView inherits StdListView {
             AutoScroll.owner-content-y = root.content-y;
         }
     }
+
+    property <int> drag-tick: AutoScroll.drag-tick;
+    changed drag-tick => {
+        if root.auto-eligible {
+            let d = AutoScroll.drag-step(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.zone-modal, root.zone-priority);
+            if d != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - d, root.visible-height, root.content-height);
+            }
+        }
+    }
 }
 
 export component AutoScrollView inherits ScrollView {
@@ -102,6 +139,16 @@ export component AutoScrollView inherits ScrollView {
                 root.content-y = AutoScroll.clamp-y(root.content-y - AutoScroll.step, root.visible-height, root.content-height);
             }
             AutoScroll.owner-content-y = root.content-y;
+        }
+    }
+
+    property <int> drag-tick: AutoScroll.drag-tick;
+    changed drag-tick => {
+        if root.auto-eligible {
+            let d = AutoScroll.drag-step(self.absolute-position.x, self.absolute-position.y, root.visible-width, root.visible-height, root.zone-modal, root.zone-priority);
+            if d != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - d, root.visible-height, root.content-height);
+            }
         }
     }
 }
@@ -132,6 +179,17 @@ export component AutoFlickable inherits Flickable {
                 root.auto-scrolled();
             }
             AutoScroll.owner-content-y = root.content-y;
+        }
+    }
+
+    property <int> drag-tick: AutoScroll.drag-tick;
+    changed drag-tick => {
+        if root.auto-eligible {
+            let d = AutoScroll.drag-step(self.absolute-position.x, self.absolute-position.y, root.width, root.height, root.zone-modal, root.zone-priority);
+            if d != 0px {
+                root.content-y = AutoScroll.clamp-y(root.content-y - d, root.height, root.content-height);
+                root.auto-scrolled();
+            }
         }
     }
 }

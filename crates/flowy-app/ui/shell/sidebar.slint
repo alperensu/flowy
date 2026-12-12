@@ -5,6 +5,7 @@ import { GlassPanel } from "../components/glass.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
+import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -76,42 +77,101 @@ component SectionLabel inherits Text {
 component LibraryRow inherits Rectangle {
     in property <SidebarItem> item;
     in property <bool> active;
+    // "Çalma listelerin" sırası: sürükleyerek sıralanır (sabitlenenler sıralanmaz).
+    in property <int> index: -1;
+    in property <bool> reorder: false;
+    in property <int> count: 0;
+    property <image> no-art;
+    // Şarkı, kart ya da kuyruk satırı bırakılabilir (yerel liste ya da beğenilenler).
+    property <bool> accepts: root.item.kind == "playlist" || root.item.kind == "liked";
+    property <bool> moving: root.reorder && Drag.moving("sidebar", root.index, false);
     callback clicked;
 
     height: 32px;
-    border-radius: 8px;
-    background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.item.title;
     accessible-action-default => { root.clicked(); }
 
-    Image {
-        x: 12px;
-        width: 16px;
-        height: 16px;
-        source: root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
-        colorize: root.item.kind == "liked" ? Theme.accent : Theme.text-3;
+    if root.reorder && Drag.shifted("sidebar", root.index) && Drag.gap == root.index: DropLine {
+        x: 8px;
+        y: DragGap.size / 2 - 1px;
+        width: root.width - 16px;
     }
 
-    Text {
-        x: 40px;
-        width: root.width - 48px;
-        text: root.item.title;
-        font-family: Theme.font-text;
-        font-size: Theme.fs-13;
-        color: root.active ? Theme.text : Theme.text-2;
-        vertical-alignment: center;
-        overflow: elide;
+    if root.reorder && Drag.active && Drag.target == "gap" && Drag.target-id == "sidebar"
+        && Drag.gap == root.count && root.index == root.count - 1: DropLine {
+        x: 8px;
+        y: root.height - 2px;
+        width: root.width - 16px;
     }
 
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+    body := Rectangle {
+        y: root.reorder && Drag.shifted("sidebar", root.index) ? DragGap.size : 0px;
+        animate y { duration: Motion.fast; easing: Motion.ease; }
+        height: root.height;
+        border-radius: 8px;
+        opacity: root.moving ? 0.4 : 1;
+        background: root.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent);
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+
+        Image {
+            x: 12px;
+            width: 16px;
+            height: 16px;
+            source: root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+            colorize: root.item.kind == "liked" ? Theme.accent : Theme.text-3;
+        }
+
+        Text {
+            x: 40px;
+            width: root.width - 48px;
+            text: root.item.title;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-13;
+            color: root.active ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            // Sürükleme bırakması tıklama sayılmaz.
+            clicked => {
+                if !Drag.active {
+                    root.clicked();
+                }
+            }
+            pointer-event(e) => {
+                if root.reorder && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    Drag.arm("sidebar", "sidebar", root.index, root.item.title, root.item.subtitle, root.no-art);
+                }
+            }
+        }
+        KeyFocus {
+            radius: 8px;
+            activate => { root.clicked(); }
+        }
     }
-    KeyFocus {
-        radius: 8px;
-        activate => { root.clicked(); }
+
+    // Bırakma: listeye ekle (bütün satır vurgulanır) ya da kenar çubuğu sırası (aralık).
+    if Drag.active && root.accepts: DropZone {
+        width: root.width;
+        height: root.height;
+        enabled: Drag.kind != "sidebar";
+        owner: (root.reorder ? "side-" : "pin-") + root.item.id;
+        target: root.item.kind == "liked" ? "liked" : "playlist";
+        target-id: root.item.id;
+        target-name: root.item.title;
+    }
+    if Drag.active && root.reorder: DropZone {
+        width: root.width;
+        height: root.height;
+        enabled: Drag.kind == "sidebar";
+        owner: "side-gap-" + root.index;
+        target: "gap";
+        target-id: "sidebar";
+        row-index: root.index;
+        highlight: false;
     }
 }
 
@@ -249,8 +309,11 @@ export component Sidebar inherits GlassPanel {
             }
             ListView {
                 vertical-stretch: 1;
-                for item in AppState.playlists: LibraryRow {
+                for item[i] in AppState.playlists: LibraryRow {
                     item: item;
+                    index: i;
+                    count: AppState.playlists.length;
+                    reorder: true;
                     active: AppState.page == Page.playlist && AppState.route-id == item.id;
                     clicked => { AppState.navigate(Page.playlist, item.id); }
                 }

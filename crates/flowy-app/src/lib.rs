@@ -7,6 +7,7 @@ pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
 pub mod connections;
+pub mod drag;
 pub mod game;
 pub mod images;
 pub mod meta;

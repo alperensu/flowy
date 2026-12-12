@@ -731,6 +731,36 @@ impl Shell {
         });
     }
 
+    /// Sürüklenmeye başlayan kuyruk satırı: seçimdeyse bütün seçim, değilse yalnız o satır
+    /// (dizinler ve şarkılar). Satır artık yoksa `None`.
+    pub fn queue_drag_rows(&self, index: usize) -> Option<(Vec<usize>, Vec<Track>)> {
+        if index >= self.queue_size {
+            return None;
+        }
+        let rows: Vec<usize> = if self.queue_selection.rows().contains(&index) {
+            self.queue_selection.rows().iter().copied().collect()
+        } else {
+            vec![index]
+        };
+        let tracks = rows
+            .iter()
+            .filter_map(|&i| self.queue_tracks.get(i).cloned())
+            .collect();
+        Some((rows, tracks))
+    }
+
+    /// Kuyruk satırları (`rows`, tutulan `from`) sürüklenip `gap` aralığına bırakıldı.
+    pub fn drop_queue_rows(&self, rows: Vec<usize>, from: usize, gap: usize) {
+        if let Some(to) = crate::drag::queue_target(self.queue_size, &rows, from, gap) {
+            self.send(AppCommand::MoveUpcomingGroup {
+                revision: self.queue_revision,
+                indices: rows,
+                from,
+                to,
+            });
+        }
+    }
+
     pub fn set_lyrics_fullscreen(&mut self, on: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let now = ui.global::<NowState>();
@@ -1289,7 +1319,8 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
     use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
-    let playlists = store.playlists().unwrap_or_else(|e| {
+    // Kenar çubuğu sırası: kullanıcının sürükleyerek verdiği sıra (yoksa son değişen üstte).
+    let playlists = store.sidebar_playlists().unwrap_or_else(|e| {
         crate::warn(format!("çalma listeleri okunamadı: {e:#}"));
         Vec::new()
     });

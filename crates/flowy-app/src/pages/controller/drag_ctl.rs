@@ -1,0 +1,550 @@
+//! Sürükle-bırak eylemleri: sürükleme başlarken yükü hazırlar, bırakınca hedefe uygular.
+//! Kip makinesi ve sıralama hesabı `crate::drag`ta; bu dosya sayfa durumuna dokunur.
+//!
+//! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından çağrılır.
+
+use flowy_core::{AppCommand, CollectionKind, track_key};
+use flowy_plugin_api::{MetadataProvider, Track};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use super::{PagesCtl, post_pages, toast, toast_owned, with_pages};
+use crate::bridge::with_shell;
+use crate::drag::{added_text, is_noop, moved_order, undo_order};
+use crate::meta::guarded;
+use crate::pages::downloads::LibKind;
+use crate::pages::playlist::SortField;
+use crate::pages::{LOCAL_PREFIX, PlaylistRoute};
+use crate::{AppState, CardItem, DetailState, Drag, TrackRow, warn};
+
+/// Sürüklenen şey (başlarken anlık görüntü: kaynak satır sanal listede yok olsa da kalır).
+pub(super) enum DragPayload {
+    /// Şarkı listesi satırları (`rows`: görünen sıradaki dizinler, sıralı).
+    Rows {
+        list: String,
+        rows: Vec<usize>,
+        tracks: Vec<Track>,
+        /// Yerel listede: satırların konum anahtarları (görünen sırada), başlarken.
+        positions: Option<Vec<i64>>,
+    },
+    /// Kuyruk satırları (`from` tutulan satır).
+    Queue {
+        rows: Vec<usize>,
+        from: usize,
+        tracks: Vec<Track>,
+    },
+    Card(CardItem),
+    Download(usize),
+    Sidebar(usize),
+}
+
+/// Bırakmanın ne yapacağı.
+enum Add {
+    Playlist(i64, String),
+    Liked,
+    Queue,
+    Player,
+}
+
+impl PagesCtl {
+    /// `Drag.started`: yükü hazırlar; `Drag.count`/`multi` yazılır. Sürüklenecek bir şey
+    /// yoksa `false` (sürükleme başlamaz).
+    pub(super) fn drag_started(&mut self) -> bool {
+        let Some(ui) = self.ui() else { return false };
+        let d = ui.global::<Drag>();
+        let kind = d.get_kind();
+        let list = d.get_list();
+        let Ok(index) = usize::try_from(d.get_index()) else {
+            self.drag = match kind.as_str() {
+                "card" => Some(DragPayload::Card(d.get_card())),
+                _ => None,
+            };
+            d.set_count(0);
+            d.set_multi(false);
+            return self.drag.is_some();
+        };
+        let (payload, count, multi) = match kind.as_str() {
+            "track" => {
+                let Some(all) = self.lists.get(list.as_str()) else {
+                    return false;
+                };
+                if index >= all.len() {
+                    return false;
+                }
+                let selected = list.as_str() == "detail"
+                    && d.get_index() >= 0
+                    && self.playlist_selection.rows().contains(&index);
+                let rows: Vec<usize> = if selected {
+                    self.playlist_selection
+                        .rows()
+                        .iter()
+                        .copied()
+                        .filter(|&i| i < all.len())
+                        .collect()
+                } else {
+                    vec![index]
+                };
+                let tracks: Vec<Track> = rows.iter().map(|&i| all[i].clone()).collect();
+                let positions = (list.as_str() == "detail")
+                    .then(|| self.local_view.as_ref().map(|v| v.positions.clone()))
+                    .flatten();
+                let n = tracks.len();
+                (
+                    DragPayload::Rows {
+                        list: list.to_string(),
+                        rows,
+                        tracks,
+                        positions,
+                    },
+                    n,
+                    selected && n > 1,
+                )
+            }
+            "queue" => {
+                let mut got = None;
+                with_shell(|sh| got = sh.queue_drag_rows(index));
+                let Some((rows, tracks)) = got else {
+                    return false;
+                };
+                let n = rows.len();
+                (
+                    DragPayload::Queue {
+                        rows,
+                        from: index,
+                        tracks,
+                    },
+                    n,
+                    n > 1,
+                )
+            }
+            "download" => {
+                let n = match self.dl.lib.get(index) {
+                    Some(e) if e.kind == LibKind::Track => 1,
+                    Some(e) => e.members.len(),
+                    None => return false,
+                };
+                (DragPayload::Download(index), n, false)
+            }
+            "sidebar" => (DragPayload::Sidebar(index), 1, false),
+            _ => return false,
+        };
+        self.drag = Some(payload);
+        d.set_count(count as i32);
+        d.set_multi(multi);
+        true
+    }
+
+    /// `Drag.dropped`: son karede vurgulanan hedefe uygular.
+    pub(super) fn drag_dropped(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let Some(payload) = self.drag.take() else {
+            return;
+        };
+        let d = ui.global::<Drag>();
+        let target = d.get_target();
+        let target_id = d.get_target_id().to_string();
+        let name = d.get_target_name().to_string();
+        let gap = usize::try_from(d.get_gap()).ok();
+        let add = match target.as_str() {
+            "gap" => {
+                if let Some(gap) = gap {
+                    self.drop_in_gap(&target_id, payload, gap);
+                }
+                return;
+            }
+            "playlist" => match PlaylistRoute::parse(&target_id) {
+                Some(PlaylistRoute::Local(n)) => Add::Playlist(n, name),
+                _ => return,
+            },
+            "liked" => Add::Liked,
+            "queue" => Add::Queue,
+            "player" => Add::Player,
+            _ => return,
+        };
+        // Bir liste kendine bırakılmaz (kart ya da kenar çubuğu).
+        if let (Add::Playlist(n, _), DragPayload::Card(card)) = (&add, &payload)
+            && card.kind.as_str() == "local"
+            && card.id.as_str().parse::<i64>().ok() == Some(*n)
+        {
+            toast("Liste kendine eklenemez");
+            return;
+        }
+        match payload {
+            DragPayload::Rows { tracks, .. } | DragPayload::Queue { tracks, .. } => {
+                self.apply_add(add, tracks);
+            }
+            DragPayload::Card(card) => self.resolve_card(card, add),
+            DragPayload::Download(i) => self.resolve_download(i, add),
+            DragPayload::Sidebar(_) => {}
+        }
+    }
+
+    /// Aralık kipi: aynı listede yeniden sıralama.
+    fn drop_in_gap(&mut self, list: &str, payload: DragPayload, gap: usize) {
+        match (list, payload) {
+            (
+                "detail",
+                DragPayload::Rows {
+                    list: from_list,
+                    rows,
+                    positions: Some(positions),
+                    ..
+                },
+            ) if from_list == "detail" => self.reorder_local_playlist(rows, positions, gap),
+            ("queue", DragPayload::Queue { rows, from, .. }) => {
+                with_shell(|sh| sh.drop_queue_rows(rows, from, gap));
+            }
+            ("sidebar", DragPayload::Sidebar(index)) => self.reorder_sidebar(index, gap),
+            _ => {}
+        }
+    }
+
+    fn reorder_local_playlist(&mut self, rows: Vec<usize>, positions: Vec<i64>, gap: usize) {
+        let Some(id) = self.local_playlist_id() else {
+            return;
+        };
+        let Some(view) = &self.local_view else { return };
+        if !matches!(view.sort.field, SortField::Added) {
+            return;
+        }
+        // Sürüklerken liste değiştiyse (başka bir düzenleme) eski dizinlerle yazılmaz.
+        if view.positions != positions {
+            toast("Liste değişti, yeniden sürükle");
+            return;
+        }
+        let len = positions.len();
+        if is_noop(len, &rows, gap) {
+            return;
+        }
+        let new = moved_order(len, &rows, gap);
+        let mut order: Vec<i64> = new.iter().map(|&i| positions[i]).collect();
+        if view.sort.descending {
+            order.reverse();
+        }
+        // Hemen görünsün: model satırları yeni sırada (depo yanıtıyla yeniden yüklenir).
+        if let Some(ui) = self.ui() {
+            reorder_rows(&ui.global::<DetailState>().get_tracks(), &new, true);
+        }
+        if let Some(tracks) = self.lists.get_mut("detail") {
+            let old = std::mem::take(tracks);
+            *tracks = new.iter().filter_map(|&i| old.get(i).cloned()).collect();
+        }
+        self.playlist_selection.clear();
+        self.publish_playlist_selection();
+        let n = rows.len();
+        self.store(move |st| match st.reorder_playlist(id, &order) {
+            Ok(()) => post_pages(move |p| {
+                p.refresh_playlist_after_edit(id);
+                let text = if n == 1 {
+                    "Şarkı taşındı".to_string()
+                } else {
+                    format!("{n} şarkı taşındı")
+                };
+                let undo = undo_order(&order);
+                with_shell(|sh| {
+                    sh.show_undo_toast(&text, move || {
+                        post_pages(move |p| {
+                            p.store(move |st| match st.reorder_playlist(id, &undo) {
+                                Ok(()) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
+                                Err(e) => {
+                                    warn(format!("sıra geri alınamadı: {e:#}"));
+                                    toast("Sıra geri alınamadı");
+                                }
+                            });
+                        });
+                    })
+                });
+            }),
+            Err(e) => {
+                warn(format!("liste sıralanamadı: {e:#}"));
+                toast("Liste sıralanamadı");
+                post_pages(move |p| p.refresh_playlist_after_edit(id));
+            }
+        });
+    }
+
+    fn reorder_sidebar(&mut self, index: usize, gap: usize) {
+        let Some(ui) = self.ui() else { return };
+        let model = ui.global::<AppState>().get_playlists();
+        let ids: Vec<i64> = model
+            .iter()
+            .filter_map(|it| it.id.as_str().strip_prefix(LOCAL_PREFIX)?.parse().ok())
+            .collect();
+        if ids.len() != model.row_count() || index >= ids.len() || is_noop(ids.len(), &[index], gap)
+        {
+            return;
+        }
+        let new = moved_order(ids.len(), &[index], gap);
+        let next: Vec<i64> = new.iter().map(|&i| ids[i]).collect();
+        reorder_rows(&model, &new, false);
+        self.store(move |st| match st.set_sidebar_order(&next) {
+            Ok(()) => post_pages(move |p| {
+                p.reload_library_and_sidebar();
+                with_shell(|sh| {
+                    sh.show_undo_toast("Liste sırası değişti", move || {
+                        post_pages(move |p| {
+                            p.store(move |st| {
+                                if let Err(e) = st.set_sidebar_order(&ids) {
+                                    warn(format!("liste sırası geri alınamadı: {e:#}"));
+                                    toast("Liste sırası geri alınamadı");
+                                }
+                                post_pages(|p| p.reload_library_and_sidebar());
+                            });
+                        });
+                    })
+                });
+            }),
+            Err(e) => {
+                warn(format!("liste sırası kaydedilemedi: {e:#}"));
+                toast("Liste sırası kaydedilemedi");
+                post_pages(|p| p.reload_library_and_sidebar());
+            }
+        });
+    }
+
+    /// Kartın şarkıları (yerel kayıt ya da ağ), sonra eklenir.
+    fn resolve_card(&mut self, card: CardItem, add: Add) {
+        let id = card.id.to_string();
+        match card.kind.as_str() {
+            "track" => {
+                if let Some((tracks, i)) = self.card_tracks.get(&id)
+                    && let Some(t) = tracks.get(*i)
+                {
+                    self.apply_add(add, vec![t.clone()]);
+                }
+            }
+            "local" => {
+                let Ok(n) = id.parse::<i64>() else { return };
+                self.store(move |st| {
+                    let res = st.playlist_tracks(n);
+                    post_pages(move |p| match res {
+                        Ok(t) => p.apply_add(add, t),
+                        Err(e) => {
+                            warn(format!("liste okunamadı: {e:#}"));
+                            toast("Liste okunamadı");
+                        }
+                    });
+                });
+            }
+            "liked" => self.store(move |st| {
+                let res = st.liked();
+                post_pages(move |p| match res {
+                    Ok(t) => p.apply_add(add, t),
+                    Err(e) => {
+                        warn(format!("beğenilenler okunamadı: {e:#}"));
+                        toast("Beğenilenler okunamadı");
+                    }
+                });
+            }),
+            "album" | "playlist" => {
+                let album = card.kind.as_str() == "album";
+                let kind = if album {
+                    CollectionKind::Album
+                } else {
+                    CollectionKind::Playlist
+                };
+                // İndirilmişse yerel kayıt (çevrimdışı da çalışır), değilse ağ.
+                self.store(move |st| {
+                    let local = st.download_collection_detail(kind, &id);
+                    post_pages(move |p| match local {
+                        Some((_, t)) if !t.is_empty() => p.apply_add(add, t),
+                        _ => p.fetch_collection(album, id, add),
+                    });
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn fetch_collection(&mut self, album: bool, id: String, add: Add) {
+        let Some(meta) = self.meta.clone() else {
+            toast("Müzik servisine bağlanılamadı");
+            return;
+        };
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let res = guarded(async move {
+                if album {
+                    yt.album(&id).await.map(|a| a.tracks)
+                } else {
+                    yt.playlist(&id).await.map(|x| x.tracks)
+                }
+            })
+            .await;
+            post_pages(move |p| match res {
+                Ok(t) => p.apply_add(add, t),
+                Err(e) => {
+                    warn(format!("şarkılar alınamadı: {e}"));
+                    toast("Şarkılar alınamadı");
+                }
+            });
+        });
+    }
+
+    fn resolve_download(&mut self, index: usize, add: Add) {
+        let Some(e) = self.dl.lib.get(index).cloned() else {
+            return;
+        };
+        match e.kind {
+            LibKind::Track => {
+                if let Some(t) = e.track {
+                    self.apply_add(add, vec![t]);
+                }
+            }
+            LibKind::Collection(CollectionKind::Liked) => self.store(move |st| {
+                let t = st.liked().unwrap_or_default();
+                post_pages(move |p| p.apply_add(add, t));
+            }),
+            LibKind::Collection(kind) => self.store(move |st| {
+                let t = st
+                    .download_collection_detail(kind, &e.id)
+                    .map(|(_, t)| t)
+                    .unwrap_or_default();
+                post_pages(move |p| p.apply_add(add, t));
+            }),
+        }
+    }
+
+    fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            toast("Eklenecek şarkı yok");
+            return;
+        }
+        let n = tracks.len();
+        match add {
+            Add::Queue => {
+                for t in tracks {
+                    self.send(AppCommand::AddLast(t));
+                }
+                toast_owned(format!("{n} şarkı sıraya eklendi"));
+            }
+            Add::Player => {
+                // Her biri en öne girer: sıra korunsun diye sondan başlanır.
+                for t in tracks.into_iter().rev() {
+                    self.send(AppCommand::AddNext(t));
+                }
+                toast_owned(format!("{n} şarkı sıradaki olarak eklendi"));
+            }
+            Add::Playlist(id, name) => {
+                self.store(move |st| match st.append_to_playlist(id, &tracks) {
+                    Ok(positions) => post_pages(move |p| {
+                        p.refresh_playlist_after_edit(id);
+                        let text = added_text(n, &name);
+                        with_shell(|sh| {
+                            sh.show_undo_toast(&text, move || {
+                                post_pages(move |p| p.undo_append(id, positions));
+                            })
+                        });
+                    }),
+                    Err(e) => {
+                        warn(format!("listeye eklenemedi: {e:#}"));
+                        toast("Listeye eklenemedi");
+                    }
+                });
+            }
+            Add::Liked => {
+                let fresh: Vec<Track> = tracks
+                    .into_iter()
+                    .filter(|t| !self.liked.contains(&track_key(t)))
+                    .collect();
+                if fresh.is_empty() {
+                    toast("Şarkılar zaten beğenilenlerde");
+                    return;
+                }
+                let n = fresh.len();
+                self.store(move |st| {
+                    let liked: Vec<Track> =
+                        fresh.into_iter().filter(|t| st.like(t).is_ok()).collect();
+                    post_pages(move |p| {
+                        p.likes_changed();
+                        if liked.is_empty() {
+                            toast("Beğenilenlere eklenemedi");
+                            return;
+                        }
+                        let text = format!("{} şarkı beğenilenlere eklendi", liked.len().min(n));
+                        with_shell(|sh| {
+                            sh.show_undo_toast(&text, move || {
+                                post_pages(move |p| {
+                                    p.store(move |st| {
+                                        for t in &liked {
+                                            let _ = st.unlike(&t.provider, &t.id);
+                                        }
+                                        post_pages(|p| p.likes_changed());
+                                    });
+                                });
+                            })
+                        });
+                    });
+                });
+            }
+        }
+    }
+
+    fn undo_append(&self, id: i64, positions: Vec<i64>) {
+        self.store(
+            move |st| match st.remove_playlist_entries(id, &positions, None) {
+                Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
+                Err(e) => {
+                    warn(format!("ekleme geri alınamadı: {e:#}"));
+                    toast("Ekleme geri alınamadı");
+                }
+            },
+        );
+    }
+
+    /// Beğeniler depoda doğrudan değişti: kalpler, çekirdek ve açık beğenilenler sayfası.
+    fn likes_changed(&mut self) {
+        self.load_liked();
+        self.send(AppCommand::RefreshLiked);
+        if self.route == (crate::Page::Playlist, crate::pages::LIKED_ROUTE.to_string()) {
+            self.reload_detail();
+        }
+        self.reload_library_and_sidebar();
+    }
+}
+
+/// Modeli `order` sırasına dizer (eski dizinler). Şarkı satırlarında sıra numarası yenilenir.
+fn reorder_rows<T: Clone + Renumber + 'static>(
+    model: &ModelRc<T>,
+    order: &[usize],
+    renumber: bool,
+) {
+    let old: Vec<T> = model.iter().collect();
+    if old.len() != order.len() {
+        return;
+    }
+    let mut rows: Vec<T> = order.iter().map(|&i| old[i].clone()).collect();
+    if renumber {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.renumber(i);
+        }
+    }
+    if let Some(vec) = model.as_any().downcast_ref::<VecModel<T>>() {
+        vec.set_vec(rows);
+    }
+}
+
+trait Renumber {
+    fn renumber(&mut self, _i: usize) {}
+}
+
+impl Renumber for TrackRow {
+    fn renumber(&mut self, i: usize) {
+        if self.number.as_str().parse::<usize>().is_ok() {
+            self.number = SharedString::from((i + 1).to_string());
+        }
+    }
+}
+
+impl Renumber for crate::SidebarItem {}
+
+/// Drag geri çağrılarını bağlar (controller.rs `wire`).
+pub(super) fn wire(ui: &crate::AppWindow) {
+    let d = ui.global::<Drag>();
+    d.on_started(|| {
+        let mut ok = false;
+        with_pages(|p| ok = p.drag_started());
+        ok
+    });
+    // Sürücü bu çağrıdan hemen sonra hedefi temizler: hedef burada, eşzamanlı okunur.
+    d.on_dropped(|| with_pages(|p| p.drag_dropped()));
+}

@@ -6,6 +6,7 @@ import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { ProgressRing } from "download.slint";
+import { Drag, DragGap, DropZone, DropLine } from "drag.slint";
 
 // Sayfa başlığı (40 px) ve isteğe bağlı alt satır.
 export component PageTitle inherits VerticalLayout {
@@ -373,6 +374,13 @@ export component ArtCard inherits Card {
     changed near => { root.ask(); }
     clicked => { Pages.open-card(root.item); }
     context(x, y) => { Pages.card-menu(root.item, x, y); }
+    // Albüm, liste ve şarkı kartları bir listeye, kuyruğa ya da çalar çubuğuna sürüklenir.
+    press => {
+        if root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local"
+            || root.item.kind == "liked" || root.item.kind == "track" {
+            Drag.arm-card(root.item);
+        }
+    }
 }
 
 // Yatay kaydırmalı raf: başlık + kartlar.
@@ -396,6 +404,8 @@ export component ShelfView inherits VerticalLayout {
             height: 100%;
             content-width: max(self.width, root.items.length * 176px);
             interactive: true;
+            // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek, dokunma ve ‹ › düğmeleri kaydırır).
+            mouse-drag-pan-enabled: false;
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -475,6 +485,8 @@ export component ShelfView inherits VerticalLayout {
 // Kart ızgarası (yüzlerce öğeye kadar; kütüphane ve arama sekmeleri).
 export component CardGrid inherits AutoFlickable {
     in property <[CardItem]> items;
+    // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek ve dokunma kaydırır).
+    mouse-drag-pan-enabled: false;
     property <length> cell-w: 176px;
     property <length> cell-h: 228px;
     property <int> cols: max(1, floor((self.width + 8px) / root.cell-w));
@@ -587,9 +599,9 @@ export component EqBars inherits Rectangle {
     }
 }
 
-// Şarkı satırı: no / kapak, başlık + sanatçı, albüm, beğeni, süre, menü.
-// Çift tık çalar, sağ tık veya "…" bağlam menüsünü açar.
-export component TrackTableRow inherits Rectangle {
+// Şarkı satırının görünen gövdesi: no / kapak, başlık + sanatçı, albüm, beğeni, süre, menü.
+// Çift tık çalar, sağ tık veya "…" bağlam menüsünü açar; sol tuşla sürüklenir.
+component TrackRowBody inherits Rectangle {
     in property <TrackRow> track;
     in property <string> list;
     in property <int> index;
@@ -624,7 +636,7 @@ export component TrackTableRow inherits Rectangle {
     property <bool> tip-on;
     changed tip-cond => { if !root.tip-cond { root.tip-on = false; } }
     background: root.selected ? Theme.accent.transparentize(0.78)
-        : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
+        : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist
@@ -657,12 +669,16 @@ export component TrackTableRow inherits Rectangle {
         property <bool> control-click;
         property <bool> shift-click;
         clicked => {
-            if root.selectable {
+            // Sürükleme bırakması tıklama sayılmaz.
+            if root.selectable && !Drag.active {
                 kf.focus();
                 DetailState.select-row(root.index, self.control-click, self.shift-click);
             }
         }
         double-clicked => {
+            if Drag.active {
+                return;
+            }
             if !root.selectable || (!self.control-click && !self.shift-click) {
                 Pages.play-row(root.list, root.index);
             }
@@ -671,6 +687,9 @@ export component TrackTableRow inherits Rectangle {
             if root.selectable && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 self.control-click = e.modifiers.control;
                 self.shift-click = e.modifiers.shift;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Drag.arm("track", root.list, root.index, root.track.title, root.track.artist, root.track.art);
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
@@ -929,6 +948,66 @@ export component TrackTableRow inherits Rectangle {
             }
             reject
         }
+    }
+}
+
+// Şarkı satırı (tablolar, arama sonuçları). Sürüklenen satır soluklaşır; sıralanabilir
+// listede (yerel liste, Eklenme sırası) bırakma yeri açılır, alttaki satırlar aşağı kayar.
+export component TrackTableRow inherits Rectangle {
+    in property <TrackRow> track;
+    in property <string> list;
+    in property <int> index;
+    in property <int> count;
+    in property <bool> show-album: true;
+    in property <bool> show-art: true;
+    in property <bool> show-plays: false;
+    in property <bool> selectable;
+    in property <bool> selected;
+    in property <bool> reorderable: false;
+    property <bool> moving: Drag.moving(root.list, root.index, root.selected);
+    height: Theme.row-h;
+
+    if root.reorderable && Drag.shifted(root.list, root.index) && Drag.gap == root.index: DropLine {
+        x: Theme.sp-8;
+        y: DragGap.size / 2 - 1px;
+        width: root.width - 2 * Theme.sp-8;
+    }
+    if root.reorderable && Drag.active && Drag.target == "gap" && Drag.target-id == root.list
+        && Drag.gap == root.count && root.index == root.count - 1: DropLine {
+        x: Theme.sp-8;
+        y: root.height - 2px;
+        width: root.width - 2 * Theme.sp-8;
+    }
+
+    Rectangle {
+        y: Drag.shifted(root.list, root.index) ? DragGap.size : 0px;
+        animate y { duration: Motion.fast; easing: Motion.ease; }
+        height: root.height;
+        opacity: root.moving ? 0.4 : 1;
+        TrackRowBody {
+            width: 100%;
+            height: 100%;
+            track: root.track;
+            list: root.list;
+            index: root.index;
+            count: root.count;
+            show-album: root.show-album;
+            show-art: root.show-art;
+            show-plays: root.show-plays;
+            selectable: root.selectable;
+            selected: root.selected;
+        }
+    }
+
+    if Drag.active && root.reorderable: DropZone {
+        width: root.width;
+        height: root.height;
+        enabled: Drag.kind == "track" && Drag.list == root.list;
+        owner: "row-" + root.list + "-" + root.index;
+        target: "gap";
+        target-id: root.list;
+        row-index: root.index;
+        highlight: false;
     }
 }
 

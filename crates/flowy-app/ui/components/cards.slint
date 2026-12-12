@@ -1,6 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
+import { Drag } from "drag.slint";
 
 // Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
 export component Card inherits Rectangle {
@@ -19,6 +20,8 @@ export component Card inherits Rectangle {
     callback clicked;
     // Sağ tık: pencere koordinatları.
     callback context(length, length);
+    // Sol tuş basışı (sürükle-bırak kaynağı kendini bildirir).
+    callback press();
 
     width: 168px;
     height: self.width + 52px;
@@ -113,8 +116,16 @@ export component Card inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
+        // Sürükleme bırakması tıklama sayılmaz.
+        clicked => {
+            if !Drag.active {
+                root.clicked();
+            }
+        }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.press();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
