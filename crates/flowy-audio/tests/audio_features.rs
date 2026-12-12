@@ -9,15 +9,21 @@ use common::{Behavior, fixture_named, serve, stream};
 use flowy_audio::decoder::{SourceOptions, TrackSource};
 use flowy_audio::mixer::FrameSource;
 use flowy_audio::range_reader::default_client;
-use flowy_audio::silence::SILENCE_THRESHOLD;
+use flowy_audio::silence::{SILENCE_PEAK, is_silent};
 use flowy_audio::{EQ_PRESETS, EqParams, Equalizer, find_preset};
 use flowy_plugin_api::NoRewrite;
 
-/// 1 s silence, 2 s 440 Hz tone at −6 dBFS, 2 s silence (AAC, 44.1 kHz stereo).
+/// 2 s silence, 2 s 440 Hz tone at −24 dBFS, 2 s silence (AAC, 44.1 kHz stereo).
 const PADDED: &str = "tone_silence_padded.m4a";
+/// 3 s 330 Hz at −55 dBFS peak (a quiet intro), then 1 s 440 Hz at −24 dBFS.
+const QUIET_INTRO: &str = "quiet_intro.m4a";
 
 fn open(skip_silence: bool, start_ms: u64) -> (TrackSource, common::TestServer) {
-    let body = fixture_named(PADDED);
+    open_named(PADDED, skip_silence, start_ms)
+}
+
+fn open_named(name: &str, skip_silence: bool, start_ms: u64) -> (TrackSource, common::TestServer) {
+    let body = fixture_named(name);
     let len = body.len() as u64;
     let srv = serve(body, Behavior::Normal);
     let s = TrackSource::open_with(
@@ -61,8 +67,8 @@ fn secs(samples: &[f32]) -> f64 {
 fn without_skip_silence_the_padding_is_kept() {
     let (mut s, _srv) = open(false, 0);
     let all = read_all(&mut s);
-    assert!((secs(&all) - 5.0).abs() < 0.1, "{}", secs(&all));
-    assert!(all[..2000].iter().all(|x| x.abs() <= SILENCE_THRESHOLD));
+    assert!((secs(&all) - 6.0).abs() < 0.1, "{}", secs(&all));
+    assert!(all[..2000].iter().all(|x| x.abs() <= SILENCE_PEAK));
 }
 
 #[test]
@@ -71,12 +77,13 @@ fn skip_silence_trims_the_start_and_the_end_only() {
     let all = read_all(&mut s);
     // Only the 2 s tone remains (AAC edges blur it by a few ms).
     assert!((secs(&all) - 2.0).abs() < 0.1, "{}", secs(&all));
-    assert!(all[0].abs() > SILENCE_THRESHOLD || all[1].abs() > SILENCE_THRESHOLD);
-    let last = &all[all.len() - 2..];
-    assert!(last.iter().any(|x| x.abs() > SILENCE_THRESHOLD));
-    // The skipped lead-in still counts in the position (lyrics stay in sync): ~3 s at the end.
+    // The first and last 20 ms windows are audible.
+    let w = 882 * 2;
+    assert!(!is_silent(&all[..w]));
+    assert!(!is_silent(&all[all.len() - w..]));
+    // The skipped lead-in still counts in the position (lyrics stay in sync): ~4 s at the end.
     let pos = s.position_ms();
-    assert!((2900..=3100).contains(&pos), "{pos}");
+    assert!((3900..=4100).contains(&pos), "{pos}");
     // Trailing silence is reflected in the remaining length once decoding is done.
     assert_eq!(s.remaining_frames(), Some(0));
 }
@@ -86,9 +93,43 @@ fn skip_silence_does_not_trim_after_a_seek_into_the_track() {
     // Starting at 500 ms (inside the leading silence): nothing is trimmed at the start.
     let (mut s, _srv) = open(true, 500);
     let all = read_all(&mut s);
-    assert!(all[..2000].iter().all(|x| x.abs() <= SILENCE_THRESHOLD));
-    // The end is still trimmed: 0.5 s silence + 2 s tone.
-    assert!((secs(&all) - 2.5).abs() < 0.1, "{}", secs(&all));
+    assert!(all[..2000].iter().all(|x| x.abs() <= SILENCE_PEAK));
+    // The end is still trimmed: 1.5 s silence + 2 s tone.
+    assert!((secs(&all) - 3.5).abs() < 0.1, "{}", secs(&all));
+}
+
+#[test]
+fn a_quiet_intro_at_minus_55_dbfs_plays_in_full() {
+    let (mut s, _srv) = open_named(QUIET_INTRO, true, 0);
+    let all = read_all(&mut s);
+    assert!((secs(&all) - 4.0).abs() < 0.1, "{}", secs(&all));
+    let intro_peak = all[..44_100 * 2 * 2]
+        .iter()
+        .fold(0.0f32, |m, x| m.max(x.abs()));
+    let db = 20.0 * intro_peak.log10();
+    assert!((-58.0..=-52.0).contains(&db), "intro peak {db} dBFS");
+    assert_eq!(s.position_ms() / 100, 40);
+}
+
+#[test]
+fn effective_end_reflects_the_trimmed_tail() {
+    let (mut s, _srv) = open(true, 0);
+    assert_eq!(s.duration_ms().map(|d| d / 100), Some(60));
+    // Read until the decoder has reached the end.
+    let mut buf = vec![0.0f32; 2048];
+    let t = Instant::now();
+    let end = loop {
+        if let Some(e) = s.effective_end_ms() {
+            break e;
+        }
+        s.read(&mut buf);
+        assert!(t.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!((3900..=4100).contains(&end), "{end}");
+    let (mut off, _srv2) = open(false, 0);
+    read_all(&mut off);
+    assert_eq!(off.effective_end_ms(), None);
 }
 
 /// CPU cost of the equalizer. Run with

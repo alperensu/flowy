@@ -677,7 +677,7 @@ fn expiry_reload_drops_an_in_flight_preload() {
 }
 
 #[test]
-fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
+fn end_of_track_timer_set_after_preload_drops_it_and_stops_after_the_track() {
     let r = rig();
     r.play(&["a", "b"]);
     r.sink
@@ -693,13 +693,19 @@ fn end_of_track_timer_set_after_preload_leaves_the_swapped_track_paused() {
     r.wait_event("timer", |e| {
         matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
     });
+    // The engine is told not to mix in the next track (its preload slot is cleared).
+    r.sink.wait_for("stop after current", |c| {
+        matches!(c, PlayerCommand::SetStopAfterCurrent(true))
+    });
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
-    r.wait_event("b paused", |e| {
-        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused
+    // b is selected but not loaded: Play loads it.
+    r.wait_event("b selected, stopped", |e| {
+        matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped
             && n.track.as_ref().is_some_and(|t| t.id == "b"))
     });
+    assert_eq!(r.sink.loads(), ["https://fake/a.m4a"]);
 }
 
 #[test]

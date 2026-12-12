@@ -27,8 +27,8 @@ pub const CUSTOM_PRESET_NAME: &str = "Özel";
 /// Preset id of the flat curve (the default).
 pub const FLAT_PRESET_ID: &str = "duz";
 
-/// One-octave bandwidth.
-const PEAK_Q: f64 = std::f64::consts::SQRT_2;
+/// Peaking band width in octaves (digital, RBJ bandwidth form).
+const PEAK_BW_OCT: f64 = 1.0;
 const LOW_SHELF_CORNER_MULT: f64 = 2.5;
 const HIGH_SHELF_CORNER_DIV: f64 = 2.5;
 /// Filters whose corner lands at or above this fraction of the sample rate are left out.
@@ -42,6 +42,10 @@ const LIMIT_KNEE: f64 = 0.85;
 const LIMIT_CEILING: f64 = 0.98;
 const LIMIT_RELEASE_MS: f64 = 200.0;
 const DENORMAL: f64 = 1e-25;
+/// Filter memory below this (−140 dBFS) counts as decayed: the bypass may engage.
+const STATE_QUIET: f64 = 1e-7;
+/// Output never exceeds this, also when flat (crossfades can sum above full scale).
+const FULL_SCALE: f64 = 1.0;
 
 /// The DSP-relevant part of the settings (gains in dB).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -90,6 +94,9 @@ pub struct EqSettings {
     pub preset: String,
     pub preamp_db: f32,
     pub gains_db: [f32; EQ_BANDS],
+    /// The user's own ("Özel") curve, kept while a built-in preset is selected; saved in the
+    /// same record so the two can never disagree.
+    pub custom: EqParams,
 }
 
 impl Default for EqSettings {
@@ -99,12 +106,14 @@ impl Default for EqSettings {
             preset: FLAT_PRESET_ID.to_string(),
             preamp_db: 0.0,
             gains_db: [0.0; EQ_BANDS],
+            custom: EqParams::FLAT,
         }
     }
 }
 
 impl EqSettings {
-    /// Enabled settings holding a built-in preset's curve; `None` for an unknown id.
+    /// Enabled settings holding a built-in preset's curve (custom curve: flat); `None` for
+    /// an unknown id.
     pub fn from_preset(id: &str) -> Option<EqSettings> {
         let p = find_preset(id)?;
         Some(EqSettings {
@@ -112,10 +121,11 @@ impl EqSettings {
             preset: p.id.to_string(),
             preamp_db: p.preamp_db,
             gains_db: p.gains_db,
+            custom: EqParams::FLAT,
         })
     }
 
-    /// Enabled custom settings with this curve.
+    /// Enabled custom settings with this curve (also stored as the custom curve).
     pub fn custom(curve: EqParams) -> EqSettings {
         let c = curve.sanitized();
         EqSettings {
@@ -123,7 +133,19 @@ impl EqSettings {
             preset: CUSTOM_PRESET_ID.to_string(),
             preamp_db: c.preamp_db,
             gains_db: c.gains_db,
+            custom: c,
         }
+    }
+
+    /// Selects a preset id (or [`CUSTOM_PRESET_ID`]) keeping the custom curve; enables the
+    /// equalizer. `None` for an unknown id.
+    pub fn select(&self, id: &str) -> Option<EqSettings> {
+        if id == CUSTOM_PRESET_ID {
+            return Some(EqSettings::custom(self.custom));
+        }
+        let mut next = EqSettings::from_preset(id)?;
+        next.custom = self.custom;
+        Some(next)
     }
 
     /// Values clamped, NaN zeroed, unknown preset ids turned into the custom preset.
@@ -131,6 +153,7 @@ impl EqSettings {
         let c = self.curve().sanitized();
         self.preamp_db = c.preamp_db;
         self.gains_db = c.gains_db;
+        self.custom = self.custom.sanitized();
         if self.preset != CUSTOM_PRESET_ID && find_preset(&self.preset).is_none() {
             self.preset = CUSTOM_PRESET_ID.to_string();
         }
@@ -268,11 +291,10 @@ fn normalize(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Coefs {
     }
 }
 
-/// RBJ cookbook coefficients for one band at `gain_db`.
+/// RBJ cookbook coefficients for one band at `gain_db`. At 0 dB these are a pass-through
+/// with the band's own poles (b = a), not [`IDENTITY`]: a band gliding to 0 dB keeps its
+/// filter memory decaying smoothly instead of dumping it into the next two samples.
 fn band_coefs(band: usize, gain_db: f64, rate: u32) -> Coefs {
-    if gain_db == 0.0 {
-        return IDENTITY;
-    }
     let fs = rate as f64;
     let f = EQ_FREQUENCIES_HZ[band] as f64;
     let fc = match band {
@@ -310,7 +332,8 @@ fn band_coefs(band: usize, gain_db: f64, rate: u32) -> Coefs {
             )
         }
     } else {
-        let alpha = s / (2.0 * PEAK_Q);
+        // Bandwidth form with the bilinear-warp correction: one octave also near Nyquist.
+        let alpha = s * (std::f64::consts::LN_2 / 2.0 * PEAK_BW_OCT * w / s).sinh();
         normalize(
             1.0 + alpha * a,
             -2.0 * c,
@@ -364,6 +387,8 @@ pub struct Equalizer {
     limiter_gain: f64,
     release: f64,
     step_db: f64,
+    /// Largest filter state magnitude after the last block.
+    state_peak: f64,
 }
 
 impl Equalizer {
@@ -380,6 +405,7 @@ impl Equalizer {
             limiter_gain: 1.0,
             release: 0.0,
             step_db: 0.0,
+            state_peak: 0.0,
         };
         eq.set_format(rate, channels);
         eq
@@ -396,6 +422,7 @@ impl Equalizer {
             self.coefs[b] = band_coefs(b, self.cur_db[b], self.rate);
         }
         self.state = vec![[0.0; 2]; self.channels * EQ_BANDS];
+        self.state_peak = 0.0;
         self.scratch = vec![0.0; self.channels];
         self.limiter_gain = 1.0;
     }
@@ -412,6 +439,7 @@ impl Equalizer {
     /// Clears the filter memory and the limiter (after a flush or seek); the curve is kept.
     pub fn reset(&mut self) {
         self.state.iter_mut().for_each(|s| *s = [0.0; 2]);
+        self.state_peak = 0.0;
         self.limiter_gain = 1.0;
     }
 
@@ -419,9 +447,10 @@ impl Equalizer {
         self.target.is_flat() && self.cur_pre_db == 0.0 && self.cur_db.iter().all(|g| *g == 0.0)
     }
 
-    /// True when `process` is a no-op.
+    /// True when `process` leaves in-range audio untouched (only samples beyond full scale,
+    /// e.g. from a crossfade, wake the limiter).
     pub fn is_bypassed(&self) -> bool {
-        self.curve_settled_flat() && self.limiter_gain == 1.0
+        self.curve_settled_flat() && self.limiter_gain == 1.0 && self.state_peak < STATE_QUIET
     }
 
     fn smooth_step(&mut self) {
@@ -437,16 +466,21 @@ impl Equalizer {
 
     /// Processes interleaved samples in place (whole frames).
     pub fn process(&mut self, buf: &mut [f32]) {
-        if self.is_bypassed() {
+        if self.is_bypassed() && buf.iter().all(|s| s.abs() <= FULL_SCALE as f32) {
             return;
         }
         let ch = self.channels;
-        let soft_range = LIMIT_CEILING - LIMIT_KNEE;
         for block in buf.chunks_mut(SUB_BLOCK * ch) {
             self.smooth_step();
             let pre = db_to_lin(self.cur_pre_db);
-            // Back at flat: the limiter only releases (so the bypass can engage).
-            let limit = !self.curve_settled_flat();
+            // Back at flat: only full scale is enforced (so a 0 dB curve stays transparent
+            // and the bypass can engage); otherwise the soft knee applies.
+            let flat = self.curve_settled_flat();
+            let (knee, ceiling) = if flat {
+                (FULL_SCALE, FULL_SCALE)
+            } else {
+                (LIMIT_KNEE, LIMIT_CEILING)
+            };
             let Equalizer {
                 coefs,
                 state,
@@ -471,25 +505,31 @@ impl Equalizer {
                 }
                 // Channel-linked soft limiter: instant attack, exponential release.
                 *limiter_gain = 1.0 - (1.0 - *limiter_gain) * *release;
-                if limit && peak > LIMIT_KNEE {
-                    let shaped =
-                        LIMIT_KNEE + soft_range * ((peak - LIMIT_KNEE) / soft_range).tanh();
+                if peak > knee {
+                    let shaped = if ceiling > knee {
+                        let range = ceiling - knee;
+                        knee + range * ((peak - knee) / range).tanh()
+                    } else {
+                        ceiling
+                    };
                     *limiter_gain = limiter_gain.min(shaped / peak);
                 }
                 let g = *limiter_gain;
                 for (s, y) in frame.iter_mut().zip(scratch.iter()) {
                     // Hard clamp as a backstop (the limiter already stays below it).
-                    *s = (y * g).clamp(-LIMIT_CEILING, LIMIT_CEILING) as f32;
+                    *s = (y * g).clamp(-ceiling, ceiling) as f32;
                 }
             }
+            let mut state_peak = 0.0f64;
             for z in state.iter_mut() {
-                if z[0].abs() < DENORMAL {
-                    z[0] = 0.0;
-                }
-                if z[1].abs() < DENORMAL {
-                    z[1] = 0.0;
+                for v in z.iter_mut() {
+                    if v.abs() < DENORMAL {
+                        *v = 0.0;
+                    }
+                    state_peak = state_peak.max(v.abs());
                 }
             }
+            self.state_peak = state_peak;
         }
         if self.limiter_gain > 1.0 - 1e-4 {
             self.limiter_gain = 1.0;
@@ -680,11 +720,16 @@ mod tests {
             preset: "yok".into(),
             preamp_db: 40.0,
             gains_db: [f32::NAN, -99.0, 99.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            custom: EqParams {
+                preamp_db: f32::INFINITY,
+                gains_db: [0.0; EQ_BANDS],
+            },
         }
         .sanitized();
         assert_eq!(s.preset, CUSTOM_PRESET_ID);
         assert_eq!(s.preamp_db, PREAMP_MAX_DB);
         assert_eq!(&s.gains_db[..4], &[0.0, -12.0, 12.0, 1.0]);
+        assert_eq!(s.custom.preamp_db, 0.0);
         let off = EqSettings {
             enabled: false,
             ..s.clone()
@@ -705,5 +750,70 @@ mod tests {
         assert!(names.contains(&"Bas güçlendirme"));
         assert!(names.contains(&"Gece / Kulaklık"));
         assert!(EqSettings::from_preset(CUSTOM_PRESET_ID).is_none());
+    }
+
+    #[test]
+    fn a_band_gliding_to_0_db_has_no_discontinuity() {
+        // 40 Hz at −6 dBFS through a +12 dB low shelf, then back to flat.
+        let rate = 48_000;
+        let mut eq = Equalizer::new(rate, 1);
+        let mut p = EqParams::FLAT;
+        p.gains_db[0] = 12.0;
+        eq.set_params(p);
+        let mut warm = sine(40.0, 0.25, rate, 1, rate as usize);
+        eq.process(&mut warm);
+        eq.set_params(EqParams::FLAT);
+        // Continue the same sine (phase-continuous) through the transition.
+        let n = rate as usize;
+        let mut buf: Vec<f32> = (n..2 * n)
+            .map(|i| {
+                (0.25 * (2.0 * std::f64::consts::PI * 40.0 * i as f64 / rate as f64).sin()) as f32
+            })
+            .collect();
+        let mut prev = *warm.last().unwrap();
+        for chunk in buf.chunks_mut(256) {
+            eq.process(chunk);
+        }
+        // A 40 Hz sine at amplitude ≤ 1 moves at most 2π·40/48000 ≈ 0.0052 per sample.
+        let mut max_step = 0.0f32;
+        for s in &buf {
+            max_step = max_step.max((s - prev).abs());
+            prev = *s;
+        }
+        assert!(max_step < 0.01, "step {max_step}");
+        assert!(eq.is_bypassed());
+    }
+
+    #[test]
+    fn output_never_exceeds_full_scale_even_when_flat() {
+        // A crossfade can sum to more than full scale; the flat EQ enforces 0 dBFS.
+        let mut eq = Equalizer::new(48_000, 2);
+        let mut buf = sine(100.0, 1.13, 48_000, 2, 4800);
+        eq.process(&mut buf);
+        let peak = buf.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak <= 1.0, "{peak}");
+        // In-range audio afterwards is bit-exact again once the limiter released.
+        let mut quiet = sine(440.0, 0.5, 48_000, 2, 48_000 * 3);
+        eq.process(&mut quiet);
+        assert!(eq.is_bypassed());
+        let input = sine(440.0, 0.5, 48_000, 2, 4800);
+        let mut out = input.clone();
+        eq.process(&mut out);
+        assert!(
+            input
+                .iter()
+                .zip(&out)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+    }
+
+    #[test]
+    fn peaking_bands_keep_one_octave_near_nyquist() {
+        // Half-gain points of an 8 kHz band at 44.1 kHz lie about half an octave each side.
+        let half = |f: f64| band_response_db(8, 12.0, 44_100, f);
+        assert!((half(8000.0) - 12.0).abs() < 1e-6);
+        let lo = half(8000.0 / 2f64.sqrt());
+        let hi = half(8000.0 * 2f64.sqrt());
+        assert!(lo > 4.0 && hi > 4.0, "{lo} {hi}");
     }
 }

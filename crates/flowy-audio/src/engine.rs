@@ -41,13 +41,20 @@ pub enum PlayerCommand {
     SetEqualizer(EqParams),
     /// Trim silence (below −50 dBFS) at the start and the end of tracks.
     SetSkipSilence(bool),
-    /// Sleep timer: fades the output to silence over `ms` of playback (the user's volume is
-    /// untouched). Playback keeps running; send `Pause` when the fade should end.
+    /// Sleep timer: fades the output to silence (the user's volume is untouched). The fade
+    /// is `total_ms` long and positioned so that `left_ms` of playback remain; sending it
+    /// again (e.g. after a seek) re-positions it. With `pause_when_done` the engine pauses
+    /// itself once silent and emits `FadeFinished`; otherwise it holds silence.
     FadeOut {
-        ms: u32,
+        left_ms: u32,
+        total_ms: u32,
+        pause_when_done: bool,
     },
     /// Ends a fade: the gain comes back to normal over 400 ms of playback.
     CancelFade,
+    /// End-of-track sleep timer: no next track is mixed in (the preload slot is cleared and
+    /// further `Preload`s fail with `PreloadFailed`); playback stops at the end.
+    SetStopAfterCurrent(bool),
     Stop,
 }
 
@@ -82,6 +89,13 @@ pub enum PlayerEvent {
     Error(String),
     /// The preloaded (next) stream failed to open or decode; the current track is unaffected.
     PreloadFailed(String),
+    /// A `FadeOut` with `pause_when_done` reached silence and the engine paused.
+    FadeFinished,
+    /// With skip-silence on: the current track really ends here (ms), earlier than its
+    /// duration because trailing silence was cut. Sent once per track when known.
+    EffectiveEnd {
+        end_ms: u64,
+    },
 }
 
 #[derive(Clone)]
@@ -175,6 +189,10 @@ struct Engine {
     /// Fade gain last written to the output volume.
     applied_fade: f32,
     fade_tick: Instant,
+    pause_after_fade: bool,
+    stop_after_current: bool,
+    /// Effective end already announced for the current track.
+    effective_end_sent: Option<u64>,
     token_counter: u64,
     current_token: u64,
     next_token: u64,
@@ -218,6 +236,9 @@ impl Engine {
             fade: VolumeFade::new(),
             applied_fade: 1.0,
             fade_tick: Instant::now(),
+            pause_after_fade: false,
+            stop_after_current: false,
+            effective_end_sent: None,
             token_counter: 0,
             current_token: 0,
             next_token: 0,
@@ -347,17 +368,28 @@ impl Engine {
                 self.next_token = 0;
                 self.flush_output();
                 self.near_end_sent = false;
+                self.effective_end_sent = None;
                 self.loading_current = true;
                 self.load_autoplay = autoplay;
                 self.load_start_ms = start_ms;
                 self.set_buffering(true);
                 self.current_token = self.spawn_load(stream, start_ms, Slot::Current);
             }
+            PlayerCommand::Preload { .. } if self.stop_after_current => {
+                self.emit(PlayerEvent::PreloadFailed(
+                    "stop after the current track".into(),
+                ));
+            }
             PlayerCommand::Preload { stream } => {
                 self.mixer.set_next(None);
                 self.next_token = self.spawn_load(stream, 0, Slot::Next);
             }
             PlayerCommand::Play => {
+                if self.fade.is_finished() {
+                    // Played again after a sleep fade: come back smoothly.
+                    self.fade.cancel();
+                    self.pause_after_fade = false;
+                }
                 if self.mixer.current().is_some() || self.loading_current {
                     if self.loading_current {
                         self.load_autoplay = true;
@@ -387,14 +419,28 @@ impl Engine {
                     s.set_skip_silence(on);
                 }
             }
-            PlayerCommand::FadeOut { ms } => {
+            PlayerCommand::FadeOut {
+                left_ms,
+                total_ms,
+                pause_when_done,
+            } => {
                 self.fade_tick = Instant::now();
-                self.fade.start_out(ms);
+                self.fade.start_out(total_ms, left_ms);
+                self.pause_after_fade = pause_when_done;
                 self.store_volume();
             }
             PlayerCommand::CancelFade => {
                 self.fade_tick = Instant::now();
                 self.fade.cancel();
+                self.pause_after_fade = false;
+            }
+            PlayerCommand::SetStopAfterCurrent(on) => {
+                self.stop_after_current = on;
+                if on {
+                    self.mixer.cancel_crossfade();
+                    self.mixer.set_next(None);
+                    self.next_token = 0;
+                }
             }
             PlayerCommand::SetCrossfadeMs(ms) => self.mixer.set_crossfade_ms(ms),
             PlayerCommand::SetNormalize(on) => {
@@ -432,6 +478,7 @@ impl Engine {
         }
         self.flush_output();
         self.near_end_sent = false;
+        self.effective_end_sent = None;
         self.set_buffering(true);
         self.emit_position();
     }
@@ -458,6 +505,8 @@ impl Engine {
         }
         match l.result {
             Ok(mut src) => {
+                // The setting may have changed while the source was opening.
+                src.set_skip_silence(self.skip_silence);
                 let (rate, ch) = self.dev_format();
                 if src.format() != (rate, ch) {
                     let p = src.position_ms();
@@ -469,6 +518,7 @@ impl Engine {
                     }
                     self.mixer.set_current(Some(src));
                     self.near_end_sent = false;
+                    self.effective_end_sent = None;
                     self.set_state(if self.load_autoplay {
                         PlaybackState::Playing
                     } else {
@@ -605,6 +655,7 @@ impl Engine {
             self.ends.pop_front();
             self.emit(PlayerEvent::TrackEnded);
             self.near_end_sent = false;
+            self.effective_end_sent = None;
             if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
                 self.set_state(PlaybackState::Stopped);
             }
@@ -639,14 +690,34 @@ impl Engine {
         if self.fade.gain() != self.applied_fade {
             self.store_volume();
         }
+        if self.pause_after_fade && self.fade.is_finished() && self.state == PlaybackState::Playing
+        {
+            // Silent now: the pause cannot be heard.
+            self.pause_after_fade = false;
+            self.load_autoplay = false;
+            self.set_state(PlaybackState::Paused);
+            self.emit(PlayerEvent::FadeFinished);
+        }
     }
 
     fn emit_position(&mut self) {
         if let Some((ms, duration_ms)) = self.heard_position() {
             self.emit(PlayerEvent::Position { ms, duration_ms });
             self.last_position = Instant::now();
+            // Trailing silence cut: the real end is earlier than the duration.
+            let effective = self.mixer.current().and_then(|c| c.effective_end_ms());
+            if let Some(end_ms) = effective
+                && self.effective_end_sent != Some(end_ms)
+            {
+                self.effective_end_sent = Some(end_ms);
+                self.emit(PlayerEvent::EffectiveEnd { end_ms });
+            }
+            let end = match (effective, duration_ms) {
+                (Some(e), Some(d)) => Some(e.min(d)),
+                (e, d) => e.or(d),
+            };
             if !self.near_end_sent
-                && let Some(d) = duration_ms
+                && let Some(d) = end
                 && d.saturating_sub(ms) <= self.cfg.near_end_ms as u64
                 && self.state == PlaybackState::Playing
             {

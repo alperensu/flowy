@@ -43,6 +43,20 @@ fn next_settings(ev: &crossbeam_channel::Receiver<CoreEvent>) -> AudioSettings {
     }
 }
 
+/// Waits until the (debounced) equalizer record satisfies `pred`.
+fn wait_saved(store: &Store, pred: impl Fn(&EqSettings) -> bool) -> EqSettings {
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(e) = store.get::<EqSettings>(keys::AUDIO_EQ)
+            && pred(&e)
+        {
+            return e;
+        }
+        assert!(std::time::Instant::now() < end, "equalizer not saved");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn eq_commands(sink: &RecordingSink) -> Vec<EqParams> {
     sink.snapshot()
         .iter()
@@ -78,7 +92,8 @@ fn presets_load_apply_and_persist() {
     assert_eq!(s.eq.preset_name(), "Rock");
     assert_eq!(s.eq.gains_db, rock.gains_db);
     assert_eq!(eq_commands(&sink).last().unwrap().gains_db, rock.gains_db);
-    assert_eq!(store.get::<EqSettings>(keys::AUDIO_EQ), Some(s.eq.clone()));
+    let want = s.eq.clone();
+    wait_saved(&store, |e| *e == want);
 
     // Unknown ids are ignored.
     h.send(AppCommand::SetEqPreset("yok".into()));
@@ -115,10 +130,9 @@ fn band_edits_become_the_custom_curve_and_survive_preset_switches() {
     h.send(AppCommand::SetEqPreset(CUSTOM_PRESET_ID.into()));
     let back = next_settings(&ev).eq;
     assert_eq!(back, custom);
-    assert_eq!(
-        store.get::<EqParams>(keys::AUDIO_EQ_CUSTOM),
-        Some(custom.curve())
-    );
+    let saved = wait_saved(&store, |e| e.preset == CUSTOM_PRESET_ID);
+    assert_eq!(saved.custom, custom.curve());
+    assert_eq!(saved, custom);
     // Out-of-range band index: ignored.
     h.send(AppCommand::SetEqBand {
         band: 10,
@@ -143,6 +157,8 @@ fn saved_settings_are_restored_on_startup() {
         h.send(AppCommand::SetSleepFadeSecs(15));
         next_settings(&ev);
         h.send(AppCommand::Shutdown);
+        // Shutdown saves the pending (debounced) equalizer change before the loop ends.
+        while ev.recv_timeout(Duration::from_secs(5)).is_ok() {}
     }
     let (h, ev, sink) = spawn(&store);
     h.send(AppCommand::RequestAudioSettings);

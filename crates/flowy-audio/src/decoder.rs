@@ -21,7 +21,7 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
-use crate::silence::{SilenceTrim, TRIM_LOOKAHEAD_SECS};
+use crate::silence::{SilenceTrim, TRIM_LOOKAHEAD_SECS, TrimFormat};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
@@ -615,7 +615,7 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 pipe.cv.notify_all();
                 continue;
             }
-            if !g.eof && g.q.len() < pipe.effective_cap() {
+            if !g.eof && g.q.len() + g.trim.held_len() < pipe.effective_cap() {
                 break;
             }
             g = pipe.cv.wait(g).unwrap();
@@ -630,10 +630,16 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
         }
         match res {
             Ok(more) => {
-                let ch = d.dev_ch;
+                let fmt = TrimFormat {
+                    rate: d.dev_rate,
+                    channels: d.dev_ch,
+                };
                 if pipe.skip_silence.load(Ordering::Relaxed) {
-                    let max_hold = d.dev_rate as usize * ch * TRIM_LOOKAHEAD_SECS;
-                    let skipped = g.trim.process(&mut out, ch, max_hold);
+                    let mut skipped = g.trim.process(&mut out, fmt);
+                    if !more {
+                        // Whatever silence is still held back is the end of the track.
+                        skipped += g.trim.finish(&mut out, fmt).0;
+                    }
                     g.skipped_frames += skipped;
                 } else {
                     g.trim.disable(&mut out);
@@ -641,8 +647,6 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 g.q.extend(out.drain(..));
                 if !more {
                     g.eof = true;
-                    // Whatever silence is still held back is the end of the track.
-                    g.trim.finish();
                 }
             }
             Err(e) => {
@@ -825,6 +829,23 @@ impl TrackSource {
     pub fn position_ms(&self) -> u64 {
         self.base_ms
             .saturating_add(self.frames_out.saturating_mul(1000) / self.dev_rate as u64)
+    }
+
+    /// Where the track really ends (ms) once trailing silence was cut: known only with
+    /// skip-silence on and the whole stream decoded; `None` otherwise.
+    pub fn effective_end_ms(&self) -> Option<u64> {
+        if !self.pipe.skip_silence.load(Ordering::Relaxed) {
+            return None;
+        }
+        let g = self.pipe.st.lock().unwrap();
+        if !(g.eof && g.seek.is_none() && g.failure.is_none()) {
+            return None;
+        }
+        // Leading frames dropped but not yet counted by `read` still lie ahead of the reader.
+        let frames = (g.q.len() / self.dev_ch) as u64 + g.skipped_frames;
+        let queued_ms = frames * 1000 / self.dev_rate as u64;
+        let end = self.position_ms() + queued_ms;
+        Some(self.duration_ms.map_or(end, |d| d.min(end)))
     }
 
     /// Requests a seek; returns immediately. Failures surface later through `take_failure`.

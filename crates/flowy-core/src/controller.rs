@@ -7,8 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::{
-    AudioHandle, CUSTOM_PRESET_ID, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand,
-    PlayerEvent,
+    AudioHandle, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand, PlayerEvent,
 };
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
@@ -20,6 +19,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
+
+/// Equalizer edits are saved this long after the last change (slider drags).
+const EQ_SAVE_DELAY: Duration = Duration::from_millis(400);
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -133,9 +135,14 @@ pub struct Controller {
     sleep: SleepState,
     sleep_fade_secs: u32,
     eq: EqSettings,
-    /// The user's own curve (the "Özel" preset), kept while a built-in preset is selected.
-    eq_custom: EqParams,
+    /// Set while an equalizer change waits to be saved.
+    eq_save_at: Option<tokio::time::Instant>,
     skip_silence: bool,
+    /// Where the current track really ends after skip-silence cut its tail (ms).
+    effective_end_ms: Option<u64>,
+    /// Stream resolutions of this load epoch must not autoplay: the sleep timer stopped
+    /// playback while they were in flight.
+    sleep_blocked_gen: Option<u64>,
 
     /// Bumped for every new current track (guards lyrics and preloads).
     track_gen: u64,
@@ -306,8 +313,10 @@ impl Controller {
             sleep: SleepState::Off,
             sleep_fade_secs: SLEEP_FADE_DEFAULT_SECS,
             eq: EqSettings::default(),
-            eq_custom: EqParams::FLAT,
+            eq_save_at: None,
             skip_silence: false,
+            effective_end_ms: None,
+            sleep_blocked_gen: None,
             track_gen: 0,
             load_gen: 0,
             position_ms: 0,
@@ -355,8 +364,9 @@ impl Wiring {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let deadline = core.sleep.deadline();
+            let minutes = core.sleep.is_minutes();
             let wake = core.sleep.wake(core.sleep_fade());
+            let save_at = core.eq_save_at;
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -370,13 +380,23 @@ impl Wiring {
                         None => std::future::pending::<()>().await,
                     }
                 }, if wake.is_some() => core.on_sleep_wake(),
-                _ = tick.tick(), if deadline.is_some() => {
+                _ = async {
+                    match save_at {
+                        Some(d) => tokio::time::sleep_until(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if save_at.is_some() => core.save_eq(),
+                // Re-sent every second (also while paused, when it stands still) so the UI's
+                // local countdown stays in step with played time.
+                _ = tick.tick(), if minutes => {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
             }
             core.sync_listen();
+            core.sync_sleep();
         }
-        // Quit (Shutdown or every handle dropped): flush the in-progress listen.
+        // Quit (Shutdown or every handle dropped): save pending settings, flush the listen.
+        core.save_eq();
         core.finish_listen(EndedReason::Stopped);
     }
 }
@@ -535,9 +555,13 @@ impl Controller {
             AppCommand::SetSleepTimer(t) => self.set_sleep(t),
             AppCommand::SetSleepFadeSecs(secs) => {
                 self.sleep_fade_secs = clamp_fade_secs(secs);
-                let _ = self
+                if self
                     .store
-                    .set(flowy_store::keys::SLEEP_FADE_SECS, &self.sleep_fade_secs);
+                    .set(flowy_store::keys::SLEEP_FADE_SECS, &self.sleep_fade_secs)
+                    .is_err()
+                {
+                    self.toast("Ses ayarı kaydedilemedi");
+                }
                 self.emit_audio_settings();
             }
             AppCommand::SetEqEnabled(on) => {
@@ -545,12 +569,7 @@ impl Controller {
                 self.apply_eq();
             }
             AppCommand::SetEqPreset(id) => {
-                let next = if id == CUSTOM_PRESET_ID {
-                    Some(EqSettings::custom(self.eq_custom))
-                } else {
-                    EqSettings::from_preset(&id)
-                };
-                if let Some(eq) = next {
+                if let Some(eq) = self.eq.select(&id) {
                     self.eq = eq;
                     self.apply_eq();
                 }
@@ -570,7 +589,13 @@ impl Controller {
             AppCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 self.sink.send(PlayerCommand::SetSkipSilence(on));
-                let _ = self.store.set(flowy_store::keys::AUDIO_SKIP_SILENCE, &on);
+                if self
+                    .store
+                    .set(flowy_store::keys::AUDIO_SKIP_SILENCE, &on)
+                    .is_err()
+                {
+                    self.toast("Ses ayarı kaydedilemedi");
+                }
                 self.emit_audio_settings();
             }
             AppCommand::RequestAudioSettings => self.emit_audio_settings(),
@@ -683,9 +708,6 @@ impl Controller {
         if let Some(eq) = self.store.get::<EqSettings>(keys::AUDIO_EQ) {
             self.eq = eq.sanitized();
         }
-        if let Some(c) = self.store.get::<EqParams>(keys::AUDIO_EQ_CUSTOM) {
-            self.eq_custom = c.sanitized();
-        }
         if let Some(secs) = self.store.get::<u32>(keys::SLEEP_FADE_SECS) {
             self.sleep_fade_secs = clamp_fade_secs(secs);
         }
@@ -717,20 +739,33 @@ impl Controller {
     /// A manual tweak: the curve becomes the user's own ("Özel") and is enabled.
     fn set_custom_curve(&mut self, curve: EqParams) {
         self.eq = EqSettings::custom(curve);
-        self.eq_custom = self.eq.curve();
-        let _ = self
-            .store
-            .set(flowy_store::keys::AUDIO_EQ_CUSTOM, &self.eq_custom);
         self.apply_eq();
     }
 
-    /// Sends the equalizer to the engine, persists it and tells the UI.
+    /// Sends the equalizer to the engine, tells the UI and schedules a save (one write
+    /// per burst of changes).
     fn apply_eq(&mut self) {
         self.eq = std::mem::take(&mut self.eq).sanitized();
         self.sink
             .send(PlayerCommand::SetEqualizer(self.eq.params()));
-        let _ = self.store.set(flowy_store::keys::AUDIO_EQ, &self.eq);
+        if self.eq_save_at.is_none() {
+            self.eq_save_at = Some(tokio::time::Instant::now() + EQ_SAVE_DELAY);
+        }
         self.emit_audio_settings();
+    }
+
+    /// Writes a pending equalizer change (single record: curve and custom curve together).
+    fn save_eq(&mut self) {
+        if self.eq_save_at.take().is_none() {
+            return;
+        }
+        if self
+            .store
+            .set(flowy_store::keys::AUDIO_EQ, &self.eq)
+            .is_err()
+        {
+            self.toast("Ekolayzer ayarı kaydedilemedi");
+        }
     }
 
     // ---- sleep timer ----------------------------------------------------------------------
@@ -739,87 +774,165 @@ impl Controller {
         Duration::from_secs(self.sleep_fade_secs as u64)
     }
 
+    fn fade_ms(&self) -> u64 {
+        self.sleep_fade().as_millis() as u64
+    }
+
+    /// The sleep countdown runs only while audio is actually playing.
+    fn sync_sleep(&mut self) {
+        let running = self.state == PlaybackState::Playing && !self.buffering;
+        if self.sleep.set_running(running, tokio::time::Instant::now()) {
+            // Let the UI re-anchor its countdown (it stands still while paused).
+            self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()));
+        }
+    }
+
     /// Ends a running sleep fade (the engine restores the volume).
     fn cancel_sleep_fade(&mut self) {
         if self.sleep.is_fading() {
             self.sink.send(PlayerCommand::CancelFade);
         }
         match &mut self.sleep {
-            SleepState::At { fading, .. } | SleepState::EndOfTrack { fading } => *fading = false,
+            SleepState::At { fading, .. } => *fading = false,
+            SleepState::EndOfTrack { fade_total_ms } => *fade_total_ms = None,
             SleepState::Off => {}
         }
     }
 
+    /// Leaves the timer off: undoes the end-of-track engine mode if it was set.
+    fn clear_sleep(&mut self) {
+        if self.sleep.is_end_of_track() {
+            self.sink.send(PlayerCommand::SetStopAfterCurrent(false));
+        }
+        self.sleep = SleepState::Off;
+    }
+
     fn set_sleep(&mut self, t: Option<SleepTimer>) {
         self.cancel_sleep_fade();
-        self.sleep = SleepState::from_timer(t);
+        let was_eot = self.sleep.is_end_of_track();
+        let next = SleepState::from_timer(t);
+        if was_eot && !next.is_end_of_track() {
+            self.sink.send(PlayerCommand::SetStopAfterCurrent(false));
+        }
+        self.sleep = next;
         match self.sleep {
             SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
             SleepState::At { .. } => {
+                self.sync_sleep();
                 self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()))
             }
             SleepState::EndOfTrack { .. } => {
+                if !was_eot {
+                    // No next track is mixed in; a pending preload no longer counts.
+                    self.sink.send(PlayerCommand::SetStopAfterCurrent(true));
+                    self.preload_key = None;
+                }
                 let left = self
-                    .duration_ms
+                    .track_end_ms()
                     .map(|d| d.saturating_sub(self.position_ms))
                     .unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
+                // Already inside the fade window: start now.
+                self.end_of_track_fade(self.position_ms, self.position_ms);
             }
         }
     }
 
-    /// The fade start or the deadline of a minutes timer was reached.
+    /// The fade start or the (safety) deadline of a minutes timer was reached.
     fn on_sleep_wake(&mut self) {
+        let now = tokio::time::Instant::now();
         if let SleepState::At {
-            deadline,
+            left,
+            since,
             fading: false,
         } = self.sleep
+            && let Some(rem) = self.sleep.remaining(now)
+            && !rem.is_zero()
         {
-            let now = tokio::time::Instant::now();
-            if now < deadline {
-                let ms = deadline
-                    .duration_since(now)
-                    .as_millis()
-                    .min(u32::MAX as u128) as u32;
-                self.sink.send(PlayerCommand::FadeOut { ms });
-                self.sleep = SleepState::At {
-                    deadline,
-                    fading: true,
-                };
-                return;
-            }
+            let left_ms = rem.as_millis().min(u32::MAX as u128) as u32;
+            let total_ms = (self.fade_ms() as u32).max(left_ms);
+            self.sink.send(PlayerCommand::FadeOut {
+                left_ms,
+                total_ms,
+                pause_when_done: true,
+            });
+            self.sleep = SleepState::At {
+                left,
+                since,
+                fading: true,
+            };
+            return;
         }
         self.on_sleep_fired();
     }
 
+    /// Stops playback for the sleep timer (the fade has reached silence).
     fn on_sleep_fired(&mut self) {
         let fading = self.sleep.is_fading();
-        self.sleep = SleepState::Off;
+        self.clear_sleep();
         self.sink.send(PlayerCommand::Pause);
         if fading {
             // Paused at silence; the next Play fades back in.
             self.sink.send(PlayerCommand::CancelFade);
         }
+        // A stream still being resolved must not start playing afterwards.
+        self.sleep_blocked_gen = Some(self.load_gen);
         self.emit(CoreEvent::SleepTimerChanged(None));
     }
 
-    /// End-of-track timer: fade out over the last seconds of the track, as heard.
-    fn end_of_track_fade(&mut self, ms: u64) {
-        let SleepState::EndOfTrack { fading } = self.sleep else {
-            return;
-        };
-        let Some(d) = self.duration_ms.filter(|d| *d > 0) else {
-            return;
-        };
-        let fade_ms = self.sleep_fade().as_millis() as u64;
-        let left = d.saturating_sub(ms);
-        if !fading && left > 0 && left <= fade_ms && self.state == PlaybackState::Playing {
-            self.sink.send(PlayerCommand::FadeOut { ms: left as u32 });
-            self.sleep = SleepState::EndOfTrack { fading: true };
-        } else if fading && left > fade_ms + 1000 {
-            // Seeked back out of the fade window.
-            self.cancel_sleep_fade();
+    /// Where the current track ends as heard: the duration, or earlier when skip-silence
+    /// cut its tail.
+    fn track_end_ms(&self) -> Option<u64> {
+        let d = self.duration_ms.filter(|d| *d > 0);
+        match (d, self.effective_end_ms) {
+            (Some(d), Some(e)) => Some(d.min(e)),
+            (d, e) => d.or(e),
         }
+    }
+
+    /// End-of-track timer: fade out over the last seconds of the track, as heard. `prev` is
+    /// the previous position: a jump means a seek, and the fade is re-positioned.
+    fn end_of_track_fade(&mut self, prev: u64, ms: u64) {
+        let SleepState::EndOfTrack { fade_total_ms } = self.sleep else {
+            return;
+        };
+        let Some(end) = self.track_end_ms() else {
+            return;
+        };
+        let left = end.saturating_sub(ms);
+        let seeked = ms < prev || ms - prev > MAX_LISTEN_STEP_MS;
+        match fade_total_ms {
+            None => {
+                let fade_ms = self.fade_ms();
+                if left > 0 && left <= fade_ms && self.state == PlaybackState::Playing {
+                    // Armed inside the window (`prev == ms`): fade over what is left, no jump.
+                    // Otherwise the curve is the full fade, positioned at `left`.
+                    let total = if prev == ms { left } else { fade_ms };
+                    self.send_eot_fade(left, total);
+                }
+            }
+            Some(total) => {
+                if seeked {
+                    if left > 0 && left <= total {
+                        self.send_eot_fade(left, total);
+                    } else if left > total {
+                        // Seeked back out of the fade window.
+                        self.cancel_sleep_fade();
+                    }
+                }
+            }
+        }
+    }
+
+    fn send_eot_fade(&mut self, left: u64, total: u64) {
+        self.sink.send(PlayerCommand::FadeOut {
+            left_ms: left.min(u32::MAX as u64) as u32,
+            total_ms: total.min(u32::MAX as u64) as u32,
+            pause_when_done: false,
+        });
+        self.sleep = SleepState::EndOfTrack {
+            fade_total_ms: Some(total),
+        };
     }
 
     // ---- track flow -----------------------------------------------------------------------
@@ -849,6 +962,7 @@ impl Controller {
         if self.sleep.is_end_of_track() {
             self.cancel_sleep_fade();
         }
+        self.effective_end_ms = None;
         self.listen = Some(ListenSession {
             track: track.clone(),
             started_at_ms: flowy_store::unix_now_ms(),
@@ -977,6 +1091,7 @@ impl Controller {
             && matches!(
                 ev,
                 PlayerEvent::Position { .. }
+                    | PlayerEvent::EffectiveEnd { .. }
                     | PlayerEvent::NearEnd { .. }
                     | PlayerEvent::TrackEnded
                     | PlayerEvent::StreamExpired { .. }
@@ -1046,10 +1161,32 @@ impl Controller {
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
             PlayerEvent::DeviceChanged => {}
+            PlayerEvent::FadeFinished => {
+                // The minutes fade reached silence and the engine paused: the timer is done.
+                if self.sleep.is_minutes() && self.sleep.is_fading() {
+                    self.on_sleep_fired();
+                }
+            }
+            PlayerEvent::EffectiveEnd { end_ms } => {
+                self.effective_end_ms = Some(end_ms);
+                // The end moved earlier: re-position a running end-of-track fade.
+                if let SleepState::EndOfTrack {
+                    fade_total_ms: Some(total),
+                } = self.sleep
+                {
+                    let left = end_ms.saturating_sub(self.position_ms);
+                    if left > 0 {
+                        self.send_eot_fade(left, total.max(left));
+                    }
+                } else {
+                    self.end_of_track_fade(self.position_ms, self.position_ms);
+                }
+            }
         }
     }
 
     fn on_position(&mut self, ms: u64, duration_ms: Option<u64>) {
+        let prev = self.position_ms;
         // Real playback progress ends a run of failed tracks.
         self.skips = 0;
         if ms >= self.last_pos && ms - self.last_pos <= MAX_LISTEN_STEP_MS {
@@ -1065,7 +1202,7 @@ impl Controller {
             self.duration_ms = duration_ms;
         }
         self.maybe_record();
-        self.end_of_track_fade(ms);
+        self.end_of_track_fade(prev, ms);
         self.emit(CoreEvent::Position {
             ms,
             duration_ms: self.duration_ms,
@@ -1133,7 +1270,7 @@ impl Controller {
         self.finish_listen(EndedReason::Completed);
         if self.sleep.is_end_of_track() {
             let fading = self.sleep.is_fading();
-            self.sleep = SleepState::Off;
+            self.clear_sleep();
             self.sink.send(PlayerCommand::Pause);
             if fading {
                 self.sink.send(PlayerCommand::CancelFade);
@@ -1181,6 +1318,8 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
+                // The sleep timer stopped playback while this was resolving: load paused.
+                let autoplay = autoplay && self.sleep_blocked_gen != Some(epoch);
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
