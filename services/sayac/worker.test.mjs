@@ -1,30 +1,29 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import worker, { ayBul, handle } from './worker.js';
+import worker, { ayBul, handle, temizle } from './worker.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
 const URL_BASE = 'https://sayac.test';
 
-// Bellek içi D1 taklidi: yalnız worker'ın kullandığı iki deyimi bilir.
+// Bellek içi D1 taklidi: gerçek SQLite (node:sqlite) üzerinde schema.sql ile; böylece
+// worker'ın asıl SQL'i (UPSERT, günlük sınır) sınanır.
 function sahteDb() {
-  const satirlar = new Map();
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
   return {
-    satirlar,
+    sqlite: db,
     prepare(sql) {
       return {
         bind(...args) {
           return {
             async run() {
-              assert.match(sql, /^INSERT INTO dinleme/);
-              assert.match(sql, /ON CONFLICT\(sanatci, ay\) DO UPDATE SET adet = adet \+ 1/);
-              const anahtar = `${args[0]}|${args[1]}`;
-              satirlar.set(anahtar, (satirlar.get(anahtar) ?? 0) + 1);
+              db.prepare(sql).run(...args);
               return { success: true };
             },
             async first() {
-              assert.match(sql, /^SELECT adet FROM dinleme/);
-              const adet = satirlar.get(`${args[0]}|${args[1]}`);
-              return adet === undefined ? null : { adet };
+              return db.prepare(sql).get(...args) ?? null;
             },
           };
         },
@@ -32,6 +31,10 @@ function sahteDb() {
     },
   };
 }
+
+const adet = (db, id, ay) =>
+  db.sqlite.prepare('SELECT adet FROM dinleme WHERE sanatci = ? AND ay = ?').get(id, ay)?.adet;
+const satirSayisi = (db) => db.sqlite.prepare('SELECT COUNT(*) AS n FROM dinleme').get().n;
 
 const ARALIK = new Date('2026-12-31T23:59:59Z');
 const OCAK = new Date('2027-01-01T00:00:00Z');
@@ -56,16 +59,18 @@ test('geçerli dinleme 204 döner ve sayacı atomik upsert ile artırır', async
     assert.equal(r.status, 204);
     assert.equal(await r.text(), '');
   }
-  assert.equal(env.DB.satirlar.get(`${ID}|2026-12`), 3);
+  assert.equal(adet(env.DB, ID, '2026-12'), 3);
   await handle(post({ sanatci: ID }), env, OCAK);
-  assert.equal(env.DB.satirlar.get(`${ID}|2027-01`), 1);
+  assert.equal(adet(env.DB, ID, '2027-01'), 1);
 });
 
 test('istemcinin gönderdiği ay yok sayılır', async () => {
   const env = { DB: sahteDb() };
   const r = await handle(post({ sanatci: ID, ay: '1999-01' }), env, ARALIK);
   assert.equal(r.status, 204);
-  assert.deepEqual([...env.DB.satirlar.keys()], [`${ID}|2026-12`]);
+  assert.equal(satirSayisi(env.DB), 1);
+  assert.equal(adet(env.DB, ID, '2026-12'), 1);
+  assert.equal(adet(env.DB, ID, '1999-01'), undefined);
 });
 
 test('geçersiz kimlik ve bozuk gövde reddedilir', async () => {
@@ -87,7 +92,7 @@ test('geçersiz kimlik ve bozuk gövde reddedilir', async () => {
     const r = await handle(post(typeof g === 'string' ? g : JSON.stringify(g)), env, ARALIK);
     assert.equal(r.status, 400, JSON.stringify(g));
   }
-  assert.equal(env.DB.satirlar.size, 0);
+  assert.equal(satirSayisi(env.DB), 0);
 });
 
 test('gövde 1 KB ile sınırlıdır', async () => {
@@ -106,7 +111,7 @@ test('gövde 1 KB ile sınırlıdır', async () => {
     duplex: 'half',
   });
   assert.equal((await handle(akis, env, ARALIK)).status, 413);
-  assert.equal(env.DB.satirlar.size, 0);
+  assert.equal(satirSayisi(env.DB), 0);
 });
 
 test('GET geçerli ay için sayıyı ve önbellek başlığını döner', async () => {
@@ -160,10 +165,10 @@ test('hız sınırı aşılınca 429; bağlama yoksa sınırsız çalışır', a
   assert.equal((await handle(istek(), env, ARALIK)).status, 204);
   const reddedilen = await handle(istek(), env, ARALIK);
   assert.equal(reddedilen.status, 429);
-  assert.equal(env.DB.satirlar.get(`${ID}|2026-12`), 2);
-  assert.deepEqual(new Set(anahtarlar), new Set(['203.0.113.9']));
+  assert.equal(adet(env.DB, ID, '2026-12'), 2);
+  assert.deepEqual(new Set(anahtarlar), new Set(['yaz:203.0.113.9']));
   // IP veritabanına hiçbir biçimde yazılmaz.
-  assert.equal([...env.DB.satirlar.keys()].some((k) => k.includes('203.0.113.9')), false);
+  assert.equal(JSON.stringify(env.DB.sqlite.prepare('SELECT * FROM dinleme').all()).includes('203.0.113.9'), false);
 
   const sinirsiz = { DB: sahteDb() };
   assert.equal((await handle(post({ sanatci: ID }), sinirsiz, ARALIK)).status, 204);
@@ -186,5 +191,47 @@ test('varsayılan dışa aktarım fetch sunar', async () => {
   const env = { DB: sahteDb() };
   const r = await worker.fetch(post({ sanatci: ID }), env);
   assert.equal(r.status, 204);
-  assert.equal(env.DB.satirlar.get(`${ID}|${ayBul()}`), 1);
+  assert.equal(adet(env.DB, ID, ayBul()), 1);
+});
+
+test('sınırlayıcı bağlaması hata verirse kapalı davranır (503), yazılmaz', async () => {
+  const env = { DB: sahteDb(), SINIR: { limit: async () => { throw new Error('arıza'); } } };
+  const r = await handle(post({ sanatci: ID }), env, ARALIK);
+  assert.equal(r.status, 503);
+  assert.equal(satirSayisi(env.DB), 0);
+  const g = await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`), env, ARALIK);
+  assert.equal(g.status, 503);
+});
+
+test('okuma ve yazma ayrı hız kovalarını kullanır', async () => {
+  const anahtarlar = [];
+  const env = { DB: sahteDb(), SINIR: { limit: async ({ key }) => (anahtarlar.push(key), { success: true }) } };
+  await handle(new Request(`${URL_BASE}/v1/sanatci/${ID}`, { headers: { 'CF-Connecting-IP': '1.2.3.4' } }), env, ARALIK);
+  await handle(post({ sanatci: ID }, { headers: { 'CF-Connecting-IP': '1.2.3.4' } }), env, ARALIK);
+  assert.deepEqual(anahtarlar, ['oku:1.2.3.4', 'yaz:1.2.3.4']);
+});
+
+test('sanatçı başına günlük artış sınırı aşılınca sayaç artmaz ama 204 döner', async () => {
+  const env = { DB: sahteDb(), GUNLUK_SINIR: '3' };
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
+  }
+  assert.equal(adet(env.DB, ID, '2026-12'), 3);
+  // Ertesi gün (aynı ay) sınır yenilenir.
+  const ertesi = new Date('2026-12-31T23:59:59Z');
+  const ayniAyYeniGun = new Date('2026-12-30T00:00:00Z');
+  await handle(post({ sanatci: ID }), env, ayniAyYeniGun);
+  assert.equal(adet(env.DB, ID, '2026-12'), 4);
+  assert.ok(ertesi > ayniAyYeniGun);
+});
+
+test('cron temizliği 13 aydan eski satırları siler', async () => {
+  const env = { DB: sahteDb() };
+  env.DB.sqlite.exec(
+    `INSERT INTO dinleme (sanatci, ay, adet) VALUES ('${ID}', '2025-01', 5), ('${ID}', '2026-06', 7), ('${ID}', '2026-12', 9)`,
+  );
+  await temizle(env, ARALIK);
+  assert.equal(adet(env.DB, ID, '2025-01'), undefined);
+  assert.equal(adet(env.DB, ID, '2026-06'), 7);
+  assert.equal(adet(env.DB, ID, '2026-12'), 9);
 });

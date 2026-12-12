@@ -440,20 +440,34 @@ fn counted_reports(store: Store, channel: Option<&str>, private: bool, ms: u64) 
 
 #[test]
 fn counted_listen_is_reported_to_the_flowy_counter_once_and_only_when_allowed() {
-    let fresh = Store::open_in_memory;
+    let agreed = || {
+        let s = Store::open_in_memory().unwrap();
+        s.set(flowy_store::COUNTER_ENABLED_KEY, &true).unwrap();
+        s
+    };
+    // Nothing is sent before the user said "Evet".
+    assert!(
+        counted_reports(
+            Store::open_in_memory().unwrap(),
+            Some(CHANNEL),
+            false,
+            60_000
+        )
+        .is_empty()
+    );
     assert_eq!(
-        counted_reports(fresh().unwrap(), Some(CHANNEL), false, 60_000),
+        counted_reports(agreed(), Some(CHANNEL), false, 60_000),
         [CHANNEL]
     );
     // Local history does not count a 12 s skip, so the counter must not either.
-    assert!(counted_reports(fresh().unwrap(), Some(CHANNEL), false, 12_000).is_empty());
-    assert!(counted_reports(fresh().unwrap(), Some(CHANNEL), true, 60_000).is_empty());
-    assert!(counted_reports(fresh().unwrap(), None, false, 60_000).is_empty());
-    let off = fresh().unwrap();
+    assert!(counted_reports(agreed(), Some(CHANNEL), false, 12_000).is_empty());
+    assert!(counted_reports(agreed(), Some(CHANNEL), true, 60_000).is_empty());
+    assert!(counted_reports(agreed(), None, false, 60_000).is_empty());
+    let off = agreed();
     off.set(flowy_store::COUNTER_ENABLED_KEY, &false).unwrap();
     assert!(counted_reports(off, Some(CHANNEL), false, 60_000).is_empty());
     // Statistics off: nothing is recorded locally, so nothing is reported either.
-    let no_stats = fresh().unwrap();
+    let no_stats = agreed();
     no_stats.set(STATS_ENABLED_KEY, &false).unwrap();
     assert!(counted_reports(no_stats, Some(CHANNEL), false, 60_000).is_empty());
 }

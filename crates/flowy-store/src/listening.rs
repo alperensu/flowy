@@ -16,9 +16,11 @@ use crate::Store;
 /// Setting key (bool, default `true`); when `false` nothing is recorded.
 pub const STATS_ENABLED_KEY: &str = "stats.enabled";
 
-/// Setting key (bool, default `true`): contribute to the Flowy-wide listen counter
-/// (only the artist's channel id is sent).
+/// Setting key (bool, default `false`): contribute to the Flowy-wide listen counter (only
+/// the artist's channel id and song id are sent). Nothing is sent before the user said yes.
 pub const COUNTER_ENABLED_KEY: &str = "privacy.global_counter";
+/// Setting key (bool): the one-time consent question was answered.
+pub const COUNTER_ASKED_KEY: &str = "privacy.global_counter_asked";
 
 /// Events shorter than this are ignored.
 pub const MIN_LISTEN_MS: u64 = 5_000;
@@ -531,9 +533,15 @@ impl Store {
         self.get::<bool>(STATS_ENABLED_KEY).unwrap_or(true)
     }
 
-    /// Whether counted listens are reported to the Flowy-wide counter (default on).
+    /// Whether counted listens are reported to the Flowy-wide counter (default off: only
+    /// after an explicit "Evet").
     pub fn counter_enabled(&self) -> bool {
-        self.get::<bool>(COUNTER_ENABLED_KEY).unwrap_or(true)
+        self.get::<bool>(COUNTER_ENABLED_KEY).unwrap_or(false)
+    }
+
+    /// Whether the one-time consent question has been answered.
+    pub fn counter_asked(&self) -> bool {
+        self.get::<bool>(COUNTER_ASKED_KEY).unwrap_or(false)
     }
 
     fn now_ms_store(&self) -> i64 {

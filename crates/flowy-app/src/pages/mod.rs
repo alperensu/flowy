@@ -10,6 +10,7 @@ pub mod import;
 pub mod library;
 mod lyrics;
 mod playlist;
+mod prompts;
 pub mod search;
 pub mod settings;
 

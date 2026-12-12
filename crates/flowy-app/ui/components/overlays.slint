@@ -241,7 +241,7 @@ export component Dialog inherits Rectangle {
                     spacing: Theme.sp-8;
                     alignment: end;
                     PillButton {
-                        text: "Vazgeç";
+                        text: DialogState.cancel-label;
                         clicked => { DialogState.cancel(); }
                     }
                     PillButton {

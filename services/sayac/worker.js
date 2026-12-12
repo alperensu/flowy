@@ -5,9 +5,18 @@
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
 const GOVDE_SINIRI = 1024;
 
+// Sanatçı başına günlük artış sınırı (istemciden bağımsız sezgisel koruma). Sınır aşılınca
+// istek yine 204 döner ama sayaç artmaz. `env.GUNLUK_SINIR` ile değiştirilebilir.
+export const GUNLUK_SINIR = 2000;
+
+// Atomik UPSERT: aynı (sanatçı, ay) satırı hem aylık toplamı hem bugünkü adedi tutar.
+// SQLite'ta SET sağ tarafı güncelleme öncesi değerleri okur.
 export const UPSERT =
-  'INSERT INTO dinleme (sanatci, ay, adet) VALUES (?1, ?2, 1) ' +
-  'ON CONFLICT(sanatci, ay) DO UPDATE SET adet = adet + 1';
+  'INSERT INTO dinleme (sanatci, ay, adet, gun, gun_adet) VALUES (?1, ?2, 1, ?3, 1) ' +
+  'ON CONFLICT(sanatci, ay) DO UPDATE SET ' +
+  'adet = adet + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
+  'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
+  'gun = ?3';
 export const OKU = 'SELECT adet FROM dinleme WHERE sanatci = ?1 AND ay = ?2';
 
 /** Ay her zaman sunucu saatinden türetilir (UTC, YYYY-MM); istemciden ay kabul edilmez. */
@@ -23,6 +32,10 @@ function yanit(durum, govde = null, ekBasliklar = {}) {
     icerik = JSON.stringify(govde);
   }
   return new Response(icerik, { status: durum, headers: basliklar });
+}
+
+export function gunBul(simdi = new Date()) {
+  return simdi.toISOString().slice(0, 10);
 }
 
 /** Gövdeyi en çok `sinir` bayt okur; aşarsa null döner. */
@@ -52,15 +65,21 @@ async function govdeOku(request, sinir) {
   return bayt;
 }
 
-async function sinirAsildi(env, request) {
-  if (!env.SINIR || typeof env.SINIR.limit !== 'function') return false;
-  // IP yalnızca bu isteğin geçici anahtarıdır; hiçbir yere yazılmaz.
-  const anahtar = request.headers.get('CF-Connecting-IP') || 'bilinmiyor';
+/**
+ * Hız sınırı sonucu: 'tamam' | 'asildi' | 'ariza'. Bağlama tanımlıysa ve hata verirse
+ * istek reddedilir (kapalı davranış). Bağlama hiç yoksa sınır uygulanmaz; dağıtımda
+ * SINIR zorunludur (README).
+ */
+async function sinirDurumu(env, request, kova) {
+  if (!env.SINIR) return 'tamam';
+  // IP yalnızca bu isteğin geçici anahtarıdır; hiçbir yere yazılmaz. Okuma ve yazma
+  // ayrı kovalardadır: sayfa gezmek dinleme bildirimini düşürmez.
+  const anahtar = `${kova}:${request.headers.get('CF-Connecting-IP') || 'bilinmiyor'}`;
   try {
     const { success } = await env.SINIR.limit({ key: anahtar });
-    return !success;
+    return success ? 'tamam' : 'asildi';
   } catch {
-    return false; // Sınırlayıcı arızası sayacı durdurmasın.
+    return 'ariza';
   }
 }
 
@@ -77,7 +96,8 @@ async function dinlemeEkle(request, env, simdi) {
   if (typeof id !== 'string' || !KANAL.test(id)) {
     return yanit(400, { hata: 'Geçersiz sanatçı kimliği' });
   }
-  await env.DB.prepare(UPSERT).bind(id, ayBul(simdi)).run();
+  const gunluk = Number(env.GUNLUK_SINIR) > 0 ? Number(env.GUNLUK_SINIR) : GUNLUK_SINIR;
+  await env.DB.prepare(UPSERT).bind(id, ayBul(simdi), gunBul(simdi), gunluk).run();
   return yanit(204);
 }
 
@@ -88,6 +108,28 @@ async function sanatciOku(id, env, simdi) {
   return yanit(200, { ay, dinlenme: satir ? Number(satir.adet) : 0 }, {
     'Cache-Control': 'public, max-age=300',
   });
+}
+
+/** Kenar önbelleği (varsa): GET okumaları D1'e her seferinde gitmesin. */
+async function onbellekli(request, uret) {
+  const onbellek = typeof caches !== 'undefined' ? caches.default : null;
+  if (onbellek) {
+    try {
+      const bulunan = await onbellek.match(request);
+      if (bulunan) return bulunan;
+    } catch {
+      /* önbellek yoksa devam */
+    }
+  }
+  const sonuc = await uret();
+  if (onbellek && sonuc.status === 200) {
+    try {
+      await onbellek.put(request, sonuc.clone());
+    } catch {
+      /* yazılamazsa sorun değil */
+    }
+  }
+  return sonuc;
 }
 
 export async function handle(request, env, simdi = new Date()) {
@@ -101,21 +143,33 @@ export async function handle(request, env, simdi = new Date()) {
   if (request.method !== kural) {
     return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: kural });
   }
-  if (await sinirAsildi(env, request)) {
+  const sinir = await sinirDurumu(env, request, kural === 'POST' ? 'yaz' : 'oku');
+  if (sinir === 'asildi') {
     return yanit(429, { hata: 'Çok fazla istek' }, { 'Retry-After': '60' });
   }
+  if (sinir === 'ariza') {
+    return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60' });
+  }
   try {
-    return kural === 'POST'
-      ? await dinlemeEkle(request, env, simdi)
-      : await sanatciOku(sanatci[1], env, simdi);
+    if (kural === 'POST') return await dinlemeEkle(request, env, simdi);
+    return await onbellekli(request, () => sanatciOku(sanatci[1], env, simdi));
   } catch {
     // Ayrıntı loglanmaz: istek bilgisi sızdırmamak için.
     return yanit(500, { hata: 'Sunucu hatası' });
   }
 }
 
+/** Haftalık cron: 13 aydan eski satırları siler (tablo sınırsız büyümesin). */
+export async function temizle(env, simdi = new Date()) {
+  const sinir = new Date(Date.UTC(simdi.getUTCFullYear(), simdi.getUTCMonth() - 13, 1));
+  await env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ayBul(sinir)).run();
+}
+
 export default {
   fetch(request, env) {
     return handle(request, env);
+  },
+  async scheduled(_olay, env) {
+    await temizle(env);
   },
 };

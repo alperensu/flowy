@@ -107,6 +107,7 @@ enum DialogCtx {
     },
     ClearStats,
     ResetSettings,
+    CounterConsent,
 }
 
 struct LocalPlaylistView {
@@ -229,6 +230,8 @@ pub struct PagesCtl {
     detail_waiting: bool,
     menu: Option<MenuCtx>,
     dialog: Option<DialogCtx>,
+    prompt_timer: slint::Timer,
+    prompt_job: bool,
     lib_folder: Option<i64>,
     now_track: Option<Track>,
     now_key: String,
@@ -470,6 +473,8 @@ impl PagesCtl {
             detail_waiting: false,
             menu: None,
             dialog: None,
+            prompt_timer: slint::Timer::default(),
+            prompt_job: false,
             lib_folder: None,
             now_track: None,
             now_key: String::new(),
@@ -491,6 +496,7 @@ impl PagesCtl {
             p.load_liked();
             p.load_settings();
             p.route_changed();
+            p.start_prompt_timer();
         });
     }
 
@@ -1701,7 +1707,8 @@ impl PagesCtl {
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
         if page == Page::Artist {
-            self.start_artist_stats(id, artist_title, vm.artist_subscribers);
+            let top_titles: Vec<String> = vm.tracks.iter().map(|t| t.title.clone()).collect();
+            self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
         }
         self.lists.insert("detail", vm.tracks);
         self.sync_source_active();
@@ -1745,14 +1752,24 @@ impl PagesCtl {
 
     /// Sayfa çizildikten sonra: yerel sayılar ve önbellek Store iş parçacığında, ağ sayıları
     /// arka planda. Hiçbiri sayfayı beklemez; çevrimdışıyken ağa gidilmez ("—").
-    fn start_artist_stats(&mut self, channel_id: &str, name: String, subscribers: Option<u64>) {
+    fn start_artist_stats(
+        &mut self,
+        channel_id: &str,
+        name: String,
+        subscribers: Option<u64>,
+        top_titles: Vec<String>,
+    ) {
         let seq = self.route_gen;
         self.artist_stats = ArtistStatsVm {
             youtube_subscribers: subscribers,
             ..Default::default()
         };
         self.publish_artist_stats();
-        let offline = self.handle.as_ref().is_some_and(|h| h.known_offline());
+        // No third-party request while offline or in a private session.
+        let private = self
+            .ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_private_session());
+        let offline = private || self.handle.as_ref().is_some_and(|h| h.known_offline());
         let id = channel_id.to_string();
         self.store(move |st| {
             let personal = st
@@ -1765,9 +1782,15 @@ impl PagesCtl {
                 .unwrap_or_default();
             let cached = |key: String| st.cache_get(&key).map(|v| v.parse::<u64>().ok());
             let spotify = cached(spotify_cache_key(&id));
-            let flowy = cached(flowy_cache_key(&id));
+            // The Flowy counter is only contacted after the user agreed.
+            let counter_on = st.counter_enabled();
+            let flowy = if counter_on {
+                cached(flowy_cache_key(&id))
+            } else {
+                Some(None)
+            };
             post_pages(move |p| {
-                p.artist_stats_loaded(seq, id, name, personal, spotify, flowy, offline)
+                p.artist_stats_loaded(seq, id, name, top_titles, personal, spotify, flowy, offline)
             });
         });
     }
@@ -1778,6 +1801,7 @@ impl PagesCtl {
         seq: u64,
         id: String,
         name: String,
+        top_titles: Vec<String>,
         personal: flowy_store::ArtistListeningStats,
         spotify: Option<Option<u64>>,
         flowy: Option<Option<u64>>,
@@ -1801,7 +1825,9 @@ impl PagesCtl {
         if self.artist_stats.spotify.is_none() {
             let id = id.clone();
             meta.spawn(async move {
-                let res = flowy_import::artist_stats::spotify_monthly_listeners(&name).await;
+                let res =
+                    flowy_import::artist_stats::spotify_monthly_listeners(&name, &id, &top_titles)
+                        .await;
                 post_pages(move |p| p.artist_stat_fetched(seq, &id, true, res.ok()));
             });
         }
@@ -2449,9 +2475,82 @@ impl PagesCtl {
         d.set_input(input);
         d.set_text(super::safe_text(text, 100).into());
         d.set_confirm_label(confirm.into());
+        d.set_cancel_label("Vazgeç".into());
         d.set_destructive(destructive);
         d.set_open(true);
         self.dialog = Some(ctx);
+    }
+
+    /// Vazgeç / Esc / arka plan: sayaç onayında bu "Hayır" demektir.
+    fn dialog_cancel(&mut self) {
+        if matches!(self.dialog, Some(DialogCtx::CounterConsent)) {
+            self.answer_counter_consent(false);
+        }
+        self.dialog_close();
+    }
+
+    fn answer_counter_consent(&mut self, yes: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_counter(yes);
+        }
+        self.persist(flowy_store::COUNTER_ENABLED_KEY, yes);
+        self.persist(flowy_store::COUNTER_ASKED_KEY, true);
+    }
+
+    /// Başka bir pencere ya da menü açıkken soru gösterilmez.
+    fn modal_open(&self) -> bool {
+        let Some(ui) = self.ui() else { return true };
+        self.dialog.is_some()
+            || ui.global::<DialogState>().get_open()
+            || ui.global::<PaletteState>().get_open()
+            || ui.global::<MenuState>().get_open()
+            || ui.global::<crate::ImportState>().get_open()
+    }
+
+    /// Açılıştan kısa süre sonra ve sonra dakikada bir: gösterilecek tek seferlik soru var mı.
+    fn start_prompt_timer(&self) {
+        self.prompt_timer
+            .start(slint::TimerMode::Repeated, Duration::from_secs(20), || {
+                with_pages(|p| p.prompt_tick())
+            });
+    }
+
+    fn prompt_tick(&mut self) {
+        if self.prompt_job || self.modal_open() {
+            return;
+        }
+        self.prompt_job = true;
+        self.store(move |st| {
+            let prompt = super::prompts::next_prompt(st);
+            post_pages(move |p| {
+                p.prompt_job = false;
+                p.prompt_decided(prompt);
+            });
+        });
+    }
+
+    fn prompt_decided(&mut self, prompt: super::prompts::Prompt) {
+        use super::prompts::Prompt;
+        if self.modal_open() {
+            return;
+        }
+        match prompt {
+            Prompt::None => {}
+            Prompt::CounterConsent => {
+                self.open_dialog(
+                    DialogCtx::CounterConsent,
+                    "Flowy dinlenme sayacına katkıda bulunmak ister misin?",
+                    "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin.",
+                    false,
+                    "",
+                    "Evet, katıl",
+                    false,
+                );
+                if let Some(ui) = self.ui() {
+                    ui.global::<DialogState>().set_cancel_label("Hayır".into());
+                }
+            }
+        }
     }
 
     fn dialog_close(&mut self) {
@@ -2485,6 +2584,11 @@ impl PagesCtl {
                 self.reset_settings();
                 return;
             }
+            DialogCtx::CounterConsent => {
+                self.dialog_close();
+                self.answer_counter_consent(true);
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -2514,6 +2618,7 @@ impl PagesCtl {
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
                 DialogCtx::ClearStats
+                | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
@@ -3289,7 +3394,7 @@ fn wire(ui: &AppWindow) {
 
     let dl = ui.global::<DialogState>();
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
-    dl.on_cancel(|| with_pages(|p| p.dialog_close()));
+    dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
 
     let st = ui.global::<SettingsState>();
     st.on_crossfade_moved(|v| {
@@ -3514,6 +3619,8 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_counter(on);
             }
             p.persist(flowy_store::COUNTER_ENABLED_KEY, on);
+            // Ayarlardan verilen karar da soruyu yanıtlanmış sayar.
+            p.persist(flowy_store::COUNTER_ASKED_KEY, true);
         })
     });
     st.on_clear_stats(|| {

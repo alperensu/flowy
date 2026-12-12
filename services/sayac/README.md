@@ -13,7 +13,8 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
 | Ad | Tür | Not |
 |----|-----|-----|
 | `DB` | D1 | veritabanı adı `flowy-sayac`, şema `schema.sql` |
-| `SINIR` | Rate Limiting (`ratelimit`) | `namespace_id` 1001, `simple: { limit: 30, period: 60 }`; anahtar `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama yoksa Worker sınırsız çalışır. |
+| `SINIR` | Rate Limiting (`ratelimit`) | **Dağıtımda zorunlu.** `namespace_id` 1001, `simple: { limit: 30, period: 60 }`; anahtar `oku:`/`yaz:` + `CF-Connecting-IP` (yalnız geçici, saklanmaz). Bağlama tanımlı olup hata verirse istekler 503 ile reddedilir (kapalı davranış); bağlama hiç yoksa Worker sınırsız çalışır, bu yalnız yerel geliştirme içindir. |
+| `GUNLUK_SINIR` | değişken (isteğe bağlı) | Sanatçı başına günlük artış üst sınırı, varsayılan 2000. Aşılınca istek 204 döner ama sayaç artmaz. |
 
 Örnek `wrangler.jsonc` parçası:
 
@@ -23,9 +24,13 @@ Sanatçı başına aylık "Flowy dinlenmesi" sayan, bağımlılıksız bir Cloud
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "d1_databases": [{ "binding": "DB", "database_name": "flowy-sayac", "database_id": "<D1 kimliği>" }],
-  "ratelimits": [{ "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }]
+  "ratelimits": [{ "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }],
+  "triggers": { "crons": ["0 3 * * 1"] },
+  "observability": { "enabled": false }
 }
 ```
+
+Gizlilik için `observability` kapalı tutulmalı (Workers Logs istek yolunu ve IP'yi kaydeder). Haftalık cron, 13 aydan eski aylık satırları siler.
 
 ## Kurulum ve test
 

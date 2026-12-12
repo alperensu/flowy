@@ -342,11 +342,16 @@ pub struct TrackStat {
     pub minutes: u64,
 }
 
+/// Window of the artist page's "most played track" (the 30-day play count is inside it).
+pub const ARTIST_TOP_WINDOW_DAYS: i64 = 90;
+/// Upper bound on events examined for one artist page.
+pub const ARTIST_SCAN_ROWS: usize = 50_000;
+
 /// Personal listening history for an artist page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArtistListeningStats {
     pub plays_last_30_days: u64,
-    /// Most played track in retained history.
+    /// Most played track of the last `ARTIST_TOP_WINDOW_DAYS` days.
     pub top_track: Option<String>,
     pub first_listen: Option<LocalDate>,
 }
@@ -1337,14 +1342,21 @@ impl Store {
             |key: &str| id_key.as_deref() == Some(key) || name_key.as_deref() == Some(key);
         let range = StatsRange::last_30_days(self.now_ms(), utc_offset_min);
         let conn = self.conn();
+        // Bounded: a range scan on `listen_events_started_at` over the last
+        // `ARTIST_TOP_WINDOW_DAYS` days and at most `ARTIST_SCAN_ROWS` rows, never the
+        // whole (up to a million events) history.
+        let window_start = range
+            .end_ms
+            .saturating_sub(ARTIST_TOP_WINDOW_DAYS * 86_400_000)
+            .min(range.start_ms);
         let mut query = conn.prepare(&format!(
             "SELECT provider, track_id, title, artists_json, started_at FROM listen_events
-             WHERE started_at < ?1 AND {COUNTED_SQL} ORDER BY started_at DESC, id DESC"
+             WHERE started_at >= ?1 AND started_at < ?2 AND {COUNTED_SQL}
+             ORDER BY started_at DESC LIMIT {ARTIST_SCAN_ROWS}"
         ))?;
-        let mut rows = query.query([range.end_ms])?;
+        let mut rows = query.query([window_start, range.end_ms])?;
         let mut stats = ArtistListeningStats::default();
         let mut tracks: HashMap<(String, String), (u64, String)> = HashMap::new();
-        let mut earliest = None;
         while let Some(row) = rows.next()? {
             let provider = text(row, 0)?;
             if !credit_keys(provider, text(row, 3)?)
@@ -1354,7 +1366,6 @@ impl Store {
                 continue;
             }
             let at: i64 = row.get(4)?;
-            earliest = Some(at);
             stats.plays_last_30_days += u64::from(at >= range.start_ms);
             let key = (provider.to_owned(), text(row, 1)?.to_owned());
             let title = text(row, 2)?;
@@ -1375,12 +1386,31 @@ impl Store {
             params![id_key, name_key, range.end_ms],
             |row| row.get(0),
         )?;
-        stats.first_listen = earliest
-            .into_iter()
-            .chain(recorded_first)
-            .min()
-            .map(|at| LocalDate::from_day(local_day(at, utc_offset_min)));
+        stats.first_listen =
+            recorded_first.map(|at| LocalDate::from_day(local_day(at, utc_offset_min)));
         Ok(stats)
+    }
+
+    /// Counted local plays per track id of one provider (indexed by
+    /// `listen_events_identity`, bounded by the number of ids asked for).
+    pub fn track_play_counts(
+        &self,
+        provider: &str,
+        ids: &[String],
+    ) -> anyhow::Result<HashMap<String, u64>> {
+        let conn = self.conn();
+        let mut query = conn.prepare(&format!(
+            "SELECT COUNT(*) FROM listen_events
+             WHERE provider = ?1 AND track_id = ?2 AND {COUNTED_SQL}"
+        ))?;
+        let mut out = HashMap::new();
+        for id in ids.iter().take(200) {
+            let n: i64 = query.query_row(params![provider, id], |r| r.get(0))?;
+            if n > 0 {
+                out.insert(id.clone(), n as u64);
+            }
+        }
+        Ok(out)
     }
 
     fn now_ms(&self) -> i64 {
@@ -1480,6 +1510,70 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_page_query_is_bounded_on_a_huge_history() {
+        const NOW_S: i64 = 1_800_000_000;
+        let store = Store::open_in_memory()
+            .unwrap()
+            .with_clock(std::sync::Arc::new(|| NOW_S));
+        let now_ms = NOW_S * 1000;
+        let conn = store.conn();
+        // 400k counted events spread over the past 4 years, none by the artist, plus 3
+        // recent plays of one track by the artist.
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400000)
+             INSERT INTO listen_events (provider, track_id, title, artists_json, listened_ms,
+                started_at, ended_reason, utc_offset_min, counted)
+             SELECT 'ytmusic', 't' || i, 'Parça', '[{\"id\":\"x\",\"name\":\"Başka\"}]', 60000,
+                ?1 - i * 300000, 'completed', 0, 1 FROM n",
+            [now_ms - 1],
+        )
+        .unwrap();
+        for k in 0..3 {
+            conn.execute(
+                "INSERT INTO listen_events (provider, track_id, title, artists_json, listened_ms,
+                    started_at, ended_reason, utc_offset_min, counted)
+                 VALUES ('ytmusic', 'mine', 'Benim', '[{\"id\":\"UCme\",\"name\":\"Ben\"}]',
+                    60000, ?1, 'completed', 0, 1)",
+                [now_ms - 1000 - k],
+            )
+            .unwrap();
+        }
+        let plan: String = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT provider, track_id, title, artists_json, started_at
+                 FROM listen_events WHERE started_at >= ?1 AND started_at < ?2 AND {COUNTED_SQL}
+                 ORDER BY started_at DESC LIMIT {ARTIST_SCAN_ROWS}"
+            ))
+            .unwrap()
+            .query_map([0i64, 1], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(
+            plan.contains("SEARCH") && plan.contains("listen_events_started_at"),
+            "{plan}"
+        );
+        drop(conn);
+        let t = std::time::Instant::now();
+        let stats = store
+            .artist_listening_stats("ytmusic", "UCme", "Ben", 0)
+            .unwrap();
+        assert_eq!(stats.plays_last_30_days, 3);
+        assert_eq!(stats.top_track.as_deref(), Some("Benim"));
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            t.elapsed()
+        );
+        let counts = store
+            .track_play_counts("ytmusic", &["mine".into(), "yok".into()])
+            .unwrap();
+        assert_eq!(counts.get("mine"), Some(&3));
+        assert!(!counts.contains_key("yok"));
+    }
 
     #[test]
     fn civil_roundtrip() {

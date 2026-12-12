@@ -90,7 +90,39 @@ pub async fn get_text(client: &Client, url: &str) -> Result<Option<String>, Impo
 /// GET with the allowlist, timeout and body cap; 404 and 429 are reported, not errors.
 pub async fn get_page(client: &Client, url: &str) -> Result<Page, ImportError> {
     let parsed = Url::parse(url).map_err(|_| ImportError::Network("geçersiz adres".into()))?;
-    get_allowed_page(client, parsed, SPOTIFY_HOST, USER_AGENT, "text/html", None).await
+    get_allowed_page(
+        client,
+        parsed,
+        SPOTIFY_HOST,
+        USER_AGENT,
+        "text/html",
+        None,
+        None,
+    )
+    .await
+}
+
+/// The artist page asks for the English meta description (parsed by `artist_stats`).
+pub(crate) async fn get_spotify_artist_page(
+    client: &Client,
+    url: &str,
+) -> Result<Option<String>, ImportError> {
+    let parsed = Url::parse(url).map_err(|_| ImportError::Network("geçersiz adres".into()))?;
+    match get_allowed_page(
+        client,
+        parsed,
+        SPOTIFY_HOST,
+        USER_AGENT,
+        "text/html",
+        Some("en"),
+        None,
+    )
+    .await?
+    {
+        Page::Body(b) => Ok(Some(b)),
+        Page::NotFound => Ok(None),
+        Page::RateLimited(_) => Err(ImportError::Network("Spotify istek sınırı".into())),
+    }
 }
 
 pub(crate) fn direct_client() -> reqwest::Result<Client> {
@@ -115,6 +147,7 @@ pub(crate) async fn get_musicbrainz(client: &Client, url: Url) -> Result<Page, I
             " (https://github.com/alperensu/flowy)"
         ),
         "application/json",
+        None,
         Some(&NEXT_REQUEST),
     )
     .await
@@ -126,6 +159,7 @@ async fn get_allowed_page(
     host: &str,
     user_agent: &str,
     accept: &str,
+    accept_language: Option<&str>,
     next_request: Option<&tokio::sync::Mutex<Option<tokio::time::Instant>>>,
 ) -> Result<Page, ImportError> {
     if !is_allowed_host(&parsed, host) {
@@ -144,11 +178,14 @@ async fn get_allowed_page(
         } else {
             None
         };
-        let mut resp = client
+        let mut request = client
             .get(parsed)
             .header(reqwest::header::USER_AGENT, user_agent)
-            .header(reqwest::header::ACCEPT, accept)
-            .header(reqwest::header::ACCEPT_LANGUAGE, "en")
+            .header(reqwest::header::ACCEPT, accept);
+        if let Some(lang) = accept_language {
+            request = request.header(reqwest::header::ACCEPT_LANGUAGE, lang);
+        }
+        let mut resp = request
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
@@ -163,6 +200,10 @@ async fn get_allowed_page(
         }
         match resp.status() {
             StatusCode::NOT_FOUND => return Ok(Page::NotFound),
+            // MusicBrainz answers a rate-limit breach with 503.
+            StatusCode::SERVICE_UNAVAILABLE if host == MUSICBRAINZ_HOST => {
+                return Ok(Page::RateLimited(None));
+            }
             StatusCode::TOO_MANY_REQUESTS => {
                 let after = resp
                     .headers()
