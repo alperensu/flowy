@@ -181,7 +181,12 @@ pub(crate) async fn match_track<S: TrackSearch>(
     if !scored.iter().any(|(_, ok, _, _)| *ok) {
         for fq in matching::fallback_queries(src, &q) {
             match search_with_retry(|| search.songs(&fq), backoff).await {
-                Ok(tracks) => push(&mut scored, tracks),
+                // The looser query must still share an artist with the source: a title-only
+                // hit by someone else is not a candidate (it would reach "uncertain").
+                Ok(mut tracks) => {
+                    tracks.retain(|t| score(src, t).artist > 0.0);
+                    push(&mut scored, tracks)
+                }
                 Err(e) if scored.is_empty() => return failed(&e),
                 Err(_) => {}
             }
@@ -1028,6 +1033,25 @@ mod tests {
             }
         );
         assert_eq!(f.song_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn title_only_fallback_ignores_a_track_by_someone_else() {
+        // The first query finds nothing; the title-only query returns a same-titled song
+        // by another artist with a fitting duration: not a candidate at all.
+        let f = fake(
+            vec![Ok(vec![]), Ok(vec![t("x", "Dudu", "Başka Biri", 274)])],
+            vec![Ok(vec![])],
+        );
+        let out = rt().block_on(match_track(&f, &src("Dudu", "Tarkan", 274), NO_WAIT));
+        assert_eq!(out, MatchOutcome::NotFound, "{out:?}");
+        // The same song by the right artist still comes through the fallback.
+        let f = fake(
+            vec![Ok(vec![]), Ok(vec![t("y", "Dudu", "Tarkan", 274)])],
+            vec![Ok(vec![])],
+        );
+        let out = rt().block_on(match_track(&f, &src("Dudu", "Tarkan", 274), NO_WAIT));
+        assert!(matches!(out, MatchOutcome::Matched { .. }), "{out:?}");
     }
 
     #[test]
