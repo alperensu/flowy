@@ -441,7 +441,11 @@ fn start_core(
         .name("flowy-startup".into())
         .spawn(move || {
             // Bölge Windows ayarından; geçersiz ya da okunamazsa varsayılan (TR).
-            let region = flowy_ytmusic::region::resolve_region(system::user_country().as_deref());
+            #[cfg(windows)]
+            let country = system::user_country();
+            #[cfg(not(windows))]
+            let country: Option<String> = None;
+            let region = flowy_ytmusic::region::resolve_region(country.as_deref());
             let yt = match YtMusic::with_region(&ytmusic_dir, &region)
                 .or_else(|_| YtMusic::new(&ytmusic_dir))
             {

@@ -824,6 +824,14 @@ pub fn needs_onboarding(
     !has_history && !has_account && seeds.is_empty() && !onboarding_done
 }
 
+/// Dokunulmamış ilk açılış seçicisine dönüşte seçici kapanıp öneriler yüklenmeli mi?
+/// Dinleme geçmişi oluştuysa ya da seçici açıldıktan sonra hesap bağlandıysa evet. Seçici
+/// açılırken de hesap bağlı görünüyorduysa (süresi dolmuş oturum) her dönüşte boşuna
+/// yeniden denenmez.
+pub fn leave_picker(has_history: bool, account_now: bool, account_at_open: bool) -> bool {
+    has_history || (account_now && !account_at_open)
+}
+
 /// Seçilen ve türlerden bulunan sanatçıları birleştirir (tekil, en çok
 /// [`MAX_SEED_ARTISTS`]). Elle seçilenler önce gelir.
 pub fn merge_seeds(picked: &[SeedArtist], from_genres: &[Vec<ArtistSummary>]) -> Vec<SeedArtist> {
@@ -1625,6 +1633,16 @@ mod tests {
         assert!(!needs_onboarding(false, true, &[], false));
         assert!(!needs_onboarding(false, false, &[seed("a", "A")], false));
         assert!(!needs_onboarding(false, false, &[], true));
+    }
+
+    #[test]
+    fn untouched_picker_closes_when_history_or_a_new_account_appears() {
+        assert!(!leave_picker(false, false, false));
+        assert!(leave_picker(true, false, false));
+        assert!(leave_picker(false, true, false));
+        // Süresi dolmuş oturumla açılan seçici her dönüşte yeniden denenmez.
+        assert!(!leave_picker(false, true, true));
+        assert!(leave_picker(true, true, true));
     }
 
     #[test]

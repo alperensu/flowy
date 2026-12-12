@@ -40,6 +40,7 @@ Get-FileHash .\Flowy_<sürüm>_x64-setup.exe -Algorithm SHA256
 - Flowy'nin kendi sunucusu yok; hesap, analiz ya da telemetri yok.
 - Dinleme geçmişi, kütüphane ve ayarlar yalnız bilgisayarınızda tutulur: veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altında.
 - Uygulama arama ve çalma için YouTube Music'e, şarkı sözleri için LRCLIB'e bağlanır. Bu hizmetler kendi gizlilik koşullarına tabidir.
+- Flowy, YouTube Music isteklerinin ülke ve dil ayarını Windows'taki ülke/bölge seçimine göre belirler. Bölge okunamazsa Türkiye varsayılanı kullanılır.
 - Yeni sürüm denetimi için GitHub'a (api.github.com ve sürüm dosyaları) bağlanır; Ayarlar > Güncellemeler bölümünden otomatik güncelleme kapatılabilir. Çalma listesi aktarırken verdiğiniz Spotify/YouTube bağlantısı ilgili hizmete gönderilir.
 - Dinleme geçmişini Ayarlar > Gizlilik bölümünden silebilirsiniz.
 - Uygulamayı kaldırmak bu veri klasörlerini silmez. Tamamen temizlemek için iki klasörü elle silin.

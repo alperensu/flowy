@@ -22,7 +22,7 @@ use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{
     ArtistSet, GENRES, HomeRaw, MAX_GENRE_SEARCHES, SeedArtist, ShelfVm, TOP_ARTIST_DAYS,
     TOP_ARTIST_LIMIT, compose_remote, dedup_recent, fetch_artist_pages, fetch_ids,
-    hidden_after_load, history_weight, home_shelves, merge_seeds, needs_onboarding,
+    hidden_after_load, history_weight, home_shelves, leave_picker, merge_seeds, needs_onboarding,
     onboard_after_fetch, personal_feed, primary_artist, taste_artists, visible_recent,
 };
 use super::library::{
@@ -230,8 +230,8 @@ pub struct PagesCtl {
     home_show_generic: bool,
     /// Ana sayfa dışındayken gizleme/ayar değişti: dönüşte raflar yeniden kurulur.
     home_dirty: bool,
-    /// Gizleme ya da genel liste ayarı her değiştiğinde artar. Yükleme sürerken değiştiyse
-    /// yükleme başında okunan (eski) değerler bellekteki güncelleri ezmez.
+    /// Ana sayfa tercihleri veya dinleme geçmişi temizlendiğinde değişir. Yükleme
+    /// sürerken değişirse eski sonuç bekleyen yenilemeyi silemez.
     home_pref_gen: u64,
     /// Gizleme kaldırıldı ya da eklendi, kişiselleştirme ayarı değişti: zevk profili ve
     /// benzerler sonraki girişte yeniden alınır (önbellek taze olsa da).
@@ -239,8 +239,11 @@ pub struct PagesCtl {
     /// Son başarısız ağ yüklemesi: kısa süre içinde sayfaya dönüşte yeniden istenmez.
     home_failed_at: Option<std::time::Instant>,
     /// İlk açılış seçicisi gösteriliyor: sayfaya dönüş onu yeniden kurmaz (yalnız "Devam
-    /// et", "Geç" ya da "Yeniden dene" yükler).
+    /// et", "Geç" ya da "Yeniden dene" yükler). Kullanıcı seçiciye dokunmadıysa ve bu arada
+    /// dinleme geçmişi oluştuysa ya da hesap bağlandıysa dönüşte öneriler yüklenir.
     home_picker: bool,
+    /// Seçici açıldığında hesap bağlı görünüyor muydu (süresi dolmuş oturum).
+    home_picker_account: bool,
     /// Ana sayfa kartı (`tür|kimlik`) → gizlenecek ana sanatçı (kimlik, ad).
     home_card_artists: HashMap<String, (Option<String>, String)>,
     /// İlk açılış seçicisi: son sanatçı araması, seçilenler ve arama nesli.
@@ -514,13 +517,31 @@ impl PagesCtl {
         images_dir: PathBuf,
         art_cache_bytes: usize,
     ) {
-        let ctl = PagesCtl {
-            ui: ui.as_weak(),
+        let ctl = Self::new(ui.as_weak(), store_tx.clone(), images_dir, art_cache_bytes);
+        PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
+        wire(ui);
+        super::import::install(ui);
+        super::account_library::install(ui, store_tx);
+        with_pages(|p| {
+            p.load_liked();
+            p.load_settings();
+            p.route_changed();
+        });
+    }
+
+    fn new(
+        ui: slint::Weak<AppWindow>,
+        store_tx: Sender<StoreJob>,
+        images_dir: PathBuf,
+        art_cache_bytes: usize,
+    ) -> Self {
+        Self {
+            ui,
             meta: None,
             meta_failed: false,
             core_retry: None,
             handle: None,
-            store_tx: store_tx.clone(),
+            store_tx,
             images_dir,
             data_dir: None,
             thumbs: None,
@@ -551,6 +572,7 @@ impl PagesCtl {
             home_refetch: false,
             home_failed_at: None,
             home_picker: false,
+            home_picker_account: false,
             home_card_artists: HashMap::new(),
             seed_results: Vec::new(),
             seed_picked: Vec::new(),
@@ -581,16 +603,7 @@ impl PagesCtl {
             lyric_offset_ready: false,
             lyric_track_gen: 0,
             lyric_position: 0,
-        };
-        PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
-        wire(ui);
-        super::import::install(ui);
-        super::account_library::install(ui, store_tx);
-        with_pages(|p| {
-            p.load_liked();
-            p.load_settings();
-            p.route_changed();
-        });
+        }
     }
 
     fn ui(&self) -> Option<AppWindow> {
@@ -943,12 +956,21 @@ impl PagesCtl {
 
     // --- Ana sayfa ---
 
+    fn invalidate_home_taste(&mut self) {
+        self.home_pref_gen += 1;
+        self.home_refetch = true;
+    }
+
     fn load_home(&mut self, force: bool) {
         let fresh = self.home_loaded.is_some_and(|t| t.elapsed() < HOME_TTL) && !self.home_refetch;
         let backoff = self
             .home_failed_at
             .is_some_and(|t| t.elapsed() < HOME_FAIL_BACKOFF);
-        if self.home_loading || (self.home_picker && !force) {
+        if self.home_loading {
+            return;
+        }
+        if self.home_picker && !force {
+            self.recheck_picker();
             return;
         }
         self.home_picker = false;
@@ -1187,6 +1209,10 @@ impl PagesCtl {
     fn home_onboarding(&mut self, hidden: Vec<flowy_store::HiddenArtist>, show_generic: bool) {
         self.home_loading = false;
         self.home_picker = true;
+        self.home_picker_account = self
+            .meta
+            .as_ref()
+            .is_some_and(|m| m.yt.capabilities().library);
         self.home_hidden = hidden;
         self.home_show_generic = show_generic;
         let Some(ui) = self.ui() else { return };
@@ -1202,12 +1228,59 @@ impl PagesCtl {
         meta.clone().spawn(async move {
             let yt = meta.yt.clone();
             let title = flowy_ytmusic::region::popular_title(yt.region_code());
-            let res = guarded(async move { yt.popular_tracks().await }).await;
+            let res = guarded(Box::pin(async move { yt.popular_tracks().await })).await;
             post_pages(move |p| match res {
                 Ok(tracks) => p.picker_popular(title, tracks),
                 Err(e) => warn(format!("ülkede popüler şarkılar alınamadı: {e}")),
             });
         });
+    }
+
+    /// Seçiciye dönüldü: kullanıcı bir şey seçmediyse ve artık dinleme geçmişi ya da yeni
+    /// bağlanmış bir hesap varsa seçici kapanır ve öneriler yüklenir.
+    fn recheck_picker(&mut self) {
+        if !self.picker_untouched() {
+            return;
+        }
+        let account_now = self
+            .meta
+            .as_ref()
+            .is_some_and(|m| m.yt.capabilities().library);
+        if leave_picker(false, account_now, self.home_picker_account) {
+            self.close_picker_and_load();
+            return;
+        }
+        self.store(|st| {
+            let use_history: bool = st.get(keys::HOME_PERSONALIZE).unwrap_or(true);
+            let has_history = st.recent_plays(1).is_ok_and(|v| !v.is_empty())
+                || (use_history
+                    && st
+                        .home_top_artists(now_ms(), TOP_ARTIST_DAYS, 1)
+                        .is_ok_and(|v| !v.is_empty()));
+            if has_history {
+                post_pages(|p| {
+                    if p.picker_untouched() {
+                        p.close_picker_and_load();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Seçicide sanatçı ya da tür seçilmedi ve "Devam et" sürmüyor.
+    fn picker_untouched(&self) -> bool {
+        self.home_picker
+            && !self.home_loading
+            && self.seed_picked.is_empty()
+            && self.selected_genres().is_empty()
+            && !self
+                .ui()
+                .is_some_and(|ui| ui.global::<HomeState>().get_finishing())
+    }
+
+    fn close_picker_and_load(&mut self) {
+        self.home_picker = false;
+        self.load_home(true);
     }
 
     /// Seçici hâlâ açıksa altına ülke rafını koyar (gizlenen sanatçılar hariç).
@@ -1485,8 +1558,7 @@ impl PagesCtl {
     }
 
     fn artist_hidden(&mut self, row: flowy_store::HiddenArtist) {
-        self.home_pref_gen += 1;
-        self.home_refetch = true;
+        self.invalidate_home_taste();
         self.home_hidden.retain(|h| h.key != row.key);
         self.home_hidden.insert(0, row.clone());
         self.rerender_home();
@@ -1507,9 +1579,8 @@ impl PagesCtl {
     fn unhide_artist(&mut self, key: String) {
         self.store(move |st| match st.unhide_artist(&key) {
             Ok(gone) => post_pages(move |p| {
-                p.home_pref_gen += 1;
                 // Açılan sanatçının sayfası önceki yüklemede alınmadı: sonraki girişte yenile.
-                p.home_refetch = true;
+                p.invalidate_home_taste();
                 p.home_hidden.retain(|h| !gone.contains(&h.key));
                 p.rerender_home();
                 p.load_hidden_artists();
@@ -3381,9 +3452,8 @@ impl PagesCtl {
                     ui.global::<SettingsState>().set_sleep(0);
                 }
                 // Kişiselleştirme varsayılana (açık) döner: zevk profili yeniden kurulsun.
-                p.home_refetch = true;
+                p.invalidate_home_taste();
                 if p.home_show_generic {
-                    p.home_pref_gen += 1;
                     p.home_show_generic = false;
                     p.rerender_home();
                 }
@@ -3865,7 +3935,7 @@ fn wire(ui: &AppWindow) {
             }
             p.persist(keys::HOME_PERSONALIZE, on);
             // Zevk profili değişir: sonraki girişte ağdan yeniden kurulur.
-            p.home_refetch = true;
+            p.invalidate_home_taste();
         })
     });
     st.on_unhide_artist(|key| with_pages(|p| p.unhide_artist(key.to_string())));
@@ -4016,7 +4086,7 @@ fn wire(ui: &AppWindow) {
                     // "Son çalınanlar" rafı bir sonraki ziyarette yenilensin.
                     post_pages(|p| {
                         p.home_loaded = None;
-                        p.home_refetch = true;
+                        p.invalidate_home_taste();
                     });
                 }
                 Err(e) => {
@@ -4031,4 +4101,34 @@ fn wire(ui: &AppWindow) {
 /// `LOCAL_PREFIX` kenar çubuğu ile paylaşılır.
 pub fn local_route(id: i64) -> String {
     format!("{LOCAL_PREFIX}{id}")
+}
+
+#[cfg(test)]
+mod home_refetch_tests {
+    use super::*;
+
+    fn ctl() -> PagesCtl {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        PagesCtl::new(slint::Weak::default(), tx, PathBuf::new(), 0)
+    }
+
+    #[test]
+    fn taste_change_during_a_load_keeps_the_refetch_flag() {
+        let mut p = ctl();
+        p.home_refetch = true;
+        let started = p.home_pref_gen;
+        // Yükleme sürerken kişiselleştirme kapatıldı ya da geçmiş temizlendi.
+        p.invalidate_home_taste();
+        p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
+        assert!(p.home_refetch, "bayat zevk profili taze sayılmamalı");
+    }
+
+    #[test]
+    fn an_unchanged_load_clears_the_refetch_flag() {
+        let mut p = ctl();
+        p.home_refetch = true;
+        let started = p.home_pref_gen;
+        p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
+        assert!(!p.home_refetch);
+    }
 }

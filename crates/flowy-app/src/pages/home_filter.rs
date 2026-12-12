@@ -9,8 +9,7 @@
 //! kurallara tabidir; yalnız aşağıdaki konular dışarıda kalır.
 //!
 //! Eşleşme büyük/küçük harf ve aksan duyarsızdır (Türkçe ve Kürtçe harfler katlanır) ve
-//! tam kelime ya da kelime öbeği üzerindendir ("mars" yalnız başına listede yok: Bruno
-//! Mars'ı yakalamasın diye yalnız "marşı" biçimi var). Listeleri genişletmek için
+//! tam kelime ya da kelime öbeği üzerindendir. Listeleri genişletmek için
 //! yalnız aşağıdaki sabitlere öbek eklemek yeter (katlanmış biçimde yazılır).
 
 use flowy_plugin_api::MediaItem;
@@ -34,11 +33,11 @@ pub const POLITICAL: &[&str] = &[
     "hizbullah",
     "ulkucu",
     "ulku ocaklari",
-    // Liderler. Yaygın soyadları yalnız tam adla: "Ayaz Erdoğan" gibi sanatçılar geçer.
-    "tayyip",
-    "kilicdaroglu",
+    // Liderler. Ad ve soyadları yalnız birlikte eşleştir.
+    "tayyip erdogan",
+    "kemal kilicdaroglu",
     "devlet bahceli",
-    "ocalan",
+    "abdullah ocalan",
     "serok apo",
     "ekrem imamoglu",
     "selahattin demirtas",
@@ -47,17 +46,15 @@ pub const POLITICAL: &[&str] = &[
     "secim sarkisi",
     "secim muzigi",
     "kampanya sarkisi",
-    "propaganda",
-    "marsi",
-    "marslari",
+    "siyasi propaganda",
+    "secim propagandasi",
+    "istiklal marsi",
     "biji serok",
     "gerila",
     "geriller",
     "serhildan",
     "sehid namirin",
     "sehitler olmez",
-    "sehit",
-    "sehid",
 ];
 
 /// Kulüp ve taraftar içerikleri (kulüp marşları, tribün besteleri).
@@ -76,6 +73,11 @@ pub const SPORTS: &[&str] = &[
     "sakaryaspor",
     "eskisehirspor",
     "adana demirspor",
+    "amed spor",
+    "spor marsi",
+    "spor kulubu",
+    "spor taraftar",
+    "spor taraftarlari",
 ];
 
 /// Aynı zamanda semt ya da mekân adı olan kulüpler ("Canlı Kayıtlar Beşiktaş 2019" bir
@@ -130,7 +132,9 @@ pub const LOW_EFFORT: &[&str] = &[
     "ai music",
     "ai cover",
     "ai song",
-    "suno",
+    "suno ai",
+    "made with suno",
+    "suno ile uretildi",
     "lofi generator",
     "sped up",
     "speed up",
@@ -166,29 +170,11 @@ pub fn fold(s: &str) -> String {
     normalize_name(&pre)
 }
 
-fn has_phrase(text: &str, phrase: &str) -> bool {
-    // Her iki taraf da boşlukla çevrili: yalnız tam kelime ya da öbek eşleşir.
-    let t = format!(" {text} ");
-    t.contains(&format!(" {phrase} "))
-}
-
-/// Kulüp adları çoğunlukla "-spor" ile biter ("Amedspor", "Sivasspor") ya da ayrı yazılır
-/// ("Amed Spor"). Ayrı "spor" yalnız bir addan sonra ve öbeğin sonunda ya da kulüp
-/// sözcüklerinden önce sayılır; "Spor Salonu" gibi başlıklar geçer.
+/// Bitişik yazılan kulüp adları ("Amedspor", "Sivasspor"). Ayrı yazılan "spor"
+/// yalnız yukarıdaki kulüp öbekleriyle eşleşir.
 fn has_club_token(text: &str) -> bool {
-    let w: Vec<&str> = text.split(' ').collect();
-    w.iter().enumerate().any(|(i, x)| {
-        if x.len() > 5 && x.ends_with("spor") && *x != "motorspor" {
-            return true;
-        }
-        if *x != "spor" || i == 0 {
-            return false;
-        }
-        match w.get(i + 1) {
-            None => true,
-            Some(next) => matches!(*next, "marsi" | "kulubu" | "taraftar" | "taraftarlari"),
-        }
-    })
+    text.split(' ')
+        .any(|w| w.len() > 5 && w.ends_with("spor") && w != "motorspor")
 }
 
 /// Metnin (başlık, sanatçı ya da kanal adı) dışarıda bırakılma nedeni.
@@ -197,8 +183,9 @@ pub fn classify_text(s: &str) -> Option<Reason> {
     if t.is_empty() {
         return None;
     }
-    let any = |list: &[&str]| list.iter().any(|p| has_phrase(&t, p));
-    // Kulüp marşı önce: "marşı" siyasi listede de var.
+    // Metni bir kez çevrele: bu boşluklar tam sözcük eşleşmesini sağlar.
+    let padded = format!(" {t} ");
+    let any = |list: &[&str]| list.iter().any(|p| padded.contains(&format!(" {p} ")));
     let club_place = any(CLUB_PLACES) && any(CLUB_CONTEXT);
     if any(SPORTS) || club_place || has_club_token(&t) {
         Some(Reason::Sports)
@@ -272,6 +259,10 @@ mod tests {
             ("Fenerbahçe Taraftar Şarkısı", Reason::Sports),
             ("Erdoğan Seçim Şarkısı", Reason::Political),
             ("Recep Tayyip Erdoğan Şarkısı", Reason::Political),
+            ("Kemal Kılıçdaroğlu", Reason::Political),
+            ("Abdullah Öcalan", Reason::Political),
+            ("İstiklal Marşı", Reason::Political),
+            ("Siyasi Propaganda", Reason::Political),
             ("Beşiktaş Marşı", Reason::Sports),
             ("Karşıyaka Şampiyonluk Şarkısı", Reason::Sports),
             ("Bijî Serok Apo", Reason::Political),
@@ -283,6 +274,7 @@ mod tests {
             ("Umrumdışı (Sped Up)", Reason::LowEffort),
             ("Kırgınım - slowed + reverb", Reason::LowEffort),
             ("AI Music Türkiye", Reason::LowEffort),
+            ("Suno AI ile yapıldı", Reason::LowEffort),
         ] {
             assert_eq!(classify_text(s), Some(r), "{s}");
         }
@@ -314,5 +306,35 @@ mod tests {
         ] {
             assert_eq!(classify_text(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn ambiguous_titles_and_artist_names_pass() {
+        for s in [
+            "Düğün Marşı",
+            "Cenaze Marşı",
+            "Mezuniyet Marşı",
+            "Mehter Marşı",
+            "Propaganda",
+            "Şehit Ağıdı",
+            "Şehîd",
+            "Suno",
+            "Antrenman İçin Spor",
+            "Çağdaş Öcalan",
+            "Birsen Kılıçdaroğlu",
+            "Tayyip Oğuz",
+        ] {
+            assert_eq!(classify_text(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn long_titles_keep_whole_phrase_matching_at_the_end() {
+        let prefix = "Konser kaydı ".repeat(1024);
+        assert_eq!(classify_text(&format!("{prefix}ak partileri")), None);
+        assert_eq!(
+            classify_text(&format!("{prefix}AK Parti")),
+            Some(Reason::Political)
+        );
     }
 }

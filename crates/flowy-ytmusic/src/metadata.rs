@@ -89,16 +89,30 @@ impl YtMusic {
         with_fallback(primary, || Box::pin(self.popular_by_search())).await
     }
 
-    /// Yedek: "<Ülke> top 50" çalma listesi araması, ilk listenin ilk sayfası.
+    /// Yedek: "<Ülke> top 50" aramasında ilk YouTube Music editör listesinin ilk sayfası.
     async fn popular_by_search(&self) -> ProviderResult<Vec<Track>> {
         let q = crate::region::fallback_query(self.region_code());
         let r = self
             .run(self.query().music_search_playlists(&q, false))
             .await?;
-        let Some(p) = r.items.items.first() else {
-            return Ok(vec![]);
+        let Some(p) = r
+            .items
+            .items
+            .iter()
+            .find(|p| !p.is_podcast && is_editorial_playlist(p.from_ytm, p.channel.is_some()))
+        else {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "YouTube Music ülke listesi bulunamadı",
+            ));
         };
         let pl = self.run(self.query().music_playlist(&p.id)).await?;
+        if !is_editorial_playlist(pl.from_ytm, pl.channel.is_some()) {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "YouTube Music ülke listesinin kaynağı doğrulanamadı",
+            ));
+        }
         Ok(pl
             .tracks
             .items
@@ -331,7 +345,7 @@ impl MetadataProvider for YtMusic {
     }
 
     async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
-        let mut shelves = self.generic_home().await?;
+        let mut shelves = Box::pin(self.generic_home()).await?;
         // Oturum hatası `capabilities().library` ile arayüze yansır; ana sayfa yine de
         // anonim raflarla döner.
         if let Ok(p) = self.personal_home().await {
@@ -353,6 +367,10 @@ impl MetadataProvider for YtMusic {
 
 /// Ülke rafındaki en çok şarkı.
 const POPULAR_LIMIT: usize = 50;
+
+fn is_editorial_playlist(from_ytm: bool, has_channel: bool) -> bool {
+    from_ytm && !has_channel
+}
 
 /// Birincil sonuç boş ya da hatalıysa yedeği dener. Yedek de başarısızsa birincil hata
 /// (ya da boş sonuç) döner; yedek yalnız gerektiğinde çağrılır.
@@ -377,6 +395,14 @@ mod fallback_tests {
 
     fn err() -> ProviderError {
         ProviderError::new(ErrorKind::Network, "liste yok")
+    }
+
+    #[test]
+    fn editorial_fallback_rejects_user_channels_and_missing_provider_marker() {
+        assert!(is_editorial_playlist(true, false));
+        assert!(!is_editorial_playlist(true, true));
+        assert!(!is_editorial_playlist(false, true));
+        assert!(!is_editorial_playlist(false, false));
     }
 
     #[tokio::test]
