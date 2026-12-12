@@ -274,6 +274,8 @@ pub struct Controller {
     prefetched_gen: u64,
     /// The offline skip message was shown (reset by the next successful resolve).
     offline_notified: bool,
+    /// Last value sent as `CoreEvent::OfflineChanged`.
+    offline_reported: bool,
     /// Set by a resolve that failed for lack of connection, cleared by one that worked.
     offline_since: watch::Sender<Option<Instant>>,
     /// Timeouts and internal errors in a row (two of them count as offline).
@@ -545,6 +547,7 @@ impl Controller {
             memo: HashMap::new(),
             prefetched_gen: 0,
             offline_notified: false,
+            offline_reported: false,
             offline_since,
             unclear_failures: 0,
             unclear_since: None,
@@ -586,6 +589,13 @@ impl Wiring {
             let minutes = core.sleep.is_minutes();
             let wake = core.sleep.wake(core.sleep_fade());
             let save_at = core.eq_save_at;
+            // Offline mode lapses [`OFFLINE_RECHECK`] after the last network failure: tell
+            // the UI then, not only at the next resolve.
+            let offline_end = core
+                .offline_reported
+                .then(|| *core.offline_since.borrow())
+                .flatten()
+                .map(|t| tokio::time::Instant::from_std(t + OFFLINE_RECHECK));
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -607,6 +617,12 @@ impl Wiring {
                 }, if save_at.is_some() => core.save_eq(),
                 // Re-sent every second (also while paused, when it stands still) so the UI's
                 // local countdown stays in step with played time.
+                _ = async {
+                    match offline_end {
+                        Some(d) => tokio::time::sleep_until(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if offline_end.is_some() => core.sync_offline(),
                 _ = tick.tick(), if minutes => {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
@@ -1750,6 +1766,16 @@ impl Controller {
         self.offline_since.send_replace(None);
         self.offline_notified = false;
         self.reset_unclear();
+        self.sync_offline();
+    }
+
+    /// Tells the UI when offline mode starts or ends (dims tracks that are not downloaded).
+    fn sync_offline(&mut self) {
+        let offline = self.known_offline();
+        if offline != self.offline_reported {
+            self.offline_reported = offline;
+            self.emit(CoreEvent::OfflineChanged(offline));
+        }
     }
 
     fn reset_unclear(&mut self) {
@@ -1765,6 +1791,11 @@ impl Controller {
     /// The count covers two different tracks within [`OFFLINE_RECHECK`]; any other kind of
     /// error (the provider answered) starts it over.
     fn note_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
+        self.record_resolve_failure(kind, track);
+        self.sync_offline();
+    }
+
+    fn record_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
         match kind {
             ErrorKind::Network => {
                 self.offline_since.send_replace(Some(Instant::now()));

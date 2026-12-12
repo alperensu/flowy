@@ -310,12 +310,13 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 11] = [
+pub const CATEGORIES: [&str; 12] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
     "Ses",
     "Önbellek",
+    "İndirmeler",
     "Gizlilik",
     "Güncellemeler",
     "Gelişmiş",
@@ -469,124 +470,148 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Görsel önbelleğini temizle",
         "önbellek temizle sil",
     ),
-    e("private", 5, "Gizli oturum", "gizlilik özel oturum"),
+    e(
+        "dl-quality",
+        5,
+        "İndirme kalitesi",
+        "indirme kalite veri tasarrufu bit hızı çevrimdışı",
+    ),
+    e(
+        "dl-usage",
+        5,
+        "İndirilenlerin kapladığı yer",
+        "indirme depolama disk boyut çevrimdışı",
+    ),
+    e(
+        "dl-delete",
+        5,
+        "İndirilenleri sil",
+        "indirme sil temizle çevrimdışı",
+    ),
+    e(
+        "dl-folder",
+        5,
+        "İndirme klasörü",
+        "indirme klasör konum aç çevrimdışı",
+    ),
+    e("private", 6, "Gizli oturum", "gizlilik özel oturum"),
     e(
         "personalize",
-        5,
+        6,
         "Aramayı kişiselleştir",
         "kişiselleştirme öneri",
     ),
     e(
         "counter",
-        5,
+        6,
         "Flowy dinlenme sayacına katkıda bulun",
         "sayaç dinlenme sanatçı kimliği gizlilik paylaş katkı",
     ),
-    e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
+    e("history", 6, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",
-        5,
+        6,
         "Dinleme istatistiklerini tut",
         "istatistik sayım",
     ),
-    e("stats-clear", 5, "İstatistikleri temizle", "istatistik sil"),
+    e("stats-clear", 6, "İstatistikleri temizle", "istatistik sil"),
     e(
         "update-version",
-        6,
+        7,
         "Yüklü sürüm",
         "güncelleme sürüm denetle",
     ),
-    e("update-auto", 6, "Otomatik güncelle", "güncelleme otomatik"),
+    e("update-auto", 7, "Otomatik güncelle", "güncelleme otomatik"),
     e(
         "render",
-        7,
+        8,
         "Çizim",
         "donanım hızlandırma opengl hafif mod yazılım",
     ),
-    e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
-    e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
+    e("data-folder", 8, "Veri klasörünü aç", "klasör dosya veri"),
+    e("reset", 8, "Ayarları sıfırla", "sıfırla varsayılan"),
     e(
         "conn-discord",
-        8,
+        9,
         "Discord'da dinlediğimi göster",
         "discord etkinlik rich presence spotify gibi durum profil dinlediğim şarkı görünsün bağlantı",
     ),
     e(
         "conn-discord-paused",
-        8,
+        9,
         "Duraklatınca da göster",
         "discord etkinlik duraklat",
     ),
     e(
         "conn-discord-status",
-        8,
+        9,
         "Discord durumu",
         "discord bağlı açık değil etkinlik",
     ),
     e(
         "conn-discord-advanced",
-        8,
+        9,
         "Gelişmiş: kendi Discord uygulama kimliğin",
         "discord uygulama kimliği id application özel",
     ),
     e(
         "conn-lb",
-        8,
+        9,
         "ListenBrainz’e dinlediklerimi gönder",
         "listenbrainz scrobble dinleme bağlantı",
     ),
     e(
         "conn-lb-account",
-        8,
+        9,
         "ListenBrainz hesabı",
         "listenbrainz belirteç token bağla bağlantıyı kes",
     ),
     e(
         "conn-lf",
-        8,
+        9,
         "Last.fm’e dinlediklerimi gönder",
         "lastfm last.fm scrobble dinleme bağlantı",
     ),
     e(
         "conn-lf-account",
-        8,
+        9,
         "Last.fm hesabı",
         "lastfm last.fm api anahtarı gizli anahtar bağla bağlantıyı kes",
     ),
     e(
         "conn-private",
-        8,
+        9,
         "Gizli oturum (hiçbir şey gönderilmez)",
         "gizlilik özel oturum discord scrobble gönderme",
     ),
     e(
         "game-mode",
-        9,
+        10,
         "Oyun modu",
         "oyun game tam ekran performans kaynak otomatik her zaman açık kapalı durum algılandı",
     ),
     e(
         "game-downloads",
-        9,
+        10,
         "Oyun sırasında indirmeleri duraklat",
         "oyun indirme duraklat bekle",
     ),
     e(
         "game-list",
-        9,
+        10,
         "Oyun listesi",
         "oyun ekle exe program uygulama liste",
     ),
     e(
         "game-exclude",
-        9,
+        10,
         "Hariç tutulanlar",
         "oyun hariç tut dışla istisna exe liste",
     ),
-    e("about", 10, "Flowy hakkında", "sürüm lisans hakkında"),
+    e("about", 11, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        10,
+        11,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -692,8 +717,8 @@ mod tests {
         assert!(ids("oyun listesi").contains(&"game-list"));
         assert!(ids("hariç").contains(&"game-exclude"));
         assert!(ids("performans").contains(&"game-mode"));
-        assert_eq!(CATEGORIES[9], "Performans");
-        assert_eq!(CATEGORIES[10], "Hakkında");
+        assert_eq!(CATEGORIES[10], "Performans");
+        assert_eq!(CATEGORIES[11], "Hakkında");
     }
 
     #[test]

@@ -277,6 +277,10 @@ fn offline_skips_uncached_tracks_to_the_next_cached_one() {
         matches!(c, PlayerCommand::LoadCached { .. })
     });
     assert!(is_cached_load(&c, "z"), "{c:?}");
+    // The UI learns about offline mode (dims tracks that are not downloaded).
+    r.wait_event("offline state", |e| {
+        matches!(e, CoreEvent::OfflineChanged(true))
+    });
     r.wait_event(
         "offline toast",
         |e| matches!(e, CoreEvent::Toast(m) if m == OFFLINE_SKIP_MESSAGE),
@@ -1094,4 +1098,118 @@ fn a_repair_in_flight_is_held_and_restarts_on_release() {
         std::thread::sleep(Duration::from_millis(50));
     }
     stop.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn removing_a_collection_whose_tracks_all_stay_still_reports_the_change() {
+    let r = rig();
+    let tracks = vec![track("s1"), track("s2")];
+    r.handle.send(AppCommand::DownloadCollection {
+        kind: CollectionKind::Playlist,
+        id: "A".into(),
+        title: "A".into(),
+        tracks: tracks.clone(),
+    });
+    r.handle.send(AppCommand::DownloadCollection {
+        kind: CollectionKind::Album,
+        id: "B".into(),
+        title: "B".into(),
+        tracks,
+    });
+    // Both announced; then A goes while B keeps every track.
+    r.wait_event("B added", |e| {
+        matches!(e, CoreEvent::DownloadCollectionsChanged)
+    });
+    r.wait_event("A added", |e| {
+        matches!(e, CoreEvent::DownloadCollectionsChanged)
+    });
+    r.handle.send(AppCommand::RemoveCollectionDownload {
+        kind: CollectionKind::Playlist,
+        id: "A".into(),
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match r.events.recv_timeout(left) {
+            Ok(CoreEvent::DownloadRemoved { .. }) => panic!("a shared track was removed"),
+            Ok(CoreEvent::DownloadCollectionsChanged) => break,
+            Ok(_) => {}
+            Err(_) => panic!("collection change was not reported"),
+        }
+    }
+    assert!(
+        !r.store
+            .download_collection_exists(CollectionKind::Playlist, "A")
+    );
+    assert!(
+        r.store
+            .download_collection_exists(CollectionKind::Album, "B")
+    );
+}
+
+#[test]
+fn removing_an_unfinished_download_keeps_the_complete_stream_cache_copy() {
+    let r = rig();
+    let t = track("pc");
+    // The track was listened to in full earlier (ordinary cache, format 140)...
+    r.cache_track("pc", &[2u8; 2000]);
+    // ...then a download in another format was started and paused: partial file, no `stem`.
+    r.store.download_enqueue(&t).unwrap();
+    r.store
+        .download_set_state("fake", "pc", DownloadState::Paused, None)
+        .unwrap();
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "pc", "251"));
+    e.init_total(CHUNK * 3).unwrap();
+    e.write_chunk(0, &vec![1u8; CHUNK as usize]).unwrap();
+    drop(e);
+    let formats = |r: &Rig| -> Vec<String> {
+        r.store
+            .audio_cache_all()
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.track_id == "pc")
+            .map(|c| c.format)
+            .collect()
+    };
+    assert_eq!(formats(&r).len(), 2);
+    r.handle.send(AppCommand::RemoveDownload(t));
+    r.wait_event("removed", |e| {
+        matches!(e, CoreEvent::DownloadRemoved { .. })
+    });
+    assert_eq!(formats(&r), ["140"], "only the partial copy goes");
+}
+
+#[test]
+fn removing_a_paused_download_deletes_its_partial_file() {
+    let r = rig();
+    let t = track("pp");
+    // A started download that was paused: a row, a partial cache file, no `stem`.
+    r.store.download_enqueue(&t).unwrap();
+    r.store
+        .download_set_state("fake", "pp", DownloadState::Paused, None)
+        .unwrap();
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "pp", "140"));
+    e.init_total(CHUNK * 3).unwrap();
+    e.write_chunk(0, &vec![1u8; CHUNK as usize]).unwrap();
+    assert!(!e.is_complete());
+    drop(e);
+    let partial = |r: &Rig| {
+        r.store
+            .audio_cache_all()
+            .unwrap()
+            .into_iter()
+            .any(|c| c.track_id == "pp")
+    };
+    assert!(partial(&r), "the partial file is indexed");
+    r.handle.send(AppCommand::RemoveDownload(t));
+    r.wait_event("removed", |e| {
+        matches!(e, CoreEvent::DownloadRemoved { .. })
+    });
+    assert!(!partial(&r), "the partial file is gone with the download");
 }

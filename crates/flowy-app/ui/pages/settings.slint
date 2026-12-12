@@ -428,13 +428,14 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Hakkında"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
         "Şarkılar arası geçiş, kuyruk ve uyku zamanlayıcısı.",
         "Ekolayzer, sessizliği atlama ve ses düzeyi davranışı.",
         "Kapak görsellerinin diskte ve bellekte tuttuğu yer.",
+        "Çevrimdışı dinlemek için kaydedilen şarkılar.",
         "Geçmiş, istatistik ve kişiselleştirme.",
         "Yeni sürümler.",
         "Çizim, veri klasörü ve sıfırlama.",
@@ -1179,10 +1180,49 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Gizlilik (5) ---
-                    if SettingsState.shown("private", 5): Row {
-                        sid: "private";
+                    // --- İndirmeler (5) ---
+                    if SettingsState.shown("dl-quality", 5): Row {
+                        sid: "dl-quality";
                         eyebrow: root.eyebrow(5);
+                        label: "İndirme kalitesi";
+                        hint: "En iyi: en yüksek bit hızlı AAC akışı. Veri tasarrufu: en düşük bit hızlı akış, daha az yer kaplar. Yalnız yeni indirmeleri etkiler.";
+                        for p[i] in ["En iyi", "Veri tasarrufu"]: Chip {
+                            text: p;
+                            selected: SettingsState.dl-quality == i;
+                            clicked => { SettingsState.set-dl-quality(i); }
+                        }
+                    }
+                    if SettingsState.shown("dl-usage", 5): Row {
+                        sid: "dl-usage";
+                        eyebrow: root.eyebrow(5);
+                        label: "İndirilenlerin kapladığı yer";
+                        hint: SettingsState.dl-usage-text;
+                    }
+                    if SettingsState.shown("dl-delete", 5): Row {
+                        sid: "dl-delete";
+                        eyebrow: root.eyebrow(5);
+                        label: "İndirilenleri sil";
+                        hint: "Bütün indirilen şarkılar ve koleksiyonlar silinir. Kütüphanen ve listelerin silinmez.";
+                        PillButton {
+                            text: "İndirilenleri sil";
+                            clicked => { SettingsState.delete-downloads(); }
+                        }
+                    }
+                    if SettingsState.shown("dl-folder", 5): Row {
+                        sid: "dl-folder";
+                        eyebrow: root.eyebrow(5);
+                        label: "İndirme klasörü";
+                        hint: SettingsState.dl-folder;
+                        PillButton {
+                            text: "Klasörü aç";
+                            clicked => { SettingsState.open-downloads-folder(); }
+                        }
+                    }
+
+                    // --- Gizlilik (6) ---
+                    if SettingsState.shown("private", 6): Row {
+                        sid: "private";
+                        eyebrow: root.eyebrow(6);
                         label: "Gizli oturum";
                         hint: "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır.";
                         Toggle {
@@ -1191,9 +1231,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-private(v); }
                         }
                     }
-                    if SettingsState.shown("personalize", 5): Row {
+                    if SettingsState.shown("personalize", 6): Row {
                         sid: "personalize";
-                        eyebrow: root.eyebrow(5);
+                        eyebrow: root.eyebrow(6);
                         label: "Aramayı dinleme geçmişime göre kişiselleştir";
                         hint: "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır.";
                         Toggle {
@@ -1202,9 +1242,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-search-personalize(v); }
                         }
                     }
-                    if SettingsState.shown("stats", 5): Row {
+                    if SettingsState.shown("stats", 6): Row {
                         sid: "stats";
-                        eyebrow: root.eyebrow(5);
+                        eyebrow: root.eyebrow(6);
                         label: "Dinleme istatistiklerini tut";
                         hint: "Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakiler zaten sayılmaz.";
                         Toggle {
@@ -1213,9 +1253,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-stats(v); }
                         }
                     }
-                    if SettingsState.shown("counter", 5): Row {
+                    if SettingsState.shown("counter", 6): Row {
                         sid: "counter";
-                        eyebrow: root.eyebrow(5);
+                        eyebrow: root.eyebrow(6);
                         label: "Flowy dinlenme sayacına katkıda bulun";
                         hint: "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.";
                         Toggle {
@@ -1224,9 +1264,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-counter(v); }
                         }
                     }
-                    if SettingsState.shown("history", 5): Row {
+                    if SettingsState.shown("history", 6): Row {
                         sid: "history";
-                        eyebrow: root.eyebrow(5);
+                        eyebrow: root.eyebrow(6);
                         label: "Dinleme geçmişi";
                         hint: "Son çalınanlar ve karıştırma için tutulan geçmişi siler.";
                         PillButton {
@@ -1234,9 +1274,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.clear-history(); }
                         }
                     }
-                    if SettingsState.shown("stats-clear", 5): Row {
+                    if SettingsState.shown("stats-clear", 6): Row {
                         sid: "stats-clear";
-                        eyebrow: root.eyebrow(5);
+                        eyebrow: root.eyebrow(6);
                         label: "Dinleme istatistikleri";
                         hint: "Bu bilgisayarda tutulan bütün dinleme kayıtlarını siler.";
                         PillButton {
@@ -1245,10 +1285,10 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Güncellemeler (6) ---
-                    if SettingsState.shown("update-version", 6): Row {
+                    // --- Güncellemeler (7) ---
+                    if SettingsState.shown("update-version", 7): Row {
                         sid: "update-version";
-                        eyebrow: root.eyebrow(6);
+                        eyebrow: root.eyebrow(7);
                         label: "Yüklü sürüm: " + SettingsState.version;
                         hint: UpdateState.hint + (UpdateState.status != "" ? "\n" + UpdateState.status : "");
                         if UpdateState.configured: PillButton {
@@ -1260,9 +1300,9 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if SettingsState.shown("update-auto", 6): Row {
+                    if SettingsState.shown("update-auto", 7): Row {
                         sid: "update-auto";
-                        eyebrow: root.eyebrow(6);
+                        eyebrow: root.eyebrow(7);
                         label: "Otomatik güncelle";
                         hint: UpdateState.portable ? "Açıkken yeni sürüm olup olmadığı arada bir denetlenir." : "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.";
                         Toggle {
@@ -1271,7 +1311,7 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { UpdateState.set-auto(v); }
                         }
                     }
-                    if !root.searching && SettingsState.category == 6 && UpdateState.notes != "": Rectangle {
+                    if !root.searching && SettingsState.category == 7 && UpdateState.notes != "": Rectangle {
                         border-radius: 10px;
                         background: #ffffff08;
                         border-width: 1px;
@@ -1295,7 +1335,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if !root.searching && SettingsState.category == 6 && UpdateState.ready: HorizontalLayout {
+                    if !root.searching && SettingsState.category == 7 && UpdateState.ready: HorizontalLayout {
                         padding-top: Theme.sp-8;
                         spacing: Theme.sp-8;
                         alignment: start;
@@ -1310,10 +1350,10 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Gelişmiş (7) ---
-                    if SettingsState.shown("render", 7): Row {
+                    // --- Gelişmiş (8) ---
+                    if SettingsState.shown("render", 8): Row {
                         sid: "render";
-                        eyebrow: root.eyebrow(7);
+                        eyebrow: root.eyebrow(8);
                         label: "Çizim";
                         hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda görsel efektler kapalıdır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur." : "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.";
                         Chip {
@@ -1327,7 +1367,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-light-mode(true); }
                         }
                     }
-                    if SettingsState.gl-failed && SettingsState.shown("render", 7): Row {
+                    if SettingsState.gl-failed && SettingsState.shown("render", 8): Row {
                         sid: "render-retry";
                         label: "OpenGL bu bilgisayarda açılamamıştı";
                         hint: "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene.";
@@ -1336,9 +1376,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.reset-gl(); }
                         }
                     }
-                    if SettingsState.shown("data-folder", 7): Row {
+                    if SettingsState.shown("data-folder", 8): Row {
                         sid: "data-folder";
-                        eyebrow: root.eyebrow(7);
+                        eyebrow: root.eyebrow(8);
                         label: "Veri klasörü";
                         hint: SettingsState.data-dir;
                         PillButton {
@@ -1346,9 +1386,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.open-data-folder(); }
                         }
                     }
-                    if SettingsState.shown("reset", 7): Row {
+                    if SettingsState.shown("reset", 8): Row {
                         sid: "reset";
-                        eyebrow: root.eyebrow(7);
+                        eyebrow: root.eyebrow(8);
                         label: "Ayarları sıfırla";
                         hint: "Görünüm, hareket, oynatma ve gizlilik ayarları varsayılana döner. Kütüphanen, listelerin ve geçmişin silinmez.";
                         PillButton {
@@ -1357,13 +1397,13 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Bağlantılar (8): satırlar settings_connections.slint içinde ---
+                    // --- Bağlantılar (9): satırlar settings_connections.slint içinde ---
                     ConnectionsSection { }
 
-                    // --- Performans (9): oyun modu ---
-                    if SettingsState.shown("game-mode", 9): Row {
+                    // --- Performans (10): oyun modu ---
+                    if SettingsState.shown("game-mode", 10): Row {
                         sid: "game-mode";
-                        eyebrow: root.eyebrow(9);
+                        eyebrow: root.eyebrow(10);
                         label: "Oyun modu";
                         hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun ya da listedeki bir oyun açılınca kendiliğinden açılır. ") + "Oyun sırasında animasyonlar durur, bellek boşaltılır ve Flowy düşük öncelikte çalışır; müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
                         Chip {
@@ -1382,9 +1422,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-game-mode(2); }
                         }
                     }
-                    if SettingsState.shown("game-downloads", 9): Row {
+                    if SettingsState.shown("game-downloads", 10): Row {
                         sid: "game-downloads";
-                        eyebrow: root.eyebrow(9);
+                        eyebrow: root.eyebrow(10);
                         label: "Oyun sırasında indirmeleri duraklat";
                         hint: "Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır.";
                         Toggle {
@@ -1393,9 +1433,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-game-pause-downloads(v); }
                         }
                     }
-                    if SettingsState.shown("game-list", 9): Row {
+                    if SettingsState.shown("game-list", 10): Row {
                         sid: "game-list";
-                        eyebrow: root.eyebrow(9);
+                        eyebrow: root.eyebrow(10);
                         label: "Oyun listesi";
                         hint: SettingsState.game-list.length == 0 ? "Kendiliğinden algılanmayan bir oyunu ekle (pencere modunda da sayılır)." : "Bu programlar her zaman oyun sayılır.";
                         VerticalLayout {
@@ -1426,9 +1466,9 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if SettingsState.shown("game-exclude", 9): Row {
+                    if SettingsState.shown("game-exclude", 10): Row {
                         sid: "game-exclude";
-                        eyebrow: root.eyebrow(9);
+                        eyebrow: root.eyebrow(10);
                         label: "Hariç tutulanlar";
                         hint: "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir.";
                         VerticalLayout {
@@ -1460,10 +1500,10 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Hakkında (10) ---
-                    if SettingsState.shown("feedback", 10): Row {
+                    // --- Hakkında (11) ---
+                    if SettingsState.shown("feedback", 11): Row {
                         sid: "feedback";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Geri bildirim";
                         hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
                         PillButton {
@@ -1472,9 +1512,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 10): Row {
+                    if SettingsState.shown("about", 11): Row {
                         sid: "about";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Flowy " + SettingsState.version;
                         hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                         // Marka işareti (vurgu rengi).

@@ -236,6 +236,12 @@ pub enum CoreEvent {
     DownloadRemoved {
         key: String,
     },
+    /// The set of downloaded collections changed (one was added or removed), also when no
+    /// single track download did.
+    DownloadCollectionsChanged,
+    /// The connection was lost (`true`: a resolve failed for lack of network) or came back.
+    /// Sent only when the state changes.
+    OfflineChanged(bool),
     /// Equalizer, skip-silence and sleep-fade settings; sent after every change and on
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),

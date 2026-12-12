@@ -1,0 +1,36 @@
+import { Theme, Motion } from "../theme.slint";
+import { AppState } from "../state.slint";
+
+// İlerleme halkası: 0..1 dolu yay. `indeterminate` iken (boyut bilinmiyor ya da sırada) dönen
+// çeyrek yay; dönüş yalnız Hareket "Dengeli" ve üstünde, pencere simge durumunda değilken.
+// Yay uzunluğu `Motion.base` ile yumuşar (Hareket kapalıyken anında).
+export component ProgressRing inherits Rectangle {
+    in property <float> progress;
+    in property <bool> indeterminate;
+    in property <color> tint: Theme.text;
+    in property <length> thickness: 2px;
+    // %100'de yay başlangıçla çakışır (çizilmez): azıcık eksik tutulur, tam halka görünür.
+    property <float> p: root.indeterminate ? 0.25 : max(0.0, min(root.progress, 0.999));
+    animate p { duration: Motion.base; easing: Motion.ease; }
+    property <bool> spinning: root.indeterminate && Motion.ambient && !AppState.window-minimized;
+    width: 18px;
+    height: 18px;
+    accessible-role: none;
+
+    Rectangle {
+        border-radius: root.width / 2;
+        border-width: root.thickness;
+        border-color: root.tint.with-alpha(0.25);
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        stroke: root.tint;
+        stroke-width: root.thickness;
+        stroke-line-cap: round;
+        transform-rotation: root.spinning ? (animation-tick() / 1s) * 360deg : 0deg;
+        commands: "M 9 1 A 8 8 0 " + (root.p > 0.5 ? "1" : "0") + " 1 " + (9 + 8 * Math.sin(root.p * 360deg)) + " " + (9 - 8 * Math.cos(root.p * 360deg));
+    }
+}

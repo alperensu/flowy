@@ -19,7 +19,7 @@ use slint::{ComponentHandle, Weak};
 use crate::{AppState, AppWindow, ConnectionsState, Page, SettingsState, StoreJob};
 
 /// Bağlantılar kategorisinin dizini (`prefs::CATEGORIES`).
-const CATEGORY: i32 = 8;
+const CATEGORY: i32 = 9;
 const POLL: Duration = Duration::from_secs(1);
 
 static INTEGRATIONS: Mutex<Option<Arc<Integrations>>> = Mutex::new(None);

@@ -5,6 +5,8 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod dl_ctl;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -13,12 +15,15 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
-use flowy_core::{AppCommand, ControllerHandle, CoreEvent, QueueSource, track_key};
+use flowy_core::{
+    AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key,
+};
 use flowy_import::counter::{self, CounterPermit};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
+use self::dl_ctl::{DlState, DlTarget};
 use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{ShelfVm, dedup_recent, home_shelves};
 use super::library::{
@@ -87,6 +92,11 @@ enum MenuCtx {
         playlist: i64,
         folders: Vec<(i64, String)>,
     },
+    /// Başlıktaki İndir düğmesinin menüsü (iniyorken / indirilmişken).
+    Download {
+        target: DlTarget,
+        tracks: Vec<Track>,
+    },
 }
 
 enum RawDetail {
@@ -110,6 +120,7 @@ enum DialogCtx {
     ClearStats,
     ResetSettings,
     CounterConsent,
+    DeleteDownloads,
 }
 
 struct LocalPlaylistView {
@@ -236,6 +247,11 @@ pub struct PagesCtl {
     playlist_selection: Selection,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
+    /// Son ağ detay isteği hata verdi (çevrimdışı olası): indirilmiş koleksiyonlar ağı
+    /// beklemeden yerelden açılır, ağ yanıtı gelirse tam görünümle değişir.
+    detail_net_down: bool,
+    /// Ağ yanıtı (başarılı ya da hatalı) işlenen son detay isteği.
+    detail_net_done: u64,
     menu: Option<MenuCtx>,
     dialog: Option<DialogCtx>,
     prompt_timer: slint::Timer,
@@ -258,6 +274,8 @@ pub struct PagesCtl {
     lyric_offset_ready: bool,
     lyric_track_gen: u64,
     lyric_position: u64,
+    /// İndirme durumu: izleyici, arayüz yazım toplayıcısı, çevrimdışı bayrağı, İndirilenler listesi.
+    dl: DlState,
 }
 
 thread_local! {
@@ -278,6 +296,30 @@ fn pin_error_text(st: &Store, want: bool) -> &'static str {
 }
 
 /// UI iş parçacığında sayfa durumuna erişim.
+/// Ağ bu kadar sürede yanıt vermezse indirilmiş koleksiyonun yerel listesi açılır.
+const DETAIL_LOCAL_AFTER: Duration = Duration::from_millis(1500);
+
+/// İndirilmiş bir koleksiyonun ayrıntı sayfasının nasıl yükleneceği.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailPlan {
+    /// Ağ gerekmez ya da yok: yalnız yerel kayıt (ağ gelince `set_meta` yeniden yükler).
+    LocalOnly,
+    /// Çevrimdışı olası: yerel hemen, ağ yanıtı gelirse tam görünüm.
+    LocalThenNet,
+    /// Ağ önce; yerel yalnız geç kalırsa ya da hata verirse.
+    Net,
+}
+
+fn detail_plan(known_offline: bool, meta_ready: bool, net_down: bool) -> DetailPlan {
+    if known_offline || !meta_ready {
+        DetailPlan::LocalOnly
+    } else if net_down {
+        DetailPlan::LocalThenNet
+    } else {
+        DetailPlan::Net
+    }
+}
+
 pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
     let p = PAGES.with(|p| p.borrow().clone());
     let Some(p) = p else { return };
@@ -533,6 +575,8 @@ impl PagesCtl {
             local_view: None,
             playlist_selection: Selection::default(),
             detail_waiting: false,
+            detail_net_down: false,
+            detail_net_done: 0,
             menu: None,
             dialog: None,
             prompt_timer: slint::Timer::default(),
@@ -554,6 +598,7 @@ impl PagesCtl {
             lyric_offset_ready: false,
             lyric_track_gen: 0,
             lyric_position: 0,
+            dl: DlState::default(),
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
@@ -562,6 +607,7 @@ impl PagesCtl {
         super::account_library::install(ui, store_tx);
         with_pages(|p| {
             p.load_liked();
+            p.load_downloads();
             p.load_settings();
             p.route_changed();
             p.start_prompt_timer();
@@ -916,6 +962,7 @@ impl PagesCtl {
         shelves(d.get_shelves());
         shelves(ui.global::<HomeState>().get_shelves());
         cards(ui.global::<LibraryState>().get_items());
+        dl_ctl::fill_download_art(&ui, url, img);
         fill(
             &ui.global::<PaletteState>().get_items(),
             url,
@@ -946,7 +993,10 @@ impl PagesCtl {
                 strip_cards(&s.get_albums());
                 strip_cards(&s.get_playlists());
             }
-            Page::Library => strip_cards(&ui.global::<LibraryState>().get_items()),
+            Page::Library => {
+                strip_cards(&ui.global::<LibraryState>().get_items());
+                dl_ctl::strip_download_art(&ui);
+            }
             Page::Album | Page::Artist | Page::Playlist => {
                 let d = ui.global::<DetailState>();
                 strip_tracks(&d.get_tracks());
@@ -1031,7 +1081,10 @@ impl PagesCtl {
                 }
             }
             Page::NowPlaying => self.request_now_art(),
-            Page::Settings => self.refresh_cache_size(),
+            Page::Settings => {
+                self.refresh_cache_size();
+                self.refresh_dl_settings();
+            }
         }
     }
 
@@ -1297,7 +1350,8 @@ impl PagesCtl {
         let s = ui.global::<SearchState>();
         match res {
             Ok(r) => {
-                let tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+                let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+                self.decorate_rows(&mut tabs.tracks);
                 self.lists.insert("search", r.tracks);
                 s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
                 s.set_tab(tabs.first_tab());
@@ -1386,7 +1440,8 @@ impl PagesCtl {
                 artists: vec![],
                 playlists: vec![],
             };
-            let rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            let mut rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            self.decorate_rows(&mut rows);
             let counts = s.get_tab_counts();
             let mut c: Vec<i32> = counts.iter().collect();
             if let Some(first) = c.first_mut() {
@@ -1561,6 +1616,11 @@ impl PagesCtl {
         let sort = sort_from_index(l.get_sort());
         let folder = self.lib_folder;
         let seq = self.route_gen;
+        // İndirilenler sekmesi (filtre 4): kartlar yerine indirme listesi.
+        if l.get_filter() == 4 && folder.is_none() {
+            self.load_downloads_list();
+            return;
+        }
         if l.get_items().row_count() == 0 {
             l.set_status(0);
         }
@@ -1692,6 +1752,7 @@ impl PagesCtl {
         };
         d.set_kind(kind.into());
         d.set_has_art(false);
+        self.clear_dl_target();
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
         d.set_can_smart(false);
@@ -1767,6 +1828,65 @@ impl PagesCtl {
                 }
             }
         }
+        // İndirilmiş albüm / uzak liste: şarkı listesi yerel kayıttan gelir; çevrimdışıyken
+        // (ya da ağ hazır değilken) ağa hiç gidilmez, ağ hatasında da yerel liste açılır.
+        let dl_kind = match (page, PlaylistRoute::parse(id)) {
+            (Page::Album, _) => Some(CollectionKind::Album),
+            (Page::Playlist, Some(PlaylistRoute::Remote(_))) => Some(CollectionKind::Playlist),
+            _ => None,
+        };
+        if let Some(kind) = dl_kind {
+            let id = id.to_string();
+            self.store(move |st| {
+                let local = st.download_collection_detail(kind, &id);
+                post_pages(move |p| p.load_detail_net(seq, page, id, local));
+            });
+            return;
+        }
+        self.load_detail_net(seq, page, id.to_string(), None);
+    }
+
+    /// Ağdan yükleme; `local` indirilmiş koleksiyonun yerel kaydıdır (varsa).
+    fn load_detail_net(
+        &mut self,
+        seq: u64,
+        page: Page,
+        id: String,
+        local: Option<(String, Vec<Track>)>,
+    ) {
+        if seq != self.route_gen || self.route.0 != page {
+            return;
+        }
+        let eyebrow = if page == Page::Album {
+            "Albüm"
+        } else {
+            "Çalma listesi"
+        };
+        // Görünüm modeli Send değil: iş parçacığına ham kayıt gider, model UI'da kurulur.
+        let fallback = local.filter(|(_, t)| !t.is_empty());
+        if let Some((title, t)) = fallback.clone() {
+            let plan = detail_plan(self.dl.offline, self.meta.is_some(), self.detail_net_down);
+            if plan != DetailPlan::Net {
+                // Çevrimdışı bilinen ya da olası: yerel liste hemen açılır, ağ hatası beklenmez.
+                // Ağ hazır değilse `set_meta` gelince tam sayfa yüklenir (yalnız indirilen alt
+                // küme kalıcı olmasın); ağ hazırsa yanıt gelince tam görünümle değişir.
+                self.detail_waiting = self.meta.is_none();
+                self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                if plan == DetailPlan::LocalOnly {
+                    return;
+                }
+            } else {
+                // Durum henüz bilinmiyor (taze çevrimdışı açılış olabilir): ağ kısa sürede
+                // yanıt vermezse yerel liste açılır, yanıt gelince tam görünüm onu değiştirir.
+                slint::Timer::single_shot(DETAIL_LOCAL_AFTER, move || {
+                    with_pages(|p| {
+                        if p.route_gen == seq && p.route.0 == page && p.detail_net_done != seq {
+                            p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                        }
+                    });
+                });
+            }
+        }
         let Some(meta) = self.meta.clone() else {
             // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
             self.detail_waiting = true;
@@ -1783,7 +1903,6 @@ impl PagesCtl {
             return;
         };
         self.detail_waiting = false;
-        let id = id.to_string();
         meta.clone().spawn(async move {
             // Görünüm modeli (slint türleri, Send değil) UI iş parçacığında kurulur.
             let (yt, key) = (meta.yt.clone(), id.clone());
@@ -1798,6 +1917,8 @@ impl PagesCtl {
             .map_err(|e| e.to_string());
             post_pages(move |p| match res {
                 Ok(raw) => {
+                    p.detail_net_done = seq;
+                    p.detail_net_down = false;
                     let vm = match &raw {
                         RawDetail::Album(a) => album_vm(a),
                         RawDetail::Artist(a) => artist_vm(a),
@@ -1810,7 +1931,16 @@ impl PagesCtl {
                     }
                     p.detail_loaded(seq, page, vm);
                 }
-                Err(e) => p.detail_failed(seq, &e),
+                Err(e) => {
+                    p.detail_net_done = seq;
+                    p.detail_net_down = true;
+                    match fallback {
+                        Some((title, t)) => {
+                            p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                        }
+                        None => p.detail_failed(seq, &e),
+                    }
+                }
             });
         });
     }
@@ -1839,12 +1969,13 @@ impl PagesCtl {
         let d = ui.global::<DetailState>();
         let route = PlaylistRoute::parse(id);
         let local = matches!(route, Some(PlaylistRoute::Local(_))) && page == Page::Playlist;
-        let rows: Vec<TrackRow> = vm
+        let mut rows: Vec<TrackRow> = vm
             .tracks
             .iter()
             .enumerate()
             .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
             .collect();
+        self.decorate_rows(&mut rows);
         self.detail_source = Some(match page {
             Page::Album => QueueSource::Album(id.to_string()),
             Page::Artist => QueueSource::Artist(id.to_string()),
@@ -1940,6 +2071,7 @@ impl PagesCtl {
             self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
         }
         self.lists.insert("detail", vm.tracks);
+        self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
         self.detail_art_url = vm.art_url.clone();
         if !vm.art_url.is_empty() {
@@ -2442,7 +2574,8 @@ impl PagesCtl {
         };
         let liked = self.liked.contains(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
-        let entries = menu_entries(&track, liked, in_local);
+        let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
+        let entries = menu_entries(&track, liked, in_local, dl);
         let title = track.title.clone();
         self.open_menu(
             MenuCtx::Track {
@@ -2510,6 +2643,8 @@ impl PagesCtl {
                             AppCommand::AddLast(_) => Some("Sıraya eklendi"),
                             AppCommand::AddNext(_) => Some("Sıradaki şarkı olarak eklendi"),
                             AppCommand::StartRadio(_) => Some("Radyo hazırlanıyor"),
+                            AppCommand::DownloadTrack(_) => Some("İndirme başladı"),
+                            AppCommand::RemoveDownload(_) => Some("İndirilenlerden kaldırıldı"),
                             _ => None,
                         };
                         self.send(cmd);
@@ -2572,6 +2707,7 @@ impl PagesCtl {
                 }
             }
             MenuCtx::Card(card) => self.card_action(card, action, x, y),
+            MenuCtx::Download { target, tracks } => self.dl_menu_action(target, tracks, action),
         }
     }
 
@@ -3055,6 +3191,11 @@ impl PagesCtl {
                 self.answer_counter_consent(true);
                 return;
             }
+            DialogCtx::DeleteDownloads => {
+                self.dialog_close();
+                self.delete_all_downloads();
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -3086,6 +3227,7 @@ impl PagesCtl {
                 DialogCtx::ClearStats
                 | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
+                | DialogCtx::DeleteDownloads
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -3374,6 +3516,10 @@ impl PagesCtl {
                     self.load_library(&id);
                 }
             }
+            CoreEvent::DownloadChanged(_)
+            | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::DownloadCollectionsChanged
+            | CoreEvent::OfflineChanged(_) => self.dl_core_event(ev),
             _ => {}
         }
     }
@@ -3874,6 +4020,7 @@ fn wire(ui: &AppWindow) {
     // "Çal" karıştırmayı kapatır, "Karıştır" açar: kuyruk karıştırma kipi çekirdekte tek
     // durumdur (ayar olarak kaydedilmez), bu iki düğme bilerek onu belirler.
     d.on_play_all(|| with_pages(|p| p.play_all()));
+    d.on_dl_click(|x, y| with_pages(|p| p.dl_click(x, y)));
     d.on_shuffle_all(|| {
         with_pages(|p| {
             let n = p.lists.get("detail").map(|v| v.len()).unwrap_or(0);
@@ -4204,6 +4351,13 @@ fn wire(ui: &AppWindow) {
     });
     wire_game_settings(&st);
     st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
+    st.on_set_dl_quality(|i| with_pages(|p| p.set_dl_quality(i)));
+    st.on_delete_downloads(|| with_pages(|p| p.confirm_delete_downloads()));
+    st.on_open_downloads_folder(|| with_pages(|p| p.open_downloads_folder()));
+    let dls = ui.global::<crate::DownloadsState>();
+    dls.on_toggle_all(|| with_pages(|p| p.downloads_toggle_all()));
+    dls.on_open(|i| with_pages(|p| p.downloads_open(i)));
+    dls.on_remove(|i| with_pages(|p| p.downloads_remove(i)));
     st.on_reset_settings(|| {
         with_pages(|p| {
             p.open_dialog(
@@ -4272,4 +4426,20 @@ fn wire_game_settings(st: &SettingsState<'_>) {
             })
         })
     });
+}
+
+#[cfg(test)]
+mod detail_plan_tests {
+    use super::*;
+
+    #[test]
+    fn downloaded_collections_open_locally_without_waiting_for_a_network_failure() {
+        // Çevrimdışı bilinen ya da ağ hazır değil: yalnız yerel (ağ gelince yeniden yüklenir).
+        assert_eq!(detail_plan(true, true, false), DetailPlan::LocalOnly);
+        assert_eq!(detail_plan(false, false, false), DetailPlan::LocalOnly);
+        // Son ağ isteği hata verdiyse çevrimdışı olası: yerel hemen, ağ yanıtı gelirse tam görünüm.
+        assert_eq!(detail_plan(false, true, true), DetailPlan::LocalThenNet);
+        // Durum bilinmiyor: ağ önce (yerel geç kalırsa açılır).
+        assert_eq!(detail_plan(false, true, false), DetailPlan::Net);
+    }
 }

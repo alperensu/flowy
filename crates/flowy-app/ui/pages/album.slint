@@ -114,6 +114,20 @@ export component DetailHeader inherits Rectangle {
                     accessible-label: DetailState.smart-shuffle ? "Akıllı karıştırmayı kapat" : "Akıllı karıştırmayı aç";
                     clicked => { DetailState.toggle-smart-shuffle(); }
                 }
+                if DetailState.dl-visible: ActionButton {
+                    icon: DetailState.dl-state == 2 ? @image-url("../icons/circle-check.svg")
+                        : DetailState.dl-state == 3 ? @image-url("../icons/pause.svg")
+                        : DetailState.dl-state == 4 ? @image-url("../icons/circle-alert.svg")
+                        : @image-url("../icons/download.svg");
+                    // İniyorsa simge yerine ilerleme halkası.
+                    ring: DetailState.dl-state == 1 ? DetailState.dl-progress : -1;
+                    text: root.compact && (DetailState.dl-state == 0 || DetailState.dl-state == 2) ? "" : DetailState.dl-label;
+                    accessible-label: DetailState.dl-label;
+                    active: DetailState.dl-state == 2;
+                    // Metin değişince yandaki düğmeler kaymasın.
+                    min-width: root.compact ? 0px : 148px;
+                    clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
                 if DetailState.can-radio: ActionButton {
                     icon: @image-url("../icons/radio.svg");
                     text: root.compact ? "" : "Sanatçı radyosu";

@@ -4,6 +4,7 @@ import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
 import { ArtistLinks } from "artist_links.slint";
+import { ProgressRing } from "download.slint";
 
 // Sayfa başlığı (40 px) ve isteğe bağlı alt satır.
 export component PageTitle inherits VerticalLayout {
@@ -43,6 +44,8 @@ export component ActionButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> enabled: true;
     in property <bool> active: false;
+    // >= 0: simge yerine ilerleme halkası (0 = belirsiz dönüş). İndir düğmesi kullanır.
+    in property <float> ring: -1;
     callback clicked;
 
     height: 36px;
@@ -65,12 +68,22 @@ export component ActionButton inherits Rectangle {
         padding-right: root.text == "" ? 9px : Theme.sp-16;
         spacing: Theme.sp-8;
         alignment: center;
-        Image {
+        if root.ring < 0: Image {
             source: root.icon;
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
             colorize: root.primary ? Theme.bg : (root.active ? Theme.accent : Theme.text);
+        }
+        if root.ring >= 0: Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            ProgressRing {
+                progress: root.ring;
+                indeterminate: root.ring <= 0.001;
+                tint: root.primary ? Theme.bg : Theme.accent;
+            }
         }
         if root.text != "": Text {
             text: root.text;
@@ -604,11 +617,18 @@ export component TrackTableRow inherits Rectangle {
     property <bool> entered: root.index >= 12 || Motion.level == 0;
     opacity: root.entered ? 1 : 0;
     animate opacity { delay: root.index * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
+    // Çevrimdışı ve indirilmemiş: içerik soluk (tıklanabilir kalır: çalma denemesi bağlantıyı yoklar).
+    property <bool> dimmed: root.track.dimmed;
+    property <bool> tip-cond: root.dimmed && ta.has-hover;
+    property <bool> tip-on;
+    changed tip-cond => { if !root.tip-cond { root.tip-on = false; } }
     background: root.selected ? Theme.accent.transparentize(0.78)
         : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
-    accessible-label: root.track.title + ", " + root.track.artist;
+    accessible-label: root.track.title + ", " + root.track.artist
+        + (root.track.dl == 2 ? ", indirildi" : root.track.dl == 1 ? ", indiriliyor" : root.track.dl == 3 ? ", indirme duraklatıldı" : root.track.dl == 4 ? ", indirme hatası" : "")
+        + (root.dimmed ? ", çevrimdışı — indirilmedi" : "");
     accessible-checkable: root.selectable;
     accessible-checked: root.selected;
     accessible-action-default => {
@@ -657,6 +677,9 @@ export component TrackTableRow inherits Rectangle {
             }
         }
 
+    Rectangle {
+    opacity: root.dimmed ? 0.4 : 1;
+    animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: Theme.sp-8;
         padding-right: Theme.sp-12;
@@ -773,6 +796,43 @@ export component TrackTableRow inherits Rectangle {
             overflow: elide;
         }
 
+        // İndirme durumu: iniyor (halka), indirildi (onay), duraklatıldı, hata.
+        if root.track.dl != 0: Rectangle {
+            width: 16px;
+            accessible-role: none;
+            if root.track.dl == 1: ProgressRing {
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                thickness: 1.5px;
+                progress: root.track.dl-progress;
+                indeterminate: root.track.dl-progress <= 0.001;
+                tint: Theme.accent;
+            }
+            if root.track.dl == 2: Image {
+                source: @image-url("../icons/circle-check.svg");
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.accent;
+            }
+            if root.track.dl == 3: Image {
+                source: @image-url("../icons/pause.svg");
+                width: 14px;
+                height: 14px;
+                x: 1px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-2;
+            }
+            if root.track.dl == 4: Image {
+                source: @image-url("../icons/circle-alert.svg");
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                colorize: #e89a8c;
+            }
+        }
+
         Rectangle {
             width: 32px;
             if root.track.liked || root.hot: IconButton {
@@ -808,6 +868,32 @@ export component TrackTableRow inherits Rectangle {
             }
         }
     }
+    }
+    }
+
+    // Çevrimdışı ipucu: soluk satırın üzerinde bekleyince imlecin yanında çıkar.
+    Timer {
+        interval: 500ms;
+        running: root.tip-cond;
+        triggered => { root.tip-on = true; }
+    }
+    if root.tip-on && root.dimmed: Rectangle {
+        x: max(8px, min(ta.mouse-x + 14px, root.width - self.width - 8px));
+        y: (root.height - self.height) / 2;
+        width: tip-text.preferred-width + 20px;
+        height: 26px;
+        border-radius: 8px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        accessible-role: none;
+        tip-text := Text {
+            text: "Çevrimdışı — indirilmedi";
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 
     // Enter/Space çalar, Menü tuşu / Shift+F10 bağlam menüsü, oklar komşu satır, L beğenir.

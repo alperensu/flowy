@@ -972,7 +972,11 @@ impl Shell {
                     self.show_toast(msg);
                 }
             }
-            CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
+            // Satırlar, düğmeler ve kütüphane listesi sayfalarda (pages::controller) güncellenir.
+            CoreEvent::DownloadChanged(_)
+            | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::DownloadCollectionsChanged
+            | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
             CoreEvent::AudioSettings(s) => {
                 if let Some(ui) = self.ui.upgrade() {

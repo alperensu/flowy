@@ -1,0 +1,658 @@
+//! İndirme arayüzü: çekirdek olaylarını modellere yansıtır (yalnız etkilenen satırlar,
+//! `UiBatch` ile ~4/sn), İndir düğmesi ve menüsü, "İndirilenler" listesi, ayarlar ve
+//! çevrimdışı soluklaştırma. Saf mantık `pages::downloads`ta.
+//!
+//! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından çağrılır;
+//! `on_core_event` yolunda asla.
+
+use std::collections::{BTreeSet, HashSet};
+use std::time::Instant;
+
+use flowy_core::{AppCommand, CollectionKind, CoreEvent, DownloadState, QueueSource, track_key};
+use flowy_plugin_api::Track;
+use flowy_store::DOWNLOADS_QUALITY_KEY;
+use slint::{ComponentHandle, Image, Model, ModelRc, TimerMode};
+
+use super::{DialogCtx, MenuCtx, PagesCtl, post_pages, toast, vec_model, with_pages};
+use crate::pages::downloads::{
+    self, Bulk, ButtonClick, DL_ACTIVE, DlInfo, DlTracker, LibEntry, LibKind, UiBatch,
+    click_action, entry_vm, row_code, row_dimmed, usage_text,
+};
+use crate::{
+    DetailState, DownloadItem, DownloadsState, LibraryState, MenuEntry, Page, Pages, SettingsState,
+    TrackRow,
+};
+
+/// Başlıktaki İndir düğmesinin hedefi: açık albüm / liste / beğenilenler.
+#[derive(Debug, Clone)]
+pub(super) struct DlTarget {
+    pub kind: CollectionKind,
+    pub id: String,
+    pub title: String,
+}
+
+/// Menü eylemleri (kart 100.., liste seçici 200.., klasör 300..).
+const DL_PAUSE: i32 = 400;
+const DL_CANCEL: i32 = 401;
+const DL_REMOVE: i32 = 402;
+
+/// İndirme klasörü (ses önbelleği; indirilenler orada sabitlenir).
+const AUDIO_CACHE_DIR: &str = "audio-cache";
+
+/// Sayfa durumunda tutulan indirme alanları.
+#[derive(Default)]
+pub(super) struct DlState {
+    pub tracker: DlTracker,
+    pub batch: UiBatch,
+    pub timer: slint::Timer,
+    pub offline: bool,
+    pub target: Option<DlTarget>,
+    pub lib: Vec<LibEntry>,
+    pub lib_keys: std::collections::HashMap<String, Vec<usize>>,
+    pub lib_seq: u64,
+}
+
+fn is_active(s: Option<DownloadState>) -> bool {
+    matches!(s, Some(DownloadState::Queued | DownloadState::Downloading))
+}
+
+impl PagesCtl {
+    /// Açılışta kayıtlı indirmeleri izleyiciye yükler (olaylar yalnız değişimi bildirir).
+    pub(super) fn load_downloads(&self) {
+        self.store(|st| {
+            let rows: Vec<(String, DlInfo)> = st
+                .downloads_list()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| {
+                    (
+                        track_key(&r.track),
+                        DlInfo {
+                            state: r.state,
+                            bytes_done: r.bytes_done,
+                            bytes_total: r.bytes_total,
+                        },
+                    )
+                })
+                .collect();
+            let saver = st.get::<String>(DOWNLOADS_QUALITY_KEY).as_deref() == Some("saver");
+            post_pages(move |p| {
+                p.dl.tracker.seed(rows);
+                if let Some(ui) = p.ui() {
+                    ui.global::<SettingsState>()
+                        .set_dl_quality(if saver { 1 } else { 0 });
+                }
+                p.apply_dl_models(None);
+                p.refresh_dl_button();
+                p.refresh_dl_settings();
+                p.refresh_lib_view();
+            });
+        });
+    }
+
+    /// İndirme olayları ve çevrimdışı durumu (`on_core_event` içinden).
+    pub(super) fn dl_core_event(&mut self, ev: &CoreEvent) {
+        match ev {
+            CoreEvent::DownloadChanged(u) => {
+                self.dl.tracker.update(u);
+                self.dl_mark(&u.key);
+            }
+            CoreEvent::DownloadRemoved { key } => {
+                self.dl.tracker.remove(key);
+                self.dl_mark(key);
+            }
+            CoreEvent::DownloadCollectionsChanged => self.refresh_lib_view(),
+            CoreEvent::OfflineChanged(off) if self.dl.offline != *off => {
+                self.dl.offline = *off;
+                if let Some(ui) = self.ui() {
+                    ui.global::<Pages>().set_offline(*off);
+                }
+                self.apply_dl_models(None);
+            }
+            _ => {}
+        }
+    }
+
+    /// Anahtar değişti: arayüz yazımı en çok 250 ms'de bir, tek geçişte.
+    fn dl_mark(&mut self, key: &str) {
+        if let Some(delay) = self.dl.batch.mark(key, Instant::now()) {
+            self.dl.timer.start(TimerMode::SingleShot, delay, || {
+                with_pages(|p| p.dl_flush())
+            });
+        }
+    }
+
+    fn dl_flush(&mut self) {
+        let keys = self.dl.batch.flush(Instant::now());
+        if keys.is_empty() {
+            return;
+        }
+        let set: HashSet<String> = keys.into_iter().collect();
+        self.apply_dl_models(Some(&set));
+        self.refresh_dl_button();
+        self.refresh_lib_rows(&set);
+        self.refresh_dl_settings();
+    }
+
+    /// Satırın indirme alanları: (kod, ilerleme, soluk).
+    fn dl_fields(&self, key: &str) -> (i32, f32, bool) {
+        let st = self.dl.tracker.state(key);
+        let code = row_code(st);
+        let progress = if code == DL_ACTIVE {
+            self.dl
+                .tracker
+                .get(key)
+                .map(DlInfo::fraction)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        (code, progress, row_dimmed(self.dl.offline, st))
+    }
+
+    /// Yeni kurulan satırlara indirme alanlarını yazar.
+    pub(super) fn decorate_rows(&self, rows: &mut [TrackRow]) {
+        for r in rows {
+            let (dl, progress, dimmed) = self.dl_fields(&r.key);
+            r.dl = dl;
+            r.dl_progress = progress;
+            r.dimmed = dimmed;
+        }
+    }
+
+    /// Açık şarkı modellerinde yalnız `only` anahtarlı (hepsi: `None`) ve değişmiş satırları yazar.
+    fn apply_dl_models(&self, only: Option<&HashSet<String>>) {
+        let Some(ui) = self.ui() else { return };
+        let upd = |m: ModelRc<TrackRow>| {
+            for i in 0..m.row_count() {
+                let Some(mut r) = m.row_data(i) else { continue };
+                if only.is_some_and(|s| !s.contains(r.key.as_str())) {
+                    continue;
+                }
+                let (dl, progress, dimmed) = self.dl_fields(&r.key);
+                if r.dl != dl || r.dimmed != dimmed || (r.dl_progress - progress).abs() > 0.001 {
+                    r.dl = dl;
+                    r.dl_progress = progress;
+                    r.dimmed = dimmed;
+                    m.set_row_data(i, r);
+                }
+            }
+        };
+        upd(ui.global::<crate::SearchState>().get_tracks());
+        upd(ui.global::<DetailState>().get_tracks());
+    }
+
+    // --- Başlıktaki İndir düğmesi ---
+
+    /// Detay sayfası için hedefi kurar (albüm, liste, beğenilenler; sanatçıda yok).
+    pub(super) fn set_dl_target(&mut self, page: Page, id: &str, title: &str) {
+        self.dl.target = match (page, super::super::PlaylistRoute::parse(id)) {
+            (Page::Album, _) => Some(DlTarget {
+                kind: CollectionKind::Album,
+                id: id.to_string(),
+                title: title.to_string(),
+            }),
+            (Page::Playlist, Some(super::super::PlaylistRoute::Liked)) => Some(DlTarget {
+                kind: CollectionKind::Liked,
+                id: super::super::LIKED_ROUTE.to_string(),
+                title: title.to_string(),
+            }),
+            (Page::Playlist, Some(_)) => Some(DlTarget {
+                kind: CollectionKind::Playlist,
+                id: id.to_string(),
+                title: title.to_string(),
+            }),
+            _ => None,
+        };
+        self.refresh_dl_button();
+    }
+
+    pub(super) fn clear_dl_target(&mut self) {
+        self.dl.target = None;
+        self.refresh_dl_button();
+    }
+
+    fn detail_tracks(&self) -> Vec<Track> {
+        self.lists.get("detail").cloned().unwrap_or_default()
+    }
+
+    pub(super) fn refresh_dl_button(&self) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DetailState>();
+        let tracks = self.lists.get("detail");
+        let visible = self.dl.target.is_some()
+            && matches!(self.route.0, Page::Album | Page::Playlist)
+            && tracks.is_some_and(|t| !t.is_empty());
+        if d.get_dl_visible() != visible {
+            d.set_dl_visible(visible);
+        }
+        if !visible {
+            return;
+        }
+        let keys: Vec<String> = tracks.into_iter().flatten().map(track_key).collect();
+        let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
+        if d.get_dl_state() != vm.state.index() {
+            d.set_dl_state(vm.state.index());
+        }
+        if d.get_dl_label().as_str() != vm.label {
+            d.set_dl_label(vm.label.as_str().into());
+        }
+        if (d.get_dl_progress() - vm.progress).abs() > 0.001 {
+            d.set_dl_progress(vm.progress);
+        }
+    }
+
+    /// İndir düğmesine basıldı (`x`, `y`: iniyorken menünün açılacağı yer).
+    pub(super) fn dl_click(&mut self, x: f32, y: f32) {
+        let Some(target) = self.dl.target.clone() else {
+            return;
+        };
+        let tracks = self.detail_tracks();
+        let keys: Vec<String> = tracks.iter().map(track_key).collect();
+        let vm = self.dl.tracker.button(keys.iter().map(String::as_str));
+        match click_action(vm.state) {
+            ButtonClick::Download => {
+                self.send(AppCommand::DownloadCollection {
+                    kind: target.kind,
+                    id: target.id,
+                    title: target.title,
+                    tracks,
+                });
+                toast("İndirme başladı");
+            }
+            ButtonClick::Resume | ButtonClick::Retry => {
+                for t in &tracks {
+                    if matches!(
+                        self.dl.tracker.state(&track_key(t)),
+                        Some(DownloadState::Paused | DownloadState::Failed)
+                    ) {
+                        self.send_quiet(AppCommand::ResumeDownloads(Some(t.clone())));
+                    }
+                }
+            }
+            ButtonClick::Menu => {
+                let e =
+                    |label: &str, action: i32, icon: &str, group: i32, danger: bool| MenuEntry {
+                        label: label.into(),
+                        action,
+                        enabled: true,
+                        icon: icon.into(),
+                        group,
+                        danger,
+                    };
+                let mut entries = Vec::new();
+                if vm.state == downloads::ButtonState::Active {
+                    entries.push(e("Duraklat", DL_PAUSE, "pause", 0, false));
+                    entries.push(e("İptal", DL_CANCEL, "x", 0, false));
+                }
+                entries.push(e("İndirilenlerden kaldır", DL_REMOVE, "trash-2", 1, true));
+                let title = target.title.clone();
+                self.open_menu(MenuCtx::Download { target, tracks }, title, entries, x, y);
+            }
+        }
+    }
+
+    /// Başlık menüsü eylemi: koleksiyonun şarkıları üzerinde tek tek (`None` tüm indirmeleri
+    /// etkilerdi).
+    pub(super) fn dl_menu_action(&mut self, target: DlTarget, tracks: Vec<Track>, action: i32) {
+        match action {
+            DL_PAUSE => {
+                for t in &tracks {
+                    if is_active(self.dl.tracker.state(&track_key(t))) {
+                        self.send_quiet(AppCommand::PauseDownloads(Some(t.clone())));
+                    }
+                }
+            }
+            DL_CANCEL => {
+                for t in &tracks {
+                    if matches!(
+                        self.dl.tracker.state(&track_key(t)),
+                        Some(s) if s != DownloadState::Done
+                    ) {
+                        self.send_quiet(AppCommand::CancelDownload(t.clone()));
+                    }
+                }
+            }
+            DL_REMOVE => {
+                let (kind, id) = (target.kind, target.id);
+                self.store(move |st| {
+                    let exists = st.download_collection_exists(kind, &id);
+                    post_pages(move |p| {
+                        if exists {
+                            p.send_quiet(AppCommand::RemoveCollectionDownload { kind, id });
+                        } else {
+                            // Şarkılar tek tek indirilmişti: koleksiyon kaydı yok.
+                            for t in &tracks {
+                                if p.dl.tracker.get(&track_key(t)).is_some() {
+                                    p.send_quiet(AppCommand::RemoveDownload(t.clone()));
+                                }
+                            }
+                        }
+                        toast("İndirilenlerden kaldırıldı");
+                    });
+                });
+            }
+            _ => {}
+        }
+    }
+
+    // --- Kütüphane → İndirilenler ---
+
+    /// Kayıtlı koleksiyonları ve tek başına şarkıları okur, listeyi kurar.
+    pub(super) fn load_downloads_list(&mut self) {
+        self.dl.lib_seq += 1;
+        let seq = self.dl.lib_seq;
+        if let Some(ui) = self.ui() {
+            let d = ui.global::<DownloadsState>();
+            if d.get_items().row_count() == 0 {
+                d.set_status(0);
+            }
+        }
+        self.store(move |st| {
+            let rows = st.downloads_list().unwrap_or_default();
+            let colls = st.download_collections().unwrap_or_default();
+            let members = st.download_memberships().unwrap_or_default();
+            let entries = downloads::build_library(&rows, &colls, &members);
+            post_pages(move |p| {
+                if seq == p.dl.lib_seq {
+                    p.show_downloads_list(entries);
+                }
+            });
+        });
+    }
+
+    fn show_downloads_list(&mut self, entries: Vec<LibEntry>) {
+        let Some(ui) = self.ui() else { return };
+        let items: Vec<DownloadItem> = entries.iter().map(|e| self.download_item(e)).collect();
+        let mut keys: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (i, e) in entries.iter().enumerate() {
+            for k in &e.members {
+                keys.entry(k.clone()).or_default().push(i);
+            }
+        }
+        let d = ui.global::<DownloadsState>();
+        d.set_status(if items.is_empty() { 3 } else { 1 });
+        d.set_items(vec_model(items));
+        self.dl.lib = entries;
+        self.dl.lib_keys = keys;
+        self.refresh_lib_header();
+    }
+
+    fn download_item(&self, e: &LibEntry) -> DownloadItem {
+        let vm = entry_vm(e, &self.dl.tracker);
+        DownloadItem {
+            kind: e.kind_name().into(),
+            id: e.id.as_str().into(),
+            title: crate::pages::ui_text(&e.title),
+            subtitle: crate::pages::ui_text(&vm.subtitle),
+            state: vm.state.index(),
+            progress: vm.progress,
+            art: Image::default(),
+            art_url: e
+                .cover
+                .as_ref()
+                .map(crate::pages::row_art_url)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Toplam boyut ve "Tümünü duraklat/sürdür" (liste açıkken).
+    fn refresh_lib_header(&self) {
+        let Some(ui) = self.ui() else { return };
+        let d = ui.global::<DownloadsState>();
+        let (n, bytes) = self.dl.tracker.done_totals();
+        let text = usage_text(n, bytes);
+        if d.get_total_text().as_str() != text {
+            d.set_total_text(text.into());
+        }
+        let bulk = match self.dl.tracker.bulk() {
+            Bulk::None => 0,
+            Bulk::Pause => 1,
+            Bulk::Resume => 2,
+        };
+        if d.get_bulk() != bulk {
+            d.set_bulk(bulk);
+        }
+    }
+
+    fn lib_view_open(&self) -> bool {
+        self.route.0 == Page::Library
+            && self.ui().is_some_and(|ui| {
+                let l = ui.global::<LibraryState>();
+                l.get_filter() == 4 && !l.get_in_folder()
+            })
+    }
+
+    fn refresh_lib_view(&mut self) {
+        if self.lib_view_open() {
+            self.load_downloads_list();
+        }
+    }
+
+    /// Etkilenen liste satırlarını günceller; listede olmayan/kaybolan şarkı varsa yeniden yükler.
+    fn refresh_lib_rows(&mut self, keys: &HashSet<String>) {
+        if !self.lib_view_open() {
+            return;
+        }
+        let mut rows = BTreeSet::new();
+        let mut reload = false;
+        for k in keys {
+            let tracked = self.dl.tracker.get(k).is_some();
+            match self.dl.lib_keys.get(k) {
+                Some(v) => {
+                    reload |= !tracked;
+                    rows.extend(v.iter().copied());
+                }
+                None => reload |= tracked,
+            }
+        }
+        if reload {
+            self.load_downloads_list();
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let m = ui.global::<DownloadsState>().get_items();
+        for i in rows {
+            let (Some(e), Some(mut item)) = (self.dl.lib.get(i), m.row_data(i)) else {
+                continue;
+            };
+            let vm = entry_vm(e, &self.dl.tracker);
+            if item.state != vm.state.index()
+                || item.subtitle.as_str() != vm.subtitle
+                || (item.progress - vm.progress).abs() > 0.001
+            {
+                item.state = vm.state.index();
+                item.subtitle = crate::pages::ui_text(&vm.subtitle);
+                item.progress = vm.progress;
+                m.set_row_data(i, item);
+            }
+        }
+        self.refresh_lib_header();
+    }
+
+    /// Satıra basıldı: koleksiyon sayfası ya da şarkıyı çal.
+    pub(super) fn downloads_open(&mut self, i: i32) {
+        let Some(e) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.dl.lib.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        match e.kind {
+            LibKind::Collection(CollectionKind::Album) => self.navigate(Page::Album, &e.id),
+            LibKind::Collection(CollectionKind::Playlist) => self.navigate(Page::Playlist, &e.id),
+            LibKind::Collection(CollectionKind::Liked) => {
+                self.navigate(Page::Playlist, super::super::LIKED_ROUTE)
+            }
+            LibKind::Track => {
+                let songs: Vec<&LibEntry> = self
+                    .dl
+                    .lib
+                    .iter()
+                    .filter(|x| x.kind == LibKind::Track)
+                    .collect();
+                let start = songs.iter().position(|x| x.id == e.id).unwrap_or(0);
+                let tracks: Vec<Track> = songs.iter().filter_map(|x| x.track.clone()).collect();
+                if !tracks.is_empty() {
+                    self.send(AppCommand::PlayContext {
+                        tracks,
+                        start,
+                        source: QueueSource::Search,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Satırı indirilenlerden kaldırır.
+    pub(super) fn downloads_remove(&mut self, i: i32) {
+        let Some(e) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.dl.lib.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        match (e.kind, e.track) {
+            (LibKind::Collection(kind), _) => {
+                self.send(AppCommand::RemoveCollectionDownload { kind, id: e.id });
+            }
+            (LibKind::Track, Some(t)) => self.send(AppCommand::RemoveDownload(t)),
+            _ => {}
+        }
+        toast("İndirilenlerden kaldırıldı");
+    }
+
+    /// "Tümünü duraklat / sürdür".
+    pub(super) fn downloads_toggle_all(&mut self) {
+        match self.dl.tracker.bulk() {
+            Bulk::Pause => self.send(AppCommand::PauseDownloads(None)),
+            Bulk::Resume => self.send(AppCommand::ResumeDownloads(None)),
+            Bulk::None => {}
+        }
+    }
+
+    // --- Ayarlar → İndirmeler ---
+
+    pub(super) fn refresh_dl_settings(&self) {
+        if self.route.0 != Page::Settings {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SettingsState>();
+        let (n, bytes) = self.dl.tracker.done_totals();
+        let text = usage_text(n, bytes);
+        if s.get_dl_usage_text().as_str() != text {
+            s.set_dl_usage_text(text.into());
+        }
+        if let Some(dir) = self.downloads_dir() {
+            let d = dir.display().to_string();
+            if s.get_dl_folder().as_str() != d {
+                s.set_dl_folder(d.into());
+            }
+        }
+    }
+
+    fn downloads_dir(&self) -> Option<std::path::PathBuf> {
+        self.images_dir.parent().map(|p| p.join(AUDIO_CACHE_DIR))
+    }
+
+    pub(super) fn set_dl_quality(&mut self, i: i32) {
+        let saver = i == 1;
+        if let Some(ui) = self.ui() {
+            ui.global::<SettingsState>().set_dl_quality(i.clamp(0, 1));
+        }
+        self.persist(
+            DOWNLOADS_QUALITY_KEY,
+            if saver { "saver" } else { "best" }.to_string(),
+        );
+    }
+
+    pub(super) fn open_downloads_folder(&self) {
+        let opened = self
+            .downloads_dir()
+            .is_some_and(|d| crate::window::open_folder(&d));
+        if !opened {
+            toast("İndirme klasörü açılamadı");
+        }
+    }
+
+    pub(super) fn confirm_delete_downloads(&mut self) {
+        if !self.dl.tracker.is_empty() {
+            self.open_delete_downloads_dialog();
+            return;
+        }
+        // Şarkısı kalmamış koleksiyon kayıtları da silinecek içeriktir.
+        self.store(|st| {
+            let any = st.download_collections().is_ok_and(|c| !c.is_empty());
+            post_pages(move |p| {
+                if any {
+                    p.open_delete_downloads_dialog();
+                } else {
+                    toast("Silinecek indirme yok");
+                }
+            });
+        });
+    }
+
+    fn open_delete_downloads_dialog(&mut self) {
+        self.open_dialog(
+            DialogCtx::DeleteDownloads,
+            "İndirilenleri sil",
+            "Bütün indirilen şarkılar ve koleksiyonlar bu bilgisayardan silinir. Kütüphanen ve listelerin silinmez.",
+            false,
+            "",
+            "Sil",
+            true,
+        );
+    }
+
+    /// Tüm indirmeleri kaldırır: koleksiyonlar (şarkılarıyla) ve tek başına kalanlar.
+    pub(super) fn delete_all_downloads(&self) {
+        let Some(h) = self.handle.clone() else {
+            toast("Oynatıcı henüz hazır değil");
+            return;
+        };
+        // Silme komutları çekirdeğe gider: çalışan indirme durur, dosyalar ve kapaklar temizlenir.
+        self.store(move |st| {
+            for c in st.download_collections().unwrap_or_default() {
+                h.send(AppCommand::RemoveCollectionDownload {
+                    kind: c.kind,
+                    id: c.id,
+                });
+            }
+            for r in st.downloads_list().unwrap_or_default() {
+                h.send(AppCommand::RemoveDownload(r.track));
+            }
+            toast("İndirilenler siliniyor");
+        });
+    }
+}
+
+/// Kütüphane listesindeki kapaklar gelince (`apply_art`) modele yazar.
+pub(super) fn fill_download_art(ui: &crate::AppWindow, url: &str, img: &Image) {
+    let m: ModelRc<DownloadItem> = ui.global::<DownloadsState>().get_items();
+    for i in 0..m.row_count() {
+        if let Some(mut r) = m.row_data(i)
+            && r.art_url.as_str() == url
+        {
+            r.art = img.clone();
+            m.set_row_data(i, r);
+        }
+    }
+}
+
+/// Sayfa kapanınca kapakları bırakır.
+pub(super) fn strip_download_art(ui: &crate::AppWindow) {
+    let m: ModelRc<DownloadItem> = ui.global::<DownloadsState>().get_items();
+    for i in 0..m.row_count() {
+        if let Some(mut r) = m.row_data(i)
+            && r.art.size().width > 0
+        {
+            r.art = Image::default();
+            m.set_row_data(i, r);
+        }
+    }
+}

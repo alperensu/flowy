@@ -176,3 +176,20 @@ fn collections_queue_tracks_and_report_orphans() {
     );
     assert!(!s.download_collection_exists(CollectionKind::Playlist, "PL1"));
 }
+
+#[test]
+fn downloaded_collection_detail_reads_title_and_tracks_in_order_from_the_store() {
+    let (s, _) = clocked();
+    let a = [track("3"), track("1"), track("2")];
+    s.download_collection_add(CollectionKind::Album, "AL1", "Albüm", &a)
+        .unwrap();
+    let (title, tracks) = s
+        .download_collection_detail(CollectionKind::Album, "AL1")
+        .unwrap();
+    assert_eq!(title, "Albüm");
+    assert_eq!(tracks, a.to_vec());
+    assert!(
+        s.download_collection_detail(CollectionKind::Playlist, "AL1")
+            .is_none()
+    );
+}
