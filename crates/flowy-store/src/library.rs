@@ -124,6 +124,13 @@ impl Store {
         Ok(found.is_some())
     }
 
+    pub fn liked_count(&self) -> anyhow::Result<usize> {
+        let n: i64 = self
+            .conn()
+            .query_row("SELECT COUNT(*) FROM liked", [], |r| r.get(0))?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
     pub fn liked(&self) -> anyhow::Result<Vec<Track>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT json FROM liked ORDER BY seq DESC")?;
@@ -223,6 +230,18 @@ impl Store {
                 position: r.get(0)?,
                 track: track_from_json(r.get(1)?)?,
             })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The first `limit` tracks of a playlist in list order (cover mosaic).
+    pub fn playlist_head(&self, id: i64, limit: usize) -> anyhow::Result<Vec<Track>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![id, i64::try_from(limit)?], |r| {
+            track_from_json(r.get(0)?)
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

@@ -168,3 +168,23 @@ fn remove_first_of_many_keeps_order() {
         .collect();
     assert_eq!(ids, ["c", "d"]);
 }
+
+#[test]
+fn playlist_head_and_liked_count() {
+    let s = Store::open_in_memory().unwrap();
+    let id = s.create_playlist("Yol", None).unwrap();
+    s.add_to_playlist(id, &[track("a"), track("b"), track("c")])
+        .unwrap();
+    let head: Vec<_> = s
+        .playlist_head(id, 2)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(head, ["a", "b"]);
+    assert!(s.playlist_head(id, 0).unwrap().is_empty());
+    assert_eq!(s.liked_count().unwrap(), 0);
+    s.like(&track("a")).unwrap();
+    s.like(&track("b")).unwrap();
+    assert_eq!(s.liked_count().unwrap(), 2);
+}
