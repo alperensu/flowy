@@ -35,6 +35,8 @@ const FLUSH_MAX_TIME: Duration = Duration::from_secs(15);
 /// Üst üste bu kadar tekli ret ve hiç başarı yoksa sorun sistematiktir: sağlayıcı ertelenir.
 const SYSTEMATIC_REJECTS: u32 = 5;
 const SYSTEMATIC_DEFER_SECS: i64 = 3600;
+/// Anahtar deposu okunamayınca yeniden deneme aralığı.
+const CREDS_RETRY: Duration = Duration::from_secs(5);
 const CLEAR_DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,10 +170,12 @@ fn unix_now() -> i64 {
 }
 
 enum Msg {
-    NowPlaying(Box<NowPlaying>),
+    /// `at`: olayın GERÇEK zamanı (unix sn); `listened_at` işleme zamanından değil buradan gelir.
+    NowPlaying(Box<NowPlaying>, i64),
     Position {
         ms: u64,
         duration_ms: Option<u64>,
+        at: i64,
     },
     /// Ayar/kimlik bilgisi değişti: hemen yenile ve kuyruğu boşalt.
     Wake,
@@ -219,11 +223,11 @@ impl Integrations {
         let (done_tx, done) = unbounded::<()>();
         let (dtx, dh) = discord::spawn(connector, discord_state);
         // Anahtar deposu okumaları burada (başlatan iş parçacığında, bir kez) yapılır.
-        let mut engine = Engine::new(shared.clone(), Some(dtx));
+        let mut engine = Engine::new(shared.clone(), Some(dtx), rx);
         let _ = std::thread::Builder::new()
             .name("flowy-integrations".into())
             .spawn(move || {
-                engine.run(&rx);
+                engine.run();
                 drop(engine);
                 // Discord iş parçacığı etkinliği temizleyip çıkana kadar kısa bekle.
                 let (jtx, jrx) = mpsc::channel();
@@ -241,12 +245,15 @@ impl Integrations {
     pub fn feed(&self, ev: &CoreEvent) {
         match ev {
             CoreEvent::NowPlaying(np) => {
-                let _ = self.tx.send(Msg::NowPlaying(Box::new(np.clone())));
+                let _ = self
+                    .tx
+                    .send(Msg::NowPlaying(Box::new(np.clone()), unix_now()));
             }
             CoreEvent::Position { ms, duration_ms } => {
                 let _ = self.tx.send(Msg::Position {
                     ms: *ms,
                     duration_ms: *duration_ms,
+                    at: unix_now(),
                 });
             }
             _ => {}
@@ -467,7 +474,12 @@ pub(crate) struct Engine {
     settings: Settings,
     creds: Creds,
     settings_at: i64,
-    last_flush: i64,
+    next_flush_at: Instant,
+    defer_until: std::collections::HashMap<String, i64>,
+    rx: Receiver<Msg>,
+    /// Anahtar deposu okunamadı: kimlik bilgileri yeniden denenecek.
+    creds_retry_at: Option<Instant>,
+    creds_err: bool,
     net_pause_until: i64,
     cur: Option<Cur>,
     last_discord: Option<(String, Option<Activity>)>,
@@ -489,7 +501,11 @@ fn cover_of(t: &Track) -> Option<String> {
 }
 
 impl Engine {
-    fn new(sh: Arc<Shared>, discord: Option<mpsc::Sender<discord::Msg>>) -> Self {
+    fn new(
+        sh: Arc<Shared>,
+        discord: Option<mpsc::Sender<discord::Msg>>,
+        rx: Receiver<Msg>,
+    ) -> Self {
         let settings = read_settings(&sh.store);
         let mut e = Self {
             lb: Arc::new(ListenBrainz::new(sh.http.clone())),
@@ -499,7 +515,11 @@ impl Engine {
             settings,
             creds: Creds::default(),
             settings_at: 0,
-            last_flush: 0,
+            next_flush_at: Instant::now(),
+            defer_until: Default::default(),
+            rx,
+            creds_retry_at: None,
+            creds_err: false,
             net_pause_until: 0,
             cur: None,
             last_discord: None,
@@ -516,36 +536,60 @@ impl Engine {
         e
     }
 
-    /// Anahtar deposunu okur. Okuma HATASI geçicidir: önceki kimlik bilgileri korunur ve
-    /// hiçbir kuyruk satırı silinmez (silme yalnızca açık `clear_*`/hesap değişiminde).
+    /// Anahtar deposunu okur. Okuma HATASI geçicidir: önceki kimlik bilgileri korunur,
+    /// hiçbir satır silinmez ve birkaç sn sonra yeniden denenir. Kimlik doğrulanmış
+    /// (kullanıcı adı ayarda var) ve okuma başarılıysa, farklı hesaplara ait sahipsiz
+    /// satırlar temizlenir.
     fn load_creds(&mut self) {
         let sh = self.sh.clone();
-        if let Ok(t) = sh.secrets.get_checked(ACCOUNT_LISTENBRAINZ) {
-            self.creds.lb = t.map(|t| (t, sh.account(keys::LISTENBRAINZ_USER)));
+        let mut failed = false;
+        match sh.secrets.get_checked(ACCOUNT_LISTENBRAINZ) {
+            Ok(t) => {
+                let user = sh.account(keys::LISTENBRAINZ_USER);
+                if t.is_some() && !user.is_empty() {
+                    let _ = sh.store.scrobble_drop_other_accounts(PROVIDER_LB, &user);
+                }
+                self.creds.lb = t.map(|t| (t, user));
+            }
+            Err(_) => failed = true,
         }
         let key: String = sh.store.get(keys::LASTFM_API_KEY).unwrap_or_default();
         let secret = sh.secrets.get_checked(ACCOUNT_LASTFM_SECRET);
         let session = sh.secrets.get_checked(ACCOUNT_LASTFM_SESSION);
         if let (Ok(secret), Ok(session)) = (secret, session) {
             let key = key.trim().to_string();
+            let user = sh.account(keys::LASTFM_USER);
             self.creds.lf_key_present = !key.is_empty() && secret.is_some();
             self.creds.lf = match (self.creds.lf_key_present, secret, session) {
-                (true, Some(s), Some(sk)) => Some((key, s, sk, sh.account(keys::LASTFM_USER))),
+                (true, Some(s), Some(sk)) => {
+                    if !user.is_empty() {
+                        let _ = sh.store.scrobble_drop_other_accounts(PROVIDER_LF, &user);
+                    }
+                    Some((key, s, sk, user))
+                }
                 _ => None,
             };
+        } else {
+            failed = true;
         }
+        self.creds_err = failed;
+        self.creds_retry_at = failed.then(|| Instant::now() + CREDS_RETRY);
     }
 
-    fn run(&mut self, rx: &Receiver<Msg>) {
+    fn run(&mut self) {
         let now = unix_now();
         self.refresh_settings(now, true);
         self.flush_all(now);
         loop {
-            match rx.recv_timeout(TICK) {
-                Ok(Msg::NowPlaying(np)) => self.on_now_playing(&np, unix_now()),
-                Ok(Msg::Position { ms, duration_ms }) => {
-                    self.on_position(ms, duration_ms, unix_now())
-                }
+            // Mesajlar her zaman hemen işlenir; bekleme en çok TICK. Boşaltma yalnızca
+            // bekleyen mesaj yokken başlar ve bir mesaj gelince bir istekten sonra durur.
+            match self.rx.recv_timeout(TICK) {
+                Ok(Msg::NowPlaying(np, at)) => self.on_now_playing(&np, at),
+                Ok(Msg::Position {
+                    ms,
+                    duration_ms,
+                    at,
+                }) => self.on_position(ms, duration_ms, at),
                 Ok(Msg::Wake) => {
                     let now = unix_now();
                     self.load_creds();
@@ -578,7 +622,11 @@ impl Engine {
         if self.clear_at.is_some() {
             self.sync_discord(now);
         }
-        if now - self.last_flush >= FLUSH_EVERY_SECS {
+        if self.creds_err && self.creds_retry_at.is_some_and(|t| Instant::now() >= t) {
+            self.load_creds();
+        }
+        // Yalnızca bekleyen mesaj yoksa boşalt: olaylar boşaltmadan önce gelir.
+        if Instant::now() >= self.next_flush_at && self.rx.is_empty() {
             self.flush_all(now);
         }
     }
@@ -771,27 +819,38 @@ impl Engine {
         let Ok(payload) = serde_json::to_string(s) else {
             return;
         };
+        // Anahtar deposu okunamadıysa (geçici) dinleme yine de kuyruğa girer: sahibi
+        // ayardaki kullanıcı adıdır; kimlik bilgisi gelince gönderilir, kayıp yok.
+        let lb_acct = match &self.creds.lb {
+            Some((_, a)) => Some(a.clone()),
+            None if self.creds_err => Some(self.sh.account(keys::LISTENBRAINZ_USER)),
+            None => None,
+        };
         if self.settings.lb
-            && let Some((_, acct)) = &self.creds.lb
+            && let Some(acct) = lb_acct
         {
             let _ = self
                 .sh
                 .store
-                .scrobble_enqueue(PROVIDER_LB, acct, &payload, s.listened_at);
+                .scrobble_enqueue(PROVIDER_LB, &acct, &payload, s.listened_at);
         }
+        let lf_acct = match &self.creds.lf {
+            Some((_, _, _, a)) => Some(a.clone()),
+            None if self.creds_err => Some(self.sh.account(keys::LASTFM_USER)),
+            None => None,
+        };
         if self.settings.lf
-            && let Some((_, _, _, acct)) = &self.creds.lf
+            && let Some(acct) = lf_acct
         {
             let _ = self
                 .sh
                 .store
-                .scrobble_enqueue(PROVIDER_LF, acct, &payload, s.listened_at);
+                .scrobble_enqueue(PROVIDER_LF, &acct, &payload, s.listened_at);
         }
         self.flush_all(now);
     }
 
     pub(crate) fn flush_all(&mut self, now: i64) {
-        self.last_flush = now;
         self.req_left = FLUSH_MAX_REQUESTS;
         self.pass_deadline = Instant::now() + FLUSH_MAX_TIME;
         self.budget_hit = false;
@@ -822,10 +881,14 @@ impl Engine {
                 )
             });
         }
-        if self.budget_hit {
-            // Kalan kayıtlar için birkaç saniye sonra yeni tur.
-            self.last_flush = now - FLUSH_EVERY_SECS + 2;
-        }
+        // Sonraki tur, bu turun BİTİŞİNDEN itibaren hesaplanır: bütçe dolduysa ~2 sn sonra,
+        // aksi halde 30 sn sonra. Bu arada motor mesajları normal işler.
+        self.next_flush_at = Instant::now()
+            + if self.budget_hit {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_secs(FLUSH_EVERY_SECS as u64)
+            };
         self.publish();
     }
 
@@ -838,6 +901,9 @@ impl Engine {
         batch: usize,
         send: &dyn Fn(&[Scrobble]) -> Outcome,
     ) {
+        if self.defer_until.get(provider).is_some_and(|u| now < *u) {
+            return;
+        }
         self.pass_ok = 0;
         self.pass_rejects = 0;
         loop {
@@ -884,7 +950,10 @@ impl Engine {
         now: i64,
         send: &dyn Fn(&[Scrobble]) -> Outcome,
     ) -> Flow {
-        if self.req_left == 0 || Instant::now() >= self.pass_deadline {
+        // Tur bütçesi dolduysa ya da (en az bir istekten sonra) işlenecek mesaj bekliyorsa
+        // dur: olaylar boşaltmadan önce gelir.
+        let interrupted = self.req_left < FLUSH_MAX_REQUESTS && !self.rx.is_empty();
+        if self.req_left == 0 || interrupted || Instant::now() >= self.pass_deadline {
             self.budget_hit = true;
             return Flow::Stop;
         }
@@ -903,6 +972,7 @@ impl Engine {
                 let until = now + wait as i64;
                 let _ = self.sh.store.scrobble_mark_failed(ids, until);
                 let _ = self.sh.store.scrobble_defer_provider(provider, until);
+                self.defer_until.insert(provider.to_string(), until);
                 Flow::Stop
             }
             Outcome::AuthFailed => {
@@ -917,10 +987,10 @@ impl Engine {
                 self.pass_rejects += 1;
                 if self.pass_rejects >= SYSTEMATIC_REJECTS && self.pass_ok == 0 {
                     // Her şey reddediliyorsa kuyruk eritilmez; sağlayıcı ertelenir.
-                    let _ = self
-                        .sh
-                        .store
-                        .scrobble_defer_provider(provider, now + SYSTEMATIC_DEFER_SECS);
+                    // Yalnızca bellekte: satır silinmez, yeni dinlemeler kuyruğa girmeye
+                    // devam eder ama süre dolana kadar gönderilmez.
+                    self.defer_until
+                        .insert(provider.to_string(), now + SYSTEMATIC_DEFER_SECS);
                     return Flow::Stop;
                 }
                 Flow::Continue
@@ -1052,7 +1122,8 @@ mod tests {
             discord: Default::default(),
             cached: Mutex::new(None),
         });
-        let mut e = Engine::new(sh.clone(), None);
+        let (_tx, rx) = unbounded::<Msg>();
+        let mut e = Engine::new(sh.clone(), None, rx);
         e.lb = Arc::new(ListenBrainz::new(http).without_pacing());
         e.debounce = Duration::ZERO;
         (e, sh)
@@ -1317,6 +1388,8 @@ mod tests {
         assert_eq!(http.count(), FLUSH_MAX_REQUESTS);
         assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 1000 - 15 * 50);
         // Scheduled to continue within a couple of seconds, not after 30 s.
+        assert!(e.next_flush_at <= Instant::now() + Duration::from_secs(3));
+        e.next_flush_at = Instant::now();
         e.tick(102);
         assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
     }
@@ -1333,12 +1406,146 @@ mod tests {
         // Stopped after a handful of drops; most of the queue survives and is deferred.
         let left = sh.store.scrobble_pending(PROVIDER_LB);
         assert!(left >= 40, "kuyruk eritildi: {left}");
-        assert!(
-            sh.store
-                .scrobble_due(PROVIDER_LB, &lb_acct(), 101, 50)
-                .unwrap()
-                .is_empty()
+        // During the deferral new listens are only queued, nothing is sent or deleted.
+        let count = http.count();
+        queue_n(&sh, 3);
+        e.flush_all(101);
+        assert_eq!(http.count(), count);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), left + 3);
+        assert!(e.defer_until.get(PROVIDER_LB).is_some_and(|u| *u > 101));
+    }
+
+    #[test]
+    fn pending_message_interrupts_flush_after_one_request() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), true);
+        let (tx, rx) = unbounded::<Msg>();
+        e.rx = rx;
+        queue_n(&sh, 1000);
+        tx.send(Msg::Wake).unwrap();
+        e.flush_all(100);
+        assert_eq!(http.count(), 1);
+        assert!(e.budget_hit);
+        // The next pass is scheduled shortly, measured from the pass end.
+        assert!(e.next_flush_at <= Instant::now() + Duration::from_secs(3));
+        // And tick does not flush while a message is pending.
+        e.next_flush_at = Instant::now();
+        e.tick(101);
+        assert_eq!(http.count(), 1);
+    }
+
+    struct SlowHttp(Arc<MockHttp>);
+    impl HttpClient for SlowHttp {
+        fn send(
+            &self,
+            r: &crate::http::HttpRequest,
+        ) -> Result<crate::http::HttpResponse, crate::http::HttpError> {
+            std::thread::sleep(Duration::from_millis(40));
+            self.0.send(r)
+        }
+    }
+
+    #[test]
+    fn now_playing_is_handled_quickly_during_long_backlog() {
+        let mock = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(mock.clone(), true);
+        let slow: Arc<dyn HttpClient> = Arc::new(SlowHttp(mock.clone()));
+        e.lb = Arc::new(ListenBrainz::new(slow).without_pacing());
+        queue_n(&sh, 5000);
+        let (tx, rx) = unbounded::<Msg>();
+        e.rx = rx;
+        let h = std::thread::spawn(move || e.run());
+        std::thread::sleep(Duration::from_millis(100));
+        let t0 = Instant::now();
+        let np = np(
+            Some(track("z", Some(200_000))),
+            PlaybackState::Playing,
+            false,
         );
+        tx.send(Msg::NowPlaying(Box::new(np), unix_now())).unwrap();
+        let mut seen = false;
+        while t0.elapsed() < Duration::from_secs(1) {
+            let n = mock.count();
+            seen = (0..n).any(|i| json_body(mock.req(i)).contains("playing_now"));
+            if seen {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        tx.send(Msg::Shutdown).unwrap();
+        h.join().unwrap();
+        assert!(seen, "NowPlaying 1 sn içinde işlenmedi");
+    }
+
+    #[test]
+    fn startup_keyring_error_queues_under_pending_owner_and_recovers() {
+        let http = Arc::new(MockHttp::default());
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::LISTENBRAINZ_ENABLED, &true).unwrap();
+        store
+            .set(keys::LISTENBRAINZ_USER, &"ali".to_string())
+            .unwrap();
+        let mk = |secrets: Arc<dyn SecretStore>| {
+            Arc::new(Shared {
+                store: store.clone(),
+                http: http.clone(),
+                secrets,
+                flags: Mutex::default(),
+                discord: Default::default(),
+                cached: Mutex::new(None),
+            })
+        };
+        let (_tx, rx) = unbounded::<Msg>();
+        let mut e = Engine::new(
+            mk(Arc::new(FailingSecrets(MemorySecrets::default()))),
+            None,
+            rx,
+        );
+        e.lb = Arc::new(ListenBrainz::new(http.clone()).without_pacing());
+        assert!(e.creds_err && e.creds.lb.is_none());
+        let s = Scrobble {
+            track: ScrobbleTrack {
+                title: "T".into(),
+                artists: vec!["A".into()],
+                album: None,
+                duration_ms: None,
+            },
+            listened_at: 7,
+        };
+        e.enqueue(&s, 10);
+        assert_eq!(store.scrobble_pending(PROVIDER_LB), 1);
+        assert_eq!(http.count(), 0);
+        // Keyring recovers: identity loads, the queued listen is sent, nothing lost.
+        let good = Arc::new(MemorySecrets::default());
+        good.set(ACCOUNT_LISTENBRAINZ, "TOKEN").unwrap();
+        e.sh = mk(good);
+        e.load_creds();
+        assert!(!e.creds_err);
+        e.flush_all(11);
+        assert_eq!(http.count(), 1);
+        assert_eq!(store.scrobble_pending(PROVIDER_LB), 0);
+    }
+
+    #[test]
+    fn orphan_rows_are_dropped_only_with_a_confirmed_user() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http, true);
+        sh.store.scrobble_enqueue(PROVIDER_LB, "", "{}", 1).unwrap();
+        sh.store
+            .scrobble_enqueue(PROVIDER_LB, "bob", "{}", 2)
+            .unwrap();
+        queue_n(&sh, 1);
+        e.load_creds();
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 1);
+        // No confirmed user: nothing is deleted.
+        sh.store
+            .set(keys::LISTENBRAINZ_USER, &String::new())
+            .unwrap();
+        sh.store
+            .scrobble_enqueue(PROVIDER_LB, "bob", "{}", 2)
+            .unwrap();
+        e.load_creds();
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 2);
     }
 
     #[test]

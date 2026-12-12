@@ -85,7 +85,11 @@ Kalıcı ret (400) alan grup ikiye bölünerek bulunur, yalnızca kötü kayıt 
 sadece sağlayıcı adı yazılır; tek kötü kayıtta ~2·log2 n istek, en kötü durumda 2n-1).
 Bir boşaltma turu en çok 15 istek / 15 sn sürer, kalanı birkaç sn sonraki tura kalır
 (Discord ve olaylar bloklanmaz). Üst üste 5 ret ve hiç başarı yoksa sağlayıcı 1 saat
-ertelenir, kuyruk eritilmez.
+ertelenir (bellekte; satır silinmez, yeni dinlemeler kuyruğa girmeye devam eder).
+Boşaltma, bekleyen bir mesaj varsa bir istekten sonra durur; sonraki tur turun bitişinden
+~2 sn (bütçe dolduysa) ya da 30 sn sonradır. `listened_at` olayın gerçek zamanından gelir.
+Anahtar deposu okunamazsa dinlemeler ayardaki kullanıcı adı altında kuyruğa girer ve 5 sn'de
+bir yeniden denenir.
 
 ListenBrainz hız sınırı: istekler arası en az 1 sn; `X-RateLimit-Remaining: 0` ve 429'da
 `X-RateLimit-Reset-In`/`Retry-After` uygulanır (10 sn'den uzun beklemeler uyumadan ertelenir).
