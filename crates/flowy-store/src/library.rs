@@ -284,7 +284,7 @@ impl Store {
     ) -> anyhow::Result<()> {
         let now = self.now();
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for PlaylistEntry { position, track } in entries {
             tx.execute(
                 "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)

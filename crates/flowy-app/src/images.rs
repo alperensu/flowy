@@ -219,6 +219,12 @@ pub fn light_cover(img: &RgbaImage, fetch_px: u32, corner_px: u32) -> RgbaImage 
     square
 }
 
+/// Kırpmadan sonra `target` karelik kenar çıksın diye önbellekten istenecek uzun kenar:
+/// 16:9'a kadar kapaklar için `target * 16/9`, en çok istek boyutu.
+pub fn cover_fetch_px(target: u32, requested: u32) -> u32 {
+    (target * 16).div_ceil(9).min(requested).max(target)
+}
+
 /// Dört köşeyi `radius` pikselle (kenar yumuşatmalı) saydamlaştırır.
 pub fn round_corners(img: &mut RgbaImage, radius: u32) {
     let (w, h) = img.dimensions();
@@ -456,9 +462,11 @@ fn run_thumbs(
         } else {
             let scale = scale_milli.load(Ordering::Relaxed) as f32 / 1000.0;
             let plan = plan_art(job.px, scale, light);
-            // Köşeli planda önbellekten istenen boyutta alınır; kırpma sonrası hedefe iner.
+            // Köşeli planda kırpma kare kenarı hedefe yetsin diye 16:9'a kadar geniş kapak
+            // için uzun kenar hedefin 16/9 katı alınır (istek boyutunu aşmaz): 1x satır 64 px
+            // (72 yerine, ~%21 az piksel), kart 160 px (zaten tavan).
             let fetch = if plan.corner_px > 0 {
-                job.px
+                cover_fetch_px(plan.fetch_px, job.px)
             } else {
                 plan.fetch_px
             };
@@ -538,6 +546,13 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_fetch_covers_16_9_without_exceeding_request() {
+        assert_eq!(cover_fetch_px(36, 72), 64);
+        assert_eq!(cover_fetch_px(152, 160), 160);
+        assert_eq!(cover_fetch_px(72, 72), 72);
+    }
 
     #[test]
     fn light_cover_crops_before_scaling_to_target() {

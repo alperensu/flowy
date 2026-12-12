@@ -102,6 +102,8 @@ fn clip(s: &str) -> String {
 /// Flowy sürüm sayfası (her etkinlikteki ilk düğme).
 pub const DOWNLOAD_URL: &str = "https://github.com/alperensu/flowy/releases/latest";
 
+const WATCH_PREFIX: &str = "https://music.youtube.com/watch?v=";
+
 /// YouTube Music parçası için dinleme adresi; kimlik 11 karakterlik video kimliği değilse `None`.
 pub fn watch_url(provider: &str, id: &str) -> Option<String> {
     (provider == "ytmusic"
@@ -109,19 +111,26 @@ pub fn watch_url(provider: &str, id: &str) -> Option<String> {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-    .then(|| format!("https://music.youtube.com/watch?v={id}"))
+    .then(|| format!("{WATCH_PREFIX}{id}"))
 }
 
 pub fn activity_json(a: &Activity) -> Value {
     let mut act = json!({
         "type": 2,
-        // Üye listesinde uygulama adı yerine şarkı adı (0 ad, 1 durum, 2 ayrıntı).
-        "status_display_type": 2,
         "details": clip(&a.title),
     });
+    // Üye listesinde uygulama adı yerine şarkı adı (0 ad, 1 durum, 2 ayrıntı); başlık boşsa
+    // (yer tutucu boşluklar) uygulama adı kalır.
+    if !a.title.trim().is_empty() {
+        act["status_display_type"] = json!(2);
+    }
     // En çok 2 düğme, etiket en çok 32 karakter. Başkaları görür; sahibi kendi düğmesini görmez.
     let mut buttons = vec![json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL })];
-    if let Some(u) = a.watch_url.as_deref().filter(|u| u.starts_with("https://")) {
+    if let Some(u) = a
+        .watch_url
+        .as_deref()
+        .filter(|u| u.starts_with(WATCH_PREFIX))
+    {
         buttons.push(json!({ "label": "Şarkıyı dinle", "url": u }));
     }
     act["buttons"] = json!(buttons);
@@ -655,8 +664,12 @@ mod tests {
             assert!(x["label"].as_str().unwrap().chars().count() <= 32);
         }
         let mut a = act();
+        a.watch_url = Some("https://evil.example/watch?v=dQw4w9WgXcQ".into());
+        assert_eq!(activity_json(&a)["buttons"].as_array().unwrap().len(), 1);
         a.watch_url = None;
         assert_eq!(activity_json(&a)["buttons"].as_array().unwrap().len(), 1);
+        a.title = "  ".into();
+        assert!(activity_json(&a).get("status_display_type").is_none());
     }
 
     #[test]

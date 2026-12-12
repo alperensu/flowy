@@ -234,6 +234,12 @@ impl Store {
                 params![yt_id, now],
             )?;
         }
+        // A playlist that lost its link keeps no memory of deleted tracks.
+        tx.execute(
+            "DELETE FROM yt_playlist_removed
+             WHERE playlist_id NOT IN (SELECT playlist_id FROM yt_playlist_map)",
+            [],
+        )?;
         tx.commit()?;
         Ok(merge)
     }
@@ -501,6 +507,32 @@ mod tests {
         // Re-adding "3" by hand: the next transfer treats it as present.
         st.add_to_playlist(id, &[track("3")]).unwrap();
         assert_eq!(n(&st), 0);
+    }
+
+    #[test]
+    fn unlinked_playlist_forgets_removed_tracks() {
+        let st = Store::open_in_memory().unwrap();
+        let a = st
+            .merge_yt_playlist("PL1", "A", 300, &[track("1"), track("2")], true)
+            .unwrap()
+            .playlist_id;
+        st.remove_from_playlist(a, 0).unwrap();
+        let count = |st: &Store| -> i64 {
+            st.conn()
+                .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(&st), 1);
+        // PL1 is re-linked to another local playlist: the old link is gone.
+        let b = st.create_playlist("B", None).unwrap();
+        let tx_conn = st.conn();
+        tx_conn
+            .execute("UPDATE yt_playlist_map SET playlist_id = ?1", [b])
+            .unwrap();
+        drop(tx_conn);
+        st.merge_yt_playlist("PL1", "B", 300, &[track("3")], true)
+            .unwrap();
+        assert_eq!(count(&st), 0);
     }
 
     #[test]
