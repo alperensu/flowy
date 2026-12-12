@@ -82,6 +82,12 @@ pub enum AppCommand {
     /// context and stays on across contexts until the user changes it; turning it off removes
     /// the recommendations that have not played yet. (`SetShuffle` keeps the smart choice.)
     SetShuffleMode(crate::smart::ShuffleMode),
+    /// The shuffle button / Ctrl+S: steps off -> shuffle -> smart shuffle -> off from the core's
+    /// own current mode (`smart_allowed` false skips the smart step), so rapid clicks cannot
+    /// both read the same stale mode.
+    CycleShuffle {
+        smart_allowed: bool,
+    },
     /// Adds a recommendation from the displayed queue revision to its local playlist.
     AcceptRecommendation {
         revision: u64,

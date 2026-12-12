@@ -213,8 +213,12 @@ component QueueRow inherits Rectangle {
                         overflow: elide;
                     }
                     HorizontalLayout {
+                        // Rozet içerik genişliğinde kalır; boşluk rozetle sanatçı arasında değil,
+                        // sanatçının sağında oluşur (her satırda aynı aralık).
+                        alignment: start;
                         spacing: Theme.sp-4;
                         if root.item.recommended: Text {
+                            horizontal-stretch: 0;
                             text: "✦ Öneri";
                             font-size: Theme.fs-12;
                             font-weight: 600;

@@ -499,3 +499,86 @@ fn context_keys_and_seeds_ignore_recommendations() {
     assert_eq!(seeds.len(), 3);
     assert!(!seeds.contains(&"rec0".to_string()));
 }
+
+#[test]
+fn recommendations_count_manual_tracks_as_part_of_the_playing_order() {
+    // One track opened, a long queue built by hand: the recommendations still arrive.
+    let mut q = Queue::with_seed(3);
+    q.set_context(vec![track("solo")], 0, QueueSource::Single);
+    q.set_shuffle(true, &HashSet::new());
+    q.set_smart(true);
+    for i in 0..9 {
+        q.add_last(track(&format!("m{i}")));
+    }
+    let mut p = pool(6);
+    let placed = q.place_recommendations(&mut p);
+    assert_eq!(placed, 3);
+    let flags = q.upcoming_recommended();
+    let at: Vec<usize> = flags
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| **r)
+        .map(|(i, _)| i)
+        .collect();
+    // solo(cur) m0 m1 R m2 m3 m4 R m5 m6 m7 R m8
+    assert_eq!(at, [2, 6, 10], "{flags:?}");
+    // The manual tracks keep their order; recommendations play in place.
+    let up = ids(&q.upcoming());
+    assert_eq!(&up[..3], ["m0", "m1", "rec0"]);
+    let mut seen = vec![];
+    while let Some(t) = q.next() {
+        seen.push(t.id.clone());
+    }
+    assert_eq!(seen.len(), 12);
+    assert!(seen.contains(&"rec2".to_string()));
+}
+
+#[test]
+fn a_manually_queued_track_is_never_recommended_again() {
+    let mut q = smart_queue(9);
+    q.add_next(track("rec1"));
+    let mut p = pool(4);
+    assert!(q.context_keys().contains("fake:rec1"));
+    q.place_recommendations(&mut p);
+    let up = ids(&q.upcoming());
+    assert_eq!(up.iter().filter(|i| *i == "rec1").count(), 1, "{up:?}");
+}
+
+#[test]
+fn smart_off_while_a_recommendation_plays_continues_the_original_order() {
+    let mut q = Queue::with_seed(5);
+    ctx(&mut q, 9, 0);
+    q.set_shuffle(true, &HashSet::new());
+    q.set_smart(true);
+    let mut p = pool(6);
+    q.place_recommendations(&mut p);
+    q.next();
+    q.next();
+    q.next();
+    assert!(q.current_recommended());
+    // The playlist track played right before the recommendation.
+    let last_played = q.clone().prev().expect("history").id;
+    let n: usize = last_played[1..].parse().unwrap();
+    q.set_smart(false);
+    q.set_shuffle(false, &HashSet::new());
+    // Plain order again: it continues after that track, not from the start of the list.
+    let up = ids(&q.upcoming());
+    let expected: Vec<String> = (n + 1..9).map(|i| format!("t{i}")).collect();
+    assert_eq!(up, expected);
+    assert_eq!(q.current().unwrap().id, "rec0");
+}
+
+#[test]
+fn a_restored_shuffled_queue_keeps_its_saved_order() {
+    let mut q = Queue::with_seed(9);
+    q.set_shuffle(true, &HashSet::new());
+    // Flag on, empty queue: nothing to shuffle yet.
+    q.set_shuffle_flag(false);
+    ctx(&mut q, 8, 0);
+    q.set_shuffle_flag(true);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["t1", "t2", "t3", "t4", "t5", "t6", "t7"]
+    );
+    assert!(q.shuffle());
+}

@@ -22,10 +22,13 @@ struct Rig {
 }
 
 fn rig_with(audio: Arc<FakeAudio>) -> Rig {
+    rig_with_store(audio, Store::open_in_memory().unwrap())
+}
+
+fn rig_with_store(audio: Arc<FakeAudio>, store: Store) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
     sink.set_auto_ack(Some(player.clone()));
-    let store = Store::open_in_memory().unwrap();
     let (handle, events) = Controller::new_with_sink(
         Arc::new(FakeMeta),
         audio.clone(),
@@ -2064,4 +2067,129 @@ fn listening_to_a_recommendation_counts_in_the_history() {
     });
     let played = r.store.played_since(0).unwrap();
     assert!(played.contains(&format!("fake:{}", rec.id)), "{played:?}");
+}
+
+// ---- shuffle mode persistence ----------------------------------------------------------
+
+fn saved_mode_store(mode: u8) -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store.set(flowy_store::keys::SHUFFLE_MODE, &mode).unwrap();
+    store
+}
+
+#[test]
+fn the_saved_shuffle_mode_is_shown_at_launch_before_anything_plays() {
+    for (saved, shuffle, smart) in [(0u8, false, false), (1, true, false), (2, true, true)] {
+        let r = rig_with_store(FakeAudio::new(), saved_mode_store(saved));
+        r.wait_event(
+            "the saved mode",
+            |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle == shuffle && n.smart == smart),
+        );
+    }
+}
+
+#[test]
+fn a_saved_smart_mode_falls_back_to_shuffle_when_the_smart_step_is_off() {
+    let store = saved_mode_store(2);
+    store.set(flowy_store::keys::SMART_SHUFFLE, &false).unwrap();
+    let r = rig_with_store(FakeAudio::new(), store);
+    r.wait_event(
+        "plain shuffle",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle && !n.smart),
+    );
+}
+
+#[test]
+fn choosing_a_shuffle_mode_saves_it() {
+    let r = rig();
+    for (mode, saved) in [
+        (flowy_core::ShuffleMode::Smart, 2u8),
+        (flowy_core::ShuffleMode::Shuffle, 1),
+        (flowy_core::ShuffleMode::Off, 0),
+    ] {
+        r.handle.send(AppCommand::SetShuffleMode(mode));
+        r.wait_event(
+            "the mode",
+            |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle == mode.shuffle() && n.smart == mode.smart()),
+        );
+        assert_eq!(
+            r.store.get::<u8>(flowy_store::keys::SHUFFLE_MODE),
+            Some(saved)
+        );
+    }
+}
+
+#[test]
+fn a_restored_queue_is_not_shuffled_again_at_startup() {
+    let r = rig_with_store(FakeAudio::new(), saved_mode_store(1));
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+            .into_iter()
+            .map(track)
+            .collect(),
+        start: 0,
+        source: QueueSource::Album("al".into()),
+        position_ms: 0,
+    });
+    let e = r.wait_event(
+        "restored queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if !tracks.is_empty()),
+    );
+    let CoreEvent::QueueChanged { tracks, .. } = e else {
+        unreachable!()
+    };
+    let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    // Shuffle is still on for what the user plays next.
+    r.wait_event(
+        "shuffle still on",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle && n.track.is_some()),
+    );
+}
+
+#[test]
+fn playing_a_new_context_keeps_the_chosen_shuffle_mode() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    r.play(&["a", "b", "c", "d"]);
+    r.wait_event(
+        "still smart",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.is_some() && n.shuffle && n.smart),
+    );
+}
+
+#[test]
+fn quick_cycle_commands_each_take_one_step() {
+    let r = rig();
+    for _ in 0..3 {
+        r.handle.send(AppCommand::CycleShuffle {
+            smart_allowed: true,
+        });
+    }
+    let mut modes = Vec::new();
+    while modes.len() < 3 {
+        if let CoreEvent::NowPlaying(n) =
+            r.wait_event("a mode change", |e| matches!(e, CoreEvent::NowPlaying(_)))
+        {
+            modes.push((n.shuffle, n.smart));
+        }
+    }
+    assert_eq!(modes, [(true, false), (true, true), (false, false)]);
+    // Without the smart step, shuffle goes straight back to off.
+    r.handle.send(AppCommand::CycleShuffle {
+        smart_allowed: false,
+    });
+    r.handle.send(AppCommand::CycleShuffle {
+        smart_allowed: false,
+    });
+    let mut modes = Vec::new();
+    while modes.len() < 2 {
+        if let CoreEvent::NowPlaying(n) =
+            r.wait_event("a mode change", |e| matches!(e, CoreEvent::NowPlaying(_)))
+        {
+            modes.push((n.shuffle, n.smart));
+        }
+    }
+    assert_eq!(modes, [(true, false), (false, false)]);
 }

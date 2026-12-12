@@ -890,14 +890,11 @@ impl Shell {
 
     /// Karıştır düğmesi ve Ctrl+S: Kapalı → Karıştır → Akıllı karıştır → Kapalı.
     pub fn toggle_shuffle(&self) {
-        let cur = self.state(|s| s.get_now().shuffle_mode).unwrap_or_default();
         let smart_allowed = self
             .ui
             .upgrade()
             .is_none_or(|ui| ui.global::<crate::SettingsState>().get_smart_shuffle());
-        self.send(AppCommand::SetShuffleMode(
-            ShuffleMode::from_index(cur).next(smart_allowed),
-        ));
+        self.send(AppCommand::CycleShuffle { smart_allowed });
     }
 
     pub fn seek(&mut self, ms: i32) {

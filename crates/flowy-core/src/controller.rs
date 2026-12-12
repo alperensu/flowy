@@ -594,6 +594,7 @@ impl Controller {
         };
         let mut core = core;
         core.restore_audio_settings();
+        core.restore_shuffle_mode();
         (
             Wiring {
                 core,
@@ -631,6 +632,7 @@ impl Wiring {
                 .then(|| *core.offline_since.borrow())
                 .flatten()
                 .map(|t| tokio::time::Instant::from_std(t + OFFLINE_RECHECK));
+            let rec_retry = core.rec_retry_at.map(tokio::time::Instant::from_std);
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -657,7 +659,24 @@ impl Wiring {
                         Some(d) => tokio::time::sleep_until(d).await,
                         None => std::future::pending::<()>().await,
                     }
-                }, if offline_end.is_some() => core.sync_offline(),
+                }, if offline_end.is_some() => {
+                    core.sync_offline();
+                    // The connection may be back: a smart-shuffle batch that was waiting can go.
+                    if !core.known_offline() {
+                        core.smart_refill();
+                    }
+                }
+                // The pause after an empty smart-shuffle batch is over: ask again, even while
+                // the current track is long or paused.
+                _ = async {
+                    match rec_retry {
+                        Some(d) => tokio::time::sleep_until(d).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                }, if rec_retry.is_some() => {
+                    core.rec_retry_at = None;
+                    core.smart_refill();
+                }
                 _ = tick.tick(), if minutes => {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
@@ -775,10 +794,20 @@ impl Controller {
         self.preview = None;
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
-        self.queue.set_context(tracks, start, source);
-        self.smart_context_changed();
+        self.set_context_shuffled(tracks, start, source);
         self.skips = 0;
         self.enter_current(true);
+    }
+
+    /// Replaces the queue context. A saved shuffle mode is on from launch without a
+    /// `SetShuffle`, so the recently played keys are refreshed here before the order is built.
+    fn set_context_shuffled(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        if self.queue.shuffle() {
+            let recent = self.recent_keys();
+            self.queue.set_recent(&recent);
+        }
+        self.queue.set_context(tracks, start, source);
+        self.smart_context_changed();
     }
 
     fn on_command(&mut self, cmd: AppCommand) {
@@ -879,6 +908,11 @@ impl Controller {
                 self.set_shuffle_mode(mode);
             }
             AppCommand::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
+            AppCommand::CycleShuffle { smart_allowed } => {
+                // Decided here, on the core's own state, so quick clicks never repeat a step.
+                let next = self.shuffle_mode().next(smart_allowed);
+                self.set_shuffle_mode(next);
+            }
             AppCommand::AcceptRecommendation { revision, index } => {
                 self.accept_recommendation(revision, index);
             }
@@ -1173,7 +1207,12 @@ impl Controller {
         if start >= tracks.len() || self.queue.current().is_some() || self.preview.is_some() {
             return;
         }
+        // The saved tracks are already in play order: build the context unshuffled, then
+        // switch the saved shuffle mode back on without ordering them again.
+        let shuffle = self.queue.shuffle();
+        self.queue.set_shuffle_flag(false);
         self.queue.set_context(tracks, start, source);
+        self.queue.set_shuffle_flag(shuffle);
         self.smart_context_changed();
         let Some(track) = self.queue.current().cloned() else {
             return;
@@ -1202,15 +1241,48 @@ impl Controller {
 
     // ---- smart shuffle ----------------------------------------------------------------
 
+    /// Loads the saved shuffle mode at launch (an empty queue: only the flags are set, no
+    /// order exists yet) and tells the UI, so the button shows it before anything plays.
+    fn restore_shuffle_mode(&mut self) {
+        use flowy_store::keys;
+        let Some(index) = self.store.get::<u8>(keys::SHUFFLE_MODE) else {
+            return;
+        };
+        let mut mode = ShuffleMode::from_index(i32::from(index));
+        // The settings page may have switched the smart step off since.
+        if mode.smart() && !self.store.get::<bool>(keys::SMART_SHUFFLE).unwrap_or(true) {
+            mode = ShuffleMode::Shuffle;
+        }
+        self.smart_pref = mode.smart();
+        self.queue.set_shuffle_flag(mode.shuffle());
+        self.queue.set_smart(self.smart_pref && mode.shuffle());
+        self.emit_now_playing();
+    }
+
+    /// The mode the shuffle button shows now.
+    fn shuffle_mode(&self) -> ShuffleMode {
+        ShuffleMode::from_flags(self.queue.shuffle(), self.smart_pref)
+    }
+
+    /// Remembers the mode for the next launch (only when it changed).
+    fn save_shuffle_mode(&mut self, mode: ShuffleMode) {
+        use flowy_store::keys;
+        let index = mode.index() as u8;
+        if self.store.get::<u8>(keys::SHUFFLE_MODE) == Some(index) {
+            return;
+        }
+        if self.store.set(keys::SHUFFLE_MODE, &index).is_err() {
+            self.toast("Karıştırma kipi kaydedilemedi");
+        }
+    }
+
     /// The shuffle button: off, shuffle or smart shuffle, in any queue context.
     fn set_shuffle_mode(&mut self, mode: ShuffleMode) {
         self.smart_pref = mode.smart();
+        self.save_shuffle_mode(mode);
         let revision = self.queue.revision();
         if self.queue.shuffle() != mode.shuffle() {
-            let recent = self
-                .store
-                .played_since(now_unix() - RECENT_WINDOW_SECS)
-                .unwrap_or_default();
+            let recent = self.recent_keys();
             self.queue.set_shuffle(mode.shuffle(), &recent);
         }
         // Turning smart shuffle off removes the recommendations that have not played yet.
@@ -1222,6 +1294,12 @@ impl Controller {
         self.smart_refill();
         self.sync_smart_status();
         self.emit_now_playing();
+    }
+
+    fn recent_keys(&self) -> HashSet<String> {
+        self.store
+            .played_since(now_unix() - RECENT_WINDOW_SECS)
+            .unwrap_or_default()
     }
 
     /// A new queue context: smart shuffle stays as the user chose it.
@@ -1303,14 +1381,26 @@ impl Controller {
             })
             .await
             .unwrap_or_default();
+            // All seeds are asked at once: a slow or silent one costs one timeout, not one
+            // per seed, and the answers keep the seed order.
+            let handles: Vec<_> = seeds
+                .into_iter()
+                .map(|seed| {
+                    let meta = meta.clone();
+                    let id = seed.id;
+                    tokio::spawn(guarded(async move {
+                        with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await
+                    }))
+                })
+                .collect();
             let mut answers = Vec::new();
-            for seed in seeds {
-                let meta = meta.clone();
-                let id = seed.id;
-                answers.push(
-                    guarded(async move { with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await })
-                        .await,
-                );
+            for h in handles {
+                answers.push(h.await.unwrap_or_else(|_| {
+                    Err(ProviderError::new(
+                        ErrorKind::Other,
+                        "sağlayıcı isteği iptal edildi",
+                    ))
+                }));
             }
             let _ = tx.send(Internal::Recommendations { epoch, answers });
         });

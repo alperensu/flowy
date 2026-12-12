@@ -2905,7 +2905,7 @@ impl PagesCtl {
             self.send(AppCommand::TogglePlay);
             return;
         }
-        self.play_list("detail", 0, Some(false));
+        self.play_list("detail", 0, None);
     }
 
     /// Satırdaki oynat düğmesi: çalan şarkının satırıysa duraklatır/sürdürür.
@@ -2934,14 +2934,9 @@ impl PagesCtl {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
-        if let Some(on) = shuffle {
-            self.send(AppCommand::SetShuffle(on));
+        for cmd in play_context_commands(tracks, index, source, shuffle) {
+            self.send(cmd);
         }
-        self.send(AppCommand::PlayContext {
-            tracks,
-            start: index,
-            source,
-        });
     }
 
     fn toggle_pin(&mut self) {
@@ -5322,5 +5317,58 @@ mod home_refetch_tests {
         let started = p.home_pref_gen;
         p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
         assert!(!p.home_refetch);
+    }
+}
+
+/// Komutlar: yalnız "Karıştır" düğmesi karıştırmayı açar (`Some(true)`); satır ve "Çal" (`None`)
+/// kullanıcının seçtiği karıştırma kipine dokunmaz, yalnızca bağlamı başlatır.
+fn play_context_commands(
+    tracks: Vec<Track>,
+    start: usize,
+    source: QueueSource,
+    shuffle: Option<bool>,
+) -> Vec<AppCommand> {
+    let mut cmds = Vec::new();
+    if let Some(on) = shuffle {
+        cmds.push(AppCommand::SetShuffle(on));
+    }
+    cmds.push(AppCommand::PlayContext {
+        tracks,
+        start,
+        source,
+    });
+    cmds
+}
+
+#[cfg(test)]
+mod play_context_tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "t".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn play_and_row_start_leave_the_shuffle_mode_alone() {
+        let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, None);
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(cmds[0], AppCommand::PlayContext { .. }));
+    }
+
+    #[test]
+    fn the_shuffle_button_turns_shuffle_on_before_playing() {
+        let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, Some(true));
+        assert!(matches!(cmds[0], AppCommand::SetShuffle(true)));
+        assert!(matches!(cmds[1], AppCommand::PlayContext { .. }));
     }
 }
