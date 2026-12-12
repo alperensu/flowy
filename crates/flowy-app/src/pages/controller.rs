@@ -42,6 +42,9 @@ use crate::{
     Shelf, StoreJob, TrackRow, keys, warn,
 };
 
+/// Sayfa solma süresi (router.slint `anim-fast` 160 ms) + pay: kapaklar bundan sonra bırakılır.
+const PAGE_FADE_RELEASE: Duration = Duration::from_millis(320);
+
 /// UI tarafı küçük resim önbelleği sınırı (bayt). Asıl önbellek `ImageCache`te (bellek+disk).
 const ART_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// Uzak detay sayfaları (albüm/sanatçı/liste) bellekte tutulur: geri dönüş anında.
@@ -486,13 +489,17 @@ impl PagesCtl {
         for (k, sticky) in std::mem::take(&mut self.art_batch) {
             if let Some(img) = self.art.get(&k) {
                 self.apply_art(&k.0, k.1, &img, None);
-            } else if self.pending.insert(k.clone())
+            } else if self.pending.len() < crate::images::THUMB_QUEUE
+                && !self.pending.contains(&k)
                 && let Some(t) = &self.thumbs
             {
-                if sticky {
-                    t.request_sticky(&k.0, k.1);
+                let sent = if sticky {
+                    t.request_sticky(&k.0, k.1)
                 } else {
-                    t.request(&k.0, k.1);
+                    t.request(&k.0, k.1)
+                };
+                if sent {
+                    self.pending.insert(k);
                 }
             }
         }
@@ -581,7 +588,7 @@ impl PagesCtl {
 
     /// Kapanan sayfanın modellerindeki kapakları bırakır: modeller globaldir ve sayfa
     /// bileşeni yok edilse de içlerindeki görüntüler bellekte kalırdı.
-    fn strip_page_art(&self, page: Page) {
+    fn strip_page_art(&mut self, page: Page) {
         let Some(ui) = self.ui() else { return };
         match page {
             Page::Home => strip_shelves(&ui.global::<HomeState>().get_shelves()),
@@ -600,8 +607,37 @@ impl PagesCtl {
                 d.set_art(Image::default());
                 d.set_has_art(false);
             }
+            Page::NowPlaying => {
+                // 800 px kapak (~2,5 MB) sayfa kapanınca bırakılır; dönünce yeniden istenir.
+                let n = ui.global::<NowState>();
+                n.set_art(Image::default());
+                n.set_has_art(false);
+                self.now_art_url.clear();
+                self.now_art_fallback = None;
+            }
             _ => {}
         }
+    }
+
+    /// Eski sayfanın kapaklarını bırakır. Sayfa yuvası solarken (160 ms) bileşenleri hâlâ
+    /// yaşar; o sırada bırakılırsa satırlar kapaklarını yeniden ister ve terk edilen
+    /// modele geri yazılır. Bu yüzden solma bitince bırakılır. Detay sayfaları aynı
+    /// modeli paylaştığı için detaydan detaya geçişte hemen bırakılır (yeni veri zaten
+    /// yükleniyor).
+    fn release_page_art(&mut self, prev: Page, next: Page) {
+        let detail = |p: Page| matches!(p, Page::Album | Page::Artist | Page::Playlist);
+        if detail(prev) && detail(next) {
+            self.strip_page_art(prev);
+            return;
+        }
+        slint::Timer::single_shot(PAGE_FADE_RELEASE, move || {
+            with_pages(|p| {
+                let shared = detail(prev) && detail(p.route.0);
+                if p.route.0 != prev && !shared {
+                    p.strip_page_art(prev);
+                }
+            });
+        });
     }
 
     // --- Yönlendirme ---
@@ -614,7 +650,9 @@ impl PagesCtl {
         let same = route == self.route;
         let prev = std::mem::replace(&mut self.route, route.clone());
         if !same {
-            self.strip_page_art(prev.0);
+            if prev.0 != route.0 || matches!(route.0, Page::Album | Page::Artist | Page::Playlist) {
+                self.release_page_art(prev.0, route.0);
+            }
             self.route_gen += 1;
             if let Some(t) = &self.thumbs {
                 t.bump();
@@ -1060,6 +1098,16 @@ impl PagesCtl {
             return;
         }
         let Some(meta) = self.meta.clone() else {
+            // Müzik servisi hazır değil (çevrimdışı ya da başlatılamadı): "Aranıyor…"da
+            // kalmasın, hata durumu görünsün; başlatma başarısızsa yeniden denenir.
+            if let Some(ui) = self.ui() {
+                let ps = ui.global::<PaletteState>();
+                ps.set_items(vec_model(Vec::new()));
+                ps.set_selected(-1);
+                ps.set_status(4);
+            }
+            self.palette_targets.clear();
+            self.retry_core();
             return;
         };
         let tx = self.store_tx.clone();
@@ -1180,7 +1228,7 @@ impl PagesCtl {
                 });
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());
-                l.set_folder_name(folder_name.unwrap_or_default().into());
+                l.set_folder_name(super::ui_text(&folder_name.unwrap_or_default()));
                 l.set_liked_count(liked.len() as i32);
                 l.set_status(if cards.is_empty() { 3 } else { 1 });
                 l.set_items(vec_model(cards));
@@ -1458,10 +1506,11 @@ impl PagesCtl {
         d.set_local(local);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         d.set_eyebrow(vm.eyebrow.into());
-        d.set_title(vm.title.into());
-        d.set_subtitle(vm.subtitle.into());
+        d.set_title(super::ui_text(&vm.title));
+        d.set_subtitle(super::ui_text(&vm.subtitle));
         d.set_meta(vm.meta.into());
         d.set_artist_id(vm.artist_id.into());
+        d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
         d.set_tracks(vec_model(rows));
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
@@ -1562,7 +1611,7 @@ impl PagesCtl {
     fn open_menu(&mut self, ctx: MenuCtx, title: String, entries: Vec<MenuEntry>, x: f32, y: f32) {
         let Some(ui) = self.ui() else { return };
         let m = ui.global::<MenuState>();
-        m.set_title(title.into());
+        m.set_title(super::ui_text(&title));
         m.set_entries(vec_model(entries));
         m.set_x(x);
         m.set_y(y);
@@ -1880,10 +1929,10 @@ impl PagesCtl {
     ) {
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DialogState>();
-        d.set_title(title.into());
-        d.set_body(body.into());
+        d.set_title(super::ui_text(title));
+        d.set_body(super::safe_text(body, 600).into());
         d.set_input(input);
-        d.set_text(text.into());
+        d.set_text(super::safe_text(text, 100).into());
         d.set_confirm_label(confirm.into());
         d.set_destructive(destructive);
         d.set_open(true);
@@ -2007,6 +2056,11 @@ impl PagesCtl {
             return;
         }
         d.set_meta(meta.into());
+        d.set_has_album(
+            self.lists
+                .get("detail")
+                .is_some_and(|v| v.iter().any(|t| t.album.is_some())),
+        );
         if empty {
             self.reload_detail();
         }
@@ -2052,16 +2106,19 @@ impl PagesCtl {
                         .collect(),
                 ));
                 n.set_plain(SharedString::new());
+                n.set_plain_lines(vec_model(Vec::new()));
                 self.lyric_lines = lines;
             }
             LyricsView::Plain(s) => {
                 n.set_lines(vec_model(Vec::new()));
-                n.set_plain(s.into());
+                n.set_plain(SharedString::new());
+                n.set_plain_lines(vec_model(super::plain_lyric_lines(&s)));
                 self.lyric_lines.clear();
             }
             _ => {
                 n.set_lines(vec_model(Vec::new()));
                 n.set_plain(SharedString::new());
+                n.set_plain_lines(vec_model(Vec::new()));
                 self.lyric_lines.clear();
             }
         }

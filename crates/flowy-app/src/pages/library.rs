@@ -87,8 +87,8 @@ fn card(
     CardItem {
         kind: kind.into(),
         id: id.into(),
-        title: title.into(),
-        subtitle: subtitle.into(),
+        title: super::ui_text(&title),
+        subtitle: super::ui_text(&subtitle),
         round,
         art: Image::default(),
         art_url: art.into(),
@@ -312,6 +312,8 @@ pub fn liked_playlist_name(day: u32, month: u32, year: i32) -> String {
 
 /// Yeni liste/klasör adı: kırpılır, boşsa `None`, 100 karakterde kesilir.
 pub fn clean_name(s: &str) -> Option<String> {
+    // Denetim ve yön değiştirme karakterleri atılır (görünüm sahtelenmesin).
+    let s = super::safe_text(s, usize::MAX);
     let s = s.trim();
     if s.is_empty() {
         None

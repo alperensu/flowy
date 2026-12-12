@@ -62,11 +62,14 @@ export component LyricsPanel inherits Rectangle {
             padding-bottom: fl.height * 0.5;
             spacing: Theme.sp-16;
 
-            if NowState.lyrics-kind == 2: Text {
-                text: NowState.plain;
-                font-size: Theme.fs-15;
-                color: Theme.text;
-                wrap: word-wrap;
+            if NowState.lyrics-kind == 2: VerticalLayout {
+                spacing: 4px;
+                for l in NowState.plain-lines: Text {
+                    text: l;
+                    font-size: Theme.fs-15;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
             }
 
             for line[i] in NowState.lines: Text {

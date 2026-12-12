@@ -183,7 +183,7 @@ export component TrackListPage inherits Rectangle {
                 compact: root.compact;
             }
             if i == 0: TableHeader {
-                show-album: !root.narrow && DetailState.kind != "album";
+                show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }
             if i == 0: Rectangle { height: Theme.sp-8; }
@@ -192,7 +192,7 @@ export component TrackListPage inherits Rectangle {
                 list: "detail";
                 index: i;
                 count: DetailState.tracks.length;
-                show-album: !root.narrow && DetailState.kind != "album";
+                show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;
                 show-art: DetailState.kind != "album";
             }
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }

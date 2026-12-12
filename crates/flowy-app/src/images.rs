@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
 use flowy_store::ImageCache;
 use image::RgbaImage;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -184,7 +184,7 @@ impl ImageLoader {
         on_thumb: impl Fn(ThumbResult) + Send + Sync + 'static,
     ) -> (ImageLoader, ThumbLoader) {
         let (tx, rx) = unbounded::<Job>();
-        let (ttx, trx) = unbounded::<ThumbJob>();
+        let (ttx, trx) = bounded::<ThumbJob>(THUMB_QUEUE);
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
         let _ = std::thread::Builder::new()
@@ -222,6 +222,10 @@ impl ImageLoader {
 /// Liste/kart küçük resimleri için paralel iş parçacığı sayısı (biri yavaşsa diğerleri sürer).
 const THUMB_WORKERS: usize = 3;
 
+/// Bekleyen küçük resim isteği sınırı. Dolunca yeni istek reddedilir (UI bekletilmez);
+/// satır yeniden görününce tekrar ister.
+pub const THUMB_QUEUE: usize = 512;
+
 struct ThumbJob {
     url: String,
     px: u32,
@@ -249,21 +253,29 @@ pub struct ThumbLoader {
 }
 
 impl ThumbLoader {
-    pub fn request(&self, url: &str, px: u32) {
-        let _ = self.tx.send(ThumbJob {
-            url: url.to_string(),
-            px,
-            generation: self.generation.load(Ordering::Relaxed),
-        });
+    /// İsteği sıraya koyar; sıra doluysa `false` (istek bırakılır).
+    pub fn request(&self, url: &str, px: u32) -> bool {
+        self.send(url, px, self.generation.load(Ordering::Relaxed))
     }
 
     /// Sayfadan bağımsız satırlar (kuyruk çekmecesi, palet): sayfa değişince atlanmaz.
-    pub fn request_sticky(&self, url: &str, px: u32) {
-        let _ = self.tx.send(ThumbJob {
+    pub fn request_sticky(&self, url: &str, px: u32) -> bool {
+        self.send(url, px, u64::MAX)
+    }
+
+    fn send(&self, url: &str, px: u32, generation: u64) -> bool {
+        match self.tx.try_send(ThumbJob {
             url: url.to_string(),
             px,
-            generation: u64::MAX,
-        });
+            generation,
+        }) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                crate::warn("küçük resim sırası dolu; istek bırakıldı");
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
     }
 
     /// Sayfa değişti: kuyruktaki eski istekler atlanır.

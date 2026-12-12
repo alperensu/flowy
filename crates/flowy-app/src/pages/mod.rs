@@ -89,6 +89,52 @@ pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
         .unwrap_or_default()
 }
 
+/// Ekranda gösterilen sunucu/kullanıcı metninin üst sınırı (karakter).
+pub const DISPLAY_MAX_CHARS: usize = 300;
+
+/// Görünümü sahteleyebilecek karakter mi: C0/C1 denetim karakterleri (sekme hariç) ve
+/// yön değiştirme/yalıtma karakterleri (U+202A–202E, U+2066–2069).
+pub fn is_unsafe_char(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || ('\u{202A}'..='\u{202E}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
+
+/// Güvenli görüntü metni: tehlikeli karakterler atılır, `max` karaktere kırpılır.
+pub fn safe_text(s: &str, max: usize) -> String {
+    s.chars()
+        .filter(|c| !is_unsafe_char(*c))
+        .take(max)
+        .collect()
+}
+
+/// Sunucu metnini Slint'e vermeden önce temizler ve 300 karakterle sınırlar.
+pub fn ui_text(s: &str) -> SharedString {
+    if s.len() <= DISPLAY_MAX_CHARS && !s.chars().any(is_unsafe_char) {
+        return s.into();
+    }
+    safe_text(s, DISPLAY_MAX_CHARS).into()
+}
+
+/// Düz sözler için sınırlar.
+pub const PLAIN_LYRICS_MAX_BYTES: usize = 64 * 1024;
+pub const PLAIN_LYRICS_MAX_LINES: usize = 2000;
+const PLAIN_LYRICS_MAX_LINE_CHARS: usize = 1000;
+
+/// Düz sözleri satırlara böler: en çok 64 KiB, 2000 satır, satır başına 1000 karakter;
+/// denetim ve yön değiştirme karakterleri atılır. Tek büyük metin düzeni yavaşlatmasın.
+pub fn plain_lyric_lines(s: &str) -> Vec<SharedString> {
+    let mut end = s.len().min(PLAIN_LYRICS_MAX_BYTES);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end]
+        .lines()
+        .take(PLAIN_LYRICS_MAX_LINES)
+        .map(|l| safe_text(l.trim_end_matches('\r'), PLAIN_LYRICS_MAX_LINE_CHARS).into())
+        .collect()
+}
+
 /// Satır küçük resmi URL'si.
 pub fn row_art_url(t: &Track) -> SharedString {
     thumb_url(&t.thumbnails, ROW_ART_PX)
@@ -103,12 +149,12 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         } else {
             SharedString::new()
         },
-        title: t.title.as_str().into(),
-        artist: t.artist_line().into(),
+        title: ui_text(&t.title),
+        artist: ui_text(&t.artist_line()),
         album: t
             .album
             .as_ref()
-            .map(|a| SharedString::from(a.name.as_str()))
+            .map(|a| ui_text(&a.name))
             .unwrap_or_default(),
         duration: t.duration_ms.map(format_ms).unwrap_or_default(),
         explicit: t.explicit,
@@ -133,8 +179,8 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
     CardItem {
         kind: "album".into(),
         id: a.id.as_str().into(),
-        title: a.title.as_str().into(),
-        subtitle: subtitle.into(),
+        title: ui_text(&a.title),
+        subtitle: ui_text(&subtitle),
         round: false,
         art: Image::default(),
         art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
@@ -146,7 +192,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
     CardItem {
         kind: "artist".into(),
         id: a.id.as_str().into(),
-        title: a.name.as_str().into(),
+        title: ui_text(&a.name),
         subtitle: "Sanatçı".into(),
         round: true,
         art: Image::default(),
@@ -165,8 +211,8 @@ pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
     CardItem {
         kind: "playlist".into(),
         id: p.id.as_str().into(),
-        title: p.title.as_str().into(),
-        subtitle: subtitle.into(),
+        title: ui_text(&p.title),
+        subtitle: ui_text(&subtitle),
         round: false,
         art: Image::default(),
         art_url: thumb_url(&p.thumbnails, CARD_ART_PX),
@@ -178,8 +224,8 @@ pub fn track_card(t: &Track) -> CardItem {
     CardItem {
         kind: "track".into(),
         id: track_key(t).into(),
-        title: t.title.as_str().into(),
-        subtitle: t.artist_line().into(),
+        title: ui_text(&t.title),
+        subtitle: ui_text(&t.artist_line()),
         round: false,
         art: Image::default(),
         art_url: thumb_url(&t.thumbnails, CARD_ART_PX),
@@ -460,7 +506,11 @@ pub fn active_line(lines: &[LyricsLine], pos_ms: u64) -> i32 {
 /// Söz satırı metni: boş satırlar (ara müzik) "…" olarak gösterilir.
 pub fn lyric_text(l: &LyricsLine) -> SharedString {
     let t = l.text.trim();
-    if t.is_empty() { "…".into() } else { t.into() }
+    if t.is_empty() {
+        "…".into()
+    } else {
+        safe_text(t, PLAIN_LYRICS_MAX_LINE_CHARS).into()
+    }
 }
 
 // --- Kuyruk ---
@@ -499,8 +549,8 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
         out.push((
             PaletteItem {
                 kind: "Şarkı".into(),
-                title: t.title.as_str().into(),
-                subtitle: t.artist_line().into(),
+                title: ui_text(&t.title),
+                subtitle: ui_text(&t.artist_line()),
                 art: Image::default(),
                 art_url: thumb_url(&t.thumbnails, ROW_ART_PX),
             },
@@ -511,7 +561,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
         out.push((
             PaletteItem {
                 kind: "Sanatçı".into(),
-                title: a.name.as_str().into(),
+                title: ui_text(&a.name),
                 subtitle: SharedString::new(),
                 art: Image::default(),
                 art_url: thumb_url(&a.thumbnails, ROW_ART_PX),
@@ -523,7 +573,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
         out.push((
             PaletteItem {
                 kind: "Albüm".into(),
-                title: a.title.as_str().into(),
+                title: ui_text(&a.title),
                 subtitle: album_card(a).subtitle,
                 art: Image::default(),
                 art_url: thumb_url(&a.thumbnails, ROW_ART_PX),
@@ -535,7 +585,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
         out.push((
             PaletteItem {
                 kind: "Liste".into(),
-                title: p.title.as_str().into(),
+                title: ui_text(&p.title),
                 subtitle: playlist_card(p).subtitle,
                 art: Image::default(),
                 art_url: thumb_url(&p.thumbnails, ROW_ART_PX),

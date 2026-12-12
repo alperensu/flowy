@@ -60,8 +60,8 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
     if let Some(t) = &np.track {
         v.has_track = true;
         v.track_key = track_key(t).into();
-        v.title = t.title.clone().into();
-        v.artist = t.artist_line().into();
+        v.title = crate::pages::ui_text(&t.title);
+        v.artist = crate::pages::ui_text(&t.artist_line());
         v.artist_id = t
             .artists
             .iter()
@@ -429,8 +429,8 @@ impl Shell {
                 let items: Vec<QueueItem> = tracks
                     .iter()
                     .map(|t| QueueItem {
-                        title: t.title.clone().into(),
-                        artist: t.artist_line().into(),
+                        title: crate::pages::ui_text(&t.title),
+                        artist: crate::pages::ui_text(&t.artist_line()),
                         art: Image::default(),
                         art_url: crate::pages::row_art_url(t),
                     })
@@ -653,7 +653,9 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<Sideba
                         "artist"
                     }
                     .into(),
-                    title: meta.map(|m| m.title).unwrap_or_else(|| key.clone()).into(),
+                    title: crate::pages::ui_text(
+                        &meta.map(|m| m.title).unwrap_or_else(|| key.clone()),
+                    ),
                     id: key.into(),
                     subtitle: SharedString::new(),
                 })
@@ -668,7 +670,7 @@ fn playlist_item(p: &flowy_store::LocalPlaylist) -> SidebarItem {
     SidebarItem {
         kind: "playlist".into(),
         id: crate::pages::controller::local_route(p.id).into(),
-        title: p.name.clone().into(),
+        title: crate::pages::ui_text(&p.name),
         subtitle: format!("{} şarkı", p.track_count).into(),
     }
 }

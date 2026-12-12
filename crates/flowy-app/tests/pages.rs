@@ -547,3 +547,62 @@ fn settings_helpers() {
     assert_eq!(format_bytes(512), "512 B");
     assert_eq!(format_bytes(13 * 1024 * 1024 + 400 * 1024), "13,4 MB");
 }
+
+#[test]
+fn title_key_keeps_distinct_titles_apart() {
+    use flowy_app::pages::detail::{popular_tracks, title_key};
+    assert_eq!(title_key("Gidiyorum (Official Audio)", "X"), "gidiyorum");
+    assert_eq!(title_key("X - Gidiyorum [Lyrics]", "X"), "gidiyorum");
+    assert_eq!(title_key("Gidiyorum (Canlı)", "X"), "gidiyorum (canlı)");
+    assert_eq!(
+        title_key("(I Can't Get No) Satisfaction", "X"),
+        "(i can't get no) satisfaction"
+    );
+    assert_ne!(
+        title_key("(Intro)", "X"),
+        title_key("(Outro)", "X"),
+        "parantezle başlayan farklı başlıklar birleşmez"
+    );
+    // Yalnız biçim ayracından oluşan başlıklar (boş anahtar) birbirine katılmaz.
+    let list = vec![
+        track("1", "(Official Video)"),
+        track("2", "(Official Audio)"),
+    ];
+    assert_eq!(popular_tracks(&list, "X", 10).len(), 2);
+}
+
+#[test]
+fn display_text_strips_bidi_and_control_and_caps() {
+    use flowy_app::pages::{DISPLAY_MAX_CHARS, safe_text, ui_text};
+    assert_eq!(ui_text("Normal başlık").as_str(), "Normal başlık");
+    assert_eq!(
+        ui_text("a\u{202E}b\u{2066}c\u{0007}d\u{0085}e\tf\ng").as_str(),
+        "abcde\tfg"
+    );
+    let long = "ş".repeat(1000);
+    assert_eq!(ui_text(&long).chars().count(), DISPLAY_MAX_CHARS);
+    assert_eq!(safe_text("x\u{2069}y", 10), "xy");
+}
+
+#[test]
+fn clean_name_drops_unsafe_chars() {
+    assert_eq!(
+        clean_name("  \u{202E}Liste\u{0000} ").as_deref(),
+        Some("Liste")
+    );
+    assert_eq!(clean_name("\u{202E}\u{2066}"), None);
+    assert_eq!(clean_name(&"a".repeat(300)).map(|s| s.len()), Some(100));
+}
+
+#[test]
+fn plain_lyrics_split_and_capped() {
+    use flowy_app::pages::{PLAIN_LYRICS_MAX_BYTES, PLAIN_LYRICS_MAX_LINES, plain_lyric_lines};
+    let l = plain_lyric_lines("bir\r\niki\u{202E}\n\nüç");
+    let l: Vec<&str> = l.iter().map(|s| s.as_str()).collect();
+    assert_eq!(l, ["bir", "iki", "", "üç"]);
+    let many = "x\n".repeat(PLAIN_LYRICS_MAX_LINES * 2);
+    assert_eq!(plain_lyric_lines(&many).len(), PLAIN_LYRICS_MAX_LINES);
+    let huge = "ğ".repeat(PLAIN_LYRICS_MAX_BYTES);
+    let total: usize = plain_lyric_lines(&huge).iter().map(|s| s.len()).sum();
+    assert!(total <= PLAIN_LYRICS_MAX_BYTES);
+}

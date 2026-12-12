@@ -80,9 +80,27 @@ pub fn album_vm(a: &Album) -> DetailVm {
     }
 }
 
-/// Karşılaştırma için başlık: sanatçı öneki ("Sezen Aksu - "), parantez/köşeli ayraç
-/// ekleri ("(Official Audio)", "[Lyrics]") atılır, küçük harfe çevrilir.
-fn title_key(title: &str, artist: &str) -> String {
+/// Yalnız yayın biçimini anlatan ayraç içerikleri (şarkıyı değiştirmez).
+const TITLE_NOISE: [&str; 12] = [
+    "official",
+    "audio",
+    "video",
+    "lyric",
+    "visualizer",
+    "hd",
+    "4k",
+    "klip",
+    "resmi",
+    "sözleri",
+    "sozleri",
+    "music",
+];
+
+/// Karşılaştırma için başlık: sanatçı öneki ("Sezen Aksu - ") ve yalnız biçim bildiren
+/// ayraçlar ("(Official Audio)", "[Lyrics]") atılır, küçük harfe çevrilir. "(Canlı)",
+/// "(Remix)" ya da başlığın parçası olan ayraçlar ("(I Can't Get No) Satisfaction")
+/// korunur; farklı şarkılar birleşmez.
+pub fn title_key(title: &str, artist: &str) -> String {
     let mut t = title.trim();
     let lower_artist = artist.to_lowercase();
     if let Some((head, rest)) = t.split_once(" - ")
@@ -90,8 +108,30 @@ fn title_key(title: &str, artist: &str) -> String {
     {
         t = rest;
     }
-    let cut = t.find(['(', '[']).unwrap_or(t.len());
-    t[..cut].trim().to_lowercase()
+    let lower = t.to_lowercase();
+    let mut out = String::with_capacity(lower.len());
+    let mut rest = lower.as_str();
+    while let Some(open) = rest.find(['(', '[']) {
+        let close_ch = if rest[open..].starts_with('(') {
+            ')'
+        } else {
+            ']'
+        };
+        let Some(len) = rest[open..].find(close_ch) else {
+            break;
+        };
+        let inner = &rest[open + 1..open + len];
+        out.push_str(&rest[..open]);
+        let noise = inner
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| TITLE_NOISE.iter().any(|n| w.starts_with(n)));
+        if !noise {
+            out.push_str(&rest[open..=open + len]);
+        }
+        rest = &rest[open + len + 1..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Kullanıcı yüklemesi söz videosu işareti (albümsüz kayıtlarda aranır).
@@ -111,7 +151,13 @@ pub fn popular_tracks(tracks: &[Track], artist: &str, n: usize) -> Vec<Track> {
             continue;
         }
         let key = title_key(&t.title, artist);
-        match picked.iter_mut().find(|(k, _)| *k == key) {
+        // Boş anahtar (yalnız biçim ayracından oluşan başlık): hiçbir şeyle birleştirme.
+        let existing = if key.is_empty() {
+            None
+        } else {
+            picked.iter_mut().find(|(k, _)| *k == key)
+        };
+        match existing {
             Some((_, kept)) => {
                 if kept.album.is_none() && t.album.is_some() {
                     *kept = t.clone();
