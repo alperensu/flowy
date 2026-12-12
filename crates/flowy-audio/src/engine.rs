@@ -213,6 +213,8 @@ impl AudioEngine {
         std::thread::Builder::new()
             .name("flowy-audio".into())
             .spawn(move || {
+                // The mixer thread feeds the output ring: keep it ahead of UI and decoder work.
+                crate::realtime::boost_current_thread();
                 // The cpal stream is created on, and never leaves, this thread.
                 let out = match Output::open(false, 1.0) {
                     Ok(o) => {
