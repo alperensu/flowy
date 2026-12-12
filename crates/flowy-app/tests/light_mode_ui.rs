@@ -19,8 +19,13 @@ fn theme_lite_follows_light_mode_setting() {
 #[test]
 fn window_sized_glow_and_cover_layers_are_not_built_in_light_mode() {
     // Pencere boyunda radyal degrade ve kapak katmanları yalnız normal modda kurulur.
-    assert!(BACKGROUND.contains("if !Theme.lite: layers := Rectangle"));
-    assert_eq!(BACKGROUND.matches("if !Theme.lite: Rectangle").count(), 1);
+    assert!(BACKGROUND.contains("if !Theme.lite && !Theme.light: layers := Rectangle"));
+    assert_eq!(
+        BACKGROUND
+            .matches("if !Theme.lite && Settings.ambient-background: Rectangle")
+            .count(),
+        1
+    );
     assert_eq!(BACKGROUND.matches("@radial-gradient").count(), 1);
 }
 

@@ -9,7 +9,7 @@ component MenuItemRow inherits Rectangle {
     in property <int> index;
     in property <int> count;
     property <bool> enabled: root.entry.enabled;
-    property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? #ff8a80 : Theme.text;
+    property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? Theme.danger : Theme.text;
     callback clicked;
     height: 34px;
     border-radius: 8px;
@@ -126,7 +126,7 @@ export component ContextMenu inherits Rectangle {
         width: root.w;
         height: root.h;
         border-radius: 12px;
-        background: #202127f5;
+        background: Theme.popup;
         border-width: 1px;
         border-color: Theme.glass-border;
         drop-shadow-blur: 24px;
@@ -160,7 +160,7 @@ export component ContextMenu inherits Rectangle {
                         x: 8px;
                         width: parent.width - 16px;
                         height: 1px;
-                        background: #ffffff14;
+                        background: Theme.text.with-alpha(0.078);
                     }
                 }
                 MenuItemRow {
@@ -206,7 +206,7 @@ export component Dialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             border-radius: Theme.r-panel;
-            background: #1c1d23fa;
+            background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
             drop-shadow-blur: 32px;
@@ -281,7 +281,7 @@ export component FeedbackDialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             border-radius: Theme.r-panel;
-            background: #1c1d23fa;
+            background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
             drop-shadow-blur: 32px;

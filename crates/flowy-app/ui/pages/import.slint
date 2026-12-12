@@ -159,7 +159,7 @@ component Art inherits Rectangle {
     height: 36px;
     border-radius: 6px;
     clip: !Theme.lite;
-    background: #ffffff0d;
+    background: Theme.text.with-alpha(0.051);
     init => {
         if root.cand.art-url != "" && root.cand.art.width == 0 {
             Pages.want-art-sticky(root.cand.art-url, 72);
@@ -269,7 +269,7 @@ component NoneRow inherits Rectangle {
     callback pick();
     height: 40px;
     border-radius: 10px;
-    background: root.selected ? #ffffff12 : (ta.has-hover ? Theme.hover : transparent);
+    background: root.selected ? Theme.text.with-alpha(0.071) : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: AccessibleRole.radio-button;
     accessible-checked: root.selected;
     accessible-label: "Hiçbiri";
@@ -311,9 +311,9 @@ component NoneRow inherits Rectangle {
 component UncertainCard inherits Rectangle {
     in property <ImportRow> item;
     border-radius: Theme.r-card;
-    background: #ffffff08;
+    background: Theme.text.with-alpha(0.031);
     border-width: 1px;
-    border-color: root.item.picked == -1 ? #ffffff14 : #e6b98033;
+    border-color: root.item.picked == -1 ? Theme.text.with-alpha(0.078) : #e6b98033;
 
     col := VerticalLayout {
         padding: Theme.sp-8;
@@ -436,7 +436,7 @@ component MissingRow inherits Rectangle {
                 width: 36px;
                 height: 36px;
                 border-radius: 6px;
-                background: #ffffff08;
+                background: Theme.text.with-alpha(0.031);
                 Image {
                     source: @image-url("../icons/search-x.svg");
                     width: 16px;
@@ -485,7 +485,7 @@ component Notice inherits Rectangle {
         width: parent.width - self.x - Theme.sp-16;
         text: root.text;
         font-size: Theme.fs-13;
-        color: root.tone == 1 ? #ffd2cc : Theme.text;
+        color: root.tone == 1 ? Theme.danger-text : Theme.text;
         wrap: word-wrap;
         vertical-alignment: center;
     }
@@ -503,7 +503,7 @@ component StepDot inherits HorizontalLayout {
         height: 20px;
         y: (parent.height - self.height) / 2;
         border-radius: 10px;
-        background: root.on ? Theme.text : (root.past ? #ffffff2e : #ffffff0f);
+        background: root.on ? Theme.text : (root.past ? Theme.text.with-alpha(0.180) : Theme.text.with-alpha(0.059));
         Text {
             text: root.n + 1;
             font-size: Theme.fs-12;
@@ -560,7 +560,7 @@ export component ImportDialog inherits Rectangle {
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : #1c1d23fa;
+            background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : Theme.surface;
             accessible-role: AccessibleRole.groupbox;
             accessible-label: "Çalma listesi aktar";
 
@@ -620,7 +620,7 @@ export component ImportDialog inherits Rectangle {
 
                 Rectangle {
                     height: 1px;
-                    background: #ffffff12;
+                    background: Theme.text.with-alpha(0.071);
                 }
 
                 // --- 1. Bağlantı ---
@@ -689,7 +689,7 @@ export component ImportDialog inherits Rectangle {
                             width: 72px;
                             height: 72px;
                             border-radius: Theme.r-cover-l;
-                            background: #ffffff0a;
+                            background: Theme.text.with-alpha(0.039);
                         }
                         VerticalLayout {
                             alignment: center;
@@ -703,7 +703,7 @@ export component ImportDialog inherits Rectangle {
                                 width: 160px;
                                 height: 10px;
                                 border-radius: 5px;
-                                background: #ffffff0a;
+                                background: Theme.text.with-alpha(0.039);
                             }
                         }
                     }
@@ -715,7 +715,7 @@ export component ImportDialog inherits Rectangle {
                             width: 72px;
                             height: 72px;
                             border-radius: Theme.r-cover-l;
-                            background: @linear-gradient(135deg, Theme.accent.with-alpha(0.55) 0%, #ffffff10 100%);
+                            background: @linear-gradient(135deg, Theme.accent.with-alpha(0.55) 0%, Theme.text.with-alpha(0.063) 100%);
                             Image {
                                 source: @image-url("../icons/list-music.svg");
                                 width: 28px;
@@ -1102,7 +1102,7 @@ export component ImportDialog inherits Rectangle {
                     Text {
                         text: ImportState.create-error != "" ? ImportState.create-error : ImportState.create-hint;
                         font-size: Theme.fs-12;
-                        color: ImportState.create-error != "" ? #ffb4ab : Theme.text-3;
+                        color: ImportState.create-error != "" ? Theme.danger : Theme.text-3;
                         overflow: elide;
                     }
                 }
@@ -1118,10 +1118,10 @@ export component ImportDialog inherits Rectangle {
                     height: confirm-col.preferred-height;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    background: #26272ef8;
+                    background: Theme.popup;
                     border-radius: 14px;
                     border-width: 1px;
-                    border-color: #ffffff1f;
+                    border-color: Theme.text.with-alpha(0.122);
                     accessible-role: AccessibleRole.groupbox;
                     accessible-label: "Eşleştirme sonuçları silinsin mi?";
                     confirm-col := VerticalLayout {

@@ -67,7 +67,7 @@ export component PlayButton inherits Rectangle {
     width: 40px;
     height: 40px;
     border-radius: 20px;
-    background: !root.enabled ? #f2f1ee40 : (ta.has-hover ? #ffffff : Theme.text);
+    background: !root.enabled ? Theme.text.with-alpha(0.251) : (ta.has-hover ? Theme.inverse-hover : Theme.text);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.9 : (ta.has-hover && root.enabled ? 1.05 : 1.0);
     animate transform-scale { duration: Motion.base; easing: Motion.spring; }
@@ -127,7 +127,7 @@ export component PillButton inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 32px;
     border-radius: 16px;
-    background: root.primary ? (ta.has-hover ? #ffffff : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : #ffffff0a));
+    background: root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
     animate background { duration: Motion.fast; easing: Motion.ease; }

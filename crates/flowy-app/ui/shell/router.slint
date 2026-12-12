@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Settings, Motion } from "../theme.slint";
 import { Page, AppState } from "../state.slint";
 
 // Tek sayfa yuvası. Etkinleşince 12 px yukarıdan (geri gidişte aşağıdan) kayarak ve solarak
@@ -8,7 +8,7 @@ export component PageSlot inherits Rectangle {
     in property <bool> active;
 
     opacity: 0;
-    y: AppState.nav-back ? 12px : -12px;
+    y: Settings.transition-style != 0 ? 0px : AppState.nav-back ? 12px : -12px;
     visible: self.opacity > 0.001;
 
     states [
@@ -16,12 +16,12 @@ export component PageSlot inherits Rectangle {
             opacity: 1;
             y: 0px;
             in {
-                animate opacity, y { duration: Motion.base; easing: Motion.enter; }
+                animate opacity, y { duration: Settings.transition-style == 2 ? 0ms : Motion.base; easing: Motion.enter; }
             }
             out {
-                animate opacity { duration: Motion.fast; easing: Motion.exit; }
+                animate opacity { duration: Settings.transition-style == 2 ? 0ms : Motion.fast; easing: Motion.exit; }
                 // Yalnız sönüş bitince başlangıç konumuna atlar (animasyon değil, gecikme).
-                animate y { delay: Motion.fast; duration: 0ms; }
+                animate y { delay: Settings.transition-style == 2 ? 0ms : Motion.fast; duration: 0ms; }
             }
         }
     ]

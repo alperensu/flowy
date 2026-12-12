@@ -350,6 +350,54 @@ const fn e(
 
 /// Arayüzdeki her ayar satırı burada bir kez geçer (`settings.slint` aynı kimlikleri kullanır).
 pub const ENTRIES: &[SettingEntry] = &[
+    e(
+        "theme-mode",
+        0,
+        "Tema",
+        "Koyu, açık veya Windows uygulama temasını izle.",
+    ),
+    e(
+        "seasonal-effects",
+        0,
+        "Özel gün efektleri",
+        "Yılbaşında çalar çubuğunda kar, millî bayramlarda logoda hafif bir parıltı.",
+    ),
+    e(
+        "transition-style",
+        1,
+        "Sayfa geçişi stili",
+        "Sayfalar arasında geçiş biçimi.",
+    ),
+    e(
+        "stagger-rows",
+        1,
+        "Kademeli liste girişi",
+        "Kartlar ve satırlar kısa aralıklarla belirir.",
+    ),
+    e(
+        "ambient-background",
+        1,
+        "Arka plan canlılığı",
+        "Arka plan ışığı ve kapak geçişleri yumuşak hareket eder.",
+    ),
+    e(
+        "lyrics-default",
+        11,
+        "Sözler varsayılan açık",
+        "Şimdi Çalıyor açıldığında sözler sütununu göster.",
+    ),
+    e(
+        "lyric-size",
+        11,
+        "Sözlerin yazı boyutu",
+        "Panel ve tam ekran sözlerinin yazı boyutu.",
+    ),
+    e(
+        "lyric-highlight",
+        11,
+        "Senkron vurgu animasyonu",
+        "Çalan satırın vurgusu yumuşak değişir.",
+    ),
     e("accent", 0, "Vurgu rengi", "renk tema kapak palet"),
     e("transparency", 0, "Saydamlık efektleri", "cam bulanık blur"),
     e(
@@ -457,6 +505,18 @@ pub const ENTRIES: &[SettingEntry] = &[
         3,
         "Sessize alınca duraklat",
         "sessiz mute duraklat",
+    ),
+    e(
+        "transfer-settings",
+        8,
+        "Ayarları taşı",
+        "json ayarları içe aktar dışa aktar",
+    ),
+    e(
+        "output-device",
+        3,
+        "Çıkış aygıtı",
+        "ses hoparlör kulaklık varsayılan",
     ),
     e("quality", 3, "Ses kalitesi", "kalite bit hızı aac"),
     e(

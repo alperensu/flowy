@@ -1,6 +1,14 @@
 // Flowy görsel dili. Değerler docs/design/flowy-ui-brief.md ile aynıdır.
 
 export global Settings {
+    in-out property <bool> light-theme: false;
+    in-out property <int> transition-style: 0;
+    in-out property <bool> stagger-rows: true;
+    in-out property <bool> ambient-background: true;
+    in-out property <bool> lyric-highlight: true;
+    in-out property <float> lyric-scale: 1;
+    in-out property <int> seasonal-effect: 0;
+
     // Kullanıcı ayarı: cam bulanıklığı (backdrop-blur) açık mı.
     in-out property <bool> transparency: true;
     // Hafif mod (Skia software): saydamlık her zaman kapalı.
@@ -8,7 +16,7 @@ export global Settings {
     // Mica/Acrylic pencere zemini etkin mi (pencere saydam çizilir).
     in-out property <bool> backdrop-active: false;
     // Etkin hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli). Rust yazar: kayıtlı
-    // seviye, Windows "animasyonları göster" kapalıysa ve izleniyorsa en çok 1'e indirilir.
+    // seviye, Windows "animasyonları göster" kapalıysa ve izleniyorsa sıfıra indirilir.
     in-out property <int> motion-level: 2;
     // Yazı boyutu ölçeği (0.9–1.2).
     in-out property <float> text-scale: 1.0;
@@ -34,26 +42,35 @@ export global Settings {
 
 export global Theme {
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
-    out property <bool> transparency: Settings.transparency && !Settings.light-mode;
+    out property <bool> transparency: Settings.transparency && !Settings.light-mode && !Settings.light-theme;
     // Hafif mod: pahalı çizim ilkelleri (yuvarlak kırpma, gölge, ölçek) kapanır; kapaklar
     // köşeleri görsele işlenmiş olarak gelir (src/images.rs `plan_art`).
     out property <bool> lite: Settings.light-mode;
 
+    out property <bool> light: Settings.light-theme;
+    out property <bool> seasonal: !light && !lite && Settings.motion-level >= 2;
+    out property <color> popup: light ? #fffdf9 : #202127;
+    out property <color> surface: light ? #fdfbf7 : #1c1d23;
+    out property <color> inverse-hover: light ? #353845 : #ffffff;
+    out property <color> danger: light ? #9f2530 : #ff8a80;
+    out property <color> danger-text: light ? #851f29 : #ffd2cc;
+
     // Zemin ve metin
-    out property <color> bg: #0e0f13;
-    out property <color> text: #f2f1ee;
-    out property <color> text-2: #f2f1ee9e;
-    out property <color> text-3: #f2f1ee66;
+    out property <color> bg: light ? #f4f1eb : #0e0f13;
+    out property <color> text: light ? #24252d : #f2f1ee;
+    out property <color> text-2: light ? #484a56 : #f2f1eebf;
+    out property <color> text-3: light ? #545561 : #f2f1ee9e;
 
     // Yüzeyler (beyazın alfa katmanları)
-    out property <color> glass-fill: transparency ? #ffffff12 : #1a1b21eb;
-    out property <color> glass-border: #ffffff1f;
-    out property <color> hover: #ffffff0f;
-    out property <color> pressed: #ffffff1a;
-    out property <color> track: #ffffff24;
+    out property <color> glass-fill: light ? surface : transparency ? #ffffff12 : #1a1b21eb;
+    out property <color> glass-border: light ? #24252d2b : #ffffff1f;
+    out property <color> hover: light ? #24252d10 : #ffffff0f;
+    out property <color> pressed: light ? #24252d1d : #ffffff1a;
+    out property <color> track: light ? #24252d32 : #ffffff24;
 
     // Kapaktan türetilen vurgu (Rust ayarlar)
-    in-out property <color> accent: #e6b980;
+    in-out property <color> source-accent: #e6b980;
+    out property <color> accent: light ? source-accent.mix(#191923, 0.32) : source-accent;
 
     // Tipografi
     out property <string> font-display: "Segoe UI Variable Display";
@@ -100,7 +117,7 @@ export global Motion {
     // Zemin, kapak geçişi.
     out property <duration> slow: Motion.slow-at(Settings.motion-level);
     // Liste kademesi (öğe başına gecikme).
-    out property <duration> stagger: Settings.motion-level <= 1 ? 0ms : Settings.motion-level == 2 ? 18ms : 28ms;
+    out property <duration> stagger: !Settings.stagger-rows || Settings.motion-level <= 1 ? 0ms : Settings.motion-level == 2 ? 18ms : 28ms;
     // Süreklilik isteyen süsler (zemin kayması, nabız) yalnız Dengeli ve üstünde.
     out property <bool> ambient: Settings.motion-level >= 2;
 

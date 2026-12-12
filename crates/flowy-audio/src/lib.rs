@@ -9,6 +9,7 @@ pub mod fade;
 pub mod gain;
 pub mod mixer;
 pub mod output;
+pub use output::output_devices;
 pub mod pcm;
 pub mod range_reader;
 pub mod realtime;

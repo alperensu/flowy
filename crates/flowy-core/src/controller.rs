@@ -985,6 +985,9 @@ impl Controller {
                 curve.preamp_db = db;
                 self.set_custom_curve(curve);
             }
+            AppCommand::SetOutputDevice(device) => {
+                self.sink.send(PlayerCommand::SetOutputDevice(device));
+            }
             AppCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 self.sink.send(PlayerCommand::SetSkipSilence(on));

@@ -22,6 +22,105 @@ use crate::{AppWindow, AudioState};
 
 /// Kaydırıcı adımı (dB): ekranda ve çekirdekte yarım desibel.
 const STEP_DB: f32 = 0.5;
+
+pub const OUTPUT_DEVICE_KEY: &str = "audio.output_device";
+
+pub fn watch_outputs(
+    ui: &AppWindow,
+    store: &flowy_store::Store,
+    store_tx: crossbeam_channel::Sender<crate::StoreJob>,
+) -> Timer {
+    type Devices = Vec<(String, String)>;
+    let state = Rc::new(RefCell::new((
+        store.get::<String>(OUTPUT_DEVICE_KEY),
+        Devices::new(),
+    )));
+    let weak = ui.as_weak();
+    let (scan_tx, scan_rx) = crossbeam_channel::bounded::<()>(1);
+    let (devices_tx, devices_rx) = crossbeam_channel::bounded(1);
+    if let Err(e) = std::thread::Builder::new()
+        .name("flowy-output-devices".into())
+        .spawn(move || {
+            let mut reported_error = false;
+            while scan_rx.recv().is_ok() {
+                match flowy_audio::output_devices() {
+                    Ok(devices) => {
+                        reported_error = false;
+                        if devices_tx.send(devices).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if !reported_error => {
+                        crate::warn(format!("çıkış aygıtları listelenemedi: {e:#}"));
+                        reported_error = true;
+                    }
+                    Err(_) => {}
+                }
+            }
+        })
+    {
+        crate::warn(format!("çıkış aygıtları iş parçacığı: {e}"));
+    }
+    let _ = scan_tx.try_send(());
+    let timer = Timer::default();
+    let polled = state.clone();
+    timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = ui.global::<crate::SettingsState>();
+        let mut state = polled.borrow_mut();
+        if let Ok(devices) = devices_rx.try_recv()
+            && state.1 != devices
+        {
+            let preferred_pos =
+                |rows: &Devices| rows.iter().position(|(id, _)| Some(id) == state.0.as_ref());
+            let previous = preferred_pos(&state.1).is_some();
+            let current = preferred_pos(&devices);
+            if previous != current.is_some() {
+                let device = current.map(|i| devices[i].0.clone());
+                with_shell(|sh| sh.send(AppCommand::SetOutputDevice(device)));
+            }
+            let labels: Vec<SharedString> = std::iter::once("Varsayılan aygıt".into())
+                .chain(devices.iter().enumerate().map(|(index, (_, title))| {
+                    let same_name = devices.iter().filter(|(_, other)| other == title).count();
+                    if same_name > 1 {
+                        let occurrence = devices[..=index]
+                            .iter()
+                            .filter(|(_, other)| other == title)
+                            .count();
+                        format!("{title} ({occurrence})").into()
+                    } else {
+                        title.as_str().into()
+                    }
+                }))
+                .collect();
+            s.set_output_options(ModelRc::new(VecModel::from(labels)));
+            s.set_output_index(current.map_or(0, |i| i as i32 + 1));
+            state.1 = devices;
+        }
+        let _ = scan_tx.try_send(());
+    });
+    ui.global::<crate::SettingsState>()
+        .on_select_output(move |index| {
+            let mut state = state.borrow_mut();
+            let preferred = if index == 0 {
+                None
+            } else if let Some((id, _)) =
+                usize::try_from(index - 1).ok().and_then(|i| state.1.get(i))
+            {
+                Some(id.clone())
+            } else {
+                return;
+            };
+            state.0.clone_from(&preferred);
+            with_shell(|sh| sh.send(AppCommand::SetOutputDevice(preferred.clone())));
+            let _ = store_tx.send(Box::new(move |store| {
+                if let Err(e) = store.set(OUTPUT_DEVICE_KEY, &preferred) {
+                    crate::warn(format!("çıkış aygıtı kaydedilemedi: {e}"));
+                }
+            }));
+        });
+    timer
+}
 /// Sürüklerken çekirdeğe gönderim aralığı.
 const SEND_INTERVAL: Duration = Duration::from_millis(25);
 /// Eğri çiziminin görünüm kutusu (Slint `Path` ile aynı).

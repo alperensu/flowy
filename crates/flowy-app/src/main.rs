@@ -477,6 +477,7 @@ fn start_core(
                 cache: media.as_ref().map(|m| m.audio_cache()),
                 position_interval_ms: 100,
                 near_end_ms: 15_000,
+                output_device: store.get(flowy_app::audio_ui::OUTPUT_DEVICE_KEY),
             };
             let (audio, player_events) = match AudioEngine::start(config) {
                 Ok(v) => v,
@@ -1047,6 +1048,7 @@ fn main() {
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
     settings.set_backdrop_active(!light && !switched);
     apply_ui_prefs(&ui, &prefs);
+    let _display_watch = flowy_app::display_prefs::watch(&ui);
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
@@ -1066,6 +1068,8 @@ fn main() {
         persist(&store_tx, keys::PRELOAD, "on");
     }
     wire_callbacks(&ui, &store_tx);
+    flowy_app::mini_player::install(&ui, &store, store_tx.clone());
+    let _output_watch = flowy_app::audio_ui::watch_outputs(&ui, &store, store_tx.clone());
     PagesCtl::install(
         &ui,
         store_tx.clone(),
@@ -1189,6 +1193,7 @@ fn main() {
         });
     }
     let run = ui.run();
+    flowy_app::mini_player::flush_position();
     #[cfg(windows)]
     {
         system::save_window(&store);

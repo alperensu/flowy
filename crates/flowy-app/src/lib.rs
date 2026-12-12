@@ -7,15 +7,18 @@ pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
 pub mod connections;
+pub mod display_prefs;
 pub mod game;
 pub mod images;
 pub mod meta;
+pub mod mini_player;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
 pub mod restart;
 mod selection;
 pub mod titlebar;
+mod transfer;
 pub mod update;
 pub mod window;
 
@@ -43,7 +46,7 @@ pub mod keys {
     pub const WINDOW_STATE: &str = "ui.window_state";
     /// `u8` 0..=3: kayıtlı hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli).
     pub const MOTION_LEVEL: &str = "motion.level";
-    /// `bool`, varsayılan açık: Windows "animasyonları göster" kapalıysa en çok "Sade".
+    /// `bool`, varsayılan açık: Windows "animasyonları göster" kapalıysa "Kapalı".
     pub const MOTION_FOLLOW_SYSTEM: &str = "motion.follow_system";
     /// `bool`, varsayılan açık: çalan şarkının kapağından bulanık pencere zemini.
     pub const COVER_BACKGROUND: &str = "ui.cover_background";
@@ -89,6 +92,7 @@ pub mod keys {
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
     pub const RESETTABLE: &[&str] = &[
+        crate::display_prefs::KEY,
         LIGHT_MODE,
         TRANSPARENCY,
         BACKDROP,

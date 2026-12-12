@@ -1,3 +1,4 @@
+import { AppState } from "../state.slint";
 import { Theme, Motion, Settings } from "../theme.slint";
 
 // Pencere zemini: kapaktan türetilmiş, Rust'ta önceden bulanıklaştırılmış ve parlaklığı
@@ -10,13 +11,13 @@ export component Background inherits Rectangle {
     in property <bool> show-b;
     in property <bool> has-image;
 
-    background: Settings.backdrop-active ? transparent : Theme.bg;
+    background: Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
 
     // Hafif modda (Skia software) kapak zemini ve büyük degrade ışığı hiç kurulmaz: her karede
     // pencere boyunda degrade çizmek kaydırmayı yavaşlatır.
-    if !Theme.lite: layers := Rectangle {
+    if !Theme.lite && !Theme.light: layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
-        animate opacity { duration: Motion.slow; easing: Motion.ease; }
+        animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
 
         Image {
             source: root.a;
@@ -31,7 +32,7 @@ export component Background inherits Rectangle {
             height: 100%;
             image-fit: ImageFit.cover;
             opacity: root.show-b ? 1 : 0;
-            animate opacity { duration: Motion.slow; easing: Motion.ease; }
+            animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
         }
 
         // Okunabilirlik örtüsü: üstte hafif, alta (çalar çubuğunun arkası) doğru koyulaşır.
@@ -41,15 +42,15 @@ export component Background inherits Rectangle {
     }
 
     // Tek ışık kaynağı: vurgu renginde sol üst. Kapak varken de zayıf bir ton olarak kalır.
-    if !Theme.lite: Rectangle {
+    if !Theme.lite && Settings.ambient-background: Rectangle {
         // Kare ve geniş: degrade kenara ulaşmadan biter (sert kenar olmaz).
         property <length> side: max(root.width, root.height) * 1.6;
         background: @radial-gradient(circle, Theme.accent.transparentize(0.88) 0%, transparent 60%);
-        x: -self.side * 0.45;
+        x: -self.side * (0.45 + (Motion.ambient && !AppState.window-minimized ? sin(animation-tick() / 5s * 1rad) * 0.025 : 0));
         y: -self.side * 0.55;
         width: self.side;
         height: self.side;
         opacity: root.has-image ? 0.6 : 1;
-        animate opacity { duration: Motion.slow; easing: Motion.ease; }
+        animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
     }
 }

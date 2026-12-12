@@ -1,3 +1,4 @@
+import { NowState } from "../state.slint";
 import { Theme, Motion, Settings } from "../theme.slint";
 import { AppState, Page } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -23,6 +24,21 @@ export component PlayerBar inherits GlassPanel {
     height: 80px;
     elevated: true;
 
+    if Theme.seasonal && Settings.seasonal-effect == 1 && !AppState.window-minimized: Rectangle {
+        clip: true;
+        width: 100%;
+        height: 100%;
+        for i in 15: Rectangle {
+            property <float> phase: mod(animation-tick() / (4700ms + mod(i, 5) * 610ms) + i * 0.173, 1.0);
+            width: 2px + mod(i, 3) * 0.65px;
+            height: self.width;
+            border-radius: self.width / 2;
+            x: parent.width * mod(0.11 + i * 0.618, 1.0) + phase * 12px;
+            y: phase * (parent.height + 4px) - 4px;
+            background: #f7fbff.with-alpha(0.32 * sin(self.phase * 3.14159rad));
+        }
+    }
+
     HorizontalLayout {
         padding-left: Theme.sp-12;
         padding-right: Theme.sp-16;
@@ -41,7 +57,7 @@ export component PlayerBar inherits GlassPanel {
                 height: 56px;
                 border-radius: Theme.r-cover-s;
                 clip: true;
-                background: #ffffff0f;
+                background: Theme.text.with-alpha(0.059);
 
                 Image {
                     source: @image-url("../icons/music-2.svg");
@@ -248,7 +264,7 @@ export component PlayerBar inherits GlassPanel {
 
         // Sağ: uyku, sözler, kuyruk, ses
         HorizontalLayout {
-            width: root.width * (root.narrow ? 0.20 : 0.28);
+            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 174px : 148px) : root.width * 0.28;
             alignment: end;
             spacing: Theme.sp-4;
             padding-top: 24px;
@@ -278,15 +294,22 @@ export component PlayerBar inherits GlassPanel {
             }
 
             IconButton {
+                icon: @image-url("../icons/picture-in-picture.svg");
+                active: AppState.mini-open;
+                label: AppState.mini-open ? "Mini oynatıcıyı kapat" : "Mini oynatıcıyı aç";
+                clicked => { AppState.toggle-mini(); }
+            }
+            IconButton {
                 icon: @image-url("../icons/mic-vocal.svg");
-                active: AppState.page == Page.now-playing;
+                active: AppState.page == Page.now-playing && NowState.lyrics-visible;
                 enabled: root.has;
                 label: "Sözler";
                 clicked => {
-                    if AppState.page == Page.now-playing {
+                    if AppState.page == Page.now-playing && NowState.lyrics-visible {
                         AppState.go-back();
                     } else {
-                        AppState.navigate(Page.now-playing, "");
+                        if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+                        NowState.lyrics-visible = true;
                     }
                 }
             }

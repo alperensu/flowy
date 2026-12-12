@@ -20,7 +20,7 @@ export component DetailHeader inherits Rectangle {
             height: root.art;
             border-radius: DetailState.kind == "artist" ? root.art / 2 : Theme.r-cover-l;
             clip: true;
-            background: #ffffff0d;
+            background: Theme.text.with-alpha(0.051);
             drop-shadow-blur: Theme.lite ? 0px : 24px;
             drop-shadow-offset-y: Theme.lite ? 0px : 8px;
             drop-shadow-color: #00000060;
@@ -140,6 +140,11 @@ export component DetailHeader inherits Rectangle {
                     active: DetailState.pinned;
                     accessible-label: DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle";
                     clicked => { DetailState.toggle-pin(); }
+                }
+                if AppState.page == Page.playlist: ActionButton {
+                    icon: @image-url("../icons/ellipsis.svg");
+                    accessible-label: "Çalma listesi seçenekleri";
+                    clicked => { DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
                 if DetailState.local: ActionButton {
                     icon: @image-url("../icons/pencil.svg");

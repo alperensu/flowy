@@ -1,3 +1,4 @@
+import { Palette } from "std-widgets.slint";
 import { Theme, Motion, Settings } from "theme.slint";
 import { AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState } from "state.slint";
 import { ModalState } from "components/focus.slint";
@@ -25,6 +26,7 @@ import { ConnectionsState } from "pages/settings_connections.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
+export { MiniPlayer } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
@@ -41,10 +43,17 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: 640px;
     min-height: 600px;
-    background: Settings.backdrop-active ? transparent : Theme.bg;
+    background: Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
     icon: @image-url("brand/flowy-icon-256.png");
+
+    property <bool> palette-is-light: Settings.light-theme;
+    function update-widget-palette() {
+        Palette.color-scheme = root.palette-is-light ? ColorScheme.light : ColorScheme.dark;
+    }
+    init => { root.update-widget-palette(); }
+    changed palette-is-light => { root.update-widget-palette(); }
 
     property <length> inset: Theme.sp-12;
     property <bool> compact: root.width < 1100px;
@@ -370,7 +379,7 @@ export component AppWindow inherits Window {
             width: nav.width;
             height: nav.height;
             border-radius: self.height / 2;
-            background: #15161bd9;
+            background: Theme.popup;
             opacity: AppState.can-go-back || AppState.can-go-forward ? 1 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
             nav := NavButtons { }

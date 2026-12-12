@@ -52,7 +52,7 @@ export component ActionButton inherits Rectangle {
     height: 36px;
     min-width: row.preferred-width;
     border-radius: 18px;
-    background: !root.enabled ? #ffffff08 : root.primary ? (ta.has-hover ? #ffffff : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : #ffffff0a));
+    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.039)));
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
@@ -117,7 +117,7 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 28px;
     border-radius: 16px;
-    background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : #ffffff0f);
+    background: root.selected ? Theme.text : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
@@ -166,7 +166,7 @@ export component EmptyState inherits VerticalLayout {
             width: 56px;
             height: 56px;
             border-radius: 28px;
-            background: #ffffff0d;
+            background: Theme.text.with-alpha(0.051);
             // Hafif nefes: yalnız ortam hareketi açıkken (Dengeli ve üstü) saat okunur.
             property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
             transform-scale: 1 + 0.045 * (self.breath - 0.5) * 2;
@@ -224,12 +224,12 @@ export component SkeletonCard inherits Rectangle {
         width: root.width - 16px;
         height: self.width;
         border-radius: Theme.r-cover-s;
-        background: #ffffff0d;
+        background: Theme.text.with-alpha(0.051);
         clip: true;
         Rectangle {
             x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
             width: parent.width * 0.6;
-            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff0f 50%, #ffffff00 100%);
+            background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.059) 50%, #ffffff00 100%);
         }
     }
     Rectangle {
@@ -238,7 +238,7 @@ export component SkeletonCard inherits Rectangle {
         width: (root.width - 16px) * 0.8;
         height: 10px;
         border-radius: 5px;
-        background: #ffffff0d;
+        background: Theme.text.with-alpha(0.051);
     }
     Rectangle {
         x: 8px;
@@ -246,19 +246,19 @@ export component SkeletonCard inherits Rectangle {
         width: (root.width - 16px) * 0.5;
         height: 10px;
         border-radius: 5px;
-        background: #ffffff08;
+        background: Theme.text.with-alpha(0.031);
     }
 }
 
 // Parıltılı yer tutucu çubuk.
 export component SkeletonBar inherits Rectangle {
     border-radius: Math.min(self.height / 2, 8px);
-    background: #ffffff0d;
+    background: Theme.text.with-alpha(0.051);
     clip: true;
     Rectangle {
         x: (parent.width * 2.2) * Shimmer.t - parent.width * 0.6;
         width: parent.width * 0.6;
-        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff0f 50%, #ffffff00 100%);
+        background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.059) 50%, #ffffff00 100%);
     }
 }
 
@@ -270,7 +270,7 @@ export component StatPill inherits Rectangle {
     horizontal-stretch: 1;
     max-width: 260px;
     border-radius: Theme.r-card;
-    background: #ffffff0f;
+    background: Theme.text.with-alpha(0.059);
     accessible-role: text;
     accessible-label: root.chip.label + ": " + (root.chip.loading ? "yükleniyor" : root.chip.value);
 
@@ -413,13 +413,13 @@ export component ShelfView inherits VerticalLayout {
             x: parent.width - self.width;
             width: 56px;
             height: 100%;
-            background: @linear-gradient(90deg, #00000000 0%, #0c0d1199 100%);
+            background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
         }
         if frame.more-left: Rectangle {
             x: 0;
             width: 32px;
             height: 100%;
-            background: @linear-gradient(90deg, #0c0d1180 0%, #00000000 100%);
+            background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
@@ -429,7 +429,7 @@ export component ShelfView inherits VerticalLayout {
             width: 32px;
             height: 32px;
             border-radius: 16px;
-            background: #202127e6;
+            background: Theme.popup;
             border-width: 1px;
             border-color: Theme.glass-border;
             IconButton {
@@ -452,7 +452,7 @@ export component ShelfView inherits VerticalLayout {
             width: 32px;
             height: 32px;
             border-radius: 16px;
-            background: #202127e6;
+            background: Theme.popup;
             border-width: 1px;
             border-color: Theme.glass-border;
             IconButton {
@@ -562,7 +562,7 @@ export component TableHeader inherits Rectangle {
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
-        background: #ffffff14;
+        background: Theme.text.with-alpha(0.078);
     }
 }
 
@@ -716,7 +716,7 @@ export component TrackTableRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 6px;
             clip: !Theme.lite;
-            background: #ffffff0d;
+            background: Theme.text.with-alpha(0.051);
             Image {
                 source: root.track.art;
                 width: 100%;
@@ -747,7 +747,7 @@ export component TrackTableRow inherits Rectangle {
                     height: 16px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 3px;
-                    background: #ffffff26;
+                    background: Theme.text.with-alpha(0.149);
                     horizontal-stretch: 0;
                     Text {
                         text: "E";
@@ -954,9 +954,9 @@ export component TextField inherits Rectangle {
 
     height: 44px;
     border-radius: 22px;
-    background: input.has-focus ? #ffffff1a : #ffffff10;
+    background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
     border-width: 1px;
-    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+    border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     if root.icon.width > 0: Image {
@@ -982,7 +982,7 @@ export component TextField inherits Rectangle {
         height: 100%;
         font-size: Theme.fs-15;
         color: Theme.text;
-        selection-background-color: #e6b98066;
+        selection-background-color: Theme.accent.with-alpha(0.40);
         selection-foreground-color: Theme.text;
         vertical-alignment: center;
         single-line: true;

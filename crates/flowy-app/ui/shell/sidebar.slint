@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Settings } from "../theme.slint";
 import { AppState, Page, SidebarItem, FeedbackState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -128,8 +128,11 @@ export component Sidebar inherits GlassPanel {
         // Marka: geniş kenar çubuğunda işaret + kelime kilidi (vurgu + metin rengi),
         // dar rayda yalnız küçük boyut işareti. Kilit iki katmanlı SVG: aynı viewBox,
         // böylece docs/design/brand.md'deki oran ve boşluk korunur.
-        Rectangle {
+        logo := Rectangle {
             height: 44px;
+            property <color> holiday-ink: Theme.seasonal && Settings.seasonal-effect == 2 && !AppState.window-minimized
+                ? #e34d60.mix(#ffffff, 0.35 + 0.30 * sin(animation-tick() / 800ms * 1rad))
+                : Theme.accent;
             accessible-role: text;
             accessible-label: "Flowy";
             lockup := Rectangle {
@@ -152,8 +155,8 @@ export component Sidebar inherits GlassPanel {
                         source: @image-url("../brand/flowy-lockup-mark.svg");
                         width: lockup.width;
                         height: 100%;
-                        colorize: Theme.accent;
-                        animate colorize { duration: Motion.slow; easing: Motion.ease; }
+                        colorize: logo.holiday-ink;
+                        animate colorize { duration: Settings.seasonal-effect == 2 ? 0ms : Motion.slow; easing: Motion.ease; }
                     }
                 }
                 Image {
@@ -169,7 +172,7 @@ export component Sidebar inherits GlassPanel {
                 y: (parent.height - self.height) / 2;
                 width: 28px;
                 height: 28px;
-                colorize: Theme.accent;
+                colorize: logo.holiday-ink;
                 opacity: root.compact ? 1 : 0;
                 animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }

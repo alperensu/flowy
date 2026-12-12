@@ -121,7 +121,7 @@ component QueueRow inherits Rectangle {
         y: root.dragging ? root.drag-dy : 0px;
         height: root.height;
         border-radius: 10px;
-        background: root.dragging ? #2a2b32f0
+        background: root.dragging ? Theme.popup
             : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover ? Theme.hover : transparent;
         drop-shadow-blur: root.dragging ? 16px : 0px;
         drop-shadow-color: #00000080;
@@ -194,7 +194,7 @@ component QueueRow inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     border-radius: 6px;
                     clip: !Theme.lite;
-                    background: #ffffff0d;
+                    background: Theme.text.with-alpha(0.051);
                     Image {
                         source: root.item.art;
                         width: 100%;
@@ -300,7 +300,7 @@ export component QueuePanel inherits VerticalLayout {
                 y: (parent.height - self.height) / 2;
                 border-radius: Theme.r-cover-s;
                 clip: true;
-                background: #ffffff0d;
+                background: Theme.text.with-alpha(0.051);
                 Image {
                     source: AppState.cover;
                     width: 100%;

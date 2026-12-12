@@ -13,7 +13,7 @@ export component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: 11px;
-    background: root.on ? Theme.accent : #ffffff24;
+    background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
@@ -67,9 +67,9 @@ export component Row inherits Rectangle {
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
     border-radius: 10px;
-    background: root.hit ? Theme.accent.with-alpha(0.08) : #ffffff08;
+    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
     border-width: 1px;
-    border-color: root.hit ? Theme.accent.with-alpha(0.55) : #ffffff0d;
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     txt := VerticalLayout {

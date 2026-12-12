@@ -76,6 +76,7 @@ pub enum AppCommand {
     SetEqPreamp(f32),
     /// Trim silence at the start and the end of tracks (default off). Persisted.
     SetSkipSilence(bool),
+    SetOutputDevice(Option<String>),
     /// Asks for a `CoreEvent::AudioSettings` with the current values (send once at startup).
     RequestAudioSettings,
     /// Smart shuffle on or off for a playlist (`playlist` as in `QueueSource::Playlist`, e.g.

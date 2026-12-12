@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Settings } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { NowState, AppState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -16,6 +16,9 @@ export component LyricsPanel inherits Rectangle {
     property <int> current: NowState.current;
     // Enstrüman sekmesi açık mı (Ayarlar > Sözler'den etkinleştirilir).
     property <bool> chords-tab: NowState.chords-enabled && NowState.panel-tab == 1;
+
+    property <bool> stacked-header: NowState.chords-enabled && root.width < 400px;
+    property <length> header-height: root.stacked-header ? 78px : 42px;
 
     function recenter(smooth: bool) {
         fl.scroll-to({ x: 0px, y: max(0px, root.current-y - fl.height * 0.38) }, smooth && Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
@@ -71,7 +74,7 @@ export component LyricsPanel inherits Rectangle {
 
     fl := AutoFlickable {
         visible: !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2);
-        y: 42px;
+        y: root.header-height;
         height: root.height - self.y - 44px;
         content-height: col.preferred-height;
         flicked => { root.follow = false; }
@@ -86,7 +89,7 @@ export component LyricsPanel inherits Rectangle {
                 spacing: 4px;
                 for l in NowState.plain-lines: Text {
                     text: l;
-                    font-size: root.large ? Theme.fs-28 * 1.2 : Theme.fs-15;
+                    font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -98,14 +101,13 @@ export component LyricsPanel inherits Rectangle {
                 text: line;
                 font-family: Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
-                font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * (self.on ? 1.12 : 1);
-                animate font-size { duration: Motion.slow; easing: Motion.spring; }
+                font-size: (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on ? 1.12 : 1);
+                animate font-size { duration: Settings.lyric-highlight ? Motion.slow : 0ms; easing: Motion.spring; }
                 font-weight: 600;
                 letter-spacing: -0.3px;
                 wrap: word-wrap;
-                color: self.on ? Theme.text.mix(Theme.accent, 0.82) : (self.past ? Theme.text-3 : #f2f1ee52);
-                opacity: self.past ? 0.55 : 1;
-                animate color, opacity { duration: Motion.slow; easing: Motion.ease; }
+                color: self.on ? Theme.text.mix(Theme.accent, 0.82) : (self.past ? Theme.text-3 : Theme.text-2);
+                animate color { duration: Settings.lyric-highlight ? Motion.slow : 0ms; easing: Motion.ease; }
                 accessible-role: button;
                 accessible-label: line;
                 accessible-action-default => { root.seek-line(i); }
@@ -155,7 +157,8 @@ export component LyricsPanel inherits Rectangle {
     }
 
     if NowState.chords-enabled: HorizontalLayout {
-        y: 0;
+        y: root.stacked-header ? 36px : 0px;
+        width: root.stacked-header ? root.width : min(root.width, 280px);
         spacing: Theme.sp-4;
         for t[i] in ["Sözler", "Enstrüman"]: Chip {
             text: t;
@@ -165,7 +168,7 @@ export component LyricsPanel inherits Rectangle {
     }
 
     if root.chords-tab: ChordsView {
-        y: 42px;
+        y: root.header-height;
         height: root.height - self.y;
         large: root.large;
     }
@@ -186,15 +189,15 @@ export component LyricsPanel inherits Rectangle {
         height: 36px;
         spacing: Theme.sp-4;
         Text {
-            text: "Sözler: LRCLib";
+            text: root.width < 260px ? "LRCLib" : "Sözler: LRCLib";
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
         }
         Rectangle { horizontal-stretch: 1; }
         if NowState.lyrics-kind == 1: ActionButton {
-            text: "−0,5 sn";
-            accessible-label: "Sözleri yarım saniye öne al";
+            text: "−";
+            accessible-label: "Sözleri 0,1 saniye öne al";
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(-1); }
         }
@@ -207,8 +210,8 @@ export component LyricsPanel inherits Rectangle {
             width: max(54px, self.preferred-width);
         }
         if NowState.lyrics-kind == 1: ActionButton {
-            text: "+0,5 sn";
-            accessible-label: "Sözleri yarım saniye geciktir";
+            text: "+";
+            accessible-label: "Sözleri 0,1 saniye geciktir";
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(1); }
         }
@@ -217,13 +220,13 @@ export component LyricsPanel inherits Rectangle {
 
 export component FullscreenLyrics inherits Rectangle {
     background: Theme.bg;
-    Image {
+    if !Theme.light: Image {
         source: NowState.fullscreen-background;
         width: 100%;
         height: 100%;
         image-fit: ImageFit.cover;
     }
-    Rectangle { background: #0e0f138c; }
+    if !Theme.light: Rectangle { background: #0e0f138c; }
     fullscreen-focus := FocusScope {
         width: 100%;
         height: 100%;

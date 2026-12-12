@@ -75,6 +75,7 @@ pub enum PlayerCommand {
         id: u64,
     },
     SetVolume(f32),
+    SetOutputDevice(Option<String>),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
     /// Equalizer curve; flat means bypass. Changes are smoothed.
@@ -184,6 +185,7 @@ pub struct EngineConfig {
     pub cache: Option<Arc<AudioCache>>,
     pub position_interval_ms: u32,
     pub near_end_ms: u32,
+    pub output_device: Option<String>,
 }
 
 impl Default for EngineConfig {
@@ -193,6 +195,7 @@ impl Default for EngineConfig {
             cache: None,
             position_interval_ms: 100,
             near_end_ms: 15_000,
+            output_device: None,
         }
     }
 }
@@ -222,7 +225,7 @@ impl AudioEngine {
                 // The mixer thread feeds the output ring: keep it ahead of UI and decoder work.
                 crate::realtime::boost_current_thread();
                 // The cpal stream is created on, and never leaves, this thread.
-                let out = match Output::open(false, 1.0) {
+                let out = match Output::open(config.output_device.as_deref(), false, 1.0) {
                     Ok(o) => {
                         let _ = ready_tx.send(Ok(()));
                         o
@@ -276,6 +279,8 @@ struct Engine {
     /// Tests only: no output device; positions are reported as if nothing were queued.
     headless: bool,
     device_retry_at: Option<Instant>,
+    device_resume_ms: Option<u64>,
+    output_device: Option<String>,
     mixer: Mixer<TrackSource>,
     buf: Vec<f32>,
     state: PlaybackState,
@@ -335,6 +340,7 @@ impl Engine {
         let mixer = Mixer::new(rate, ch);
         let eq = Equalizer::new(rate, ch);
         Engine {
+            output_device: cfg.output_device.clone(),
             cfg,
             client: shared_client(),
             cmd_rx,
@@ -347,6 +353,7 @@ impl Engine {
             out,
             headless: false,
             device_retry_at: None,
+            device_resume_ms: None,
             mixer,
             buf: Vec::new(),
             state: PlaybackState::Stopped,
@@ -523,6 +530,7 @@ impl Engine {
     }
 
     fn load(&mut self, stream: AudioStream, key: Option<CacheKey>, start_ms: u64, autoplay: bool) {
+        self.device_resume_ms = None;
         self.emit(PlayerEvent::LoadStarted);
         let reader = self.take_prime(&stream, &key).and_then(|p| p.reader);
         self.mixer.set_current(None);
@@ -660,6 +668,12 @@ impl Engine {
 
     fn handle(&mut self, cmd: PlayerCommand) {
         match cmd {
+            PlayerCommand::SetOutputDevice(preferred) => {
+                if !self.headless && self.output_device != preferred {
+                    self.output_device = preferred;
+                    self.reopen_device(false);
+                }
+            }
             PlayerCommand::Load {
                 stream,
                 start_ms,
@@ -758,6 +772,7 @@ impl Engine {
                 }
             }
             PlayerCommand::Stop => {
+                self.device_resume_ms = None;
                 self.mixer.set_current(None);
                 self.clear_preload();
                 self.current_token = 0;
@@ -814,6 +829,7 @@ impl Engine {
     }
 
     fn seek(&mut self, ms: u64, id: Option<u64>) {
+        self.device_resume_ms = None;
         self.seek_gen += 1;
         if self.loading_current {
             self.load_start_ms = ms;
@@ -926,23 +942,32 @@ impl Engine {
         if !failed && !due {
             return;
         }
-        let heard = self.heard_position();
+        self.reopen_device(failed);
+    }
+
+    fn reopen_device(&mut self, failed: bool) {
+        let heard = self.heard_position().map(|h| h.0).or(self.device_resume_ms);
         if failed {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
         }
-        match Output::open(self.state == PlaybackState::Playing, self.output_gain()) {
+        match Output::open(
+            self.output_device.as_deref(),
+            self.state == PlaybackState::Playing,
+            self.output_gain(),
+        ) {
             Ok(out) => {
                 let (rate, ch) = (out.rate, out.channels);
                 self.out = Some(out);
                 self.device_retry_at = None;
+                self.device_resume_ms = None;
                 self.produced = 0;
                 self.report_pending_ends();
                 self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
-                    let p = heard.map(|h| h.0).unwrap_or_else(|| s.position_ms());
+                    let p = heard.unwrap_or_else(|| s.position_ms());
                     s.reconfigure(rate, ch, p);
                 }
                 if let Some(s) = self.mixer.next_mut() {
@@ -952,7 +977,10 @@ impl Engine {
             }
             Err(e) => {
                 self.emit(PlayerEvent::Error(format!("{DEVICE_ERROR_PREFIX}: {e}")));
-                self.device_retry_at = Some(Instant::now() + DEVICE_RETRY);
+                if self.out.is_none() {
+                    self.device_resume_ms = heard;
+                    self.device_retry_at = Some(Instant::now() + DEVICE_RETRY);
+                }
             }
         }
     }

@@ -42,13 +42,50 @@ pub struct Output {
     gen_sent: u32,
 }
 
+/// Stable host IDs and display names for output devices only.
+pub fn output_devices() -> anyhow::Result<Vec<(String, String)>> {
+    let host = cpal::default_host();
+    let mut devices: Vec<_> = host
+        .output_devices()?
+        .filter_map(|device| {
+            Some((
+                device.id().ok()?.to_string(),
+                device.description().ok()?.name().to_owned(),
+            ))
+        })
+        .collect();
+    devices.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+    devices.dedup();
+    Ok(devices)
+}
+
 impl Output {
-    /// Opens the default output device with its default config (f32 samples).
-    pub fn open(playing: bool, volume_linear: f32) -> anyhow::Result<Output> {
+    /// Tries the preferred output first, falling back to the system default.
+    pub fn open(
+        preferred: Option<&str>,
+        playing: bool,
+        volume_linear: f32,
+    ) -> anyhow::Result<Output> {
         let host = cpal::default_host();
+        if let Some(device) = preferred
+            .and_then(|id| id.parse().ok())
+            .and_then(|id| host.device_by_id(&id))
+            && let Ok(output) = Self::open_device(device, playing, volume_linear)
+        {
+            return Ok(output);
+        }
+
         let device = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?;
+        Self::open_device(device, playing, volume_linear)
+    }
+
+    fn open_device(
+        device: cpal::Device,
+        playing: bool,
+        volume_linear: f32,
+    ) -> anyhow::Result<Self> {
         let cfg = device
             .default_output_config()
             .context("default output config")?;
