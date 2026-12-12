@@ -224,6 +224,11 @@ const MIGRATIONS: &[&str] = &[
         hidden_at INTEGER NOT NULL
     );
     ",
+    // 10: sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL:
+    // no saved place, the playlist follows the recent order above the ordered ones.
+    "
+    ALTER TABLE playlists ADD COLUMN sidebar_order INTEGER;
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -306,6 +311,32 @@ mod tests {
         )
         .unwrap();
         // Re-running is a no-op.
+        migrate(&mut conn).unwrap();
+    }
+    #[test]
+    fn migration_10_adds_sidebar_order_and_keeps_playlists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..10] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 10).unwrap();
+            conn.execute(
+                "INSERT INTO playlists (name, created_at, updated_at) VALUES ('Yol', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let (name, order): (String, Option<i64>) = conn
+            .query_row("SELECT name, sidebar_order FROM playlists", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((name.as_str(), order), ("Yol", None));
         migrate(&mut conn).unwrap();
     }
 }
