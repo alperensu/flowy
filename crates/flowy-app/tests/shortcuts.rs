@@ -1,0 +1,232 @@
+//! Klavye kısayolları: arayüz (Slint) başsız testleri. Gerçek AppWindow, test arka ucuyla
+//! çalışır; Rust bağlantısı yoktur, geri çağrılar sayılır.
+
+use flowy_app::{
+    AppState, AppWindow, DetailState, Page, Pages, PaletteState, SearchState, TrackRow,
+};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+#[derive(Default)]
+struct Calls {
+    toggle: u32,
+    next: u32,
+    prev: u32,
+    mute: u32,
+    play_row: u32,
+    play_all: u32,
+    seek: Vec<i32>,
+    volume: Vec<f32>,
+}
+
+fn row(key: &str, title: &str) -> TrackRow {
+    TrackRow {
+        key: key.into(),
+        number: "1".into(),
+        title: title.into(),
+        artist: "Sanatçı".into(),
+        album: "Albüm".into(),
+        duration: "3:00".into(),
+        explicit: false,
+        liked: false,
+        art: Default::default(),
+        art_url: "".into(),
+    }
+}
+
+fn setup() -> (AppWindow, Rc<RefCell<Calls>>) {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(i_slint_backend_testing::init_integration_test_with_mock_time);
+    let ui = AppWindow::new().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1400, 900));
+    let calls = Rc::new(RefCell::new(Calls::default()));
+    let s = ui.global::<AppState>();
+    let c = calls.clone();
+    s.on_toggle_play(move || c.borrow_mut().toggle += 1);
+    let c = calls.clone();
+    s.on_next(move || c.borrow_mut().next += 1);
+    let c = calls.clone();
+    s.on_prev(move || c.borrow_mut().prev += 1);
+    let c = calls.clone();
+    s.on_toggle_mute(move || c.borrow_mut().mute += 1);
+    let c = calls.clone();
+    s.on_seek(move |ms| c.borrow_mut().seek.push(ms));
+    let c = calls.clone();
+    s.on_set_volume(move |v| c.borrow_mut().volume.push(v));
+    let c = calls.clone();
+    ui.global::<Pages>()
+        .on_play_row(move |_, _| c.borrow_mut().play_row += 1);
+    let c = calls.clone();
+    ui.global::<DetailState>()
+        .on_play_all(move || c.borrow_mut().play_all += 1);
+    ui.show().unwrap();
+    pump(&ui);
+    (ui, calls)
+}
+
+fn pump(ui: &AppWindow) {
+    for _ in 0..4 {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(500));
+        slint::platform::update_timers_and_animations();
+    }
+    let _ = ui;
+}
+
+fn press(ui: &AppWindow, text: impl Into<SharedString>) {
+    let text = text.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    pump(ui);
+}
+
+fn press_with(ui: &AppWindow, modifier: Key, text: impl Into<SharedString>) {
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: modifier.into(),
+    });
+    press(ui, text);
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: modifier.into(),
+    });
+}
+
+/// Çalma listesi sayfası: iki satır, ilk satır klavye odağında.
+fn open_list_with_focus(ui: &AppWindow) {
+    let d = ui.global::<DetailState>();
+    d.set_kind("playlist".into());
+    d.set_status(1);
+    d.set_title("Liste".into());
+    d.set_tracks(ModelRc::new(VecModel::from(vec![
+        row("a", "Birinci"),
+        row("b", "İkinci"),
+    ])));
+    ui.global::<AppState>().set_page(Page::Playlist);
+    pump(ui);
+    ui.global::<Pages>()
+        .invoke_request_focus("detail".into(), 0);
+    pump(ui);
+}
+
+// Test arka ucu süreç başına bir kez kurulur ve pencereler iş parçacığına bağlıdır: senaryolar
+// tek test içinde sırayla çalışır.
+#[test]
+fn keyboard_shortcuts_and_header_play() {
+    keyboard_shortcuts();
+    header_play_pauses_own_source();
+}
+
+fn keyboard_shortcuts() {
+    let (ui, calls) = setup();
+
+    // 1) Satır odaktayken Boşluk çal/duraklat yapar, satırı baştan çalmaz.
+    open_list_with_focus(&ui);
+    press(&ui, " ");
+    assert_eq!(calls.borrow().toggle, 1, "Boşluk çal/duraklat olmalı");
+    assert_eq!(
+        calls.borrow().play_row,
+        0,
+        "Boşluk satırı yeniden çalmamalı"
+    );
+    // Enter satırı çalar.
+    press(&ui, Key::Return);
+    assert_eq!(calls.borrow().play_row, 1);
+    assert_eq!(calls.borrow().toggle, 1);
+
+    // 2) Ctrl+→ sonraki, Ctrl+← önceki şarkı.
+    press_with(&ui, Key::Control, Key::RightArrow);
+    assert_eq!(calls.borrow().next, 1);
+    press_with(&ui, Key::Control, Key::LeftArrow);
+    assert_eq!(calls.borrow().prev, 1);
+
+    // 3) Ctrl+↑/↓ ses, Shift+→ sarma, M sessiz.
+    ui.global::<AppState>().set_volume(0.5);
+    press_with(&ui, Key::Control, Key::UpArrow);
+    press_with(&ui, Key::Control, Key::DownArrow);
+    {
+        let c = calls.borrow();
+        assert_eq!(c.volume.len(), 2);
+        assert!((c.volume[0] - 0.55).abs() < 1e-4, "{:?}", c.volume);
+        assert!((c.volume[1] - 0.50).abs() < 1e-4, "{:?}", c.volume);
+    }
+    let mut now = ui.global::<AppState>().get_now();
+    now.has_track = true;
+    now.duration_ms = 200_000;
+    ui.global::<AppState>().set_now(now);
+    ui.global::<AppState>().set_position_ms(10_000);
+    press_with(&ui, Key::Shift, Key::RightArrow);
+    press_with(&ui, Key::Shift, Key::LeftArrow);
+    assert_eq!(calls.borrow().seek, vec![15_000, 5_000]);
+    press(&ui, "m");
+    assert_eq!(calls.borrow().mute, 1);
+
+    // 4) Arama kutusu odaktayken Boşluk ve M metin yazar, çal/duraklat tetiklenmez.
+    ui.global::<AppState>().set_page(Page::Search);
+    pump(&ui);
+    ui.global::<SearchState>().set_focus_seq(1);
+    pump(&ui);
+    let before = calls.borrow().toggle;
+    let mutes = calls.borrow().mute;
+    press(&ui, "m");
+    press(&ui, " ");
+    press(&ui, "a");
+    assert_eq!(
+        calls.borrow().toggle,
+        before,
+        "metin kutusunda Boşluk çalmamalı"
+    );
+    assert_eq!(
+        calls.borrow().mute,
+        mutes,
+        "metin kutusunda M sessize almamalı"
+    );
+    assert_eq!(ui.global::<SearchState>().get_text().as_str(), "m a");
+
+    // 5) Palet açıkken Boşluk çal/duraklat yapmaz.
+    ui.global::<PaletteState>().set_open(true);
+    pump(&ui);
+    let before = calls.borrow().toggle;
+    press(&ui, " ");
+    assert_eq!(
+        calls.borrow().toggle,
+        before,
+        "palet açıkken Boşluk işlemez"
+    );
+    ui.global::<PaletteState>().set_open(false);
+    pump(&ui);
+}
+
+fn header_play_pauses_own_source() {
+    let (ui, calls) = setup();
+    open_list_with_focus(&ui);
+    let d = ui.global::<DetailState>();
+    // Kuyruk bu listeden ve çalıyor: düğme "Duraklat" gösterir ve tıklanınca play-all
+    // (Rust: kaynak aynıysa TogglePlay) çağrılır.
+    d.set_source_active(true);
+    let mut now = ui.global::<AppState>().get_now();
+    now.playing = true;
+    ui.global::<AppState>().set_now(now.clone());
+    pump(&ui);
+    let btn = i_slint_backend_testing::ElementQuery::from_root(&ui)
+        .match_descendants()
+        .match_accessible_label("Duraklat")
+        .find_first()
+        .expect("başlıkta Duraklat düğmesi olmalı");
+    btn.invoke_accessible_default_action();
+    assert_eq!(calls.borrow().play_all, 1);
+
+    // Duraklatılmışken aynı düğme "Devam et" olur.
+    now.playing = false;
+    ui.global::<AppState>().set_now(now);
+    pump(&ui);
+    assert!(
+        i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_accessible_label("Devam et")
+            .find_first()
+            .is_some()
+    );
+}

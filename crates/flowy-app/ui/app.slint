@@ -1,5 +1,6 @@
 import { Theme, Motion, Settings } from "theme.slint";
 import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState } from "state.slint";
+import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
 import { Card } from "components/cards.slint";
@@ -78,6 +79,9 @@ export component AppWindow inherits Window {
     changed palette-open => { if !self.palette-open { root.restore-focus(); } }
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
+    // Palet, menü, iletişim kutusu, aktarma ve hesap kitaplığı: çal/duraklat kısayolları kapalı.
+    property <bool> any-modal: PaletteState.open || DialogState.open || MenuState.open || ImportState.open || AccountLibraryState.open;
+    changed any-modal => { ModalState.open = self.any-modal; }
     property <bool> dialog-open: DialogState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
@@ -150,6 +154,43 @@ export component AppWindow inherits Window {
             reject
         }
         key-pressed(e) => {
+            // Genel oynatma kısayolları. Metin kutusu odaktayken tuş (boşluk, M, Ctrl/Shift+ok)
+            // kutuya gider ve kabul edilir; buraya yalnız kutu dışı odakta ulaşır. Modal açıkken kapalı.
+            if !root.any-modal && !root.shortcuts-help-open && !e.modifiers.alt {
+                if !e.modifiers.control && e.text == " " {
+                    if !e.repeat {
+                        AppState.toggle-play();
+                    }
+                    return accept;
+                }
+                if !e.modifiers.control && !e.modifiers.shift && (e.text == "m" || e.text == "M") {
+                    AppState.toggle-mute();
+                    return accept;
+                }
+                if e.modifiers.control && !e.modifiers.shift {
+                    if e.text == Key.RightArrow {
+                        AppState.next();
+                        return accept;
+                    }
+                    if e.text == Key.LeftArrow {
+                        AppState.prev();
+                        return accept;
+                    }
+                    if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                        let v = max(0, min(1, AppState.volume + (e.text == Key.UpArrow ? Settings.volume-step : -Settings.volume-step)));
+                        AppState.volume = v;
+                        AppState.set-volume(v);
+                        AppState.commit-volume(v);
+                        return accept;
+                    }
+                }
+                if e.modifiers.shift && !e.modifiers.control && (e.text == Key.RightArrow || e.text == Key.LeftArrow) {
+                    if AppState.now.has-track && AppState.now.duration-ms > 0 {
+                        AppState.seek(max(0, min(AppState.now.duration-ms, AppState.position-ms + (e.text == Key.RightArrow ? 5000 : -5000))));
+                    }
+                    return accept;
+                }
+            }
             if !MenuState.open && !PaletteState.open && !DialogState.open && !ImportState.open && !AccountLibraryState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     if AppState.queue-open {
@@ -417,7 +458,12 @@ export component AppWindow inherits Window {
                             { keys: "Ctrl + K", action: "Hızlı aramayı aç veya kapat" },
                             { keys: "F1 / Ctrl + /", action: "Kısayolları aç veya kapat" },
                             { keys: "Esc", action: "Açık menüyü veya pencereyi kapat" },
-                            { keys: "Enter / Boşluk", action: "Odaktaki düğmeyi çalıştır" },
+                            { keys: "Boşluk", action: "Çal / duraklat" },
+                            { keys: "Enter", action: "Odaktaki düğmeyi çalıştır, satırı çal" },
+                            { keys: "Ctrl + → / ←", action: "Sonraki / önceki şarkı" },
+                            { keys: "Ctrl + ↑ / ↓", action: "Sesi artır / azalt" },
+                            { keys: "Shift + → / ←", action: "5 sn ileri / geri sar" },
+                            { keys: "M", action: "Sesi kapat / aç" },
                             { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },
                             { keys: "Menü / Shift + F10", action: "Odaktaki öğenin menüsünü aç" },
                             { keys: "Alt + ↑ / ↓", action: "Odaktaki kuyruk öğesini taşı" },

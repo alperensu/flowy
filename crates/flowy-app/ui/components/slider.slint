@@ -135,6 +135,10 @@ export component Slider inherits Rectangle {
         enabled: root.enabled;
         radius: root.height / 2;
         other(e) => {
+            // Ctrl/Shift + ok genel kısayoldur (sonraki şarkı, ses, sarma): kaydırıcı almasın.
+            if e.modifiers.control || e.modifiers.shift {
+                return reject;
+            }
             let v = e.text == Key.RightArrow || e.text == Key.UpArrow ? root.shown + root.key-step
                 : e.text == Key.LeftArrow || e.text == Key.DownArrow ? root.shown - root.key-step
                 : e.text == Key.Home ? 0
