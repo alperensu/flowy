@@ -476,3 +476,102 @@ async fn end_of_track_timer_without_a_known_duration_just_stops() {
     assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 1);
     assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::CancelFade)), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_small_forward_seek_in_the_fade_window_repositions_the_fade() {
+    let (h, sink, tx) = eot_rig().await;
+    pos(&tx, 196_000);
+    settle().await;
+    assert_eq!(fade_outs(&sink).last(), Some(&(4_000, 20_000, false)));
+    // 3 s before the end, 2 s forward (a position jump bigger than the ~100 ms cadence).
+    pos(&tx, 197_000);
+    settle().await;
+    assert_eq!(fade_outs(&sink).len(), 1, "normal progress does not resend");
+    pos(&tx, 199_000);
+    settle().await;
+    assert_eq!(fade_outs(&sink).last(), Some(&(1_000, 20_000, false)));
+    // An explicit user seek is always a jump, however small.
+    h.send(AppCommand::Seek(199_300));
+    settle().await;
+    pos(&tx, 199_300);
+    settle().await;
+    assert_eq!(fade_outs(&sink).last(), Some(&(700, 20_000, false)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_autoplays_after_the_timer_stopped_until_the_user_plays() {
+    let audio = FakeAudio::new();
+    // b resolves late and turns out unplayable: the skip to c must not start playback.
+    audio.delay("b", Duration::from_secs(15));
+    audio.fail("b", flowy_plugin_api::ErrorKind::NotFound);
+    let (h, _ev, sink, tx) = spawn_core(audio);
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b", "c"]));
+    settle().await;
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::Minutes(1))));
+    tokio::time::sleep(Duration::from_secs(55)).await;
+    h.send(AppCommand::Next);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    settle().await;
+    let autoplays = |sink: &RecordingSink| -> Vec<(String, bool)> {
+        sink.snapshot()
+            .iter()
+            .filter_map(|c| match c {
+                PlayerCommand::Load {
+                    stream, autoplay, ..
+                } => Some((stream.url.clone(), *autoplay)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        autoplays(&sink),
+        [
+            ("https://fake/a.m4a".to_string(), true),
+            ("https://fake/c.m4a".to_string(), false)
+        ]
+    );
+    // The user plays again: loads autoplay normally.
+    h.send(AppCommand::PlayTrack(track("d")));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(autoplays(&sink).last().map(|l| l.1), Some(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_the_end_of_track_timer_requests_the_preload_again() {
+    let (h, _ev, sink, tx) = core_with_player();
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        },
+    );
+    settle().await;
+    let preloads =
+        |sink: &RecordingSink| count(sink, |c| matches!(c, PlayerCommand::Preload { .. }));
+    assert_eq!(preloads(&sink), 1);
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(None));
+    settle().await;
+    assert_eq!(
+        count(&sink, |c| matches!(
+            c,
+            PlayerCommand::SetStopAfterCurrent(false)
+        )),
+        1
+    );
+    assert_eq!(preloads(&sink), 2);
+}
+
+/// The trimmed end must be known before the longest fade (and crossfade) begins.
+const _: () = assert!(
+    flowy_audio::silence::TRIM_LOOKAHEAD_SECS as u32 > flowy_core::SLEEP_FADE_MAX_SECS
+        && flowy_audio::silence::TRIM_LOOKAHEAD_SECS > 15
+);

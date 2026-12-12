@@ -437,9 +437,7 @@ impl Engine {
             PlayerCommand::SetStopAfterCurrent(on) => {
                 self.stop_after_current = on;
                 if on {
-                    self.mixer.cancel_crossfade();
-                    self.mixer.set_next(None);
-                    self.next_token = 0;
+                    self.drop_next_track();
                 }
             }
             PlayerCommand::SetCrossfadeMs(ms) => self.mixer.set_crossfade_ms(ms),
@@ -461,6 +459,36 @@ impl Engine {
                 self.flush_output();
                 self.set_state(PlaybackState::Stopped);
             }
+        }
+    }
+
+    /// Makes sure nothing of the next track is heard: drops the preload slot and also audio
+    /// of the next track that was already mixed into the output ring.
+    fn drop_next_track(&mut self) {
+        self.next_token = 0;
+        if self.mixer.is_fading() {
+            // A crossfade is running: the ring holds the mix. Go back to what the listener
+            // hears of the current track and continue it alone.
+            let heard = self.heard_position().map(|h| h.0);
+            self.mixer.cancel_crossfade();
+            if let Some(ms) = heard {
+                self.seek(ms);
+            }
+        } else if !self.ends.is_empty() {
+            // The mixer already switched to the next track, the listener has not reached it
+            // yet: drop it and end the heard track now (its last ≤0.3 s are skipped).
+            let pending = self.ends.len();
+            self.mixer.set_current(None);
+            self.mixer.set_next(None);
+            self.flush_output();
+            for _ in 0..pending {
+                self.emit(PlayerEvent::TrackEnded);
+            }
+            self.near_end_sent = false;
+            self.effective_end_sent = None;
+            self.set_state(PlaybackState::Stopped);
+        } else {
+            self.mixer.set_next(None);
         }
     }
 

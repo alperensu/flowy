@@ -184,3 +184,44 @@ fn every_load_emits_load_started() {
     });
     assert_eq!(started, 2, "expected one LoadStarted per Load");
 }
+
+#[test]
+#[ignore = "needs an audio output device"]
+fn stop_after_current_drops_a_crossfade_already_in_the_ring() {
+    let body = fixture();
+    let srv = serve(body.clone(), Behavior::Normal);
+    let (handle, rx) = AudioEngine::start(EngineConfig::default()).expect("start engine");
+    handle.send(PlayerCommand::SetVolume(0.1));
+    handle.send(PlayerCommand::SetCrossfadeMs(3000));
+    let s = || stream(srv.url("/tone.m4a"), Some(body.len() as u64));
+    handle.send(PlayerCommand::Load {
+        stream: s(),
+        start_ms: 0,
+        autoplay: true,
+    });
+    handle.send(PlayerCommand::Preload { stream: s() });
+    // The 5 s tone crossfades over its last 3 s: at 2.6 s heard the next track is mixed in.
+    assert!(
+        wait_for(
+            &rx,
+            10,
+            |e| matches!(e, PlayerEvent::Position { ms, .. } if *ms >= 2600)
+        )
+        .is_some()
+    );
+    handle.send(PlayerCommand::SetStopAfterCurrent(true));
+    let mut ended = false;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(PlayerEvent::TrackEnded) => ended = true,
+            Ok(PlayerEvent::State(PlaybackState::Stopped)) if ended => break,
+            Ok(PlayerEvent::Position { ms, .. }) => {
+                assert!(ms >= 2000, "the next track is playing (position {ms})");
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(ended, "the current track did not end");
+}

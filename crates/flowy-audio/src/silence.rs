@@ -20,12 +20,13 @@ pub const WINDOW_MS: u32 = 20;
 pub const MIN_TRIM_SECS: f32 = 1.5;
 /// At most this much is cut from the start of a track.
 pub const MAX_LEADING_TRIM_SECS: usize = 10;
-/// While trimming, the decoder runs this many seconds ahead (queued plus held back). Longer
-/// than the 12 s crossfade maximum, so a crossfade (and the near-end preload) sees the
-/// trimmed end in time.
-pub const TRIM_LOOKAHEAD_SECS: usize = 15;
+/// While trimming, the decoder keeps this many seconds of playable audio queued (held-back
+/// silence comes on top). The trimmed end is therefore known at least this long before it
+/// is heard: more than the 30 s longest sleep fade, the 15 s near-end preload notice and
+/// the 12 s longest crossfade.
+pub const TRIM_LOOKAHEAD_SECS: usize = 32;
 /// A silent run longer than this is released (it plays); so at most this much trailing
-/// silence is cut. Below the lookahead, so the decoder never waits on a full hold.
+/// silence is cut.
 pub const MAX_HOLD_SECS: usize = 10;
 
 /// True when the interleaved window is silent (peak and RMS below the thresholds).

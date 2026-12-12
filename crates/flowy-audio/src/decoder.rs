@@ -579,6 +579,41 @@ struct Pipe {
 }
 
 impl Pipe {
+    fn new(base_ms: u64, cap: usize, skip_silence: bool) -> Pipe {
+        Pipe {
+            st: Mutex::new(Queue {
+                q: VecDeque::new(),
+                seek: None,
+                eof: false,
+                failure: None,
+                stop: false,
+                trim: {
+                    let mut t = SilenceTrim::default();
+                    t.restart(base_ms);
+                    t
+                },
+                skipped_frames: 0,
+            }),
+            cv: Condvar::new(),
+            cap: AtomicUsize::new(cap),
+            skip_silence: AtomicBool::new(skip_silence),
+        }
+    }
+
+    fn set_skip_silence(&self, on: bool) {
+        let mut g = self.st.lock().unwrap();
+        self.skip_silence.store(on, Ordering::Relaxed);
+        if !on {
+            // Release what the trimmer holds right away (in order, after the queue), so the
+            // reader gets it even if the decoder is waiting.
+            let mut out = Vec::new();
+            g.trim.disable(&mut out);
+            g.q.extend(out);
+        }
+        drop(g);
+        self.cv.notify_all();
+    }
+
     fn effective_cap(&self) -> usize {
         let cap = self.cap.load(Ordering::Relaxed);
         if self.skip_silence.load(Ordering::Relaxed) {
@@ -615,7 +650,9 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 pipe.cv.notify_all();
                 continue;
             }
-            if !g.eof && g.q.len() + g.trim.held_len() < pipe.effective_cap() {
+            // Held-back silence is bounded by the trimmer (10 s lead cap, 10 s hold) and
+            // does not count here, so the queue always reaches the full lookahead.
+            if !g.eof && g.q.len() < pipe.effective_cap() {
                 break;
             }
             g = pipe.cv.wait(g).unwrap();
@@ -759,24 +796,11 @@ impl TrackSource {
         if base_ms > 0 {
             d.seek(base_ms, None)?;
         }
-        let pipe = Arc::new(Pipe {
-            st: Mutex::new(Queue {
-                q: VecDeque::new(),
-                seek: None,
-                eof: false,
-                failure: None,
-                stop: false,
-                trim: {
-                    let mut t = SilenceTrim::default();
-                    t.restart(base_ms);
-                    t
-                },
-                skipped_frames: 0,
-            }),
-            cv: Condvar::new(),
-            cap: AtomicUsize::new(dev_rate as usize * dev_ch * 2),
-            skip_silence: AtomicBool::new(opts.skip_silence),
-        });
+        let pipe = Arc::new(Pipe::new(
+            base_ms,
+            dev_rate as usize * dev_ch * 2,
+            opts.skip_silence,
+        ));
         let p2 = pipe.clone();
         std::thread::Builder::new()
             .name("flowy-decode".into())
@@ -799,8 +823,7 @@ impl TrackSource {
     /// Turns leading/trailing silence trimming on or off. Leading silence is only trimmed when
     /// decoding (re)starts at 0 ms, so switching it on mid-track affects the end only.
     pub fn set_skip_silence(&self, on: bool) {
-        self.pipe.skip_silence.store(on, Ordering::Relaxed);
-        self.pipe.cv.notify_all();
+        self.pipe.set_skip_silence(on);
     }
 
     pub fn set_normalize(&mut self, on: bool) {
@@ -974,6 +997,29 @@ mod tests {
             estimate_ms: Some(MAX_DURATION_MS),
         };
         assert_eq!(h.resolve(Some(u64::MAX)), Some(MAX_DURATION_MS));
+    }
+
+    #[test]
+    fn switching_skip_silence_off_releases_held_samples_at_once() {
+        let pipe = Pipe::new(0, 48_000 * 2 * 2, true);
+        let fmt = TrimFormat {
+            rate: 48_000,
+            channels: 2,
+        };
+        {
+            let mut g = pipe.st.lock().unwrap();
+            g.q.extend([0.5f32; 960]);
+            // One second of leading silence: held by the trimmer, not queued.
+            let mut chunk = vec![0.0f32; 96_000];
+            g.trim.process(&mut chunk, fmt);
+            assert!(chunk.is_empty());
+            assert_eq!(g.trim.held_len(), 96_000);
+        }
+        pipe.set_skip_silence(false);
+        let g = pipe.st.lock().unwrap();
+        assert_eq!(g.trim.held_len(), 0);
+        assert_eq!(g.q.len(), 960 + 96_000);
+        assert_eq!(g.q[0], 0.5);
     }
 
     #[test]

@@ -20,6 +20,8 @@ use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clo
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 
+/// A position step larger than this is treated as a seek (positions come every ~100 ms).
+const SEEK_JUMP_MS: u64 = 1000;
 /// Equalizer edits are saved this long after the last change (slider drags).
 const EQ_SAVE_DELAY: Duration = Duration::from_millis(400);
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying};
@@ -140,9 +142,11 @@ pub struct Controller {
     skip_silence: bool,
     /// Where the current track really ends after skip-silence cut its tail (ms).
     effective_end_ms: Option<u64>,
-    /// Stream resolutions of this load epoch must not autoplay: the sleep timer stopped
-    /// playback while they were in flight.
-    sleep_blocked_gen: Option<u64>,
+    /// The sleep timer stopped playback: nothing may start playing by itself (late stream
+    /// results, skips past unplayable tracks, expiry reloads) until the user plays again.
+    sleep_stopped: bool,
+    /// The user asked for a seek: the next position is a jump (sleep fade re-positioning).
+    seek_pending: bool,
 
     /// Bumped for every new current track (guards lyrics and preloads).
     track_gen: u64,
@@ -316,7 +320,8 @@ impl Controller {
             eq_save_at: None,
             skip_silence: false,
             effective_end_ms: None,
-            sleep_blocked_gen: None,
+            sleep_stopped: false,
+            seek_pending: false,
             track_gen: 0,
             load_gen: 0,
             position_ms: 0,
@@ -444,6 +449,22 @@ impl Controller {
     // ---- commands -------------------------------------------------------------------------
 
     fn on_command(&mut self, cmd: AppCommand) {
+        if matches!(
+            cmd,
+            AppCommand::PlayContext { .. }
+                | AppCommand::PlayTrack(_)
+                | AppCommand::Next
+                | AppCommand::Prev
+                | AppCommand::TogglePlay
+                | AppCommand::StartRadio(_)
+                | AppCommand::Preview(_)
+        ) {
+            // The user plays again: the sleep-timer stop no longer applies.
+            self.sleep_stopped = false;
+        }
+        if matches!(cmd, AppCommand::Seek(_) | AppCommand::Prev) {
+            self.seek_pending = true;
+        }
         match cmd {
             AppCommand::PlayContext {
                 tracks,
@@ -815,6 +836,10 @@ impl Controller {
             self.sink.send(PlayerCommand::SetStopAfterCurrent(false));
         }
         self.sleep = next;
+        if was_eot && !self.sleep.is_end_of_track() && self.near_end_seen {
+            // The preload dropped for the timer is needed again.
+            self.request_preload();
+        }
         match self.sleep {
             SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
             SleepState::At { .. } => {
@@ -876,7 +901,7 @@ impl Controller {
             self.sink.send(PlayerCommand::CancelFade);
         }
         // A stream still being resolved must not start playing afterwards.
-        self.sleep_blocked_gen = Some(self.load_gen);
+        self.sleep_stopped = true;
         self.emit(CoreEvent::SleepTimerChanged(None));
     }
 
@@ -900,7 +925,9 @@ impl Controller {
             return;
         };
         let left = end.saturating_sub(ms);
-        let seeked = ms < prev || ms - prev > MAX_LISTEN_STEP_MS;
+        // Positions arrive every ~100 ms: a larger step (or a user seek) is a jump.
+        let seeked =
+            std::mem::take(&mut self.seek_pending) || ms < prev || ms - prev > SEEK_JUMP_MS;
         match fade_total_ms {
             None => {
                 let fade_ms = self.fade_ms();
@@ -1271,6 +1298,7 @@ impl Controller {
         if self.sleep.is_end_of_track() {
             let fading = self.sleep.is_fading();
             self.clear_sleep();
+            self.sleep_stopped = true;
             self.sink.send(PlayerCommand::Pause);
             if fading {
                 self.sink.send(PlayerCommand::CancelFade);
@@ -1318,8 +1346,8 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
-                // The sleep timer stopped playback while this was resolving: load paused.
-                let autoplay = autoplay && self.sleep_blocked_gen != Some(epoch);
+                // After the sleep timer stopped playback nothing starts by itself.
+                let autoplay = autoplay && !self.sleep_stopped;
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
@@ -1394,11 +1422,14 @@ impl Controller {
                     let seed_key = track_key(&seed);
                     tracks.retain(|t| track_key(t) != seed_key);
                     tracks.insert(0, seed);
+                    // A late result is not a user action: keep a sleep-timer stop in force.
+                    let stopped = self.sleep_stopped;
                     self.on_command(AppCommand::PlayContext {
                         tracks,
                         start: 0,
                         source: QueueSource::Radio,
                     });
+                    self.sleep_stopped = stopped;
                 }
                 _ => self.toast("Radyo başlatılamadı"),
             },
