@@ -167,6 +167,15 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
     ",
+    // 5: artists hidden from the home page ("İlgilenmiyorum"), see home.rs.
+    "
+    CREATE TABLE home_hidden_artists (
+        key TEXT PRIMARY KEY,
+        id TEXT,
+        name TEXT NOT NULL,
+        hidden_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -215,5 +224,40 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(rows, [("a".into(), 1), ("b".into(), 0), ("c".into(), 1)]);
+    }
+
+    #[test]
+    fn migration_5_adds_hidden_artists_to_existing_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            // A database written by the previous release (5 migrations applied).
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..5] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.execute("INSERT INTO settings (key, value) VALUES ('k', '1')", [])
+                .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        let v: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let kept: String = conn
+            .query_row("SELECT value FROM settings WHERE key = 'k'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "1");
+        conn.execute(
+            "INSERT INTO home_hidden_artists (key, id, name, hidden_at) VALUES ('id:x', 'x', 'X', 1)",
+            [],
+        )
+        .unwrap();
+        // Re-running is a no-op.
+        migrate(&mut conn).unwrap();
     }
 }

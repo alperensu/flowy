@@ -4,6 +4,7 @@ mod audio_cache;
 mod cache;
 mod downloads;
 mod history;
+mod home;
 mod images;
 mod library;
 mod listening;
@@ -19,6 +20,7 @@ pub use audio_cache::{
     DOWNLOADS_QUALITY_KEY,
 };
 pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
+pub use home::{HIDDEN_ARTISTS_CAP, HiddenArtist, TopArtist, hidden_artist_key};
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind, PlaylistEntry};
 pub use listening::{
