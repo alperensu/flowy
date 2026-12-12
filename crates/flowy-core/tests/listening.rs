@@ -20,6 +20,7 @@ struct Rig {
     sink: Arc<RecordingSink>,
     store: Store,
     clock: Arc<AtomicU64>,
+    settle_n: AtomicU64,
 }
 
 fn rig_with_store(store: Store) -> Rig {
@@ -44,6 +45,7 @@ fn rig_with_store(store: Store) -> Rig {
         sink,
         store,
         clock,
+        settle_n: AtomicU64::new(0),
     }
 }
 
@@ -85,6 +87,20 @@ impl Rig {
             "state",
             |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == s),
         );
+        self.settle();
+    }
+
+    /// The controller emits an event before it updates the listen accumulator at the end of the
+    /// same loop turn. A command whose echo carries a fresh, unique volume only comes back after
+    /// the previous turn has fully finished, so the fake clock can then be advanced safely.
+    fn settle(&self) {
+        let n = self.settle_n.fetch_add(1, Ordering::SeqCst) + 1;
+        let v = 0.1 + n as f32 * 0.0001;
+        self.handle.send(AppCommand::SetVolume(v));
+        self.wait_event(
+            "settle",
+            |e| matches!(e, CoreEvent::NowPlaying(np) if np.volume == v),
+        );
     }
 
     /// Sends an engine event without a UI echo, then a position marker to know it was applied.
@@ -100,6 +116,7 @@ impl Rig {
             "marker",
             |e| matches!(e, CoreEvent::Position { ms, .. } if *ms == marker_ms),
         );
+        self.settle();
     }
 
     fn advance(&self, ms: u64) {
