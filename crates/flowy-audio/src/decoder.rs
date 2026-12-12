@@ -21,6 +21,7 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
+use crate::silence::{SilenceTrim, TRIM_LOOKAHEAD_SECS};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
@@ -562,13 +563,30 @@ struct Queue {
     eof: bool,
     failure: Option<DecodeError>,
     stop: bool,
+    /// Leading/trailing silence trimming state (used while `Pipe::skip_silence` is set).
+    trim: SilenceTrim,
+    /// Leading frames dropped by the trimmer and not yet added to the read position.
+    skipped_frames: u64,
 }
 
 struct Pipe {
     st: Mutex<Queue>,
     cv: Condvar,
-    /// Back-pressure: the worker stops decoding while this many samples are queued.
+    /// Back-pressure: the worker stops decoding while this many samples are queued
+    /// (two seconds of audio; longer while trimming silence).
     cap: AtomicUsize,
+    skip_silence: AtomicBool,
+}
+
+impl Pipe {
+    fn effective_cap(&self) -> usize {
+        let cap = self.cap.load(Ordering::Relaxed);
+        if self.skip_silence.load(Ordering::Relaxed) {
+            cap / 2 * TRIM_LOOKAHEAD_SECS
+        } else {
+            cap
+        }
+    }
 }
 
 fn panic_error() -> DecodeError {
@@ -597,7 +615,7 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
                 pipe.cv.notify_all();
                 continue;
             }
-            if !g.eof && g.q.len() < pipe.cap.load(Ordering::Relaxed) {
+            if !g.eof && g.q.len() < pipe.effective_cap() {
                 break;
             }
             g = pipe.cv.wait(g).unwrap();
@@ -612,9 +630,19 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
         }
         match res {
             Ok(more) => {
+                let ch = d.dev_ch;
+                if pipe.skip_silence.load(Ordering::Relaxed) {
+                    let max_hold = d.dev_rate as usize * ch * TRIM_LOOKAHEAD_SECS;
+                    let skipped = g.trim.process(&mut out, ch, max_hold);
+                    g.skipped_frames += skipped;
+                } else {
+                    g.trim.disable(&mut out);
+                }
                 g.q.extend(out.drain(..));
                 if !more {
                     g.eof = true;
+                    // Whatever silence is still held back is the end of the track.
+                    g.trim.finish();
                 }
             }
             Err(e) => {
@@ -623,6 +651,14 @@ fn worker(pipe: Arc<Pipe>, mut d: Decoding) {
             }
         }
     }
+}
+
+/// Per-source options for [`TrackSource::open_with`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceOptions {
+    pub normalize: bool,
+    /// Trim silence (below −50 dBFS) at the start and the end of the track.
+    pub skip_silence: bool,
 }
 
 /// A track decoded on its own thread into a bounded PCM queue (output format). Reading never blocks,
@@ -648,11 +684,26 @@ impl TrackSource {
         start_ms: u64,
         normalize: bool,
     ) -> Result<Self, DecodeError> {
+        let opts = SourceOptions {
+            normalize,
+            skip_silence: false,
+        };
+        Self::open_with(client, stream, rewriter, dev_rate, dev_ch, start_ms, opts)
+    }
+
+    /// Like [`TrackSource::open`] with all per-source options.
+    pub fn open_with(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        dev_rate: u32,
+        dev_ch: usize,
+        start_ms: u64,
+        opts: SourceOptions,
+    ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
-            Self::open_inner(
-                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize,
-            )
+            Self::open_inner(client, stream, rewriter, dev_rate, dev_ch, start_ms, opts)
         }))
         .unwrap_or_else(|_| Err(panic_error()))
     }
@@ -664,7 +715,7 @@ impl TrackSource {
         dev_rate: u32,
         dev_ch: usize,
         start_ms: u64,
-        normalize: bool,
+        opts: SourceOptions,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
@@ -711,9 +762,16 @@ impl TrackSource {
                 eof: false,
                 failure: None,
                 stop: false,
+                trim: {
+                    let mut t = SilenceTrim::default();
+                    t.restart(base_ms);
+                    t
+                },
+                skipped_frames: 0,
             }),
             cv: Condvar::new(),
             cap: AtomicUsize::new(dev_rate as usize * dev_ch * 2),
+            skip_silence: AtomicBool::new(opts.skip_silence),
         });
         let p2 = pipe.clone();
         std::thread::Builder::new()
@@ -730,8 +788,15 @@ impl TrackSource {
             base_ms,
             frames_out: 0,
         };
-        s.set_normalize(normalize);
+        s.set_normalize(opts.normalize);
         Ok(s)
+    }
+
+    /// Turns leading/trailing silence trimming on or off. Leading silence is only trimmed when
+    /// decoding (re)starts at 0 ms, so switching it on mid-track affects the end only.
+    pub fn set_skip_silence(&self, on: bool) {
+        self.pipe.skip_silence.store(on, Ordering::Relaxed);
+        self.pipe.cv.notify_all();
     }
 
     pub fn set_normalize(&mut self, on: bool) {
@@ -789,6 +854,8 @@ impl TrackSource {
         g.q.clear();
         g.eof = false;
         g.failure = None;
+        g.skipped_frames = 0;
+        g.trim.restart(ms);
         g.seek = Some(SeekReq { ms, fmt });
         self.pipe.cv.notify_all();
     }
@@ -809,7 +876,9 @@ impl FrameSource for TrackSource {
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
             *d = s * self.gain;
         }
+        let skipped = std::mem::take(&mut g.skipped_frames);
         drop(g);
+        self.frames_out += skipped;
         if n > 0 {
             self.pipe.cv.notify_all();
         }
@@ -827,11 +896,20 @@ impl FrameSource for TrackSource {
     }
 
     fn remaining_frames(&self) -> Option<u64> {
-        self.duration_ms.map(|d| {
+        let by_duration = self.duration_ms.map(|d| {
             d.saturating_sub(self.position_ms())
                 .saturating_mul(self.dev_rate as u64)
                 / 1000
-        })
+        });
+        if self.pipe.skip_silence.load(Ordering::Relaxed) {
+            // Trailing silence may have been cut: once decoding is complete the queue is exact.
+            let g = self.pipe.st.lock().unwrap();
+            if g.eof && g.seek.is_none() && g.failure.is_none() {
+                let queued = (g.q.len() / self.dev_ch) as u64;
+                return Some(by_duration.map_or(queued, |d| d.min(queued)));
+            }
+        }
+        by_duration
     }
 
     fn take_failure(&mut self) -> Option<SourceFailure> {

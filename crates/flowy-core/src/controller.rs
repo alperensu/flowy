@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
-use flowy_audio::{AudioHandle, PlaybackState, PlayerCommand, PlayerEvent};
+use flowy_audio::{
+    AudioHandle, CUSTOM_PRESET_ID, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand,
+    PlayerEvent,
+};
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
     ProviderError, ProviderResult, Track, with_timeout,
@@ -16,8 +19,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::queue::{Queue, QueueSource, track_key};
-use crate::sleep::{SleepState, SleepTimer};
-use crate::state::{AppCommand, CoreEvent, NowPlaying};
+use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
+use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
@@ -128,6 +131,11 @@ pub struct Controller {
     private_session: bool,
     liked: bool,
     sleep: SleepState,
+    sleep_fade_secs: u32,
+    eq: EqSettings,
+    /// The user's own curve (the "Özel" preset), kept while a built-in preset is selected.
+    eq_custom: EqParams,
+    skip_silence: bool,
 
     /// Bumped for every new current track (guards lyrics and preloads).
     track_gen: u64,
@@ -296,6 +304,10 @@ impl Controller {
             private_session: false,
             liked: false,
             sleep: SleepState::Off,
+            sleep_fade_secs: SLEEP_FADE_DEFAULT_SECS,
+            eq: EqSettings::default(),
+            eq_custom: EqParams::FLAT,
+            skip_silence: false,
             track_gen: 0,
             load_gen: 0,
             position_ms: 0,
@@ -317,6 +329,8 @@ impl Controller {
             clock,
             preview: None,
         };
+        let mut core = core;
+        core.restore_audio_settings();
         (
             Wiring {
                 core,
@@ -342,6 +356,7 @@ impl Wiring {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let deadline = core.sleep.deadline();
+            let wake = core.sleep.wake(core.sleep_fade());
             tokio::select! {
                 cmd = cmd_rx.recv() => match cmd {
                     Some(AppCommand::Shutdown) | None => break,
@@ -350,11 +365,11 @@ impl Wiring {
                 Some(ev) = player_rx.recv() => core.on_player(ev),
                 Some(i) = internal_rx.recv() => core.on_internal(i),
                 _ = async {
-                    match deadline {
+                    match wake {
                         Some(d) => tokio::time::sleep_until(d).await,
                         None => std::future::pending::<()>().await,
                     }
-                }, if deadline.is_some() => core.on_sleep_fired(),
+                }, if wake.is_some() => core.on_sleep_wake(),
                 _ = tick.tick(), if deadline.is_some() => {
                     core.emit(CoreEvent::SleepTimerChanged(core.sleep.remaining_ms()));
                 }
@@ -518,6 +533,47 @@ impl Controller {
                 self.emit_now_playing();
             }
             AppCommand::SetSleepTimer(t) => self.set_sleep(t),
+            AppCommand::SetSleepFadeSecs(secs) => {
+                self.sleep_fade_secs = clamp_fade_secs(secs);
+                let _ = self
+                    .store
+                    .set(flowy_store::keys::SLEEP_FADE_SECS, &self.sleep_fade_secs);
+                self.emit_audio_settings();
+            }
+            AppCommand::SetEqEnabled(on) => {
+                self.eq.enabled = on;
+                self.apply_eq();
+            }
+            AppCommand::SetEqPreset(id) => {
+                let next = if id == CUSTOM_PRESET_ID {
+                    Some(EqSettings::custom(self.eq_custom))
+                } else {
+                    EqSettings::from_preset(&id)
+                };
+                if let Some(eq) = next {
+                    self.eq = eq;
+                    self.apply_eq();
+                }
+            }
+            AppCommand::SetEqBand { band, gain_db } => {
+                if band < EQ_BANDS {
+                    let mut curve = self.eq.curve();
+                    curve.gains_db[band] = gain_db;
+                    self.set_custom_curve(curve);
+                }
+            }
+            AppCommand::SetEqPreamp(db) => {
+                let mut curve = self.eq.curve();
+                curve.preamp_db = db;
+                self.set_custom_curve(curve);
+            }
+            AppCommand::SetSkipSilence(on) => {
+                self.skip_silence = on;
+                self.sink.send(PlayerCommand::SetSkipSilence(on));
+                let _ = self.store.set(flowy_store::keys::AUDIO_SKIP_SILENCE, &on);
+                self.emit_audio_settings();
+            }
+            AppCommand::RequestAudioSettings => self.emit_audio_settings(),
             AppCommand::RemoveUpcoming(i) => {
                 self.queue.remove_upcoming(i);
                 self.queue_mutated();
@@ -619,12 +675,90 @@ impl Controller {
         self.emit(CoreEvent::LikedChanged { key, liked: now });
     }
 
+    // ---- audio settings -------------------------------------------------------------------
+
+    /// Loads the persisted audio settings and sends the non-default ones to the engine.
+    fn restore_audio_settings(&mut self) {
+        use flowy_store::keys;
+        if let Some(eq) = self.store.get::<EqSettings>(keys::AUDIO_EQ) {
+            self.eq = eq.sanitized();
+        }
+        if let Some(c) = self.store.get::<EqParams>(keys::AUDIO_EQ_CUSTOM) {
+            self.eq_custom = c.sanitized();
+        }
+        if let Some(secs) = self.store.get::<u32>(keys::SLEEP_FADE_SECS) {
+            self.sleep_fade_secs = clamp_fade_secs(secs);
+        }
+        self.skip_silence = self
+            .store
+            .get::<bool>(keys::AUDIO_SKIP_SILENCE)
+            .unwrap_or(false);
+        let params = self.eq.params();
+        if !params.is_flat() {
+            self.sink.send(PlayerCommand::SetEqualizer(params));
+        }
+        if self.skip_silence {
+            self.sink.send(PlayerCommand::SetSkipSilence(true));
+        }
+    }
+
+    fn audio_settings(&self) -> AudioSettings {
+        AudioSettings {
+            eq: self.eq.clone(),
+            skip_silence: self.skip_silence,
+            sleep_fade_secs: self.sleep_fade_secs,
+        }
+    }
+
+    fn emit_audio_settings(&self) {
+        self.emit(CoreEvent::AudioSettings(self.audio_settings()));
+    }
+
+    /// A manual tweak: the curve becomes the user's own ("Özel") and is enabled.
+    fn set_custom_curve(&mut self, curve: EqParams) {
+        self.eq = EqSettings::custom(curve);
+        self.eq_custom = self.eq.curve();
+        let _ = self
+            .store
+            .set(flowy_store::keys::AUDIO_EQ_CUSTOM, &self.eq_custom);
+        self.apply_eq();
+    }
+
+    /// Sends the equalizer to the engine, persists it and tells the UI.
+    fn apply_eq(&mut self) {
+        self.eq = std::mem::take(&mut self.eq).sanitized();
+        self.sink
+            .send(PlayerCommand::SetEqualizer(self.eq.params()));
+        let _ = self.store.set(flowy_store::keys::AUDIO_EQ, &self.eq);
+        self.emit_audio_settings();
+    }
+
+    // ---- sleep timer ----------------------------------------------------------------------
+
+    fn sleep_fade(&self) -> Duration {
+        Duration::from_secs(self.sleep_fade_secs as u64)
+    }
+
+    /// Ends a running sleep fade (the engine restores the volume).
+    fn cancel_sleep_fade(&mut self) {
+        if self.sleep.is_fading() {
+            self.sink.send(PlayerCommand::CancelFade);
+        }
+        match &mut self.sleep {
+            SleepState::At { fading, .. } | SleepState::EndOfTrack { fading } => *fading = false,
+            SleepState::Off => {}
+        }
+    }
+
     fn set_sleep(&mut self, t: Option<SleepTimer>) {
+        self.cancel_sleep_fade();
         self.sleep = SleepState::from_timer(t);
         match self.sleep {
             SleepState::Off => self.emit(CoreEvent::SleepTimerChanged(None)),
-            SleepState::At(_) => self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms())),
-            SleepState::EndOfTrack => {
+            SleepState::At { .. } => {
+                self.emit(CoreEvent::SleepTimerChanged(self.sleep.remaining_ms()))
+            }
+            SleepState::EndOfTrack { .. } => {
                 let left = self
                     .duration_ms
                     .map(|d| d.saturating_sub(self.position_ms))
@@ -634,10 +768,58 @@ impl Controller {
         }
     }
 
+    /// The fade start or the deadline of a minutes timer was reached.
+    fn on_sleep_wake(&mut self) {
+        if let SleepState::At {
+            deadline,
+            fading: false,
+        } = self.sleep
+        {
+            let now = tokio::time::Instant::now();
+            if now < deadline {
+                let ms = deadline
+                    .duration_since(now)
+                    .as_millis()
+                    .min(u32::MAX as u128) as u32;
+                self.sink.send(PlayerCommand::FadeOut { ms });
+                self.sleep = SleepState::At {
+                    deadline,
+                    fading: true,
+                };
+                return;
+            }
+        }
+        self.on_sleep_fired();
+    }
+
     fn on_sleep_fired(&mut self) {
+        let fading = self.sleep.is_fading();
         self.sleep = SleepState::Off;
         self.sink.send(PlayerCommand::Pause);
+        if fading {
+            // Paused at silence; the next Play fades back in.
+            self.sink.send(PlayerCommand::CancelFade);
+        }
         self.emit(CoreEvent::SleepTimerChanged(None));
+    }
+
+    /// End-of-track timer: fade out over the last seconds of the track, as heard.
+    fn end_of_track_fade(&mut self, ms: u64) {
+        let SleepState::EndOfTrack { fading } = self.sleep else {
+            return;
+        };
+        let Some(d) = self.duration_ms.filter(|d| *d > 0) else {
+            return;
+        };
+        let fade_ms = self.sleep_fade().as_millis() as u64;
+        let left = d.saturating_sub(ms);
+        if !fading && left > 0 && left <= fade_ms && self.state == PlaybackState::Playing {
+            self.sink.send(PlayerCommand::FadeOut { ms: left as u32 });
+            self.sleep = SleepState::EndOfTrack { fading: true };
+        } else if fading && left > fade_ms + 1000 {
+            // Seeked back out of the fade window.
+            self.cancel_sleep_fade();
+        }
     }
 
     // ---- track flow -----------------------------------------------------------------------
@@ -663,6 +845,10 @@ impl Controller {
         };
         // Normally already flushed with a precise reason by the caller.
         self.finish_listen(EndedReason::Skipped);
+        // An end-of-track fade belongs to the track that is being left.
+        if self.sleep.is_end_of_track() {
+            self.cancel_sleep_fade();
+        }
         self.listen = Some(ListenSession {
             track: track.clone(),
             started_at_ms: flowy_store::unix_now_ms(),
@@ -733,7 +919,7 @@ impl Controller {
     }
 
     fn request_preload(&self) {
-        if self.sleep == SleepState::EndOfTrack {
+        if self.sleep.is_end_of_track() {
             return;
         }
         let Some(next) = self.queue.peek_next() else {
@@ -879,6 +1065,7 @@ impl Controller {
             self.duration_ms = duration_ms;
         }
         self.maybe_record();
+        self.end_of_track_fade(ms);
         self.emit(CoreEvent::Position {
             ms,
             duration_ms: self.duration_ms,
@@ -944,9 +1131,13 @@ impl Controller {
 
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
-        if self.sleep == SleepState::EndOfTrack {
+        if self.sleep.is_end_of_track() {
+            let fading = self.sleep.is_fading();
             self.sleep = SleepState::Off;
             self.sink.send(PlayerCommand::Pause);
+            if fading {
+                self.sink.send(PlayerCommand::CancelFade);
+            }
             self.emit(CoreEvent::SleepTimerChanged(None));
             // The next track becomes current but is not loaded; Play loads it. If a preload had
             // already been sent, the engine swapped to it and holds it paused.

@@ -200,3 +200,197 @@ async fn thirty_seconds_of_playback_resets_the_expiry_counter() {
     settle().await;
     assert_eq!(sink.loads().len(), 3);
 }
+
+fn fade_outs(sink: &RecordingSink) -> Vec<u32> {
+    sink.snapshot()
+        .iter()
+        .filter_map(|c| match c {
+            PlayerCommand::FadeOut { ms } => Some(*ms),
+            _ => None,
+        })
+        .collect()
+}
+
+fn count(sink: &RecordingSink, pred: impl Fn(&PlayerCommand) -> bool) -> usize {
+    sink.snapshot().iter().filter(|c| pred(c)).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn minutes_timer_fades_out_before_pausing() {
+    let sink = Arc::new(RecordingSink::default());
+    let (_player_tx, player_rx) = crossbeam_channel::unbounded();
+    let (handle, _events) = Controller::spawn(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+    );
+    handle.send(AppCommand::SetSleepTimer(Some(SleepTimer::Minutes(1))));
+    // Default fade: 20 s, ending exactly at the deadline.
+    tokio::time::sleep(Duration::from_secs(39)).await;
+    assert!(fade_outs(&sink).is_empty());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(fade_outs(&sink), [20_000]);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 0);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    // Pause at the deadline, then the fade gain is reset for the next Play.
+    let cmds = sink.snapshot();
+    let pause = cmds
+        .iter()
+        .position(|c| matches!(c, PlayerCommand::Pause))
+        .expect("pause");
+    assert!(matches!(
+        cmds.get(pause + 1),
+        Some(PlayerCommand::CancelFade)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_during_the_fade_restores_the_volume() {
+    let sink = Arc::new(RecordingSink::default());
+    let (_player_tx, player_rx) = crossbeam_channel::unbounded();
+    let (handle, _events) = Controller::spawn(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+    );
+    handle.send(AppCommand::SetSleepFadeSecs(30));
+    handle.send(AppCommand::SetSleepTimer(Some(SleepTimer::Minutes(1))));
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    assert_eq!(fade_outs(&sink), [30_000]);
+    handle.send(AppCommand::SetSleepTimer(None));
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::CancelFade)), 1);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn fade_length_is_clamped_and_persisted() {
+    let store = Store::open_in_memory().unwrap();
+    let sink = Arc::new(RecordingSink::default());
+    let (_player_tx, player_rx) = crossbeam_channel::unbounded();
+    let (handle, events) = Controller::spawn(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+    );
+    handle.send(AppCommand::SetSleepFadeSecs(90));
+    handle.send(AppCommand::SetSleepFadeSecs(2));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let secs: Vec<u32> = events
+        .try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::AudioSettings(s) => Some(s.sleep_fade_secs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(secs, [30, 10]);
+    assert_eq!(
+        store.get::<u32>(flowy_store::keys::SLEEP_FADE_SECS),
+        Some(10)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn end_of_track_timer_fades_over_the_last_seconds() {
+    let sink = Arc::new(RecordingSink::default());
+    let (player_tx, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player_tx.clone()));
+    let (handle, _events) = Controller::spawn(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+    );
+    handle.send(AppCommand::PlayContext {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    settle().await;
+    player_tx
+        .send(flowy_audio::PlayerEvent::State(
+            flowy_audio::PlaybackState::Playing,
+        ))
+        .unwrap();
+    handle.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    let pos = |ms: u64| {
+        player_tx
+            .send(flowy_audio::PlayerEvent::Position {
+                ms,
+                duration_ms: Some(200_000),
+            })
+            .unwrap();
+    };
+    pos(170_000);
+    settle().await;
+    assert!(fade_outs(&sink).is_empty(), "30 s left: no fade yet");
+    pos(185_000);
+    settle().await;
+    assert_eq!(fade_outs(&sink), [15_000]);
+    // Seeking back out of the fade window restores the volume; coming back re-arms it.
+    pos(60_000);
+    settle().await;
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::CancelFade)), 1);
+    pos(190_000);
+    settle().await;
+    assert_eq!(fade_outs(&sink), [15_000, 10_000]);
+    player_tx
+        .send(flowy_audio::PlayerEvent::TrackEnded)
+        .unwrap();
+    settle().await;
+    let cmds = sink.snapshot();
+    let pause = cmds
+        .iter()
+        .position(|c| matches!(c, PlayerCommand::Pause))
+        .expect("pause at the end of the track");
+    assert!(matches!(
+        cmds.get(pause + 1),
+        Some(PlayerCommand::CancelFade)
+    ));
+    // The next track is not loaded.
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn end_of_track_timer_without_a_known_duration_just_stops() {
+    let sink = Arc::new(RecordingSink::default());
+    let (player_tx, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player_tx.clone()));
+    let (handle, _events) = Controller::spawn(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+    );
+    let mut t = track("a");
+    t.duration_ms = None;
+    handle.send(AppCommand::PlayTrack(t));
+    settle().await;
+    handle.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    player_tx
+        .send(flowy_audio::PlayerEvent::Position {
+            ms: 5_000,
+            duration_ms: None,
+        })
+        .unwrap();
+    player_tx
+        .send(flowy_audio::PlayerEvent::TrackEnded)
+        .unwrap();
+    settle().await;
+    assert!(fade_outs(&sink).is_empty());
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 1);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::CancelFade)), 0);
+}

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
-use crate::decoder::{DecodeError, TrackSource};
+use crate::decoder::{DecodeError, SourceOptions, TrackSource};
+use crate::eq::{EqParams, Equalizer};
+use crate::fade::VolumeFade;
 use crate::gain::volume_curve;
 use crate::mixer::{Mixer, SourceFailure};
 use crate::output::Output;
@@ -35,6 +37,17 @@ pub enum PlayerCommand {
     SetVolume(f32),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
+    /// Equalizer curve; flat means bypass. Changes are smoothed.
+    SetEqualizer(EqParams),
+    /// Trim silence (below −50 dBFS) at the start and the end of tracks.
+    SetSkipSilence(bool),
+    /// Sleep timer: fades the output to silence over `ms` of playback (the user's volume is
+    /// untouched). Playback keeps running; send `Pause` when the fade should end.
+    FadeOut {
+        ms: u32,
+    },
+    /// Ends a fade: the gain comes back to normal over 400 ms of playback.
+    CancelFade,
     Stop,
 }
 
@@ -156,6 +169,12 @@ struct Engine {
     state: PlaybackState,
     volume: f32,
     normalize: bool,
+    skip_silence: bool,
+    eq: Equalizer,
+    fade: VolumeFade,
+    /// Fade gain last written to the output volume.
+    applied_fade: f32,
+    fade_tick: Instant,
     token_counter: u64,
     current_token: u64,
     next_token: u64,
@@ -179,6 +198,7 @@ impl Engine {
     ) -> Self {
         let (load_tx, load_rx) = unbounded();
         let mixer = Mixer::new(out.rate, out.channels);
+        let eq = Equalizer::new(out.rate, out.channels);
         Engine {
             cfg,
             client: default_client(),
@@ -193,6 +213,11 @@ impl Engine {
             state: PlaybackState::Stopped,
             volume: 1.0,
             normalize: false,
+            skip_silence: false,
+            eq,
+            fade: VolumeFade::new(),
+            applied_fade: 1.0,
+            fade_tick: Instant::now(),
             token_counter: 0,
             current_token: 0,
             next_token: 0,
@@ -234,6 +259,7 @@ impl Engine {
             }
             self.emit_ended();
             self.emit_periodic();
+            self.update_fade();
             if idle {
                 let busy =
                     self.state == PlaybackState::Playing || self.loading_current || self.buffering;
@@ -272,6 +298,7 @@ impl Engine {
         if let Some(o) = &mut self.out {
             o.flush();
         }
+        self.eq.reset();
         self.produced = 0;
         self.ends.clear();
     }
@@ -287,14 +314,17 @@ impl Engine {
         self.token_counter += 1;
         let token = self.token_counter;
         let (rate, ch) = self.dev_format();
-        let (client, rewriter, normalize, tx) = (
+        let opts = SourceOptions {
+            normalize: self.normalize,
+            skip_silence: self.skip_silence,
+        };
+        let (client, rewriter, tx) = (
             self.client.clone(),
             self.cfg.rewriter.clone(),
-            self.normalize,
             self.load_tx.clone(),
         );
         std::thread::spawn(move || {
-            let result = TrackSource::open(client, stream, rewriter, rate, ch, start_ms, normalize);
+            let result = TrackSource::open_with(client, stream, rewriter, rate, ch, start_ms, opts);
             let _ = tx.send(Loaded {
                 token,
                 slot,
@@ -345,11 +375,26 @@ impl Engine {
             PlayerCommand::Seek(ms) => self.seek(ms),
             PlayerCommand::SetVolume(v) => {
                 self.volume = v;
-                if let Some(o) = &self.out {
-                    o.shared
-                        .volume
-                        .store(volume_curve(v).to_bits(), Ordering::Relaxed);
+                self.store_volume();
+            }
+            PlayerCommand::SetEqualizer(p) => self.eq.set_params(p),
+            PlayerCommand::SetSkipSilence(on) => {
+                self.skip_silence = on;
+                if let Some(s) = self.mixer.current_mut() {
+                    s.set_skip_silence(on);
                 }
+                if let Some(s) = self.mixer.next_mut() {
+                    s.set_skip_silence(on);
+                }
+            }
+            PlayerCommand::FadeOut { ms } => {
+                self.fade_tick = Instant::now();
+                self.fade.start_out(ms);
+                self.store_volume();
+            }
+            PlayerCommand::CancelFade => {
+                self.fade_tick = Instant::now();
+                self.fade.cancel();
             }
             PlayerCommand::SetCrossfadeMs(ms) => self.mixer.set_crossfade_ms(ms),
             PlayerCommand::SetNormalize(on) => {
@@ -465,10 +510,7 @@ impl Engine {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
         }
-        match Output::open(
-            self.state == PlaybackState::Playing,
-            volume_curve(self.volume),
-        ) {
+        match Output::open(self.state == PlaybackState::Playing, self.output_gain()) {
             Ok(out) => {
                 let (rate, ch) = (out.rate, out.channels);
                 self.out = Some(out);
@@ -477,6 +519,7 @@ impl Engine {
                 self.ends.clear();
                 self.mixer.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
+                self.eq.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
                     let p = heard.map(|h| h.0).unwrap_or_else(|| s.position_ms());
                     s.reconfigure(rate, ch, p);
@@ -521,6 +564,7 @@ impl Engine {
         self.buf.resize(frames * ch, 0.0);
         let res = self.mixer.mix(&mut self.buf);
         let written = res.samples / ch;
+        self.eq.process(&mut self.buf[..res.samples]);
         out.write(&self.buf[..res.samples]);
         self.produced += written as u64;
         let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
@@ -564,6 +608,36 @@ impl Engine {
             if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
                 self.set_state(PlaybackState::Stopped);
             }
+        }
+    }
+
+    /// User volume (perceptual curve) times the sleep-timer fade.
+    fn output_gain(&self) -> f32 {
+        volume_curve(self.volume) * self.fade.gain()
+    }
+
+    fn store_volume(&mut self) {
+        self.applied_fade = self.fade.gain();
+        let g = self.output_gain();
+        if let Some(o) = &self.out {
+            o.shared.volume.store(g.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Advances the sleep fade by the playback time since the last call (it holds while
+    /// paused or buffering) and pushes the gain to the audio callback, which ramps to it.
+    fn update_fade(&mut self) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.fade_tick);
+        self.fade_tick = now;
+        if self.fade.is_idle() {
+            return;
+        }
+        if self.state == PlaybackState::Playing && !self.buffering {
+            self.fade.advance(dt.as_secs_f64() * 1000.0);
+        }
+        if self.fade.gain() != self.applied_fade {
+            self.store_volume();
         }
     }
 

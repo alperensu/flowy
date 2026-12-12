@@ -454,6 +454,8 @@ impl Shell {
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
             // Sözler sayfalar tarafında (pages::controller).
             CoreEvent::Lyrics(_) => {}
+            // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
+            CoreEvent::AudioSettings(_) => {}
         }
     }
 

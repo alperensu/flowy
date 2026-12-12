@@ -1560,10 +1560,13 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "slint",
  "slint-build",
  "tokio",
+ "url",
  "window-vibrancy",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winresource",
 ]
@@ -1579,6 +1582,7 @@ dependencies = [
  "reqwest",
  "rtrb",
  "rubato",
+ "serde",
  "symphonia",
  "thiserror 2.0.21",
  "tiny_http",
@@ -1595,6 +1599,7 @@ dependencies = [
  "flowy-plugin-api",
  "flowy-store",
  "rand 0.9.5",
+ "serde_json",
  "tokio",
 ]
 
