@@ -2,12 +2,19 @@
 
 export enum Page { home, search, library, artist, album, playlist, now-playing, settings }
 
+// Sanatçı bağlantısı: kimliği boşsa düz metin kalır.
+export struct ArtistLink {
+    name: string,
+    id: string,
+}
+
 export struct NowPlayingView {
     has-track: bool,
     track-key: string,
     title: string,
     artist: string,
     artist-id: string,
+    artists: [ArtistLink],
     liked: bool,
     playing: bool,
     shuffle: bool,
@@ -29,6 +36,7 @@ export struct SidebarItem {
 export struct QueueItem {
     title: string,
     artist: string,
+    artists: [ArtistLink],
     art: image,
     art-url: string,
 }
@@ -40,6 +48,7 @@ export struct TrackRow {
     number: string,
     title: string,
     artist: string,
+    artists: [ArtistLink],
     album: string,
     duration: string,
     explicit: bool,

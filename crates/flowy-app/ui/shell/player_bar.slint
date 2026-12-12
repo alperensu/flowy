@@ -4,6 +4,7 @@ import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { ArtistLinks } from "../components/artist_links.slint";
 
 component TimeLabel inherits Text {
     width: 44px;
@@ -100,27 +101,11 @@ export component PlayerBar inherits GlassPanel {
                     overflow: elide;
                 }
 
-                artist := Text {
-                    text: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
+                ArtistLinks {
+                    artists: AppState.now.artists;
+                    fallback: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
                     font-family: Theme.font-text;
                     font-size: Theme.fs-13;
-                    color: artist-ta.has-hover && root.has && AppState.now.artist-id != "" ? Theme.text : Theme.text-2;
-                    animate color { duration: Motion.fast; easing: Motion.ease; }
-                    overflow: elide;
-                    accessible-role: button;
-                    accessible-label: "Sanatçı: " + self.text;
-                    accessible-action-default => { artist-ta.clicked(); }
-
-                    artist-ta := TouchArea {
-                        enabled: root.has && AppState.now.artist-id != "";
-                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                        clicked => { AppState.navigate(Page.artist, AppState.now.artist-id); }
-                    }
-                    KeyFocus {
-                        enabled: artist-ta.enabled;
-                        radius: 4px;
-                        activate => { AppState.navigate(Page.artist, AppState.now.artist-id); }
-                    }
                 }
             }
 

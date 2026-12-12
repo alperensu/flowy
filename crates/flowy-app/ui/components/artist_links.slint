@@ -1,0 +1,95 @@
+import { Theme, Motion } from "../theme.slint";
+import { AppState, Page, ArtistLink } from "../state.slint";
+import { KeyFocus } from "focus.slint";
+
+// Tıklanabilir sanatçı parçası (kimliği olan). Tıklanır (alt çizgi + işaretçi imleci), Enter/Space ile
+// de açılır; kimliği olmayan parçalar ArtistLinks içinde düz metin kalır. Kendi TouchArea'sı tıklamayı yuttuğu için satırın
+// tıklama / çift tıklama davranışı tetiklenmez.
+component ArtistSegment inherits Text {
+    in property <string> id;
+    in property <color> hover-color;
+    in property <color> base-color;
+    // Sağ tık satırın bağlam menüsüne iletilir (mutlak koordinat).
+    callback context-menu(length, length);
+
+    color: seg-ta.has-hover ? root.hover-color : root.base-color;
+    animate color { duration: Motion.fast; easing: Motion.ease; }
+    overflow: elide;
+    accessible-role: button;
+    accessible-label: "Sanatçıya git: " + root.text;
+    accessible-action-default => { seg-ta.clicked(); }
+
+    seg-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { AppState.navigate(Page.artist, root.id); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if seg-ta.has-hover: Rectangle {
+        y: parent.height - 2px;
+        height: 1px;
+        width: 100%;
+        background: root.hover-color;
+    }
+    KeyFocus {
+        radius: 4px;
+        activate => { AppState.navigate(Page.artist, root.id); }
+    }
+}
+
+// Sanatçı adları: "A, B, C" ayrı tıklanabilir parçalar. `artists` boşsa `fallback` düz metin
+// olarak gösterilir. Uzun metinde parçalar kendi içinde "…" ile kısalır.
+export component ArtistLinks inherits HorizontalLayout {
+    in property <[ArtistLink]> artists;
+    in property <string> fallback;
+    in property <length> font-size: Theme.fs-12;
+    in property <string> font-family;
+    in property <color> base-color: Theme.text-2;
+    in property <color> hover-color: Theme.text;
+    callback context-menu(length, length);
+
+    alignment: start;
+    spacing: 0px;
+    min-width: 0px;
+
+    if root.artists.length == 0: Text {
+        text: root.fallback;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        color: root.base-color;
+        overflow: elide;
+        min-width: 0px;
+    }
+    for a[i] in root.artists: HorizontalLayout {
+        spacing: 0px;
+        min-width: 0px;
+        if a.id == "": Text {
+            text: a.name;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            color: root.base-color;
+            overflow: elide;
+            min-width: 0px;
+        }
+        if a.id != "": ArtistSegment {
+            text: a.name;
+            id: a.id;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            base-color: root.base-color;
+            hover-color: root.hover-color;
+            min-width: 0px;
+            context-menu(x, y) => { root.context-menu(x, y); }
+        }
+        if i < root.artists.length - 1: Text {
+            text: ", ";
+            font-size: root.font-size;
+            font-family: root.font-family;
+            color: root.base-color;
+            horizontal-stretch: 0;
+        }
+    }
+}

@@ -64,6 +64,7 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
         v.track_key = track_key(t).into();
         v.title = crate::pages::ui_text(&t.title);
         v.artist = crate::pages::ui_text(&t.artist_line());
+        v.artists = crate::pages::artist_links(&t.artists);
         v.artist_id = t
             .artists
             .iter()
@@ -820,6 +821,7 @@ impl Shell {
                     .map(|t| QueueItem {
                         title: crate::pages::ui_text(&t.title),
                         artist: crate::pages::ui_text(&t.artist_line()),
+                        artists: crate::pages::artist_links(&t.artists),
                         art: Image::default(),
                         art_url: crate::pages::row_art_url(t),
                     })

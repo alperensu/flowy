@@ -17,6 +17,7 @@ use flowy_plugin_api::{
     MediaItem, PlaylistSummary, SearchResults, Thumbnail, Track,
 };
 use flowy_store::{LibrarySort, LocalPlaylist, PinKind};
+use slint::Model;
 use std::collections::HashMap;
 
 fn thumb(px: u32) -> Thumbnail {
@@ -136,6 +137,44 @@ fn empty_results_have_empty_tabs() {
     let tabs = search_tabs(&r, |_| false);
     assert!(tabs.is_empty());
     assert_eq!(tabs.counts(), [0, 0, 0, 0]);
+}
+
+#[test]
+fn track_row_carries_artist_ids_and_plain_segments() {
+    let mut t = track("a", "Gidiyorum");
+    t.artists = vec![
+        ArtistRef {
+            id: Some("UC1".into()),
+            name: "Sezen Aksu".into(),
+        },
+        ArtistRef {
+            id: None,
+            name: "Konuk".into(),
+        },
+        ArtistRef {
+            id: Some("  ".into()),
+            name: "Bosluk".into(),
+        },
+        ArtistRef {
+            id: Some("UC9".into()),
+            name: String::new(),
+        },
+    ];
+    let row = track_row(&t, 1, false);
+    let links: Vec<_> = row
+        .artists
+        .iter()
+        .map(|a| (a.name.to_string(), a.id.to_string()))
+        .collect();
+    assert_eq!(
+        links,
+        vec![
+            ("Sezen Aksu".to_string(), "UC1".to_string()),
+            ("Konuk".to_string(), String::new()),
+            ("Bosluk".to_string(), String::new()),
+        ]
+    );
+    assert_eq!(row.artist, "Sezen Aksu, Konuk, Bosluk, ");
 }
 
 #[test]

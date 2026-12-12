@@ -3,6 +3,7 @@ import { NowState, AppState, Page } from "../state.slint";
 import { EmptyState } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { ArtistLinks } from "../components/artist_links.slint";
 
 // Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
 export component NowPlayingPage inherits Rectangle {
@@ -65,21 +66,10 @@ export component NowPlayingPage inherits Rectangle {
                     color: Theme.text;
                     overflow: elide;
                 }
-                Text {
-                    text: AppState.now.artist;
+                ArtistLinks {
+                    artists: AppState.now.artists;
+                    fallback: AppState.now.artist;
                     font-size: Theme.fs-15;
-                    color: artist-ta.has-hover && AppState.now.artist-id != "" ? Theme.text : Theme.text-2;
-                    overflow: elide;
-                    artist-ta := TouchArea {
-                        enabled: AppState.now.artist-id != "";
-                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                        clicked => { AppState.navigate(Page.artist, AppState.now.artist-id); }
-                    }
-                    KeyFocus {
-                        enabled: artist-ta.enabled;
-                        radius: 4px;
-                        activate => { AppState.navigate(Page.artist, AppState.now.artist-id); }
-                    }
                 }
                 if NowState.album != "": Text {
                     text: NowState.album;
