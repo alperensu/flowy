@@ -822,7 +822,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
                         label: "Hareket düzeyi";
-                        hint: SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor." : Settings.light-mode ? "Hafif modda görsel efektler kapalıdır." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
+                        hint: Settings.light-mode ? "Hafif modda görsel efektler kapalıdır." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
                         for p[i] in ["Kapalı", "Sade", "Dengeli", "Gösterişli"]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
