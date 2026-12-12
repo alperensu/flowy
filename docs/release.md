@@ -68,9 +68,34 @@ Güncellemeler minisign (Ed25519) ile imzalanır. Açık anahtar `crates/flowy-u
 ```
 
 - **Klasör izni:** `gen-update-key.ps1` klasörün kalıtımını kapatır ve erişimi yalnız geçerli kullanıcıya verir (`icacls /inheritance:r`).
-- **Parola:** ilk anahtar parolasız üretildi (`gen-update-key.ps1 -Unencrypted`), çünkü üretim etkileşimsiz bir oturumda yapıldı. Bu yüzden gizli anahtarı yalnız klasör izni korur. Aynı kullanıcı hesabında çalışan her program dosyayı okuyabilir. Parolalı anahtar daha güvenlidir; döndürme sırasında parolalı anahtara geçmek önerilir (aşağıya bakın).
-- **İmzalama:** `sign-update.ps1` anahtarın şifreli olup olmadığını dosya başlığından anlar. Parolasız anahtar için parola sormaz. Parolalı anahtar için parolayı gizli istemle ya da `FLOWY_UPDATE_KEY_PASSWORD` ortam değişkeninden alır. Değişken yalnız `flowy-sign` alt sürecine verilir; `setx` ile kalıcı yapmayın.
-- **Yedek:** gizli anahtar kaybolursa kurulu sürümler bir daha otomatik güncellenemez. Dosyayı şifreli bir kasada (ör. Bitwarden eki) yedekleyin. Depoya, sohbete, sorun kaydına ya da bulut klasörüne koymayın.
+- **Parola:** gizli anahtar parolayla (minisign scrypt) şifrelidir. Parola Bitwarden'da şu kayıtta durur: `Beyin · Flowy · Güncelleme imza anahtarı`, giriş parolası alanı. Ad birebir aynı olmalıdır. Parola en az 20 karakter olmalı.
+- **İmzalama:** `sign-update.ps1` (ve onu çağıran `build-release.ps1`) önce anahtarın şifreli olup olmadığına dosya başlığından bakar:
+  - Şifreliyse parolayı yerel Bitwarden sunucusundan (`bw serve`, `http://127.0.0.1:8087`) okur. Kayıt adı birebir eşleşmeli ve tam olarak bir kayıt bulunmalı.
+  - Parola yalnız o `flowy-sign` alt sürecinin ortamına `FLOWY_UPDATE_KEY_PASSWORD` olarak konur, sonra silinir. Ekrana ya da loga yazılmaz; `setx` kullanmayın.
+  - Bitwarden kapalı ya da kilitliyse betik durur: "Bitwarden kapalı ya da kilitli: kilidi aç, `bw serve --hostname 127.0.0.1` çalıştır."
+  - Oturumda `FLOWY_UPDATE_KEY_PASSWORD` önceden varsa Bitwarden yerine o kullanılır (alınır ve oturumdan silinir).
+  - Şifresiz anahtarla (eski kurulum) Bitwarden gerekmez.
+- **Şifresiz anahtarı şifreleme (bir kez):** ilk anahtar etkileşimsiz oturumda parolasız üretilmişti. Şifrelemek için:
+  1. Bitwarden'da yukarıdaki kaydı oluşturun; parola alanına en az 20 karakterlik rastgele bir parola koyun.
+  2. Kasanın kilidini açın ve `bw serve --hostname 127.0.0.1` çalıştırın.
+  3. `powershell -ExecutionPolicy Bypass -File scripts\release\rekey-update-key.ps1` çalıştırın. Betik parolayı Bitwarden'dan alır ve yalnız alt sürece `FLOWY_UPDATE_KEY_NEW_PASSWORD` olarak verir. `flowy-sign rekey` şu sırayla çalışır:
+     - anahtarı şifreleyip aynı klasörde geçici bir dosyaya yazar;
+     - geçici dosyayı parolayla geri yükler ve depodaki **değişmemiş** açık anahtarla imza + doğrulama dener;
+     - ancak bu geçerse eski şifresiz dosyanın içeriğini sıfırlarla ezer ve şifreli dosyayı onun yerine koyar.
+
+     Şifresiz yedek (`.bak`) bırakılmaz. SSD ve günlüklü dosya sistemlerinde sıfırlama en iyi çaba düzeyindedir. Bir adım başarısız olursa eski anahtar değişmeden kalır.
+  4. Şifreli `flowy-update.key` dosyasını aynı Bitwarden kaydına **ek** olarak yükleyin.
+  5. Bir sonraki `build-release.ps1` çalıştırmasında imzanın Bitwarden'dan alınan parolayla atıldığını görün.
+- **Yedek:** parola ve şifreli anahtar dosyası aynı Bitwarden kaydında durur. İkisinden biri kaybolursa kurulu sürümler bir daha otomatik güncellenemez. Anahtar dosyasını depoya, sohbete, sorun kaydına ya da bulut klasörüne koymayın.
+- **Geri yükleme (yeni bilgisayar):**
+  1. Bitwarden kaydındaki ekten `flowy-update.key` dosyasını indirin.
+  2. Dosyayı `%USERPROFILE%\.flowy-release\` klasörüne koyun.
+  3. Klasör iznini daraltın:
+
+     ```
+     icacls %USERPROFILE%\.flowy-release /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
+     ```
+  4. `bw serve` açıkken `build-release.ps1` çalıştırın. İmza adımı anahtarı depodaki açık anahtarla doğrular; anahtar uyuşmazsa durur.
 - **Sızıntı denetimi:** `.gitleaks.toml` minisign gizli anahtar biçimini yakalayan bir kural ekler. Yalnız 1083644 commit'indeki iptal edilmiş test anahtarı (dosya + commit birlikte) muaftır. Push öncesi şu komutu çalıştırın:
 
   ```
@@ -87,7 +112,7 @@ Ayrıntılı açıklama `crates/flowy-update/src/keys.rs` dosyasının başında
    scripts\release\gen-update-key.ps1 -SecretKeyPath $env:USERPROFILE\.flowy-release\flowy-update-2.key -PublicKeyPath crates\flowy-update\keys\flowy-update-2.pub
    ```
 
-   Parolalı anahtar için `-Unencrypted` vermeyin; betik parolayı iki kez sorar.
+   Parolalı anahtar için `-Unencrypted` vermeyin; betik parolayı iki kez sorar. Yeni parolayı ve anahtar dosyasını ayrı bir Bitwarden kaydına koyun; `sign-update.ps1` yalnız yukarıdaki kayıt adını okur, yeni anahtarla imzalarken parolayı `FLOWY_UPDATE_KEY_PASSWORD` ile verin ya da kaydı güncelleyin.
 2. `keys.rs` içinde `EMBEDDED_PUBLIC_KEYS` dizisine ikinci bir `include_str!("../keys/flowy-update-2.pub")` girdisi ekleyin.
 3. Bu sürümü **eski** anahtarla imzalayıp yayımlayın. Böylece kurulu sürümler iki anahtara da güvenir. İmza ile anahtar, minisign anahtar kimliğiyle eşleştirilir.
 4. Kullanıcıların çoğu bu sürüme geçince sonraki sürümleri yeni anahtarla imzalayın: `sign-update.ps1 -SecretKeyPath ...flowy-update-2.key -PublicKeyPath ...flowy-update-2.pub`.

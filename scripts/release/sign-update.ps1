@@ -6,8 +6,10 @@
   Ardından depodaki açık anahtarla doğrular ve SHA-256 özetini gösterir.
   Kurulum dosyası adı Flowy_<sürüm>_x64-setup.exe olmalıdır; GitHub sürümüne
   kurulum dosyası ile .sig dosyasını birlikte yükleyin. Etiket v<sürüm> olmalıdır.
-  Parola varsayılan olarak gizli istemle sorulur; FLOWY_UPDATE_KEY_PASSWORD yalnız
-  flowy-sign alt sürecine verilir (asla setx kullanmayın).
+  Şifreli anahtarın parolası yerel Bitwarden'dan (bw serve, 127.0.0.1:8087) alınır:
+  "Beyin · Flowy · Güncelleme imza anahtarı" kaydının parola alanı. Oturumda
+  FLOWY_UPDATE_KEY_PASSWORD varsa o kullanılır. Parola yalnız flowy-sign alt
+  sürecine verilir (asla setx kullanmayın). Şifresiz anahtar parola istemez.
 .EXAMPLE
   .\scripts\release\sign-update.ps1 -Installer .\dist\Flowy_0.2.0_x64-setup.exe
 #>
@@ -15,7 +17,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [string]$SecretKeyPath = (Join-Path $env:USERPROFILE ".flowy-release\flowy-update.key"),
-    [string]$PublicKeyPath
+    [string]$PublicKeyPath,
+    [string]$BitwardenUrl = 'http://127.0.0.1:8087'
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "_common.ps1")
@@ -65,8 +68,9 @@ if (Test-RevokedKey $pubText) {
 
 $exe = Build-FlowySign $repo
 # An unencrypted key (gen-update-key.ps1 -Unencrypted) needs no password.
-$password = if (Test-UnencryptedSecretKey $SecretKeyPath) { $null } elseif ($envPassword) { $envPassword } else { Read-KeyPassword }
+$password = if (Test-UnencryptedSecretKey $SecretKeyPath) { $null } elseif ($envPassword) { $envPassword } else { Get-BitwardenPassword $BitwardenUrl }
 $code = Invoke-FlowySign $exe @('sign', '--secret-key', $SecretKeyPath, '--public-key', $PublicKeyPath, $installerPath) $password
+$password = $null
 if ($code -ne 0) { throw "İmzalama başarısız (flowy-sign çıkış kodu $code)." }
 $code = Invoke-FlowySign $exe @('verify', '--public-key', $PublicKeyPath, $installerPath) $null
 if ($code -ne 0) { throw "İmza doğrulanamadı." }

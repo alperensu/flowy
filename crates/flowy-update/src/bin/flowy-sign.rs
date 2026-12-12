@@ -8,6 +8,7 @@
 //!   generate --secret-key <path> --public-key <path> [--force] [--unencrypted]
 //!   sign     --secret-key <path> --public-key <path> <installer>
 //!   verify   --public-key <path> <installer>
+//!   rekey    --secret-key <path> [--public-key <path>]
 //!
 //! The secret key is password-protected (scrypt) unless `--unencrypted` is
 //! given; an unencrypted key relies only on the ACL of its folder (see
@@ -16,6 +17,13 @@
 //! process only. Never persist that variable (no `setx`). `sign` detects an
 //! unencrypted key and then never asks for a password. `--force` never deletes a key: existing files are
 //! renamed to `<name>.<unix-time>.bak` first.
+//!
+//! `rekey` encrypts an existing *unencrypted* secret key in place with the
+//! password in `FLOWY_UPDATE_KEY_NEW_PASSWORD` (at least 20 characters). The
+//! key pair is unchanged: the result is loaded back with that password and a
+//! sign + verify roundtrip against the public key must pass before the
+//! original is replaced. The unencrypted file is overwritten with zeros, then
+//! replaced (best effort on SSD/journaled file systems); no `.bak` is kept.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -27,6 +35,13 @@ use flowy_update::is_revoked_public_key;
 use minisign::{KeyAlgorithm, KeyPair, PublicKeyBox, SecretKey, SecretKeyBox};
 
 const PASSWORD_ENV: &str = "FLOWY_UPDATE_KEY_PASSWORD";
+const NEW_PASSWORD_ENV: &str = "FLOWY_UPDATE_KEY_NEW_PASSWORD";
+const MIN_NEW_PASSWORD_CHARS: usize = 20;
+const SECRET_KEY_COMMENT: &str = "Flowy update secret key";
+/// Layout of `SecretKey::to_bytes`: 2 sig alg, 2 kdf alg, 2 chk alg,
+/// 32 salt, 8 opslimit, 8 memlimit, then keynum (8) + sk (64) + chk (32).
+const SK_HEADER_LEN: usize = 54;
+const SK_ENCODED_LEN: usize = SK_HEADER_LEN + 8 + 64 + 32;
 
 type Res<T> = Result<T, String>;
 
@@ -119,7 +134,7 @@ fn generate(a: &Args) -> Res<()> {
     .map_err(|e| e.to_string())?;
     let sk_bytes = kp
         .sk
-        .to_box(Some("Flowy update secret key"))
+        .to_box(Some(SECRET_KEY_COMMENT))
         .map_err(|e| e.to_string())?
         .to_bytes();
     let pk_bytes = kp.pk.to_box().map_err(|e| e.to_string())?.to_bytes();
@@ -216,6 +231,142 @@ fn verify(a: &Args) -> Res<()> {
     Ok(())
 }
 
+/// Overwrites `v` with zeros (best effort; the optimizer may not elide it
+/// because the buffer is observed through `black_box`).
+fn wipe(v: &mut [u8]) {
+    v.fill(0);
+    std::hint::black_box(&*v);
+}
+
+fn default_public_key() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("keys/flowy-update.pub")
+}
+
+fn rekey(a: &Args) -> Res<()> {
+    let sk_path = a.secret_key.as_ref().ok_or("--secret-key gerekli")?;
+    let pk_path = a.public_key.clone().unwrap_or_else(default_public_key);
+    let password = std::env::var(NEW_PASSWORD_ENV).unwrap_or_default();
+    rekey_with(sk_path, &pk_path, &password)?;
+    println!("Gizli anahtar parolayla şifrelendi: {}", sk_path.display());
+    Ok(())
+}
+
+/// Encrypts the unencrypted key at `sk_path` with `password`; see the module
+/// docs. On any error before the final rename the original is untouched.
+fn rekey_with(sk_path: &Path, pk_path: &Path, password: &str) -> Res<()> {
+    if password.trim().is_empty() || password.chars().count() < MIN_NEW_PASSWORD_CHARS {
+        return Err(format!(
+            "{NEW_PASSWORD_ENV} en az {MIN_NEW_PASSWORD_CHARS} karakter olmalı"
+        ));
+    }
+    let pk = PublicKeyBox::from_string(&load_public(pk_path)?)
+        .and_then(|b| b.into_public_key())
+        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    let text = fs::read_to_string(sk_path).map_err(|e| format!("{}: {e}", sk_path.display()))?;
+    let plain = SecretKeyBox::from_string(&text)
+        .and_then(SecretKey::from_unencrypted_box)
+        .map_err(|_| {
+            "gizli anahtar şifresiz değil ya da okunamadı; rekey yalnız şifresiz anahtarı şifreler"
+                .to_string()
+        })?;
+    let mut plain_bytes = plain.to_bytes();
+    if plain_bytes.len() != SK_ENCODED_LEN
+        || plain_bytes[SK_ENCODED_LEN - 32..].iter().all(|b| *b == 0)
+    {
+        wipe(&mut plain_bytes);
+        return Err("gizli anahtar beklenmeyen biçimde (sağlama toplamı yok)".into());
+    }
+    let encrypted = encrypt_with(&mut plain_bytes, password);
+    wipe(&mut plain_bytes);
+    let sk_box = encrypted?
+        .to_box(Some(SECRET_KEY_COMMENT))
+        .map_err(|e| e.to_string())?;
+
+    let dir = sk_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".rekey-")
+        .suffix(".tmp")
+        .tempfile_in(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    tmp.write_all(&sk_box.to_bytes())
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|e| format!("geçici dosya yazılamadı: {e}"))?;
+
+    // Roundtrip: load the new file with the password, sign, verify with the
+    // unchanged public key. `sign(Some(&pk), ..)` also checks the key ids.
+    let written = fs::read_to_string(tmp.path()).map_err(|e| e.to_string())?;
+    let reloaded = SecretKeyBox::from_string(&written)
+        .and_then(|b| SecretKey::from_box(b, Some(password.to_owned())))
+        .map_err(|e| format!("şifreli anahtar geri yüklenemedi: {e}"))?;
+    let probe = b"flowy rekey roundtrip";
+    let sig = minisign::sign(Some(&pk), &reloaded, &probe[..], Some("rekey"), None)
+        .map_err(|e| format!("deneme imzası atılamadı: {e}"))?;
+    let vpk = minisign_verify::PublicKey::decode(load_public(pk_path)?.trim())
+        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    let vsig = minisign_verify::Signature::decode(&sig.to_string())
+        .map_err(|e| format!("deneme imzası okunamadı: {e}"))?;
+    vpk.verify(probe, &vsig, false)
+        .map_err(|e| format!("deneme imzası doğrulanamadı: {e}"))?;
+
+    // Zero the unencrypted file, then replace it with the encrypted one.
+    let len = fs::metadata(sk_path).map_err(|e| e.to_string())?.len() as usize;
+    OpenOptions::new()
+        .write(true)
+        .open(sk_path)
+        .and_then(|mut f| {
+            f.write_all(&vec![0u8; len])?;
+            f.sync_all()
+        })
+        .map_err(|e| format!("eski anahtar sıfırlanamadı: {e}"))?;
+    tmp.persist(sk_path).map_err(|e| {
+        format!(
+            "şifreli anahtar yerine konamadı ({}): {}",
+            e.file.path().display(),
+            e.error
+        )
+    })?;
+    Ok(())
+}
+
+/// Encrypts plaintext `SecretKey::to_bytes` with `password` using minisign's
+/// own KDF parameters. minisign exposes no API to encrypt an existing key, so
+/// a throwaway key is generated and encrypted with the same password; its
+/// header (kdf alg, random salt, limits) is reused and the scrypt keystream
+/// is recovered as `encrypted ^ decrypted` of that throwaway key.
+fn encrypt_with(plain: &mut [u8], password: &str) -> Res<SecretKey> {
+    let throwaway =
+        KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(password.to_owned()))
+            .map_err(|e| e.to_string())?;
+    let mut enc = throwaway.sk.to_bytes();
+    let mut dec = SecretKey::from_box(
+        throwaway.sk.to_box(None).map_err(|e| e.to_string())?,
+        Some(password.to_owned()),
+    )
+    .map_err(|e| e.to_string())?
+    .to_bytes();
+    let ok = enc.len() == SK_ENCODED_LEN
+        && dec.len() == SK_ENCODED_LEN
+        && enc[..2] == plain[..2]
+        && enc[4..6] == plain[4..6];
+    let result = if ok {
+        let mut out = enc[..SK_HEADER_LEN].to_vec();
+        for i in SK_HEADER_LEN..SK_ENCODED_LEN {
+            out.push(plain[i] ^ enc[i] ^ dec[i]);
+        }
+        let sk = SecretKey::from_bytes(&out).map_err(|e| e.to_string());
+        wipe(&mut out);
+        sk
+    } else {
+        Err("beklenmeyen minisign anahtar biçimi".into())
+    };
+    wipe(&mut enc);
+    wipe(&mut dec);
+    result
+}
+
 fn main() -> ExitCode {
     let mut it = std::env::args().skip(1);
     let cmd = it.next().unwrap_or_default();
@@ -223,7 +374,10 @@ fn main() -> ExitCode {
         "generate" => generate(&a),
         "sign" => sign(&a),
         "verify" => verify(&a),
-        _ => Err("kullanım: flowy-sign generate|sign|verify ... (ayrıntı: kaynak başlığı)".into()),
+        "rekey" => rekey(&a),
+        _ => Err(
+            "kullanım: flowy-sign generate|sign|verify|rekey ... (ayrıntı: kaynak başlığı)".into(),
+        ),
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -231,5 +385,123 @@ fn main() -> ExitCode {
             eprintln!("hata: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PW: &str = "test-only-password-123456";
+
+    fn setup(dir: &Path, encrypted: bool) -> (PathBuf, PathBuf) {
+        let kp = if encrypted {
+            KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(PW.into()))
+        } else {
+            KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)
+        }
+        .unwrap();
+        let sk = dir.join("k.key");
+        let pk = dir.join("k.pub");
+        fs::write(
+            &sk,
+            kp.sk.to_box(Some(SECRET_KEY_COMMENT)).unwrap().to_bytes(),
+        )
+        .unwrap();
+        fs::write(&pk, kp.pk.to_box().unwrap().to_bytes()).unwrap();
+        (sk, pk)
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn rekey_encrypts_and_keeps_key_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), false);
+        let pub_before = fs::read(&pk).unwrap();
+        let plain = SecretKey::from_unencrypted_box(
+            SecretKeyBox::from_string(&fs::read_to_string(&sk).unwrap()).unwrap(),
+        )
+        .unwrap();
+
+        rekey_with(&sk, &pk, PW).unwrap();
+
+        assert_eq!(fs::read(&pk).unwrap(), pub_before, "public key changed");
+        assert_eq!(
+            names(dir.path()),
+            ["k.key", "k.pub"],
+            "temp/backup left behind"
+        );
+        let text = fs::read_to_string(&sk).unwrap();
+        assert!(
+            SecretKey::from_unencrypted_box(SecretKeyBox::from_string(&text).unwrap()).is_err()
+        );
+        assert!(
+            SecretKey::from_box(
+                SecretKeyBox::from_string(&text).unwrap(),
+                Some("wrong-password-xxxxxxxx".into())
+            )
+            .is_err()
+        );
+        let dec = SecretKey::from_box(SecretKeyBox::from_string(&text).unwrap(), Some(PW.into()))
+            .unwrap();
+        assert_eq!(dec.keynum(), plain.keynum());
+
+        // The normal sign command (env password) works with the new key and
+        // the signature verifies against the unchanged public key.
+        let pkey = PublicKeyBox::from_string(&fs::read_to_string(&pk).unwrap())
+            .unwrap()
+            .into_public_key()
+            .unwrap();
+        let sig = minisign::sign(Some(&pkey), &dec, &b"data"[..], None, None).unwrap();
+        let vpk =
+            minisign_verify::PublicKey::decode(fs::read_to_string(&pk).unwrap().trim()).unwrap();
+        vpk.verify(
+            b"data",
+            &minisign_verify::Signature::decode(&sig.to_string()).unwrap(),
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rekey_refuses_short_password_and_leaves_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), false);
+        let before = fs::read(&sk).unwrap();
+        for pw in ["", "                         ", "short-password"] {
+            assert!(rekey_with(&sk, &pk, pw).is_err());
+        }
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert_eq!(names(dir.path()), ["k.key", "k.pub"]);
+    }
+
+    #[test]
+    fn rekey_refuses_encrypted_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), true);
+        let before = fs::read(&sk).unwrap();
+        assert!(rekey_with(&sk, &pk, PW).is_err());
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert_eq!(names(dir.path()), ["k.key", "k.pub"]);
+    }
+
+    #[test]
+    fn rekey_refuses_mismatched_public_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, _) = setup(dir.path(), false);
+        let other = tempfile::tempdir().unwrap();
+        let (_, other_pk) = setup(other.path(), false);
+        let before = fs::read(&sk).unwrap();
+        assert!(rekey_with(&sk, &other_pk, PW).is_err());
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert_eq!(names(dir.path()), ["k.key", "k.pub"]);
     }
 }

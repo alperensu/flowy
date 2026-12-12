@@ -6,6 +6,11 @@
 #    the single flowy-sign child process. Never store it with setx.
 
 $script:PasswordEnv = 'FLOWY_UPDATE_KEY_PASSWORD'
+$script:NewPasswordEnv = 'FLOWY_UPDATE_KEY_NEW_PASSWORD'
+# Bitwarden item holding the key password (login password field).
+$script:BitwardenItem = 'Beyin · Flowy · Güncelleme imza anahtarı'
+$script:DefaultBitwardenUrl = 'http://127.0.0.1:8087'
+$script:BitwardenDown = 'Bitwarden kapalı ya da kilitli: kilidi aç, `bw serve --hostname 127.0.0.1` çalıştır.'
 # Keep in sync with REVOKED_PUBLIC_KEYS in crates/flowy-update/src/keys.rs.
 $script:RevokedKeys = @('RWR3Jh8sdcTTwusoEDRJiJs+8Q5Jv+SAlC6F9cXK/CMsZ3L0hKrLuF4z')
 
@@ -56,23 +61,57 @@ function Read-KeyPassword([switch]$Confirm) {
     return $first
 }
 
-function Invoke-FlowySign([string]$Exe, [string[]]$ArgList, [SecureString]$Password) {
+function Invoke-FlowySign([string]$Exe, [string[]]$ArgList, [SecureString]$Password, [string]$EnvName = $script:PasswordEnv) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
     $psi.UseShellExecute = $false
     $psi.Arguments = ($ArgList | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $psi.EnvironmentVariables.Remove($script:PasswordEnv)
+    $psi.EnvironmentVariables.Remove($script:NewPasswordEnv)
     try {
         if ($Password) {
             # Only this child process gets the password.
-            $psi.EnvironmentVariables[$script:PasswordEnv] = ConvertTo-PlainText $Password
+            $psi.EnvironmentVariables[$EnvName] = ConvertTo-PlainText $Password
         }
         $proc = [System.Diagnostics.Process]::Start($psi)
         $proc.WaitForExit()
         return $proc.ExitCode
     } finally {
-        $psi.EnvironmentVariables.Remove($script:PasswordEnv)
+        $psi.EnvironmentVariables.Remove($EnvName)
     }
+}
+
+function Invoke-BitwardenGet([string]$Base, [string]$PathAndQuery) {
+    # WebClient with explicit UTF-8 (PS 5.1 Invoke-RestMethod may misdecode
+    # the item name) and no proxy: bw serve is local only.
+    $wc = New-Object System.Net.WebClient
+    $wc.Proxy = $null
+    $wc.Encoding = [System.Text.Encoding]::UTF8
+    try { return ($wc.DownloadString($Base.TrimEnd('/') + $PathAndQuery) | ConvertFrom-Json) }
+    finally { $wc.Dispose() }
+}
+
+function Get-BitwardenPassword([string]$Base = $script:DefaultBitwardenUrl, [string]$ItemName = $script:BitwardenItem) {
+    # Reads the login password of the exactly named item from the local
+    # `bw serve` and returns it as a SecureString. Never prints it.
+    $uri = [Uri]$Base
+    if (-not $uri.IsLoopback) { throw "Bitwarden adresi yerel olmalı: $Base" }
+    try { $status = Invoke-BitwardenGet $Base '/status' } catch { throw $script:BitwardenDown }
+    if (-not $status.success -or $status.data.template.status -ne 'unlocked') { throw $script:BitwardenDown }
+    try {
+        $list = Invoke-BitwardenGet $Base ('/list/object/items?search=' + [Uri]::EscapeDataString($ItemName))
+    } catch { throw $script:BitwardenDown }
+    if (-not $list.success) { throw $script:BitwardenDown }
+    $items = @($list.data.data | Where-Object { $_.name -ceq $ItemName })
+    if ($items.Count -ne 1) {
+        throw "Bitwarden'da '$ItemName' adlı tam olarak bir kayıt bulunmalı (bulunan: $($items.Count))."
+    }
+    $plain = $items[0].login.password
+    $list = $null; $items = $null
+    if ([string]::IsNullOrEmpty($plain)) { throw "Bitwarden kaydı '$ItemName' içinde parola alanı boş." }
+    $secure = ConvertTo-SecureString $plain -AsPlainText -Force
+    $plain = $null
+    return $secure
 }
 
 function ConvertFrom-KeyLine([string]$Line) {
