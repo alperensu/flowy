@@ -138,6 +138,12 @@ pub enum PlayerEvent {
         remaining_ms: u64,
     },
     TrackEnded,
+    /// Sent right before the `TrackEnded` of a track whose end record carries the preload `id`
+    /// that actually took over there (gapless or crossfade): the track the listener now hears,
+    /// whatever was requested for the next slot since.
+    TakeOver {
+        id: u64,
+    },
     Buffering(bool),
     /// A `Load` command was just accepted. Emitted unconditionally, before any other event of
     /// that load; events emitted earlier belong to the previously loaded track.
@@ -442,14 +448,17 @@ impl Engine {
     /// discarded (seek, device change), so the listener has moved past them. A `Load` or
     /// `Stop` drops them instead: the caller already left those tracks.
     fn report_pending_ends(&mut self) {
-        while self.ends.pop_front().is_some() {
-            self.end_heard();
+        while let Some((_, id)) = self.ends.pop_front() {
+            self.end_heard(id);
         }
     }
 
     /// A track end was reached for the listener (popped from `ends`): report it; with nothing
     /// left to play the engine is stopped (Play then needs a new Load).
-    fn end_heard(&mut self) {
+    fn end_heard(&mut self, successor: u64) {
+        if successor != 0 {
+            self.emit(PlayerEvent::TakeOver { id: successor });
+        }
         self.emit(PlayerEvent::TrackEnded);
         self.near_end_sent = false;
         if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
@@ -1036,12 +1045,12 @@ impl Engine {
     fn emit_ended(&mut self) {
         let Some(out) = &self.out else { return };
         let consumed = self.produced.saturating_sub(out.queued_frames());
-        while let Some(&(boundary, _)) = self.ends.front() {
+        while let Some(&(boundary, successor)) = self.ends.front() {
             if consumed < boundary || self.state != PlaybackState::Playing {
                 break;
             }
             self.ends.pop_front();
-            self.end_heard();
+            self.end_heard(successor);
         }
     }
 
@@ -1255,6 +1264,22 @@ mod tests {
                 .all(|ev| ev != PlayerEvent::State(PlaybackState::Stopped))
         );
         assert_eq!(e.state, PlaybackState::Playing);
+    }
+
+    #[test]
+    fn a_heard_end_reports_the_track_that_took_over() {
+        let (mut e, rx, _srv) = headless_with_current();
+        // A -> B happened (id 1); C was requested for the next slot afterwards (id 2).
+        e.ends.push_back((48_000, 1));
+        e.next_id = 2;
+        e.report_pending_ends();
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        assert_eq!(
+            evs,
+            [PlayerEvent::TakeOver { id: 1 }, PlayerEvent::TrackEnded],
+            "{evs:?}"
+        );
+        assert_eq!(e.next_id, 2, "the new slot request is untouched");
     }
 
     #[test]

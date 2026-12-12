@@ -206,6 +206,9 @@ pub struct Controller {
     /// Id of the preload the engine is crossfading into: committed, it plays next whatever
     /// the queue says, and nothing replaces it until its `TrackEnded` or `PreloadDropped`.
     incoming: Option<u64>,
+    /// The preload the engine reported as having taken over at the end that is being reported
+    /// (`TakeOver`, right before its `TrackEnded`): the successor, whatever the slot holds now.
+    heard_successor: Option<u64>,
     skips: u32,
     /// Expiry re-resolves used for the current track.
     expiries: usize,
@@ -487,6 +490,7 @@ impl Controller {
             preloads: Vec::new(),
             preload_slot: None,
             incoming: None,
+            heard_successor: None,
             skips: 0,
             expiries: 0,
             played_since_expiry: 0,
@@ -2009,6 +2013,7 @@ impl Controller {
                 self.near_end_seen = true;
                 self.request_preload();
             }
+            PlayerEvent::TakeOver { id } => self.heard_successor = Some(id),
             PlayerEvent::TrackEnded => self.on_track_ended(),
             PlayerEvent::StreamExpired { at_ms } => {
                 let Some(track) = self.queue.current().cloned() else {
@@ -2215,10 +2220,10 @@ impl Controller {
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
         // What the engine moved on to (gapless or crossfade), whatever the queue says now.
-        let moved_on = self
-            .engine_next()
-            .and_then(|id| self.preload_track(id))
-            .cloned();
+        // The engine names the track that took over at this end; without that (no hand-over
+        // record) fall back to the engine's next slot.
+        let successor = self.heard_successor.take().or_else(|| self.engine_next());
+        let moved_on = successor.and_then(|id| self.preload_track(id)).cloned();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
             if let Some(t) = moved_on {

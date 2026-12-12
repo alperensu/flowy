@@ -148,6 +148,35 @@ fn track_ended_after_preload_does_not_reload() {
 }
 
 #[test]
+fn queue_change_during_a_pending_handover_keeps_the_heard_successor() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    // A -> B took over in the engine; A's end is still queued for the device. The user now
+    // removes B from the queue, which brings C into the engine's next slot (id 2).
+    r.handle.send(AppCommand::RemoveUpcoming(0));
+    r.sink.wait_for(
+        "preload c",
+        |c| matches!(c, PlayerCommand::Preload { id: 2, stream } if stream.url.contains("/c.")),
+    );
+    // The engine reports the end it heard together with the track that took over there.
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing b",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+}
+
+#[test]
 fn track_ended_without_preload_loads_the_next_track() {
     let r = rig();
     r.play(&["a", "b"]);
