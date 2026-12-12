@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -408,6 +408,7 @@ export component QueuePanel inherits VerticalLayout {
     }
 
     list := ListView {
+        zone-priority: AutoScroll.queue-priority;
         vertical-stretch: 1;
         property <int> focus-tick: Pages.focus-tick;
         changed focus-tick => {

@@ -1,4 +1,4 @@
-import { ListView, ScrollView } from "std-widgets.slint";
+import { ListView, AutoScrollView } from "../components/autoscroll.slint";
 import { Theme } from "../theme.slint";
 import { HomeState } from "../state.slint";
 import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
@@ -182,7 +182,7 @@ export component HomePage inherits Rectangle {
             act => { HomeState.retry(); }
         }
 
-        if HomeState.status == 4: ScrollView {
+        if HomeState.status == 4: AutoScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 padding-bottom: Theme.sp-24;

@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { AutoScrollView } from "../components/autoscroll.slint";
 import { Theme } from "../theme.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -266,7 +266,9 @@ export component AccountLibraryDialog inherits Rectangle {
                     color: Theme.text-2;
                 }
 
-                list := ScrollView {
+                list := AutoScrollView {
+                    zone-priority: 2;
+                    zone-modal: true;
                     visible: AccountLibraryState.rows.length > 0;
                     horizontal-scrollbar-policy: always-off;
                     vertical-stretch: 1;

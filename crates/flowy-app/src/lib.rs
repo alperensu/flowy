@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 pub mod audio_ui;
+pub mod autoscroll;
 pub mod backend;
 pub mod bridge;
 pub mod connections;

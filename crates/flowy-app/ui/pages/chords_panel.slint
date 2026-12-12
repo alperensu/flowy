@@ -2,6 +2,7 @@ import { Theme, Motion } from "../theme.slint";
 import { NowState } from "../state.slint";
 import { Chip, ActionButton } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
+import { AutoFlickable } from "../components/autoscroll.slint";
 
 // Sözler panelinin "Enstrüman" sekmesi: akor şeridi, akor diyagramı, enstrüman seçici,
 // transpoze ve kapo. Akorlar çalan şarkının sesinden otomatik çıkarılır (Rust: src/pages/chords_ui.rs).
@@ -224,7 +225,7 @@ export component ChordsView inherits Rectangle {
         text: "Çalan şarkı yok";
     }
 
-    if NowState.chords-state == 2: Flickable {
+    if NowState.chords-state == 2: AutoFlickable {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding-top: Theme.sp-8;

@@ -1559,6 +1559,7 @@ dependencies = [
  "flowy-store",
  "flowy-update",
  "flowy-ytmusic",
+ "i-slint-backend-testing",
  "icu_normalizer",
  "image",
  "keyring",

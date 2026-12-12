@@ -1,4 +1,5 @@
 import { Theme, Motion } from "../theme.slint";
+import { AutoFlickable } from "../components/autoscroll.slint";
 import { DetailState } from "../state.slint";
 import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton, StatPill } from "../components/page_parts.slint";
 import { DetailHeader } from "album.slint";
@@ -22,7 +23,7 @@ export component ArtistPage inherits Rectangle {
         act => { DetailState.retry(); }
     }
 
-    if DetailState.status == 1: Flickable {
+    if DetailState.status == 1: AutoFlickable {
         content-height: body.preferred-height;
 
         // Kapak renginde başlık ışığı (yalnız başlığın arkasında, aşağı doğru söner).
