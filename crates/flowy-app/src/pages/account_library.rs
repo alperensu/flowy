@@ -339,7 +339,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
             _ = stop => None,
             result = async {
                 if cookie_library {
-                    yt.library_playlists().await.map(|lists| (lists, false))
+                    yt.library_playlists().await.map(|lists| (lists, None))
                 } else {
                     yt.tv_account_library_playlists().await
                 }
@@ -355,11 +355,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel) {
                 match result {
                     Some(Ok((lists, truncated))) => (
                         library_rows(lists, cookie_library),
-                        if truncated {
-                            "YouTube kitaplığının yalnızca ilk 5000 listesi gösteriliyor."
-                        } else {
-                            ""
-                        },
+                        truncated.unwrap_or(""),
                         false,
                     ),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {

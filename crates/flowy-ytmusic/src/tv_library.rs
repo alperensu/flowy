@@ -28,6 +28,13 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 5_000;
 const MAX_PAGES: usize = 250;
 const MAX_LIBRARY_PAGES: usize = 50;
+const LIBRARY_DEADLINE: Duration = Duration::from_secs(60);
+const MAX_EMPTY_LIBRARY_PAGES: usize = 3;
+/// Turkish reasons for a partial library, shown to the user as is.
+const LIBRARY_LIMIT_MESSAGE: &str =
+    "YouTube kitaplığı sınıra ulaştığı için yalnızca bir kısmı gösteriliyor.";
+const LIBRARY_ERROR_MESSAGE: &str =
+    "YouTube kitaplığı okunurken bir hata oluştu; yalnızca alınabilen kısmı gösteriliyor.";
 
 enum Page {
     Browse(String),
@@ -178,45 +185,17 @@ impl<'a> TvBrowse<'a> {
             .map(|(playlists, _)| playlists)
     }
 
-    async fn library_with_status(&self) -> ProviderResult<(Vec<PlaylistSummary>, bool)> {
-        let mut value = self.request(Page::Browse("FEmy_youtube".into())).await?;
-        let mut playlists = Vec::new();
-        let mut seen_ids = HashSet::new();
-        let mut seen_tokens = HashSet::new();
-        let mut truncated = false;
-        for page_number in 0..MAX_LIBRARY_PAGES {
-            let mut page = parser::library_page(&value);
-            for playlist in page.playlists.drain(..) {
-                if seen_ids.insert(playlist.id.clone()) {
-                    if playlists.len() == MAX_ITEMS {
-                        truncated = true;
-                        break;
-                    }
-                    playlists.push(playlist);
-                }
-            }
-            if truncated {
-                break;
-            }
-            let Some(token) = page.continuation else {
-                break;
-            };
-            if !seen_tokens.insert(token.clone()) {
-                truncated = true;
-                break;
-            }
-            if page_number + 1 == MAX_LIBRARY_PAGES || playlists.len() == MAX_ITEMS {
-                truncated = true;
-                break;
-            }
-            value = self.request(Page::Continuation(token)).await?;
-        }
+    async fn library_with_status(
+        &self,
+    ) -> ProviderResult<(Vec<PlaylistSummary>, Option<&'static str>)> {
+        let deadline = Instant::now() + LIBRARY_DEADLINE;
+        let first = self.request(Page::Browse("FEmy_youtube".into())).await?;
+        let result = collect_library(&first, deadline, |token| {
+            self.request(Page::Continuation(token))
+        })
+        .await;
         self.check_session()?;
-        if playlists.is_empty() {
-            Err(empty_error())
-        } else {
-            Ok((playlists, truncated))
-        }
+        result
     }
 
     async fn playlist(
@@ -272,6 +251,74 @@ fn http_error(error: reqwest::Error) -> ProviderError {
     ProviderError::new(kind, "YouTube TV bağlantısı kurulamadı")
 }
 
+async fn collect_library<F>(
+    first: &Value,
+    deadline: Instant,
+    mut fetch: impl FnMut(String) -> F,
+) -> ProviderResult<(Vec<PlaylistSummary>, Option<&'static str>)>
+where
+    F: std::future::Future<Output = ProviderResult<Value>>,
+{
+    let mut playlists = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut seen_tokens = HashSet::new();
+    let mut truncated = None;
+    let mut empty_pages = 0;
+    let mut current = first.clone();
+    for page_number in 0..MAX_LIBRARY_PAGES {
+        let mut page = parser::library_page(&current);
+        let before = playlists.len();
+        for playlist in page.playlists.drain(..) {
+            if seen_ids.insert(playlist.id.clone()) {
+                if playlists.len() == MAX_ITEMS {
+                    truncated = Some(LIBRARY_LIMIT_MESSAGE);
+                    break;
+                }
+                playlists.push(playlist);
+            }
+        }
+        if truncated.is_some() {
+            break;
+        }
+        let Some(token) = page.continuation else {
+            break;
+        };
+        empty_pages = if playlists.len() == before {
+            empty_pages + 1
+        } else {
+            0
+        };
+        if !seen_tokens.insert(token.clone())
+            || empty_pages >= MAX_EMPTY_LIBRARY_PAGES
+            || page_number + 1 == MAX_LIBRARY_PAGES
+            || playlists.len() == MAX_ITEMS
+        {
+            truncated = Some(LIBRARY_LIMIT_MESSAGE);
+            break;
+        }
+        current = match timeout_at(deadline, fetch(token)).await {
+            Ok(Ok(value)) => value,
+            Ok(Err(e)) if e.kind == ErrorKind::Auth => return Err(e),
+            Ok(Err(e)) if playlists.is_empty() => return Err(e),
+            Err(_) if playlists.is_empty() => {
+                return Err(ProviderError::new(
+                    ErrorKind::Timeout,
+                    "YouTube TV zaman aşımına uğradı",
+                ));
+            }
+            _ => {
+                truncated = Some(LIBRARY_ERROR_MESSAGE);
+                break;
+            }
+        };
+    }
+    if playlists.is_empty() {
+        Err(empty_error())
+    } else {
+        Ok((playlists, truncated))
+    }
+}
+
 async fn collect_playlist<F>(
     first: &Value,
     id: &str,
@@ -286,6 +333,7 @@ where
     let limit = max_items.min(MAX_ITEMS);
     let mut page = parser::tracks(first, limit);
     let mut tracks = std::mem::take(&mut page.items);
+    let first_recognized = page.recognized;
     let mut complete = !page.truncated;
     let mut seen = HashSet::new();
     if !tracks.is_empty() {
@@ -315,7 +363,8 @@ where
             progress(tracks.len());
         }
     }
-    if tracks.is_empty() && !(limit == 0 && page.recognized) {
+    // A recognized but empty list is an empty list, not an unsupported response.
+    if tracks.is_empty() && !first_recognized {
         return Err(empty_error());
     }
     let mut summary = parser::playlist_header(first, id).unwrap_or_else(|| PlaylistSummary {
@@ -348,7 +397,7 @@ impl YtMusic {
 
     pub async fn tv_account_library_playlists(
         &self,
-    ) -> ProviderResult<(Vec<PlaylistSummary>, bool)> {
+    ) -> ProviderResult<(Vec<PlaylistSummary>, Option<&'static str>)> {
         self.guard(async { TvBrowse::new(self)?.library_with_status().await })
             .await
     }

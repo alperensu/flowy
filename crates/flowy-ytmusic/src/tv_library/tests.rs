@@ -118,6 +118,146 @@ fn track_parser_ignores_side_shelf_items() {
     );
 }
 
+fn video_tile(id: &str, title: &str) -> Value {
+    json!({"tileRenderer": {
+        "contentType":"TILE_CONTENT_TYPE_VIDEO",
+        "onSelectCommand":{"watchEndpoint":{"videoId":id}},
+        "metadata":{"tileMetadataRenderer":{"title":{"simpleText":title}}}
+    }})
+}
+
+fn ids(page: &parser::TrackPage) -> Vec<&str> {
+    page.items.iter().map(|t| t.id.as_str()).collect()
+}
+
+#[test]
+fn track_parser_falls_back_to_whole_tree_without_main_container() {
+    let page = parser::tracks(
+        &json!({"contents":{"tvBrowseRenderer":{"content":{"sectionListRenderer":{"contents":[
+            {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+                video_tile("abcdefghij1", "Bir"),
+                video_tile("abcdefghij2", "İki"),
+                {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
+            ]}}}},
+            {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+                video_tile("abcdefghij3", "Yan")
+            ]}}}},
+            {"shelfRenderer":{"content":{"videoRenderer":{"videoId":"abcdefghij4","title":"Yan"}}}},
+            {"reelShelfRenderer":{"items":[video_tile("abcdefghij5", "Yan")]}}
+        ]}}}}}),
+        10,
+    );
+    assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
+    assert_eq!(page.continuation.as_deref(), Some("next"));
+    assert!(page.recognized);
+    // Nothing recognizable in the fallback walk stays unrecognized.
+    assert!(
+        !parser::tracks(
+            &json!({"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+        video_tile("abcdefghij3", "Yan")]}}}}),
+            10
+        )
+        .recognized
+    );
+}
+
+#[test]
+fn track_parser_reads_shelf_and_grid_inside_main_container() {
+    let page = parser::tracks(
+        &json!({"contents":{"playlistVideoListRenderer":{"contents":[
+            {"shelfRenderer":{"content":{"gridRenderer":{"items":[video_tile("abcdefghij1", "Bir")]}}}},
+            {"gridRenderer":{"items":[video_tile("abcdefghij2", "İki")]}},
+            {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[video_tile("abcdefghij3", "Yan")]}}}}
+        ]}}}),
+        10,
+    );
+    assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
+}
+
+#[test]
+fn library_continuation_ignores_shelves_without_playlists() {
+    let page = parser::library_page(&json!({"sectionListRenderer":{"contents":[
+        {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+            video_tile("abcdefghij1", "Geçmiş"),
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"history"}}}}
+        ]}}}},
+        {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+            {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","contentId":"PLone","title":"Bir"}},
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"lists"}}}}
+        ]}}}}
+    ]}}));
+    assert_eq!(page.continuation.as_deref(), Some("lists"));
+    assert_eq!(page.playlists.len(), 1);
+}
+
+fn library_page_with(id: &str, token: Option<&str>) -> Value {
+    let mut items = vec![json!({"tileRenderer": {
+        "contentType":"TILE_CONTENT_TYPE_PLAYLIST", "contentId": id, "title": id
+    }})];
+    if let Some(token) = token {
+        items.push(json!({"continuationItemRenderer":{"continuationEndpoint":{
+            "continuationCommand":{"token":token}}}}));
+    }
+    json!({"shelfRenderer":{"content":{"gridRenderer":{"items":items}}}})
+}
+
+#[tokio::test]
+async fn library_keeps_lists_after_a_later_error_and_names_the_reason() {
+    let (lists, reason) = collect_library(
+        &library_page_with("PLone", Some("t1")),
+        deadline(),
+        |_| async { Err(ProviderError::new(ErrorKind::Network, "synthetic")) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(reason, Some(LIBRARY_ERROR_MESSAGE));
+
+    let (lists, reason) = collect_library(
+        &library_page_with("PLone", Some("t1")),
+        deadline(),
+        |_| async { Ok(library_page_with("PLtwo", None)) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(lists.len(), 2);
+    assert_eq!(reason, None);
+
+    let (_, reason) = collect_library(
+        &library_page_with("PLone", Some("t1")),
+        deadline(),
+        |_| async { Ok(library_page_with("PLone", Some("t1"))) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
+
+    let denied = collect_library(
+        &library_page_with("PLone", Some("t1")),
+        deadline(),
+        |_| async { Err(auth_error()) },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(denied.kind, ErrorKind::Auth);
+}
+
+#[tokio::test]
+async fn recognized_but_empty_playlist_is_empty_not_unsupported() {
+    let empty = collect_playlist(
+        &json!({"contents":{"playlistVideoListRenderer":{"contents":[]}}}),
+        "LM",
+        20,
+        deadline(),
+        |_| async { panic!("No continuation expected") },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(empty.playlist.tracks.is_empty());
+    assert!(empty.complete);
+}
+
 #[test]
 fn track_parser_sanitizes_tv_titles_and_artists() {
     let title = format!("A\u{202e}B\u{0007}{}", "x".repeat(305));

@@ -413,6 +413,11 @@ pub(super) fn library_page(root: &Value) -> LibraryPage {
         continuation: None,
     };
     walk(root, &mut |key, item| match key {
+        // Shelves without any playlist (history, watch later) must not
+        // contribute their continuation to the library paging.
+        "shelfRenderer" | "gridRenderer" | "horizontalListRenderer" | "reelShelfRenderer" => {
+            !playlists(item).is_empty()
+        }
         "continuationItemRenderer" => {
             if page.continuation.is_none() {
                 page.continuation = continuation(
@@ -454,6 +459,7 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
                     | "playlistPanelRenderer"
                     | "playlistPanelContinuation"
                     | "gridContinuation"
+                    | "gridRenderer"
                     | "continuationItems"
             ) {
                 containers.push(value);
@@ -478,8 +484,14 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
         recognized: false,
         truncated: false,
     };
-    for container in main_playlist_containers(root) {
-        page.recognized = true;
+    let mut containers = main_playlist_containers(root);
+    let fallback = containers.is_empty();
+    if fallback {
+        // Unverified TV shapes: walk the whole tree; side shelves stay excluded.
+        containers.push(root);
+    }
+    for container in containers {
+        page.recognized |= !fallback;
         walk(container, &mut |key, item| match key {
             "playlistVideoRenderer"
             | "playlistPanelVideoRenderer"
@@ -499,9 +511,10 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
             | "gridPlaylistRenderer"
             | "compactPlaylistRenderer"
             | "lockupViewModel"
-            | "shelfRenderer"
             | "horizontalListRenderer"
             | "reelShelfRenderer" => false,
+            // A shelf is the main section only when it wraps a grid.
+            "shelfRenderer" => item.pointer("/content/gridRenderer").is_some(),
             "continuationItemRenderer" => {
                 if page.continuation.is_none() {
                     page.continuation = continuation(
@@ -523,7 +536,7 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
             _ => true,
         });
     }
-    page.recognized |= page.continuation.is_some();
+    page.recognized |= page.continuation.is_some() || !page.items.is_empty();
     page
 }
 
