@@ -54,12 +54,21 @@ pub fn is_expired(e: &io::Error) -> bool {
     )
 }
 
+/// Error text without URLs: signed stream URLs (with `ip=`, `sig=`) must not reach logs or the UI.
+fn redact(msg: impl std::fmt::Display) -> String {
+    msg.to_string()
+        .split_whitespace()
+        .map(|w| if w.contains("://") { "<url>" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Reads at most `limit` bytes of `r`; errors if the source holds more.
 fn read_capped(r: &mut impl Read, limit: u64) -> Result<Vec<u8>, RangeError> {
     let mut buf = Vec::new();
     r.take(limit.saturating_add(1))
         .read_to_end(&mut buf)
-        .map_err(|e| RangeError::Network(e.to_string()))?;
+        .map_err(|e| RangeError::Network(redact(e)))?;
     if buf.len() as u64 > limit {
         return Err(RangeError::Protocol(format!(
             "response body exceeds {limit} bytes"
@@ -99,6 +108,15 @@ pub fn default_client() -> reqwest::blocking::Client {
         .expect("reqwest client")
 }
 
+/// A rewritten or failover URL is used only if it stays on the stream's policy: https (or loopback
+/// http) and either a `*.googlevideo.com` host or the original stream host.
+fn allowed_rewrite(original: &str, candidate: &str) -> bool {
+    scheme_ok(candidate)
+        && host_of(candidate).is_some_and(|h| {
+            h.ends_with(".googlevideo.com") || host_of(original).is_some_and(|o| o == h)
+        })
+}
+
 /// One process-wide player client: the engine, prefetch and downloads share its keep-alive
 /// connections (a warmed connection is then used by the next track).
 pub fn shared_client() -> reqwest::blocking::Client {
@@ -124,6 +142,10 @@ fn host_of(url: &str) -> Option<String> {
 
 pub(crate) struct Shared {
     client: reqwest::blocking::Client,
+    /// The stream URL as resolved (policy anchor for rewrites and failovers).
+    origin: String,
+    /// Set when the reader is dropped or gave up waiting: background fetches stop retrying.
+    cancel: AtomicBool,
     rewriter: Arc<dyn UrlRewriter>,
     headers: Vec<(String, String)>,
     url: Mutex<String>,
@@ -148,15 +170,23 @@ enum SendError {
 const RETRIES: u32 = 3;
 
 impl Shared {
-    /// Shared state for one stream (URL rewritten, its host trusted).
+    /// Shared state for one stream: the URL rewritten only within the stream's host policy,
+    /// its host trusted.
     pub(crate) fn new(
         client: reqwest::blocking::Client,
         stream: &AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> Shared {
-        let url = rewriter.rewrite(&stream.url);
+        let rewritten = rewriter.rewrite(&stream.url);
+        let url = if allowed_rewrite(&stream.url, &rewritten) {
+            rewritten
+        } else {
+            stream.url.clone()
+        };
         let shared = Shared {
             client,
+            origin: stream.url.clone(),
+            cancel: AtomicBool::new(false),
             rewriter,
             headers: stream.headers.clone(),
             url: Mutex::new(url.clone()),
@@ -166,6 +196,27 @@ impl Shared {
         };
         shared.trust(&url);
         shared
+    }
+
+    /// A copy for a background job (cache fill): same URL and trust, own expiry and cancel
+    /// flags, so its failures never look like the playback stream's.
+    fn fork(&self) -> Shared {
+        Shared {
+            client: self.client.clone(),
+            origin: self.origin.clone(),
+            cancel: AtomicBool::new(false),
+            rewriter: self.rewriter.clone(),
+            headers: self.headers.clone(),
+            url: Mutex::new(self.url.lock().unwrap().clone()),
+            expired: Arc::new(AtomicBool::new(false)),
+            trusted: Mutex::new(self.trusted.lock().unwrap().clone()),
+            full: Mutex::new(None),
+        }
+    }
+
+    /// [`Shared::fetch`] with the default overall wait.
+    pub(crate) fn fetch_now(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+        self.fetch(start, end_inclusive, std::time::Instant::now() + DEFAULT_WAIT)
     }
 
     fn trust(&self, url: &str) {
@@ -228,9 +279,20 @@ impl Shared {
     }
 
     /// One chunk with bounded retries on transient failures (not on expiry or 4xx).
-    pub(crate) fn fetch(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+    /// Gives up (without a new attempt) once `deadline` passes or the reader is cancelled.
+    fn fetch(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        deadline: std::time::Instant,
+    ) -> Result<Fetched, RangeError> {
         let mut attempt = 0;
         loop {
+            if self.cancel.load(Ordering::SeqCst) || std::time::Instant::now() >= deadline {
+                return Err(RangeError::Network(
+                    "range request cancelled or timed out".into(),
+                ));
+            }
             match self.fetch_once(start, end_inclusive) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
@@ -271,14 +333,16 @@ impl Shared {
                 }
                 Err(SendError::Net(e)) => {
                     if failovers < MAX_FAILOVERS
+                        && !self.cancel.load(Ordering::SeqCst)
                         && let Some(alt) = self.rewriter.failover(&url)
+                        && allowed_rewrite(&self.origin, &alt)
                     {
                         failovers += 1;
                         self.trust(&alt);
                         url = alt;
                         continue;
                     }
-                    return Err(RangeError::Network(e.to_string()));
+                    return Err(RangeError::Network(redact(e.without_url())));
                 }
             }
         };
@@ -409,7 +473,7 @@ impl RangeReader {
             Some(n) => n,
             None => {
                 // Unknown size: the first Range response tells us the total length.
-                let f = shared.fetch(0, CHUNK - 1)?;
+                let f = shared.fetch(0, CHUNK - 1, std::time::Instant::now() + DEFAULT_WAIT)?;
                 let total = f.total.ok_or_else(|| {
                     io::Error::from(RangeError::Protocol("unknown content length".into()))
                 })?;
@@ -447,37 +511,34 @@ impl RangeReader {
     }
 
     /// Completes the cache file in the background (one chunk at a time, after the start of
-    /// the stream is in), on a separate expiry flag so a failed fill never looks like an
-    /// expired playback stream.
+    /// the stream is in) on a forked [`Shared`].
     fn start_fill(&self, entry: &Arc<CacheEntry>) {
         if entry.is_complete() || entry.filling.swap(true, Ordering::SeqCst) {
             return;
         }
-        let fill = Shared {
-            client: self.shared.client.clone(),
-            rewriter: self.shared.rewriter.clone(),
-            headers: self.shared.headers.clone(),
-            url: Mutex::new(self.shared.url.lock().unwrap().clone()),
-            expired: Arc::new(AtomicBool::new(false)),
-            trusted: Mutex::new(self.shared.trusted.lock().unwrap().clone()),
-            full: Mutex::new(None),
-        };
+        let fill = self.shared.fork();
         let (entry, stop, len) = (entry.clone(), self.stop.clone(), self.len);
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("flowy-cache-fill".into())
-            .spawn(move || {
-                // Let playback take the first chunks before competing for bandwidth.
-                for _ in 0..FILL_DELAY_STEPS {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
+            .spawn({
+                let entry = entry.clone();
+                move || {
+                    // Let playback take the first chunks before competing for bandwidth.
+                    for _ in 0..FILL_DELAY_STEPS {
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
                     }
-                    std::thread::sleep(Duration::from_millis(100));
+                    if !stop.load(Ordering::Relaxed) {
+                        let _ = fill_with(&fill, Some(len), &entry, &stop, &mut |_, _| {});
+                    }
+                    entry.filling.store(false, Ordering::SeqCst);
                 }
-                if !stop.load(Ordering::Relaxed) {
-                    let _ = fill_with(&fill, Some(len), &entry, &stop, &mut |_, _| {});
-                }
-                entry.filling.store(false, Ordering::SeqCst);
             });
+        if spawned.is_err() {
+            entry.filling.store(false, Ordering::SeqCst);
+        }
     }
 
     /// Overall bound on how long a read waits for one chunk (tests shorten it).
@@ -505,11 +566,12 @@ impl RangeReader {
         let shared = self.shared.clone();
         let tx = self.tx.clone();
         let len = self.len;
+        let deadline = std::time::Instant::now() + self.wait;
         let cache = self.cache.clone();
         std::thread::spawn(move || {
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);
-            let r = shared.fetch(start, end).map(|f| f.data);
+            let r = shared.fetch(start, end, deadline).map(|f| f.data);
             if let (Some(c), Ok(data)) = (&cache, &r) {
                 let _ = c.write_chunk(idx, data);
             }
@@ -537,6 +599,8 @@ impl RangeReader {
                 .recv_timeout(remaining)
                 .map_err(|e| match e {
                     crossbeam_channel::RecvTimeoutError::Timeout => {
+                        // The reader is failed now: stop the background retries too.
+                        self.shared.cancel.store(true, Ordering::SeqCst);
                         io::Error::new(io::ErrorKind::TimedOut, "range request timed out")
                     }
                     _ => io::Error::other("range worker channel closed"),
@@ -565,6 +629,8 @@ impl RangeReader {
 
 impl Drop for RangeReader {
     fn drop(&mut self) {
+        // Orphaned read-ahead threads stop retrying once their reader is gone.
+        self.shared.cancel.store(true, Ordering::SeqCst);
         self.stop.store(true, Ordering::Relaxed);
     }
 }

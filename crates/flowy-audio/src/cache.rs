@@ -590,7 +590,7 @@ pub(crate) fn fill_with(
     let total = match entry.total().or(content_length) {
         Some(t) => t,
         None => {
-            let f = shared.fetch(0, CHUNK - 1)?;
+            let f = shared.fetch_now(0, CHUNK - 1)?;
             let t = f
                 .total
                 .ok_or_else(|| RangeError::Protocol("unknown content length".into()))?;
@@ -611,7 +611,7 @@ pub(crate) fn fill_with(
             continue;
         }
         let end = (idx * CHUNK + CHUNK).min(total) - 1;
-        let f = shared.fetch(idx * CHUNK, end)?;
+        let f = shared.fetch_now(idx * CHUNK, end)?;
         entry.write_chunk(idx, &f.data).map_err(FillError::Disk)?;
         progress(entry.bytes_cached(), total);
     }
@@ -636,17 +636,17 @@ pub fn prefetch(
             let total = match e.total().or(stream.content_length) {
                 Some(t) => t,
                 None => shared
-                    .fetch(0, 0)?
+                    .fetch_now(0, 0)?
                     .total
                     .ok_or_else(|| RangeError::Protocol("unknown content length".into()))?,
             };
             e.init_total(total).map_err(FillError::Disk)?;
-            let f = shared.fetch(0, chunk_len(total, 0) - 1)?;
+            let f = shared.fetch_now(0, chunk_len(total, 0) - 1)?;
             e.write_chunk(0, &f.data).map_err(FillError::Disk)?;
         }
         Some(e) if e.is_complete() => {}
         _ => {
-            shared.fetch(0, 0)?;
+            shared.fetch_now(0, 0)?;
         }
     }
     Ok(())
