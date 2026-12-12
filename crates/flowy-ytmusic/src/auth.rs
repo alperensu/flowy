@@ -674,7 +674,7 @@ fn login_err(e: &RpError) -> ProviderError {
 }
 
 /// Kütüphane istekleri: hata türü korunur, ham metin atılır.
-fn library_err(e: &RpError) -> ProviderError {
+pub(crate) fn library_err(e: &RpError) -> ProviderError {
     let mut pe = crate::mapping::map_error(e);
     pe.message = match pe.kind {
         ErrorKind::Auth => "YouTube Music oturumu gerekli veya geçersiz".to_string(),
@@ -685,7 +685,7 @@ fn library_err(e: &RpError) -> ProviderError {
     pe
 }
 
-fn no_library() -> ProviderError {
+pub(crate) fn no_library() -> ProviderError {
     ProviderError::new(
         ErrorKind::Auth,
         "kütüphane için YouTube çerezi içe aktarılmalı",
@@ -747,6 +747,14 @@ impl YtMusic {
     /// Kullanıcı kodu onaylayana veya kodun süresi dolana kadar bekler; belirteç anahtar
     /// deposuna yazılır ve yazımın bu girişe ait olduğu doğrulanır; değilse geri alınır.
     pub async fn finish_login(&self) -> ProviderResult<()> {
+        self.finish_login_cancellable(std::future::pending()).await
+    }
+
+    /// Aygıt kodu yoklamasını kullanıcı vazgeçtiğinde durdurur.
+    pub async fn finish_login_cancellable(
+        &self,
+        cancel: impl std::future::Future<Output = ()>,
+    ) -> ProviderResult<()> {
         let code = self
             .pending_login
             .lock()
@@ -757,15 +765,19 @@ impl YtMusic {
         let gen_at_start = self.auth_gen.load(Ordering::SeqCst);
         self.secrets.reset_last_save();
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
-        let res = with_timeout(
+        let poll = with_timeout(
             wait,
             self.guard(async {
                 rp.user_auth_wait_for_login(&code)
                     .await
                     .map_err(|e| login_err(&e))
             }),
-        )
-        .await;
+        );
+        let res = tokio::select! {
+            biased;
+            _ = cancel => None,
+            res = poll => Some(res),
+        };
         // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
         // onaylayabilir; kilit bu sürede tutulmaz). Sonrası kilit altında.
         let _auth = self.auth_lock.lock().await;
@@ -773,6 +785,19 @@ impl YtMusic {
             // Beklerken çıkış yapıldı: bu giriş oturumu geri getirmez (eski deposu kapalı).
             return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
         }
+        let Some(res) = res else {
+            self.pending_login
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            // RustyPipe belirteci belleğe yazdıktan sonra depoyu bekliyor olabilir.
+            // O durumda kalıcı veriden yeni bir istemci kurarak yarım oturumu bırak.
+            if crate::guard::auth_caps(&rp).0 {
+                self.replace_rustypipe()
+                    .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş durdurulamadı"))?;
+            }
+            return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
+        };
         if let Err(e) = res {
             // Ağ hatası ve yakalanan iç hata (panik) geçicidir: kod korunur, tekrar denenebilir.
             if !matches!(e.kind, ErrorKind::Network | ErrorKind::Internal) {
@@ -892,7 +917,7 @@ impl YtMusic {
         }
     }
 
-    fn mark_library_err(&self, e: &ProviderError) {
+    pub(crate) fn mark_library_err(&self, e: &ProviderError) {
         if e.kind == ErrorKind::Auth {
             self.session_expired.store(true, Ordering::SeqCst);
         }

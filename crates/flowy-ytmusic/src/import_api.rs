@@ -5,7 +5,9 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use flowy_plugin_api::{ErrorKind, Playlist, ProviderError, ProviderResult, Track, with_timeout};
+use rustypipe::client::RustyPipeQuery;
 
+use crate::auth::{library_err, no_library};
 use crate::mapping::{map_error, map_music_playlist, map_track};
 use crate::{YtMusic, normalize_query};
 
@@ -26,10 +28,16 @@ impl YtMusic {
         &self,
         f: impl Future<Output = Result<T, rustypipe::error::Error>>,
     ) -> ProviderResult<T> {
+        self.run_mapped_page(f, map_error).await
+    }
+
+    async fn run_mapped_page<T>(
+        &self,
+        f: impl Future<Output = Result<T, rustypipe::error::Error>>,
+        map: fn(&rustypipe::error::Error) -> ProviderError,
+    ) -> ProviderResult<T> {
         with_timeout(PAGE_TIMEOUT, async {
-            let r = self
-                .guard(async { f.await.map_err(|e| map_error(&e)) })
-                .await;
+            let r = self.guard(async { f.await.map_err(|e| map(&e)) }).await;
             self.remember_visitor().await;
             r
         })
@@ -42,6 +50,38 @@ impl YtMusic {
     /// repeats its continuation token, on a failing page, or after [`PLAYLIST_DEADLINE`].
     /// Earlier pages are always kept.
     pub async fn playlist_full(&self, id: &str, max_items: usize) -> ProviderResult<FullPlaylist> {
+        self.playlist_pages(self.query(), id, max_items, false, |_| {})
+            .await
+    }
+
+    /// Fetches a library playlist including private lists. `LM` is the liked songs list.
+    /// Reports the number of fetched tracks after each page.
+    pub async fn account_playlist_full(
+        &self,
+        id: &str,
+        max_items: usize,
+        progress: impl FnMut(usize),
+    ) -> ProviderResult<FullPlaylist> {
+        if !self.capabilities().library {
+            return Err(no_library());
+        }
+        let result = self
+            .playlist_pages(self.query().authenticated(), id, max_items, true, progress)
+            .await;
+        if let Err(e) = &result {
+            self.mark_library_err(e);
+        }
+        result
+    }
+
+    async fn playlist_pages(
+        &self,
+        query: RustyPipeQuery,
+        id: &str,
+        max_items: usize,
+        account: bool,
+        mut progress: impl FnMut(usize),
+    ) -> ProviderResult<FullPlaylist> {
         if id.trim().is_empty() {
             return Err(ProviderError::new(
                 ErrorKind::NotFound,
@@ -49,11 +89,17 @@ impl YtMusic {
             ));
         }
         let started = Instant::now();
-        let q = self.query();
-        let mut p = self.run_page(q.music_playlist(id)).await?;
+        let q = query;
+        let map = if account { library_err } else { map_error };
+        let mut p = if account && id == "LM" {
+            self.run_mapped_page(q.music_liked_tracks(), map).await?
+        } else {
+            self.run_mapped_page(q.music_playlist(id), map).await?
+        };
+        progress(p.tracks.items.len().min(max_items));
         let max_pages = max_items.div_ceil(100) + 5;
         let mut pages = 1;
-        let mut complete = true;
+        let mut complete = p.tracks.items.len() <= max_items;
         while !p.tracks.is_exhausted() {
             if p.tracks.items.len() >= max_items
                 || pages >= max_pages
@@ -64,15 +110,19 @@ impl YtMusic {
             }
             let before = p.tracks.items.len();
             let token = p.tracks.ctoken.clone();
-            match self.run_page(p.tracks.extend(&q)).await {
+            match self.run_mapped_page(p.tracks.extend(&q), map).await {
                 Ok(true) => {}
                 Ok(false) => break,
-                Err(_) => {
+                Err(e) => {
+                    if account && e.kind == ErrorKind::Auth {
+                        return Err(e);
+                    }
                     complete = false;
                     break;
                 }
             }
             pages += 1;
+            progress(p.tracks.items.len().min(max_items));
             if p.tracks.items.len() == before
                 || (p.tracks.ctoken.is_some() && p.tracks.ctoken == token)
             {
@@ -80,6 +130,7 @@ impl YtMusic {
                 break;
             }
         }
+        complete &= p.tracks.items.len() <= max_items;
         p.tracks.items.truncate(max_items);
         let playlist = map_music_playlist(&p, &p.tracks.items);
         Ok(FullPlaylist { playlist, complete })
