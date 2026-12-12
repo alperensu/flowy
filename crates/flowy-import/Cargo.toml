@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-ytmusic = { path = "../flowy-ytmusic" }
+# Retry-After in HTTP-date form (already in the tree via hyper).
+httpdate = "1"
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

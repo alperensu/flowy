@@ -94,12 +94,27 @@ pub fn canonical_tracks(t: &TrackLinks) -> String {
 /// Bağlantı olmayan uzun metinden saklanan en çok bu kadar karakter (bağlantılar kısadır).
 const MAX_KEPT_CHARS: usize = 4096;
 
-/// Aktarma penceresine verilecek metin: şarkı bağlantıları kısa biçime çevrilir, diğer
-/// metin kırpılır (palet ve alan için; ham büyük metin kopyalanmaz).
-pub fn import_target(text: &str) -> String {
-    match pasted_tracks(text) {
-        Some(t) => canonical_tracks(&t),
-        None => text.trim().chars().take(MAX_KEPT_CHARS).collect(),
+/// Aktarma penceresine verilecek girdi: şarkı bağlantıları kısa biçime çevrilir ve
+/// ayrıştırma özeti (sınırlar, tekrarlar, tanınmayanlar) yanında taşınır; diğer metin
+/// kırpılır. Ham büyük metin kopyalanmaz, özet yeniden ayrıştırmada kaybolmaz.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportInput {
+    pub text: String,
+    pub pasted: Option<TrackLinks>,
+}
+
+impl ImportInput {
+    pub fn from_text(text: &str) -> Self {
+        match pasted_tracks(text) {
+            Some(t) => ImportInput {
+                text: canonical_tracks(&t),
+                pasted: Some(t),
+            },
+            None => ImportInput {
+                text: text.trim().chars().take(MAX_KEPT_CHARS).collect(),
+                pasted: None,
+            },
+        }
     }
 }
 
@@ -275,7 +290,7 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
             }
         }
         // Spotify art arda hız sınırı bildirdi: arka uç metni zaten sakin ve Türkçe.
-        ImportError::Network(m) if m == flowy_import::RATE_LIMIT_MESSAGE => m.clone(),
+        ImportError::Network(m) if flowy_import::is_rate_limit_message(m) => m.clone(),
         ImportError::Network(_) | ImportError::Provider(_) => {
             if spotify && stage == Stage::Inspect {
                 OFFLINE_SPOTIFY.into()
@@ -609,11 +624,20 @@ impl Flow {
         }
         // Ham pano metni saklanmaz: şarkı bağlantıları kısa biçime çevrilir, diğer metin
         // kırpılır.
-        self.pasted = pasted_tracks(url);
-        self.url = match &self.pasted {
-            Some(t) => canonical_tracks(t),
-            None => url.chars().take(MAX_KEPT_CHARS).collect(),
-        };
+        self.apply(ImportInput::from_text(url))
+    }
+
+    /// Hazır girdi (paletten): özetiyle birlikte alınır.
+    pub fn set_input(&mut self, input: ImportInput) -> UrlChange {
+        if self.phase.step() != 0 || (input.text == self.url && input.pasted == self.pasted) {
+            return UrlChange::Unchanged;
+        }
+        self.apply(input)
+    }
+
+    fn apply(&mut self, input: ImportInput) -> UrlChange {
+        self.pasted = input.pasted;
+        self.url = input.text;
         self.shown.clear();
         self.seq += 1;
         self.source = None;
@@ -912,7 +936,12 @@ fn meta() -> Option<Meta> {
 
 /// Bağlantıyı (varsa) doldurup aktarma penceresini açar.
 pub fn show(url: &str) {
-    with_ctl(|c| c.show(url));
+    show_input(ImportInput::from_text(url));
+}
+
+/// Paletten: ayrıştırılmış girdiyle açar (özet korunur).
+pub fn show_input(input: ImportInput) {
+    with_ctl(|c| c.show(input));
 }
 
 /// Küçük resim geldi (controller `apply_art`).
@@ -992,7 +1021,7 @@ impl ImportCtl {
         self.importer.clone()
     }
 
-    fn show(&mut self, url: &str) {
+    fn show(&mut self, input: ImportInput) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<ImportState>();
         // Palet ve kuyruk çekmecesi kapanır (tek modal).
@@ -1007,10 +1036,9 @@ impl ImportCtl {
         }
         s.set_open(true);
         s.set_focus_seq(s.get_focus_seq() + 1);
-        let url = url.trim();
-        if !url.is_empty() && self.flow.phase.step() == 0 {
-            s.set_text(url.into());
-            if self.flow.set_url(url) == UrlChange::Link {
+        if !input.text.is_empty() && self.flow.phase.step() == 0 {
+            s.set_text(input.text.as_str().into());
+            if self.flow.set_input(input) == UrlChange::Link {
                 self.compact_field();
                 self.inspect();
             }
@@ -1695,11 +1723,10 @@ mod tests {
         f.match_done(g, Err(ImportError::Network(String::new())));
         assert_eq!(f.phase, Phase::Failed(OFFLINE_SPOTIFY.into()));
         // Art arda hız sınırı kendi sakin metniyle gösterilir.
-        let e = ImportError::Network(flowy_import::RATE_LIMIT_MESSAGE.into());
-        assert_eq!(
-            error_text(&e, text, Stage::Match).as_deref(),
-            Some(flowy_import::RATE_LIMIT_MESSAGE)
-        );
+        let m = flowy_import::rate_limit_message(Some(Duration::from_secs(90)));
+        assert!(m.contains("yaklaşık 2 dakika"), "{m}");
+        let e = ImportError::Network(m.clone());
+        assert_eq!(error_text(&e, text, Stage::Match), Some(m));
     }
 
     #[test]
@@ -1810,13 +1837,46 @@ mod tests {
         let mut f = Flow::default();
         f.set_url(&"x".repeat(100_000));
         assert_eq!(f.url.chars().count(), 4096);
-        assert!(import_target(&"y".repeat(9000)).len() <= 4096);
+        assert!(ImportInput::from_text(&"y".repeat(9000)).text.len() <= 4096);
     }
 
     #[test]
     fn display_text_drops_direction_marks() {
         let t = super::super::ui_text("a\u{200E}b\u{200F}c\u{061C}d\u{202E}e");
         assert_eq!(t.as_str(), "abcde");
+        // ZWJ emoji dizileri bozulmaz.
+        let family = "👨\u{200D}👩\u{200D}👧";
+        assert_eq!(super::super::ui_text(family).as_str(), family);
+    }
+
+    #[test]
+    fn palette_keeps_the_paste_summary() {
+        // 5001 benzersiz bağlantı + tekrar + çöp: özet paletten pencereye kaybolmadan gelir.
+        let mut text: String = (0..MAX_TRACK_LINKS + 1)
+            .map(|i| format!("spotify:track:{i:0>22} "))
+            .collect();
+        text.push_str("spotify:track:0000000000000000000000 çöp");
+        let (_, target) = super::super::palette_import_item(&text).unwrap();
+        let super::super::PaletteTarget::Import(input) = target else {
+            panic!("aktarma hedefi değil");
+        };
+        let t = input.pasted.clone().unwrap();
+        assert!(t.capped);
+        assert_eq!(
+            (t.ids.len(), t.duplicates, t.ignored),
+            (MAX_TRACK_LINKS, 1, 1)
+        );
+        let mut f = Flow::default();
+        assert_eq!(f.set_input(input.clone()), UrlChange::Link);
+        let p = f.pasted.as_ref().unwrap();
+        assert!(p.capped);
+        assert!(pasted_warning(p).unwrap().contains("5000"));
+        assert_eq!(
+            pasted_meta(p),
+            "5000 şarkı · 1 tekrar atlandı · 1 parça tanınmadı"
+        );
+        // Aynı girdi yeniden gelirse değişiklik sayılmaz.
+        assert_eq!(f.set_input(input), UrlChange::Unchanged);
     }
 
     #[test]
@@ -1890,7 +1950,7 @@ mod tests {
         assert_eq!(row.title, "Bu listeyi aktar");
         assert!(row.subtitle.starts_with("YouTube Music"));
         assert!(
-            matches!(target, super::super::PaletteTarget::Import(u) if u.starts_with("https://music"))
+            matches!(target, super::super::PaletteTarget::Import(u) if u.text.starts_with("https://music"))
         );
         assert!(super::super::palette_import_item("tarkan şımarık").is_none());
     }

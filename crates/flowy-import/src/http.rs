@@ -44,7 +44,7 @@ pub fn is_allowed(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-/// Longest `Retry-After` honoured.
+/// Longest `Retry-After` waited out inside one import; a longer request stops the job.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Response of [`get_page`].
@@ -52,15 +52,23 @@ pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 pub enum Page {
     Body(String),
     NotFound,
-    /// HTTP 429; the server's `Retry-After` (seconds form), capped at
-    /// [`MAX_RETRY_AFTER`].
+    /// HTTP 429 with the server's `Retry-After` (uncapped; callers decide).
     RateLimited(Option<Duration>),
 }
 
-/// Reads a `Retry-After` header value in seconds (the HTTP-date form is ignored).
+/// Reads a `Retry-After` value: delay seconds or an HTTP date (RFC 9110 §10.2.3),
+/// relative to `now`. A date in the past means no wait.
+pub fn retry_after_at(v: Option<&str>, now: std::time::SystemTime) -> Option<Duration> {
+    let v = v?.trim();
+    if let Ok(secs) = v.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    let at = httpdate::parse_http_date(v).ok()?;
+    Some(at.duration_since(now).unwrap_or_default())
+}
+
 pub fn retry_after(v: Option<&str>) -> Option<Duration> {
-    let secs: u64 = v?.trim().parse().ok()?;
-    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
+    retry_after_at(v, std::time::SystemTime::now())
 }
 
 /// GET returning the body as UTF-8 text. `Ok(None)` for 404.
@@ -168,10 +176,24 @@ mod tests {
 
     #[test]
     fn retry_after_seconds_capped() {
+        use std::time::{SystemTime, UNIX_EPOCH};
         assert_eq!(retry_after(Some("7")), Some(Duration::from_secs(7)));
-        assert_eq!(retry_after(Some("3600")), Some(MAX_RETRY_AFTER));
-        assert_eq!(retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")), None);
+        // Not capped here: a long wait stops the job instead.
+        assert_eq!(retry_after(Some("3600")), Some(Duration::from_secs(3600)));
+        // HTTP-date form: 2015-10-21 07:28:00 UTC.
+        let date = "Wed, 21 Oct 2015 07:28:00 GMT";
+        let at = UNIX_EPOCH + Duration::from_secs(1_445_412_480);
+        assert_eq!(
+            retry_after_at(Some(date), at - Duration::from_secs(120)),
+            Some(Duration::from_secs(120))
+        );
+        assert_eq!(
+            retry_after_at(Some(date), at + Duration::from_secs(5)),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after(Some("yarın")), None);
         assert_eq!(retry_after(None), None);
+        let _ = SystemTime::now();
     }
 
     #[test]

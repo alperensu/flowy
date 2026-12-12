@@ -66,19 +66,35 @@ pub const UNREADABLE_REASON: &str = "Spotify’dan okunamadı";
 
 /// Most tries for one track page (transient errors and rate limits together).
 pub const READ_MAX_TRIES: u32 = 6;
-/// Consecutive rate limits (across all workers) after which reading stops.
-pub const READ_RATE_LIMIT_STOP: usize = 6;
+/// Rate limits (429) in one job, across all readers, after which reading stops.
+pub const READ_RATE_LIMIT_STOP: usize = 10;
 /// Wait after a 429 without a usable `Retry-After`.
 pub const RATE_LIMIT_WAIT: Duration = Duration::from_secs(5);
-/// Shown when Spotify keeps rate limiting the pasted-track reads.
-pub const RATE_LIMIT_MESSAGE: &str =
-    "Spotify şu an çok fazla istek olduğunu bildiriyor; birkaç dakika sonra yeniden dene.";
+const RATE_LIMIT_PREFIX: &str = "Spotify şimdilik çok fazla istek aldığını söylüyor";
 
-/// Shared pause for all readers: after a 429 nobody sends until the wait is over.
+/// Turkish message for a rate-limit stop; with the server's wait, in whole minutes.
+pub fn rate_limit_message(wait: Option<Duration>) -> String {
+    match wait {
+        Some(d) => {
+            let mins = d.as_secs().div_ceil(60).max(1);
+            format!("{RATE_LIMIT_PREFIX}; yaklaşık {mins} dakika sonra tekrar dene.")
+        }
+        None => format!("{RATE_LIMIT_PREFIX}; birkaç dakika sonra tekrar dene."),
+    }
+}
+
+/// Is this a [`rate_limit_message`] (shown to the user as is).
+pub fn is_rate_limit_message(m: &str) -> bool {
+    m.starts_with(RATE_LIMIT_PREFIX)
+}
+
+/// Shared, time-based pause for all readers: after a 429 nobody sends until the
+/// server-given instant, whatever other in-flight requests return. Also counts every
+/// 429 of the job.
 #[derive(Default)]
 struct RateGate {
     until: std::sync::Mutex<Option<tokio::time::Instant>>,
-    streak: std::sync::atomic::AtomicUsize,
+    count: std::sync::atomic::AtomicUsize,
 }
 
 impl RateGate {
@@ -92,20 +108,14 @@ impl RateGate {
         }
     }
 
-    /// Records a 429; returns the current streak of consecutive rate limits.
+    /// Records a 429 (pausing everyone until `now + wait`); returns the job's 429 count.
     fn limited(&self, wait: Duration) -> usize {
-        let t = tokio::time::Instant::now() + wait.min(http::MAX_RETRY_AFTER);
+        let t = tokio::time::Instant::now() + wait;
         let mut u = self.until.lock().unwrap_or_else(|e| e.into_inner());
         if u.is_none_or(|old| old < t) {
             *u = Some(t);
         }
-        self.streak
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1
-    }
-
-    fn ok(&self) {
-        self.streak.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
 }
 
@@ -113,8 +123,9 @@ impl RateGate {
 enum ReadOut {
     Read(Option<SourceTrack>),
     Failed,
-    /// Spotify keeps rate limiting: stop the whole job.
-    Stop,
+    /// Spotify rate limits for too long or too often: stop reading (with the server's
+    /// wait, if it gave one).
+    Stop(Option<Duration>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -146,14 +157,8 @@ where
         gate.wait().await;
         tries += 1;
         match fetch(id.clone()).await {
-            TrackRead::Found(t) => {
-                gate.ok();
-                return ReadOut::Read(Some(t));
-            }
-            TrackRead::Missing => {
-                gate.ok();
-                return ReadOut::Read(None);
-            }
+            TrackRead::Found(t) => return ReadOut::Read(Some(t)),
+            TrackRead::Missing => return ReadOut::Read(None),
             // A page we cannot understand will not change on retry.
             TrackRead::Permanent(_) => return ReadOut::Failed,
             TrackRead::Transient(_) if tries < READ_ATTEMPTS => {
@@ -162,8 +167,13 @@ where
             }
             TrackRead::Transient(_) => return ReadOut::Failed,
             TrackRead::RateLimited(after) => {
-                if gate.limited(after.unwrap_or(cfg.rate_wait)) >= READ_RATE_LIMIT_STOP {
-                    return ReadOut::Stop;
+                let wait = after.unwrap_or(cfg.rate_wait);
+                // A long requested wait is not sat out inside the import.
+                if wait > http::MAX_RETRY_AFTER {
+                    return ReadOut::Stop(Some(wait));
+                }
+                if gate.limited(wait) >= READ_RATE_LIMIT_STOP {
+                    return ReadOut::Stop(None);
                 }
                 if tries >= READ_MAX_TRIES {
                     return ReadOut::Failed;
@@ -173,17 +183,26 @@ where
     }
 }
 
+/// Pasted track reads: one entry per id (`None` = missing or unread) and, if reading
+/// stopped early, the Turkish reason.
+#[derive(Debug)]
+pub(crate) struct ReadAll {
+    pub tracks: Vec<Option<SourceTrack>>,
+    pub stopped: Option<String>,
+}
+
 /// Reads pasted Spotify track ids with at most `concurrency` requests in flight.
 /// Transient errors are retried up to [`READ_ATTEMPTS`] times; a 429 pauses every
-/// reader for the server's `Retry-After` (at most 60 s) and repeated 429s stop the job.
-/// Missing or unreadable tracks are `None`; a panicking read counts as unreadable. Stops
-/// with a network error when the first reads all fail (offline or blocked).
+/// reader until the server's `Retry-After`. A wait over 60 s or too many 429s stop
+/// reading: what was read is kept (`stopped` says why); with nothing read it is an
+/// error. Missing or unreadable tracks are `None`; a panicking read counts as
+/// unreadable. Stops with a network error when the first reads all fail (offline).
 pub(crate) async fn read_tracks<F, Fut>(
     ids: &[String],
     fetch: F,
     cfg: ReadConfig,
     send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
-) -> Result<Vec<Option<SourceTrack>>, ImportError>
+) -> Result<ReadAll, ImportError>
 where
     F: Fn(String) -> Fut + Clone + Send + 'static,
     Fut: Future<Output = spotify::TrackRead> + Send + 'static,
@@ -217,7 +236,18 @@ where
         match r {
             ReadOut::Read(t) => out[i] = t,
             ReadOut::Failed => failures += 1,
-            ReadOut::Stop => return Err(ImportError::Network(RATE_LIMIT_MESSAGE.into())),
+            ReadOut::Stop(wait) => {
+                // Dropping the set aborts the other readers.
+                set.abort_all();
+                let msg = rate_limit_message(wait);
+                if out.iter().all(Option::is_none) {
+                    return Err(ImportError::Network(msg));
+                }
+                return Ok(ReadAll {
+                    tracks: out,
+                    stopped: Some(msg),
+                });
+            }
         }
         if failures == done && done >= FIRST_FAILURES_ABORT.min(total).max(1) {
             return Err(ImportError::Network(
@@ -231,7 +261,10 @@ where
             next += 1;
         }
     }
-    Ok(out)
+    Ok(ReadAll {
+        tracks: out,
+        stopped: None,
+    })
 }
 
 /// Search backend used for matching (YouTube Music in production, a fake in tests).
@@ -814,17 +847,22 @@ impl Importer {
 }
 
 /// Matches the readable pasted tracks and puts the unreadable ones back in place.
-async fn merge_pasted<M, Fut>(
-    read: Vec<Option<SourceTrack>>,
-    match_fn: M,
-) -> Result<ImportResult, ImportError>
+async fn merge_pasted<M, Fut>(read: ReadAll, match_fn: M) -> Result<ImportResult, ImportError>
 where
     M: FnOnce(Vec<SourceTrack>) -> Fut,
     Fut: Future<Output = Result<MatchedAll, ImportError>>,
 {
+    let ReadAll {
+        tracks: read,
+        stopped: read_stopped,
+    } = read;
     let total = read.len();
     let sources: Vec<SourceTrack> = read.iter().flatten().cloned().collect();
     let m = match_fn(sources).await?;
+    let stopped = match (read_stopped, m.stopped) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    };
     let mut matched = m.items.into_iter();
     let items = read
         .into_iter()
@@ -850,7 +888,7 @@ where
         items,
         truncated: false,
         source_total: u32::try_from(total).ok(),
-        stopped: m.stopped,
+        stopped,
     })
 }
 
@@ -917,7 +955,10 @@ mod tests {
             progress.lock().unwrap().push(p);
             Ok(())
         };
-        let out = read_tracks(&ids, fetch, quick(), &send).await.unwrap();
+        let out = read_tracks(&ids, fetch, quick(), &send)
+            .await
+            .unwrap()
+            .tracks;
         assert_eq!(out.len(), 10);
         assert_eq!(out[3].as_ref().unwrap().title, "id3");
         assert!(out[5].is_none() && out[7].is_none() && out[8].is_none());
@@ -944,7 +985,7 @@ mod tests {
         let e = read_tracks(&ids, fetch, quick(), &|_| Ok(()))
             .await
             .unwrap_err();
-        assert!(matches!(e, ImportError::Network(m) if m != RATE_LIMIT_MESSAGE));
+        assert!(matches!(e, ImportError::Network(m) if !is_rate_limit_message(&m)));
     }
 
     #[tokio::test]
@@ -961,7 +1002,10 @@ mod tests {
             *last.lock().unwrap() = Some(p);
             Ok(())
         };
-        let out = read_tracks(&ids, fetch, quick(), &send).await.unwrap();
+        let out = read_tracks(&ids, fetch, quick(), &send)
+            .await
+            .unwrap()
+            .tracks;
         assert!(out[0].is_none() && out[1].is_none());
         assert_eq!(out.iter().flatten().count(), 10);
         assert_eq!(
@@ -997,7 +1041,8 @@ mod tests {
         };
         let out = read_tracks(&ids, fetch, quick(), &|_| Ok(()))
             .await
-            .unwrap();
+            .unwrap()
+            .tracks;
         assert_eq!(out.iter().flatten().count(), 16);
         let t429 = limited_at.lock().unwrap().unwrap();
         // Readers already in flight may finish; nobody starts a new request in the pause.
@@ -1027,14 +1072,80 @@ mod tests {
         let e = read_tracks(&ids, fetch, quick(), &|_| Ok(()))
             .await
             .unwrap_err();
-        assert!(matches!(e, ImportError::Network(m) if m == RATE_LIMIT_MESSAGE));
-        // Bounded: about the stop streak plus the readers in flight.
+        assert!(
+            matches!(&e, ImportError::Network(m) if is_rate_limit_message(m)),
+            "{e}"
+        );
+        // Bounded: about the stop count plus the readers in flight.
         assert!(calls.load(Ordering::SeqCst) <= READ_RATE_LIMIT_STOP + 4);
     }
 
     #[tokio::test]
+    async fn rate_limits_are_counted_even_between_successes() {
+        // 429 and 200 alternate: a streak reset would never stop; the job count does.
+        let ids: Vec<String> = (0..200).map(|i| format!("id{i}")).collect();
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        let fetch = move |id: String| {
+            let n = n2.clone();
+            async move {
+                if n.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
+                    spotify::TrackRead::RateLimited(Some(Duration::from_millis(1)))
+                } else {
+                    spotify::TrackRead::Found(st(&id))
+                }
+            }
+        };
+        let r = read_tracks(&ids, fetch, quick(), &|_| Ok(()))
+            .await
+            .unwrap();
+        // Results so far are kept; the rest is unread.
+        let read = r.tracks.iter().flatten().count();
+        assert!(read > 0 && read < 200, "{read}");
+        assert!(is_rate_limit_message(r.stopped.as_deref().unwrap()));
+        assert!(n.load(Ordering::SeqCst) < 60);
+    }
+
+    #[tokio::test]
+    async fn a_long_retry_after_stops_at_once_and_keeps_what_was_read() {
+        let ids: Vec<String> = (0..20).map(|i| format!("id{i}")).collect();
+        let fetch = |id: String| async move {
+            if id == "id6" {
+                spotify::TrackRead::RateLimited(Some(Duration::from_secs(150)))
+            } else {
+                spotify::TrackRead::Found(st(&id))
+            }
+        };
+        let cfg = ReadConfig {
+            concurrency: 1,
+            ..quick()
+        };
+        let r = read_tracks(&ids, fetch, cfg, &|_| Ok(())).await.unwrap();
+        assert_eq!(r.tracks.iter().flatten().count(), 6);
+        assert_eq!(
+            r.stopped.as_deref(),
+            Some(
+                "Spotify şimdilik çok fazla istek aldığını söylüyor; yaklaşık 3 dakika sonra tekrar dene."
+            )
+        );
+        // Nothing read yet: a plain error with the same message.
+        let fetch =
+            |_id: String| async { spotify::TrackRead::RateLimited(Some(Duration::from_secs(600))) };
+        let e = read_tracks(&ids, fetch, quick(), &|_| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&e, ImportError::Network(m) if m.contains("10 dakika")),
+            "{e}"
+        );
+    }
+
+    #[tokio::test]
     async fn pasted_merge_keeps_order_and_unreadable_tracks() {
-        let read = vec![Some(st("a")), None, Some(st("b"))];
+        let read = ReadAll {
+            tracks: vec![Some(st("a")), None, Some(st("b"))],
+            stopped: Some("okuma durdu".into()),
+        };
         let r = merge_pasted(read, |sources| async move {
             assert_eq!(sources.len(), 2);
             Ok(MatchedAll {
@@ -1055,6 +1166,7 @@ mod tests {
         assert!(
             matches!(&r.items[1].outcome, MatchOutcome::Failed { reason } if reason == UNREADABLE_REASON)
         );
+        assert_eq!(r.stopped.as_deref(), Some("okuma durdu"));
         assert_eq!(
             (r.kind, r.source_total, r.truncated),
             (SourceKind::SpotifyTracks, Some(3), false)

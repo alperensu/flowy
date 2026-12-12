@@ -537,8 +537,9 @@ pub fn drag_target(from: usize, dy: f32, row_h: f32, len: usize) -> usize {
 pub enum PaletteTarget {
     Play(Track),
     Open(Page, String),
-    /// Yapıştırılan çalma listesi bağlantısını aktarma penceresinde açar.
-    Import(String),
+    /// Yapıştırılan liste bağlantısını ya da şarkı bağlantılarını aktarma penceresinde
+    /// açar (ayrıştırma özeti korunur).
+    Import(import::ImportInput),
 }
 
 /// Palet metni bir çalma listesi bağlantısıysa tek satırlık "Bu listeyi aktar" önerisi.
@@ -567,7 +568,7 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
             art: Image::default(),
             art_url: SharedString::new(),
         },
-        PaletteTarget::Import(import::import_target(url)),
+        PaletteTarget::Import(import::ImportInput::from_text(url)),
     ))
 }
 

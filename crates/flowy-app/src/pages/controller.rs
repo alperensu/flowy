@@ -1217,8 +1217,8 @@ impl PagesCtl {
             PaletteTarget::Play(t) => self.send(AppCommand::PlayTrack(t)),
             PaletteTarget::Open(page, id) => self.navigate(page, &id),
             // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
-            PaletteTarget::Import(url) => {
-                slint::Timer::single_shot(Duration::ZERO, move || super::import::show(&url))
+            PaletteTarget::Import(input) => {
+                slint::Timer::single_shot(Duration::ZERO, move || super::import::show_input(input))
             }
         }
     }

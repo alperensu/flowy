@@ -1604,6 +1604,7 @@ version = "0.1.1"
 dependencies = [
  "flowy-plugin-api",
  "flowy-ytmusic",
+ "httpdate",
  "keyring",
  "reqwest",
  "serde",

@@ -267,9 +267,116 @@ struct TrackArtist {
     name: Option<String>,
 }
 
-/// Reads an `artists` array keeping the first [`MAX_ARTISTS`] entries; the rest are
-/// skipped without being built (a huge array cannot inflate memory). Odd entries are
-/// dropped.
+/// A JSON value read only as an optional string: anything else is skipped with
+/// `IgnoredAny` (nothing is built for it).
+struct LooseStr(Option<String>);
+
+impl<'de> Deserialize<'de> for LooseStr {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(Loose(|s: Option<String>| LooseStr(s)))
+    }
+}
+
+/// One artist entry: only its `name` string is built; other fields and odd entries are
+/// skipped with `IgnoredAny`.
+struct LooseArtist(Option<String>);
+
+impl<'de> Deserialize<'de> for LooseArtist {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = LooseArtist;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an artist")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut m: A,
+            ) -> Result<LooseArtist, A::Error> {
+                let mut name = None;
+                while let Some(k) = m.next_key::<LooseStr>()? {
+                    if name.is_none() && k.0.as_deref() == Some("name") {
+                        name = m.next_value::<LooseStr>()?.0;
+                    } else {
+                        m.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(LooseArtist(name))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<LooseArtist, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LooseArtist(None))
+            }
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<LooseArtist, E> {
+                Ok(LooseArtist(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// Visitor for [`LooseStr`]: strings are kept, everything else is skipped.
+struct Loose<F>(F);
+
+impl<'de, T, F: FnOnce(Option<String>) -> T> serde::de::Visitor<'de> for Loose<F> {
+    type Value = T;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any value")
+    }
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<T, E> {
+        Ok((self.0)(Some(v.to_owned())))
+    }
+    fn visit_string<E: serde::de::Error>(self, v: String) -> Result<T, E> {
+        Ok((self.0)(Some(v)))
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<T, A::Error> {
+        while m
+            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+            .is_some()
+        {}
+        Ok((self.0)(None))
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<T, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok((self.0)(None))
+    }
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<T, E> {
+        Ok((self.0)(None))
+    }
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<T, E> {
+        Ok((self.0)(None))
+    }
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<T, E> {
+        Ok((self.0)(None))
+    }
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<T, E> {
+        Ok((self.0)(None))
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<T, E> {
+        Ok((self.0)(None))
+    }
+}
+
+/// Reads an `artists` array keeping the first [`MAX_ARTISTS`] named entries; the rest
+/// are skipped with `IgnoredAny` and no per-entry value tree is ever built.
 fn bounded_artists<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<TrackArtist>, D::Error> {
     struct V;
     impl<'de> serde::de::Visitor<'de> for V {
@@ -284,12 +391,9 @@ fn bounded_artists<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<TrackAr
             let mut out = Vec::new();
             loop {
                 if out.len() < MAX_ARTISTS {
-                    match seq.next_element::<serde_json::Value>()? {
-                        Some(v) => {
-                            if let Ok(a) = serde_json::from_value::<TrackArtist>(v) {
-                                out.push(a);
-                            }
-                        }
+                    match seq.next_element::<LooseArtist>()? {
+                        Some(LooseArtist(Some(name))) => out.push(TrackArtist { name: Some(name) }),
+                        Some(LooseArtist(None)) => {}
                         None => break,
                     }
                 } else if seq.next_element::<serde::de::IgnoredAny>()?.is_none() {
@@ -515,12 +619,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         let html = format!(
-            r#"<script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{{"type":"track","name":"T","artists":[7,{many}],"duration":1}}}}}}}}}}}}</script>"#
+            r#"<script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{{"type":"track","name":"T","artists":[7,{{"name":3,"x":[[1]]}},{{"deep":{{"a":[1,2,{{"b":"c"}}]}},"name":"Önce","name":"tekrar"}},{many}],"duration":1}}}}}}}}}}}}</script>"#
         );
         let t = parse_track_embed(&html).unwrap().unwrap();
         // The odd first entry is dropped; at most MAX_ARTISTS are kept.
         assert_eq!(t.artists.len(), MAX_ARTISTS);
-        assert_eq!(t.artists[0], "A0");
+        // Odd entries and a non-string name are skipped; other fields are ignored.
+        assert_eq!(t.artists[0], "Önce");
+        assert_eq!(t.artists[1], "A0");
     }
 
     #[test]
