@@ -725,15 +725,7 @@ fn ended_reason(reason: Option<&str>, skipped: Option<bool>) -> EndedReason {
     }
 }
 
-/// Control characters plus invisible/bidi formatting code points that can disguise text
-/// in a UI (RTL override, zero-width characters, ...).
-fn is_unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
-}
+use crate::types::is_unsafe_text_char as is_unsafe_char;
 
 /// Trims, drops unsafe characters and caps the length. Callers must still escape
 /// the text for their output (UI, SQL parameters).

@@ -96,9 +96,8 @@ pub const DISPLAY_MAX_CHARS: usize = 300;
 /// Görünümü sahteleyebilecek karakter mi: C0/C1 denetim karakterleri (sekme hariç) ve
 /// yön değiştirme/yalıtma karakterleri (U+202A–202E, U+2066–2069).
 pub fn is_unsafe_char(c: char) -> bool {
-    (c.is_control() && c != '\t')
-        || ('\u{202A}'..='\u{202E}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
+    // Ortak temizleyici (yön işaretleri U+061C, U+200E, U+200F dahil); sekme kalır.
+    c != '\t' && flowy_import::is_unsafe_text_char(c)
 }
 
 /// Güvenli görüntü metni: tehlikeli karakterler atılır, `max` karaktere kırpılır.
@@ -568,7 +567,7 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
             art: Image::default(),
             art_url: SharedString::new(),
         },
-        PaletteTarget::Import(url.to_string()),
+        PaletteTarget::Import(import::import_target(url)),
     ))
 }
 

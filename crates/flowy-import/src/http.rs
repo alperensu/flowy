@@ -44,8 +44,38 @@ pub fn is_allowed(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+/// Longest `Retry-After` honoured.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// Response of [`get_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Page {
+    Body(String),
+    NotFound,
+    /// HTTP 429; the server's `Retry-After` (seconds form), capped at
+    /// [`MAX_RETRY_AFTER`].
+    RateLimited(Option<Duration>),
+}
+
+/// Reads a `Retry-After` header value in seconds (the HTTP-date form is ignored).
+pub fn retry_after(v: Option<&str>) -> Option<Duration> {
+    let secs: u64 = v?.trim().parse().ok()?;
+    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
+}
+
 /// GET returning the body as UTF-8 text. `Ok(None)` for 404.
 pub async fn get_text(client: &Client, url: &str) -> Result<Option<String>, ImportError> {
+    match get_page(client, url).await? {
+        Page::Body(b) => Ok(Some(b)),
+        Page::NotFound => Ok(None),
+        Page::RateLimited(_) => Err(ImportError::Network(
+            "Spotify çok fazla istek bildirdi, biraz sonra yeniden deneyin".into(),
+        )),
+    }
+}
+
+/// GET with the allowlist, timeout and body cap; 404 and 429 are reported, not errors.
+pub async fn get_page(client: &Client, url: &str) -> Result<Page, ImportError> {
     let parsed = Url::parse(url).map_err(|_| ImportError::Network("geçersiz adres".into()))?;
     if !is_allowed(&parsed) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
@@ -65,11 +95,13 @@ pub async fn get_text(client: &Client, url: &str) -> Result<Option<String>, Impo
             ));
         }
         match resp.status() {
-            StatusCode::NOT_FOUND => return Ok(None),
+            StatusCode::NOT_FOUND => return Ok(Page::NotFound),
             StatusCode::TOO_MANY_REQUESTS => {
-                return Err(ImportError::Network(
-                    "Spotify çok fazla istek bildirdi, biraz sonra yeniden deneyin".into(),
-                ));
+                let after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok());
+                return Ok(Page::RateLimited(retry_after(after)));
             }
             s if !s.is_success() => {
                 return Err(ImportError::Network(format!(
@@ -90,7 +122,7 @@ pub async fn get_text(client: &Client, url: &str) -> Result<Option<String>, Impo
             body.extend_from_slice(&chunk);
         }
         String::from_utf8(body)
-            .map(Some)
+            .map(Page::Body)
             .map_err(|_| ImportError::Parse("yanıt UTF-8 değil".into()))
     };
     // Hard upper bound even if the injected client ignores per-request timeouts.
@@ -132,6 +164,14 @@ mod tests {
         ] {
             assert!(!is_allowed(&Url::parse(bad).unwrap()), "{bad}");
         }
+    }
+
+    #[test]
+    fn retry_after_seconds_capped() {
+        assert_eq!(retry_after(Some("7")), Some(Duration::from_secs(7)));
+        assert_eq!(retry_after(Some("3600")), Some(MAX_RETRY_AFTER));
+        assert_eq!(retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")), None);
+        assert_eq!(retry_after(None), None);
     }
 
     #[test]

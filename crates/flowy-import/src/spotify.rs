@@ -11,7 +11,7 @@ use reqwest::Client;
 use serde::Deserialize;
 
 use crate::error::ImportError;
-use crate::http::{SPOTIFY_HOST, get_text};
+use crate::http::{Page, SPOTIFY_HOST, get_page, get_text};
 use crate::types::{MAX_ARTISTS, SourceTrack, cap_text};
 
 /// The embed page lists at most this many tracks.
@@ -252,7 +252,8 @@ struct TrackEntity {
     name: Option<String>,
     #[serde(default)]
     title: Option<String>,
-    #[serde(default)]
+    /// At most [`MAX_ARTISTS`] are built; the rest are skipped while parsing.
+    #[serde(default, deserialize_with = "bounded_artists")]
     artists: Vec<TrackArtist>,
     #[serde(default)]
     subtitle: Option<String>,
@@ -264,6 +265,44 @@ struct TrackEntity {
 struct TrackArtist {
     #[serde(default)]
     name: Option<String>,
+}
+
+/// Reads an `artists` array keeping the first [`MAX_ARTISTS`] entries; the rest are
+/// skipped without being built (a huge array cannot inflate memory). Odd entries are
+/// dropped.
+fn bounded_artists<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<TrackArtist>, D::Error> {
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Vec<TrackArtist>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an array")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Vec<TrackArtist>, A::Error> {
+            let mut out = Vec::new();
+            loop {
+                if out.len() < MAX_ARTISTS {
+                    match seq.next_element::<serde_json::Value>()? {
+                        Some(v) => {
+                            if let Ok(a) = serde_json::from_value::<TrackArtist>(v) {
+                                out.push(a);
+                            }
+                        }
+                        None => break,
+                    }
+                } else if seq.next_element::<serde::de::IgnoredAny>()?.is_none() {
+                    break;
+                }
+            }
+            Ok(out)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Vec<TrackArtist>, E> {
+            Ok(vec![])
+        }
+    }
+    d.deserialize_any(V)
 }
 
 /// Parses a track embed page (`/embed/track/<id>`): title, artists, duration.
@@ -305,16 +344,36 @@ pub fn parse_track_embed(html: &str) -> Result<Option<SourceTrack>, ImportError>
     }))
 }
 
-/// One track's metadata from its public embed page; `Ok(None)` if Spotify has no
-/// such track.
-pub async fn fetch_track(client: &Client, id: &str) -> Result<Option<SourceTrack>, ImportError> {
+/// Outcome of reading one track page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackRead {
+    Found(SourceTrack),
+    /// Spotify has no such track (or no title): not retried.
+    Missing,
+    /// HTTP 429 with the server's wait, if given.
+    RateLimited(Option<std::time::Duration>),
+    /// Network trouble: worth retrying.
+    Transient(ImportError),
+    /// The page could not be understood: not retried.
+    Permanent(ImportError),
+}
+
+/// One track's metadata from its public embed page.
+pub async fn fetch_track(client: &Client, id: &str) -> TrackRead {
     if !crate::link::is_spotify_id(id) {
-        return Ok(None);
+        return TrackRead::Missing;
     }
     let url = format!("https://{SPOTIFY_HOST}/embed/track/{id}");
-    match get_text(client, &url).await? {
-        Some(html) => parse_track_embed(&html),
-        None => Ok(None),
+    match get_page(client, &url).await {
+        Ok(Page::Body(html)) => match parse_track_embed(&html) {
+            Ok(Some(t)) => TrackRead::Found(t),
+            Ok(None) => TrackRead::Missing,
+            Err(e) => TrackRead::Permanent(e),
+        },
+        Ok(Page::NotFound) => TrackRead::Missing,
+        Ok(Page::RateLimited(d)) => TrackRead::RateLimited(d),
+        Err(e @ ImportError::Network(_)) => TrackRead::Transient(e),
+        Err(e) => TrackRead::Permanent(e),
     }
 }
 
@@ -447,6 +506,21 @@ mod tests {
         let album = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"album","name":"A"}}}}}}</script>"#;
         assert!(parse_track_embed(album).is_err());
         assert!(parse_track_embed("<html></html>").is_err());
+    }
+
+    #[test]
+    fn track_embed_artists_are_bounded_while_parsing() {
+        let many = (0..5000)
+            .map(|i| format!(r#"{{"name":"A{i}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let html = format!(
+            r#"<script id="__NEXT_DATA__" type="application/json">{{"props":{{"pageProps":{{"state":{{"data":{{"entity":{{"type":"track","name":"T","artists":[7,{many}],"duration":1}}}}}}}}}}}}</script>"#
+        );
+        let t = parse_track_embed(&html).unwrap().unwrap();
+        // The odd first entry is dropped; at most MAX_ARTISTS are kept.
+        assert_eq!(t.artists.len(), MAX_ARTISTS);
+        assert_eq!(t.artists[0], "A0");
     }
 
     #[test]

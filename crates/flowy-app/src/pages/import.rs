@@ -42,6 +42,9 @@ pub fn is_import_link(text: &str) -> bool {
 
 /// Yapıştırılan Spotify şarkı bağlantıları (liste bağlantısı değilse).
 pub fn pasted_tracks(text: &str) -> Option<TrackLinks> {
+    if text.trim().is_empty() {
+        return None;
+    }
     if parse_link(text).is_ok() {
         return None;
     }
@@ -65,11 +68,103 @@ pub fn pasted_meta(t: &TrackLinks) -> String {
     parts.join(" · ")
 }
 
-/// Sınır aşıldıysa uyarı.
+/// Sınır aşıldıysa uyarı: şarkı sayısı sınırı ile metin uzunluğu sınırı ayrı söylenir.
 pub fn pasted_warning(t: &TrackLinks) -> Option<String> {
-    t.capped.then(|| {
-        format!("Bir seferde en fazla {MAX_TRACK_LINKS} şarkı aktarılabilir; ilk {MAX_TRACK_LINKS} şarkı alındı.")
-    })
+    let mut parts = vec![];
+    if t.capped {
+        parts.push(format!(
+            "Bir seferde en fazla {MAX_TRACK_LINKS} şarkı aktarılabilir; ilk {MAX_TRACK_LINKS} şarkı alındı."
+        ));
+    }
+    if t.text_truncated {
+        parts.push("Yapıştırılan metin çok uzun; yalnız ilk kısmı okundu.".to_string());
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// Akışta tutulan kısa biçim: yalnız ayrıştırılmış kimlikler (ham pano metni saklanmaz).
+pub fn canonical_tracks(t: &TrackLinks) -> String {
+    t.ids
+        .iter()
+        .map(|i| format!("spotify:track:{i}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Bağlantı olmayan uzun metinden saklanan en çok bu kadar karakter (bağlantılar kısadır).
+const MAX_KEPT_CHARS: usize = 4096;
+
+/// Aktarma penceresine verilecek metin: şarkı bağlantıları kısa biçime çevrilir, diğer
+/// metin kırpılır (palet ve alan için; ham büyük metin kopyalanmaz).
+pub fn import_target(text: &str) -> String {
+    match pasted_tracks(text) {
+        Some(t) => canonical_tracks(&t),
+        None => text.trim().chars().take(MAX_KEPT_CHARS).collect(),
+    }
+}
+
+/// Seyreltme aralığı: aynı aşamadaki ilerleme bundan sık arayüze yazılmaz.
+pub const PROGRESS_EVERY: Duration = Duration::from_millis(60);
+
+/// İlerleme seyreltici. Aynı aşamadaki (okuma ya da eşleştirme) ardışık olaylar
+/// birleşir; aşama geçişleri (`Fetching`, `Listed`, okuma → eşleştirme) asla kaybolmaz.
+/// Zaman, başlangıçtan geçen süre olarak verilir (test edilebilir).
+#[derive(Debug, Default)]
+pub struct Throttle {
+    pending: Option<ImportProgress>,
+    last: Option<Duration>,
+}
+
+fn same_stage(a: &ImportProgress, b: &ImportProgress) -> bool {
+    matches!(
+        (a, b),
+        (
+            ImportProgress::Reading { .. },
+            ImportProgress::Reading { .. }
+        ) | (ImportProgress::Track { .. }, ImportProgress::Track { .. })
+    )
+}
+
+impl Throttle {
+    /// Yeni olay; hemen arayüze gidecek olayları sırayla döner.
+    pub fn offer(&mut self, p: ImportProgress, now: Duration) -> Vec<ImportProgress> {
+        let mut out = vec![];
+        let milestone = matches!(p, ImportProgress::Fetching | ImportProgress::Listed { .. });
+        // Önceki aşamanın son durumu gösterilir; aynı aşamada yeni olay eskisinin yerini
+        // alır.
+        if let Some(q) = self.pending.take()
+            && (milestone || !same_stage(&q, &p))
+        {
+            out.push(q);
+        }
+        let due = self.last.is_none_or(|l| now >= l + PROGRESS_EVERY);
+        if milestone {
+            // Aşama işareti hemen gider; sayaç seyreltmesini etkilemez.
+            out.push(p);
+        } else if due || !out.is_empty() {
+            out.push(p);
+            self.last = Some(now);
+        } else {
+            self.pending = Some(p);
+        }
+        out
+    }
+
+    /// Bekleyen olay varsa en geç ne zaman yazılmalı.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.pending
+            .as_ref()
+            .map(|_| self.last.unwrap_or_default() + PROGRESS_EVERY)
+    }
+
+    /// Bekleyen olayı bırakır (süre doldu ya da akış bitti).
+    pub fn flush(&mut self, now: Duration) -> Option<ImportProgress> {
+        let p = self.pending.take();
+        if p.is_some() {
+            self.last = Some(now);
+        }
+        p
+    }
 }
 
 /// Spotify kısa paylaşım bağlantısı (spotify.link, spoti.fi): aktarılamaz ama pencere
@@ -179,6 +274,8 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
                 "Liste okunamadı; birazdan tekrar dene.".into()
             }
         }
+        // Spotify art arda hız sınırı bildirdi: arka uç metni zaten sakin ve Türkçe.
+        ImportError::Network(m) if m == flowy_import::RATE_LIMIT_MESSAGE => m.clone(),
         ImportError::Network(_) | ImportError::Provider(_) => {
             if spotify && stage == Stage::Inspect {
                 OFFLINE_SPOTIFY.into()
@@ -462,6 +559,8 @@ pub struct Flow {
     pub shown: String,
     /// Eşleştirmeden önce Spotify şarkı sayfaları okunuyor.
     pub reading: bool,
+    /// Yapıştırılan şarkı bağlantılarının özeti (`url` bunların kısa biçimidir).
+    pub pasted: Option<TrackLinks>,
 }
 
 impl Default for Flow {
@@ -474,6 +573,7 @@ impl Default for Flow {
             review: None,
             shown: String::new(),
             reading: false,
+            pasted: None,
         }
     }
 }
@@ -507,12 +607,18 @@ impl Flow {
         {
             return UrlChange::Unchanged;
         }
-        self.url = url.to_string();
+        // Ham pano metni saklanmaz: şarkı bağlantıları kısa biçime çevrilir, diğer metin
+        // kırpılır.
+        self.pasted = pasted_tracks(url);
+        self.url = match &self.pasted {
+            Some(t) => canonical_tracks(t),
+            None => url.chars().take(MAX_KEPT_CHARS).collect(),
+        };
         self.shown.clear();
         self.seq += 1;
         self.source = None;
         self.phase = Phase::Empty;
-        if ready_to_inspect(url) {
+        if self.pasted.is_some() || ready_to_inspect(&self.url) {
             UrlChange::Link
         } else {
             UrlChange::NotLink
@@ -562,7 +668,9 @@ impl Flow {
         let total = s.track_count.map(|n| n as usize).unwrap_or(0);
         self.seq += 1;
         self.review = None;
-        self.reading = false;
+        // Yapıştırılan şarkılarda iş Spotify okumasıyla başlar: ilk okumadan önceki
+        // hatalar da Spotify'ı anar.
+        self.reading = s.kind == SourceKind::SpotifyTracks;
         self.phase = Phase::Matching { done: 0, total };
         Some(self.seq)
     }
@@ -578,8 +686,8 @@ impl Flow {
             ImportProgress::Fetching => {}
             ImportProgress::Reading { done: d, total: t } => {
                 self.reading = true;
-                *done = *d;
                 *total = *t;
+                *done = (*d).min(*t);
             }
             ImportProgress::Listed { total: t, .. } => {
                 self.reading = false;
@@ -589,8 +697,9 @@ impl Flow {
             ImportProgress::Track {
                 done: d, total: t, ..
             } => {
-                *done = (*d).max(*done);
+                self.reading = false;
                 *total = *t;
+                *done = (*d).max(*done).min(*t);
             }
         }
         true
@@ -868,9 +977,6 @@ fn demo_open(url: String, tries: u32) {
     });
 }
 
-/// İlerleme olayları bu sıklıktan hızlı arayüze yazılmaz.
-const PROGRESS_EVERY: Duration = Duration::from_millis(60);
-
 impl ImportCtl {
     fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
@@ -948,10 +1054,10 @@ impl ImportCtl {
     /// Yapıştırılan şarkı bağlantıları alanda kısa bir özetle gösterilir (binlerce
     /// bağlantı tek satırda tutulmaz); asıl metin akışta kalır.
     fn compact_field(&mut self) {
-        let Some(t) = pasted_tracks(&self.flow.url) else {
+        let Some(t) = &self.flow.pasted else {
             return;
         };
-        let label = pasted_label(&t);
+        let label = pasted_label(t);
         if let Some(ui) = self.ui() {
             ui.global::<ImportState>().set_text(label.as_str().into());
         }
@@ -1073,35 +1179,31 @@ impl ImportCtl {
                     abort.abort();
                 }
             });
-            // İlerleme: kanal boşaltılır, en son durum arayüze en çok ~16 kez/sn yazılır.
-            let mut last = tokio::time::Instant::now() - PROGRESS_EVERY;
-            let mut pending: Option<ImportProgress> = None;
+            // İlerleme: kanal boşaltılır, aynı aşamadaki durum arayüze en çok ~16 kez/sn
+            // yazılır; aşama geçişleri kaybolmaz.
+            let start = tokio::time::Instant::now();
+            let mut th = Throttle::default();
+            let post = |p: ImportProgress| post_ctl(move |c| c.on_progress(seq, p));
             loop {
-                let next = if pending.is_some() {
-                    match tokio::time::timeout_at(last + PROGRESS_EVERY, rx.recv()).await {
+                let next = match th.deadline() {
+                    Some(d) => match tokio::time::timeout_at(start + d, rx.recv()).await {
                         Ok(v) => v,
                         Err(_) => {
-                            if let Some(p) = pending.take() {
-                                last = tokio::time::Instant::now();
-                                post_ctl(move |c| c.on_progress(seq, p));
+                            if let Some(p) = th.flush(start.elapsed()) {
+                                post(p);
                             }
                             continue;
                         }
-                    }
-                } else {
-                    rx.recv().await
+                    },
+                    None => rx.recv().await,
                 };
                 let Some(p) = next else { break };
-                if tokio::time::Instant::now() >= last + PROGRESS_EVERY {
-                    last = tokio::time::Instant::now();
-                    pending = None;
-                    post_ctl(move |c| c.on_progress(seq, p));
-                } else {
-                    pending = Some(p);
+                for p in th.offer(p, start.elapsed()) {
+                    post(p);
                 }
             }
-            if let Some(p) = pending.take() {
-                post_ctl(move |c| c.on_progress(seq, p));
+            if let Some(p) = th.flush(start.elapsed()) {
+                post(p);
             }
             let r = match handle.await {
                 Ok(r) => r,
@@ -1331,10 +1433,14 @@ impl ImportCtl {
                 s.set_src_title(ui_text(&src.title));
                 s.set_src_kind(kind_label(src.kind).into());
                 s.set_src_spotify(is_spotify(src.kind));
-                match pasted_tracks(&f.url).filter(|_| src.kind == SourceKind::SpotifyTracks) {
+                match f
+                    .pasted
+                    .as_ref()
+                    .filter(|_| src.kind == SourceKind::SpotifyTracks)
+                {
                     Some(t) => {
-                        s.set_src_meta(ui_text(&pasted_meta(&t)));
-                        s.set_warning(pasted_warning(&t).unwrap_or_default().into());
+                        s.set_src_meta(ui_text(&pasted_meta(t)));
+                        s.set_warning(pasted_warning(t).unwrap_or_default().into());
                     }
                     None => {
                         s.set_src_meta(ui_text(&source_meta(src)));
@@ -1538,7 +1644,12 @@ mod tests {
         assert_eq!(f.set_url(text), UrlChange::Link);
         f.shown = pasted_label(&t);
         assert_eq!(f.set_url(&pasted_label(&t)), UrlChange::Unchanged);
-        assert_eq!(f.url, text.trim());
+        // Ham metin değil, yalnız kimlikler saklanır.
+        assert_eq!(
+            f.url,
+            "spotify:track:4uLU6hMCjMI75M1A2tKUQC\nspotify:track:7GhIk7Il098yCjg4BQjzvb"
+        );
+        assert_eq!(f.pasted.as_ref().unwrap().duplicates, 1);
         assert!(f.begin_inspect().is_some());
         // Yapıştırılan şarkılarda 100 sınırı uyarısı yok.
         let src = ImportSource {
@@ -1555,12 +1666,157 @@ mod tests {
         let g = f.begin_inspect().unwrap();
         f.inspect_done(g, Ok(src));
         let g = f.begin_match().unwrap();
+        // Okuma hemen başlar: ilk okumadan önceki hata da Spotify'ı anar.
+        assert!(f.reading);
         assert!(f.progress(g, &ImportProgress::Reading { done: 1, total: 2 }));
         assert!(f.reading);
         assert_eq!(f.phase, Phase::Matching { done: 1, total: 2 });
         f.match_done(g, Err(ImportError::Network(String::new())));
         assert_eq!(f.phase, Phase::Failed(OFFLINE_SPOTIFY.into()));
         assert!(!f.reading);
+    }
+
+    #[test]
+    fn spotify_failure_before_the_first_read_names_spotify() {
+        let text = "spotify:track:4uLU6hMCjMI75M1A2tKUQC";
+        let mut f = Flow::default();
+        f.set_url(text);
+        let g = f.begin_inspect().unwrap();
+        f.inspect_done(
+            g,
+            Ok(ImportSource {
+                kind: SourceKind::SpotifyTracks,
+                title: "x".into(),
+                owner: None,
+                track_count: Some(1),
+            }),
+        );
+        let g = f.begin_match().unwrap();
+        f.match_done(g, Err(ImportError::Network(String::new())));
+        assert_eq!(f.phase, Phase::Failed(OFFLINE_SPOTIFY.into()));
+        // Art arda hız sınırı kendi sakin metniyle gösterilir.
+        let e = ImportError::Network(flowy_import::RATE_LIMIT_MESSAGE.into());
+        assert_eq!(
+            error_text(&e, text, Stage::Match).as_deref(),
+            Some(flowy_import::RATE_LIMIT_MESSAGE)
+        );
+    }
+
+    #[test]
+    fn progress_counters_never_exceed_total_and_track_ends_reading() {
+        let mut f = Flow::default();
+        f.set_url("spotify:track:4uLU6hMCjMI75M1A2tKUQC");
+        let g = f.begin_inspect().unwrap();
+        f.inspect_done(
+            g,
+            Ok(ImportSource {
+                kind: SourceKind::SpotifyTracks,
+                title: "x".into(),
+                owner: None,
+                track_count: Some(150),
+            }),
+        );
+        let g = f.begin_match().unwrap();
+        f.progress(
+            g,
+            &ImportProgress::Reading {
+                done: 150,
+                total: 150,
+            },
+        );
+        // `Listed` kaybolsa bile: eşleştirme olayı okumayı bitirir, sayaç toplamı aşmaz.
+        f.progress(
+            g,
+            &ImportProgress::Track {
+                index: 0,
+                done: 1,
+                total: 149,
+            },
+        );
+        assert!(!f.reading);
+        assert_eq!(
+            f.phase,
+            Phase::Matching {
+                done: 149,
+                total: 149
+            }
+        );
+    }
+
+    #[test]
+    fn throttle_keeps_stage_changes_and_coalesces_within_a_stage() {
+        use ImportProgress::*;
+        let ms = Duration::from_millis;
+        let mut th = Throttle::default();
+        assert_eq!(th.offer(Fetching, ms(0)), vec![Fetching]);
+        assert_eq!(
+            th.offer(Reading { done: 1, total: 3 }, ms(1)),
+            vec![Reading { done: 1, total: 3 }]
+        );
+        // Aynı aşama, çok yakın: bekler, sonra yenisi eskisinin yerini alır.
+        assert!(th.offer(Reading { done: 2, total: 3 }, ms(2)).is_empty());
+        assert!(th.offer(Reading { done: 3, total: 3 }, ms(3)).is_empty());
+        assert_eq!(th.deadline(), Some(ms(61)));
+        // Aşama geçişi: son okuma durumu ve `Listed` birlikte, sırayla gider.
+        let listed = Listed {
+            title: "x".into(),
+            total: 2,
+        };
+        assert_eq!(
+            th.offer(listed.clone(), ms(4)),
+            vec![Reading { done: 3, total: 3 }, listed]
+        );
+        let t1 = Track {
+            index: 0,
+            done: 1,
+            total: 2,
+        };
+        let t2 = Track {
+            index: 1,
+            done: 2,
+            total: 2,
+        };
+        assert!(th.offer(t1, ms(5)).is_empty());
+        assert!(th.offer(t2.clone(), ms(6)).is_empty());
+        assert_eq!(th.flush(ms(64)), Some(t2));
+        assert_eq!(th.flush(ms(65)), None);
+        // Okumadan eşleştirmeye `Listed` olmadan geçilse de son okuma kaybolmaz.
+        let mut th = Throttle::default();
+        th.offer(Reading { done: 1, total: 2 }, ms(0));
+        assert!(th.offer(Reading { done: 2, total: 2 }, ms(1)).is_empty());
+        let t = Track {
+            index: 0,
+            done: 1,
+            total: 2,
+        };
+        assert_eq!(
+            th.offer(t.clone(), ms(2)),
+            vec![Reading { done: 2, total: 2 }, t]
+        );
+    }
+
+    #[test]
+    fn pasted_text_limits_have_their_own_messages() {
+        let mut t = parse_track_links("spotify:track:4uLU6hMCjMI75M1A2tKUQC").unwrap();
+        assert_eq!(pasted_warning(&t), None);
+        t.text_truncated = true;
+        let w = pasted_warning(&t).unwrap();
+        assert!(w.contains("metin çok uzun") && !w.contains("5000"), "{w}");
+        t.text_truncated = false;
+        t.capped = true;
+        let w = pasted_warning(&t).unwrap();
+        assert!(w.contains("5000") && !w.contains("metin"), "{w}");
+        // Bağlantı olmayan dev metin akışta kırpılarak tutulur.
+        let mut f = Flow::default();
+        f.set_url(&"x".repeat(100_000));
+        assert_eq!(f.url.chars().count(), 4096);
+        assert!(import_target(&"y".repeat(9000)).len() <= 4096);
+    }
+
+    #[test]
+    fn display_text_drops_direction_marks() {
+        let t = super::super::ui_text("a\u{200E}b\u{200F}c\u{061C}d\u{202E}e");
+        assert_eq!(t.as_str(), "abcde");
     }
 
     #[test]

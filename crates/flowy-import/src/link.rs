@@ -29,8 +29,10 @@ pub struct TrackLinks {
     pub duplicates: usize,
     /// Pieces that were not Spotify track links (ignored).
     pub ignored: usize,
-    /// More than [`MAX_TRACK_LINKS`] unique links (or a too long text) were pasted.
+    /// More than [`MAX_TRACK_LINKS`] unique links were pasted.
     pub capped: bool,
+    /// The text was longer than [`MAX_TRACK_TEXT`]; only its start was read.
+    pub text_truncated: bool,
 }
 
 /// Reads one Spotify track id from a token: `https://open.spotify.com/track/<id>`
@@ -65,8 +67,9 @@ pub fn track_id(token: &str) -> Option<&str> {
 /// Splits pasted text (newlines, CRLF, spaces, commas) into Spotify track links. `None`
 /// when no track link is found.
 pub fn parse_track_links(text: &str) -> Option<TrackLinks> {
-    let mut capped = text.len() > MAX_TRACK_TEXT;
-    let text = if capped {
+    let text_truncated = text.len() > MAX_TRACK_TEXT;
+    let mut capped = false;
+    let text = if text_truncated {
         let mut end = MAX_TRACK_TEXT;
         while !text.is_char_boundary(end) {
             end -= 1;
@@ -95,6 +98,7 @@ pub fn parse_track_links(text: &str) -> Option<TrackLinks> {
         }
     }
     out.capped = capped;
+    out.text_truncated = text_truncated;
     (!out.ids.is_empty()).then_some(out)
 }
 
@@ -351,7 +355,12 @@ mod tests {
             .join("\n");
         let t = parse_track_links(&text).unwrap();
         assert_eq!(t.ids.len(), MAX_TRACK_LINKS);
-        assert!(t.capped);
+        assert!(t.capped && !t.text_truncated);
+        // A huge text: only its start is scanned, reported separately.
+        let big = format!("spotify:track:{T1} {}", "x".repeat(MAX_TRACK_TEXT));
+        let t = parse_track_links(&big).unwrap();
+        assert_eq!(t.ids, vec![T1]);
+        assert!(t.text_truncated && !t.capped);
     }
 
     #[test]
