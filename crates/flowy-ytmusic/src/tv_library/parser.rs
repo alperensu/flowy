@@ -385,7 +385,14 @@ fn ui_text(value: &str) -> String {
                 // Invisible marks; ZWJ/ZWNJ stay for emoji and scripts.
                 && !matches!(
                     c,
-                    '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2060}' | '\u{FEFF}'
+                    '\u{00AD}'
+                        | '\u{061C}'
+                        | '\u{180E}'
+                        | '\u{200B}'
+                        | '\u{200E}'
+                        | '\u{200F}'
+                        | '\u{2060}'..='\u{2064}'
+                        | '\u{FEFF}'
                 )
         })
         .take(300)
@@ -519,9 +526,17 @@ fn video_items(grid: &Value) -> impl Iterator<Item = (&str, &Value)> {
         })
 }
 
-/// A playlist entry carries a playlist set id or a playlist position; recommended
-/// videos do not.
-fn playlist_video_item(key: &str, item: &Value) -> bool {
+/// Whether an endpoint's playlist id names the requested list. The `VL` browse
+/// prefix is ignored, and the liked-music list may answer with the liked-videos id.
+fn same_playlist(endpoint_id: &str, id: &str) -> bool {
+    let endpoint_id = endpoint_id.strip_prefix("VL").unwrap_or(endpoint_id);
+    let id = id.strip_prefix("VL").unwrap_or(id);
+    endpoint_id == id || (id == "LM" && endpoint_id == "LL")
+}
+
+/// A playlist entry carries a playlist set id, or a position in the requested
+/// list; recommended videos and mixes (other playlist ids) do not.
+fn playlist_video_item(key: &str, item: &Value, id: &str) -> bool {
     matches!(key, "playlistVideoRenderer" | "playlistPanelVideoRenderer")
         || ["setVideoId", "playlistSetVideoId", "playlistItemData"]
             .iter()
@@ -534,22 +549,25 @@ fn playlist_video_item(key: &str, item: &Value) -> bool {
         .filter_map(|pointer| item.pointer(pointer))
         .any(|endpoint| {
             endpoint.get("playlistSetVideoId").is_some()
-                || (endpoint["playlistId"].is_string() && endpoint.get("index").is_some())
+                || (endpoint.get("index").is_some()
+                    && endpoint["playlistId"]
+                        .as_str()
+                        .is_some_and(|list| same_playlist(list, id)))
         })
 }
 
 /// A grid is the main section only when it holds playlist entries. Titles are
 /// never consulted: they are localized and user playlists may use any name.
-fn main_grid(grid: &Value) -> bool {
-    video_items(grid).any(|(key, item)| playlist_video_item(key, item))
+fn main_grid(grid: &Value, id: &str) -> bool {
+    video_items(grid).any(|(key, item)| playlist_video_item(key, item, id))
 }
 
-fn main_playlist_containers(root: &Value) -> Vec<&Value> {
-    fn find<'a>(value: &'a Value, containers: &mut Vec<&'a Value>) {
+fn main_playlist_containers<'a>(root: &'a Value, id: &str) -> Vec<&'a Value> {
+    fn find<'a>(value: &'a Value, id: &str, containers: &mut Vec<&'a Value>) {
         let Value::Object(fields) = value else {
             if let Value::Array(items) = value {
                 for item in items {
-                    find(item, containers);
+                    find(item, id, containers);
                 }
             }
             return;
@@ -563,35 +581,66 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
                     | "playlistPanelContinuation"
                     | "gridContinuation"
                     | "continuationItems"
-            ) || (key == "gridRenderer" && main_grid(value))
+            ) || (key == "gridRenderer" && main_grid(value, id))
             {
                 containers.push(value);
             } else if !matches!(key.as_str(), "horizontalListRenderer" | "reelShelfRenderer") {
-                find(value, containers);
+                find(value, id, containers);
             }
         }
     }
 
     let mut containers = Vec::new();
-    find(root, &mut containers);
+    find(root, id, &mut containers);
     containers
 }
 
-/// Grids with video items outside any main section, for the fallback walk.
-fn candidate_grids(root: &Value) -> Vec<&Value> {
-    let mut grids = Vec::new();
+/// Whether a grid with video items exists outside the main section. Such a grid
+/// failed the playlist-entry check and is never read as the list.
+fn has_unmarked_grid(root: &Value) -> bool {
+    let mut found = false;
     walk(root, &mut |key, item| match key {
         "gridRenderer" => {
-            if video_items(item).next().is_some() {
-                grids.push(item);
-            }
+            found |= video_items(item).next().is_some();
             false
         }
         "horizontalListRenderer" | "reelShelfRenderer" => false,
-        "shelfRenderer" => item.pointer("/content/gridRenderer").is_some(),
-        _ => true,
+        _ => !found,
     });
-    grids
+    found
+}
+
+/// Any item renderer, parsed or not, outside header, metadata and messages.
+fn has_item_renderer(root: &Value) -> bool {
+    let mut found = false;
+    walk(root, &mut |key, _| {
+        if matches!(
+            key,
+            "header"
+                | "metadata"
+                | "microformat"
+                | "responseContext"
+                | "frameworkUpdates"
+                | "playlistHeaderRenderer"
+                | "playlistMetadataRenderer"
+                | "messageRenderer"
+                | "alerts"
+        ) {
+            return false;
+        }
+        found |= matches!(
+            key,
+            "tileRenderer"
+                | "playlistRenderer"
+                | "gridPlaylistRenderer"
+                | "compactPlaylistRenderer"
+                | "nextContinuationData"
+        ) || key.ends_with("VideoRenderer")
+            || key.ends_with("ItemRenderer")
+            || key.ends_with("ViewModel");
+        !found
+    });
+    found
 }
 
 /// A playlist-specific container whose `contents` is empty or holds only
@@ -614,16 +663,18 @@ fn explicit_empty_container(root: &Value) -> bool {
     empty
 }
 
-/// A playlist page (header present) that only shows an informational message.
+/// A playlist page (header present) that only shows an informational message and
+/// holds no item renderer of any kind.
 fn header_with_message(root: &Value) -> bool {
-    has_key(root, &["messageRenderer"])
+    !has_item_renderer(root)
+        && has_key(root, &["messageRenderer"])
         && has_key(
             root,
             &["playlistHeaderRenderer", "playlistMetadataRenderer"],
         )
 }
 
-pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
+pub(super) fn tracks(root: &Value, id: &str, limit: usize) -> TrackPage {
     let mut page = TrackPage {
         items: Vec::new(),
         empty_confirmed: false,
@@ -631,22 +682,15 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
         recognized: false,
         truncated: false,
     };
-    let mut containers = main_playlist_containers(root);
+    let mut containers = main_playlist_containers(root, id);
     let fallback = containers.is_empty();
-    // Unverified TV shapes: a grid outside the main section is read only when it
-    // is the single item source. Several candidates are ambiguous and read none.
-    let mut sections = true;
-    let mut no_grids = false;
-    if fallback {
-        match candidate_grids(root).as_slice() {
-            [only] => containers.push(only),
-            [] => {
-                containers.push(root);
-                sections = false;
-                no_grids = true;
-            }
-            _ => {}
-        }
+    // Unverified TV shapes: without a main section only loose items outside any
+    // shelf or grid are read. A video grid without playlist entries is never the
+    // list, so its presence makes the page unsupported (NotFound).
+    let sections = !fallback;
+    let no_grids = fallback && !has_unmarked_grid(root);
+    if no_grids {
+        containers.push(root);
     }
     for container in containers {
         page.recognized |= !fallback;

@@ -346,7 +346,7 @@ where
     F: std::future::Future<Output = ProviderResult<Value>>,
 {
     let limit = max_items.min(MAX_ITEMS);
-    let mut page = parser::tracks(first, limit);
+    let mut page = parser::tracks(first, id, limit);
     let mut tracks = std::mem::take(&mut page.items);
     let first_empty = page.empty_confirmed || (limit == 0 && page.recognized);
     let mut complete = !page.truncated;
@@ -367,7 +367,7 @@ where
                 break;
             }
         };
-        page = parser::tracks(&value, limit - tracks.len());
+        page = parser::tracks(&value, id, limit - tracks.len());
         if !page.recognized {
             complete = false;
             break;

@@ -108,7 +108,7 @@ fn extracts_playlists_without_count_guessing_or_video_tile_false_positives() {
 
 #[test]
 fn track_parser_ignores_side_shelf_items() {
-    let page = parser::tracks(&page_with_side_shelf(), 10);
+    let page = parser::tracks(&page_with_side_shelf(), "PLsynthetic", 10);
     assert_eq!(
         page.items
             .iter()
@@ -131,20 +131,22 @@ fn ids(page: &parser::TrackPage) -> Vec<&str> {
 }
 
 #[test]
-fn track_parser_falls_back_to_whole_tree_without_main_container() {
+fn fallback_reads_only_loose_items_and_rejects_unmarked_grids() {
+    // No main section and no grid: loose items outside shelves are read.
     let page = parser::tracks(
         &json!({"contents":{"tvBrowseRenderer":{"content":{"sectionListRenderer":{"contents":[
-            {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+            {"itemSectionRenderer":{"contents":[
                 video_tile("abcdefghij1", "Bir"),
                 video_tile("abcdefghij2", "İki"),
                 {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
-            ]}}}},
+            ]}},
             {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
                 video_tile("abcdefghij3", "Yan")
             ]}}}},
             {"shelfRenderer":{"content":{"videoRenderer":{"videoId":"abcdefghij4","title":"Yan"}}}},
             {"reelShelfRenderer":{"items":[video_tile("abcdefghij5", "Yan")]}}
         ]}}}}}),
+        "PLsynthetic",
         10,
     );
     assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
@@ -155,6 +157,7 @@ fn track_parser_falls_back_to_whole_tree_without_main_container() {
         !parser::tracks(
             &json!({"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
         video_tile("abcdefghij3", "Yan")]}}}}),
+            "PLsynthetic",
             10
         )
         .recognized
@@ -169,6 +172,7 @@ fn track_parser_reads_shelf_and_grid_inside_main_container() {
             {"gridRenderer":{"items":[video_tile("abcdefghij2", "İki")]}},
             {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[video_tile("abcdefghij3", "Yan")]}}}}
         ]}}}),
+        "PLsynthetic",
         10,
     );
     assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
@@ -308,6 +312,7 @@ fn shelves_are_chosen_by_structure_not_by_title() {
                 {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","contentId":"PLx","title":"Liste"}}
             ]}}}}
         ]}}}}}),
+        "PLmine",
         10,
     );
     assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
@@ -321,29 +326,62 @@ fn shelves_are_chosen_by_structure_not_by_title() {
             ]}},
             shelf("Benzer", vec![video_tile("abcdefghij5", "Yan")])
         ]}),
+        "PLmine",
         10,
     );
     assert_eq!(ids(&page), ["abcdefghij4"]);
 }
 
 #[test]
-fn fallback_reads_a_grid_outside_the_main_section_only_as_the_single_source() {
+fn a_grid_without_playlist_entries_is_never_the_list() {
+    // A single unmarked grid is not read, even as the only source.
     let single = parser::tracks(
         &json!({"sections":[shelf("Önerilenler", vec![video_tile("abcdefghij1", "Bir")])]}),
+        "PLmine",
         10,
     );
-    assert_eq!(ids(&single), ["abcdefghij1"]);
+    assert!(single.items.is_empty());
+    assert!(!single.recognized);
+    assert!(!single.empty_confirmed);
+}
 
-    let ambiguous = parser::tracks(
-        &json!({"sections":[
-            shelf("Liste", vec![video_tile("abcdefghij1", "Bir")]),
-            shelf("İlgili videolar", vec![video_tile("abcdefghij2", "Yan")])
-        ]}),
+#[test]
+fn playlist_position_counts_only_for_the_requested_list() {
+    let mix_tile = |id: &str, list: &str| {
+        json!({"tileRenderer": {
+            "contentType":"TILE_CONTENT_TYPE_VIDEO",
+            "onSelectCommand":{"watchEndpoint":{"videoId":id, "playlistId":list, "index":1}},
+            "title":"Karışım"
+        }})
+    };
+    // An "up next" mix shelf carries its own playlist id and a position.
+    let mix = parser::tracks(
+        &json!({"sections":[shelf("Sıradaki", vec![mix_tile("abcdefghij1", "RDabcdefghij1")])]}),
+        "PLmine",
         10,
     );
-    assert!(ambiguous.items.is_empty());
-    assert!(!ambiguous.recognized);
-    assert!(!ambiguous.empty_confirmed);
+    assert!(mix.items.is_empty());
+    assert!(!mix.recognized);
+
+    // The VL browse prefix is ignored and LM accepts LL entries.
+    let vl = parser::tracks(
+        &json!({"sections":[shelf("", vec![mix_tile("abcdefghij2", "VLPLmine")])]}),
+        "PLmine",
+        10,
+    );
+    assert_eq!(ids(&vl), ["abcdefghij2"]);
+    let liked = parser::tracks(
+        &json!({"sections":[shelf("", vec![mix_tile("abcdefghij3", "LL")])]}),
+        "LM",
+        10,
+    );
+    assert_eq!(ids(&liked), ["abcdefghij3"]);
+    let other = parser::tracks(
+        &json!({"sections":[shelf("", vec![mix_tile("abcdefghij4", "LM")])]}),
+        "LL",
+        10,
+    );
+    assert!(other.items.is_empty());
 }
 
 #[tokio::test]
@@ -411,8 +449,28 @@ async fn message_renderer_is_an_empty_list_not_an_error() {
     assert_eq!(beside_header.playlist.summary.title, "Boş liste");
 
     // A message without a playlist page is no evidence of an empty list.
-    let bare = run_single(json!({"contents":[message]})).await.unwrap_err();
+    let bare = run_single(json!({"contents":[message.clone()]}))
+        .await
+        .unwrap_err();
     assert_eq!(bare.kind, ErrorKind::NotFound);
+
+    // Header and message beside any item renderer, even an unparsed one, is not
+    // an empty list.
+    for item in [
+        json!({"lockupViewModel":{"contentId":"abcdefghij1"}}),
+        json!({"compactVideoRenderer":{"videoId":"abcdefghij1"}}),
+        json!({"continuationItemRenderer":{}}),
+    ] {
+        let with_item = run_single(json!({
+            "header":{"playlistHeaderRenderer":{"title":"Liste"}},
+            "contents":{"sectionListRenderer":{"contents":[
+                {"itemSectionRenderer":{"contents":[message.clone(), item]}}
+            ]}}
+        }))
+        .await
+        .unwrap_err();
+        assert_eq!(with_item.kind, ErrorKind::NotFound);
+    }
 }
 
 #[tokio::test]
@@ -514,9 +572,10 @@ fn track_parser_sanitizes_tv_titles_and_artists() {
             {"playlistVideoRenderer":{
                 "videoId":"abcdefghij7",
                 "title":title,
-                "shortBylineText":"San\u{202e}atçı\u{0085}"
+                "shortBylineText":"San\u{202e}atçı\u{0085}\u{00ad}\u{2063}"
             }}
         ]}}),
+        "PLsynthetic",
         10,
     );
     assert_eq!(page.items[0].title, format!("AB{}", "x".repeat(298)));
