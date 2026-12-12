@@ -1,0 +1,47 @@
+//! Hafif mod çizim ilkelleri: kaynak düzeyinde koruma testleri. (Slint arayüzü başsız ortamda
+//! kurulamadığı için anahtarların yerinde olduğu `.slint` kaynağından doğrulanır.)
+
+const THEME: &str = include_str!("../ui/theme.slint");
+const BACKGROUND: &str = include_str!("../ui/shell/background.slint");
+const CARDS: &str = include_str!("../ui/components/cards.slint");
+const PAGE_PARTS: &str = include_str!("../ui/components/page_parts.slint");
+const LIST: &str = include_str!("../ui/components/list.slint");
+const QUEUE: &str = include_str!("../ui/pages/queue_panel.slint");
+const IMPORT: &str = include_str!("../ui/pages/import.slint");
+const ALBUM: &str = include_str!("../ui/pages/album.slint");
+const ARTIST: &str = include_str!("../ui/pages/artist.slint");
+
+#[test]
+fn theme_lite_follows_light_mode_setting() {
+    assert!(THEME.contains("out property <bool> lite: Settings.light-mode;"));
+}
+
+#[test]
+fn window_sized_glow_and_cover_layers_are_not_built_in_light_mode() {
+    // Pencere boyunda radyal degrade ve kapak katmanları yalnız normal modda kurulur.
+    assert!(BACKGROUND.contains("if !Theme.lite: layers := Rectangle"));
+    assert_eq!(BACKGROUND.matches("if !Theme.lite: Rectangle").count(), 1);
+    assert_eq!(BACKGROUND.matches("@radial-gradient").count(), 1);
+}
+
+#[test]
+fn row_and_card_covers_skip_rounded_clip_in_light_mode() {
+    for (name, src) in [
+        ("page_parts", PAGE_PARTS),
+        ("list", LIST),
+        ("queue_panel", QUEUE),
+        ("import", IMPORT),
+    ] {
+        assert!(src.contains("clip: !Theme.lite;"), "{name}");
+    }
+    // Kartta yalnız yuvarlak (sanatçı) kapak kırpılır; ölçek ve gölge kapanır.
+    assert!(CARDS.contains("clip: !Theme.lite || root.round-cover;"));
+    assert!(CARDS.contains("transform-scale: Theme.lite ? 1.0 :"));
+    assert!(CARDS.contains("ta.has-hover && !Theme.lite ? 20px : 0px"));
+}
+
+#[test]
+fn header_shadow_and_tint_gradient_are_off_in_light_mode() {
+    assert!(ALBUM.contains("drop-shadow-blur: Theme.lite ? 0px : 24px;"));
+    assert!(ARTIST.contains("background: Theme.lite ? DetailState.tint.with-alpha(0.14) :"));
+}

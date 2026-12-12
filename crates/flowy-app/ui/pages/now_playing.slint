@@ -33,8 +33,8 @@ export component NowPlayingPage inherits Rectangle {
                 border-radius: Theme.r-cover-l;
                 clip: true;
                 background: #ffffff0d;
-                drop-shadow-blur: 40px;
-                drop-shadow-offset-y: 16px;
+                drop-shadow-blur: Theme.lite ? 0px : 40px;
+                drop-shadow-offset-y: Theme.lite ? 0px : 16px;
                 drop-shadow-color: #00000080;
                 // Büyük kapak gelene kadar çalar çubuğundaki küçük kapak gösterilir.
                 Image {

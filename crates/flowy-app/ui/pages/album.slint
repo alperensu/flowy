@@ -21,8 +21,8 @@ export component DetailHeader inherits Rectangle {
             border-radius: DetailState.kind == "artist" ? root.art / 2 : Theme.r-cover-l;
             clip: true;
             background: #ffffff0d;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
+            drop-shadow-blur: Theme.lite ? 0px : 24px;
+            drop-shadow-offset-y: Theme.lite ? 0px : 8px;
             drop-shadow-color: #00000060;
             if !DetailState.has-art: Image {
                 source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "liked" ? @image-url("../icons/heart.svg") : @image-url("../icons/list-music.svg");

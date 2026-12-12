@@ -33,7 +33,7 @@ component PaletteRow inherits Rectangle {
             height: 36px;
             y: (parent.height - self.height) / 2;
             border-radius: root.item.kind == "Sanatçı" ? 18px : 6px;
-            clip: true;
+            clip: !Theme.lite || root.item.kind == "Sanatçı";
             background: #ffffff0d;
             Image {
                 source: root.item.art;

@@ -39,11 +39,12 @@ export component Card inherits Rectangle {
         width: root.width - 16px;
         height: self.width;
         border-radius: root.round-cover ? self.width / 2 : Theme.r-cover-s;
-        clip: true;
+        // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
+        clip: !Theme.lite || root.round-cover;
         background: #ffffff0d;
-        transform-scale: !root.entered ? 0.94 : (ta.has-hover ? 1.03 : 1.0);
-        drop-shadow-blur: ta.has-hover ? 20px : 0px;
-        drop-shadow-offset-y: ta.has-hover ? 8px : 0px;
+        transform-scale: Theme.lite ? 1.0 : (!root.entered ? 0.94 : (ta.has-hover ? 1.03 : 1.0));
+        drop-shadow-blur: ta.has-hover && !Theme.lite ? 20px : 0px;
+        drop-shadow-offset-y: ta.has-hover && !Theme.lite ? 8px : 0px;
         drop-shadow-color: #00000070;
         animate transform-scale { duration: Motion.base; easing: Motion.spring; }
         animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.fast; easing: Motion.ease; }
@@ -74,8 +75,8 @@ export component Card inherits Rectangle {
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
             border-radius: 18px;
             background: Theme.accent;
-            drop-shadow-blur: 12px;
-            drop-shadow-offset-y: 4px;
+            drop-shadow-blur: Theme.lite ? 0px : 12px;
+            drop-shadow-offset-y: Theme.lite ? 0px : 4px;
             drop-shadow-color: #00000080;
             Image {
                 x: (parent.width - self.width) / 2 + 1px;
