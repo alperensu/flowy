@@ -29,6 +29,30 @@ fn context_plays_in_order_and_manual_tracks_come_first() {
 }
 
 #[test]
+fn group_move_keeps_selection_order_across_the_manual_boundary() {
+    let mut q = Queue::new();
+    ctx(&mut q, 5, 0);
+    for id in ["m1", "m2", "m3"] {
+        q.add_last(track(id));
+    }
+    q.move_upcoming_group(&[2, 4], 2, 1);
+    assert_eq!(q.manual_len(), 4);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["m1", "m3", "t2", "m2", "t1", "t3", "t4"]
+    );
+    q.move_upcoming_group(&[1, 2], 2, 6);
+    assert_eq!(q.manual_len(), 2);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["m1", "m2", "t1", "t3", "t4", "m3", "t2"]
+    );
+    q.remove_upcoming_group(&[0, 3, 3, usize::MAX]);
+    assert_eq!(ids(&q.upcoming()), ["m2", "t1", "t4", "m3", "t2"]);
+    assert_eq!(q.current().unwrap().id, "t0");
+}
+
+#[test]
 fn repeat_one_returns_the_same_track() {
     let mut q = Queue::new();
     ctx(&mut q, 3, 0);

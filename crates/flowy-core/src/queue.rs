@@ -279,6 +279,29 @@ impl Queue {
         }
     }
 
+    /// Removes indices from a single upcoming snapshot, preserving playback and relative order.
+    pub fn remove_upcoming_group(&mut self, indices: &[usize]) {
+        let manual = self.manual.len();
+        let mut indices: HashSet<_> = indices.iter().copied().collect();
+        let mut index = 0;
+        self.manual.retain(|_| {
+            let keep = !indices.remove(&index);
+            index += 1;
+            keep
+        });
+        let mut position = 0;
+        self.order.retain(|&track| {
+            let current = position;
+            position += 1;
+            if current >= self.next_ctx && indices.contains(&(manual + current - self.next_ctx)) {
+                self.removed.insert(track);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     /// Moves upcoming item `from` so that it ends up at index `to` of the upcoming list.
     pub fn move_upcoming(&mut self, from: usize, to: usize) {
         let total = self.manual.len() + self.order.len().saturating_sub(self.next_ctx);
@@ -311,6 +334,70 @@ impl Queue {
             };
             let at = (self.next_ctx + (to - m)).min(self.order.len());
             self.order.insert(at, idx);
+        }
+    }
+
+    /// Moves sorted distinct upcoming indices as a block, anchoring the grabbed row at `to`
+    /// where possible. Crossing the manual/context boundary uses the single-row rules.
+    pub fn move_upcoming_group(&mut self, indices: &[usize], from: usize, to: usize) {
+        let Ok(grabbed) = indices.binary_search(&from) else {
+            return;
+        };
+        let manual = self.manual.len();
+        let context = self.order.len().saturating_sub(self.next_ctx);
+        let total = manual + context;
+        if from == to
+            || to >= total
+            || indices.last().is_some_and(|&end| end >= total)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return;
+        }
+        if indices.len() == 1 {
+            self.move_upcoming(from, to);
+            return;
+        }
+
+        enum Entry {
+            Manual(Track),
+            Context(usize),
+        }
+        let remaining_manual = manual - indices.partition_point(|&i| i < manual);
+        let start = to.saturating_sub(grabbed).min(total - indices.len());
+        let boundary = if start < remaining_manual {
+            remaining_manual + indices.len()
+        } else {
+            remaining_manual
+        };
+        let entries = self.manual.drain(..).map(Entry::Manual).chain(
+            self.order
+                .drain(self.next_ctx.min(self.order.len())..)
+                .map(Entry::Context),
+        );
+        let selected: HashSet<_> = indices.iter().copied().collect();
+        let mut group = Vec::with_capacity(indices.len());
+        let mut remainder = Vec::with_capacity(total - indices.len());
+        for (i, entry) in entries.enumerate() {
+            if selected.contains(&i) {
+                group.push(entry);
+            } else {
+                remainder.push(entry);
+            }
+        }
+        let tail = remainder.split_off(start);
+        for (i, entry) in remainder.into_iter().chain(group).chain(tail).enumerate() {
+            match (i < boundary, entry) {
+                (true, Entry::Manual(track)) => self.manual.push_back(track),
+                (true, Entry::Context(idx)) => {
+                    self.removed.insert(idx);
+                    self.manual.push_back(self.tracks[idx].clone());
+                }
+                (false, Entry::Context(idx)) => self.order.push(idx),
+                (false, Entry::Manual(track)) => {
+                    self.order.push(self.tracks.len());
+                    self.tracks.push(track);
+                }
+            }
         }
     }
 

@@ -114,6 +114,7 @@ enum Internal {
 }
 
 pub struct Controller {
+    queue_revision: u64,
     queue: Queue,
     sink: Arc<dyn AudioSink>,
     meta: Arc<dyn MetadataProvider>,
@@ -288,6 +289,7 @@ impl Controller {
             })
             .expect("spawn event bridge");
         let core = Controller {
+            queue_revision: 0,
             queue: Queue::new(),
             sink,
             meta,
@@ -408,10 +410,12 @@ impl Controller {
         }));
     }
 
-    fn emit_queue(&self) {
+    fn emit_queue(&mut self) {
+        self.queue_revision = self.queue_revision.wrapping_add(1);
         self.emit(CoreEvent::QueueChanged {
             tracks: self.queue.upcoming(),
             manual: self.queue.manual_len(),
+            revision: self.queue_revision,
         });
     }
 
@@ -560,6 +564,23 @@ impl Controller {
             AppCommand::MoveUpcoming(from, to) => {
                 self.queue.move_upcoming(from, to);
                 self.queue_mutated();
+            }
+            AppCommand::RemoveUpcomingGroup { revision, indices } => {
+                if revision == self.queue_revision {
+                    self.queue.remove_upcoming_group(&indices);
+                    self.queue_mutated();
+                }
+            }
+            AppCommand::MoveUpcomingGroup {
+                revision,
+                indices,
+                from,
+                to,
+            } => {
+                if revision == self.queue_revision {
+                    self.queue.move_upcoming_group(&indices, from, to);
+                    self.queue_mutated();
+                }
             }
             AppCommand::ClearUpcoming => {
                 self.queue.clear_upcoming();

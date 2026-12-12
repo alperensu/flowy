@@ -9,6 +9,7 @@ pub mod meta;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+mod selection;
 pub mod titlebar;
 pub mod update;
 pub mod window;

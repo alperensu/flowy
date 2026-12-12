@@ -39,6 +39,16 @@ pub enum AppCommand {
     SetSleepTimer(Option<SleepTimer>),
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
+    RemoveUpcomingGroup {
+        revision: u64,
+        indices: Vec<usize>,
+    },
+    MoveUpcomingGroup {
+        revision: u64,
+        indices: Vec<usize>,
+        from: usize,
+        to: usize,
+    },
     ClearUpcoming,
     /// Replies with the user's real queue (during a preview: the saved one), or `None` when
     /// nothing is queued. Used to save the queue on exit.
@@ -99,6 +109,7 @@ pub enum CoreEvent {
     QueueChanged {
         tracks: Vec<Track>,
         manual: usize,
+        revision: u64,
     },
     Lyrics(Option<Lyrics>),
     LikedChanged {

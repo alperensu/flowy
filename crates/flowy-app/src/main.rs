@@ -435,7 +435,7 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     });
     s.on_queue_move(|from, to| {
         if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
-            with_shell(|sh| sh.send(AppCommand::MoveUpcoming(f, t)));
+            with_shell(|sh| sh.move_queue_selection(f, t));
         }
     });
     s.on_queue_remove(|i| {
@@ -444,6 +444,21 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
         }
     });
     s.on_queue_clear(|| with_shell(|sh| sh.send(AppCommand::ClearUpcoming)));
+    s.on_queue_select(|i, ctrl, shift| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.select_queue_row(i, ctrl, shift));
+        }
+    });
+    s.on_queue_select_all(|| with_shell(|sh| sh.select_all_queue()));
+    s.on_queue_clear_selection(|| with_shell(|sh| sh.clear_queue_selection()));
+    s.on_queue_delete_selection(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.delete_queue_selection(i));
+        }
+    });
+    s.on_toast_undo(|| with_shell(|sh| sh.undo_toast()));
+    ui.global::<flowy_app::NowState>()
+        .on_set_fullscreen(|on| with_shell(|sh| sh.set_lyrics_fullscreen(on)));
 }
 
 /// `--demo-route` ile verilen arama sorgusunun gönderilmeden önce beklediği süre.

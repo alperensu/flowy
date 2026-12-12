@@ -18,6 +18,7 @@ component QueueRow inherits Rectangle {
     in property <QueueItem> item;
     in property <int> index;
     in property <int> count;
+    in property <bool> selected;
     // Sürükleme durumu (panelde ortak)
     in-out property <int> drag-from;
     in-out property <length> drag-dy;
@@ -39,6 +40,11 @@ component QueueRow inherits Rectangle {
     callback moved(int, int);
 
     height: 52px;
+    accessible-role: list-item;
+    accessible-label: root.item.title + ", " + root.item.artist;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { AppState.queue-select(root.index, false, false); }
 
     Timer {
         interval: 100ms;
@@ -80,11 +86,24 @@ component QueueRow inherits Rectangle {
         y: root.dragging ? root.drag-dy : 0px;
         height: root.height;
         border-radius: 10px;
-        background: root.dragging ? #2a2b32f0 : (row-ta.has-hover ? Theme.hover : transparent);
+        background: root.dragging ? #2a2b32f0
+            : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover ? Theme.hover : transparent;
         drop-shadow-blur: root.dragging ? 16px : 0px;
         drop-shadow-color: #00000080;
 
         row-ta := TouchArea {
+            property <bool> control-click;
+            property <bool> shift-click;
+            clicked => {
+                kf.focus();
+                AppState.queue-select(root.index, self.control-click, self.shift-click);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.control-click = e.modifiers.control;
+                    self.shift-click = e.modifiers.shift;
+                }
+            }
             HorizontalLayout {
                 padding-left: Theme.sp-4;
                 padding-right: Theme.sp-4;
@@ -107,6 +126,10 @@ component QueueRow inherits Rectangle {
                                 return;
                             }
                             if e.kind == PointerEventKind.down {
+                                kf.focus();
+                                if !root.selected {
+                                    AppState.queue-select(root.index, false, false);
+                                }
                                 root.drag-from = root.index;
                                 root.drag-dy = 0px;
                             } else if e.kind == PointerEventKind.up {
@@ -181,12 +204,17 @@ component QueueRow inherits Rectangle {
     kf := KeyFocus {
         radius: 10px;
         arrows: true;
+        activate => { AppState.queue-select(root.index, false, false); }
         step(d) => {
             if root.index + d >= 0 && root.index + d < root.count {
                 Pages.request-focus("queue", root.index + d);
             }
         }
         other(e) => {
+            if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                AppState.queue-select-all();
+                return accept;
+            }
             if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
                 let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
                 if to >= 0 && to < root.count {
@@ -199,14 +227,7 @@ component QueueRow inherits Rectangle {
             if e.text == Key.Delete || e.text == Key.Backspace {
                 // Silinen satırın yerine gelen (yoksa bir önceki) satır odak alır; liste
                 // boşalıyorsa odak köke döner.
-                if root.index + 1 < root.count {
-                    Pages.defer-focus("queue", root.index);
-                } else if root.index > 0 {
-                    Pages.defer-focus("queue", root.index - 1);
-                } else {
-                    AppState.restore-focus();
-                }
-                AppState.queue-remove(root.index);
+                AppState.queue-delete-selection(root.index);
                 return accept;
             }
             reject
@@ -218,6 +239,11 @@ component QueueRow inherits Rectangle {
 export component QueuePanel inherits VerticalLayout {
     property <int> drag-from: -1;
     property <length> drag-dy;
+    property <int> model-tick: AppState.queue-model-tick;
+    changed model-tick => {
+        root.drag-from = -1;
+        root.drag-dy = 0px;
+    }
 
     spacing: Theme.sp-8;
 
@@ -268,7 +294,8 @@ export component QueuePanel inherits VerticalLayout {
     HorizontalLayout {
         height: 32px;
         Text {
-            text: AppState.queue.length == 0 ? "Sırada şarkı yok" : AppState.queue.length + " şarkı sırada";
+            text: AppState.queue-selected-count > 0 ? AppState.queue-selected-count + " şarkı seçili"
+                : AppState.queue.length == 0 ? "Sırada şarkı yok" : AppState.queue.length + " şarkı sırada";
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
@@ -362,6 +389,7 @@ export component QueuePanel inherits VerticalLayout {
                 item: item;
                 index: i;
                 count: AppState.queue.length;
+                selected: i < AppState.queue-selected.length && AppState.queue-selected[i];
                 manual: AppState.queue-manual;
                 beat <=> root.beat;
                 drag-from <=> root.drag-from;

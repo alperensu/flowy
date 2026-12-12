@@ -780,7 +780,7 @@ fn queue_changed_reports_the_manual_count() {
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     let manual = |r: &Rig, want: usize, len: usize| {
         r.wait_event("queue", |e| {
-            matches!(e, CoreEvent::QueueChanged { tracks, manual }
+            matches!(e, CoreEvent::QueueChanged { tracks, manual, .. }
                 if *manual == want && tracks.len() == len)
         });
     };
