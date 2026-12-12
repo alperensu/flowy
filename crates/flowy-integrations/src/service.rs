@@ -17,7 +17,7 @@ use crate::listenbrainz::{self, ListenBrainz};
 use crate::model::{Outcome, Scrobble, ScrobbleTrack, backoff_secs};
 use crate::secrets::{
     ACCOUNT_LASTFM_SECRET, ACCOUNT_LASTFM_SESSION, ACCOUNT_LISTENBRAINZ, KeyringSecrets,
-    SecretStore, fingerprint,
+    SecretStore,
 };
 use crate::tracker::{Action, ListenTracker};
 use crate::{PROVIDER_LB, PROVIDER_LF, keys};
@@ -28,6 +28,13 @@ const SETTINGS_EVERY_SECS: i64 = 2;
 /// Ağ hatasından sonra en iyi çaba istekleri (çalıyor bildirimi) bu kadar atlanır.
 const NET_PAUSE_SECS: i64 = 30;
 /// Parça geçişindeki kısa `Stopped` yüzünden Discord etkinliği kırpışmasın.
+/// Bir boşaltma turunun üst sınırı: en çok bu kadar istek ve bu kadar süre; kalanı
+/// sonraki tura kalır (motor Discord/olaylara dönebilsin).
+const FLUSH_MAX_REQUESTS: usize = 15;
+const FLUSH_MAX_TIME: Duration = Duration::from_secs(15);
+/// Üst üste bu kadar tekli ret ve hiç başarı yoksa sorun sistematiktir: sağlayıcı ertelenir.
+const SYSTEMATIC_REJECTS: u32 = 5;
+const SYSTEMATIC_DEFER_SECS: i64 = 3600;
 const CLEAR_DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +112,21 @@ impl Shared {
 
     fn flag(&self, f: impl Fn(&Flags) -> bool) -> bool {
         f(&self.flags())
+    }
+
+    /// Hesap kimliği kararlı kullanıcı adıdır (belirteç/oturum değişse de aynı kalır).
+    /// Farklı bir kullanıcı bağlandıysa önceki kullanıcının bekleyen dinlemeleri silinir.
+    fn switch_account(&self, provider: &str, user_key: &str, user: &str) {
+        let user = user.trim().to_lowercase();
+        let prev: String = self.store.get(user_key).unwrap_or_default();
+        if !prev.is_empty() && prev != user {
+            let _ = self.store.scrobble_clear(provider);
+        }
+        let _ = self.store.set(user_key, &user);
+    }
+
+    fn account(&self, user_key: &str) -> String {
+        self.store.get::<String>(user_key).unwrap_or_default()
     }
 
     fn lastfm_creds(&self) -> Option<(String, String)> {
@@ -307,6 +329,8 @@ impl Integrations {
         }
         let user = ListenBrainz::new(self.shared.http.clone()).validate(token)?;
         self.shared.secrets.set(ACCOUNT_LISTENBRAINZ, token)?;
+        self.shared
+            .switch_account(PROVIDER_LB, keys::LISTENBRAINZ_USER, &user);
         self.shared.flags().lb_auth_failed = false;
         self.refresh();
         Ok(user)
@@ -316,6 +340,10 @@ impl Integrations {
     pub fn clear_listenbrainz(&self) {
         self.shared.secrets.delete(ACCOUNT_LISTENBRAINZ);
         let _ = self.shared.store.scrobble_clear(PROVIDER_LB);
+        let _ = self
+            .shared
+            .store
+            .set(keys::LISTENBRAINZ_USER, &String::new());
         self.shared.flags().lb_auth_failed = false;
         self.refresh();
     }
@@ -333,9 +361,9 @@ impl Integrations {
             .store
             .set(keys::LASTFM_API_KEY, &k.to_string())
             .map_err(|_| "Ayar yazılamadı".to_string())?;
-        // Eski oturum ve kuyruk başka anahtar çiftine/hesaba aitti.
+        // Eski oturum başka anahtar çiftine aitti; kuyruk SİLİNMEZ (aynı kullanıcı yeniden
+        // bağlanırsa gönderilir, farklı kullanıcıysa `finish_auth` siler).
         self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
-        let _ = self.shared.store.scrobble_clear(PROVIDER_LF);
         self.shared.flags().lf_auth_failed = false;
         self.refresh();
         Ok(())
@@ -367,6 +395,8 @@ impl Integrations {
             token,
         )?;
         self.shared.secrets.set(ACCOUNT_LASTFM_SESSION, &sk)?;
+        self.shared
+            .switch_account(PROVIDER_LF, keys::LASTFM_USER, &user);
         self.shared.flags().lf_auth_failed = false;
         self.refresh();
         Ok(user)
@@ -376,6 +406,7 @@ impl Integrations {
     pub fn clear_lastfm_session(&self) {
         self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
         let _ = self.shared.store.scrobble_clear(PROVIDER_LF);
+        let _ = self.shared.store.set(keys::LASTFM_USER, &String::new());
         self.shared.flags().lf_auth_failed = false;
         self.refresh();
     }
@@ -415,9 +446,12 @@ struct Cur {
 /// Anahtar deposundan okunan, bellekte tutulan kimlik bilgileri (olay başına depo okunmaz).
 #[derive(Default)]
 struct Creds {
+    /// (belirteç, hesap = kullanıcı adı)
     lb: Option<(String, String)>,
-    /// (api_key, secret, session_key, hesap parmak izi)
+    /// (api_key, secret, session_key, hesap = kullanıcı adı)
     lf: Option<(String, String, String, String)>,
+    /// API anahtarı + gizli anahtar girilmiş mi (durum iletisi için; depo tekrar okunmaz).
+    lf_key_present: bool,
 }
 
 enum Flow {
@@ -439,6 +473,11 @@ pub(crate) struct Engine {
     last_discord: Option<(String, Option<Activity>)>,
     debounce: Duration,
     clear_at: Option<Instant>,
+    req_left: usize,
+    pass_deadline: Instant,
+    budget_hit: bool,
+    pass_ok: u32,
+    pass_rejects: u32,
 }
 
 fn cover_of(t: &Track) -> Option<String> {
@@ -466,43 +505,35 @@ impl Engine {
             last_discord: None,
             debounce: CLEAR_DEBOUNCE,
             clear_at: None,
+            req_left: FLUSH_MAX_REQUESTS,
+            pass_deadline: Instant::now(),
+            budget_hit: false,
+            pass_ok: 0,
+            pass_rejects: 0,
         };
         e.load_creds();
         e.publish();
         e
     }
 
-    /// Anahtar deposunu okur, hesap parmak izlerini hesaplar ve önceki hesabın bekleyen
-    /// kayıtlarını siler.
+    /// Anahtar deposunu okur. Okuma HATASI geçicidir: önceki kimlik bilgileri korunur ve
+    /// hiçbir kuyruk satırı silinmez (silme yalnızca açık `clear_*`/hesap değişiminde).
     fn load_creds(&mut self) {
-        let sh = &self.sh;
-        let lb = sh
-            .secrets
-            .get(ACCOUNT_LISTENBRAINZ)
-            .map(|t| (fingerprint(PROVIDER_LB, &t), t))
-            .map(|(a, t)| (t, a));
-        match &lb {
-            Some((_, acct)) => {
-                let _ = sh.store.scrobble_drop_other_accounts(PROVIDER_LB, acct);
-            }
-            None => {
-                let _ = sh.store.scrobble_clear(PROVIDER_LB);
-            }
+        let sh = self.sh.clone();
+        if let Ok(t) = sh.secrets.get_checked(ACCOUNT_LISTENBRAINZ) {
+            self.creds.lb = t.map(|t| (t, sh.account(keys::LISTENBRAINZ_USER)));
         }
-        let lf = sh.lastfm_creds().and_then(|(k, s)| {
-            let sk = sh.secrets.get(ACCOUNT_LASTFM_SESSION)?;
-            let acct = fingerprint(PROVIDER_LF, &sk);
-            Some((k, s, sk, acct))
-        });
-        match &lf {
-            Some((_, _, _, acct)) => {
-                let _ = sh.store.scrobble_drop_other_accounts(PROVIDER_LF, acct);
-            }
-            None => {
-                let _ = sh.store.scrobble_clear(PROVIDER_LF);
-            }
+        let key: String = sh.store.get(keys::LASTFM_API_KEY).unwrap_or_default();
+        let secret = sh.secrets.get_checked(ACCOUNT_LASTFM_SECRET);
+        let session = sh.secrets.get_checked(ACCOUNT_LASTFM_SESSION);
+        if let (Ok(secret), Ok(session)) = (secret, session) {
+            let key = key.trim().to_string();
+            self.creds.lf_key_present = !key.is_empty() && secret.is_some();
+            self.creds.lf = match (self.creds.lf_key_present, secret, session) {
+                (true, Some(s), Some(sk)) => Some((key, s, sk, sh.account(keys::LASTFM_USER))),
+                _ => None,
+            };
         }
-        self.creds = Creds { lb, lf };
     }
 
     fn run(&mut self, rx: &Receiver<Msg>) {
@@ -593,7 +624,7 @@ impl Engine {
                 "ListenBrainz'e scrobble gönderiliyor",
             ],
         );
-        let has_key = sh.lastfm_creds().is_some();
+        let has_key = self.creds.lf_key_present;
         let lf = mk(
             s.lf,
             self.creds.lf.is_some(),
@@ -761,6 +792,9 @@ impl Engine {
 
     pub(crate) fn flush_all(&mut self, now: i64) {
         self.last_flush = now;
+        self.req_left = FLUSH_MAX_REQUESTS;
+        self.pass_deadline = Instant::now() + FLUSH_MAX_TIME;
+        self.budget_hit = false;
         if let Some(tok) = self.lb_sendable().map(str::to_string) {
             let acct = self
                 .creds
@@ -788,6 +822,10 @@ impl Engine {
                 )
             });
         }
+        if self.budget_hit {
+            // Kalan kayıtlar için birkaç saniye sonra yeni tur.
+            self.last_flush = now - FLUSH_EVERY_SECS + 2;
+        }
         self.publish();
     }
 
@@ -800,6 +838,8 @@ impl Engine {
         batch: usize,
         send: &dyn Fn(&[Scrobble]) -> Outcome,
     ) {
+        self.pass_ok = 0;
+        self.pass_rejects = 0;
         loop {
             let Ok(rows) = self.sh.store.scrobble_due(provider, account, now, batch) else {
                 return;
@@ -832,8 +872,9 @@ impl Engine {
         }
     }
 
-    /// Grubu gönderir. Kalıcı ret gelirse grubu ikiye bölerek (en çok log2 n ek istek)
-    /// kötü kaydı bulur ve yalnızca onu atar; tek tek istek yağmuru yok.
+    /// Grubu gönderir. Kalıcı ret gelirse grubu ikiye bölerek kötü kaydı bulur ve yalnızca
+    /// onu atar: tek kötü kayıtta ~2·log2 n istek, en kötü durumda (hepsi kötü) 2n-1; tur
+    /// bütçesi (`FLUSH_MAX_REQUESTS`) ve sistematik ret koruması bunu sınırlar.
     fn send_split(
         &mut self,
         provider: &str,
@@ -843,8 +884,14 @@ impl Engine {
         now: i64,
         send: &dyn Fn(&[Scrobble]) -> Outcome,
     ) -> Flow {
+        if self.req_left == 0 || Instant::now() >= self.pass_deadline {
+            self.budget_hit = true;
+            return Flow::Stop;
+        }
+        self.req_left -= 1;
         match send(items) {
             Outcome::Ok => {
+                self.pass_ok += 1;
                 // Silme başarısızsa döngü aynı satırları yeniden göndermesin.
                 if self.sh.store.scrobble_delete(ids).is_err() {
                     return Flow::Stop;
@@ -865,6 +912,15 @@ impl Engine {
             Outcome::Rejected if items.len() == 1 => {
                 eprintln!("flowy-integrations: {provider} bir dinlemeyi reddetti; atlandı");
                 if self.sh.store.scrobble_delete(ids).is_err() {
+                    return Flow::Stop;
+                }
+                self.pass_rejects += 1;
+                if self.pass_rejects >= SYSTEMATIC_REJECTS && self.pass_ok == 0 {
+                    // Her şey reddediliyorsa kuyruk eritilmez; sağlayıcı ertelenir.
+                    let _ = self
+                        .sh
+                        .store
+                        .scrobble_defer_provider(provider, now + SYSTEMATIC_DEFER_SECS);
                     return Flow::Stop;
                 }
                 Flow::Continue
@@ -983,6 +1039,9 @@ mod tests {
     fn engine(http: Arc<MockHttp>, lb: bool) -> (Engine, Arc<Shared>) {
         let store = Store::open_in_memory().unwrap();
         store.set(keys::LISTENBRAINZ_ENABLED, &lb).unwrap();
+        store
+            .set(keys::LISTENBRAINZ_USER, &"ali".to_string())
+            .unwrap();
         let secrets = Arc::new(MemorySecrets::default());
         secrets.set(ACCOUNT_LISTENBRAINZ, "TOKEN").unwrap();
         let sh = Arc::new(Shared {
@@ -1014,7 +1073,7 @@ mod tests {
     }
 
     fn lb_acct() -> String {
-        fingerprint(PROVIDER_LB, "TOKEN")
+        "ali".to_string()
     }
 
     fn queue_n(sh: &Shared, n: i64) {
@@ -1177,23 +1236,109 @@ mod tests {
     }
 
     #[test]
-    fn queue_is_segregated_per_account() {
+    fn same_user_new_token_keeps_queue_other_user_drops_it() {
+        let http = Arc::new(MockHttp::default());
+        let store = Store::open_in_memory().unwrap();
+        let svc = Integrations::start_with(
+            store.clone(),
+            http.clone(),
+            Arc::new(MemorySecrets::default()),
+            Arc::new(NoDiscord),
+        );
+        http.push(200, r#"{"valid":true,"user_name":"Ali"}"#);
+        svc.set_listenbrainz_token("T1").unwrap();
+        store.scrobble_enqueue(PROVIDER_LB, "ali", "{}", 1).unwrap();
+        // Token rotated for the same user (case-insensitive): queue stays.
+        http.push(200, r#"{"valid":true,"user_name":"ali"}"#);
+        svc.set_listenbrainz_token("T2").unwrap();
+        assert_eq!(store.scrobble_pending(PROVIDER_LB), 1);
+        // A different user: old rows are dropped.
+        http.push(200, r#"{"valid":true,"user_name":"veli"}"#);
+        svc.set_listenbrainz_token("T3").unwrap();
+        assert_eq!(store.scrobble_pending(PROVIDER_LB), 0);
+        // Last.fm: re-entering credentials keeps the queue until another user signs in.
+        store
+            .scrobble_enqueue(PROVIDER_LF, "ayse", "{}", 1)
+            .unwrap();
+        svc.set_lastfm_credentials("key", "secret").unwrap();
+        assert_eq!(store.scrobble_pending(PROVIDER_LF), 1);
+        http.push(200, r#"{"session":{"name":"Ayse","key":"SK"}}"#);
+        svc.lastfm_finish_auth("tok").unwrap();
+        assert_eq!(store.scrobble_pending(PROVIDER_LF), 1);
+        http.push(200, r#"{"session":{"name":"zeynep","key":"SK2"}}"#);
+        svc.lastfm_finish_auth("tok").unwrap();
+        assert_eq!(store.scrobble_pending(PROVIDER_LF), 0);
+    }
+
+    struct FailingSecrets(MemorySecrets);
+    impl SecretStore for FailingSecrets {
+        fn get(&self, a: &str) -> Option<String> {
+            self.0.get(a)
+        }
+        fn get_checked(&self, _: &str) -> Result<Option<String>, String> {
+            Err("okunamadı".into())
+        }
+        fn set(&self, a: &str, v: &str) -> Result<(), String> {
+            self.0.set(a, v)
+        }
+        fn delete(&self, a: &str) {
+            self.0.delete(a)
+        }
+    }
+
+    #[test]
+    fn keyring_read_error_keeps_queue_and_credentials() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http, true);
+        queue_n(&sh, 3);
+        let before = e.creds.lb.clone();
+        assert!(before.is_some());
+        // Swap in a failing store: load_creds must not wipe creds or rows.
+        let sh2 = Arc::new(Shared {
+            store: sh.store.clone(),
+            http: sh.http.clone(),
+            secrets: Arc::new(FailingSecrets(MemorySecrets::default())),
+            flags: Mutex::default(),
+            discord: Default::default(),
+            cached: Mutex::new(None),
+        });
+        e.sh = sh2;
+        e.load_creds();
+        assert_eq!(e.creds.lb, before);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 3);
+    }
+
+    #[test]
+    fn flush_pass_is_budgeted_and_resumes() {
         let http = Arc::new(MockHttp::default());
         let (mut e, sh) = engine(http.clone(), true);
-        // Rows of a previous account are dropped when credentials load.
-        sh.store
-            .scrobble_enqueue(PROVIDER_LB, "old-account", "{}", 1)
-            .unwrap();
-        queue_n(&sh, 1);
-        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 2);
-        e.load_creds();
-        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 1);
-        // Switching the token drops the old account's pending rows, never sends them.
-        sh.secrets.set(ACCOUNT_LISTENBRAINZ, "OTHER").unwrap();
-        e.load_creds();
-        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+        queue_n(&sh, 1000); // 20 batches of 50
         e.flush_all(100);
-        assert_eq!(http.count(), 0);
+        assert_eq!(http.count(), FLUSH_MAX_REQUESTS);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 1000 - 15 * 50);
+        // Scheduled to continue within a couple of seconds, not after 30 s.
+        e.tick(102);
+        assert_eq!(sh.store.scrobble_pending(PROVIDER_LB), 0);
+    }
+
+    #[test]
+    fn systematic_rejection_defers_instead_of_draining_queue() {
+        let http = Arc::new(MockHttp::default());
+        let (mut e, sh) = engine(http.clone(), true);
+        queue_n(&sh, 50);
+        for _ in 0..40 {
+            http.push(400, "{}");
+        }
+        e.flush_all(100);
+        // Stopped after a handful of drops; most of the queue survives and is deferred.
+        let left = sh.store.scrobble_pending(PROVIDER_LB);
+        assert!(left >= 40, "kuyruk eritildi: {left}");
+        assert!(
+            sh.store
+                .scrobble_due(PROVIDER_LB, &lb_acct(), 101, 50)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

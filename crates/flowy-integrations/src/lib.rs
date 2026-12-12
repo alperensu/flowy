@@ -29,6 +29,11 @@ pub mod keys {
     pub const LASTFM_ENABLED: &str = "scrobble.lastfm.enabled";
     /// string; kullanıcının kendi Last.fm API anahtarı (gizli değil, ayarda durur).
     pub const LASTFM_API_KEY: &str = "scrobble.lastfm.api_key";
+    /// string (salt okunur, bilgi amaçlı): bağlı ListenBrainz kullanıcı adı. Kuyruk bu
+    /// hesaba aittir; yalnızca farklı kullanıcı bağlanırsa eski satırlar silinir.
+    pub const LISTENBRAINZ_USER: &str = "scrobble.listenbrainz.user";
+    /// string (salt okunur, bilgi amaçlı): bağlı Last.fm kullanıcı adı.
+    pub const LASTFM_USER: &str = "scrobble.lastfm.user";
     /// bool, varsayılan false.
     pub const DISCORD_ENABLED: &str = "discord.enabled";
     /// string; boş = kapalı. Discord uygulama kimliği (yalnızca rakamlar).

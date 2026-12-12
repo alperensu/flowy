@@ -12,6 +12,11 @@ pub const ACCOUNT_LASTFM_SESSION: &str = "lastfm-session";
 
 pub trait SecretStore: Send + Sync {
     fn get(&self, account: &str) -> Option<String>;
+    /// `Ok(None)`: kayıt yok. `Err`: depo okunamadı (geçici olabilir; kaydın yok olduğu
+    /// anlamına GELMEZ, bekleyen işler silinmemeli).
+    fn get_checked(&self, account: &str) -> Result<Option<String>, String> {
+        Ok(self.get(account))
+    }
     fn set(&self, account: &str, value: &str) -> Result<(), String>;
     fn delete(&self, account: &str);
 }
@@ -26,6 +31,16 @@ impl SecretStore for KeyringSecrets {
             .get_password()
             .ok()
             .filter(|s| !s.is_empty())
+    }
+
+    fn get_checked(&self, account: &str) -> Result<Option<String>, String> {
+        let e = keyring::Entry::new(KEYRING_SERVICE, account)
+            .map_err(|_| "anahtar deposu okunamadı".to_string())?;
+        match e.get_password() {
+            Ok(p) => Ok(Some(p).filter(|s| !s.is_empty())),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("anahtar deposu okunamadı".to_string()),
+        }
     }
 
     fn set(&self, account: &str, value: &str) -> Result<(), String> {
@@ -63,18 +78,4 @@ impl SecretStore for MemorySecrets {
             m.remove(account);
         }
     }
-}
-
-/// Hesap parmak izi (sağlayıcı + gizli değerin SHA-256'sının ilk 8 baytı). Kuyruk
-/// satırlarını hesaba bağlar; gizli değer geri elde edilemez ve hiçbir yere yazılmaz.
-pub fn fingerprint(provider: &str, secret: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(provider.as_bytes());
-    h.update([0]);
-    h.update(secret.as_bytes());
-    h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

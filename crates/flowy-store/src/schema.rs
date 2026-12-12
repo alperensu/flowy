@@ -105,7 +105,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX listen_events_started_at
         ON listen_events(started_at, listened_ms, counted, ended_reason, utc_offset_min);
     ",
-    // 3: offline scrobble queue (ListenBrainz / Last.fm), see scrobble_queue.rs.
+    // 3: RESERVED for the `onbellek` branch (audio cache / downloads), which merges first.
+    // This no-op keeps the numbering stable; replace it with their migration on merge.
+    "SELECT 1;",
+    // 4: offline scrobble queue (ListenBrainz / Last.fm), see scrobble_queue.rs.
     "
     CREATE TABLE scrobble_queue (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

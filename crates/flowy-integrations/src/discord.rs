@@ -8,6 +8,7 @@
 //! donarsa yalnızca o iş parçacığı bekler.
 
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -199,14 +200,32 @@ impl Connector for SystemConnector {
 /// Tek bir isteğin (yaz + yanıtı oku) en uzun süresi; aşılırsa bağlantı bırakılır.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Bağlı oturum: el sıkışma yapılmış boru. Her istek kısa ömürlü bir iş parçacığında
-/// koşar ve süre aşımına uğrarsa boru terk edilir (Windows'ta boru okumasının zaman
-/// aşımı yoktur); takılan iş parçacığı Discord boruyu kapatınca kendiliğinden biter.
+/// Aynı anda yaşayabilecek G/Ç iş parçacığı üst sınırı (takılanlar dahil).
+const MAX_IO_THREADS: usize = 8;
+static LIVE_IO: AtomicUsize = AtomicUsize::new(0);
+
+struct IoGuard;
+impl Drop for IoGuard {
+    fn drop(&mut self) {
+        LIVE_IO.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+enum Req {
+    Call(Vec<u8>, mpsc::Sender<io::Result<Value>>),
+    Close(mpsc::Sender<()>),
+}
+
+/// Bağlı oturum. Boru, bağlantı başına TEK bir G/Ç iş parçacığına aittir (istek başına
+/// iş parçacığı açılmaz); yanıt süre aşımına uğrarsa oturum ölü sayılır ve boru takılı
+/// iş parçacığında kalır (Windows'ta boru okumasının zaman aşımı yoktur); Discord
+/// boruyu kapatınca o iş parçacığı kendiliğinden biter. Takılanlar üst sınırla bağlıdır.
 pub struct Session {
-    pipe: Option<Box<dyn Pipe>>,
+    tx: mpsc::Sender<Req>,
     pid: u32,
     nonce: u64,
     timeout: Duration,
+    dead: bool,
 }
 
 /// Sıradaki FRAME yanıtını okur; PING'e PONG verir, CLOSE hata sayılır.
@@ -249,11 +268,41 @@ impl Session {
         pid: u32,
         timeout: Duration,
     ) -> io::Result<Session> {
+        if LIVE_IO.fetch_add(1, Ordering::SeqCst) >= MAX_IO_THREADS {
+            LIVE_IO.fetch_sub(1, Ordering::SeqCst);
+            return Err(io::Error::other("takılı Discord bağlantıları birikti"));
+        }
+        let guard = IoGuard;
+        let mut pipe = c.connect()?;
+        let (tx, rx) = mpsc::channel::<Req>();
+        std::thread::Builder::new()
+            .name("flowy-discord-io".into())
+            .spawn(move || {
+                let _guard = guard;
+                while let Ok(req) = rx.recv() {
+                    match req {
+                        Req::Call(frame, reply) => {
+                            let r = pipe
+                                .write_all(&frame)
+                                .and_then(|_| pipe.flush())
+                                .and_then(|_| read_reply(pipe.as_mut()));
+                            let _ = reply.send(r);
+                        }
+                        Req::Close(ack) => {
+                            let _ = pipe.write_all(&encode_frame(OP_CLOSE, b"{}"));
+                            let _ = pipe.flush();
+                            let _ = ack.send(());
+                            return;
+                        }
+                    }
+                }
+            })?;
         let mut s = Session {
-            pipe: Some(c.connect()?),
+            tx,
             pid,
             nonce: 0,
             timeout,
+            dead: false,
         };
         let v = s.call(encode_frame(OP_HANDSHAKE, &handshake_payload(app_id)))?;
         if v["evt"] != "READY" {
@@ -267,30 +316,28 @@ impl Session {
 
     /// Çerçeveyi yazar ve yanıtı süre sınırıyla okur.
     fn call(&mut self, frame: Vec<u8>) -> io::Result<Value> {
-        let mut pipe = self
-            .pipe
-            .take()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "bağlantı yok"))?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("flowy-discord-io".into())
-            .spawn(move || {
-                let r = pipe
-                    .write_all(&frame)
-                    .and_then(|_| pipe.flush())
-                    .and_then(|_| read_reply(pipe.as_mut()));
-                let _ = tx.send((pipe, r));
-            })?;
-        match rx.recv_timeout(self.timeout) {
-            Ok((pipe, r)) => {
-                self.pipe = Some(pipe);
+        if self.dead {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "bağlantı yok"));
+        }
+        let (rtx, rrx) = mpsc::channel();
+        if self.tx.send(Req::Call(frame, rtx)).is_err() {
+            self.dead = true;
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "G/Ç sona erdi"));
+        }
+        match rrx.recv_timeout(self.timeout) {
+            Ok(r) => {
+                if r.is_err() {
+                    self.dead = true;
+                }
                 r
             }
-            // Boru takılan iş parçacığında kalır; oturum kullanılamaz.
-            Err(_) => Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Discord yanıt vermedi",
-            )),
+            Err(_) => {
+                self.dead = true;
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Discord yanıt vermedi",
+                ))
+            }
         }
     }
 
@@ -308,11 +355,14 @@ impl Session {
         Ok(())
     }
 
-    /// Nazikçe kapatır (boş boruya kısa bir yazma; takılırsa süreç çıkışında düşer).
-    pub fn close(mut self) {
-        if let Some(p) = self.pipe.as_mut() {
-            let _ = p.write_all(&encode_frame(OP_CLOSE, b"{}"));
-            let _ = p.flush();
+    /// Nazikçe kapatır (en çok yarım saniye bekler).
+    pub fn close(self) {
+        if self.dead {
+            return;
+        }
+        let (atx, arx) = mpsc::channel();
+        if self.tx.send(Req::Close(atx)).is_ok() {
+            let _ = arx.recv_timeout(Duration::from_millis(500));
         }
     }
 }
