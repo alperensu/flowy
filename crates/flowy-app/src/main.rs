@@ -556,6 +556,8 @@ fn start_core(
             }));
             handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
             handle.send(AppCommand::SetNormalize(normalize));
+            // Ekolayzer ve sessizliği atla kayıtlı değerleri çekirdekte; arayüz bunu ister.
+            handle.send(AppCommand::RequestAudioSettings);
             handle.send(AppCommand::SetPreload(
                 load_ui_prefs(&store).perf.preload_mode(),
             ));
@@ -922,6 +924,7 @@ fn main() {
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
+    flowy_app::audio_ui::install(&ui);
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),

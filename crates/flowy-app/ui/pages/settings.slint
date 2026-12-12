@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "../theme.slint";
-import { SettingsState, AppState, UpdateState } from "../state.slint";
+import { SettingsState, AppState, UpdateState, AudioState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -302,6 +302,222 @@ component NavItem inherits Rectangle {
     }
 }
 
+// Tam genişlikli ayar bloğu: üstte ad + açıklama, altında denetim (çocuklar). Satırla aynı görünüm.
+component WideRow inherits Rectangle {
+    in property <string> sid;
+    in property <string> label;
+    in property <string> hint;
+    in property <string> eyebrow;
+    property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
+    property <bool> entered: Motion.level == 0;
+    property <length> slide: root.entered ? 0px : 14px;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Motion.base; easing: Motion.enter; }
+    animate slide { duration: Motion.base; easing: Motion.spring; }
+
+    height: body.preferred-height + 28px;
+    border-radius: 10px;
+    background: root.hit ? Theme.accent.with-alpha(0.08) : #ffffff08;
+    border-width: 1px;
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : #ffffff0d;
+    animate background, border-color { duration: Motion.base; easing: Motion.ease; }
+
+    body := VerticalLayout {
+        x: 16px + root.slide;
+        y: 14px;
+        width: root.width - 32px;
+        spacing: 12px;
+        VerticalLayout {
+            spacing: 2px;
+            if root.eyebrow != "": Text {
+                text: root.eyebrow;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.accent;
+            }
+            Text {
+                text: root.label;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+// Hazır ayar seçici: sabit genişlikli çipler pencere genişliğine göre satırlara dizilir.
+component PresetGrid inherits Rectangle {
+    property <length> tile-w: 128px;
+    property <length> tile-h: 32px;
+    property <length> gap: 8px;
+    property <int> cols: max(1, floor((root.width + root.gap) / (root.tile-w + root.gap)));
+    property <int> rows: ceil(AudioState.presets.length / root.cols);
+    min-height: root.rows * (root.tile-h + root.gap) - root.gap;
+    preferred-height: root.min-height;
+    for name[i] in AudioState.presets: Rectangle {
+        x: mod(i, root.cols) * (root.tile-w + root.gap);
+        y: floor(i / root.cols) * (root.tile-h + root.gap);
+        width: root.tile-w;
+        height: root.tile-h;
+        property <bool> on: AudioState.preset-index == i;
+        border-radius: self.height / 2;
+        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : #ffffff0f);
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+        accessible-role: button;
+        accessible-label: name;
+        accessible-checked: self.on;
+        accessible-action-default => { AudioState.select-preset(i); }
+        Text {
+            width: parent.width - 16px;
+            x: 8px;
+            text: name;
+            font-size: Theme.fs-13;
+            font-weight: parent.on ? 600 : 400;
+            color: parent.on ? Theme.bg : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        tile-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { AudioState.select-preset(i); }
+        }
+        KeyFocus {
+            radius: parent.height / 2;
+            activate => { AudioState.select-preset(i); }
+        }
+    }
+}
+
+// Dikey bant kaydırıcısı: üstte dB, ortada kaydırıcı, altta Hz. Sürüklerken dış değer yok sayılır.
+component EqBand inherits Rectangle {
+    in property <int> index;
+    in property <float> value;
+    in property <string> value-text;
+    in property <string> label;
+    in property <bool> enabled: true;
+    property <float> lo: AudioState.band-min;
+    property <float> hi: AudioState.band-max;
+    property <float> drag-value;
+    property <float> shown: ta.pressed ? root.drag-value : root.value;
+    // 0..1 (alt = en düşük)
+    property <float> frac: max(0, min(1, (root.shown - root.lo) / (root.hi - root.lo)));
+    property <float> zero-frac: (0 - root.lo) / (root.hi - root.lo);
+    property <bool> hot: ta.has-hover || ta.pressed || kf.has-focus;
+    // Parmak/fare konumundan dB (0,5 adıma Rust yuvarlar).
+    function db-at(y: length) -> float {
+        return root.lo + (1 - max(0, min(1, y / rail.height))) * (root.hi - root.lo);
+    }
+    min-width: 40px;
+    height: 150px;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value-text;
+
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: ta.pressed ? ((round(root.shown * 2) / 2 > 0 ? "+" : "") + round(root.shown * 2) / 2) : root.value-text;
+            font-size: Theme.fs-12;
+            color: root.hot ? Theme.text : Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        rail := Rectangle {
+            vertical-stretch: 1;
+            // İz
+            Rectangle {
+                width: 4px;
+                height: 100%;
+                border-radius: 2px;
+                background: Theme.track;
+                clip: true;
+                // Dolgu: 0 dB çizgisinden değere
+                Rectangle {
+                    y: min(root.frac, root.zero-frac) == root.frac ? parent.height * (1 - root.zero-frac) : parent.height * (1 - root.frac);
+                    height: parent.height * abs(root.frac - root.zero-frac);
+                    width: 100%;
+                    background: Theme.accent;
+                }
+            }
+            // 0 dB işareti
+            Rectangle {
+                y: parent.height * (1 - root.zero-frac) - 0.5px;
+                width: 14px;
+                height: 1px;
+                background: Theme.text-3;
+            }
+            knob := Rectangle {
+                y: parent.height * (1 - root.frac) - self.height / 2;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: Theme.text;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #00000080;
+                transform-scale: ta.pressed ? 1.25 : (root.hot ? 1.1 : 1.0);
+                animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+                pointer-event(e) => {
+                    if e.button != PointerEventButton.left { return; }
+                    if e.kind == PointerEventKind.down {
+                        root.drag-value = root.db-at(self.mouse-y);
+                        AudioState.band-changed(root.index, root.drag-value, false);
+                    } else if e.kind == PointerEventKind.up {
+                        root.drag-value = root.db-at(self.mouse-y);
+                        AudioState.band-changed(root.index, root.drag-value, true);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.drag-value = root.db-at(self.mouse-y);
+                        AudioState.band-changed(root.index, root.drag-value, false);
+                    }
+                }
+                double-clicked => { AudioState.band-changed(root.index, 0, true); }
+            }
+            kf := KeyFocus {
+                enabled: root.enabled;
+                radius: 7px;
+                other(e) => {
+                    let step = e.modifiers.shift ? 3.0 : 0.5;
+                    let v = e.text == Key.UpArrow || e.text == Key.RightArrow ? root.value + step
+                        : e.text == Key.DownArrow || e.text == Key.LeftArrow ? root.value - step
+                        : e.text == Key.Home ? root.hi
+                        : e.text == Key.End ? root.lo
+                        : e.text == Key.Delete ? 0.0
+                        : -100.0;
+                    if v == -100.0 && e.text != Key.End {
+                        return reject;
+                    }
+                    AudioState.band-changed(root.index, max(root.lo, min(root.hi, v)), true);
+                    accept
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
     property <bool> account-library-open: AccountLibraryState.open;
@@ -317,7 +533,7 @@ export component SettingsPage inherits Rectangle {
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
         "Şarkılar arası geçiş, kuyruk ve uyku zamanlayıcısı.",
-        "Ses düzeyi davranışı.",
+        "Ekolayzer, sessizliği atlama ve ses düzeyi davranışı.",
         "Kapak görsellerinin diskte ve bellekte tuttuğu yer.",
         "Geçmiş, istatistik ve kişiselleştirme.",
         "Yeni sürümler.",
@@ -925,6 +1141,109 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Ses (3) ---
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-enabled", 3): Row {
+                        sid: "eq-enabled";
+                        eyebrow: root.eyebrow(3);
+                        label: "Ekolayzer";
+                        hint: "Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır.";
+                        Toggle {
+                            label: "Ekolayzer";
+                            on: AudioState.eq-enabled;
+                            toggled(v) => { AudioState.set-eq-enabled(v); }
+                        }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-preset", 3): WideRow {
+                        sid: "eq-preset";
+                        eyebrow: root.eyebrow(3);
+                        label: "Hazır ayar";
+                        hint: "Bir bant elle değişince seçim “Özel”e geçer.";
+                        PresetGrid { }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-bands", 3): WideRow {
+                        sid: "eq-bands";
+                        eyebrow: root.eyebrow(3);
+                        label: "Bantlar";
+                        hint: "Her bant ±12 dB. Çift tıklayınca 0 dB olur; odaktayken ok tuşları 0,5 dB, Shift ile 3 dB oynatır.";
+                        // Frekans yanıtı eğrisi
+                        Rectangle {
+                            min-height: 56px;
+                            preferred-height: 56px;
+                            border-radius: 8px;
+                            background: #ffffff08;
+                            opacity: AudioState.eq-enabled ? 1 : 0.4;
+                            animate opacity { duration: Motion.base; easing: Motion.ease; }
+                            Path {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                viewbox-width: 400;
+                                viewbox-height: 80;
+                                commands: AudioState.curve;
+                                stroke: Theme.accent;
+                                stroke-width: 2px;
+                                fill: transparent;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 2px;
+                            for v[i] in AudioState.bands: EqBand {
+                                index: i;
+                                value: v;
+                                value-text: AudioState.band-texts[i];
+                                label: AudioState.band-labels[i];
+                                enabled: AudioState.eq-enabled;
+                            }
+                        }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-preamp", 3): Row {
+                        sid: "eq-preamp";
+                        eyebrow: root.eyebrow(3);
+                        label: "Ön yükseltme";
+                        hint: "Bantları yükseltince sesin bozulmaması için payı buradan düşür (−12 ile +6 dB).";
+                        HorizontalLayout {
+                            spacing: Theme.sp-12;
+                            width: root.narrow ? 200px : 260px;
+                            Text {
+                                width: 56px;
+                                text: AudioState.preamp-text;
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                            }
+                            Slider {
+                                y: (parent.height - self.height) / 2;
+                                value: (AudioState.preamp - AudioState.preamp-min) / (AudioState.preamp-max - AudioState.preamp-min);
+                                label: "Ön yükseltme";
+                                enabled: AudioState.eq-enabled;
+                                always-knob: true;
+                                key-step: 0.5 / (AudioState.preamp-max - AudioState.preamp-min);
+                                moved(v) => { AudioState.preamp-changed(AudioState.preamp-min + v * (AudioState.preamp-max - AudioState.preamp-min), false); }
+                                released(v) => { AudioState.preamp-changed(AudioState.preamp-min + v * (AudioState.preamp-max - AudioState.preamp-min), true); }
+                            }
+                        }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-reset", 3): Row {
+                        sid: "eq-reset";
+                        eyebrow: root.eyebrow(3);
+                        label: "Ekolayzeri sıfırla";
+                        hint: "Bantlar ve ön yükseltme “Düz”e döner.";
+                        PillButton {
+                            text: "Sıfırla";
+                            clicked => { AudioState.reset-eq(); }
+                        }
+                    }
+                    if SettingsState.shown("skip-silence", 3): Row {
+                        sid: "skip-silence";
+                        eyebrow: root.eyebrow(3);
+                        label: "Sessizliği atla";
+                        hint: "Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz.";
+                        Toggle {
+                            label: "Sessizliği atla";
+                            on: AudioState.skip-silence;
+                            toggled(v) => { AudioState.set-skip-silence(v); }
+                        }
+                    }
                     if SettingsState.shown("volume-step", 3): Row {
                         sid: "volume-step";
                         eyebrow: root.eyebrow(3);

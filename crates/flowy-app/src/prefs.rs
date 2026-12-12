@@ -394,6 +394,42 @@ pub const ENTRIES: &[SettingEntry] = &[
         "kuyruk başlangıç devam",
     ),
     e("sleep", 2, "Uyku zamanlayıcısı", "zamanlayıcı dur uyku"),
+    e(
+        "eq-enabled",
+        3,
+        "Ekolayzer",
+        "equalizer eq ses tonu bas tiz aç kapat",
+    ),
+    e(
+        "eq-preset",
+        3,
+        "Ekolayzer hazır ayarı",
+        "ekolayzer eq hazır ayar düz bas güçlendirme tiz vokal akustik elektronik rock pop klasik gece kulaklık özel",
+    ),
+    e(
+        "eq-bands",
+        3,
+        "Ekolayzer bantları",
+        "ekolayzer eq bant frekans hz desibel db kaydırıcı eğri",
+    ),
+    e(
+        "eq-preamp",
+        3,
+        "Ön yükseltme",
+        "ekolayzer eq preamp kazanç desibel db ses seviyesi",
+    ),
+    e(
+        "eq-reset",
+        3,
+        "Ekolayzeri sıfırla",
+        "ekolayzer eq sıfırla düz varsayılan",
+    ),
+    e(
+        "skip-silence",
+        3,
+        "Sessizliği atla",
+        "sessizlik boşluk başlangıç son şarkı kırp",
+    ),
     e("volume-step", 3, "Ses adımı", "ses seviyesi ok tuşu klavye"),
     e(
         "pause-on-mute",
@@ -649,6 +685,28 @@ mod tests {
         assert!(ids("yokboyleayar").is_empty());
         // Her sözcük eşleşmeli.
         assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+    }
+
+    #[test]
+    fn audio_controls_are_searchable() {
+        let ids = |q: &str| search(q).iter().map(|e| e.id).collect::<Vec<_>>();
+        for id in [
+            "eq-enabled",
+            "eq-preset",
+            "eq-bands",
+            "eq-preamp",
+            "eq-reset",
+            "skip-silence",
+        ] {
+            let entry = ENTRIES.iter().find(|e| e.id == id).expect(id);
+            assert_eq!(entry.category, 3, "{id} Ses kategorisinde olmalı");
+        }
+        assert!(ids("ekolayzer").contains(&"eq-bands"));
+        assert!(ids("EQ").contains(&"eq-enabled"));
+        assert!(ids("bas güçlendirme").contains(&"eq-preset"));
+        assert!(ids("desibel").contains(&"eq-preamp"));
+        assert!(ids("sessizlik").contains(&"skip-silence"));
+        assert!(ids("sessizligi atla").contains(&"skip-silence"));
     }
 
     #[test]

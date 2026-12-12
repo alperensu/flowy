@@ -877,8 +877,12 @@ impl Shell {
                 }
             }
             CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
-            // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
-            CoreEvent::AudioSettings(_) => {}
+            // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
+            CoreEvent::AudioSettings(s) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    crate::audio_ui::apply_event(&ui, &s);
+                }
+            }
         }
     }
 
