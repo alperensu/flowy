@@ -24,6 +24,8 @@ Get-FileHash .\Flowy_<sürüm>_x64-setup.exe -Algorithm SHA256
 ## Özellikler
 
 - YouTube Music'te şarkı ve video arama; sanatçı, albüm ve çalma listesi sayfaları
+- Spotify ve YouTube çalma listelerini hesap açmadan aktarma (Kütüphane → Liste aktar ya da Ctrl+K'ya bağlantıyı yapıştırın). Spotify'ın hesapsız yolu bir listenin en fazla ilk 100 şarkısını verir.
+- Otomatik güncelleme: yeni sürüm arka planda indirilir, imzası doğrulanır ve kurmadan önce sorulur (yalnız kurulum dosyasıyla yüklenen sürümde).
 - Şimdi çalıyor ekranı ve LRCLIB'den gelen şarkı sözleri
 - Çalma sırası: sıradakileri taşıma, kaldırma ve temizleme
 - Kütüphane: beğenilen şarkılar, yerel çalma listeleri, filtreleme ve sıralama
@@ -38,6 +40,7 @@ Get-FileHash .\Flowy_<sürüm>_x64-setup.exe -Algorithm SHA256
 - Flowy'nin kendi sunucusu yok; hesap, analiz ya da telemetri yok.
 - Dinleme geçmişi, kütüphane ve ayarlar yalnız bilgisayarınızda tutulur: veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altında.
 - Uygulama arama ve çalma için YouTube Music'e, şarkı sözleri için LRCLIB'e bağlanır. Bu hizmetler kendi gizlilik koşullarına tabidir.
+- Yeni sürüm denetimi için GitHub'a (api.github.com ve sürüm dosyaları) bağlanır; Ayarlar > Güncellemeler bölümünden otomatik güncelleme kapatılabilir. Çalma listesi aktarırken verdiğiniz Spotify/YouTube bağlantısı ilgili hizmete gönderilir.
 - Dinleme geçmişini Ayarlar > Gizlilik bölümünden silebilirsiniz.
 - Uygulamayı kaldırmak bu veri klasörlerini silmez. Tamamen temizlemek için iki klasörü elle silin.
 
@@ -56,8 +59,8 @@ Sürüm dosyaları (kurulum, taşınabilir zip, imza) için [docs/release.md](do
 ## Geliştirme
 
 - `FLOWY_DATA_DIR=<klasör>`: veritabanı (`flowy.db`) ve önbellekler (`images/`, `ytmusic/`) bu klasörde tutulur. Belirtilmezse veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altındadır. Elle ve demo denemelerinde gerçek kullanıcı verisine dokunmamak için geçici bir klasör verin.
-- `--demo-play "sorgu"`: arar ve ilk sonuçları kısık seste (≤ %15) çalar; ölçüm ve ekran görüntüsü içindir.
-- `--demo-route <sayfa>`: açılışta bir sayfaya gider (`home`, `search:<sorgu>`, `library`, `artist:<kimlik>`, `album:<kimlik>`, `playlist:<kimlik|liked|local:N>`, `now`, `settings`, `queue`, `palette[:<sorgu>]`); `docs/design/shots/` ekran görüntüleri içindir.
+- `--demo-play "sorgu"`: arar ve ilk sonuçları kısık seste (≤ %15) çalar; ölçüm ve ekran görüntüsü içindir. Yalnız geliştirme (debug) derlemesinde çalışır.
+- `--demo-route <sayfa>`: açılışta bir sayfaya gider (`home`, `search:<sorgu>`, `library`, `artist:<kimlik>`, `album:<kimlik>`, `playlist:<kimlik|liked|local:N>`, `now`, `settings`, `queue`, `palette[:<sorgu>]`); `docs/design/shots/` ekran görüntüleri içindir. Yalnız geliştirme (debug) derlemesinde çalışır.
 - `--software-fallback`: OpenGL başlatılamadığında uygulamanın kendini yeniden başlattığı bayrak. Yazılım çizimiyle açılır ve geri düşüş bildirimini gösterir. Kalıcı `ui.gl_failed` bayrağını bu bayrak değil, yalnız gerçek OpenGL başlatma hatası yazar; Ayarlar > Görünüm'deki "OpenGL'i yeniden dene" bayrağı siler.
 
 ## Lisans
