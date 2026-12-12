@@ -446,11 +446,20 @@ fn run_nav(dir: NavDirection) {
     use slint::ComponentHandle;
     let Some(ui) = crate::sh_ui() else { return };
     let state = ui.global::<AppState>();
+    let modal = ui.global::<flowy_app::ModalState>().get_open();
     match dir {
-        NavDirection::Back if state.get_can_go_back() => state.invoke_go_back(),
-        NavDirection::Forward if state.get_can_go_forward() => state.invoke_go_forward(),
+        NavDirection::Back if nav_allowed(modal, state.get_can_go_back()) => state.invoke_go_back(),
+        NavDirection::Forward if nav_allowed(modal, state.get_can_go_forward()) => {
+            state.invoke_go_forward()
+        }
         _ => {}
     }
+}
+
+/// Fare yan tuşu ve APPCOMMAND gezintisi Alt+←/→ ile aynı geçide tabidir: modal açıkken
+/// (palet, menü, iletişim, aktarma) sayfa arkada değişmez.
+fn nav_allowed(modal_open: bool, can_go: bool) -> bool {
+    !modal_open && can_go
 }
 
 fn nudge_volume(delta: f32) {
@@ -539,5 +548,12 @@ mod tests {
         assert!(!hides_window(WM_SHOWWINDOW, 1));
         assert!(!hides_window(WM_SIZE, 0));
         assert!(!hides_window(WM_CLIPBOARDUPDATE, 0));
+    }
+
+    #[test]
+    fn nav_is_blocked_while_a_modal_is_open() {
+        assert!(nav_allowed(false, true));
+        assert!(!nav_allowed(true, true));
+        assert!(!nav_allowed(false, false));
     }
 }

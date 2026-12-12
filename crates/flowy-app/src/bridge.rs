@@ -157,6 +157,13 @@ impl NavStack {
         Some(self.current())
     }
 
+    /// Geri gider ve bırakılan (artık geçersiz, ör. silinmiş) rotayı ileri yığınından da atar.
+    pub fn back_discarding(&mut self) -> Option<(Page, String)> {
+        let prev = self.back()?;
+        self.forward.pop();
+        Some(prev)
+    }
+
     /// Geri gidilen rotaya yeniden ilerler; ileri yığını boşsa `None`.
     pub fn forward(&mut self) -> Option<(Page, String)> {
         let next = self.forward.pop()?;
@@ -787,7 +794,7 @@ impl Shell {
 
     /// Geri gider; geri yığını boşsa `page`/`id`'ye geçer (silinen sayfada kalınmaz).
     pub fn go_back_or(&mut self, page: Page, id: &str) {
-        if self.nav.back().is_some() {
+        if self.nav.back_discarding().is_some() {
             self.apply_route(true);
         } else {
             self.navigate(page, id);

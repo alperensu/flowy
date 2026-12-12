@@ -15,6 +15,9 @@ export component KeyFocus inherits FocusScope {
     in property <length> radius: 8px;
     in property <bool> arrows: false;
     in property <bool> has-menu: false;
+    // Anahtar ve onay kutusu: Boşluk modal dışında da denetimi çalıştırır (platform kuralı).
+    // Düz düğme ve satırlarda kapalı: Boşluk kökte çal/duraklat olur.
+    in property <bool> space-activates: false;
     callback activate();
     callback menu();
     callback step(int);
@@ -24,7 +27,7 @@ export component KeyFocus inherits FocusScope {
 
     focus-on-click: false;
     key-pressed(e) => {
-        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || (e.text == " " && ModalState.open)) {
+        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || (e.text == " " && (ModalState.open || root.space-activates))) {
             root.activate();
             return accept;
         }

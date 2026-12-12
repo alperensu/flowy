@@ -151,6 +151,27 @@ fn nav_stack_new_navigation_clears_forward() {
 }
 
 #[test]
+fn nav_stack_back_discarding_leaves_no_forward_route() {
+    let mut nav = NavStack::new();
+    nav.push(Page::Playlist, "silinen");
+    assert_eq!(nav.back_discarding(), Some((Page::Home, String::new())));
+    assert!(
+        !nav.can_go_forward(),
+        "silinen rota ileri yığınında kalmamalı"
+    );
+    assert_eq!(nav.forward(), None);
+    // Önceden var olan ileri geçmiş korunur: yalnız bırakılan rota atılır.
+    nav.push(Page::Search, "");
+    nav.push(Page::Playlist, "silinen");
+    nav.back();
+    nav.back();
+    assert!(nav.can_go_forward());
+    nav.forward();
+    assert_eq!(nav.back_discarding(), Some((Page::Home, String::new())));
+    assert!(nav.can_go_forward());
+}
+
+#[test]
 fn nav_stack_caps_both_stacks() {
     let mut nav = NavStack::new();
     for i in 0..200 {

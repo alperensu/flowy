@@ -12,6 +12,8 @@ export component Slider inherits Rectangle {
     out property <bool> dragging: ta.pressed;
     out property <float> shown: ta.pressed ? root.drag-value : max(0, min(1, root.value));
     property <float> drag-value;
+    // Basış görüldü (iptal yalnız basış sonrası değer uygular).
+    property <bool> armed;
     property <bool> hot: root.enabled && (ta.has-hover || ta.pressed || kf.has-focus);
     // Klavye adımı (sol/sağ ok); Home/End uçlara gider.
     in property <float> key-step: 0.05;
@@ -117,11 +119,16 @@ export component Slider inherits Rectangle {
                 return;
             }
             if e.kind == PointerEventKind.down {
+                root.armed = true;
                 root.drag-value = max(0, min(1, self.mouse-x / root.width));
                 root.moved(root.drag-value);
             } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                 // İptal (odak kaybı, dokunma iptali) de bırakmadır: son değer kaybolmasın.
-                root.released(root.drag-value);
+                // Basış olmadan gelen iptal eski sürükleme değerini uygulamaz.
+                if root.armed {
+                    root.armed = false;
+                    root.released(root.drag-value);
+                }
             }
         }
         moved => {

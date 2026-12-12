@@ -55,11 +55,14 @@ impl Layout {
         (left, top, left + self.btn_w, top + self.btn_h)
     }
 
-    fn button_zone(self, x: f32, y: f32, width: f32) -> Option<Zone> {
-        let nav = (0..2).any(|i| {
-            let (left, top, right, bottom) = self.nav_rect(i);
-            x >= left && x < right && y >= top && y < bottom
-        });
+    /// `resize_band`: üst kenar boyutlandırma şeridi (büyütülmüşken ya da şerit dışında false).
+    /// Gezinme düğmeleri şeride girmez: sol üst köşe tutamacı birkaç pikselde bile kaybolmasın.
+    fn button_zone(self, x: f32, y: f32, width: f32, resize_band: bool) -> Option<Zone> {
+        let nav = !resize_band
+            && (0..2).any(|i| {
+                let (left, top, right, bottom) = self.nav_rect(i);
+                x >= left && x < right && y >= top && y < bottom
+            });
         if nav {
             return Some(Zone::Client);
         }
@@ -78,7 +81,7 @@ impl Layout {
         if y >= self.bar_h || y < 0.0 {
             return Zone::Client;
         }
-        if let Some(zone) = self.button_zone(x, y, width) {
+        if let Some(zone) = self.button_zone(x, y, width, !maximized && y < border) {
             return zone;
         }
         if !maximized && y < border {
@@ -178,7 +181,7 @@ mod imp {
         let (dpi, s) = scale(hwnd);
         let (x, y, width) = (pt.x as f32 / s, pt.y as f32 / s, rc.right as f32 / s);
         if buttons_only {
-            return layout.button_zone(x, y, width);
+            return layout.button_zone(x, y, width, false);
         }
         // SAFETY: geçerli pencere tutamacı.
         let maximized = unsafe { IsZoomed(hwnd) } != 0;
@@ -556,8 +559,12 @@ mod tests {
             assert_eq!(hit(x, 20.0, false), Zone::Client, "x={x}");
             assert_eq!(hit(x, 20.0, true), Zone::Client, "x={x} büyütülmüş");
         }
-        // Üst kenar boyutlandırma çizgisinde bile düğme pikselleri istemcidir.
-        assert_eq!(hit(28.0, 6.0, false), Zone::Client);
+        // Üst kenar boyutlandırma şeridi (köşe dahil) düğme piksellerinden önce gelir.
+        assert_eq!(hit(28.0, 6.0, false), Zone::Top);
+        assert_eq!(hit(10.0, 7.0, false), Zone::TopLeft);
+        assert_eq!(hit(28.0, 8.0, false), Zone::Client);
+        // Büyütülmüşken boyutlandırma yok: düğme istemci kalır.
+        assert_eq!(hit(28.0, 6.0, true), Zone::Client);
         // Düğme aralığı ve çevresi sürükleme alanı olarak kalır.
         assert_eq!(hit(50.0, 20.0, false), Zone::Caption);
         assert_eq!(hit(4.0, 20.0, false), Zone::Caption);

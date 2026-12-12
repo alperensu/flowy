@@ -36,6 +36,7 @@ export component Toggle inherits Rectangle {
 
     KeyFocus {
         radius: root.height / 2;
+        space-activates: true;
         activate => { root.toggled(!root.on); }
     }
 }

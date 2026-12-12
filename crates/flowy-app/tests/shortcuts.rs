@@ -2,7 +2,8 @@
 //! çalışır; Rust bağlantısı yoktur, geri çağrılar sayılır.
 
 use flowy_app::{
-    AppState, AppWindow, DetailState, Page, Pages, PaletteState, SearchState, TrackRow,
+    AppState, AppWindow, DetailState, Page, Pages, PaletteState, SearchState, SettingsState,
+    TrackRow,
 };
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -117,6 +118,7 @@ fn open_list_with_focus(ui: &AppWindow) {
 #[test]
 fn keyboard_shortcuts_and_header_play() {
     keyboard_shortcuts();
+    repeat_seek_and_switch_space();
     header_play_pauses_own_source();
 }
 
@@ -198,6 +200,90 @@ fn keyboard_shortcuts() {
     );
     ui.global::<PaletteState>().set_open(false);
     pump(&ui);
+}
+
+fn repeat_seek_and_switch_space() {
+    let (ui, calls) = setup();
+    open_list_with_focus(&ui);
+    let w = ui.window();
+
+    // Tuş tekrarı sonraki/önceki şarkıyı ve sessizi tekrarlamaz; ilk basış çalışır.
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    for k in [Key::RightArrow, Key::LeftArrow] {
+        w.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+        for _ in 0..3 {
+            w.dispatch_event(WindowEvent::KeyPressRepeated { text: k.into() });
+        }
+        w.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+    }
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+    assert_eq!((calls.borrow().next, calls.borrow().prev), (1, 1));
+    w.dispatch_event(WindowEvent::KeyPressed { text: "m".into() });
+    for _ in 0..3 {
+        w.dispatch_event(WindowEvent::KeyPressRepeated { text: "m".into() });
+    }
+    w.dispatch_event(WindowEvent::KeyReleased { text: "m".into() });
+    assert_eq!(
+        calls.borrow().mute,
+        1,
+        "M tekrarı sessize almayı yinelememeli"
+    );
+    pump(&ui);
+
+    // Shift+→ art arda (konum yenilemesi gelmeden) bekleyen hedeften birikir: 5 sn her basış.
+    let mut now = ui.global::<AppState>().get_now();
+    now.has_track = true;
+    now.duration_ms = 200_000;
+    ui.global::<AppState>().set_now(now);
+    ui.global::<AppState>().set_position_ms(10_000);
+    pump(&ui);
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    for _ in 0..3 {
+        w.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::RightArrow.into(),
+        });
+        w.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::RightArrow.into(),
+        });
+    }
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    assert_eq!(calls.borrow().seek, vec![15_000, 20_000, 25_000]);
+    pump(&ui);
+
+    // Ayarlarda odaktaki anahtar Boşluk ile açılıp kapanır, çal/duraklat tetiklenmez.
+    let flips = Rc::new(RefCell::new(0u32));
+    let f = flips.clone();
+    ui.global::<SettingsState>()
+        .on_set_cover_bg(move |_| *f.borrow_mut() += 1);
+    ui.global::<AppState>().set_page(Page::Settings);
+    pump(&ui);
+    let mut hit = false;
+    for _ in 0..80 {
+        press(&ui, Key::Tab);
+        let toggles = calls.borrow().toggle;
+        press(&ui, " ");
+        if *flips.borrow() > 0 {
+            assert_eq!(
+                calls.borrow().toggle,
+                toggles,
+                "anahtarda Boşluk çal/duraklat yapmamalı"
+            );
+            hit = true;
+            break;
+        }
+    }
+    assert!(
+        hit,
+        "Tab ile anahtara ulaşılıp Boşluk ile değiştirilebilmeli"
+    );
 }
 
 fn header_play_pauses_own_source() {

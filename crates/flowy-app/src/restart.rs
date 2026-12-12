@@ -153,8 +153,19 @@ pub fn spawn(exe: &std::path::Path, args: Vec<String>) -> std::io::Result<std::p
     if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
         cmd.current_dir(dir);
     }
+    // Oyun modu bu süreci BELOW_NORMAL yapmış olabilir; Windows çocuğa sınıfı miras bırakır.
+    // Yeni süreç kendi önceliğini "önceki" diye kaydedip düşük kalmasın: açıkça normal başlar.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(NORMAL_PRIORITY_CLASS);
+    }
     cmd.spawn()
 }
+
+/// Windows `NORMAL_PRIORITY_CLASS` süreç oluşturma bayrağı.
+#[cfg(windows)]
+pub const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
 
 /// Devrin sonucu: kilit alındı mı, eski süreç zamanında bitti mi.
 #[derive(Debug, PartialEq, Eq)]
@@ -199,6 +210,40 @@ pub fn handover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Düşük öncelikli süreçten yeniden başlatılan çocuk normal öncelikle açılır.
+    #[cfg(windows)]
+    #[test]
+    fn restart_child_does_not_inherit_below_normal_priority() {
+        use windows::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, OpenProcess,
+            PROCESS_QUERY_LIMITED_INFORMATION, SetPriorityClass,
+        };
+        let ping = std::path::Path::new(r"C:\Windows\System32\PING.EXE");
+        if !ping.exists() {
+            return;
+        }
+        // SAFETY: kendi süreç tutamağı (sahte tutamak) ve çocuğun sorgu tutamağı.
+        let (before, child_class) = unsafe {
+            let me = GetCurrentProcess();
+            let before = GetPriorityClass(me);
+            SetPriorityClass(me, BELOW_NORMAL_PRIORITY_CLASS).unwrap();
+            let mut child = spawn(ping, vec!["-n".into(), "4".into(), "127.0.0.1".into()]).unwrap();
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, child.id()).unwrap();
+            let class = GetPriorityClass(handle);
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            let _ = child.kill();
+            let _ = child.wait();
+            SetPriorityClass(
+                me,
+                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(before),
+            )
+            .unwrap();
+            (before, class)
+        };
+        assert_ne!(before, 0);
+        assert_eq!(child_class, 0x20, "çocuk NORMAL_PRIORITY_CLASS olmalı");
+    }
 
     #[test]
     fn parses_the_flag_and_pid() {

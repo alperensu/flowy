@@ -119,6 +119,30 @@ impl ClipboardReads {
     }
 }
 
+/// İşçi iş parçacığı biterken (panik dahil) tamamlamayı tam bir kez bildirir; sonuç
+/// yazılmadıysa `None` verilir.
+struct CompletionGuard<T, F: FnOnce(Option<T>)> {
+    result: Option<T>,
+    finish: Option<F>,
+}
+
+impl<T, F: FnOnce(Option<T>)> CompletionGuard<T, F> {
+    fn new(finish: F) -> Self {
+        Self {
+            result: None,
+            finish: Some(finish),
+        }
+    }
+}
+
+impl<T, F: FnOnce(Option<T>)> Drop for CompletionGuard<T, F> {
+    fn drop(&mut self) {
+        if let Some(finish) = self.finish.take() {
+            finish(self.result.take());
+        }
+    }
+}
+
 #[derive(Default)]
 struct Capture(Option<Arm>);
 
@@ -384,8 +408,13 @@ fn clipboard_updated(arm: Arm, attempt: u32) {
     // Pano sahibinden gecikmeli biçim beklemek arayüz iş parçacığını durdurmasın.
     if std::thread::Builder::new()
         .spawn(move || {
-            let read = read_unicode(arm.baseline);
-            let _ = slint::invoke_from_event_loop(move || clipboard_read_done(arm, attempt, read));
+            // Okuma paniklerse de tamamlama gönderilir: `running` takılı kalmasın.
+            let mut guard = CompletionGuard::new(move |read| {
+                let read = read.unwrap_or(Read::Skip);
+                let _ =
+                    slint::invoke_from_event_loop(move || clipboard_read_done(arm, attempt, read));
+            });
+            guard.result = Some(read_unicode(arm.baseline));
         })
         .is_err()
     {
@@ -539,6 +568,25 @@ fn default_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_guard_reports_even_when_the_worker_panics() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = CompletionGuard::new(move |r: Option<u32>| s.lock().unwrap().push(r));
+            panic!("okuma çöktü");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(*seen.lock().unwrap(), vec![None]);
+
+        let s = seen.clone();
+        {
+            let mut guard = CompletionGuard::new(move |r: Option<u32>| s.lock().unwrap().push(r));
+            guard.result = Some(7);
+        }
+        assert_eq!(*seen.lock().unwrap(), vec![None, Some(7)]);
+    }
 
     #[test]
     fn capture_only_reads_new_events_and_expires_or_consumes_once() {

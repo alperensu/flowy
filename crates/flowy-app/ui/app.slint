@@ -32,6 +32,7 @@ import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll }
+export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 
 export component AppWindow inherits Window {
@@ -98,6 +99,13 @@ export component AppWindow inherits Window {
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma ve hesap kitaplığı: çal/duraklat kısayolları kapalı.
     property <bool> any-modal: PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open;
     changed any-modal => { ModalState.open = self.any-modal; }
+    // Shift+ok sarmada bekleyen hedef (ms); -1: yok. Kısa süre sonra düşer, konum çubuğuna döner.
+    property <int> seek-pending-ms: -1;
+    seek-pending-timer := Timer {
+        interval: 600ms;
+        running: root.seek-pending-ms >= 0;
+        triggered => { root.seek-pending-ms = -1; }
+    }
     property <bool> dialog-open: DialogState.open || FeedbackState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
     property <bool> drawer-open: AppState.queue-open;
@@ -203,16 +211,23 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if !e.modifiers.control && !e.modifiers.shift && (e.text == "m" || e.text == "M") {
-                    AppState.toggle-mute();
+                    if !e.repeat {
+                        AppState.toggle-mute();
+                    }
                     return accept;
                 }
                 if e.modifiers.control && !e.modifiers.shift {
+                    // Tuş tekrarı kuyruğu tüketmesin: yalnız ilk basış atlar.
                     if e.text == Key.RightArrow {
-                        AppState.next();
+                        if !e.repeat {
+                            AppState.next();
+                        }
                         return accept;
                     }
                     if e.text == Key.LeftArrow {
-                        AppState.prev();
+                        if !e.repeat {
+                            AppState.prev();
+                        }
                         return accept;
                     }
                     if e.text == Key.UpArrow || e.text == Key.DownArrow {
@@ -225,7 +240,12 @@ export component AppWindow inherits Window {
                 }
                 if e.modifiers.shift && !e.modifiers.control && (e.text == Key.RightArrow || e.text == Key.LeftArrow) {
                     if AppState.now.has-track && AppState.now.duration-ms > 0 {
-                        AppState.seek(max(0, min(AppState.now.duration-ms, AppState.position-ms + (e.text == Key.RightArrow ? 5000 : -5000))));
+                        // Konum yenilemesi gelmeden art arda basış bekleyen hedeften birikir.
+                        let base = root.seek-pending-ms >= 0 ? root.seek-pending-ms : AppState.position-ms;
+                        let target = max(0, min(AppState.now.duration-ms, base + (e.text == Key.RightArrow ? 5000 : -5000)));
+                        root.seek-pending-ms = target;
+                        seek-pending-timer.restart();
+                        AppState.seek(target);
                     }
                     return accept;
                 }
