@@ -687,7 +687,9 @@ impl Engine {
                     self.fade.cancel();
                     self.pause_after_fade = false;
                 }
-                if self.mixer.current().is_some() || self.loading_current {
+                // A track end still queued for the device counts too: the callback only drains
+                // the ring while playing, so resuming lets the end be heard and reported.
+                if self.mixer.current().is_some() || self.loading_current || !self.ends.is_empty() {
                     if self.loading_current {
                         self.load_autoplay = true;
                     } else {
@@ -1280,6 +1282,25 @@ mod tests {
             "{evs:?}"
         );
         assert_eq!(e.next_id, 2, "the new slot request is untouched");
+    }
+
+    #[test]
+    fn play_resumes_when_only_a_track_end_is_left_in_the_ring() {
+        // The minute timer paused the engine after the last source was consumed, its end
+        // audio still in the output ring: Play must resume so the end can be heard.
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.state = PlaybackState::Paused;
+        e.ends.push_back((48_000, 0));
+        e.handle(PlayerCommand::Play);
+        assert_eq!(e.state, PlaybackState::Playing);
+        assert_eq!(
+            e.ends.len(),
+            1,
+            "the end is still reported when it is heard"
+        );
     }
 
     #[test]
