@@ -2896,7 +2896,7 @@ impl PagesCtl {
 }
 
 /// Uygulamayı aynı bağımsız değişkenlerle yeniden başlatır (`--software-fallback` ve
-/// `--demo-play` hariç) ve bu süreci kapatır.
+/// `--demo-play` hariç) ve bu süreci kapatır. Yeni süreç açılamazsa pencere açık kalır.
 pub fn restart_app() {
     // "Kapatınca kur" bekliyorsa kurulum şimdi yapılır ve yardımcı uygulamayı yeniden açar.
     if crate::update::restart_via_installer() {
@@ -2918,21 +2918,24 @@ pub fn restart_app() {
         }
         args.push(a);
     }
-    // Yeni süreç, bu süreç kuyruğu kaydedip bekleyen ayar yazılarını bitirdikten sonra
-    // (main::on_exit) açılır: önceki oturumun kaydını okumaz.
-    *RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()) = Some((exe, args));
+    // Yeni süreç eski pid'in bitmesini bekleyip kilidi alır (restart.rs).
+    let args = crate::restart::relaunch_args(args, std::process::id());
+    // Yeni süreç hemen açılır ama `--yeniden-baslat <pid>` ile bu sürecin bitmesini bekler:
+    // kuyruk ve ayarlar bu süreç kapanırken yazılır, yeni süreç sonrasını okur.
+    let mut child = match crate::restart::spawn(&exe, args) {
+        Ok(c) => c,
+        Err(e) => {
+            crate::warn(format!("yeniden başlatılamadı: {e}"));
+            toast("Yeniden başlatılamadı");
+            return;
+        }
+    };
     if slint::quit_event_loop().is_err() {
-        RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take();
+        // Bu süreç kapanmayacak: bekleyen yeni süreç ikinci örnek olmasın.
+        let _ = child.kill();
+        let _ = child.wait();
         toast("Yeniden başlatılamadı");
     }
-}
-
-type Relaunch = (std::path::PathBuf, Vec<String>);
-static RELAUNCH: std::sync::Mutex<Option<Relaunch>> = std::sync::Mutex::new(None);
-
-/// Kapanışta açılacak yeni süreç (Ayarlar'dan yeniden başlatma), varsa.
-pub fn take_relaunch() -> Option<Relaunch> {
-    RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
 fn wire(ui: &AppWindow) {

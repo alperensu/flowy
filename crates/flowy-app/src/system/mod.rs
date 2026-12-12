@@ -100,6 +100,22 @@ pub(super) fn single_instance(data_dir_override: bool) -> bool {
     !single::enforce(data_dir_override) || single::acquire()
 }
 
+/// `--yeniden-baslat <pid>` ile açılan süreç: eski sürecin bitmesini bekler, sonra tek örnek
+/// kilidini yeniden deneyerek alır. Kilit alınamasa da çağıran çıkmaz.
+pub(super) fn handover_after_restart(old_pid: u32, data_dir_override: bool) {
+    let r = flowy_app::restart::handover(
+        |t| single::wait_for_process_exit(old_pid, t),
+        || !single::enforce(data_dir_override) || single::try_acquire_quiet(),
+        std::thread::sleep,
+    );
+    if !r.old_exited {
+        warn("yeniden başlatma: eski süreç 10 sn içinde kapanmadı");
+    }
+    if !r.locked {
+        warn("yeniden başlatma: tek örnek kilidi alınamadı, yine de açılıyor");
+    }
+}
+
 /// Kendini yeniden başlatmadan önce kilidi bırakır.
 pub(super) fn release_single_instance() {
     single::release();

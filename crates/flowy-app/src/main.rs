@@ -200,61 +200,17 @@ fn watch_minimized(ui: &AppWindow) {
     });
 }
 
-/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet, sonra
-/// (seçildiyse) kurulumu başlat.
-fn on_exit(store: &Store, store_tx: &Sender<StoreJob>) {
+/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet.
+fn on_exit(store: &Store) {
     flowy_app::update::begin_shutdown();
     // Çekirdek kapanmadan: kuyruğu ancak o verebilir. Kapanışta en iyi çaba: yeniden başlatma
-    // isteği, kuyruk kaydı `wire_restart`ta başarıyla bittikten sonra verilir.
+    // isteği, kuyruk kaydı `wire_restart`ta başarıyla bittikten sonra verilir. Yeni süreç bu
+    // sürecin bitmesini bekler (restart.rs), bu yüzden bu kapanıştan sonra yazılanları okur.
     if !save_queue(store) {
         warn("kapanışta son kuyruk kaydedilemedi");
     }
     shutdown_core();
     flowy_app::update::finish_shutdown();
-    // Ayarlar'dan yeniden başlatma: ayarlar `wire_restart`ta boşaltıldı; kapanış sırasında
-    // eklenen son yazılar da bitmeden yeni süreç açılmaz.
-    if let Some((exe, args)) = flowy_app::pages::controller::take_relaunch() {
-        let spawned = relaunch_sequence(
-            || flush_store(store_tx),
-            || {
-                // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
-                #[cfg(windows)]
-                system::release_single_instance();
-            },
-            || {
-                std::process::Command::new(exe)
-                    .args(args)
-                    .spawn()
-                    .map(|_| ())
-            },
-        );
-        match spawned {
-            Ok(()) => {}
-            Err(RelaunchError::Flush) => {
-                warn("yeniden başlatılamadı: ayar kuyruğu zamanında boşalmadı")
-            }
-            Err(RelaunchError::Spawn(e)) => warn(format!("yeniden başlatılamadı: {e}")),
-        }
-    }
-}
-
-enum RelaunchError {
-    Flush,
-    Spawn(std::io::Error),
-}
-
-/// Yeniden başlatma sırası: önce ayar yazıları boşalır, sonra tek örnek kilidi bırakılır, en son
-/// yeni süreç açılır (yoksa yeni süreç kilidi alamayıp çıkar).
-fn relaunch_sequence(
-    flush: impl FnOnce() -> bool,
-    release_lock: impl FnOnce(),
-    spawn: impl FnOnce() -> std::io::Result<()>,
-) -> Result<(), RelaunchError> {
-    if !flush() {
-        return Err(RelaunchError::Flush);
-    }
-    release_lock();
-    spawn().map_err(RelaunchError::Spawn)
 }
 
 /// Depo işçisinin kuyruğundaki işler bitene kadar (en çok 3 sn) bekler.
@@ -276,6 +232,28 @@ fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
                 warn(format!("yeniden başlatma iptal edildi: {msg}"));
                 with_shell(|sh| sh.show_toast(msg));
             }
+        }
+    });
+}
+
+/// Yalnız hata ayıklama derlemesi: `FLOWY_TEST_RESTART_AFTER_MS` verilmişse o kadar sonra
+/// "Yeniden başlat" yolunu kendisi çalıştırır (yeniden başlatılan süreç yinelemez).
+#[cfg(debug_assertions)]
+fn schedule_test_restart(store: &Store, store_tx: &Sender<StoreJob>) {
+    if flowy_app::restart::parse_restart_pid(std::env::args()).is_some() {
+        return;
+    }
+    let Some(ms) = std::env::var("FLOWY_TEST_RESTART_AFTER_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let (store, store_tx) = (store.clone(), store_tx.clone());
+    slint::Timer::single_shot(Duration::from_millis(ms), move || {
+        match restart_gate(|| flush_store(&store_tx), || save_queue(&store)) {
+            Ok(()) => flowy_app::pages::controller::restart_app(),
+            Err(msg) => warn(format!("sınama yeniden başlatması iptal: {msg}")),
         }
     });
 }
@@ -808,9 +786,9 @@ fn relaunch_software() -> bool {
     // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
     #[cfg(windows)]
     system::release_single_instance();
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id());
     args.push(SOFTWARE_FALLBACK_FLAG.into());
-    std::process::Command::new(exe).args(args).spawn().is_ok()
+    flowy_app::restart::spawn(&exe, args).is_ok()
 }
 
 #[cfg(debug_assertions)]
@@ -854,7 +832,11 @@ fn main() {
     #[cfg(windows)]
     {
         let custom_dir = std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty());
-        if !system::single_instance(custom_dir) {
+        // Yeniden başlatılan süreç "var olan örneği öne getirip çık" yoluna hiç girmez: eski
+        // sürecin bitmesini bekler ve kilidi alır (alamazsa da açılır).
+        if let Some(old_pid) = flowy_app::restart::parse_restart_pid(std::env::args()) {
+            system::handover_after_restart(old_pid, custom_dir);
+        } else if !system::single_instance(custom_dir) {
             return;
         }
     }
@@ -1033,6 +1015,8 @@ fn main() {
     wire_window_buttons(&ui);
     watch_minimized(&ui);
     wire_restart(&ui, store.clone(), store_tx.clone());
+    #[cfg(debug_assertions)]
+    schedule_test_restart(&store, &store_tx);
 
     // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
     // güncelleme) uzasa ya da süreç zorla bitirilse de son kuyruk kaybolmaz.
@@ -1049,7 +1033,7 @@ fn main() {
         system::save_window(&store);
         system::shutdown();
     }
-    on_exit(&store, &store_tx);
+    on_exit(&store);
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));
         if !light && relaunch_software() {
@@ -1062,40 +1046,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn relaunch_releases_the_lock_after_flush_and_before_spawn() {
-        let log = std::cell::RefCell::new(Vec::new());
-        let r = relaunch_sequence(
-            || {
-                log.borrow_mut().push("flush");
-                true
-            },
-            || log.borrow_mut().push("release"),
-            || {
-                log.borrow_mut().push("spawn");
-                Ok(())
-            },
-        );
-        assert!(r.is_ok());
-        assert_eq!(*log.borrow(), ["flush", "release", "spawn"]);
-    }
-
-    #[test]
-    fn relaunch_keeps_the_lock_when_flush_fails() {
-        let mut released = false;
-        let mut spawned = false;
-        let r = relaunch_sequence(
-            || false,
-            || released = true,
-            || {
-                spawned = true;
-                Ok(())
-            },
-        );
-        assert!(matches!(r, Err(RelaunchError::Flush)));
-        assert!(!released && !spawned);
-    }
 
     #[test]
     fn restart_is_aborted_when_the_queue_was_not_saved() {
