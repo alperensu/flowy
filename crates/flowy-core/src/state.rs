@@ -7,6 +7,23 @@ use flowy_store::{CollectionKind, DownloadState};
 use crate::queue::{QueueSource, RepeatMode};
 use crate::sleep::SleepTimer;
 
+/// The queue as saved on exit: current track first, then the upcoming ones in play order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueSnapshot {
+    pub tracks: Vec<Track>,
+    pub source: QueueSource,
+    pub position_ms: u64,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PreloadMode {
+    Off,
+    UrlOnly,
+    #[default]
+    FirstChunk,
+    TwoTracks,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     PlayContext {
@@ -33,6 +50,22 @@ pub enum AppCommand {
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     ClearUpcoming,
+    /// Replies with the user's real queue (during a preview: the saved one), or `None` when
+    /// nothing is queued. Used to save the queue on exit.
+    SnapshotQueue(crossbeam_channel::Sender<Option<QueueSnapshot>>),
+    SetPreload(PreloadMode),
+    /// Deletes the listening statistics and drops the running listen, so it cannot write
+    /// pre-clear listening time back. Replies with the result.
+    ClearStats(crossbeam_channel::Sender<bool>),
+    /// Restores a saved queue (app start): `tracks[start]` becomes current, paused at
+    /// `position_ms` and loaded in the background; nothing plays until `TogglePlay`.
+    /// Ignored when something is already loaded or `start` is out of range.
+    RestoreQueue {
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        position_ms: u64,
+    },
     /// Plays one track as a short preview (playlist import). The first preview saves the
     /// queue, the current track and the position; previews never reach the history or the
     /// listening statistics.
@@ -81,8 +114,14 @@ pub struct NowPlaying {
     pub volume: f32,
     pub liked: bool,
     pub private_session: bool,
+    /// Where the queue came from (album, playlist...); `None` when nothing is queued.
+    /// The UI compares it with the open page to make its play button pause/resume.
+    pub source: Option<QueueSource>,
 }
 
+// `NowPlaying` is the largest variant; events are moved once per change, boxing it would only
+// add an allocation to the most frequent UI update.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
     NowPlaying(NowPlaying),

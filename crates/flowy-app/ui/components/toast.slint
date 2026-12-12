@@ -4,6 +4,12 @@ import { Theme, Motion } from "../theme.slint";
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> shown;
+    // Yeni bildirimde değişir; açık bildirimin yerine gelen bildirimin şeridi doludan başlar.
+    in property <int> serial;
+    property <duration> started;
+    changed serial => {
+        root.started = animation-tick();
+    }
 
     height: 56px;
     width: min(label.preferred-width + 40px, 520px);
@@ -13,7 +19,10 @@ export component Toast inherits Rectangle {
         width: root.width;
         height: 40px;
         opacity: root.shown ? 1 : 0;
-        animate y, opacity { duration: Theme.anim-med; easing: Motion.ease; }
+        animate y { duration: Motion.slow; easing: Motion.spring; }
+        animate opacity { duration: Motion.base; easing: Motion.enter; }
+        transform-scale: root.shown ? 1 : 0.96;
+        animate transform-scale { duration: Motion.slow; easing: Motion.spring; }
         visible: self.opacity > 0.001;
         border-radius: 20px;
         background: #202127f2;
@@ -34,6 +43,18 @@ export component Toast inherits Rectangle {
             color: Theme.text;
             overflow: elide;
             vertical-alignment: center;
+        }
+
+        // Kalan süre şeridi: bildirim kapanana dek (Rust 3 sn sonra gizler) daralır. Süre son
+        // bildirimin geldiği andan ölçülür; yerine yeni bildirim gelince şerit yeniden dolar.
+        if Motion.level > 0 && root.shown: Rectangle {
+            x: 20px;
+            y: parent.height - 3px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.accent;
+            opacity: 0.7;
+            width: (pill.width - 40px) * clamp(1 - (animation-tick() - root.started) / 3000ms, 0, 1);
         }
     }
 }

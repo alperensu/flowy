@@ -674,10 +674,35 @@ impl TrackSource {
         normalize: bool,
         cache: Option<Arc<CacheEntry>>,
     ) -> Result<Self, DecodeError> {
+        Self::open_with_reader(
+            client,
+            stream,
+            rewriter,
+            (dev_rate, dev_ch),
+            start_ms,
+            normalize,
+            cache,
+            None,
+        )
+    }
+
+    /// Like [`TrackSource::open_cached`], starting from an already primed reader (built on the
+    /// same cache entry) when there is one.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_with_reader(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        device: (u32, usize),
+        start_ms: u64,
+        normalize: bool,
+        cache: Option<Arc<CacheEntry>>,
+        reader: Option<RangeReader>,
+    ) -> Result<Self, DecodeError> {
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
-                client, stream, rewriter, dev_rate, dev_ch, start_ms, normalize, cache,
+                client, stream, rewriter, device, start_ms, normalize, cache, reader,
             )
         }))
         .unwrap_or_else(|_| Err(panic_error()))
@@ -688,11 +713,11 @@ impl TrackSource {
         client: reqwest::blocking::Client,
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
-        dev_rate: u32,
-        dev_ch: usize,
+        (dev_rate, dev_ch): (u32, usize),
         start_ms: u64,
         normalize: bool,
         cache: Option<Arc<CacheEntry>>,
+        reader: Option<RangeReader>,
     ) -> Result<Self, DecodeError> {
         let loudness_db = stream.loudness_db;
         // Fragmented MP4 (YouTube DASH) reports only the first fragment: read the total from the
@@ -701,12 +726,18 @@ impl TrackSource {
             (Some(len), br) if br > 0 => Some(len.saturating_mul(8000) / br as u64),
             _ => None,
         };
-        let mut reader = RangeReader::with_cache(
-            client.clone(),
-            stream.clone(),
-            rewriter.clone(),
-            cache.clone(),
-        )?;
+        let mut reader = match reader {
+            Some(reader) => {
+                reader.adopt();
+                reader
+            }
+            None => RangeReader::with_cache(
+                client.clone(),
+                stream.clone(),
+                rewriter.clone(),
+                cache.clone(),
+            )?,
+        };
         let mut head = Vec::new();
         reader.by_ref().take(256 * 1024).read_to_end(&mut head)?;
         reader.seek(SeekFrom::Start(0))?;

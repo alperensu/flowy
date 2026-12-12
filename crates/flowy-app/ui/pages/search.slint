@@ -26,7 +26,7 @@ component SuggestionRow inherits Rectangle {
     height: 40px;
     border-radius: 8px;
     background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
@@ -183,29 +183,46 @@ export component SearchPage inherits Rectangle {
         if !root.typing && SearchState.status == 2: VerticalLayout {
             vertical-stretch: 1;
             spacing: Theme.sp-12;
-            HorizontalLayout {
+            tabs := Rectangle {
+              height: 40px;
+              property <length> sel-x: SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : t3.x;
+              property <length> sel-w: SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : t3.width;
+              // Seçili sekmenin altındaki çizgi seçilen sekmeye kayar.
+              Rectangle {
+                x: tabs.sel-x + 14px;
+                y: 36px;
+                width: max(0px, tabs.sel-w - 28px);
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.accent;
+                animate x, width { duration: Motion.base; easing: Motion.spring; }
+              }
+              HorizontalLayout {
+                y: 0;
+                height: 32px;
                 spacing: Theme.sp-8;
                 alignment: start;
-                Chip {
+                t0 := Chip {
                     text: "Şarkılar " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
                     clicked => { SearchState.tab = 0; }
                 }
-                Chip {
+                t1 := Chip {
                     text: "Sanatçılar " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
                     clicked => { SearchState.tab = 1; }
                 }
-                Chip {
+                t2 := Chip {
                     text: "Albümler " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
                     clicked => { SearchState.tab = 2; }
                 }
-                Chip {
+                t3 := Chip {
                     text: "Listeler " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
                     clicked => { SearchState.tab = 3; }
                 }
+              }
             }
 
             if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {

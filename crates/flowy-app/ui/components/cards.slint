@@ -10,6 +10,12 @@ export component Card inherits Rectangle {
     in property <bool> round-cover: false;
     // Görsel yokken kapak alanında gösterilen ikon (yerel listeler, klasörler).
     in property <image> placeholder-icon;
+    // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
+    in property <bool> play-hint: false;
+    // Listedeki sıra: ilk 12 kart kademeli girer (<0 ya da ≥12: girişsiz).
+    in property <int> order: -1;
+    property <bool> entered: root.order < 0 || root.order >= 12 || Motion.level == 0;
+    init => { root.entered = true; }
     callback clicked;
     // Sağ tık: pencere koordinatları.
     callback context(length, length);
@@ -18,24 +24,29 @@ export component Card inherits Rectangle {
     height: self.width + 52px;
     border-radius: Theme.r-card;
     background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { delay: max(0, root.order) * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }
 
     art := Rectangle {
         x: 8px;
-        y: 8px;
+        // Üzerine gelince 2 px kalkar; girişte hafif büyüyerek yerine oturur.
+        y: ta.has-hover ? 6px : 8px;
+        animate y { duration: Motion.fast; easing: Motion.ease; }
         width: root.width - 16px;
         height: self.width;
         border-radius: root.round-cover ? self.width / 2 : Theme.r-cover-s;
         clip: true;
         background: #ffffff0d;
-        transform-scale: ta.has-hover ? 1.03 : 1.0;
+        transform-scale: !root.entered ? 0.94 : (ta.has-hover ? 1.03 : 1.0);
         drop-shadow-blur: ta.has-hover ? 20px : 0px;
         drop-shadow-offset-y: ta.has-hover ? 8px : 0px;
         drop-shadow-color: #00000070;
-        animate transform-scale, drop-shadow-blur, drop-shadow-offset-y { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+        animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.fast; easing: Motion.ease; }
 
         if root.cover.width == 0 && root.placeholder-icon.width > 0: Image {
             source: root.placeholder-icon;
@@ -50,7 +61,29 @@ export component Card inherits Rectangle {
             height: 100%;
             image-fit: ImageFit.cover;
             opacity: self.source.width > 0 ? 1 : 0;
-            animate opacity { duration: Theme.anim-med; easing: Motion.ease; }
+            animate opacity { duration: Motion.base; easing: Motion.ease; }
+        }
+
+        if root.play-hint: Rectangle {
+            width: 36px;
+            height: 36px;
+            x: parent.width - self.width - 8px;
+            y: ta.has-hover ? parent.height - self.height - 8px : parent.height - self.height + 4px;
+            opacity: ta.has-hover ? 1 : 0;
+            animate y { duration: Motion.base; easing: Motion.spring; }
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            border-radius: 18px;
+            background: Theme.accent;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000080;
+            Image {
+                x: (parent.width - self.width) / 2 + 1px;
+                source: @image-url("../icons/play-fill.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Theme.bg;
+            }
         }
     }
 

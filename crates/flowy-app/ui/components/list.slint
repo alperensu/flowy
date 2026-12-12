@@ -15,7 +15,7 @@ export component ListRow inherits Rectangle {
     height: root.show-cover ? 52px : (root.subtitle != "" ? 48px : 36px);
     border-radius: Theme.r-cover-s + 2px;
     background: root.active ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }

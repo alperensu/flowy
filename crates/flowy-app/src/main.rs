@@ -14,7 +14,10 @@ use flowy_app::bridge::{self, Shell, post, with_shell};
 use flowy_app::images::ImageLoader;
 use flowy_app::meta::Meta;
 use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
-use flowy_app::pages::settings::{CROSSFADE_KEY, NORMALIZE_KEY};
+use flowy_app::pages::settings::{
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, backdrop_value, load_ui_prefs, shell_prefs,
+};
+use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
     AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
@@ -103,11 +106,228 @@ fn shutdown_core() {
     }
 }
 
-/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, sonra (seçildiyse) kurulumu başlat.
-fn on_exit() {
+/// Flowy üst barını pencere hazır olunca (en çok ~3 sn) kurar; kurulamazsa Windows başlık
+/// çubuğu kalır ve içerik eski yerine döner.
+fn schedule_titlebar(weak: slint::Weak<AppWindow>, tries: u32) {
+    let delay = if tries == 0 {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(16)
+    };
+    slint::Timer::single_shot(delay, move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let target = ui.as_weak();
+        let g = ui.global::<Settings>();
+        let result = titlebar::install(
+            ui.window(),
+            titlebar::Layout {
+                bar_h: g.get_tb_h(),
+                btn_w: g.get_tb_btn_w(),
+                btn_h: g.get_tb_btn_h(),
+                gap: g.get_tb_gap(),
+                margin: g.get_tb_margin(),
+            },
+            Box::new(move |s| {
+                if let Some(ui) = target.upgrade() {
+                    let g = ui.global::<Settings>();
+                    g.set_maximized(s.maximized);
+                    g.set_max_hover(s.max_hover);
+                    g.set_max_pressed(s.max_pressed);
+                }
+            }),
+        );
+        match result {
+            Ok(true) => return,
+            Ok(false) if tries < 180 => return schedule_titlebar(weak, tries + 1),
+            Ok(false) => warn("Flowy üst barı için pencere hazır olmadı"),
+            Err(e) => warn(format!("Flowy üst barı kurulamadı: {e}")),
+        }
+        g.set_titlebar(false);
+    });
+}
+
+/// Üst bardaki küçült, büyüt ve kapat düğmeleri. Kapat, sistemin kapatma isteğiyle aynı yoldan
+/// geçer (son kuyruk kaydedilir).
+fn wire_window_buttons(ui: &AppWindow) {
+    let s = ui.global::<AppState>();
+    let w = ui.as_weak();
+    s.on_window_minimize(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let w = ui.as_weak();
+    s.on_window_toggle_maximize(move || {
+        if let Some(ui) = w.upgrade() {
+            titlebar::toggle_maximize(ui.window());
+        }
+    });
+    let w = ui.as_weak();
+    s.on_window_close(move || {
+        if let Some(ui) = w.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+    });
+}
+
+/// Pencerenin simge durumu köprüye bildirilir (görev çubuğu, Win+D ve üst bar düğmesi dahil):
+/// küçültülünce bekleyen efekt geçişleri durur. Windows küçültme ve geri gelişte `Resized` yollar.
+fn watch_minimized(ui: &AppWindow) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        if matches!(event, WindowEvent::Resized(_)) {
+            let weak = weak.clone();
+            // Olay işlenirken Slint özelliklerine dokunulmaz: sonraki turda.
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let minimized = ui
+                    .window()
+                    .with_winit_window(|w| w.is_minimized())
+                    .flatten()
+                    .unwrap_or(false);
+                with_shell(|sh| sh.set_minimized(minimized));
+            });
+        }
+        EventResult::Propagate
+    });
+}
+
+/// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet, sonra
+/// (seçildiyse) kurulumu başlat.
+fn on_exit(store: &Store, store_tx: &Sender<StoreJob>) {
     flowy_app::update::begin_shutdown();
+    // Çekirdek kapanmadan: kuyruğu ancak o verebilir. Kapanışta en iyi çaba: yeniden başlatma
+    // isteği, kuyruk kaydı `wire_restart`ta başarıyla bittikten sonra verilir.
+    if !save_queue(store) {
+        warn("kapanışta son kuyruk kaydedilemedi");
+    }
     shutdown_core();
     flowy_app::update::finish_shutdown();
+    // Ayarlar'dan yeniden başlatma: ayarlar `wire_restart`ta boşaltıldı; kapanış sırasında
+    // eklenen son yazılar da bitmeden yeni süreç açılmaz.
+    if let Some((exe, args)) = flowy_app::pages::controller::take_relaunch() {
+        if !flush_store(store_tx) {
+            warn("yeniden başlatılamadı: ayar kuyruğu zamanında boşalmadı");
+        } else if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
+            warn(format!("yeniden başlatılamadı: {e}"));
+        }
+    }
+}
+
+/// Depo işçisinin kuyruğundaki işler bitene kadar (en çok 3 sn) bekler.
+fn flush_store(store_tx: &Sender<StoreJob>) -> bool {
+    let (tx, rx) = crossbeam_channel::bounded::<()>(1);
+    let job: StoreJob = Box::new(move |_st: &Store| {
+        let _ = tx.send(());
+    });
+    store_tx.send(job).is_ok() && rx.recv_timeout(Duration::from_secs(3)).is_ok()
+}
+
+fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
+    ui.global::<flowy_app::SettingsState>().on_restart(move || {
+        // Bu kısa bekleme sırasında UI yeni ayar yazıları kuyruğa ekleyemez. Başarısız
+        // olursa pencere açık kalır ve kullanıcı bildirimi görür.
+        match restart_gate(|| flush_store(&store_tx), || save_queue(&store)) {
+            Ok(()) => flowy_app::pages::controller::restart_app(),
+            Err(msg) => {
+                warn(format!("yeniden başlatma iptal edildi: {msg}"));
+                with_shell(|sh| sh.show_toast(msg));
+            }
+        }
+    });
+}
+
+const RESTART_SETTINGS_TOAST: &str = "Yeniden başlatılamadı, lütfen Flowy'yi kapatıp açın";
+const RESTART_QUEUE_TOAST: &str = "Yeniden başlatılamadı, sıra kaydedilemedi";
+
+/// Yeniden başlatma yalnız ayar kuyruğu boşaldıktan ve çalma sırası kaydedildikten sonra
+/// sürer; aksi halde yeni süreç eski kayıtla açılabilirdi. Hata, kullanıcıya gösterilecek metindir.
+fn restart_gate(
+    flush_settings: impl FnOnce() -> bool,
+    save_queue: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    if !flush_settings() {
+        return Err(RESTART_SETTINGS_TOAST);
+    }
+    if !save_queue() {
+        return Err(RESTART_QUEUE_TOAST);
+    }
+    Ok(())
+}
+
+/// Çekirdeğin kuyruk yanıtı için en fazla beklenen süre (kapanışta).
+const SNAPSHOT_WAIT: Duration = Duration::from_millis(800);
+
+/// "Açılışta son kuyruğu geri yükle" açıksa çekirdeğin gerçek kuyruğunu (önizleme sırasında
+/// saklanan kuyruğu) yazar, kapalıysa eski kaydı siler. Çekirdek henüz yoksa ya da kuyruk boşsa
+/// var olan kayıt korunur (erken kapanış sağlam kaydı silmez). Çekirdek zamanında yanıt vermezse
+/// ya da yazma başarısızsa `false` döner: kayıt güncel değildir.
+fn save_queue(store: &Store) -> bool {
+    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+        if let Err(e) = store.remove_settings(&[keys::LAST_QUEUE]) {
+            warn(format!("son kuyruk silinemedi: {e:#}"));
+            return false;
+        }
+        return true;
+    }
+    let mut handle = None;
+    with_shell(|sh| handle = sh.handle.clone());
+    let Some(handle) = handle else { return true };
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    handle.send(AppCommand::SnapshotQueue(tx));
+    store_snapshot(store, &rx, SNAPSHOT_WAIT)
+}
+
+/// Çekirdeğin kuyruk yanıtını bekleyip yazar; yanıt gelmezse kayda dokunmaz ve `false` döner.
+fn store_snapshot(
+    store: &Store,
+    rx: &Receiver<Option<flowy_core::QueueSnapshot>>,
+    wait: Duration,
+) -> bool {
+    let snap = match rx.recv_timeout(wait) {
+        Ok(Some(snap)) => snap,
+        Ok(None) => return true,
+        Err(e) => {
+            warn(format!("çekirdek kuyruğu zamanında vermedi: {e}"));
+            return false;
+        }
+    };
+    match store.set(keys::LAST_QUEUE, &bridge::SavedQueue::from_snapshot(snap)) {
+        Ok(()) => true,
+        Err(e) => {
+            warn(format!("son kuyruk kaydedilemedi: {e:#}"));
+            false
+        }
+    }
+}
+
+/// Kaydedilmiş kuyruğu duraklatılmış olarak yükler (demo kipinde yapılmaz).
+fn restore_queue(store: &Store, handle: &ControllerHandle) {
+    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+        return;
+    }
+    // Aşırı büyük kayıt ayrıştırılmaz.
+    if store
+        .setting_len(keys::LAST_QUEUE)
+        .is_none_or(|n| n > bridge::SAVED_QUEUE_MAX_BYTES)
+    {
+        return;
+    }
+    let Some(q) = store.get::<bridge::SavedQueue>(keys::LAST_QUEUE) else {
+        return;
+    };
+    let q = q.sanitized();
+    if q.tracks.is_empty() {
+        return;
+    }
+    handle.send(AppCommand::RestoreQueue {
+        tracks: q.tracks,
+        start: 0,
+        source: flowy_app::pages::settings::source_from_string(&q.source),
+        position_ms: q.position_ms,
+    });
 }
 
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
@@ -295,6 +515,12 @@ fn start_core(
             }));
             handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
             handle.send(AppCommand::SetNormalize(normalize));
+            handle.send(AppCommand::SetPreload(
+                load_ui_prefs(&store).perf.preload_mode(),
+            ));
+            if demo.is_none() {
+                restore_queue(&store, &handle);
+            }
             {
                 let h2 = handle.clone();
                 post_pages(move |p| p.set_handle(h2));
@@ -444,7 +670,8 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
 const DEMO_QUERY_DELAY: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// `--demo-route <sayfa>[:kimlik]` (ekran görüntüsü için gizli bayrak): açılışta o sayfaya
-/// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar.
+/// gider. `search:<sorgu>` aramayı yapar; `palette[:<sorgu>]` hızlı arama paletini açar;
+/// `settings:<kategori no>` ayrıntılı ayar kategorisini, `settings:?<sorgu>` ayar aramasını açar.
 fn apply_demo_route(ui: &AppWindow) {
     use flowy_app::Page;
     // Yalnız geliştirme derlemesinde: dağıtımda gizli bayraklar yok sayılır.
@@ -499,6 +726,17 @@ fn apply_demo_route(ui: &AppWindow) {
                 ui.global::<SearchState>().invoke_submit(q);
             }
         });
+        return;
+    }
+    if page == Page::Settings && !id.is_empty() {
+        // `settings:<kategori no>` ya da `settings:?<arama>`.
+        with_shell(|sh| sh.navigate(page, ""));
+        with_pages(|p| p.route_changed());
+        let st = ui.global::<flowy_app::SettingsState>();
+        match id.strip_prefix('?') {
+            Some(q) => st.invoke_search(q.into()),
+            None => st.set_category(id.parse().unwrap_or(0)),
+        }
         return;
     }
     let id = id.to_string();
@@ -582,12 +820,12 @@ fn main() {
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
-    let transparency: bool = store.get(keys::TRANSPARENCY).unwrap_or(true);
+    let prefs = load_ui_prefs(&store);
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
     } else {
-        Backdrop::parse(&store.get::<String>(keys::BACKDROP).unwrap_or_default())
+        Backdrop::parse(backdrop_value(prefs.perf.backdrop))
     };
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
@@ -623,21 +861,35 @@ fn main() {
 
     let settings = ui.global::<Settings>();
     settings.set_light_mode(light);
-    settings.set_transparency(transparency);
     settings.set_backdrop_active(backdrop != Backdrop::None);
+    apply_ui_prefs(&ui, &prefs);
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
+    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
+        prefs.perf.image_cache.disk_bytes(),
         |res| post(move |sh| sh.on_image(res)),
         |res| post_pages(move |p| p.on_thumb(res)),
     );
     with_shell(|sh| sh.set_images(loader));
 
     let store_tx = spawn_store_worker(store.clone());
+    if prefs.perf.preload && store.get::<bool>(keys::PRELOAD) == Some(false) {
+        persist(&store_tx, keys::PRELOAD, "on");
+    }
     wire_callbacks(&ui, &store_tx);
-    PagesCtl::install(&ui, store_tx.clone(), dirs.images.clone());
+    PagesCtl::install(
+        &ui,
+        store_tx.clone(),
+        dirs.images.clone(),
+        prefs.perf.image_cache.ui_bytes(),
+    );
+    if let Some(dir) = dirs.db.parent() {
+        let dir = dir.to_path_buf();
+        with_pages(|p| p.set_data_dir(dir));
+    }
     with_pages(|p| p.set_thumbs(thumbs));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
@@ -672,10 +924,8 @@ fn main() {
             }))
         });
     }
-    #[cfg(windows)]
-    let store_for_system = store.clone();
     start_core(
-        store,
+        store.clone(),
         volume,
         dirs.ytmusic.clone(),
         media,
@@ -699,8 +949,8 @@ fn main() {
     }
     #[cfg(windows)]
     {
-        system::prepare(dirs.images, &store_for_system, &store_tx);
-        system::restore_window(ui.window(), &store_for_system);
+        system::prepare(dirs.images, &store, &store_tx);
+        system::restore_window(ui.window(), &store);
     }
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
         #[cfg(windows)]
@@ -711,22 +961,100 @@ fn main() {
             warn(format!("pencere zemini uygulanamadı: {e}"));
             if let Some(ui) = sh_ui() {
                 ui.global::<Settings>().set_backdrop_active(false);
+                ui.global::<flowy_app::SettingsState>()
+                    .set_backdrop_failed(true);
             }
         }
     });
 
+    let flowy_bar = titlebar::uses_flowy_bar(store.get::<String>(keys::TITLEBAR).as_deref());
+    ui.global::<flowy_app::SettingsState>()
+        .set_titlebar(if flowy_bar { 0 } else { 1 });
+    if flowy_bar {
+        ui.global::<Settings>().set_titlebar(true);
+        schedule_titlebar(ui.as_weak(), 0);
+    }
+    wire_window_buttons(&ui);
+    watch_minimized(&ui);
+    wire_restart(&ui, store.clone(), store_tx.clone());
+
+    // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
+    // güncelleme) uzasa ya da süreç zorla bitirilse de son kuyruk kaybolmaz.
+    {
+        let store = store.clone();
+        ui.window().on_close_requested(move || {
+            save_queue(&store);
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     let run = ui.run();
     #[cfg(windows)]
     {
-        system::save_window(&store_for_system);
+        system::save_window(&store);
         system::shutdown();
     }
-    on_exit();
+    on_exit(&store, &store_tx);
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));
         if !light && relaunch_software() {
             return;
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_is_aborted_when_the_queue_was_not_saved() {
+        assert_eq!(restart_gate(|| true, || false), Err(RESTART_QUEUE_TOAST));
+        assert_eq!(restart_gate(|| false, || true), Err(RESTART_SETTINGS_TOAST));
+        assert_eq!(restart_gate(|| true, || true), Ok(()));
+    }
+
+    #[test]
+    fn queue_save_is_not_attempted_when_settings_did_not_flush() {
+        let mut saved = false;
+        assert!(
+            restart_gate(
+                || false,
+                || {
+                    saved = true;
+                    true
+                }
+            )
+            .is_err()
+        );
+        assert!(!saved);
+    }
+
+    #[test]
+    fn missing_snapshot_reply_is_a_failed_save_and_keeps_the_old_record() {
+        let store = Store::open_in_memory().unwrap();
+        let old = bridge::SavedQueue {
+            tracks: Vec::new(),
+            source: "single".into(),
+            position_ms: 42,
+        };
+        store.set(keys::LAST_QUEUE, &old).unwrap();
+
+        // The core never answers within the wait.
+        let (_tx, rx) = crossbeam_channel::bounded(1);
+        assert!(!store_snapshot(&store, &rx, Duration::from_millis(10)));
+        // The core is gone.
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        drop(tx);
+        assert!(!store_snapshot(&store, &rx, Duration::from_millis(10)));
+        assert_eq!(store.get::<bridge::SavedQueue>(keys::LAST_QUEUE), Some(old));
+    }
+
+    #[test]
+    fn empty_queue_reply_completes_the_save() {
+        let store = Store::open_in_memory().unwrap();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(None).unwrap();
+        assert!(store_snapshot(&store, &rx, Duration::from_millis(10)));
     }
 }

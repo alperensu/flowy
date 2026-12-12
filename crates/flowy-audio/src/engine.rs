@@ -11,9 +11,9 @@ use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 use crate::cache::{AudioCache, CacheKey};
 use crate::decoder::{DecodeError, TrackSource};
 use crate::gain::volume_curve;
-use crate::mixer::{Mixer, SourceFailure};
+use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::Output;
-use crate::range_reader::shared_client;
+use crate::range_reader::{RangeReader, shared_client};
 
 const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
@@ -49,9 +49,23 @@ pub enum PlayerCommand {
         stream: AudioStream,
         key: Option<CacheKey>,
     },
+    /// Warm a second upcoming track without scheduling it in the mixer.
+    Prime {
+        stream: AudioStream,
+    },
+    /// Like `Prime`, through the disk cache.
+    PrimeCached {
+        stream: AudioStream,
+        key: CacheKey,
+    },
+    ClearPreload,
     Play,
     Pause,
     Seek(u64),
+    SeekTracked {
+        ms: u64,
+        id: u64,
+    },
     SetVolume(f32),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
@@ -73,6 +87,12 @@ pub const DEVICE_ERROR_PREFIX: &str = "audio device unavailable";
 pub enum PlayerEvent {
     State(PlaybackState),
     Position {
+        ms: u64,
+        duration_ms: Option<u64>,
+    },
+    /// The first position after the engine applied a tracked seek.
+    PositionAfterSeek {
+        id: u64,
         ms: u64,
         duration_ms: Option<u64>,
     },
@@ -169,6 +189,15 @@ struct Loaded {
     result: Result<TrackSource, DecodeError>,
 }
 
+struct Priming {
+    token: u64,
+    stream: AudioStream,
+    /// Cache entry the primed reader was built on.
+    key: Option<CacheKey>,
+    ready: bool,
+    reader: Option<RangeReader>,
+}
+
 struct Engine {
     cfg: EngineConfig,
     client: reqwest::blocking::Client,
@@ -176,6 +205,9 @@ struct Engine {
     ev_tx: Sender<PlayerEvent>,
     load_tx: Sender<Loaded>,
     load_rx: Receiver<Loaded>,
+    prime_tx: Sender<(u64, Option<RangeReader>)>,
+    prime_rx: Receiver<(u64, Option<RangeReader>)>,
+    primes: [Option<Priming>; 2],
     out: Option<Output>,
     device_retry_at: Option<Instant>,
     mixer: Mixer<TrackSource>,
@@ -189,6 +221,8 @@ struct Engine {
     loading_current: bool,
     load_autoplay: bool,
     load_start_ms: u64,
+    pending_seek: Option<u64>,
+    crossfade_ms: u32,
     /// Frames written to the ring since the last flush; with `ends` it dates TrackEnded events.
     produced: u64,
     ends: VecDeque<u64>,
@@ -205,6 +239,7 @@ impl Engine {
         out: Output,
     ) -> Self {
         let (load_tx, load_rx) = unbounded();
+        let (prime_tx, prime_rx) = unbounded();
         let mixer = Mixer::new(out.rate, out.channels);
         Engine {
             cfg,
@@ -213,6 +248,9 @@ impl Engine {
             ev_tx,
             load_tx,
             load_rx,
+            prime_tx,
+            prime_rx,
+            primes: Default::default(),
             out: Some(out),
             device_retry_at: None,
             mixer,
@@ -226,6 +264,8 @@ impl Engine {
             loading_current: false,
             load_autoplay: false,
             load_start_ms: 0,
+            pending_seek: None,
+            crossfade_ms: 0,
             produced: 0,
             ends: VecDeque::new(),
             last_position: Instant::now(),
@@ -255,7 +295,14 @@ impl Engine {
                 self.on_loaded(l);
                 idle = false;
             }
+            while let Ok((token, reader)) = self.prime_rx.try_recv() {
+                if let Some(prime) = self.primes.iter_mut().flatten().find(|p| p.token == token) {
+                    prime.ready = true;
+                    prime.reader = reader;
+                }
+            }
             self.check_device();
+            self.prepare_next();
             if self.produce() > 0 {
                 idle = false;
             }
@@ -316,10 +363,11 @@ impl Engine {
         key: Option<CacheKey>,
         start_ms: u64,
         slot: Slot,
+        reader: Option<RangeReader>,
     ) -> u64 {
         self.token_counter += 1;
         let token = self.token_counter;
-        let (rate, ch) = self.dev_format();
+        let device = self.dev_format();
         let (client, rewriter, normalize, tx) = (
             self.client.clone(),
             self.cfg.rewriter.clone(),
@@ -331,8 +379,8 @@ impl Engine {
             e.set_loudness(stream.loudness_db);
         }
         std::thread::spawn(move || {
-            let result = TrackSource::open_cached(
-                client, stream, rewriter, rate, ch, start_ms, normalize, entry,
+            let result = TrackSource::open_with_reader(
+                client, stream, rewriter, device, start_ms, normalize, entry, reader,
             );
             let _ = tx.send(Loaded {
                 token,
@@ -345,16 +393,96 @@ impl Engine {
 
     fn load(&mut self, stream: AudioStream, key: Option<CacheKey>, start_ms: u64, autoplay: bool) {
         self.emit(PlayerEvent::LoadStarted);
+        let reader = self.take_prime(&stream, &key).and_then(|p| p.reader);
         self.mixer.set_current(None);
         self.mixer.set_next(None);
         self.next_token = 0;
+        self.primes[0] = None;
+        self.pending_seek = None;
         self.flush_output();
         self.near_end_sent = false;
         self.loading_current = true;
         self.load_autoplay = autoplay;
         self.load_start_ms = start_ms;
         self.set_buffering(true);
-        self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current);
+        self.current_token = self.spawn_load(stream, key, start_ms, Slot::Current, reader);
+    }
+
+    /// A primed reader of `stream` built on the same cache entry (`key`), if any.
+    fn take_prime(&mut self, stream: &AudioStream, key: &Option<CacheKey>) -> Option<Priming> {
+        self.primes
+            .iter_mut()
+            .find(|prime| {
+                prime
+                    .as_ref()
+                    .is_some_and(|p| p.stream == *stream && p.key == *key)
+            })
+            .and_then(Option::take)
+    }
+
+    fn prime(&mut self, stream: AudioStream, key: Option<CacheKey>, slot: usize) {
+        if let Some(prime) = self.take_prime(&stream, &key) {
+            self.primes[slot] = Some(prime);
+            return;
+        }
+        self.token_counter += 1;
+        let token = self.token_counter;
+        let entry = key
+            .as_ref()
+            .and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(k)));
+        let (client, rewriter, tx, request) = (
+            self.client.clone(),
+            self.cfg.rewriter.clone(),
+            self.prime_tx.clone(),
+            stream.clone(),
+        );
+        std::thread::spawn(move || {
+            let reader = RangeReader::prime(client, request, rewriter, entry).ok();
+            let _ = tx.send((token, reader));
+        });
+        self.primes[slot] = Some(Priming {
+            token,
+            stream,
+            key,
+            ready: false,
+            reader: None,
+        });
+    }
+
+    fn prepare_next(&mut self) {
+        let Some(current) = self.mixer.current() else {
+            return;
+        };
+        // Keep exactly the first chunk warm until audio is needed for the handover.
+        let transition_ms = u64::from(self.crossfade_ms) + 2000;
+        if self.state == PlaybackState::Playing
+            && self.primes[0].as_ref().is_some_and(|p| p.ready)
+            && current
+                .duration_ms()
+                .is_none_or(|d| d.saturating_sub(current.position_ms()) <= transition_ms)
+            && let Some(prime) = self.primes[0].take()
+        {
+            self.next_token = self.spawn_load(prime.stream, prime.key, 0, Slot::Next, prime.reader);
+        }
+    }
+
+    fn clear_preload(&mut self) {
+        self.mixer.set_next(None);
+        self.next_token = 0;
+        self.primes = Default::default();
+    }
+
+    /// Schedules `stream` as the next track: primed first, opened near the handover.
+    fn preload(&mut self, stream: AudioStream, key: Option<CacheKey>) {
+        self.mixer.set_next(None);
+        self.next_token = 0;
+        if self.mixer.current().is_some() || self.loading_current {
+            self.prime(stream, key, 0);
+        } else {
+            self.emit(PlayerEvent::PreloadFailed(
+                "current track already ended".into(),
+            ));
+        }
     }
 
     fn handle(&mut self, cmd: PlayerCommand) {
@@ -370,14 +498,8 @@ impl Engine {
                 start_ms,
                 autoplay,
             } => self.load(stream, Some(key), start_ms, autoplay),
-            PlayerCommand::Preload { stream } => {
-                self.mixer.set_next(None);
-                self.next_token = self.spawn_load(stream, None, 0, Slot::Next);
-            }
-            PlayerCommand::PreloadCached { stream, key } => {
-                self.mixer.set_next(None);
-                self.next_token = self.spawn_load(stream, Some(key), 0, Slot::Next);
-            }
+            PlayerCommand::Preload { stream } => self.preload(stream, None),
+            PlayerCommand::PreloadCached { stream, key } => self.preload(stream, Some(key)),
             PlayerCommand::Prefetch { stream, key } => {
                 let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
                 let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
@@ -387,6 +509,9 @@ impl Engine {
                         let _ = crate::cache::prefetch(client, &stream, rewriter, entry.as_deref());
                     });
             }
+            PlayerCommand::Prime { stream } => self.prime(stream, None, 1),
+            PlayerCommand::PrimeCached { stream, key } => self.prime(stream, Some(key), 1),
+            PlayerCommand::ClearPreload => self.clear_preload(),
             PlayerCommand::Play => {
                 if self.mixer.current().is_some() || self.loading_current {
                     if self.loading_current {
@@ -402,7 +527,8 @@ impl Engine {
                     self.set_state(PlaybackState::Paused);
                 }
             }
-            PlayerCommand::Seek(ms) => self.seek(ms),
+            PlayerCommand::Seek(ms) => self.seek(ms, None),
+            PlayerCommand::SeekTracked { ms, id } => self.seek(ms, Some(id)),
             PlayerCommand::SetVolume(v) => {
                 self.volume = v;
                 if let Some(o) = &self.out {
@@ -411,7 +537,10 @@ impl Engine {
                         .store(volume_curve(v).to_bits(), Ordering::Relaxed);
                 }
             }
-            PlayerCommand::SetCrossfadeMs(ms) => self.mixer.set_crossfade_ms(ms),
+            PlayerCommand::SetCrossfadeMs(ms) => {
+                self.crossfade_ms = ms;
+                self.mixer.set_crossfade_ms(ms);
+            }
             PlayerCommand::SetNormalize(on) => {
                 self.normalize = on;
                 if let Some(s) = self.mixer.current_mut() {
@@ -423,9 +552,9 @@ impl Engine {
             }
             PlayerCommand::Stop => {
                 self.mixer.set_current(None);
-                self.mixer.set_next(None);
+                self.clear_preload();
                 self.current_token = 0;
-                self.next_token = 0;
+                self.pending_seek = None;
                 self.loading_current = false;
                 self.flush_output();
                 self.set_state(PlaybackState::Stopped);
@@ -433,15 +562,17 @@ impl Engine {
         }
     }
 
-    fn seek(&mut self, ms: u64) {
+    fn seek(&mut self, ms: u64, id: Option<u64>) {
         if self.loading_current {
             self.load_start_ms = ms;
+            self.pending_seek = id;
             return;
         }
         if self.mixer.current().is_none() {
             return;
         }
         self.mixer.cancel_crossfade();
+        self.pending_seek = id;
         if let Some(s) = self.mixer.current_mut() {
             s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
         }
@@ -505,7 +636,7 @@ impl Engine {
 
     fn expired(&mut self, at_ms: u64) {
         self.mixer.set_current(None);
-        self.mixer.set_next(None);
+        self.clear_preload();
         self.emit(PlayerEvent::StreamExpired { at_ms });
         self.set_state(PlaybackState::Stopped);
     }
@@ -592,6 +723,17 @@ impl Engine {
         for _ in 0..res.ended {
             self.ends.push_back(self.produced);
         }
+        if preload_missed(
+            &res,
+            self.mixer.current().is_some(),
+            self.next_token != 0 || self.primes[0].is_some(),
+        ) {
+            self.next_token = 0;
+            // Keep a completed chunk available for an ordinary Load after TrackEnded.
+            self.emit(PlayerEvent::PreloadFailed(
+                "next track was not ready at handover".into(),
+            ));
+        }
         match res.failure {
             Some(SourceFailure::Expired { at_ms }) => {
                 let queued_ms = self
@@ -629,7 +771,15 @@ impl Engine {
 
     fn emit_position(&mut self) {
         if let Some((ms, duration_ms)) = self.heard_position() {
-            self.emit(PlayerEvent::Position { ms, duration_ms });
+            let event = match self.pending_seek.take() {
+                Some(id) => PlayerEvent::PositionAfterSeek {
+                    id,
+                    ms,
+                    duration_ms,
+                },
+                None => PlayerEvent::Position { ms, duration_ms },
+            };
+            self.emit(event);
             self.last_position = Instant::now();
             if !self.near_end_sent
                 && let Some(d) = duration_ms
@@ -651,5 +801,45 @@ impl Engine {
         {
             self.emit_position();
         }
+    }
+}
+
+/// The handover found no playable next track: it was still opening (`next_pending`) or it was
+/// open but had no PCM yet (dropped by the mixer). The core then loads the next track normally.
+fn preload_missed(res: &MixResult, has_current: bool, next_pending: bool) -> bool {
+    res.next_unprimed || (res.ended > 0 && !has_current && next_pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unprimed_next_at_the_boundary_is_a_preload_failure() {
+        let res = MixResult {
+            ended: 1,
+            next_unprimed: true,
+            ..MixResult::default()
+        };
+        assert!(preload_missed(&res, false, false));
+    }
+
+    #[test]
+    fn next_still_opening_at_the_boundary_is_a_preload_failure() {
+        let res = MixResult {
+            ended: 1,
+            ..MixResult::default()
+        };
+        assert!(preload_missed(&res, false, true));
+        assert!(!preload_missed(&res, false, false), "nothing queued");
+        assert!(
+            !preload_missed(&res, true, true),
+            "the next track took over"
+        );
+    }
+
+    #[test]
+    fn ordinary_mixing_is_not_a_preload_failure() {
+        assert!(!preload_missed(&MixResult::default(), true, true));
     }
 }

@@ -115,6 +115,8 @@ export global AppState {
     in-out property <Page> page: Page.home;
     in-out property <string> route-id;
     in-out property <bool> can-go-back;
+    // Son yönlendirme geri gidiş mi (sayfa geçişinin yönü).
+    in-out property <bool> nav-back;
 
     // Kenar çubuğu ve kuyruk
     in-out property <[SidebarItem]> pinned;
@@ -131,6 +133,11 @@ export global AppState {
     // Toast
     in-out property <string> toast-text;
     in-out property <bool> toast-shown;
+    // Her yeni bildirimde artar: süre şeridi baştan başlar.
+    in-out property <int> toast-serial;
+
+    // Pencere simge durumunda: kısa efektler iptal edilir (Rust günceller).
+    in-out property <bool> window-minimized;
 
     // Arka uç hazır mı (ses aygıtı açıldı ve denetleyici çalışıyor)
     in-out property <bool> core-ready;
@@ -150,6 +157,10 @@ export global AppState {
     callback queue-move(int, int);
     callback queue-remove(int);
     callback queue-clear();
+    // Flowy üst barı: pencere düğmeleri (büyüt fareyle yerel iletiden de gelir).
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
 }
 
 // --- Sayfalar (Task 8). Rust (pages/controller.rs) yazar. ---
@@ -282,6 +293,9 @@ export global DetailState {
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
     in-out property <bool> local;
     in-out property <bool> can-radio;
+    // Sayfanın kaynağı şu an kuyrukta (çalıyor ya da duraklatılmış): "Çal" düğmesi
+    // duraklat/devam eder.
+    in-out property <bool> source-active;
     callback play-all();
     callback shuffle-all();
     callback radio();
@@ -339,18 +353,80 @@ export global SettingsState {
     in-out property <bool> normalize;
     in-out property <bool> light-mode;
     in-out property <int> backdrop: 0;
+    // Üst bar: 0 Flowy, 1 Windows (yeniden başlatınca).
+    in-out property <int> titlebar: 0;
     in-out property <bool> gl-failed;
+    // Seçili Mica/Acrylic zemini bu oturumda uygulanamadı (düz zemin etkin).
+    in-out property <bool> backdrop-failed;
     in-out property <bool> restart-needed;
     in-out property <bool> private-session;
     in-out property <bool> search-personalize: true;
     in-out property <int> sleep: 0;
     in-out property <string> cache-text: "Hesaplanıyor…";
     in-out property <string> version;
+    // Performans hazır ayarı: 0 Pil dostu, 1 Dengeli, 2 Akıcı, 3 Özel (alt ayarlardan türetilir).
+    in-out property <int> preset: 1;
+    // Hazır ayar kartlarındaki ölçülmüş bellek etiketleri (boşsa gösterilmez).
+    in-out property <[string]> preset-memory: ["", "", "", ""];
+    // Kayıtlı hareket seviyesi (etkin seviye `Settings.motion-level`).
+    in-out property <int> motion-level: 2;
+    in-out property <bool> motion-system: true;
+    // Windows "animasyonları göster" açık mı.
+    in-out property <bool> system-animations: true;
+    in-out property <bool> cover-bg: true;
+    // 0 küçük, 1 orta, 2 büyük
+    in-out property <int> image-cache: 1;
+    // 0 kapaktan, 1.. hazır renk (prefs::ACCENT_PALETTE)
+    in-out property <int> accent: 0;
+    in-out property <[color]> accent-palette: [#e6b980, #e89a8c, #d79cc4, #a8a6ee, #86bfe0, #8fcba6];
+    // TEXT_SCALES dizini (90/100/110/120)
+    in-out property <int> text-scale: 1;
+    in-out property <int> cover-round: 1;
+    in-out property <bool> restore-queue: true;
+    in-out property <bool> pause-on-mute;
+    // VOLUME_STEPS dizini (2/5/10)
+    in-out property <int> volume-step: 1;
+    in-out property <bool> stats: true;
+    in-out property <string> data-dir;
+    // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
+    in-out property <int> category: 0;
+    // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
+    in-out property <string> query;
+    in-out property <bool> searching;
+    in-out property <string> hits: "|";
+    in-out property <int> hit-count;
+    // Aramada ilk eşleşen ayar (vurgulanır).
+    in-out property <string> first-hit;
+    // Kimliği verilen ayar satırı görünsün mü: arama varsa eşleşenler, yoksa seçili kategori.
+    public pure function shown(id: string, cat: int) -> bool {
+        return !self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits;
+    }
+    callback set-preset(int);
+    callback set-motion-level(int);
+    callback set-motion-system(bool);
+    callback set-cover-bg(bool);
+    callback set-image-cache(int);
+    callback set-accent(int);
+    callback set-text-scale(int);
+    callback set-compact(bool);
+    callback set-cover-round(int);
+    callback set-restore-queue(bool);
+    callback set-pause-on-mute(bool);
+    callback set-volume-step(int);
+    callback set-stats(bool);
+    callback clear-stats();
+    callback open-data-folder();
+    callback reset-settings();
+    callback search(string);
     callback crossfade-moved(float);
     callback crossfade-released(float);
     callback set-normalize(bool);
     callback set-transparency(bool);
     callback set-backdrop(int);
+    callback set-titlebar(int);
+    // Sıradaki şarkıyı önceden hazırla (ne kadarının hazırlanacağını hazır ayar seçer).
+    in-out property <bool> preload: true;
+    callback set-preload(bool);
     callback set-light-mode(bool);
     callback reset-gl();
     callback restart();

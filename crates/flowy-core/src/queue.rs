@@ -166,19 +166,22 @@ impl Queue {
 
     /// Track that `next()` would return, without advancing.
     pub fn peek_next(&self) -> Option<Track> {
+        self.peek_ahead(0)
+    }
+
+    /// Zero-based lookahead in playback order, including repeat and manual entries.
+    pub(crate) fn peek_ahead(&self, offset: usize) -> Option<Track> {
         if self.repeat == RepeatMode::One && self.cur.is_some() {
             return self.cur.clone();
         }
-        if let Some(t) = self.manual.front() {
+        if let Some(t) = self.manual.get(offset) {
             return Some(t.clone());
         }
-        if let Some(&i) = self.order.get(self.next_ctx) {
-            return Some(self.tracks[i].clone());
+        let mut pos = self.next_ctx + offset - self.manual.len();
+        if self.repeat == RepeatMode::All && !self.order.is_empty() {
+            pos %= self.order.len();
         }
-        if self.repeat == RepeatMode::All {
-            return self.order.first().map(|&i| self.tracks[i].clone());
-        }
-        None
+        self.order.get(pos).map(|&i| self.tracks[i].clone())
     }
 
     #[allow(clippy::should_implement_trait)]

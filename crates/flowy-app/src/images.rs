@@ -152,7 +152,7 @@ fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     Cover,
-    Background,
+    Background(u32),
 }
 
 struct Job {
@@ -180,6 +180,7 @@ impl ImageLoader {
     /// Aynı önbelleği paylaşan küçük resim yükleyicisi de döner.
     pub fn spawn(
         dir: PathBuf,
+        disk_limit: u64,
         on_done: impl Fn(ImageResult) + Send + 'static,
         on_thumb: impl Fn(ThumbResult) + Send + Sync + 'static,
     ) -> (ImageLoader, ThumbLoader) {
@@ -190,7 +191,7 @@ impl ImageLoader {
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
-                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT));
+                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(disk_limit));
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
                     let (cache, trx, tgen, on_thumb) =
@@ -324,13 +325,13 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
         for job in std::iter::once(first).chain(rx.try_iter()) {
             match job.kind {
                 ImageKind::Cover => cover = Some(job),
-                ImageKind::Background => bg = Some(job),
+                ImageKind::Background(_) => bg = Some(job),
             }
         }
         for job in [cover, bg].into_iter().flatten() {
             let res = match job.kind {
                 ImageKind::Cover => cache.get_or_fetch(&job.url, COVER_PX),
-                ImageKind::Background => cache.blurred_background(&job.url),
+                ImageKind::Background(px) => cache.blurred_background_at(&job.url, px),
             };
             let (buffer, accent) = match res {
                 Ok(img) => {
@@ -339,7 +340,7 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
                     } else {
                         DEFAULT_ACCENT
                     };
-                    let buffer = if job.kind == ImageKind::Background {
+                    let buffer = if matches!(job.kind, ImageKind::Background(_)) {
                         let mut px = img.as_raw().clone();
                         normalize_background(&mut px);
                         SharedPixelBuffer::clone_from_slice(&px, img.width(), img.height())

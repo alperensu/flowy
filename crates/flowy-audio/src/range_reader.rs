@@ -297,7 +297,7 @@ impl Shared {
                     "range request cancelled or timed out".into(),
                 ));
             }
-            match self.fetch_once(start, end_inclusive) {
+            match self.fetch_once(start, end_inclusive, false) {
                 Err(RangeError::Expired) => return Err(RangeError::Expired),
                 Err(RangeError::Http(c)) if c < 500 => return Err(RangeError::Http(c)),
                 Err(e @ RangeError::Protocol(_)) if e.to_string().contains("untrusted") => {
@@ -313,7 +313,12 @@ impl Shared {
         }
     }
 
-    fn fetch_once(&self, start: u64, end_inclusive: u64) -> Result<Fetched, RangeError> {
+    fn fetch_once(
+        &self,
+        start: u64,
+        end_inclusive: u64,
+        range_only: bool,
+    ) -> Result<Fetched, RangeError> {
         if let Some(full) = self.full.lock().unwrap().clone() {
             let s = (start as usize).min(full.len());
             let e = (end_inclusive as usize + 1).min(full.len());
@@ -358,6 +363,11 @@ impl Shared {
         }
         if !matches!(status, 200 | 206 | 416) {
             return Err(RangeError::Http(status));
+        }
+        if range_only && status != 206 {
+            return Err(RangeError::Protocol(
+                "prefetch requires a partial response".into(),
+            ));
         }
 
         // Remember the failover host for later tracks. Only the failover host, never a redirect
@@ -454,7 +464,7 @@ impl RangeReader {
         stream: AudioStream,
         rewriter: Arc<dyn UrlRewriter>,
     ) -> io::Result<RangeReader> {
-        Self::with_cache(client, stream, rewriter, None)
+        Self::open(client, stream, rewriter, None, false)
     }
 
     /// Like [`RangeReader::new`], backed by a disk cache entry: held chunks never touch the
@@ -466,6 +476,27 @@ impl RangeReader {
         rewriter: Arc<dyn UrlRewriter>,
         cache: Option<Arc<CacheEntry>>,
     ) -> io::Result<RangeReader> {
+        Self::open(client, stream, rewriter, cache, false)
+    }
+
+    /// Warms only the first range, leaving decoding and read-ahead for playback. A first chunk
+    /// already held by the disk cache entry is not fetched again.
+    pub(crate) fn prime(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        cache: Option<Arc<CacheEntry>>,
+    ) -> io::Result<Self> {
+        Self::open(client, stream, rewriter, cache, true)
+    }
+
+    fn open(
+        client: reqwest::blocking::Client,
+        stream: AudioStream,
+        rewriter: Arc<dyn UrlRewriter>,
+        cache: Option<Arc<CacheEntry>>,
+        prime: bool,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared::new(client, &stream, rewriter));
         let (tx, rx) = unbounded();
         let mut ready = HashMap::new();
@@ -476,10 +507,23 @@ impl RangeReader {
             Some(n) if n > MAX_STREAM_LEN => {
                 return Err(RangeError::Protocol("stream too large".into()).into());
             }
-            Some(n) => n,
+            Some(n) => {
+                let held = cache
+                    .as_ref()
+                    .is_some_and(|c| c.total() == Some(n) && c.has_chunk(0));
+                if prime && n > 0 && !held {
+                    let first = shared.fetch_once(0, (n - 1).min(CHUNK - 1), true)?;
+                    ready.insert(0, first.data);
+                }
+                n
+            }
             None => {
                 // Unknown size: the first Range response tells us the total length.
-                let f = shared.fetch(0, CHUNK - 1, std::time::Instant::now() + DEFAULT_WAIT)?;
+                let f = if prime {
+                    shared.fetch_once(0, CHUNK - 1, true)?
+                } else {
+                    shared.fetch(0, CHUNK - 1, std::time::Instant::now() + DEFAULT_WAIT)?
+                };
                 let total = f.total.ok_or_else(|| {
                     io::Error::from(RangeError::Protocol("unknown content length".into()))
                 })?;
@@ -510,10 +554,20 @@ impl RangeReader {
             {
                 let _ = entry.write_chunk(0, data);
             }
-            r.start_fill(&entry);
+            // A primed reader holds only the first chunk until playback adopts it.
+            if !prime {
+                r.start_fill(&entry);
+            }
             r.cache = Some(entry);
         }
         Ok(r)
+    }
+
+    /// Starts the background cache fill of a primed reader once playback adopts it.
+    pub(crate) fn adopt(&self) {
+        if let Some(entry) = &self.cache {
+            self.start_fill(entry);
+        }
     }
 
     /// Completes the cache file in the background (one chunk at a time, after the start of

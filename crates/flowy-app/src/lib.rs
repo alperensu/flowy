@@ -6,7 +6,10 @@ pub mod backend;
 pub mod bridge;
 pub mod images;
 pub mod meta;
+pub mod motion;
 pub mod pages;
+pub mod prefs;
+pub mod titlebar;
 pub mod update;
 pub mod window;
 
@@ -30,6 +33,59 @@ pub mod keys {
     pub const TRAY_NOTICE_SHOWN: &str = "ui.tray_notice_shown";
     /// `window::WindowState` (JSON): son pencere konumu, boyutu ve büyütülmüş durumu.
     pub const WINDOW_STATE: &str = "ui.window_state";
+    /// `u8` 0..=3: kayıtlı hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli).
+    pub const MOTION_LEVEL: &str = "motion.level";
+    /// `bool`, varsayılan açık: Windows "animasyonları göster" kapalıysa en çok "Sade".
+    pub const MOTION_FOLLOW_SYSTEM: &str = "motion.follow_system";
+    /// `bool`, varsayılan açık: çalan şarkının kapağından bulanık pencere zemini.
+    pub const COVER_BACKGROUND: &str = "ui.cover_background";
+    /// `"small" | "medium" | "large"` (`prefs::ImageCacheSize`).
+    pub const IMAGE_CACHE: &str = "cache.images";
+    /// `"cover"` ya da `"#rrggbb"` (`prefs::ACCENT_PALETTE`).
+    pub const ACCENT: &str = "appearance.accent";
+    /// `u32` yüzde: 90, 100, 110, 120.
+    pub const TEXT_SCALE: &str = "appearance.text_scale";
+    /// `bool`: sıkı yoğunluk.
+    pub const COMPACT: &str = "appearance.compact";
+    /// `u8` 0..=2: kapak köşeleri (keskin, yumuşak, yuvarlak).
+    pub const COVER_ROUND: &str = "appearance.cover_round";
+    /// `"flowy" | "windows"`, varsayılan Flowy üst barı; yeniden başlatınca uygulanır.
+    pub const TITLEBAR: &str = "appearance.titlebar";
+    /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
+    pub const RESTORE_QUEUE: &str = "player.restore_queue";
+    /// Son kuyruk (JSON, `bridge::SavedQueue`); kapanışta yazılır.
+    pub const LAST_QUEUE: &str = "player.last_queue";
+    /// `"on" | "off"`, varsayılan açık. Önceki sürümde bool olarak kaydedilirdi.
+    pub const PRELOAD: &str = "player.preload";
+    /// `bool`: sessize alınca duraklat, ses açılınca devam et.
+    pub const PAUSE_ON_MUTE: &str = "player.pause_on_mute";
+    /// `u32` yüzde: 2, 5, 10 (ses kaydırıcısında ok tuşu adımı).
+    pub const VOLUME_STEP: &str = "player.volume_step";
+
+    /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
+    /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
+    pub const RESETTABLE: &[&str] = &[
+        LIGHT_MODE,
+        TRANSPARENCY,
+        BACKDROP,
+        MOTION_LEVEL,
+        MOTION_FOLLOW_SYSTEM,
+        COVER_BACKGROUND,
+        IMAGE_CACHE,
+        ACCENT,
+        TEXT_SCALE,
+        COMPACT,
+        COVER_ROUND,
+        TITLEBAR,
+        PRELOAD,
+        RESTORE_QUEUE,
+        PAUSE_ON_MUTE,
+        VOLUME_STEP,
+        crate::pages::settings::CROSSFADE_KEY,
+        crate::pages::settings::NORMALIZE_KEY,
+        flowy_core::SEARCH_PERSONALIZE_KEY,
+        flowy_store::STATS_ENABLED_KEY,
+    ];
 }
 
 /// `Store` iş parçacığında sırayla çalışan iş.

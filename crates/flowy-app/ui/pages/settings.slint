@@ -3,10 +3,10 @@ import { SettingsState, AppState, UpdateState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
-import { PageTitle, Chip, SectionTitle } from "../components/page_parts.slint";
+import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 
-// Aç/kapa anahtarı.
+// Aç/kapa anahtarı. Top yaya benzer ama taşmayan eğriyle oturur.
 component Toggle inherits Rectangle {
     in property <bool> on;
     in property <string> label;
@@ -15,7 +15,7 @@ component Toggle inherits Rectangle {
     height: 22px;
     border-radius: 11px;
     background: root.on ? Theme.accent : #ffffff24;
-    animate background { duration: Theme.anim-fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
     accessible-checkable: true;
@@ -23,11 +23,12 @@ component Toggle inherits Rectangle {
     accessible-action-default => { root.toggled(!root.on); }
     Rectangle {
         x: root.on ? root.width - self.width - 3px : 3px;
-        animate x { duration: Theme.anim-fast; easing: Motion.ease; }
+        animate x { duration: Motion.base; easing: Motion.spring; }
         width: 16px;
         height: 16px;
         border-radius: 8px;
         background: root.on ? Theme.bg : Theme.text;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
     }
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -40,17 +41,49 @@ component Toggle inherits Rectangle {
     }
 }
 
-// Ayar satırı: solda ad + açıklama, sağda denetim (çocuk).
-component Row inherits HorizontalLayout {
+// Ayar satırı: solda ad + açıklama, sağda denetim (çocuk). Denetim satırın yarısından genişse
+// açıklamanın altına iner (dar pencere). Aramada ilk eşleşen satır vurgulanır.
+component Row inherits Rectangle {
+    in property <string> sid;
     in property <string> label;
     in property <string> hint;
-    spacing: Theme.sp-16;
-    padding-top: Theme.sp-12;
-    padding-bottom: Theme.sp-12;
-    VerticalLayout {
-        alignment: center;
+    // Aramada satırın üstünde kategori adı.
+    in property <string> eyebrow;
+    property <length> pad: 16px;
+    property <length> vpad: 14px;
+    property <length> ctl-w: ctl.preferred-width;
+    property <length> ctl-h: ctl.preferred-height;
+    property <bool> stack: root.ctl-w > (root.width - 2 * root.pad) * 0.5;
+    property <length> text-w: root.stack || root.ctl-w == 0 ? root.width - 2 * root.pad : root.width - 2 * root.pad - root.ctl-w - 20px;
+    property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
+    // Kategori değişince satırlar yeniden kurulur: sağdan kısa bir kayma ve belirme ile gelir
+    // (Hareket kapalıyken anında).
+    property <bool> entered: Motion.level == 0;
+    property <length> slide: root.entered ? 0px : 14px;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Motion.base; easing: Motion.enter; }
+    animate slide { duration: Motion.base; easing: Motion.spring; }
+
+    height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
+    border-radius: 10px;
+    background: root.hit ? Theme.accent.with-alpha(0.08) : #ffffff08;
+    border-width: 1px;
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : #ffffff0d;
+    animate background, border-color { duration: Motion.base; easing: Motion.ease; }
+
+    txt := VerticalLayout {
+        x: root.pad + root.slide;
+        y: root.stack ? root.vpad : (root.height - self.height) / 2;
+        width: root.text-w;
+        height: self.preferred-height;
         spacing: 2px;
-        horizontal-stretch: 1;
+        if root.eyebrow != "": Text {
+            text: root.eyebrow;
+            font-size: Theme.fs-12;
+            font-weight: 600;
+            color: Theme.accent;
+        }
         Text {
             text: root.label;
             font-size: Theme.fs-13;
@@ -65,34 +98,208 @@ component Row inherits HorizontalLayout {
             wrap: word-wrap;
         }
     }
-    @children
+
+    ctl := HorizontalLayout {
+        x: (root.stack ? root.pad : root.width - root.pad - self.width) + root.slide;
+        y: root.stack ? root.vpad + txt.height + 12px : (root.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.sp-4;
+        @children
+    }
 }
 
-component Section inherits VerticalLayout {
+// Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
+
+// Hazır ayar kartı: küçük canlı önizleme, ad, açıklama, ölçülmüş bellek etiketi.
+component PresetCard inherits Rectangle {
+    in property <int> index;
     in property <string> title;
-    spacing: Theme.sp-4;
-    padding-bottom: Theme.sp-16;
-    SectionTitle {
-        text: root.title;
-    }
-    Rectangle {
-        border-radius: Theme.r-card;
-        background: #ffffff08;
-        border-width: 1px;
-        border-color: #ffffff10;
-        VerticalLayout {
-            padding-left: Theme.sp-16;
-            padding-right: Theme.sp-16;
-            padding-top: Theme.sp-4;
-            padding-bottom: Theme.sp-4;
-            @children
+    in property <string> desc;
+    in property <string> detail;
+    in property <string> memory;
+    in property <bool> selected;
+    // Önizlemenin hareket seviyesi (kartın kendi düzeyi; "Özel" için kayıtlı seviye).
+    in property <int> level;
+    in property <bool> glass;
+    callback clicked;
+
+    property <bool> hot: ta.has-hover || kf.has-focus;
+    // Önizleme yalnız kartın üzerine gelinince (ya da klavye odağında) ve hareket açıkken oynar:
+    // Ayarlar sayfası açık dururken sürekli yeniden çizim olmaz.
+    property <bool> live: root.hot && Motion.level > 0 && root.level > 0;
+    property <float> t: root.live ? animation-tick() / 1ms : 0;
+    property <float> speed: root.level >= 3 ? 0.0052 : root.level == 2 ? 0.0034 : 0.0022;
+
+    min-height: 172px;
+    // Kartlar eşit genişlikte: tercih edilen genişlik metinden gelmesin.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 14px;
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? #ffffff0f : #ffffff08);
+    border-width: root.selected ? 1.5px : 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? #ffffff26 : #ffffff12);
+    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    drop-shadow-blur: root.hot ? 18px : 0px;
+    drop-shadow-offset-y: root.hot ? 6px : 0px;
+    drop-shadow-color: #00000055;
+    animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.base; easing: Motion.ease; }
+    accessible-role: radio-button;
+    accessible-label: root.title + ", " + root.desc;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    VerticalLayout {
+        padding: Theme.sp-12;
+        padding-bottom: Theme.sp-16;
+        spacing: Theme.sp-8;
+
+        // Önizleme: küçük pencere; zemin, üç çubuk ve bir nokta hazır ayarın havasını gösterir.
+        preview := Rectangle {
+            height: 58px;
+            border-radius: 9px;
+            clip: true;
+            background: root.glass ? @linear-gradient(135deg, Theme.accent.with-alpha(0.22) 0%, #ffffff0a 55%, #ffffff05 100%) : #ffffff0a;
+            border-width: 1px;
+            border-color: #ffffff10;
+
+            if root.level >= 3: Rectangle {
+                width: 70px;
+                height: 70px;
+                x: parent.width - 52px + 6px * sin(root.t * root.speed * 0.6 * 1rad);
+                y: -26px;
+                border-radius: 35px;
+                background: @radial-gradient(circle, Theme.accent.with-alpha(0.45) 0%, transparent 70%);
+            }
+
+            for i in 3: Rectangle {
+                property <float> wave: root.level == 0 ? 0.5 : 0.5 + 0.5 * sin((root.t * root.speed + i * 1.9) * 1rad);
+                x: 12px + i * 8px;
+                width: 4px;
+                height: 8px + 18px * self.wave;
+                y: parent.height - 12px - self.height;
+                border-radius: 2px;
+                background: root.selected ? Theme.accent : Theme.text-2;
+            }
+
+            // Kayan kart: seviye yükseldikçe daha uzun ve yumuşak yol alır.
+            Rectangle {
+                property <float> p: root.level == 0 ? 0 : 0.5 + 0.5 * sin(root.t * root.speed * 1rad);
+                x: 46px + (parent.width - 46px - 12px - self.width) * self.p;
+                y: (parent.height - self.height) / 2;
+                width: 30px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.level == 0 ? #ffffff1c : #ffffff2e;
+                border-width: 1px;
+                border-color: #ffffff22;
+                drop-shadow-blur: root.level >= 2 ? 8px : 0px;
+                drop-shadow-color: #00000050;
+            }
         }
+
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            Text {
+                text: root.title;
+                font-family: Theme.font-display;
+                font-size: Theme.fs-15;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            // Seçim işareti.
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 8px;
+                border-width: root.selected ? 0px : 1.5px;
+                border-color: #ffffff40;
+                background: root.selected ? Theme.accent : transparent;
+                animate background { duration: Motion.fast; easing: Motion.ease; }
+                Rectangle {
+                    width: root.selected ? 6px : 0px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Theme.bg;
+                    animate width { duration: Motion.base; easing: Motion.spring; }
+                }
+            }
+        }
+        Text {
+            text: root.desc;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.detail;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if root.memory != "": Text {
+            text: root.memory;
+            font-size: Theme.fs-12;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    kf := KeyFocus {
+        radius: 14px;
+        activate => { root.clicked(); }
     }
 }
 
-component Divider inherits Rectangle {
-    height: 1px;
-    background: #ffffff10;
+// Sol kategori listesinin öğesi.
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    callback step(int);
+    height: 36px;
+    border-radius: 8px;
+    background: root.selected ? #ffffff14 : (ta.has-hover ? #ffffff0a : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        x: 14px;
+        width: parent.width - 20px;
+        text: root.text;
+        font-size: Theme.fs-13;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected ? Theme.text : Theme.text-2;
+        animate color { duration: Motion.fast; easing: Motion.ease; }
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    KeyFocus {
+        radius: 8px;
+        arrows: true;
+        activate => { root.clicked(); }
+        step(d) => { root.step(d); }
+    }
 }
 
 export component SettingsPage inherits Rectangle {
@@ -104,8 +311,40 @@ export component SettingsPage inherits Rectangle {
             else { login-button.take-focus(); }
         }
     }
+    property <bool> searching: SettingsState.searching;
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "Gizlilik", "Güncellemeler", "Gelişmiş", "Hakkında"];
+    property <[string]> cat-desc: [
+        "Renk, saydamlık, yazı ve yoğunluk.",
+        "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
+        "Şarkılar arası geçiş, kuyruk ve uyku zamanlayıcısı.",
+        "Ses düzeyi davranışı.",
+        "Kapak görsellerinin diskte ve bellekte tuttuğu yer.",
+        "Geçmiş, istatistik ve kişiselleştirme.",
+        "Yeni sürümler.",
+        "Çizim, veri klasörü ve sıfırlama.",
+        "Sürüm ve lisans.",
+    ];
+    // Aramada satırın üstündeki kategori adı.
+    function eyebrow(cat: int) -> string {
+        return root.searching ? root.cats[cat] : "";
+    }
+    function go-category(i: int) {
+        SettingsState.category = max(0, min(root.cats.length - 1, i));
+    }
 
-    Flickable {
+    // Arama sonucu görünür alanın dışında kaldıysa sonuçların başına kaydırılır.
+    property <string> first-hit: SettingsState.first-hit;
+    changed first-hit => {
+        if root.searching && root.first-hit != "" {
+            // Sonuç başlığı + ilk satırın kabaca yüksekliği.
+            let top = content.absolute-position.y - col.absolute-position.y;
+            if top < -fl.content-y || top + 120px > fl.height - fl.content-y {
+                fl.content-y = -max(0px, min(top - Theme.sp-16, col.preferred-height - fl.height));
+            }
+        }
+    }
+
+    fl := Flickable {
         content-height: col.preferred-height;
 
         col := VerticalLayout {
@@ -119,8 +358,16 @@ export component SettingsPage inherits Rectangle {
                 text: "Ayarlar";
             }
 
-            Section {
-                title: "Hesap";
+            // --- Hesap ---
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Hesap";
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
                 Row {
                     label: "YouTube Music";
                     hint: AccountState.signing-out ? "Oturum kapatılıyor…" :
@@ -167,7 +414,6 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
-                if AccountState.signed-in && !AccountState.signing-out: Divider { }
                 Row {
                     visible: AccountState.signed-in && !AccountState.signing-out;
                     label: "Kitaplıktan aktar";
@@ -212,101 +458,629 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Section {
-                title: "Ses";
-                Row {
-                    label: "Geçiş (crossfade)";
-                    hint: "Şarkılar arasında yumuşak geçiş süresi.";
-                    HorizontalLayout {
-                        spacing: Theme.sp-12;
-                        width: root.narrow ? 180px : 260px;
-                        // Değer solda: 0'da "Kapalı" kaydırıcıdan önce okunur.
-                        Text {
-                            width: 48px;
-                            text: SettingsState.crossfade-text;
-                            font-size: Theme.fs-13;
-                            color: Theme.text-2;
-                            horizontal-alignment: left;
-                            vertical-alignment: center;
-                        }
-                        Slider {
-                            y: (parent.height - self.height) / 2;
-                            value: SettingsState.crossfade / 12;
-                            label: "Geçiş süresi";
-                            always-knob: true;
-                            key-step: 1 / 12;
-                            moved(v) => { SettingsState.crossfade-moved(v * 12); }
-                            released(v) => { SettingsState.crossfade-released(v * 12); }
-                        }
-                    }
+            // --- Performans hazır ayarları ---
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Performans";
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
                 }
-                Divider { }
-                Row {
-                    label: "Ses düzeyini eşitle";
-                    hint: "Şarkılar arasındaki ses yüksekliği farkını azaltır.";
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        label: "Ses düzeyini eşitle";
-                        on: SettingsState.normalize;
-                        toggled(v) => { SettingsState.set-normalize(v); }
-                    }
+                Text {
+                    text: "Bir hazır ayar seç; ayrıntılı ayarlardan birini değiştirirsen seçim kendiliğinden Özel olur.";
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
                 }
-                Divider { }
-                Row {
-                    label: "Ses kalitesi";
-                    hint: "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış.";
-                    Text {
-                        text: "Otomatik";
-                        font-size: Theme.fs-13;
-                        color: Theme.text-2;
-                        vertical-alignment: center;
+            }
+
+            presets := GridLayout {
+                spacing: Theme.sp-12;
+                PresetCard {
+                    row: 0;
+                    col: 0;
+                    index: 0;
+                    title: "Pil dostu";
+                    desc: "En az pil ve bellek.";
+                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkının yalnız adresi hazırlanır.";
+                    memory: SettingsState.preset-memory[0];
+                    selected: SettingsState.preset == 0;
+                    level: 0;
+                    glass: false;
+                    clicked => { SettingsState.set-preset(0); }
+                }
+                PresetCard {
+                    row: 0;
+                    col: 1;
+                    index: 1;
+                    title: "Dengeli";
+                    desc: "Çoğu bilgisayar için.";
+                    detail: "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.";
+                    memory: SettingsState.preset-memory[1];
+                    selected: SettingsState.preset == 1;
+                    level: 2;
+                    glass: true;
+                    clicked => { SettingsState.set-preset(1); }
+                }
+                PresetCard {
+                    row: root.narrow ? 1 : 0;
+                    col: root.narrow ? 0 : 2;
+                    index: 2;
+                    title: "Akıcı";
+                    desc: "Güçlü bilgisayarlar için, en canlı görünüm.";
+                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki iki şarkı önceden hazırlanır.";
+                    memory: SettingsState.preset-memory[2];
+                    selected: SettingsState.preset == 2;
+                    level: 3;
+                    glass: true;
+                    clicked => { SettingsState.set-preset(2); }
+                }
+                PresetCard {
+                    row: root.narrow ? 1 : 0;
+                    col: root.narrow ? 1 : 3;
+                    index: 3;
+                    title: "Özel";
+                    desc: "Kendi seçimlerin.";
+                    detail: SettingsState.preset == 3 ? "Ayrıntılı ayarlardaki seçimlerin geçerli." : "Ayrıntılı ayarlardan istediğini değiştir.";
+                    memory: SettingsState.preset-memory[3];
+                    selected: SettingsState.preset == 3;
+                    level: SettingsState.motion-level;
+                    glass: Settings.transparency;
+                    clicked => { SettingsState.set-preset(3); }
+                }
+            }
+
+            Rectangle { height: Theme.sp-8; }
+
+            // --- Ayrıntılı ayarlar ---
+            HorizontalLayout {
+                spacing: Theme.sp-16;
+                Text {
+                    text: "Ayrıntılı ayarlar";
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                // Esc aramayı temizler; boşken üst öğeye geçer.
+                FocusScope {
+                    width: root.narrow ? 220px : 300px;
+                    height: search.height;
+                    capture-key-pressed(e) => {
+                        if e.text == Key.Escape && SettingsState.query != "" {
+                            SettingsState.query = "";
+                            SettingsState.search("");
+                            return accept;
+                        }
+                        reject
+                    }
+                    search := TextField {
+                        width: parent.width;
+                        height: 40px;
+                        icon: @image-url("../icons/search.svg");
+                        placeholder: "Ayar ara";
+                        text <=> SettingsState.query;
+                        edited(t) => { SettingsState.search(t); }
                     }
                 }
             }
 
-            Section {
-                title: "Görünüm";
-                Row {
-                    label: "Saydamlık efektleri";
-                    hint: "Kenar çubuğu ve çalar çubuğunda buzlu cam.";
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        label: "Saydamlık efektleri";
-                        on: Settings.transparency;
-                        toggled(v) => { SettingsState.set-transparency(v); }
+            HorizontalLayout {
+                spacing: Theme.sp-24;
+
+                // Kategori listesi; seçili öğenin solunda kayan vurgu çizgisi.
+                nav := Rectangle {
+                    width: root.narrow ? 150px : 196px;
+                    horizontal-stretch: 0;
+                    height: navcol.preferred-height;
+                    opacity: root.searching ? 0.45 : 1;
+                    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    navcol := VerticalLayout {
+                        alignment: start;
+                        spacing: 2px;
+                        for c[i] in root.cats: NavItem {
+                            text: c;
+                            selected: !root.searching && SettingsState.category == i;
+                            clicked => {
+                                if SettingsState.query != "" {
+                                    SettingsState.query = "";
+                                    SettingsState.search("");
+                                }
+                                root.go-category(i);
+                            }
+                            step(d) => { root.go-category(i + d); }
+                        }
+                    }
+                    Rectangle {
+                        x: 0px;
+                        y: SettingsState.category * 38px + 9px;
+                        width: 3px;
+                        height: 18px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                        opacity: root.searching ? 0 : 1;
+                        animate y { duration: Motion.base; easing: Motion.spring; }
+                        animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     }
                 }
-                Divider { }
-                Row {
-                    label: "Pencere zemini";
-                    hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : "Windows 11 Mica veya Acrylic. Yeniden başlatınca uygulanır.";
-                    HorizontalLayout {
-                        spacing: Theme.sp-4;
-                        alignment: end;
+
+                content := VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    alignment: start;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        padding-bottom: Theme.sp-8;
+                        Text {
+                            text: root.searching ? (SettingsState.hit-count > 0 ? "Arama sonuçları" : "Sonuç yok") : root.cats[SettingsState.category];
+                            font-size: Theme.fs-15;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: root.searching ? (SettingsState.hit-count > 0 ? SettingsState.hit-count + " ayar bulundu." : "Başka bir sözcük dene: örneğin “saydam”, “önbellek” ya da “geçiş”.") : root.cat-desc[SettingsState.category];
+                            font-size: Theme.fs-12;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // --- Görünüm (0) ---
+                    if SettingsState.shown("accent", 0): Row {
+                        sid: "accent";
+                        eyebrow: root.eyebrow(0);
+                        label: "Vurgu rengi";
+                        hint: SettingsState.accent == 0 ? "Çalan şarkının kapağından alınır." : "Kapak değişse de aynı kalır.";
+                        // Kapaktan: çok renkli halka.
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 14px;
+                            border-width: SettingsState.accent == 0 ? 2px : 0px;
+                            border-color: Theme.text;
+                            accessible-role: radio-button;
+                            accessible-label: "Kapaktan al";
+                            accessible-checked: SettingsState.accent == 0;
+                            accessible-action-default => { SettingsState.set-accent(0); }
+                            Rectangle {
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: @linear-gradient(135deg, #e6b980 0%, #d79cc4 50%, #86bfe0 100%);
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { SettingsState.set-accent(0); }
+                            }
+                            KeyFocus {
+                                radius: 14px;
+                                activate => { SettingsState.set-accent(0); }
+                            }
+                        }
+                        for c[i] in SettingsState.accent-palette: Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 14px;
+                            border-width: SettingsState.accent == i + 1 ? 2px : 0px;
+                            border-color: Theme.text;
+                            accessible-role: radio-button;
+                            accessible-label: "Renk " + (i + 1);
+                            accessible-checked: SettingsState.accent == i + 1;
+                            accessible-action-default => { SettingsState.set-accent(i + 1); }
+                            Rectangle {
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: c;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { SettingsState.set-accent(i + 1); }
+                            }
+                            KeyFocus {
+                                radius: 14px;
+                                activate => { SettingsState.set-accent(i + 1); }
+                            }
+                        }
+                    }
+                    if SettingsState.shown("transparency", 0): Row {
+                        sid: "transparency";
+                        eyebrow: root.eyebrow(0);
+                        label: "Saydamlık efektleri";
+                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : "Kenar çubuğu ve çalar çubuğunda buzlu cam.";
+                        Toggle {
+                            label: "Saydamlık efektleri";
+                            on: Settings.transparency;
+                            toggled(v) => { SettingsState.set-transparency(v); }
+                        }
+                    }
+                    if SettingsState.shown("backdrop", 0): Row {
+                        sid: "backdrop";
+                        eyebrow: root.eyebrow(0);
+                        label: "Pencere zemini";
+                        // Zemin uygulanamadıysa (Windows 10 gibi) etkin olan düz zemin gösterilir.
+                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : SettingsState.backdrop-failed ? "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor." : "Windows 11 Mica veya Acrylic. Yeniden başlatınca uygulanır.";
                         Chip {
                             text: "Kapalı";
-                            selected: SettingsState.backdrop == 0;
+                            selected: SettingsState.backdrop == 0 || SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(0); }
                         }
                         Chip {
                             text: "Mica";
-                            selected: SettingsState.backdrop == 1;
+                            selected: SettingsState.backdrop == 1 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(1); }
                         }
                         Chip {
                             text: "Acrylic";
-                            selected: SettingsState.backdrop == 2;
+                            selected: SettingsState.backdrop == 2 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(2); }
                         }
                     }
-                }
-                Divider { }
-                Row {
-                    label: "Çizim";
-                    hint: "Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Yeniden başlatma ister.";
-                    HorizontalLayout {
-                        spacing: Theme.sp-4;
-                        alignment: end;
+                    if SettingsState.shown("titlebar", 0): Row {
+                        sid: "titlebar";
+                        eyebrow: root.eyebrow(0);
+                        label: "Üst bar";
+                        hint: "Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu. Yeniden başlatınca uygulanır.";
+                        Chip {
+                            text: "Flowy";
+                            selected: SettingsState.titlebar == 0;
+                            clicked => { SettingsState.set-titlebar(0); }
+                        }
+                        Chip {
+                            text: "Windows";
+                            selected: SettingsState.titlebar == 1;
+                            clicked => { SettingsState.set-titlebar(1); }
+                        }
+                    }
+                    if SettingsState.shown("cover-bg", 0): Row {
+                        sid: "cover-bg";
+                        eyebrow: root.eyebrow(0);
+                        label: "Kapak arka planı";
+                        hint: "Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.";
+                        Toggle {
+                            label: "Kapak arka planı";
+                            on: SettingsState.cover-bg;
+                            toggled(v) => { SettingsState.set-cover-bg(v); }
+                        }
+                    }
+                    if SettingsState.shown("text-scale", 0): Row {
+                        sid: "text-scale";
+                        eyebrow: root.eyebrow(0);
+                        label: "Yazı boyutu";
+                        hint: "Bütün arayüz metinleri.";
+                        for p[i] in ["%90", "%100", "%110", "%120"]: Chip {
+                            text: p;
+                            selected: SettingsState.text-scale == i;
+                            clicked => { SettingsState.set-text-scale(i); }
+                        }
+                    }
+                    if SettingsState.shown("density", 0): Row {
+                        sid: "density";
+                        eyebrow: root.eyebrow(0);
+                        label: "Yoğunluk";
+                        hint: "Sıkı yoğunlukta şarkı satırları daha alçaktır, ekrana daha çok şarkı sığar.";
+                        Chip {
+                            text: "Rahat";
+                            selected: !Settings.compact;
+                            clicked => { SettingsState.set-compact(false); }
+                        }
+                        Chip {
+                            text: "Sıkı";
+                            selected: Settings.compact;
+                            clicked => { SettingsState.set-compact(true); }
+                        }
+                    }
+                    if SettingsState.shown("cover-round", 0): Row {
+                        sid: "cover-round";
+                        eyebrow: root.eyebrow(0);
+                        label: "Kapak köşeleri";
+                        hint: "";
+                        for p[i] in ["Keskin", "Yumuşak", "Yuvarlak"]: Chip {
+                            text: p;
+                            selected: SettingsState.cover-round == i;
+                            clicked => { SettingsState.set-cover-round(i); }
+                        }
+                    }
+
+                    // --- Hareket (1) ---
+                    if SettingsState.shown("motion-level", 1): Row {
+                        sid: "motion-level";
+                        eyebrow: root.eyebrow(1);
+                        label: "Hareket düzeyi";
+                        hint: SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
+                        for p[i] in ["Kapalı", "Sade", "Dengeli", "Gösterişli"]: Chip {
+                            text: p;
+                            selected: SettingsState.motion-level == i;
+                            clicked => { SettingsState.set-motion-level(i); }
+                        }
+                    }
+                    if SettingsState.shown("motion-system", 1): Row {
+                        sid: "motion-system";
+                        eyebrow: root.eyebrow(1);
+                        label: "Windows animasyon ayarını izle";
+                        hint: SettingsState.system-animations ? "Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez." : "Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.";
+                        Toggle {
+                            label: "Windows animasyon ayarını izle";
+                            on: SettingsState.motion-system;
+                            toggled(v) => { SettingsState.set-motion-system(v); }
+                        }
+                    }
+
+                    // --- Oynatma (2) ---
+                    if SettingsState.shown("crossfade", 2): Row {
+                        sid: "crossfade";
+                        eyebrow: root.eyebrow(2);
+                        label: "Geçiş (crossfade)";
+                        hint: SettingsState.crossfade > 0 && !SettingsState.preload
+                            ? "Ön yükleme kapalıyken yumuşak geçiş devre dışı."
+                            : SettingsState.crossfade > 0 && SettingsState.preset == 0
+                                ? "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
+                                : "Şarkılar arasında yumuşak geçiş süresi.";
+                        HorizontalLayout {
+                            spacing: Theme.sp-12;
+                            width: root.narrow ? 200px : 260px;
+                            // Değer solda: 0'da "Kapalı" kaydırıcıdan önce okunur.
+                            Text {
+                                width: 48px;
+                                text: SettingsState.crossfade-text;
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                            }
+                            Slider {
+                                y: (parent.height - self.height) / 2;
+                                value: SettingsState.crossfade / 12;
+                                label: "Geçiş süresi";
+                                always-knob: true;
+                                key-step: 1 / 12;
+                                moved(v) => { SettingsState.crossfade-moved(v * 12); }
+                                released(v) => { SettingsState.crossfade-released(v * 12); }
+                            }
+                        }
+                    }
+                    if SettingsState.shown("normalize", 2): Row {
+                        sid: "normalize";
+                        eyebrow: root.eyebrow(2);
+                        label: "Ses düzeyini eşitle";
+                        hint: "Şarkılar arasındaki ses yüksekliği farkını azaltır.";
+                        Toggle {
+                            label: "Ses düzeyini eşitle";
+                            on: SettingsState.normalize;
+                            toggled(v) => { SettingsState.set-normalize(v); }
+                        }
+                    }
+                    if SettingsState.shown("restore-queue", 2): Row {
+                        sid: "restore-queue";
+                        eyebrow: root.eyebrow(2);
+                        label: "Açılışta son kuyruğu geri yükle";
+                        hint: "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir.";
+                        Toggle {
+                            label: "Açılışta son kuyruğu geri yükle";
+                            on: SettingsState.restore-queue;
+                            toggled(v) => { SettingsState.set-restore-queue(v); }
+                        }
+                    }
+                    if SettingsState.shown("preload", 2): Row {
+                        sid: "preload";
+                        eyebrow: root.eyebrow(2);
+                        label: "Sıradaki şarkıyı önceden hazırla";
+                        hint: "Şarkı bitmeye yakın sıradaki hazırlanır, geçiş boşluksuz olur; ne kadarının hazırlanacağını hazır ayar belirler. Kapalıyken daha az ağ ve pil kullanılır.";
+                        Toggle {
+                            label: "Sıradaki şarkıyı önceden hazırla";
+                            on: SettingsState.preload;
+                            toggled(v) => { SettingsState.set-preload(v); }
+                        }
+                    }
+                    if SettingsState.shown("sleep", 2): Row {
+                        sid: "sleep";
+                        eyebrow: root.eyebrow(2);
+                        label: "Uyku zamanlayıcısı";
+                        hint: AppState.sleep-active ? (AppState.sleep-text != "" ? "Kalan: " + AppState.sleep-text : "Şarkı bitince duracak.") : "Süre dolunca çalma duraklar.";
+                        Chip {
+                            text: "Kapalı";
+                            selected: !AppState.sleep-active;
+                            clicked => { SettingsState.set-sleep(0); }
+                        }
+                        for p[i] in ["15 dk", "30 dk", "45 dk", "60 dk", "Şarkı bitince"]: Chip {
+                            text: p;
+                            selected: AppState.sleep-active && SettingsState.sleep == i + 1;
+                            clicked => { SettingsState.set-sleep(i + 1); }
+                        }
+                    }
+
+                    // --- Ses (3) ---
+                    if SettingsState.shown("volume-step", 3): Row {
+                        sid: "volume-step";
+                        eyebrow: root.eyebrow(3);
+                        label: "Ses adımı";
+                        hint: "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar.";
+                        for p[i] in ["%2", "%5", "%10"]: Chip {
+                            text: p;
+                            selected: SettingsState.volume-step == i;
+                            clicked => { SettingsState.set-volume-step(i); }
+                        }
+                    }
+                    if SettingsState.shown("pause-on-mute", 3): Row {
+                        sid: "pause-on-mute";
+                        eyebrow: root.eyebrow(3);
+                        label: "Sessize alınca duraklat";
+                        hint: "Ses düğmesiyle sessize alınca çalma durur, ses açılınca kaldığı yerden sürer.";
+                        Toggle {
+                            label: "Sessize alınca duraklat";
+                            on: SettingsState.pause-on-mute;
+                            toggled(v) => { SettingsState.set-pause-on-mute(v); }
+                        }
+                    }
+                    if SettingsState.shown("quality", 3): Row {
+                        sid: "quality";
+                        eyebrow: root.eyebrow(3);
+                        label: "Ses kalitesi";
+                        hint: "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış.";
+                        Text {
+                            text: "Otomatik";
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // --- Önbellek (4) ---
+                    if SettingsState.shown("image-cache", 4): Row {
+                        sid: "image-cache";
+                        eyebrow: root.eyebrow(4);
+                        label: "Görsel önbellek boyutu";
+                        hint: "Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar. Disk sınırı yeniden başlatınca uygulanır.";
+                        for p[i] in ["Küçük · 64 MB", "Orta · 300 MB", "Büyük · 1 GB"]: Chip {
+                            text: p;
+                            selected: SettingsState.image-cache == i;
+                            clicked => { SettingsState.set-image-cache(i); }
+                        }
+                    }
+                    if SettingsState.shown("cache-clear", 4): Row {
+                        sid: "cache-clear";
+                        eyebrow: root.eyebrow(4);
+                        label: "Görsel önbelleğini temizle";
+                        hint: "Şu an " + SettingsState.cache-text + ". Kapaklar gerektikçe yeniden indirilir.";
+                        PillButton {
+                            text: "Temizle";
+                            clicked => { SettingsState.clear-cache(); }
+                        }
+                    }
+
+                    // --- Gizlilik (5) ---
+                    if SettingsState.shown("private", 5): Row {
+                        sid: "private";
+                        eyebrow: root.eyebrow(5);
+                        label: "Gizli oturum";
+                        hint: "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır.";
+                        Toggle {
+                            label: "Gizli oturum";
+                            on: SettingsState.private-session;
+                            toggled(v) => { SettingsState.set-private(v); }
+                        }
+                    }
+                    if SettingsState.shown("personalize", 5): Row {
+                        sid: "personalize";
+                        eyebrow: root.eyebrow(5);
+                        label: "Aramayı dinleme geçmişime göre kişiselleştir";
+                        hint: "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır.";
+                        Toggle {
+                            label: "Aramayı kişiselleştir";
+                            on: SettingsState.search-personalize;
+                            toggled(v) => { SettingsState.set-search-personalize(v); }
+                        }
+                    }
+                    if SettingsState.shown("stats", 5): Row {
+                        sid: "stats";
+                        eyebrow: root.eyebrow(5);
+                        label: "Dinleme istatistiklerini tut";
+                        hint: "Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakiler zaten sayılmaz.";
+                        Toggle {
+                            label: "Dinleme istatistiklerini tut";
+                            on: SettingsState.stats;
+                            toggled(v) => { SettingsState.set-stats(v); }
+                        }
+                    }
+                    if SettingsState.shown("history", 5): Row {
+                        sid: "history";
+                        eyebrow: root.eyebrow(5);
+                        label: "Dinleme geçmişi";
+                        hint: "Son çalınanlar ve karıştırma için tutulan geçmişi siler.";
+                        PillButton {
+                            text: "Geçmişi temizle";
+                            clicked => { SettingsState.clear-history(); }
+                        }
+                    }
+                    if SettingsState.shown("stats-clear", 5): Row {
+                        sid: "stats-clear";
+                        eyebrow: root.eyebrow(5);
+                        label: "Dinleme istatistikleri";
+                        hint: "Bu bilgisayarda tutulan bütün dinleme kayıtlarını siler.";
+                        PillButton {
+                            text: "İstatistikleri temizle";
+                            clicked => { SettingsState.clear-stats(); }
+                        }
+                    }
+
+                    // --- Güncellemeler (6) ---
+                    if SettingsState.shown("update-version", 6): Row {
+                        sid: "update-version";
+                        eyebrow: root.eyebrow(6);
+                        label: "Yüklü sürüm: " + SettingsState.version;
+                        hint: UpdateState.hint + (UpdateState.status != "" ? "\n" + UpdateState.status : "");
+                        if UpdateState.configured: PillButton {
+                            text: UpdateState.busy ? "Denetleniyor…" : "Şimdi denetle";
+                            clicked => {
+                                if !UpdateState.busy {
+                                    UpdateState.check();
+                                }
+                            }
+                        }
+                    }
+                    if SettingsState.shown("update-auto", 6): Row {
+                        sid: "update-auto";
+                        eyebrow: root.eyebrow(6);
+                        label: "Otomatik güncelle";
+                        hint: UpdateState.portable ? "Açıkken yeni sürüm olup olmadığı arada bir denetlenir." : "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.";
+                        Toggle {
+                            label: "Otomatik güncelle";
+                            on: UpdateState.auto;
+                            toggled(v) => { UpdateState.set-auto(v); }
+                        }
+                    }
+                    if !root.searching && SettingsState.category == 6 && UpdateState.notes != "": Rectangle {
+                        border-radius: 10px;
+                        background: #ffffff08;
+                        border-width: 1px;
+                        border-color: #ffffff0d;
+                        height: notes.preferred-height;
+                        notes := VerticalLayout {
+                            padding: 16px;
+                            spacing: Theme.sp-4;
+                            Text {
+                                text: "Sürüm notları";
+                                font-size: Theme.fs-13;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            // Düz metin; bağlantılar güncelleyicide zaten silinir, burada tıklanamaz.
+                            Text {
+                                text: UpdateState.notes;
+                                font-size: Theme.fs-12;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if !root.searching && SettingsState.category == 6 && UpdateState.ready: HorizontalLayout {
+                        padding-top: Theme.sp-8;
+                        spacing: Theme.sp-8;
+                        alignment: start;
+                        PillButton {
+                            text: "Şimdi kur ve yeniden başlat";
+                            primary: true;
+                            clicked => { UpdateState.install-now(); }
+                        }
+                        if !UpdateState.on-exit: PillButton {
+                            text: "Kapatınca kur";
+                            clicked => { UpdateState.install-on-exit(); }
+                        }
+                    }
+
+                    // --- Gelişmiş (7) ---
+                    if SettingsState.shown("render", 7): Row {
+                        sid: "render";
+                        eyebrow: root.eyebrow(7);
+                        label: "Çizim";
+                        hint: "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Yeniden başlatma ister.";
                         Chip {
                             text: "OpenGL";
                             selected: !SettingsState.light-mode;
@@ -318,201 +1092,51 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-light-mode(true); }
                         }
                     }
-                }
-                if SettingsState.gl-failed: Divider { }
-                if SettingsState.gl-failed: Row {
-                    label: "OpenGL bu bilgisayarda açılamamıştı";
-                    hint: "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene.";
-                    PillButton {
-                        y: (parent.height - self.height) / 2;
-                        text: "OpenGL'i yeniden dene";
-                        clicked => { SettingsState.reset-gl(); }
-                    }
-                }
-            }
-
-            Section {
-                title: "Gizlilik";
-                Row {
-                    label: "Gizli oturum";
-                    hint: "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır.";
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        label: "Gizli oturum";
-                        on: SettingsState.private-session;
-                        toggled(v) => { SettingsState.set-private(v); }
-                    }
-                }
-                Divider { }
-                Row {
-                    label: "Aramayı dinleme geçmişime göre kişiselleştir";
-                    hint: "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır.";
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        label: "Aramayı kişiselleştir";
-                        on: SettingsState.search-personalize;
-                        toggled(v) => { SettingsState.set-search-personalize(v); }
-                    }
-                }
-                Divider { }
-                Row {
-                    label: "Dinleme geçmişi";
-                    hint: "Son çalınanlar ve karıştırma için tutulan geçmişi siler.";
-                    PillButton {
-                        y: (parent.height - self.height) / 2;
-                        text: "Dinleme geçmişini temizle";
-                        clicked => { SettingsState.clear-history(); }
-                    }
-                }
-            }
-
-            Section {
-                title: "Uyku zamanlayıcısı";
-                Row {
-                    label: AppState.sleep-active ? (AppState.sleep-text != "" ? "Kalan: " + AppState.sleep-text : "Şarkı bitince duracak") : "Kapalı";
-                    hint: "Süre dolunca çalma duraklar.";
-                }
-                HorizontalLayout {
-                    spacing: Theme.sp-4;
-                    padding-bottom: Theme.sp-12;
-                    alignment: start;
-                    Chip {
-                        text: "Kapalı";
-                        selected: !AppState.sleep-active;
-                        clicked => { SettingsState.set-sleep(0); }
-                    }
-                    Chip {
-                        text: "15 dk";
-                        selected: AppState.sleep-active && SettingsState.sleep == 1;
-                        clicked => { SettingsState.set-sleep(1); }
-                    }
-                    Chip {
-                        text: "30 dk";
-                        selected: AppState.sleep-active && SettingsState.sleep == 2;
-                        clicked => { SettingsState.set-sleep(2); }
-                    }
-                    Chip {
-                        text: "45 dk";
-                        selected: AppState.sleep-active && SettingsState.sleep == 3;
-                        clicked => { SettingsState.set-sleep(3); }
-                    }
-                    Chip {
-                        text: "60 dk";
-                        selected: AppState.sleep-active && SettingsState.sleep == 4;
-                        clicked => { SettingsState.set-sleep(4); }
-                    }
-                    Chip {
-                        text: "Şarkı bitince";
-                        selected: AppState.sleep-active && SettingsState.sleep == 5;
-                        clicked => { SettingsState.set-sleep(5); }
-                    }
-                }
-            }
-
-            Section {
-                title: "Önbellek";
-                Row {
-                    label: "Görsel önbelleği";
-                    hint: "Kapaklar diskte tutulur (en çok 300 MB), gerektikçe yeniden indirilir.";
-                    HorizontalLayout {
-                        spacing: Theme.sp-12;
-                        Text {
-                            text: SettingsState.cache-text;
-                            font-size: Theme.fs-13;
-                            color: Theme.text-2;
-                            vertical-alignment: center;
-                        }
+                    if SettingsState.gl-failed && SettingsState.shown("render", 7): Row {
+                        sid: "render-retry";
+                        label: "OpenGL bu bilgisayarda açılamamıştı";
+                        hint: "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene.";
                         PillButton {
-                            y: (parent.height - self.height) / 2;
-                            text: "Temizle";
-                            clicked => { SettingsState.clear-cache(); }
+                            text: "OpenGL'i yeniden dene";
+                            clicked => { SettingsState.reset-gl(); }
                         }
                     }
-                }
-            }
-
-            Section {
-                title: "Güncellemeler";
-                Row {
-                    label: "Yüklü sürüm: " + SettingsState.version;
-                    hint: UpdateState.hint;
-                    if UpdateState.configured: PillButton {
-                        y: (parent.height - self.height) / 2;
-                        text: UpdateState.busy ? "Denetleniyor…" : "Şimdi denetle";
-                        clicked => {
-                            if !UpdateState.busy {
-                                UpdateState.check();
-                            }
+                    if SettingsState.shown("data-folder", 7): Row {
+                        sid: "data-folder";
+                        eyebrow: root.eyebrow(7);
+                        label: "Veri klasörü";
+                        hint: SettingsState.data-dir;
+                        PillButton {
+                            text: "Klasörü aç";
+                            clicked => { SettingsState.open-data-folder(); }
                         }
                     }
-                }
-                Divider { }
-                Row {
-                    label: "Otomatik güncelle";
-                    hint: UpdateState.portable ? "Açıkken yeni sürüm olup olmadığı arada bir denetlenir." : "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.";
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        label: "Otomatik güncelle";
-                        on: UpdateState.auto;
-                        toggled(v) => { UpdateState.set-auto(v); }
+                    if SettingsState.shown("reset", 7): Row {
+                        sid: "reset";
+                        eyebrow: root.eyebrow(7);
+                        label: "Ayarları sıfırla";
+                        hint: "Görünüm, hareket, oynatma ve gizlilik ayarları varsayılana döner. Kütüphanen, listelerin ve geçmişin silinmez.";
+                        PillButton {
+                            text: "Sıfırla";
+                            clicked => { SettingsState.reset-settings(); }
+                        }
                     }
-                }
-                Divider { }
-                Row {
-                    label: "Durum";
-                    hint: UpdateState.status;
-                }
-                if UpdateState.notes != "": Divider { }
-                if UpdateState.notes != "": VerticalLayout {
-                    padding-top: Theme.sp-12;
-                    padding-bottom: Theme.sp-12;
-                    spacing: Theme.sp-4;
-                    Text {
-                        text: "Sürüm notları";
-                        font-size: Theme.fs-13;
-                        font-weight: 600;
-                        color: Theme.text;
-                    }
-                    // Düz metin; bağlantılar güncelleyicide zaten silinir, burada tıklanamaz.
-                    Text {
-                        text: UpdateState.notes;
-                        font-size: Theme.fs-12;
-                        color: Theme.text-2;
-                        wrap: word-wrap;
-                    }
-                }
-                if UpdateState.ready: Divider { }
-                if UpdateState.ready: HorizontalLayout {
-                    padding-top: Theme.sp-12;
-                    padding-bottom: Theme.sp-12;
-                    spacing: Theme.sp-8;
-                    alignment: start;
-                    PillButton {
-                        text: "Şimdi kur ve yeniden başlat";
-                        primary: true;
-                        clicked => { UpdateState.install-now(); }
-                    }
-                    if !UpdateState.on-exit: PillButton {
-                        text: "Kapatınca kur";
-                        clicked => { UpdateState.install-on-exit(); }
-                    }
-                }
-            }
 
-            Section {
-                title: "Hakkında";
-                Row {
-                    // Hakkında satırında marka işareti (vurgu rengi).
-                    Image {
-                        source: @image-url("../brand/flowy-mark-mono.svg");
-                        width: 40px;
-                        height: 40px;
-                        y: (parent.height - self.height) / 2;
-                        colorize: Theme.accent;
-                        accessible-role: none;
+                    // --- Hakkında (8) ---
+                    if SettingsState.shown("about", 8): Row {
+                        sid: "about";
+                        eyebrow: root.eyebrow(8);
+                        label: "Flowy " + SettingsState.version;
+                        hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
+                        // Marka işareti (vurgu rengi).
+                        Image {
+                            source: @image-url("../brand/flowy-mark-mono.svg");
+                            width: 40px;
+                            height: 40px;
+                            colorize: Theme.accent;
+                            accessible-role: none;
+                        }
                     }
-                    label: "Flowy " + SettingsState.version;
-                    hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                 }
             }
         }

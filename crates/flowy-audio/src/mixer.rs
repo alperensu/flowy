@@ -38,6 +38,11 @@ pub trait FrameSource {
     fn remaining_frames(&self) -> Option<u64>;
     /// Set when the source ended because of an error rather than reaching its end.
     fn take_failure(&mut self) -> Option<SourceFailure>;
+    /// The source has decoded PCM ready. An unprimed next source never starts a crossfade and
+    /// never takes over: the mixer will not trade a playing track for silence.
+    fn primed(&self) -> bool {
+        self.available() > 0
+    }
 }
 
 /// What happened during one `Mixer::mix` call.
@@ -51,6 +56,9 @@ pub struct MixResult {
     pub failure: Option<SourceFailure>,
     /// The current source had no data ready: the caller should treat this as buffering.
     pub starved: bool,
+    /// The current track ended while the next source had no PCM yet: the next source was dropped
+    /// instead of taking over, so the caller must treat the preload as failed.
+    pub next_unprimed: bool,
 }
 
 struct Fade {
@@ -130,6 +138,11 @@ impl<S: FrameSource> Mixer<S> {
         self.fade.is_some()
     }
 
+    /// Frames of the running crossfade already mixed (the fade clock), if one is running.
+    pub fn fade_elapsed_frames(&self) -> Option<u64> {
+        self.fade.as_ref().map(|f| f.elapsed)
+    }
+
     /// Fills `out` (whole frames) with the mix.
     pub fn mix(&mut self, out: &mut [f32]) -> MixResult {
         let ch = self.channels;
@@ -140,9 +153,15 @@ impl<S: FrameSource> Mixer<S> {
         while out.len() - filled >= ch {
             if self.cur.is_none() {
                 match self.next.take() {
-                    Some(n) => {
+                    Some(n) if n.primed() => {
                         self.cur = Some(n);
                         self.fade = None;
+                    }
+                    Some(_) => {
+                        // Not ready at the boundary: never hand over to silence.
+                        res.next_unprimed = true;
+                        self.fade = None;
+                        break;
                     }
                     None => break,
                 }
@@ -151,7 +170,7 @@ impl<S: FrameSource> Mixer<S> {
 
             if self.fade.is_none()
                 && cf_frames > 0
-                && self.next.is_some()
+                && self.next.as_ref().is_some_and(|n| n.primed())
                 && let Some(rem) = cur.remaining_frames()
                 && rem <= cf_frames
             {
@@ -174,15 +193,36 @@ impl<S: FrameSource> Mixer<S> {
                     continue;
                 }
                 let want = ((out.len() - filled) / ch) as u64;
+                let cur_frames = (cur.available() / ch) as u64;
                 let avail_b = if next.finished() {
-                    usize::MAX
+                    u64::MAX
                 } else {
-                    next.available() / ch
+                    (next.available() / ch) as u64
                 };
+                if avail_b == 0 {
+                    // The incoming track is buffering: freeze the fade. The outgoing track keeps
+                    // playing at its held gain and the fade clock stands still until PCM arrives.
+                    // Small steps so the fade resumes as soon as the decoder catches up.
+                    let step = (self.rate as u64 / 100).max(1);
+                    let n = want.min(cur_frames).min(step) as usize;
+                    if n == 0 {
+                        res.starved = true;
+                        break;
+                    }
+                    let (go, _) = gains_at(fade.elapsed as f32 / fade.total as f32);
+                    let len = n * ch;
+                    let got = cur.read(&mut out[filled..filled + len]);
+                    out[filled + got..filled + len].fill(0.0);
+                    for s in &mut out[filled..filled + len] {
+                        *s *= go;
+                    }
+                    filled += len;
+                    continue;
+                }
                 let n = want
                     .min(fade.total - fade.elapsed)
-                    .min((cur.available() / ch) as u64)
-                    .min(avail_b as u64) as usize;
+                    .min(cur_frames)
+                    .min(avail_b) as usize;
                 if n == 0 {
                     res.starved = true;
                     break;

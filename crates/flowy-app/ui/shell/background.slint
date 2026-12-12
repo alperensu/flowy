@@ -2,7 +2,7 @@ import { Theme, Motion, Settings } from "../theme.slint";
 
 // Pencere zemini: kapaktan türetilmiş, Rust'ta önceden bulanıklaştırılmış ve parlaklığı
 // "karanlık ama renkli oda"ya normalize edilmiş (images::normalize_background) iki katman.
-// Kapak değişince Rust boştaki katmana yeni görüntüyü yazar ve `show-b`yi çevirir: 400 ms
+// Kapak değişince Rust boştaki katmana yeni görüntüyü yazar ve `show-b`yi çevirir: Motion.slow
 // çapraz geçiş. Geçiş sürerken gelen görüntü, geçiş bitince uygulanır (bridge.rs).
 export component Background inherits Rectangle {
     in property <image> a;
@@ -14,7 +14,7 @@ export component Background inherits Rectangle {
 
     layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
-        animate opacity { duration: Theme.anim-bg; easing: Motion.ease; }
+        animate opacity { duration: Motion.slow; easing: Motion.ease; }
 
         Image {
             source: root.a;
@@ -29,7 +29,7 @@ export component Background inherits Rectangle {
             height: 100%;
             image-fit: ImageFit.cover;
             opacity: root.show-b ? 1 : 0;
-            animate opacity { duration: Theme.anim-bg; easing: Motion.ease; }
+            animate opacity { duration: Motion.slow; easing: Motion.ease; }
         }
 
         // Okunabilirlik örtüsü: üstte hafif, alta (çalar çubuğunun arkası) doğru koyulaşır.
@@ -48,6 +48,6 @@ export component Background inherits Rectangle {
         width: self.side;
         height: self.side;
         opacity: root.has-image ? 0.6 : 1;
-        animate opacity { duration: Theme.anim-bg; easing: Motion.ease; }
+        animate opacity { duration: Motion.slow; easing: Motion.ease; }
     }
 }

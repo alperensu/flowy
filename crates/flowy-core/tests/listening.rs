@@ -185,8 +185,9 @@ fn seeking_to_the_end_does_not_count_a_play() {
     r.play(&["a"]); // 100 s track
     r.state(PlaybackState::Playing);
     r.handle.send(AppCommand::Seek(94_000));
-    r.sink
-        .wait_for("seek", |c| matches!(c, PlayerCommand::Seek(94_000)));
+    r.sink.wait_for("seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 94_000, .. })
+    });
     r.advance(6_000);
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.wait_event(
@@ -229,8 +230,9 @@ fn seeking_adds_no_time() {
     r.state(PlaybackState::Playing);
     r.advance(10_000);
     r.handle.send(AppCommand::Seek(150_000));
-    r.sink
-        .wait_for("seek", |c| matches!(c, PlayerCommand::Seek(150_000)));
+    r.sink.wait_for("seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 150_000, .. })
+    });
     r.advance(25_000);
     r.handle.send(AppCommand::Next);
     r.wait_now_playing("b");

@@ -24,6 +24,7 @@ import { ContextMenu, Dialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
+import { TitleBar } from "shell/titlebar.slint";
 
 export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState }
@@ -32,7 +33,7 @@ export component AppWindow inherits Window {
     title: "Flowy";
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 880px;
+    min-width: 640px;
     min-height: 600px;
     background: Settings.backdrop-active ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
@@ -44,8 +45,10 @@ export component AppWindow inherits Window {
     property <bool> narrow: root.width < 1000px;
     property <length> bar-h: 80px;
     property <length> side-w: root.compact ? 68px : 232px;
-    animate side-w { duration: Theme.anim-med; easing: Motion.ease; }
-    property <length> top-h: root.height - root.bar-h - 3 * root.inset;
+    animate side-w { duration: Motion.base; easing: Motion.ease; }
+    // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
+    property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-h: root.height - root.bar-h - 2 * root.inset - root.top-y;
     property <length> content-x: root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
 
@@ -147,7 +150,7 @@ export component AppWindow inherits Window {
 
         router := Router {
             x: root.content-x;
-            y: root.inset;
+            y: root.top-y;
             width: root.width - root.content-x - root.inset;
             height: root.top-h;
             page: AppState.page;
@@ -227,19 +230,19 @@ export component AppWindow inherits Window {
         }
         back := IconButton {
             x: root.content-x + Theme.sp-32 - 6px;
-            y: root.inset + 6px;
+            y: root.top-y + 6px;
             icon: @image-url("icons/chevron-left.svg");
             icon-size: 20px;
             label: "Geri";
             opacity: AppState.can-go-back ? 1 : 0;
             enabled: AppState.can-go-back;
-            animate opacity { duration: Theme.anim-fast; easing: Motion.ease; }
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
             clicked => { AppState.go-back(); }
         }
 
         Sidebar {
             x: root.inset;
-            y: root.inset;
+            y: root.top-y;
             width: root.side-w;
             height: root.top-h;
             compact: root.compact;
@@ -248,12 +251,13 @@ export component AppWindow inherits Window {
         QueueDrawer {
             property <length> w: min(340px, root.width * 0.36);
             x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
-            y: root.inset;
+            y: root.top-y;
             width: self.w;
             height: root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: self.opacity > 0.001;
-            animate x, opacity { duration: Theme.anim-med; easing: Motion.ease; }
+            animate x { duration: Motion.slow; easing: Motion.spring; }
+            animate opacity { duration: Motion.base; easing: Motion.ease; }
         }
 
         PlayerBar {
@@ -310,6 +314,14 @@ export component AppWindow inherits Window {
             y: root.height - root.bar-h - root.inset - self.height - Theme.sp-4;
             text: AppState.toast-text;
             shown: AppState.toast-shown;
+            serial: AppState.toast-serial;
+        }
+
+        // En üstte: pencere düğmeleri katmanlar açıkken de kullanılabilir.
+        if Settings.titlebar: TitleBar {
+            x: 0;
+            y: 0;
+            width: root.width;
         }
 
         if root.shortcuts-help-open: Rectangle {

@@ -1,0 +1,191 @@
+import { Theme, Motion, Settings } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { KeyFocus } from "../components/focus.slint";
+
+// Flowy üst barı: boş kısım pencere sürükleme alanıdır (Rust, WM_NCHITTEST), sağda üç hap
+// düğme. Büyüt düğmesinin fare olayları yerel iletilerden gelir (Windows 11 Snap Layouts);
+// klavye ve erişilebilirlik için Slint de tıklamayı kabul eder.
+
+component BarTip inherits Rectangle {
+    in property <string> text;
+    in property <bool> show;
+    height: 26px;
+    width: tip.preferred-width + 16px;
+    border-radius: 8px;
+    background: #1c1d23f2;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    opacity: 0;
+    tip := Text {
+        text: root.text;
+        font-size: Theme.fs-12;
+        color: Theme.text;
+    }
+    states [
+        shown when root.show: {
+            opacity: 1;
+            in {
+                animate opacity { delay: Motion.level == 0 ? 0ms : 550ms; duration: Motion.fast; easing: Motion.ease; }
+            }
+            out {
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            }
+        }
+    ]
+}
+
+component BarButton inherits Rectangle {
+    // 0 küçült, 1 büyüt/geri al, 2 kapat.
+    in property <int> kind;
+    in property <string> label;
+    // Yerel (NC) fare durumu; büyüt düğmesinde Rust yazar.
+    in property <bool> native-hover;
+    in property <bool> native-pressed;
+    callback clicked;
+
+    out property <bool> hot: ta.has-hover || root.native-hover || kf.has-focus;
+    property <bool> down: ta.pressed || root.native-pressed;
+    property <color> danger: #e5484d;
+
+    width: Settings.tb-btn-w;
+    height: Settings.tb-btn-h;
+    border-radius: self.height / 2;
+    background: root.kind == 2 && root.hot ? (root.down ? root.danger.darker(15%) : root.danger) : (root.down ? Theme.pressed : (root.hot ? Theme.hover : transparent));
+    animate background { duration: Motion.base; easing: Motion.ease; }
+    transform-scale: root.down ? 0.94 : 1.0;
+    animate transform-scale { duration: Motion.fast; easing: Motion.spring; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    property <color> ink: root.kind == 2 && root.hot ? #ffffff : (root.hot ? Theme.text : Theme.text-2);
+    property <length> stroke: 1.1px;
+
+    // Küçült: yatay çizgi.
+    if root.kind == 0: Path {
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.ink;
+        stroke-width: root.stroke;
+        MoveTo { x: 0; y: 5; }
+        LineTo { x: 10; y: 5; }
+    }
+    // Büyüt ↔ geri al: kare ile üst üste iki kare arasında çapraz geçiş ve hafif dönüş.
+    if root.kind == 1: Rectangle {
+        width: 10px;
+        height: 10px;
+        Path {
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: root.ink;
+            stroke-width: root.stroke;
+            opacity: Settings.maximized ? 0 : 1;
+            transform-scale: Settings.maximized ? 0.7 : 1.0;
+            animate opacity, transform-scale { duration: Motion.base; easing: Motion.spring; }
+            MoveTo { x: 0.5; y: 0.5; }
+            LineTo { x: 9.5; y: 0.5; }
+            LineTo { x: 9.5; y: 9.5; }
+            LineTo { x: 0.5; y: 9.5; }
+            Close { }
+        }
+        Path {
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: root.ink;
+            stroke-width: root.stroke;
+            opacity: Settings.maximized ? 1 : 0;
+            transform-scale: Settings.maximized ? 1.0 : 1.3;
+            animate opacity, transform-scale { duration: Motion.base; easing: Motion.spring; }
+            MoveTo { x: 0.5; y: 2.5; }
+            LineTo { x: 7.5; y: 2.5; }
+            LineTo { x: 7.5; y: 9.5; }
+            LineTo { x: 0.5; y: 9.5; }
+            Close { }
+            MoveTo { x: 2.5; y: 2.5; }
+            LineTo { x: 2.5; y: 0.5; }
+            LineTo { x: 9.5; y: 0.5; }
+            LineTo { x: 9.5; y: 7.5; }
+            LineTo { x: 7.5; y: 7.5; }
+        }
+    }
+    // Kapat: çarpı; üzerine gelince hafifçe döner.
+    if root.kind == 2: Path {
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.ink;
+        stroke-width: root.stroke;
+        transform-rotation: root.hot && Motion.level >= 2 ? 90deg : 0deg;
+        animate transform-rotation { duration: Motion.base; easing: Motion.spring; }
+        MoveTo { x: 0.5; y: 0.5; }
+        LineTo { x: 9.5; y: 9.5; }
+        MoveTo { x: 9.5; y: 0.5; }
+        LineTo { x: 0.5; y: 9.5; }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    kf := KeyFocus {
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+export component TitleBar inherits Rectangle {
+    height: Settings.tb-h;
+
+    property <length> btn-y: (root.height - Settings.tb-btn-h) / 2;
+
+    minb := BarButton {
+        kind: 0;
+        label: "Küçült";
+        x: root.width - Settings.tb-margin - 3 * Settings.tb-btn-w - 2 * Settings.tb-gap;
+        y: root.btn-y;
+        clicked => { AppState.window-minimize(); }
+    }
+    maxb := BarButton {
+        kind: 1;
+        label: Settings.maximized ? "Önceki boyut" : "Büyüt";
+        x: root.width - Settings.tb-margin - 2 * Settings.tb-btn-w - Settings.tb-gap;
+        y: root.btn-y;
+        native-hover: Settings.max-hover;
+        native-pressed: Settings.max-pressed;
+        clicked => { AppState.window-toggle-maximize(); }
+    }
+    close := BarButton {
+        kind: 2;
+        label: "Kapat";
+        x: root.width - Settings.tb-margin - Settings.tb-btn-w;
+        y: root.btn-y;
+        clicked => { AppState.window-close(); }
+    }
+
+    // İpuçları düğmenin altında, pencere kenarına taşmadan.
+    BarTip {
+        text: "Küçült";
+        show: minb.hot;
+        x: minb.x + (minb.width - self.width) / 2;
+        y: root.height;
+    }
+    BarTip {
+        text: maxb.label;
+        show: maxb.hot;
+        x: maxb.x + (maxb.width - self.width) / 2;
+        y: root.height;
+    }
+    BarTip {
+        text: "Kapat";
+        show: close.hot;
+        x: min(close.x + (close.width - self.width) / 2, root.width - self.width - 4px);
+        y: root.height;
+    }
+}

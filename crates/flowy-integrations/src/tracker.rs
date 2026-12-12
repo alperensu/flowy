@@ -161,6 +161,7 @@ pub(crate) mod tests {
             volume: 1.0,
             liked: false,
             private_session: private,
+            source: None,
         }
     }
 

@@ -7,6 +7,29 @@ export global Settings {
     in-out property <bool> light-mode: false;
     // Mica/Acrylic pencere zemini etkin mi (pencere saydam çizilir).
     in-out property <bool> backdrop-active: false;
+    // Etkin hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli). Rust yazar: kayıtlı
+    // seviye, Windows "animasyonları göster" kapalıysa ve izleniyorsa en çok 1'e indirilir.
+    in-out property <int> motion-level: 2;
+    // Yazı boyutu ölçeği (0.9–1.2).
+    in-out property <float> text-scale: 1.0;
+    // Yoğunluk: false rahat, true sıkı (satırlar daha alçak).
+    in-out property <bool> compact: false;
+    // Kapak köşeleri: 0 keskin, 1 yumuşak (varsayılan), 2 yuvarlak.
+    in-out property <int> cover-round: 1;
+    // Ses kaydırıcısında ok tuşu adımı (0..1).
+    in-out property <float> volume-step: 0.05;
+    // Flowy üst barı (Rust başlangıçta yazar; yeniden başlatınca değişir).
+    in-out property <bool> titlebar: false;
+    // Pencere durumu (Rust yazar): büyütülmüş, büyüt düğmesi üzerinde / basılı (yerel iletiler).
+    in-out property <bool> maximized: false;
+    in-out property <bool> max-hover: false;
+    in-out property <bool> max-pressed: false;
+    // Üst bar düzeni (src/titlebar.rs sabitleriyle aynı; vuruş bölgesi oradan hesaplanır).
+    out property <length> tb-h: 40px;
+    out property <length> tb-btn-w: 40px;
+    out property <length> tb-btn-h: 28px;
+    out property <length> tb-gap: 4px;
+    out property <length> tb-margin: 8px;
 }
 
 export global Theme {
@@ -32,12 +55,12 @@ export global Theme {
     // Tipografi
     out property <string> font-display: "Segoe UI Variable Display";
     out property <string> font-text: "Segoe UI Variable Text";
-    out property <length> fs-12: 12px;
-    out property <length> fs-13: 13px;
-    out property <length> fs-15: 15px;
-    out property <length> fs-20: 20px;
-    out property <length> fs-28: 28px;
-    out property <length> fs-40: 40px;
+    out property <length> fs-12: 12px * Settings.text-scale;
+    out property <length> fs-13: 13px * Settings.text-scale;
+    out property <length> fs-15: 15px * Settings.text-scale;
+    out property <length> fs-20: 20px * Settings.text-scale;
+    out property <length> fs-28: 28px * Settings.text-scale;
+    out property <length> fs-40: 40px * Settings.text-scale;
 
     // Boşluk
     out property <length> sp-4: 4px;
@@ -50,21 +73,50 @@ export global Theme {
     // Yarıçap
     out property <length> r-panel: 16px;
     out property <length> r-card: 12px;
-    out property <length> r-cover-s: 8px;
-    out property <length> r-cover-l: 12px;
+    out property <length> r-cover-s: Settings.cover-round == 0 ? 3px : Settings.cover-round == 2 ? 12px : 8px;
+    out property <length> r-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 12px;
 
-    // Hareket
-    out property <duration> anim-fast: 160ms;
-    out property <duration> anim-med: 240ms;
-    out property <duration> anim-slow: 350ms;
-    out property <duration> anim-bg: 400ms;
+    // Şarkı satırı yüksekliği (yoğunluk ayarı).
+    out property <length> row-h: Settings.compact ? 44px : 52px;
 
     // Cam bulanıklığı
     out property <length> blur: transparency ? 28px : 0px;
 }
 
-// Hareket eğrisi ayrı global'de: `easing` türü Rust API'sine açılamadığından bu global
-// app.slint'ten dışa aktarılmaz (derleyici uyarısı çıkmasın).
+// Hareket katmanı: bütün `animate` süreleri ve eğrileri buradan okunur (sabit süre yasak).
+// Seviye 0'da süreler 0: animasyon çalışmaz, yeniden çizim olmaz. Süre tablosu Rust'taki
+// `motion.rs` ile aynıdır (zemin geçişi ve sayfa kapağı bırakma zamanlayıcıları onu kullanır).
+// `easing` türü Rust API'sine açılamadığından bu global app.slint'ten dışa aktarılmaz; seviyeyi
+// Rust `Settings.motion-level` ile yazar.
 export global Motion {
+    out property <int> level: Settings.motion-level;
+    // Üzerine gelme, basma, renk.
+    out property <duration> fast: Motion.fast-at(Settings.motion-level);
+    // Sayfa, panel, bildirim.
+    out property <duration> base: Motion.base-at(Settings.motion-level);
+    // Zemin, kapak geçişi.
+    out property <duration> slow: Motion.slow-at(Settings.motion-level);
+    // Liste kademesi (öğe başına gecikme).
+    out property <duration> stagger: Settings.motion-level <= 1 ? 0ms : Settings.motion-level == 2 ? 18ms : 28ms;
+    // Süreklilik isteyen süsler (zemin kayması, nabız) yalnız Dengeli ve üstünde.
+    out property <bool> ambient: Settings.motion-level >= 2;
+
+    // Standart: hızlı başlar, yumuşak oturur.
     out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    // Giriş: belirgin yavaşlama (sayfa, panel, bildirim gelirken).
+    out property <easing> enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+    // Çıkış: sakin başlar, hızla çekilir.
+    out property <easing> exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+    // Yaya benzer ama taşmayan oturuş (anahtar topu, basma geri dönüşü). Metinde kullanılmaz.
+    out property <easing> spring: cubic-bezier(0.2, 0.9, 0.2, 1);
+
+    public pure function fast-at(l: int) -> duration {
+        return l <= 0 ? 0ms : l == 1 ? 90ms : l == 2 ? 120ms : 140ms;
+    }
+    public pure function base-at(l: int) -> duration {
+        return l <= 0 ? 0ms : l == 1 ? 160ms : l == 2 ? 220ms : 280ms;
+    }
+    public pure function slow-at(l: int) -> duration {
+        return l <= 0 ? 0ms : l == 1 ? 240ms : l == 2 ? 420ms : 600ms;
+    }
 }
