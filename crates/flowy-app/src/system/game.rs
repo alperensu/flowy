@@ -49,7 +49,7 @@ use flowy_app::game::{
 };
 use flowy_app::pages::controller::with_pages;
 use flowy_app::{diag, warn};
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, RECT, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -133,6 +133,12 @@ struct Detector {
     recheck_every: Option<Duration>,
     handoff: Handoff,
     worker: Option<Worker>,
+    /// Flowy uygulaması etkin mi (`WM_ACTIVATEAPP`, UI iş parçacığı; bilinmiyorsa `None`). Odak
+    /// bilgisinin kaynağı algılayıcıya bağlı değildir: algılayıcı takılsa da Flowy'ye geçince
+    /// arayüz katmanı kalkar.
+    own_focus: Option<bool>,
+    /// Son kabul edilen yoklamanın odak dışı alanları (odak değişince yeniden uygulamak için).
+    last: Option<(bool, bool)>,
 }
 
 /// Kuyrukta bekleyen bir ön plan değerlendirmesi var mı.
@@ -181,6 +187,8 @@ pub(super) fn start() {
             recheck_every: None,
             handoff: Handoff::default(),
             worker,
+            own_focus: None,
+            last: None,
         });
     });
     game::set_config_listener(Box::new(|cfg| {
@@ -295,23 +303,13 @@ fn apply(probe: Probe) {
                 }
             }
         }
-        let next = game::target(d.cfg.mode, d.debounce.active(), probe.focused, &d.cfg);
-        plan = game::transition(d.applied, next);
-        d.applied = next;
-        game::set_engaged(next.engaged);
-        game::set_ui_quiet(next.ui_quiet);
-        diag::set_game_state(format!(
-            "mod: {} | algılanan: {} | oyun katmanı: {} | arayüz katmanı: {} | izleniyor: {}",
-            d.cfg.mode.as_str(),
-            d.detected.as_deref().unwrap_or("yok"),
-            next.engaged,
-            next.ui_quiet,
-            probe.tracking,
-        ));
+        let focused = d.own_focus.unwrap_or(probe.focused);
+        d.last = Some((probe.tracking, probe.could_go_fullscreen));
+        let next = reapply(d, focused, probe.tracking, &mut plan);
         let every = game::recheck_interval(
             d.cfg.mode,
             next.engaged || d.debounce.active() || probe.tracking,
-            probe.focused,
+            focused,
             probe.could_go_fullscreen,
         );
         if every != d.recheck_every || (every.is_some() && !d.recheck_timer.running()) {
@@ -333,6 +331,41 @@ fn apply(probe: Probe) {
         with_pages(|p| p.set_game_status(&text));
     }
     run_plan(plan);
+}
+
+/// Hedef durumu hesaplar, geçiş eylemlerini `plan`a ekler ve uygulanan durumu günceller.
+fn reapply(d: &mut Detector, focused: bool, tracking: bool, plan: &mut Vec<Action>) -> Applied {
+    let next = game::target(d.cfg.mode, d.debounce.active(), focused, &d.cfg);
+    plan.extend(game::transition(d.applied, next));
+    d.applied = next;
+    game::set_engaged(next.engaged);
+    game::set_ui_quiet(next.ui_quiet);
+    diag::set_game_state(format!(
+        "mod: {} | algılanan: {} | oyun katmanı: {} | arayüz katmanı: {} | izleniyor: {} | Flowy odakta: {}",
+        d.cfg.mode.as_str(),
+        d.detected.as_deref().unwrap_or("yok"),
+        next.engaged,
+        next.ui_quiet,
+        tracking,
+        focused,
+    ));
+    next
+}
+
+/// Flowy etkinleşti ya da etkinliğini yitirdi (UI iş parçacığı, `WM_ACTIVATEAPP`). Arayüz
+/// katmanı algılayıcının sonucunu beklemeden hemen kalkar ya da uygulanır; yabancı pencereye
+/// dokunulmaz. Ardından algılayıcıdan taze yoklama istenir.
+pub(super) fn own_focus(active: bool) {
+    let mut plan = Vec::new();
+    DETECTOR.with_borrow_mut(|d| {
+        let Some(d) = d else { return };
+        d.own_focus = Some(active);
+        if let Some((tracking, _)) = d.last {
+            reapply(d, active, tracking, &mut plan);
+        }
+    });
+    run_plan(plan);
+    evaluate();
 }
 
 fn run_plan(plan: Vec<Action>) {
@@ -493,7 +526,9 @@ struct DetectorThread {
     /// pid → (exe adı, üst süreç); Toolhelp anlık görüntüsü.
     names: HashMap<u32, (String, u32)>,
     /// pid → exe yolu (açılamadıysa `None`).
-    paths: HashMap<u32, Option<String>>,
+    paths: game::PathCache,
+    /// Son yoklamadaki ön plan pid'i (değişince süreç listesi yenilenir: pid yeniden kullanımı).
+    last_fg: Option<u32>,
     sticky: Sticky,
     /// İzlenen sürecin tutamağı (`SYNCHRONIZE`): pid ve tutamak.
     handle: Option<(u32, OwnedProcess)>,
@@ -511,11 +546,14 @@ impl DetectorThread {
             && game::needs_path(w, cfg)
             && let Some(pid) = window_pid(fg)
         {
-            w.path = self
-                .paths
-                .entry(pid)
-                .or_insert_with(|| process_path(pid))
-                .clone();
+            let exe = w.exe.clone().unwrap_or_default();
+            w.path = if let Some(cached) = self.paths.get(pid, &exe) {
+                cached
+            } else {
+                let path = process_path(pid);
+                self.paths.put(pid, &exe, path.clone());
+                path
+            };
         }
         let quns = query_quns();
         let detail = game::classify_detail(info.as_ref(), quns, cfg, has_game_manifest);
@@ -541,6 +579,8 @@ impl DetectorThread {
                 process_alive(id, handle, names)
             })
         };
+        // Kapanmış süreçlerin ya da pid'i devralan başka süreçlerin yolları atılır.
+        self.paths.retain_known(&self.names);
         let tracked_pid = self.sticky.tracked().map(|t| t.id.pid);
         if self.handle.as_ref().map(|(p, _)| *p) != tracked_pid {
             self.handle = None;
@@ -608,11 +648,12 @@ impl DetectorThread {
 
     /// pid için exe adı ve üst süreç; bilinmiyorsa anlık görüntü yenilenir.
     fn name_of(&mut self, pid: u32) -> Option<(String, u32)> {
-        if !self.names.contains_key(&pid) {
+        // Ön plan pid'i değiştiyse ya da bilinmiyorsa liste yenilenir: kapanmış bir oyunun pid'i
+        // yeni bir sürece verilmişse eski ad ve yol (oyun klasörü) kalmaz.
+        if self.last_fg != Some(pid) || !self.names.contains_key(&pid) {
             refresh_names(&mut self.names);
-            // Kapanmış süreçlerin yolları atılır.
-            let names = &self.names;
-            self.paths.retain(|p, _| names.contains_key(p));
+            self.paths.retain_known(&self.names);
+            self.last_fg = Some(pid);
         }
         self.names.get(&pid).cloned()
     }
@@ -686,7 +727,12 @@ fn process_alive(
     {
         // Tutamak açıkken pid yeniden kullanılamaz: tek soru sürecin bitip bitmediği.
         // SAFETY: geçerli, sahip olunan tutamak; 0 ms bekleme.
-        return unsafe { WaitForSingleObject(h.0, 0) } != WAIT_OBJECT_0;
+        let code = unsafe { WaitForSingleObject(h.0, 0) }.0;
+        // Yalnız `WAIT_TIMEOUT` "çalışıyor" demektir; `WAIT_FAILED` (tutamaktan erişim hakkı
+        // silinmiş) belirsizdir ve aşağıdaki anlık görüntü karşılaştırmasına düşer.
+        if let Some(alive) = game::wait_result_alive(code) {
+            return alive;
+        }
     }
     refresh_names(names);
     let Some((exe, parent)) = names.get(&id.pid).cloned() else {

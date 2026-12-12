@@ -932,6 +932,46 @@ pub fn init_config(cfg: Config) {
     CONFIG.with_borrow_mut(|c| *c = cfg);
 }
 
+/// `WaitForSingleObject(h, 0)` sonucundan izlenen sürecin durumu: `Some(true)` çalışıyor
+/// (`WAIT_TIMEOUT`), `Some(false)` bitti (`WAIT_OBJECT_0`). Başka her sonuç (`WAIT_FAILED`;
+/// hile koruması sürücüleri tutamaktan `SYNCHRONIZE` hakkını silebilir) belirsizdir: `None`,
+/// çağıran anlık görüntü karşılaştırmasına döner. Belirsizlik "çalışıyor" sayılmaz: yoksa oyun
+/// kapansa da mod hiç kalkmaz.
+pub fn wait_result_alive(code: u32) -> Option<bool> {
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_TIMEOUT: u32 = 0x102;
+    match code {
+        WAIT_TIMEOUT => Some(true),
+        WAIT_OBJECT_0 => Some(false),
+        _ => None,
+    }
+}
+
+/// pid → (exe adı, exe yolu) önbelleği. Giriş yalnız aynı exe adı için geçerlidir: pid başka bir
+/// sürece geçtiyse eski yol kullanılmaz.
+#[derive(Debug, Default)]
+pub struct PathCache(std::collections::HashMap<u32, (String, Option<String>)>);
+
+impl PathCache {
+    /// Önbellekteki yol (`Some(None)`: yol açılamadı); exe adı farklıysa `None`.
+    pub fn get(&self, pid: u32, exe: &str) -> Option<Option<String>> {
+        self.0
+            .get(&pid)
+            .filter(|(cached, _)| cached == exe)
+            .map(|(_, path)| path.clone())
+    }
+
+    pub fn put(&mut self, pid: u32, exe: &str, path: Option<String>) {
+        self.0.insert(pid, (exe.to_string(), path));
+    }
+
+    /// Süreç listesinde artık olmayan ya da başka exe'ye geçen pid'leri atar.
+    pub fn retain_known<V>(&mut self, names: &std::collections::HashMap<u32, (String, V)>) {
+        self.0
+            .retain(|pid, (exe, _)| names.get(pid).is_some_and(|(n, _)| n == exe));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1835,5 +1875,37 @@ mod tests {
         let start = transition(none, fg);
         assert!(start.contains(&Action::LowerPriority(true)));
         assert!(!start.iter().any(|a| matches!(a, Action::MotionOff(_))));
+    }
+
+    #[test]
+    fn only_wait_timeout_counts_as_alive() {
+        assert_eq!(wait_result_alive(0x102), Some(true));
+        assert_eq!(wait_result_alive(0), Some(false));
+        // WAIT_FAILED (0xFFFFFFFF), WAIT_ABANDONED (0x80) ve bilinmeyen: belirsiz.
+        assert_eq!(wait_result_alive(0xFFFF_FFFF), None);
+        assert_eq!(wait_result_alive(0x80), None);
+    }
+
+    #[test]
+    fn path_cache_is_not_reused_after_pid_reuse() {
+        let mut c = PathCache::default();
+        c.put(7, "valorant.exe", Some("C:\\Games\\valorant.exe".into()));
+        assert_eq!(
+            c.get(7, "valorant.exe"),
+            Some(Some("C:\\Games\\valorant.exe".into()))
+        );
+        // Aynı pid başka bir sürece verildi: eski yol dönmez.
+        assert_eq!(c.get(7, "chrome.exe"), None);
+        c.put(8, "x.exe", None);
+        assert_eq!(c.get(8, "x.exe"), Some(None));
+        let mut names = std::collections::HashMap::new();
+        names.insert(7u32, ("chrome.exe".to_string(), 0u32));
+        names.insert(8u32, ("x.exe".to_string(), 0u32));
+        c.retain_known(&names);
+        assert_eq!(c.get(7, "valorant.exe"), None);
+        assert_eq!(c.get(8, "x.exe"), Some(None));
+        names.remove(&8);
+        c.retain_known(&names);
+        assert_eq!(c.get(8, "x.exe"), None);
     }
 }
