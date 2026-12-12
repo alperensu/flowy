@@ -5,6 +5,7 @@ use flowy_app::images::{DEFAULT_ACCENT, accent_from_rgba, mean_luma, normalize_b
 use flowy_audio::PlaybackState;
 use flowy_core::{NowPlaying, RepeatMode};
 use flowy_plugin_api::{ArtistRef, Track};
+use slint::Model;
 
 fn track() -> Track {
     Track {
@@ -65,6 +66,10 @@ fn now_playing_view_copies_like_and_duration() {
     assert_eq!(v.title, "Gidiyorum");
     assert_eq!(v.artist, "Sezen Aksu, Konuk");
     assert_eq!(v.artist_id, "UC1");
+    assert_eq!(v.artists.row_count(), 2);
+    assert_eq!(v.artists.row_data(0).unwrap().id, "UC1");
+    assert_eq!(v.artists.row_data(1).unwrap().name, "Konuk");
+    assert_eq!(v.artists.row_data(1).unwrap().id, "");
     assert!(v.playing);
     assert!(v.shuffle);
     assert_eq!(v.repeat, 2);

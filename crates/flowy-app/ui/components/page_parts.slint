@@ -3,6 +3,7 @@ import { Pages, CardItem, Shelf, TrackRow, MenuState, AppState, DetailState } fr
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
+import { ArtistLinks } from "artist_links.slint";
 
 // Sayfa başlığı (40 px) ve isteğe bağlı alt satır.
 export component PageTitle inherits VerticalLayout {
@@ -685,11 +686,14 @@ export component TrackTableRow inherits Rectangle {
                     accessible-label: "Açık içerik";
                 }
             }
-            Text {
-                text: root.track.artist;
+            ArtistLinks {
+                artists: root.track.artists;
+                fallback: root.track.artist;
                 font-size: Theme.fs-12;
-                color: Theme.text-2;
-                overflow: elide;
+                context-menu(x, y) => {
+                    MenuState.keyboard = false;
+                    Pages.row-menu(root.list, root.index, x, y);
+                }
             }
         }
 

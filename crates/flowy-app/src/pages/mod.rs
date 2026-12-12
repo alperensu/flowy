@@ -18,10 +18,10 @@ use flowy_plugin_api::{
     AlbumSummary, ArtistSummary, Lyrics, LyricsLine, MediaItem, PlaylistSummary, Thumbnail, Track,
     best_thumbnail,
 };
-use slint::{Image, SharedString};
+use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::bridge::format_ms;
-use crate::{CardItem, MenuEntry, Page, PaletteItem, TrackRow};
+use crate::{ArtistLink, CardItem, MenuEntry, Page, PaletteItem, TrackRow};
 
 /// Liste satırı küçük resmi (36 px satır, yüksek DPI için iki katı).
 pub const ROW_ART_PX: u32 = 72;
@@ -143,6 +143,27 @@ pub fn row_art_url(t: &Track) -> SharedString {
     thumb_url(&t.thumbnails, ROW_ART_PX)
 }
 
+/// Sanatçı listesi → arayüz bağlantıları. Kimliği olmayan (veya boş) sanatçı düz metin kalır
+/// (`id` boş); adı boş olanlar atlanır.
+pub fn artist_links(artists: &[flowy_plugin_api::ArtistRef]) -> ModelRc<ArtistLink> {
+    let links: Vec<ArtistLink> = artists
+        .iter()
+        .filter_map(|a| {
+            let name = ui_text(&a.name);
+            if name.is_empty() {
+                return None;
+            }
+            let id =
+                a.id.as_deref()
+                    .filter(|i| !i.trim().is_empty())
+                    .map(ui_text)
+                    .unwrap_or_default();
+            Some(ArtistLink { name, id })
+        })
+        .collect();
+    ModelRc::new(VecModel::from(links))
+}
+
 /// `Track` → tablo satırı. `number` 1'den başlar; 0 verilirse boş kalır.
 pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
     TrackRow {
@@ -154,6 +175,7 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         },
         title: ui_text(&t.title),
         artist: ui_text(&t.artist_line()),
+        artists: artist_links(&t.artists),
         album: t
             .album
             .as_ref()
