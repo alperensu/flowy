@@ -1036,6 +1036,41 @@ fn removing_a_collection_whose_tracks_all_stay_still_reports_the_change() {
 }
 
 #[test]
+fn removing_an_unfinished_download_keeps_the_complete_stream_cache_copy() {
+    let r = rig();
+    let t = track("pc");
+    // The track was listened to in full earlier (ordinary cache, format 140)...
+    r.cache_track("pc", &[2u8; 2000]);
+    // ...then a download in another format was started and paused: partial file, no `stem`.
+    r.store.download_enqueue(&t).unwrap();
+    r.store
+        .download_set_state("fake", "pc", DownloadState::Paused, None)
+        .unwrap();
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "pc", "251"));
+    e.init_total(CHUNK * 3).unwrap();
+    e.write_chunk(0, &vec![1u8; CHUNK as usize]).unwrap();
+    drop(e);
+    let formats = |r: &Rig| -> Vec<String> {
+        r.store
+            .audio_cache_all()
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.track_id == "pc")
+            .map(|c| c.format)
+            .collect()
+    };
+    assert_eq!(formats(&r).len(), 2);
+    r.handle.send(AppCommand::RemoveDownload(t));
+    r.wait_event("removed", |e| {
+        matches!(e, CoreEvent::DownloadRemoved { .. })
+    });
+    assert_eq!(formats(&r), ["140"], "only the partial copy goes");
+}
+
+#[test]
 fn removing_a_paused_download_deletes_its_partial_file() {
     let r = rig();
     let t = track("pp");

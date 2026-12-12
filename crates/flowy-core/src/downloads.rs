@@ -423,8 +423,10 @@ impl Inner {
         } else if let Ok(all) = self.store.audio_cache_all() {
             // Not finished (paused, failed, queued): the partial file and its map go too.
             // A running worker's cancel path would do this, a paused one never reaches it.
+            // A complete copy of the same track (ordinary stream cache, maybe another format)
+            // is not this download's: it stays.
             for r in all {
-                if r.provider == row.track.provider && r.track_id == row.track.id {
+                if r.provider == row.track.provider && r.track_id == row.track.id && !r.complete {
                     self.media.drop_file(&r.stem);
                 }
             }

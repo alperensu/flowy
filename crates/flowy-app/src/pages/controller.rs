@@ -234,6 +234,11 @@ pub struct PagesCtl {
     playlist_selection: Selection,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
+    /// Son ağ detay isteği hata verdi (çevrimdışı olası): indirilmiş koleksiyonlar ağı
+    /// beklemeden yerelden açılır, ağ yanıtı gelirse tam görünümle değişir.
+    detail_net_down: bool,
+    /// Ağ yanıtı (başarılı ya da hatalı) işlenen son detay isteği.
+    detail_net_done: u64,
     menu: Option<MenuCtx>,
     dialog: Option<DialogCtx>,
     lib_folder: Option<i64>,
@@ -271,6 +276,30 @@ fn pin_error_text(st: &Store, want: bool) -> &'static str {
 }
 
 /// UI iş parçacığında sayfa durumuna erişim.
+/// Ağ bu kadar sürede yanıt vermezse indirilmiş koleksiyonun yerel listesi açılır.
+const DETAIL_LOCAL_AFTER: Duration = Duration::from_millis(1500);
+
+/// İndirilmiş bir koleksiyonun ayrıntı sayfasının nasıl yükleneceği.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailPlan {
+    /// Ağ gerekmez ya da yok: yalnız yerel kayıt (ağ gelince `set_meta` yeniden yükler).
+    LocalOnly,
+    /// Çevrimdışı olası: yerel hemen, ağ yanıtı gelirse tam görünüm.
+    LocalThenNet,
+    /// Ağ önce; yerel yalnız geç kalırsa ya da hata verirse.
+    Net,
+}
+
+fn detail_plan(known_offline: bool, meta_ready: bool, net_down: bool) -> DetailPlan {
+    if known_offline || !meta_ready {
+        DetailPlan::LocalOnly
+    } else if net_down {
+        DetailPlan::LocalThenNet
+    } else {
+        DetailPlan::Net
+    }
+}
+
 pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
     let p = PAGES.with(|p| p.borrow().clone());
     let Some(p) = p else { return };
@@ -468,6 +497,8 @@ impl PagesCtl {
             local_view: None,
             playlist_selection: Selection::default(),
             detail_waiting: false,
+            detail_net_down: false,
+            detail_net_done: 0,
             menu: None,
             dialog: None,
             lib_folder: None,
@@ -1574,15 +1605,14 @@ impl PagesCtl {
             _ => None,
         };
         if let Some(kind) = dl_kind {
-            let prefer_local = self.dl.offline || self.meta.is_none();
             let id = id.to_string();
             self.store(move |st| {
                 let local = st.download_collection_detail(kind, &id);
-                post_pages(move |p| p.load_detail_net(seq, page, id, local, prefer_local));
+                post_pages(move |p| p.load_detail_net(seq, page, id, local));
             });
             return;
         }
-        self.load_detail_net(seq, page, id.to_string(), None, false);
+        self.load_detail_net(seq, page, id.to_string(), None);
     }
 
     /// Ağdan yükleme; `local` indirilmiş koleksiyonun yerel kaydıdır (varsa).
@@ -1592,7 +1622,6 @@ impl PagesCtl {
         page: Page,
         id: String,
         local: Option<(String, Vec<Track>)>,
-        prefer_local: bool,
     ) {
         if seq != self.route_gen || self.route.0 != page {
             return;
@@ -1604,10 +1633,28 @@ impl PagesCtl {
         };
         // Görünüm modeli Send değil: iş parçacığına ham kayıt gider, model UI'da kurulur.
         let fallback = local.filter(|(_, t)| !t.is_empty());
-        if prefer_local && let Some((title, t)) = fallback.clone() {
-            self.detail_waiting = false;
-            self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
-            return;
+        if let Some((title, t)) = fallback.clone() {
+            let plan = detail_plan(self.dl.offline, self.meta.is_some(), self.detail_net_down);
+            if plan != DetailPlan::Net {
+                // Çevrimdışı bilinen ya da olası: yerel liste hemen açılır, ağ hatası beklenmez.
+                // Ağ hazır değilse `set_meta` gelince tam sayfa yüklenir (yalnız indirilen alt
+                // küme kalıcı olmasın); ağ hazırsa yanıt gelince tam görünümle değişir.
+                self.detail_waiting = self.meta.is_none();
+                self.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                if plan == DetailPlan::LocalOnly {
+                    return;
+                }
+            } else {
+                // Durum henüz bilinmiyor (taze çevrimdışı açılış olabilir): ağ kısa sürede
+                // yanıt vermezse yerel liste açılır, yanıt gelince tam görünüm onu değiştirir.
+                slint::Timer::single_shot(DETAIL_LOCAL_AFTER, move || {
+                    with_pages(|p| {
+                        if p.route_gen == seq && p.route.0 == page && p.detail_net_done != seq {
+                            p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                        }
+                    });
+                });
+            }
         }
         let Some(meta) = self.meta.clone() else {
             // Ağ hazır değil: set_meta geldiğinde yeniden denenir.
@@ -1639,6 +1686,8 @@ impl PagesCtl {
             .map_err(|e| e.to_string());
             post_pages(move |p| match res {
                 Ok(raw) => {
+                    p.detail_net_done = seq;
+                    p.detail_net_down = false;
                     let vm = match &raw {
                         RawDetail::Album(a) => album_vm(a),
                         RawDetail::Artist(a) => artist_vm(a),
@@ -1651,12 +1700,16 @@ impl PagesCtl {
                     }
                     p.detail_loaded(seq, page, vm);
                 }
-                Err(e) => match fallback {
-                    Some((title, t)) => {
-                        p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                Err(e) => {
+                    p.detail_net_done = seq;
+                    p.detail_net_down = true;
+                    match fallback {
+                        Some((title, t)) => {
+                            p.detail_loaded(seq, page, local_vm(eyebrow, &title, t));
+                        }
+                        None => p.detail_failed(seq, &e),
                     }
-                    None => p.detail_failed(seq, &e),
-                },
+                }
             });
         });
     }
@@ -3509,4 +3562,20 @@ fn wire(ui: &AppWindow) {
 /// `LOCAL_PREFIX` kenar çubuğu ile paylaşılır.
 pub fn local_route(id: i64) -> String {
     format!("{LOCAL_PREFIX}{id}")
+}
+
+#[cfg(test)]
+mod detail_plan_tests {
+    use super::*;
+
+    #[test]
+    fn downloaded_collections_open_locally_without_waiting_for_a_network_failure() {
+        // Çevrimdışı bilinen ya da ağ hazır değil: yalnız yerel (ağ gelince yeniden yüklenir).
+        assert_eq!(detail_plan(true, true, false), DetailPlan::LocalOnly);
+        assert_eq!(detail_plan(false, false, false), DetailPlan::LocalOnly);
+        // Son ağ isteği hata verdiyse çevrimdışı olası: yerel hemen, ağ yanıtı gelirse tam görünüm.
+        assert_eq!(detail_plan(false, true, true), DetailPlan::LocalThenNet);
+        // Durum bilinmiyor: ağ önce (yerel geç kalırsa açılır).
+        assert_eq!(detail_plan(false, true, false), DetailPlan::Net);
+    }
 }
