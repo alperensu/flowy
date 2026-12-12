@@ -271,6 +271,7 @@ fn source_track(t: &ExportTrack) -> SourceTrack {
         album: t.album.as_deref().map(cap_text).filter(|a| !a.is_empty()),
         duration_ms: None,
         isrc: None,
+        spotify_id: None,
     }
 }
 

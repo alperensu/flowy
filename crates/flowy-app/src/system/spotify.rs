@@ -9,7 +9,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, SYSTEMTIME};
 use windows_sys::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
-    OpenClipboard, RemoveClipboardFormatListener,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    RemoveClipboardFormatListener,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -23,6 +24,68 @@ use super::{persist_bool, with_integration};
 
 const DETECT_EVERY: Duration = Duration::from_secs(5);
 const ARM_FOR: Duration = Duration::from_secs(5 * 60);
+/// Pano başka bir süreçte açıkken en çok bu kadar deneme yapılır (ilki dahil).
+const OPEN_ATTEMPTS: u32 = 4;
+const OPEN_RETRY_EVERY: Duration = Duration::from_millis(50);
+const NOT_DETECTED: &str = "Kopyalanan metinde Spotify şarkı bağlantısı bulunamadı. Spotify’da listeyi açıp Ctrl+A, ardından Ctrl+C dene.";
+
+/// Dinlemeyi değiştirebilecek olaylar. Yalnız `Start` (açık kullanıcı eylemi) dinlemeyi
+/// kurar; pencere açılışı ve kurulum kurmaz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trigger {
+    Start,
+    Stop,
+    Installed,
+    DialogOpened,
+    DialogClosed,
+    WindowHidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Arm,
+    Disarm,
+}
+
+fn decide(trigger: Trigger) -> Option<Change> {
+    match trigger {
+        Trigger::Start => Some(Change::Arm),
+        Trigger::Stop | Trigger::DialogClosed | Trigger::WindowHidden => Some(Change::Disarm),
+        Trigger::Installed | Trigger::DialogOpened => None,
+    }
+}
+
+fn apply(trigger: Trigger) {
+    match decide(trigger) {
+        Some(Change::Arm) => arm(),
+        Some(Change::Disarm) => disarm(),
+        None => {}
+    }
+}
+
+/// Bir okuma denemesinin sonucu sonrası ne yapılır.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Retry {
+    Done,
+    Again(u32),
+}
+
+/// Pano meşgulse (`busy`) sınırlı sayıda yeniden denenir; başka sonuçlar kesindir.
+fn retry_step(attempt: u32, busy: bool) -> Retry {
+    if busy && attempt + 1 < OPEN_ATTEMPTS {
+        Retry::Again(attempt + 1)
+    } else {
+        Retry::Done
+    }
+}
+
+enum Read {
+    /// Pano başka süreçte açık: yeniden denenebilir.
+    Busy,
+    /// Eski içerik, metin yok ya da dışlama işaretli: sessizce yok sayılır.
+    Skip,
+    Text(String),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Arm {
@@ -65,10 +128,14 @@ struct Detection {
 
 impl Detection {
     fn poll(&mut self, now: Instant, eligible: bool, probe: impl FnOnce() -> bool) -> Option<bool> {
-        if !eligible
-            || self
-                .last_probe
-                .is_some_and(|last| now < last + DETECT_EVERY)
+        if !eligible {
+            // Dönüşte kart eski değerle kalmasın: ilk uygun yoklama hemen yapılır.
+            self.last_probe = None;
+            return None;
+        }
+        if self
+            .last_probe
+            .is_some_and(|last| now < last + DETECT_EVERY)
         {
             return None;
         }
@@ -102,20 +169,19 @@ pub(super) fn install(ui: &AppWindow, hwnd: HWND, dismissed: bool) {
         });
     });
     let state = ui.global::<ImportState>();
-    state.on_spotify_start(arm);
-    state.on_spotify_stop(disarm);
+    state.set_spotify_capture(true);
+    state.on_spotify_start(|| apply(Trigger::Start));
+    state.on_spotify_stop(|| apply(Trigger::Stop));
     state.on_spotify_dismiss(dismiss);
     state.on_spotify_dialog(|open| {
-        if open {
-            arm();
+        apply(if open {
+            Trigger::DialogOpened
         } else {
-            disarm();
-        }
+            Trigger::DialogClosed
+        });
         refresh_detection();
     });
-    if state.get_open() {
-        arm();
-    }
+    apply(Trigger::Installed);
     refresh_detection();
 }
 
@@ -136,6 +202,10 @@ fn arm() {
             return false;
         }
         watch.capture.arm(Instant::now(), baseline);
+        if let Some(ui) = crate::sh_ui() {
+            ui.global::<ImportState>()
+                .set_spotify_note(Default::default());
+        }
         watch.timeout.start(TimerMode::SingleShot, ARM_FOR, disarm);
         true
     });
@@ -145,16 +215,30 @@ fn arm() {
 }
 
 fn disarm() {
-    WATCH.with_borrow_mut(|slot| {
-        if let Some(watch) = slot {
+    let done = WATCH.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else {
+            return false;
+        };
+        if let Some(watch) = slot.as_mut() {
             stop_listening(watch);
             watch.capture.disarm();
             watch.timeout.stop();
         }
+        true
     });
+    if !done {
+        // Başka bir çağrı durumu tutuyor: sonra yeniden dene.
+        let _ = slint::invoke_from_event_loop(disarm);
+        return;
+    }
     if let Some(ui) = crate::sh_ui() {
         ui.global::<ImportState>().set_spotify_armed(false);
     }
+}
+
+/// Pencere tepsiye gizlendi, küçültüldü ya da kapanıyor: dinleme hemen biter.
+pub(super) fn window_hidden() {
+    apply(Trigger::WindowHidden);
 }
 
 fn stop_listening(watch: &Watch) {
@@ -244,14 +328,14 @@ fn spotify_running() -> bool {
 pub(super) fn queue_clipboard_update() {
     let arm = WATCH.with_borrow(|slot| slot.as_ref()?.capture.active(Instant::now()));
     if let Some(arm) = arm {
-        let _ = slint::invoke_from_event_loop(move || clipboard_updated(arm));
+        let _ = slint::invoke_from_event_loop(move || clipboard_updated(arm, 0));
     }
 }
 
-fn clipboard_updated(arm: Arm) {
+fn clipboard_updated(arm: Arm, attempt: u32) {
     let Some(ui) = crate::sh_ui() else { return };
-    let state = ui.global::<ImportState>();
-    if state.get_open() && state.get_step() != 0 {
+    // Yazılmış girdi ya da gözden geçirilen sonuçlar ezilmesin; dinleme açık kalır.
+    if !flowy_app::pages::import::clipboard_acceptable(&ui) {
         return;
     }
     let Some(hwnd) = WATCH.with_borrow(|slot| {
@@ -260,11 +344,25 @@ fn clipboard_updated(arm: Arm) {
     }) else {
         return;
     };
-    let Some(input) = read_unicode(hwnd, arm.baseline).and_then(|text| clipboard_import(&text))
-    else {
+    let text = match read_unicode(hwnd, arm.baseline) {
+        Read::Busy => {
+            if let Retry::Again(next) = retry_step(attempt, true) {
+                slint::Timer::single_shot(OPEN_RETRY_EVERY, move || clipboard_updated(arm, next));
+            }
+            return;
+        }
+        Read::Skip => return,
+        Read::Text(text) => text,
+    };
+    let Some(input) = clipboard_import(&text) else {
+        ui.global::<ImportState>()
+            .set_spotify_note(NOT_DETECTED.into());
         return;
     };
     // Pano sahibinin gecikmeli verisi işlenirken pencere iletileri çalışmış olabilir.
+    if !flowy_app::pages::import::clipboard_acceptable(&ui) {
+        return;
+    }
     let accepted = WATCH.with_borrow_mut(|slot| {
         let Some(watch) = slot.as_mut() else {
             return false;
@@ -278,6 +376,8 @@ fn clipboard_updated(arm: Arm) {
     });
     if accepted {
         disarm();
+        ui.global::<ImportState>()
+            .set_spotify_note(Default::default());
         show_clipboard(input, &default_name());
         refresh_detection();
     }
@@ -301,31 +401,52 @@ impl Drop for LockedData {
     }
 }
 
-fn read_unicode(hwnd: HWND, baseline: u32) -> Option<String> {
+/// Parola yöneticilerinin koyduğu "izleme dışı" pano biçimleri.
+fn excluded_from_monitoring() -> bool {
+    // SAFETY: yalnız biçim kaydı ve varlık sorgusu; pano açıkken çağrılır.
+    unsafe {
+        [
+            windows_sys::w!("ExcludeClipboardContentFromMonitorProcessing"),
+            windows_sys::w!("CanIncludeInClipboardHistory"),
+        ]
+        .into_iter()
+        .any(|name| {
+            let format = RegisterClipboardFormatW(name);
+            format != 0 && IsClipboardFormatAvailable(format) != 0
+        })
+    }
+}
+
+fn read_unicode(hwnd: HWND, baseline: u32) -> Read {
     // SAFETY: pano UI iş parçacığında açılır. CF_UNICODETEXT bir HGLOBAL verir; kilit
     // açıkken yalnız GlobalSize ile doğrulanmış aralık okunur ve NUL dışarı taşınmaz.
     unsafe {
         if OpenClipboard(hwnd) == 0 {
-            return None;
+            return Read::Busy;
         }
         let _clipboard = OpenedClipboard;
+        if excluded_from_monitoring() {
+            return Read::Skip;
+        }
         let data = GetClipboardData(u32::from(CF_UNICODETEXT));
         // Gecikmeli içeriğin değişiklik numarası ancak GetClipboardData sonrasında artabilir.
         if data.is_null() || GetClipboardSequenceNumber() == baseline {
-            return None;
+            return Read::Skip;
         }
         let bytes = GlobalSize(data);
         if !(2..=MAX_CLIPBOARD_BYTES).contains(&bytes) {
-            return None;
+            return Read::Skip;
         }
         let ptr = GlobalLock(data).cast::<u16>();
         if ptr.is_null() {
-            return None;
+            return Read::Skip;
         }
         let _lock = LockedData(data);
         let units = std::slice::from_raw_parts(ptr, bytes / size_of::<u16>());
-        let end = units.iter().position(|&unit| unit == 0)?;
-        String::from_utf16(&units[..end]).ok()
+        let Some(end) = units.iter().position(|&unit| unit == 0) else {
+            return Read::Skip;
+        };
+        String::from_utf16(&units[..end]).map_or(Read::Skip, Read::Text)
     }
 }
 
@@ -364,6 +485,40 @@ mod tests {
     }
 
     #[test]
+    fn only_an_explicit_start_arms_the_listener() {
+        assert_eq!(decide(Trigger::Start), Some(Change::Arm));
+        // Pencere açılışı ve kurulum dinlemeyi kurmaz.
+        assert_eq!(decide(Trigger::DialogOpened), None);
+        assert_eq!(decide(Trigger::Installed), None);
+    }
+
+    #[test]
+    fn hiding_closing_or_stopping_disarms() {
+        for t in [Trigger::WindowHidden, Trigger::DialogClosed, Trigger::Stop] {
+            assert_eq!(decide(t), Some(Change::Disarm), "{t:?}");
+        }
+        let now = Instant::now();
+        let mut capture = Capture::default();
+        capture.arm(now, 1);
+        capture.disarm();
+        assert!(capture.active(now).is_none());
+    }
+
+    #[test]
+    fn busy_clipboard_is_retried_a_bounded_number_of_times() {
+        let mut attempt = 0;
+        let mut reads = 1;
+        while let Retry::Again(next) = retry_step(attempt, true) {
+            attempt = next;
+            reads += 1;
+            assert!(reads <= OPEN_ATTEMPTS, "sınırsız yeniden deneme");
+        }
+        assert_eq!(reads, OPEN_ATTEMPTS);
+        assert_eq!(retry_step(0, false), Retry::Done);
+        assert_eq!(retry_step(OPEN_ATTEMPTS - 1, true), Retry::Done);
+    }
+
+    #[test]
     fn detection_checks_only_when_eligible_and_debounces_focus_changes() {
         let now = Instant::now();
         let mut detection = Detection::default();
@@ -387,6 +542,12 @@ mod tests {
         assert_eq!(
             detection.poll(now + DETECT_EVERY, true, || false),
             Some(false)
+        );
+        // Uygun olmayan döneme girip çıkınca ilk uygun yoklama beklemeden yapılır.
+        assert_eq!(detection.poll(now + DETECT_EVERY, false, || true), None);
+        assert_eq!(
+            detection.poll(now + DETECT_EVERY, true, || true),
+            Some(true)
         );
     }
 }

@@ -601,6 +601,7 @@ fn source_from_track(t: &Track) -> SourceTrack {
         album: t.album.as_ref().map(|a| a.name.clone()),
         duration_ms: t.duration_ms,
         isrc: None,
+        spotify_id: None,
     }
 }
 
@@ -919,6 +920,7 @@ where
                     album: None,
                     duration_ms: None,
                     isrc: None,
+                    spotify_id: None,
                 },
                 outcome: MatchOutcome::Failed {
                     reason: UNREADABLE_REASON.into(),
@@ -947,6 +949,7 @@ mod tests {
             album: None,
             duration_ms: Some(1000),
             isrc: None,
+            spotify_id: None,
         }
     }
 
@@ -1285,6 +1288,7 @@ mod tests {
             album: None,
             duration_ms: Some(secs * 1000),
             isrc: None,
+            spotify_id: None,
         }
     }
 

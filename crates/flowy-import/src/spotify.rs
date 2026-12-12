@@ -136,6 +136,8 @@ struct EmbedTrack {
     duration: Option<u64>,
     #[serde(rename = "entityType", default)]
     entity_type: Option<String>,
+    #[serde(default)]
+    uri: Option<String>,
 }
 
 const NEXT_DATA_OPEN: &str = r#"<script id="__NEXT_DATA__" type="application/json">"#;
@@ -204,6 +206,11 @@ pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>,
                 album: album.clone(),
                 duration_ms: t.duration.filter(|d| *d > 0),
                 isrc: None,
+                spotify_id: t
+                    .uri
+                    .as_deref()
+                    .and_then(crate::link::track_id)
+                    .map(str::to_owned),
             })
         })
         .collect();
@@ -445,6 +452,7 @@ pub fn parse_track_embed(html: &str) -> Result<Option<SourceTrack>, ImportError>
         album: None,
         duration_ms: e.duration.filter(|d| *d > 0),
         isrc: None,
+        spotify_id: None,
     }))
 }
 
@@ -470,7 +478,10 @@ pub async fn fetch_track(client: &Client, id: &str) -> TrackRead {
     let url = format!("https://{SPOTIFY_HOST}/embed/track/{id}");
     match get_page(client, &url).await {
         Ok(Page::Body(html)) => match parse_track_embed(&html) {
-            Ok(Some(t)) => TrackRead::Found(t),
+            Ok(Some(mut t)) => {
+                t.spotify_id = Some(id.to_owned());
+                TrackRead::Found(t)
+            }
             Ok(None) => TrackRead::Missing,
             Err(e) => TrackRead::Permanent(e),
         },
@@ -637,5 +648,16 @@ mod tests {
             Err(ImportError::Parse(_))
         ));
         assert!(parse_embed(html, SpotifyKind::Album).unwrap().is_some());
+    }
+
+    #[test]
+    fn embed_track_uri_becomes_the_spotify_id() {
+        let html = r#"<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"playlist","name":"L","trackList":[{"title":"A","subtitle":"B","duration":1000,"entityType":"track","uri":"spotify:track:4aawyAB9vmqN3uQ7FjRGTy"},{"title":"C","subtitle":"D","duration":1000,"entityType":"track"}]}}}}}}</script>"#;
+        let l = parse_embed(html, SpotifyKind::Playlist).unwrap().unwrap();
+        assert_eq!(
+            l.tracks[0].spotify_id.as_deref(),
+            Some("4aawyAB9vmqN3uQ7FjRGTy")
+        );
+        assert_eq!(l.tracks[1].spotify_id, None);
     }
 }

@@ -258,7 +258,18 @@ unsafe extern "system" fn subclass(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
+/// Bu ileti pencereyi gizliyor, küçültüyor ya da kapatıyor mu (pano dinlemesi biter).
+fn hides_window(msg: u32, wparam: usize) -> bool {
+    const SIZE_MINIMIZED: usize = 1;
+    msg == WM_CLOSE
+        || (msg == WM_SHOWWINDOW && wparam == 0)
+        || (msg == WM_SIZE && wparam == SIZE_MINIMIZED)
+}
+
 fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    if hides_window(msg, wparam.0) {
+        spotify::window_hidden();
+    }
     match msg {
         WM_WINDOWPOSCHANGED | WM_SIZE => {
             placement::track(hwnd);
@@ -471,4 +482,19 @@ fn show_menu(hwnd: HWND) {
         }
     }
     MENU_OPEN.store(false, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_hiding_or_minimizing_ends_clipboard_listening() {
+        assert!(hides_window(WM_CLOSE, 0));
+        assert!(hides_window(WM_SHOWWINDOW, 0));
+        assert!(hides_window(WM_SIZE, 1));
+        assert!(!hides_window(WM_SHOWWINDOW, 1));
+        assert!(!hides_window(WM_SIZE, 0));
+        assert!(!hides_window(WM_CLIPBOARDUPDATE, 0));
+    }
 }

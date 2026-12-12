@@ -534,6 +534,11 @@ impl PagesCtl {
         self.send(AppCommand::Preview(t));
     }
 
+    /// Önizlemeyi duraklatır ya da sürdürür.
+    pub fn toggle_preview_play(&self) {
+        self.send(AppCommand::TogglePlay);
+    }
+
     /// Önizleme bitti: saklanan kuyruk kaldığı yerde, duraklatılmış döner.
     pub fn end_preview(&self) {
         if let Some(h) = &self.handle {
@@ -1967,7 +1972,7 @@ impl PagesCtl {
         });
     }
 
-    fn refresh_playlist_after_edit(&mut self, id: i64) {
+    pub(super) fn refresh_playlist_after_edit(&mut self, id: i64) {
         if self.local_playlist_id() == Some(id) {
             self.reload_detail();
         }

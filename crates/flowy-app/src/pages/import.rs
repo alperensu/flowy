@@ -379,22 +379,50 @@ pub fn source_meta(s: &ImportSource) -> String {
 // --- Gözden geçirme ---
 
 /// Emin olunamayan bir şarkı için kullanıcının kararı.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Undecided,
-    /// Aday dizini (0 = en iyi tahmin).
-    Chosen(usize),
+    /// Seçili adaylar (0 = en iyi tahmin): artan sırada, tekrarsız, boş değil. Bir
+    /// şarkının birden çok sürümü birlikte seçilebilir.
+    Chosen(Vec<usize>),
     /// "Hiçbiri": listeye eklenmez.
     Nothing,
 }
 
 impl Pick {
-    /// Arayüz kodu: -1 karar yok, -2 hiçbiri, ≥0 aday.
-    pub fn code(self) -> i32 {
+    /// Arayüz kodu: -1 karar yok, -2 hiçbiri, 0 en az bir aday seçili.
+    pub fn code(&self) -> i32 {
         match self {
             Pick::Undecided => -1,
             Pick::Nothing => -2,
-            Pick::Chosen(i) => i as i32,
+            Pick::Chosen(_) => 0,
+        }
+    }
+
+    /// Aday seçili mi.
+    pub fn has(&self, cand: usize) -> bool {
+        matches!(self, Pick::Chosen(v) if v.contains(&cand))
+    }
+
+    /// Aday seçimini tersine çevirir; hiçbiri kalmazsa karar geri alınır.
+    fn toggled(&self, cand: usize) -> Pick {
+        let mut v = match self {
+            Pick::Chosen(v) => v.clone(),
+            _ => vec![],
+        };
+        match v.iter().position(|&c| c == cand) {
+            Some(i) => {
+                v.remove(i);
+            }
+            None => {
+                v.push(cand);
+                v.sort_unstable();
+            }
+        }
+        if v.is_empty() {
+            Pick::Undecided
+        } else {
+            Pick::Chosen(v)
         }
     }
 }
@@ -481,13 +509,23 @@ impl Review {
         if group_of(&it.outcome) != Group::Uncertain {
             return false;
         }
-        if let Pick::Chosen(c) = pick
-            && c >= candidates(&it.outcome).len()
-        {
-            return false;
+        if let Pick::Chosen(v) = &pick {
+            let n = candidates(&it.outcome).len();
+            if v.is_empty() || v.iter().any(|&c| c >= n) {
+                return false;
+            }
         }
         self.picks[item] = pick;
         true
+    }
+
+    /// Adayı seçer ya da seçimini kaldırır (yalnız emin olunamayan satırlarda).
+    pub fn toggle(&mut self, item: usize, cand: usize) -> bool {
+        let Some(p) = self.picks.get(item) else {
+            return false;
+        };
+        let next = p.toggled(cand);
+        self.set_pick(item, next)
     }
 
     /// Karar verilmemiş her belirsiz şarkıda en iyi tahmini seçer (verilen kararlar kalır).
@@ -495,26 +533,43 @@ impl Review {
         let mut n = 0;
         for (it, p) in self.items.iter().zip(self.picks.iter_mut()) {
             if group_of(&it.outcome) == Group::Uncertain && *p == Pick::Undecided {
-                *p = Pick::Chosen(0);
+                *p = Pick::Chosen(vec![0]);
                 n += 1;
             }
         }
         n
     }
 
-    /// Listeye girecek şarkılar, kaynak sırasıyla.
+    /// Listeye girecek şarkılar, kaynak sırasıyla; seçili her aday, aday sırasıyla ve
+    /// aynı sürüm iki kez girmeden.
     pub fn final_tracks(&self) -> Vec<Track> {
-        self.items
-            .iter()
-            .zip(&self.picks)
-            .filter_map(|(it, p)| match (&it.outcome, p) {
-                (MatchOutcome::Matched { track, .. }, _) => Some(track.clone()),
-                (o @ MatchOutcome::Uncertain { .. }, Pick::Chosen(c)) => {
-                    candidates(o).get(*c).map(|t| (*t).clone())
+        self.final_pairs().into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// `final_tracks` ile aynı, her şarkı kaynak satırıyla birlikte.
+    pub fn final_pairs(&self) -> Vec<(flowy_import::SourceTrack, Track)> {
+        let mut out = vec![];
+        for (it, p) in self.items.iter().zip(&self.picks) {
+            match (&it.outcome, p) {
+                (MatchOutcome::Matched { track, .. }, _) => {
+                    out.push((it.source.clone(), track.clone()));
                 }
-                _ => None,
-            })
-            .collect()
+                (o @ MatchOutcome::Uncertain { .. }, Pick::Chosen(v)) => {
+                    let cands = candidates(o);
+                    let mut seen: Vec<(&str, &str)> = vec![];
+                    for &c in v {
+                        let Some(t) = cands.get(c) else { continue };
+                        let key = (t.provider.as_str(), t.id.as_str());
+                        if !seen.contains(&key) {
+                            seen.push(key);
+                            out.push((it.source.clone(), (*t).clone()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     pub fn track(&self, item: usize, cand: usize) -> Option<Track> {
@@ -583,15 +638,18 @@ pub enum Phase {
     },
     Review,
     Creating,
+    /// Liste oluşturuldu (ya da kalanlar eklendi): sonuç ekranı.
+    Created,
 }
 
 impl Phase {
-    /// Arayüz adımı: 0 bağlantı, 1 eşleştirme, 2 sonuçlar.
+    /// Arayüz adımı: 0 bağlantı, 1 eşleştirme, 2 sonuçlar, 3 oluşturuldu.
     pub fn step(&self) -> i32 {
         match self {
             Phase::Empty | Phase::Inspecting | Phase::Inspected(_) | Phase::Failed(_) => 0,
             Phase::Matching { .. } => 1,
             Phase::Review | Phase::Creating => 2,
+            Phase::Created => 3,
         }
     }
 }
@@ -611,6 +669,8 @@ pub struct Flow {
     pub reading: bool,
     /// Yapıştırılan şarkı bağlantılarının özeti (`url` bunların kısa biçimidir).
     pub pasted: Option<TrackLinks>,
+    /// Oluşturulan liste (sonuç ekranı ve "kalanları ekle").
+    pub created: Option<CreatedList>,
 }
 
 impl Default for Flow {
@@ -624,6 +684,7 @@ impl Default for Flow {
             shown: String::new(),
             reading: false,
             pasted: None,
+            created: None,
         }
     }
 }
@@ -826,6 +887,107 @@ impl Flow {
         }
     }
 
+    /// Pano açılışı için girdi hazırlar: kaynak kartı hazır, eşleştirme düğmeyle başlar.
+    /// Ağa gitmez. Dönen `true`: şarkı bağlantısı var.
+    pub fn prefill_clipboard(&mut self, input: ImportInput) -> bool {
+        self.reset();
+        if input.pasted.as_ref().is_none_or(|t| t.ids.is_empty()) {
+            return false;
+        }
+        let count = input.pasted.as_ref().map_or(0, |t| t.ids.len() as u32);
+        self.set_input(input);
+        if let Some(seq) = self.begin_inspect() {
+            self.inspect_done(
+                seq,
+                Ok(ImportSource {
+                    kind: SourceKind::SpotifyTracks,
+                    title: flowy_import::PASTED_TITLE.into(),
+                    owner: None,
+                    track_count: Some(count),
+                }),
+            );
+        }
+        true
+    }
+
+    /// Liste oluşturuldu: sonuç ekranına geçilir.
+    pub fn finish_create(&mut self, created: CreatedList) {
+        self.created = Some(created);
+        self.review = None;
+        self.phase = Phase::Created;
+    }
+
+    /// "Kalanları kopyala" basıldı: kopya bekleniyor.
+    pub fn append_wait(&mut self) -> bool {
+        match (&self.phase, &mut self.created) {
+            (Phase::Created, Some(c)) if c.offer && c.result.is_none() && !c.appending => {
+                c.waiting = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn append_waiting(&self) -> bool {
+        self.phase == Phase::Created && self.created.as_ref().is_some_and(|c| c.waiting)
+    }
+
+    pub fn is_appending(&self) -> bool {
+        self.created.as_ref().is_some_and(|c| c.appending)
+    }
+
+    /// Kopyalanan bağlantılar geldi: bilinenler atlanır, kalan varsa eşleştirmeye hazır
+    /// (`true`), yoksa sonuç ekranı sayıları gösterir (`false`).
+    pub fn append_prepare(&mut self, links: &TrackLinks) -> bool {
+        let Some(c) = self.created.as_mut() else {
+            return false;
+        };
+        let (rest, skipped) = c.known.filter_links(links);
+        c.waiting = false;
+        c.pre_skipped = skipped;
+        if rest.ids.is_empty() {
+            c.offer = false;
+            c.result = Some(AppendResult { added: 0, skipped });
+            return false;
+        }
+        c.appending = true;
+        self.review = None;
+        self.phase = Phase::Empty;
+        self.source = None;
+        let input = ImportInput {
+            text: canonical_tracks(&rest),
+            pasted: Some(rest),
+        };
+        let count = input.pasted.as_ref().map_or(0, |t| t.ids.len() as u32);
+        self.set_input(input);
+        if let Some(seq) = self.begin_inspect() {
+            self.inspect_done(
+                seq,
+                Ok(ImportSource {
+                    kind: SourceKind::SpotifyTracks,
+                    title: flowy_import::PASTED_TITLE.into(),
+                    owner: None,
+                    track_count: Some(count),
+                }),
+            );
+        }
+        true
+    }
+
+    /// Ekleme bitti: sonuç ekranına dönülür.
+    pub fn finish_append(&mut self, added: usize, skipped_now: usize) {
+        if let Some(c) = self.created.as_mut() {
+            c.appending = false;
+            c.offer = false;
+            c.result = Some(AppendResult {
+                added,
+                skipped: c.pre_skipped + skipped_now,
+            });
+        }
+        self.review = None;
+        self.phase = Phase::Created;
+    }
+
     pub fn begin_create(&mut self) -> bool {
         if self.phase != Phase::Review {
             return false;
@@ -850,11 +1012,236 @@ impl Flow {
     }
 }
 
+// --- Oluşturulan listeye ekleme (Spotify 100 şarkı sınırından sonra) ---
+
+/// Aynı şarkıyı ayırt eden anahtar: normalleştirilmiş ad + ilk sanatçı.
+pub fn track_key(title: &str, artist: &str) -> String {
+    format!(
+        "{}\u{1}{}",
+        flowy_import::matching::normalize(title),
+        flowy_import::matching::normalize(artist)
+    )
+}
+
+fn source_key(s: &flowy_import::SourceTrack) -> String {
+    track_key(&s.title, s.artists.first().map_or("", String::as_str))
+}
+
+fn list_track_key(t: &Track) -> String {
+    track_key(&t.title, t.artists.first().map_or("", |a| a.name.as_str()))
+}
+
+/// Listeye zaten girmiş şarkılar: Spotify kimlikleri ve ad+sanatçı anahtarları.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    ids: std::collections::HashSet<String>,
+    keys: std::collections::HashSet<String>,
+}
+
+impl Known {
+    pub fn from_pairs(pairs: &[(flowy_import::SourceTrack, Track)]) -> Known {
+        let mut k = Known::default();
+        for (s, t) in pairs {
+            if let Some(id) = &s.spotify_id {
+                k.ids.insert(id.clone());
+            }
+            k.keys.insert(source_key(s));
+            k.keys.insert(list_track_key(t));
+        }
+        k
+    }
+
+    /// Kopyalanan bağlantılardan bilinen kimlikleri çıkarır; (kalan, atlanan sayısı).
+    pub fn filter_links(&self, links: &TrackLinks) -> (TrackLinks, usize) {
+        let mut out = links.clone();
+        out.ids.retain(|id| !self.ids.contains(id));
+        let skipped = links.ids.len() - out.ids.len();
+        (out, skipped)
+    }
+}
+
+/// Ekleme planı: eklenecekler ve atlanan tekrarlar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppendPlan {
+    pub to_add: Vec<Track>,
+    pub skipped: usize,
+}
+
+/// Aynı Spotify kimliği ya da aynı normalleştirilmiş ad + sanatçı olan şarkıyı atlar
+/// (listede olanlar, daha önce aktarılanlar ve aynı grup içindeki tekrarlar).
+pub fn plan_append(
+    known: &Known,
+    existing: &[Track],
+    pairs: &[(flowy_import::SourceTrack, Track)],
+) -> AppendPlan {
+    let mut keys = known.keys.clone();
+    keys.extend(existing.iter().map(list_track_key));
+    let mut ids = known.ids.clone();
+    let mut yt: std::collections::HashSet<(String, String)> = existing
+        .iter()
+        .map(|t| (t.provider.clone(), t.id.clone()))
+        .collect();
+    let mut plan = AppendPlan {
+        to_add: vec![],
+        skipped: 0,
+    };
+    for (s, t) in pairs {
+        let (sk, tk) = (source_key(s), list_track_key(t));
+        let dup = s.spotify_id.as_ref().is_some_and(|id| ids.contains(id))
+            || keys.contains(&sk)
+            || keys.contains(&tk)
+            || yt.contains(&(t.provider.clone(), t.id.clone()));
+        if dup {
+            plan.skipped += 1;
+            continue;
+        }
+        if let Some(id) = &s.spotify_id {
+            ids.insert(id.clone());
+        }
+        keys.insert(sk);
+        keys.insert(tk);
+        yt.insert((t.provider.clone(), t.id.clone()));
+        plan.to_add.push(t.clone());
+    }
+    plan
+}
+
+/// Ekleme bittiğinde gösterilen sayılar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppendResult {
+    pub added: usize,
+    pub skipped: usize,
+}
+
+/// Az önce oluşturulan liste ve "kalanları ekle" durumu.
+#[derive(Debug, Clone)]
+pub struct CreatedList {
+    pub id: i64,
+    pub name: String,
+    pub added: usize,
+    pub known: Known,
+    /// Sınıra takıldı: "Kalanları Spotify'dan kopyala" sunulur.
+    pub offer: bool,
+    /// Kullanıcı düğmeye bastı; kopya bekleniyor.
+    pub waiting: bool,
+    /// Kopyalanan şarkılar eşleştiriliyor / gözden geçiriliyor.
+    pub appending: bool,
+    /// Bilinen kimlik olduğu için baştan atlananlar.
+    pub pre_skipped: usize,
+    pub result: Option<AppendResult>,
+}
+
+impl CreatedList {
+    pub fn new(id: i64, name: String, added: usize, known: Known, offer: bool) -> Self {
+        CreatedList {
+            id,
+            name,
+            added,
+            known,
+            offer,
+            waiting: false,
+            appending: false,
+            pre_skipped: 0,
+            result: None,
+        }
+    }
+
+    /// (başlık, açıklama) metni.
+    pub fn text(&self) -> (String, String) {
+        let title = format!("“{}” listesi oluşturuldu", self.name);
+        let body = match self.result {
+            Some(r) => format!(
+                "{} şarkı eklendi, {} şarkı zaten listede olduğu için atlandı.",
+                r.added, r.skipped
+            ),
+            None if self.offer => format!(
+                "{} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır.",
+                self.added
+            ),
+            None => format!("{} şarkı eklendi.", self.added),
+        };
+        (title, body)
+    }
+}
+
+/// Pano içeriği şu an kabul edilebilir mi (sessizce ezilmesin).
+pub fn clipboard_allowed(open: bool, step: i32, typed: bool, append_waiting: bool) -> bool {
+    if !open {
+        return true;
+    }
+    match step {
+        0 => !typed,
+        3 => append_waiting,
+        _ => false,
+    }
+}
+
+// --- Önizleme ---
+
+/// Önizleme düğmesine basınca yapılacak iş.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewAction {
+    /// Bu adayı baştan çal (başka adaya geçiş ya da biten önizlemeyi yeniden başlatma).
+    Start,
+    /// Çalan önizlemeyi duraklat.
+    Pause,
+    /// Duraklatılmış önizlemeyi sürdür.
+    Resume,
+}
+
+/// Hangi (şarkı, aday) önizleniyor ve oynatıcı çalıyor mu. Saf; test edilir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PreviewTracker {
+    current: Option<(i32, i32)>,
+    playing: bool,
+    stopped: bool,
+}
+
+impl PreviewTracker {
+    pub fn click(&mut self, item: i32, cand: i32) -> PreviewAction {
+        if self.current != Some((item, cand)) || self.stopped {
+            *self = PreviewTracker {
+                current: Some((item, cand)),
+                playing: true,
+                stopped: false,
+            };
+            PreviewAction::Start
+        } else if self.playing {
+            self.playing = false;
+            PreviewAction::Pause
+        } else {
+            self.playing = true;
+            PreviewAction::Resume
+        }
+    }
+
+    /// Oynatıcı durumu geldi (yalnız bir önizleme varken anlamlı).
+    pub fn player(&mut self, playing: bool, stopped: bool) {
+        if self.current.is_some() {
+            self.playing = playing;
+            self.stopped = stopped;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        *self = PreviewTracker::default();
+    }
+
+    /// Arayüz değerleri: (şarkı, aday, çalıyor); önizleme yoksa (-1, -1, false).
+    pub fn view(&self) -> (i32, i32, bool) {
+        match self.current {
+            Some((i, c)) => (i, c, self.playing),
+            None => (-1, -1, false),
+        }
+    }
+}
+
 // --- Arayüz denetleyicisi ---
 
 /// Sonuç satırı arayüz modeli.
 fn candidate_vm(t: &Track) -> ImportCandidate {
     ImportCandidate {
+        selected: false,
         title: ui_text(&t.title),
         artist: ui_text(&t.artist_line()),
         duration: t.duration_ms.map(format_ms).unwrap_or_default(),
@@ -865,9 +1252,15 @@ fn candidate_vm(t: &Track) -> ImportCandidate {
 
 fn row_vm(r: &Review, i: usize) -> ImportRow {
     let it = &r.items[i];
+    let matched = group_of(&it.outcome) == Group::Matched;
     let cands: Vec<ImportCandidate> = candidates(&it.outcome)
         .into_iter()
-        .map(candidate_vm)
+        .enumerate()
+        .map(|(c, t)| {
+            let mut vm = candidate_vm(t);
+            vm.selected = if matched { c == 0 } else { r.picks[i].has(c) };
+            vm
+        })
         .collect();
     let note = if group_of(&it.outcome) == Group::Missing {
         missing_note(&it.outcome)
@@ -916,6 +1309,7 @@ struct ImportCtl {
     previewing: bool,
     /// Eşleştirmede ad alanına yazılan kaynak adı; kullanıcı değiştirdiyse yeniden yazılmaz.
     auto_name: SharedString,
+    preview: PreviewTracker,
 }
 
 /// Liste oluşturma sonucu bildirmeden biterse (iş paniği, depo kuyruğu kapalı, iş hiç
@@ -979,8 +1373,33 @@ pub fn show_input(input: ImportInput) {
     with_ctl(|c| c.show(input));
 }
 
+/// Pano içeriği şu an pencereye alınabilir mi (yazılmış girdi ya da sonuçlar ezilmesin).
+pub fn clipboard_acceptable(ui: &AppWindow) -> bool {
+    let s = ui.global::<ImportState>();
+    let typed = !s.get_text().is_empty() && !s.get_spotify_copied();
+    let mut waiting = false;
+    CTL.with(|c| {
+        if let Ok(c) = c.try_borrow()
+            && let Some(c) = c.as_ref()
+        {
+            waiting = c.flow.append_waiting();
+        }
+    });
+    clipboard_allowed(s.get_open(), s.get_step(), typed, waiting)
+}
+
 pub fn show_clipboard(request: ClipboardImport, name: &str) {
     with_ctl(|c| c.show_clipboard(request, name));
+}
+
+/// Oynatıcı durumu değişti (köprü): önizleme düğmelerinin simgesi eşitlenir.
+pub fn player_state(playing: bool, stopped: bool) {
+    with_ctl(|c| {
+        if c.previewing {
+            c.preview.player(playing, stopped);
+            c.render_preview();
+        }
+    });
 }
 
 /// Küçük resim geldi (controller `apply_art`).
@@ -1003,6 +1422,7 @@ pub fn install(ui: &AppWindow) {
             inspect_timer: slint::Timer::default(),
             previewing: false,
             auto_name: SharedString::new(),
+            preview: PreviewTracker::default(),
         })
     });
     let s = ui.global::<ImportState>();
@@ -1016,6 +1436,7 @@ pub fn install(ui: &AppWindow) {
     s.on_accept_all(|| with_ctl(|c| c.accept_all()));
     s.on_preview(|row, cand| with_ctl(|c| c.preview(row, cand)));
     s.on_create(|name| with_ctl(|c| c.create(&name)));
+    s.on_append_start(|| with_ctl(|c| c.append_start()));
     if let Some(url) = demo_url() {
         demo_open(url, 0);
     }
@@ -1072,6 +1493,9 @@ impl ImportCtl {
             s.set_tab(0);
             s.set_confirm_close(false);
             s.set_open(true);
+            s.set_appending(false);
+            // Dinleme yalnız kullanıcı "Başlat" / "Kopyalamayı bekle" dediğinde açılır;
+            // pencere açılışı yalnız algılamayı tazeler.
             if !from_clipboard {
                 s.invoke_spotify_dialog(true);
             }
@@ -1096,40 +1520,118 @@ impl ImportCtl {
     }
 
     fn show_clipboard(&mut self, request: ClipboardImport, name: &str) {
+        if self.flow.append_waiting() {
+            self.append_clipboard(request);
+            return;
+        }
         if self.flow.phase.step() != 0 {
             return;
         }
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<ImportState>();
         self.inspect_timer.stop();
-        self.flow.reset();
         s.set_text(SharedString::new());
+        let episodes = request.episodes;
         self.open(true);
-        let count = request
-            .input
-            .pasted
-            .as_ref()
-            .map_or(0, |tracks| tracks.ids.len() as u32);
+        let has_tracks = self.flow.prefill_clipboard(request.input);
         s.set_spotify_copied(true);
-        s.set_spotify_episodes(request.episodes as i32);
+        s.set_spotify_episodes(episodes as i32);
         s.set_name(name.into());
         self.auto_name = SharedString::new();
-        if count > 0 {
-            self.flow.set_input(request.input);
+        if has_tracks {
             self.compact_field();
-            if let Some(seq) = self.flow.begin_inspect() {
-                self.flow.inspect_done(
-                    seq,
-                    Ok(ImportSource {
-                        kind: SourceKind::SpotifyTracks,
-                        title: flowy_import::PASTED_TITLE.into(),
-                        owner: None,
-                        track_count: Some(count),
-                    }),
-                );
-            }
         }
         self.render();
+    }
+
+    /// "Kalanları Spotify'dan kopyala": kopya beklenir (açık kullanıcı eylemi).
+    fn append_start(&mut self) {
+        if !self.flow.append_wait() {
+            return;
+        }
+        if let Some(ui) = self.ui() {
+            ui.global::<ImportState>().invoke_spotify_start();
+        }
+        self.render();
+    }
+
+    /// Kopyalanan kalan şarkılar listeye eklenmek üzere eşleştirilir.
+    fn append_clipboard(&mut self, request: ClipboardImport) {
+        let Some(links) = request.input.pasted else {
+            // Yalnız podcast bölümü kopyalandı: eklenecek şarkı yok.
+            if let Some(c) = self.flow.created.as_mut() {
+                c.waiting = false;
+                c.result = Some(AppendResult {
+                    added: 0,
+                    skipped: 0,
+                });
+                c.offer = false;
+            }
+            self.render();
+            return;
+        };
+        if self.flow.append_prepare(&links) {
+            self.start_match();
+        } else {
+            self.render();
+        }
+    }
+
+    /// Liste oluşturuldu. Spotify sınırına takıldıysa sonuç ekranı kalanları sunar.
+    fn created(&mut self, created: CreatedList) {
+        if created.offer {
+            self.flow.finish_create(created);
+            self.render();
+        } else {
+            self.flow.phase = Phase::Review;
+            self.close();
+        }
+    }
+
+    /// Kalan şarkıları listeye ekler; tekrarlar atlanır.
+    fn append_to_list(&mut self) {
+        let (Some(rev), Some(c)) = (self.flow.review.as_ref(), self.flow.created.as_ref()) else {
+            return;
+        };
+        let pairs = rev.final_pairs();
+        if pairs.is_empty() {
+            return;
+        }
+        let (id, known) = (c.id, c.known.clone());
+        if !self.flow.begin_create() {
+            return;
+        }
+        self.render();
+        let guard = CreateGuard { armed: true };
+        with_pages(move |p| {
+            p.store_job(move |st| {
+                let existing = st.playlist_tracks(id).unwrap_or_default();
+                let plan = plan_append(&known, &existing, &pairs);
+                let added = plan.to_add.len();
+                let done = if plan.to_add.is_empty() {
+                    Ok(())
+                } else {
+                    st.add_to_playlist(id, &plan.to_add)
+                };
+                match done {
+                    Ok(()) => {
+                        guard.disarm();
+                        let skipped = plan.skipped;
+                        post_ctl(move |c| {
+                            c.flow.finish_append(added, skipped);
+                            if let Some(ui) = c.ui() {
+                                clear_rows(&ui.global::<ImportState>());
+                            }
+                            c.render();
+                        });
+                        post_pages(move |p| p.refresh_playlist_after_edit(id));
+                    }
+                    Err(e) => {
+                        crate::warn(format!("kalan şarkılar eklenemedi: {e:#}"));
+                    }
+                }
+            })
+        });
     }
 
     fn close(&mut self) {
@@ -1160,6 +1662,17 @@ impl ImportCtl {
         if std::mem::take(&mut self.previewing) {
             with_pages(|p| p.end_preview());
         }
+        self.preview.clear();
+        self.render_preview();
+    }
+
+    fn render_preview(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        let (item, cand, playing) = self.preview.view();
+        s.set_previewing_item(item);
+        s.set_previewing_cand(cand);
+        s.set_previewing_playing(playing);
     }
 
     fn abort_running(&mut self) {
@@ -1214,10 +1727,6 @@ impl ImportCtl {
     fn submit(&mut self) {
         if let Some(ui) = self.ui() {
             let state = ui.global::<ImportState>();
-            if state.get_spotify_copied() {
-                // Spotify kimliğinden başlık/sanatçı çözümü Spotify ağı gerektirir.
-                return;
-            }
             let t = state.get_text();
             self.flow.set_url(&t);
         }
@@ -1404,22 +1913,23 @@ impl ImportCtl {
         let Ok(item) = usize::try_from(item) else {
             return;
         };
-        let pick = match cand {
-            -2 => Pick::Nothing,
-            c if c >= 0 => Pick::Chosen(c as usize),
-            _ => Pick::Undecided,
+        let changed = match cand {
+            // "Hiçbiri": yeniden tıklamak kararı geri alır.
+            -2 if rev.picks.get(item) == Some(&Pick::Nothing) => {
+                rev.set_pick(item, Pick::Undecided)
+            }
+            -2 => rev.set_pick(item, Pick::Nothing),
+            // Adaylar çoklu seçimdir: tıklayınca seçilir ya da seçimi kalkar.
+            c if c >= 0 => rev.toggle(item, c as usize),
+            _ => false,
         };
-        // Aynı seçeneğe yeniden tıklamak kararı geri alır.
-        let pick = if rev.picks.get(item) == Some(&pick) {
-            Pick::Undecided
-        } else {
-            pick
-        };
-        if rev.set_pick(item, pick)
+        let pick = rev.picks.get(item).cloned();
+        if changed
             && let Some(ui) = self.ui()
+            && let Some(pick) = pick
         {
             let s = ui.global::<ImportState>();
-            update_pick(&s.get_uncertain(), item, pick.code());
+            update_pick(&s.get_uncertain(), item, &pick);
             self.render_counts();
         }
     }
@@ -1437,12 +1947,15 @@ impl ImportCtl {
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
             let m = s.get_uncertain();
-            for i in 0..m.row_count() {
-                if let Some(mut r) = m.row_data(i)
-                    && r.picked == -1
-                {
-                    r.picked = 0;
-                    m.set_row_data(i, r);
+            if let Some(rev) = &self.flow.review {
+                for i in 0..m.row_count() {
+                    if let Some(r) = m.row_data(i)
+                        && r.picked == -1
+                        && let Some(p) =
+                            usize::try_from(r.index).ok().and_then(|x| rev.picks.get(x))
+                    {
+                        update_pick(&m, r.index as usize, p);
+                    }
                 }
             }
             self.render_counts();
@@ -1455,13 +1968,26 @@ impl ImportCtl {
             .review
             .as_ref()
             .and_then(|r| r.track(usize::try_from(item).ok()?, usize::try_from(cand).ok()?));
-        if let Some(t) = t {
-            self.previewing = true;
-            with_pages(|p| p.preview_track(t));
+        let Some(t) = t else {
+            return;
+        };
+        match self.preview.click(item, cand) {
+            PreviewAction::Start => {
+                self.previewing = true;
+                with_pages(|p| p.preview_track(t));
+            }
+            PreviewAction::Pause | PreviewAction::Resume => {
+                with_pages(|p| p.toggle_preview_play());
+            }
         }
+        self.render_preview();
     }
 
     fn create(&mut self, name: &str) {
+        if self.flow.is_appending() {
+            self.append_to_list();
+            return;
+        }
         let Some(name) = super::library::clean_name(name) else {
             if let Some(ui) = self.ui() {
                 ui.global::<ImportState>()
@@ -1469,12 +1995,15 @@ impl ImportCtl {
             }
             return;
         };
-        let Some(tracks) = self.flow.review.as_ref().map(Review::final_tracks) else {
+        let Some(pairs) = self.flow.review.as_ref().map(Review::final_pairs) else {
             return;
         };
-        if tracks.is_empty() {
+        if pairs.is_empty() {
             return;
         }
+        let known = Known::from_pairs(&pairs);
+        let offer = self.flow.review.as_ref().is_some_and(Review::cap_warning);
+        let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
         if !self.flow.begin_create() {
             return;
         }
@@ -1497,10 +2026,8 @@ impl ImportCtl {
                 match res {
                     Ok(id) => {
                         guard.disarm();
-                        post_ctl(|c| {
-                            c.flow.phase = Phase::Review;
-                            c.close();
-                        });
+                        let made = CreatedList::new(id, name.clone(), n, known, offer);
+                        post_ctl(move |c| c.created(made));
                         post_pages(move |p| p.open_created_playlist(id, &name, n));
                     }
                     Err(e) => {
@@ -1593,6 +2120,21 @@ impl ImportCtl {
         if f.phase.step() == 0 {
             s.set_create_error(SharedString::new());
         }
+        match &f.created {
+            Some(c) => {
+                let (title, body) = c.text();
+                s.set_created_title(ui_text(&title));
+                s.set_created_body(ui_text(&body));
+                s.set_created_offer(c.offer && c.result.is_none() && !c.appending);
+                s.set_created_waiting(c.waiting);
+                s.set_appending(c.appending);
+            }
+            None => {
+                s.set_created_offer(false);
+                s.set_created_waiting(false);
+                s.set_appending(false);
+            }
+        }
         self.render_progress();
         if let Some(r) = &f.review {
             s.set_notes(ui_text(&r.notes().join("\n")));
@@ -1623,12 +2165,20 @@ fn clear_rows(s: &ImportState) {
     s.set_missing(empty());
 }
 
-fn update_pick(m: &ModelRc<ImportRow>, item: usize, code: i32) {
+/// Satırın karar kodunu ve adaylarının seçili işaretini yerinde günceller (küçük
+/// resimler korunur).
+fn update_pick(m: &ModelRc<ImportRow>, item: usize, pick: &Pick) {
     for i in 0..m.row_count() {
         if let Some(mut r) = m.row_data(i)
             && r.index == item as i32
         {
-            r.picked = code;
+            r.picked = pick.code();
+            for c in 0..r.cands.row_count() {
+                if let Some(mut cand) = r.cands.row_data(c) {
+                    cand.selected = pick.has(c);
+                    r.cands.set_row_data(c, cand);
+                }
+            }
             m.set_row_data(i, r);
             return;
         }
@@ -1698,6 +2248,7 @@ mod tests {
             album: None,
             duration_ms: Some(200_000),
             isrc: None,
+            spotify_id: None,
         }
     }
 
@@ -2118,10 +2669,11 @@ mod tests {
         let mut r = sample();
         // Karar yoksa yalnız eşleşenler.
         assert_eq!(ids(&r.final_tracks()), vec!["A", "F"]);
-        assert!(r.set_pick(1, Pick::Chosen(2)));
+        assert!(r.set_pick(1, Pick::Chosen(vec![2])));
         assert_eq!(ids(&r.final_tracks()), vec!["A", "B3", "F"]);
         // Geçersiz aday ve belirsiz olmayan satır reddedilir.
-        assert!(!r.set_pick(3, Pick::Chosen(1)));
+        assert!(!r.set_pick(3, Pick::Chosen(vec![1])));
+        assert!(!r.set_pick(3, Pick::Chosen(vec![])));
         assert!(!r.set_pick(0, Pick::Nothing));
         assert!(!r.set_pick(99, Pick::Nothing));
         assert!(r.set_pick(3, Pick::Nothing));
@@ -2135,7 +2687,7 @@ mod tests {
         let mut r = sample();
         r.set_pick(3, Pick::Nothing);
         assert_eq!(r.accept_all_best(), 1);
-        assert_eq!(r.picks[1], Pick::Chosen(0));
+        assert_eq!(r.picks[1], Pick::Chosen(vec![0]));
         assert_eq!(r.picks[3], Pick::Nothing);
         assert_eq!(ids(&r.final_tracks()), vec!["A", "B1", "F"]);
         assert_eq!(r.accept_all_best(), 0);
@@ -2150,7 +2702,7 @@ mod tests {
         );
         assert_eq!(Pick::Undecided.code(), -1);
         assert_eq!(Pick::Nothing.code(), -2);
-        assert_eq!(Pick::Chosen(1).code(), 1);
+        assert_eq!(Pick::Chosen(vec![1]).code(), 0);
     }
 
     #[test]
@@ -2359,5 +2911,272 @@ mod tests {
         // Belirsiz olmayan aşamada begin_match yok.
         f.phase = Phase::Empty;
         assert_eq!(f.begin_match(), None);
+    }
+
+    // --- Çoklu aday seçimi ---
+
+    #[test]
+    fn candidates_toggle_independently_and_never_duplicate() {
+        let mut r = sample();
+        // Satır 1: B1, B2, B3.
+        assert!(r.toggle(1, 2));
+        assert!(r.toggle(1, 0));
+        assert_eq!(r.picks[1], Pick::Chosen(vec![0, 2]));
+        assert!(r.picks[1].has(0) && !r.picks[1].has(1) && r.picks[1].has(2));
+        // Seçimi kaldırmak diğerini bozmaz; hepsi kalkınca karar geri alınır.
+        assert!(r.toggle(1, 2));
+        assert_eq!(r.picks[1], Pick::Chosen(vec![0]));
+        assert!(r.toggle(1, 0));
+        assert_eq!(r.picks[1], Pick::Undecided);
+        // Geçersiz aday ve belirsiz olmayan satır reddedilir.
+        assert!(!r.toggle(1, 9));
+        assert!(!r.toggle(0, 0));
+        // "Hiçbiri" seçili adayları temizler; sonra yeniden seçilebilir.
+        r.toggle(1, 1);
+        assert!(r.set_pick(1, Pick::Nothing));
+        assert!(!r.picks[1].has(1));
+        assert!(r.toggle(1, 1));
+        assert_eq!(r.picks[1], Pick::Chosen(vec![1]));
+    }
+
+    #[test]
+    fn final_tracks_include_every_selected_candidate_in_candidate_order() {
+        let mut r = sample();
+        // 0 seçim: yalnız eşleşenler.
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "F"]);
+        // 1 seçim.
+        r.toggle(1, 1);
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "B2", "F"]);
+        // 2+ seçim: tıklama sırası değil aday sırası.
+        r.toggle(1, 2);
+        r.toggle(1, 0);
+        r.toggle(3, 0);
+        assert_eq!(
+            ids(&r.final_tracks()),
+            vec!["A", "B1", "B2", "B3", "D1", "F"]
+        );
+        // Aynı sürüm iki aday olarak gelse bile bir kez girer.
+        let mut dup = Review::new(result(
+            vec![item("x", uncertain("X", &["X", "Y"]))],
+            SourceKind::SpotifyPlaylist,
+            false,
+        ));
+        dup.set_pick(0, Pick::Chosen(vec![0, 1, 2]));
+        assert_eq!(ids(&dup.final_tracks()), vec!["X", "Y"]);
+    }
+
+    #[test]
+    fn totals_count_selected_tracks() {
+        let mut r = sample();
+        assert_eq!(
+            create_hint(&r),
+            "2 şarkı eklenecek · karar vermediğin 2 şarkı eklenmeyecek."
+        );
+        r.toggle(1, 0);
+        r.toggle(1, 1);
+        r.toggle(3, 0);
+        assert_eq!(r.final_tracks().len(), 5);
+        assert_eq!(r.undecided(), 0);
+        assert_eq!(create_hint(&r), "5 şarkı eklenecek.");
+        // Bir satırın tüm seçimi kalkınca o satır yeniden "karar yok" sayılır.
+        r.toggle(3, 0);
+        assert_eq!(r.undecided(), 1);
+    }
+
+    #[test]
+    fn rows_show_per_candidate_selection() {
+        let mut r = sample();
+        r.toggle(1, 1);
+        r.toggle(1, 2);
+        let row = row_vm(&r, 1);
+        let sel: Vec<bool> = (0..row.cands.row_count())
+            .map(|c| row.cands.row_data(c).unwrap().selected)
+            .collect();
+        assert_eq!(sel, [false, true, true]);
+        // Eşleşen satırda ilk aday hep seçili görünür.
+        assert!(row_vm(&r, 0).cands.row_data(0).unwrap().selected);
+    }
+
+    // --- Önizleme düğmesi ---
+
+    #[test]
+    fn preview_button_toggles_pause_and_resume() {
+        let mut p = PreviewTracker::default();
+        assert_eq!(p.view(), (-1, -1, false));
+        assert_eq!(p.click(1, 2), PreviewAction::Start);
+        assert_eq!(p.view(), (1, 2, true));
+        // Çalarken tıklamak duraklatır, tekrar tıklamak sürdürür.
+        assert_eq!(p.click(1, 2), PreviewAction::Pause);
+        assert_eq!(p.view(), (1, 2, false));
+        assert_eq!(p.click(1, 2), PreviewAction::Resume);
+        assert_eq!(p.view(), (1, 2, true));
+        // Oynatıcı durumu simgeyi eşitler (başka yoldan duraklatıldı).
+        p.player(false, false);
+        assert_eq!(p.view(), (1, 2, false));
+        // Önizleme bitti (durdu): tıklamak baştan çalar.
+        p.player(false, true);
+        assert_eq!(p.click(1, 2), PreviewAction::Start);
+        assert_eq!(p.view(), (1, 2, true));
+        // Kapatınca durum temizlenir; önizleme yokken oynatıcı olayı yok sayılır.
+        p.clear();
+        p.player(true, false);
+        assert_eq!(p.view(), (-1, -1, false));
+    }
+
+    #[test]
+    fn preview_button_switches_between_candidates() {
+        let mut p = PreviewTracker::default();
+        assert_eq!(p.click(1, 0), PreviewAction::Start);
+        p.click(1, 0); // duraklatıldı
+        // Başka adaya basmak (duraklatılmış olsa bile) onu baştan çalar.
+        assert_eq!(p.click(1, 1), PreviewAction::Start);
+        assert_eq!(p.view(), (1, 1, true));
+        assert_eq!(p.click(3, 0), PreviewAction::Start);
+        assert_eq!(p.view(), (3, 0, true));
+        // Eski adayın düğmesi artık çalıyor görünmez, yenisine basınca duraklar.
+        assert_eq!(p.click(3, 0), PreviewAction::Pause);
+    }
+
+    // --- Pano ve ekleme ---
+
+    #[test]
+    fn clipboard_prefill_reaches_matching_without_the_network() {
+        let id = "4aawyAB9vmqN3uQ7FjRGTy";
+        let request = clipboard_import(&format!("spotify:track:{id}")).unwrap();
+        let mut f = Flow::default();
+        assert!(f.prefill_clipboard(request.input));
+        assert!(matches!(f.phase, Phase::Inspected(_)));
+        // Birincil düğme (submit) kısa özetle yeniden ayrıştırmaz, doğrudan eşleştirir.
+        f.shown = pasted_label(f.pasted.as_ref().unwrap());
+        assert_eq!(f.set_url(&f.shown.clone()), UrlChange::Unchanged);
+        assert!(f.begin_match().is_some());
+        assert!(f.reading);
+        // Yalnız podcast kopyalandıysa şarkı yok.
+        let eps = clipboard_import("spotify:episode:37i9dQZF1DXcBWIGoYBM5M").unwrap();
+        assert!(!f.prefill_clipboard(eps.input));
+    }
+
+    #[test]
+    fn clipboard_never_overwrites_typed_input_or_results() {
+        assert!(clipboard_allowed(false, 2, true, false));
+        assert!(clipboard_allowed(true, 0, false, false));
+        assert!(!clipboard_allowed(true, 0, true, false));
+        assert!(!clipboard_allowed(true, 1, false, false));
+        assert!(!clipboard_allowed(true, 2, false, false));
+        // Sonuç ekranı yalnız kullanıcı "kalanları kopyala" dediyse alır.
+        assert!(!clipboard_allowed(true, 3, false, false));
+        assert!(clipboard_allowed(true, 3, false, true));
+    }
+
+    fn pair(
+        id: Option<&str>,
+        title: &str,
+        artist: &str,
+        yt: &str,
+    ) -> (flowy_import::SourceTrack, Track) {
+        let mut s = src(title);
+        s.artists = vec![artist.into()];
+        s.spotify_id = id.map(Into::into);
+        let mut tr = t(yt, title);
+        tr.artists[0].name = artist.into();
+        (s, tr)
+    }
+
+    #[test]
+    fn append_skips_known_ids_and_same_title_and_artist() {
+        let first = [pair(Some("id1"), "Heaven", "Bryan Adams", "y1")];
+        let known = Known::from_pairs(&first);
+        let existing = vec![t("y1", "Heaven")];
+        let batch = [
+            // Aynı Spotify kimliği.
+            pair(Some("id1"), "Başka ad", "Başka", "y9"),
+            // Aynı ad + sanatçı (büyük/küçük harf ve noktalama farkıyla).
+            pair(Some("id2"), "HEAVEN!", "bryan adams", "y2"),
+            // Yeni şarkı.
+            pair(Some("id3"), "Take on Me", "a-ha", "y3"),
+            // Aynı grupta tekrar.
+            pair(Some("id3"), "Take on Me", "a-ha", "y3b"),
+            // Yeni, kimliksiz.
+            pair(None, "Africa", "Toto", "y4"),
+        ];
+        let plan = plan_append(&known, &existing, &batch);
+        assert_eq!(ids(&plan.to_add), vec!["y3", "y4"]);
+        assert_eq!(plan.skipped, 3);
+        // Listede olan YouTube şarkısı da atlanır.
+        let dup = [pair(None, "Farklı", "Sanatçı", "y1")];
+        assert_eq!(plan_append(&known, &existing, &dup).skipped, 1);
+    }
+
+    #[test]
+    fn copied_ids_already_in_the_list_are_dropped_before_matching() {
+        let a = "4aawyAB9vmqN3uQ7FjRGTy";
+        let b = "37i9dQZF1DXcBWIGoYBM5M";
+        let known = Known::from_pairs(&[pair(Some(a), "X", "Y", "y1")]);
+        let links = TrackLinks {
+            ids: vec![a.into(), b.into()],
+            ..TrackLinks::default()
+        };
+        let (rest, skipped) = known.filter_links(&links);
+        assert_eq!((rest.ids, skipped), (vec![b.to_string()], 1));
+    }
+
+    #[test]
+    fn capped_import_offers_the_rest_and_reports_counts() {
+        let a = "4aawyAB9vmqN3uQ7FjRGTy";
+        let b = "37i9dQZF1DXcBWIGoYBM5M";
+        let known = Known::from_pairs(&[pair(Some(a), "X", "Y", "y1")]);
+        let mut f = Flow::default();
+        f.finish_create(CreatedList::new(7, "Liste".into(), 100, known, true));
+        assert_eq!(f.phase.step(), 3);
+        let (title, body) = f.created.as_ref().unwrap().text();
+        assert!(title.contains("Liste"));
+        assert!(body.contains("100 şarkı eklendi") && body.contains("en fazla 100 şarkı"));
+        // Pano yalnız düğmeye basılınca beklenir.
+        assert!(!f.append_waiting());
+        assert!(f.append_wait());
+        assert!(f.append_waiting());
+        // Yalnız bilinen şarkılar kopyalandı: eşleştirme yok, sonuç sayıları.
+        let known_only = TrackLinks {
+            ids: vec![a.into()],
+            ..TrackLinks::default()
+        };
+        assert!(!f.append_prepare(&known_only));
+        let r = f.created.as_ref().unwrap().result.unwrap();
+        assert_eq!((r.added, r.skipped), (0, 1));
+        // Yeni şarkılar varsa eşleştirmeye hazır.
+        let mut f = Flow::default();
+        f.finish_create(CreatedList::new(
+            7,
+            "Liste".into(),
+            100,
+            Known::default(),
+            true,
+        ));
+        f.append_wait();
+        let both = TrackLinks {
+            ids: vec![a.into(), b.into()],
+            ..TrackLinks::default()
+        };
+        assert!(f.append_prepare(&both));
+        assert!(f.is_appending() && f.begin_match().is_some());
+        f.finish_append(1, 1);
+        let r = f.created.as_ref().unwrap().result.unwrap();
+        assert_eq!((r.added, r.skipped), (1, 1));
+        assert_eq!(f.phase, Phase::Created);
+        assert!(
+            f.created
+                .as_ref()
+                .unwrap()
+                .text()
+                .1
+                .contains("1 şarkı eklendi, 1 şarkı")
+        );
+    }
+
+    #[test]
+    fn uncapped_import_does_not_offer_the_rest() {
+        let mut f = Flow::default();
+        f.finish_create(CreatedList::new(1, "L".into(), 10, Known::default(), false));
+        assert!(!f.append_wait());
     }
 }
