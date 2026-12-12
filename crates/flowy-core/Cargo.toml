@@ -13,6 +13,7 @@ rand.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
+rusqlite.workspace = true
 tempfile.workspace = true
 tiny_http.workspace = true
 anyhow.workspace = true

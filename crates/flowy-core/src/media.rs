@@ -1,8 +1,9 @@
 //! Audio cache bookkeeping: connects the disk cache (`flowy_audio::AudioCache`) with its index
 //! in the store, applies the size cap and answers "is this track playable offline?".
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use flowy_audio::cache::{AudioCache, CacheKey, CacheListener};
 use flowy_plugin_api::{AudioCodec, AudioStream, Track};
@@ -125,10 +126,17 @@ fn evict(store: &Store, cache: &AudioCache) {
     }
 }
 
+/// Called when a finished download was queued again (its file was lost or corrupt).
+pub(crate) type RequeueHook = Box<dyn Fn(&str, &str) + Send + Sync>;
+
 /// Owns the disk cache and its index.
 pub struct MediaCache {
     store: Store,
     cache: Arc<AudioCache>,
+    /// Corrupt complete files that could not be deleted yet (in use): never played from disk
+    /// again in this session.
+    bad: Mutex<HashSet<String>>,
+    requeue_hook: OnceLock<RequeueHook>,
 }
 
 impl MediaCache {
@@ -141,7 +149,12 @@ impl MediaCache {
         });
         let cache = AudioCache::open(dir, listener.clone())?;
         let _ = listener.cache.set(Arc::downgrade(&cache));
-        let m = Arc::new(MediaCache { store, cache });
+        let m = Arc::new(MediaCache {
+            store,
+            cache,
+            bad: Mutex::new(HashSet::new()),
+            requeue_hook: OnceLock::new(),
+        });
         m.reconcile();
         evict(&m.store, &m.cache);
         Ok(m)
@@ -156,22 +169,47 @@ impl MediaCache {
     }
 
     /// Repairs what a crash may leave: files without a row are deleted, rows without a file
-    /// are dropped (a finished download whose file vanished is queued again), and a file
-    /// finished just before the crash is marked complete.
+    /// are dropped (a finished download whose file vanished is queued again), a file
+    /// finished just before the crash is marked complete and a partial file that already
+    /// holds every chunk is finished.
+    ///
+    /// Runs only on a database file whose index and download list were both read; any error
+    /// skips it entirely (an empty or unreadable index must never wipe the cache). A file
+    /// that a download points to is never deleted here.
     fn reconcile(&self) {
-        let files = self.cache.disk_files();
-        let rows = self.store.audio_cache_all().unwrap_or_default();
+        if !self.store.is_persistent() {
+            return;
+        }
+        let (Ok(files), Ok(rows), Ok(downloads)) = (
+            self.cache.disk_files(),
+            self.store.audio_cache_all(),
+            self.store.downloads_list(),
+        ) else {
+            return;
+        };
+        let downloaded: HashSet<&str> =
+            downloads.iter().filter_map(|d| d.stem.as_deref()).collect();
         for f in &files {
             match rows.iter().find(|r| r.stem == f.stem) {
+                None if downloaded.contains(f.stem.as_str()) => {}
                 None => {
                     self.cache.remove(&f.stem);
                 }
                 Some(r) if f.complete && !r.complete => {
                     let _ = self.store.audio_cache_complete(&f.stem, f.bytes);
                 }
+                Some(r) if !f.complete && !r.complete => {
+                    // Every chunk arrived but the rename never happened: finish it now.
+                    let key = CacheKey::new(&r.provider, &r.track_id, &r.format);
+                    self.cache.entry(&key).complete_if_ready();
+                }
                 _ => {}
             }
         }
+        let files: Vec<_> = match self.cache.disk_files() {
+            Ok(f) => f,
+            Err(_) => return,
+        };
         for r in rows {
             let on_disk = files
                 .iter()
@@ -180,28 +218,68 @@ impl MediaCache {
                 continue;
             }
             let _ = self.store.audio_cache_remove(&r.stem);
-            if let Some(d) = self.store.download_get(&r.provider, &r.track_id)
-                && d.state == DownloadState::Done
-                && d.stem.as_deref() == Some(r.stem.as_str())
-            {
-                let _ = self.store.download_set_state(
-                    &r.provider,
-                    &r.track_id,
-                    DownloadState::Queued,
-                    None,
-                );
+            self.requeue_download(&r.provider, &r.track_id, &r.stem);
+        }
+    }
+
+    /// Sets what runs when a finished download is queued again (the download manager wakes
+    /// up and tells the UI).
+    pub(crate) fn set_requeue_hook(&self, hook: RequeueHook) {
+        let _ = self.requeue_hook.set(hook);
+    }
+
+    /// A finished download whose file is `stem` goes back to the queue.
+    fn requeue_download(&self, provider: &str, track_id: &str, stem: &str) {
+        if let Some(d) = self.store.download_get(provider, track_id)
+            && d.state == DownloadState::Done
+            && d.stem.as_deref() == Some(stem)
+        {
+            let _ = self
+                .store
+                .download_set_state(provider, track_id, DownloadState::Queued, None);
+            if let Some(hook) = self.requeue_hook.get() {
+                hook(provider, track_id);
             }
         }
     }
 
-    /// The complete cached file of `t`, if any (checked on disk, not only in the index).
+    /// Drops a complete file that cannot be played (wrong size, not an audio container, or the
+    /// decoder failed on it): deleted, or kept out of use for this session while it is still
+    /// open. A pinned file's download is queued again; its row stays until the new file is in.
+    pub fn invalidate(&self, provider: &str, track_id: &str, stem: &str) {
+        let pinned = self.store.audio_cache_get(stem).is_some_and(|r| r.pinned);
+        if self.cache.remove(stem) {
+            if !pinned {
+                let _ = self.store.audio_cache_remove(stem);
+            }
+        } else {
+            self.bad
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(stem.to_string());
+        }
+        if pinned {
+            self.requeue_download(provider, track_id, stem);
+        }
+    }
+
+    /// The complete cached file of `t`, if any (checked on disk, not only in the index: right
+    /// size and an audio container header).
     pub fn lookup(&self, t: &Track) -> Option<CacheHit> {
         let row = self.store.audio_cache_find(&t.provider, &t.id)?;
         let key = CacheKey::new(&row.provider, &row.track_id, &row.format);
-        if self.cache.complete_len(&row.stem) != Some(row.bytes) {
-            if self.cache.remove(&row.stem) {
-                let _ = self.store.audio_cache_remove(&row.stem);
-            }
+        if self
+            .bad
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&row.stem)
+        {
+            return None;
+        }
+        if self.cache.complete_len(&row.stem) != Some(row.bytes)
+            || !self.cache.looks_valid(&row.stem)
+        {
+            self.invalidate(&row.provider, &row.track_id, &row.stem);
             return None;
         }
         Some(CacheHit {

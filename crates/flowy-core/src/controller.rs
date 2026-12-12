@@ -25,6 +25,13 @@ use crate::sleep::{SleepState, SleepTimer};
 use crate::state::{AppCommand, CoreEvent, NowPlaying};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Resolve timeout once the connection is known to be down (also bounds a recheck).
+const OFFLINE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+/// While offline, tracks that are not cached are skipped without trying to resolve them;
+/// after this long the next one is tried again (a connectivity check).
+const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
+/// The "disk full" notice is shown at most this often.
+const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
 const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
@@ -193,6 +200,15 @@ pub struct Controller {
     prefetched_gen: u64,
     /// The offline skip message was shown (reset by the next successful resolve).
     offline_notified: bool,
+    /// Set by a resolve that failed for lack of connection, cleared by one that worked.
+    offline_since: Option<Instant>,
+    /// The current track plays from a complete cache file: `(track key, cache key)`. A decoder
+    /// error then means the file is bad: it is dropped and the track is fetched again.
+    disk_load: Option<(String, CacheKey)>,
+    /// The same for the track preloaded from the cache.
+    preload_disk: Option<(String, CacheKey)>,
+    /// When the "disk full" notice was last shown.
+    disk_full_notice: Option<Instant>,
     /// When the current load started and where it is served from (timing log).
     ttfa: Option<(Instant, &'static str)>,
 }
@@ -420,6 +436,10 @@ impl Controller {
             memo: HashMap::new(),
             prefetched_gen: 0,
             offline_notified: false,
+            offline_since: None,
+            disk_load: None,
+            preload_disk: None,
+            disk_full_notice: None,
             ttfa: None,
         };
         (
@@ -833,6 +853,8 @@ impl Controller {
         self.emit_queue();
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
+        let preload_disk = self.preload_disk.take();
+        self.disk_load = preload_disk.filter(|(k, _)| !load && *k == track_key(&track));
         self.engine_ready = !load;
         self.expiries = 0;
         self.played_since_expiry = 0;
@@ -850,6 +872,7 @@ impl Controller {
         {
             self.ttfa = Some((Instant::now(), "disk"));
             m.touch(&hit.key);
+            self.disk_load = Some((track_key(&track), hit.key.clone()));
             self.sink.send(PlayerCommand::LoadCached {
                 stream: hit.stream(),
                 key: hit.key,
@@ -858,13 +881,38 @@ impl Controller {
             });
             return;
         }
+        self.disk_load = None;
         if let Some(stream) = self.memo_take(&track) {
             self.ttfa = Some((Instant::now(), "ağ, önceden çözülmüş"));
             self.send_load(&track, stream, start_ms, autoplay);
             return;
         }
+        // Known to be offline: go straight to the next cached track instead of waiting for
+        // a resolve that cannot work.
+        if self.known_offline() && self.skip_to_cached() {
+            return;
+        }
         self.ttfa = Some((Instant::now(), "ağ"));
         self.spawn_resolve(track, start_ms, autoplay);
+    }
+
+    /// A resolve failed for lack of connection within the last [`OFFLINE_RECHECK`].
+    fn known_offline(&self) -> bool {
+        self.offline_since
+            .is_some_and(|t| t.elapsed() < OFFLINE_RECHECK)
+    }
+
+    fn resolve_timeout(&self) -> Duration {
+        if self.offline_since.is_some() {
+            OFFLINE_RESOLVE_TIMEOUT
+        } else {
+            RESOLVE_TIMEOUT
+        }
+    }
+
+    fn set_online(&mut self) {
+        self.offline_since = None;
+        self.offline_notified = false;
     }
 
     /// Cache key of a resolved stream when played tracks are cached.
@@ -950,8 +998,10 @@ impl Controller {
             .filter(|t| Some(track_key(t)) != current)
             .take(count)
             .collect();
+        let offline = self.known_offline();
+        let timeout = self.resolve_timeout();
         for t in upcoming {
-            if media.lookup(&t).is_some() {
+            if media.lookup(&t).is_some() || offline {
                 continue;
             }
             if let Some((s, at)) = self.memo.get(&track_key(&t))
@@ -967,10 +1017,9 @@ impl Controller {
             let generation = self.track_gen;
             tokio::spawn(async move {
                 let t2 = t.clone();
-                let result = guarded(async move {
-                    with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&t2)).await
-                })
-                .await;
+                let result =
+                    guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await })
+                        .await;
                 let _ = tx.send(Internal::Prefetched {
                     generation,
                     track: t,
@@ -1015,13 +1064,11 @@ impl Controller {
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
+        let timeout = self.resolve_timeout();
         tokio::spawn(async move {
             let t2 = track.clone();
             let result =
-                guarded(
-                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&t2)).await },
-                )
-                .await;
+                guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await }).await;
             let _ = tx.send(Internal::Resolved {
                 epoch,
                 track,
@@ -1057,6 +1104,7 @@ impl Controller {
             && let Some(hit) = m.lookup(&next)
         {
             m.touch(&hit.key);
+            self.preload_disk = Some((track_key(&next), hit.key.clone()));
             self.sink.send(PlayerCommand::PreloadCached {
                 stream: hit.stream(),
                 key: hit.key,
@@ -1068,16 +1116,17 @@ impl Controller {
             self.send_preload(&next, stream);
             return;
         }
+        if self.known_offline() {
+            return; // TrackEnded then skips to the next cached track
+        }
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.preload_epoch;
+        let timeout = self.resolve_timeout();
         tokio::spawn(async move {
             let t2 = next.clone();
             let result =
-                guarded(
-                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&t2)).await },
-                )
-                .await;
+                guarded(async move { with_timeout(timeout, src.resolve_streams(&t2)).await }).await;
             let _ = tx.send(Internal::Preload {
                 epoch,
                 track: next,
@@ -1181,6 +1230,20 @@ impl Controller {
                 });
             }
             PlayerEvent::Error(_) => {
+                // A complete cache file that fails to decode is corrupt: drop it and fetch the
+                // track again instead of skipping it on every play.
+                if let Some((k, key)) = self.disk_load.take()
+                    && let Some(track) = self.queue.current().cloned()
+                    && track_key(&track) == k
+                    && let Some(m) = self.media.clone()
+                {
+                    m.invalidate(&key.provider, &key.track_id, &key.stem());
+                    self.load_gen += 1;
+                    self.engine_ready = false;
+                    let at = self.position_ms;
+                    self.start_load(track, at, true);
+                    return;
+                }
                 // The engine stopped on this track; skip it like an unplayable one.
                 if self.queue.current().is_some() {
                     self.on_unplayable();
@@ -1226,7 +1289,11 @@ impl Controller {
             .media
             .as_ref()
             .is_some_and(|m| m.audio_cache().take_disk_full())
+            && self
+                .disk_full_notice
+                .is_none_or(|t| t.elapsed() >= DISK_FULL_NOTICE_EVERY)
         {
+            self.disk_full_notice = Some(Instant::now());
             self.toast("Disk dolu: çalınan şarkılar önbelleğe alınamıyor");
         }
         self.emit(CoreEvent::Position {
@@ -1344,7 +1411,7 @@ impl Controller {
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
-                            self.offline_notified = false;
+                            self.set_online();
                             self.send_load(&track, stream, start_ms, autoplay);
                         }
                         None => self.on_unplayable(),
@@ -1356,7 +1423,10 @@ impl Controller {
                         if matches!(
                             e.kind,
                             ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Internal
-                        ) && self.skip_to_cached() => {}
+                        ) && {
+                            self.offline_since = Some(Instant::now());
+                            self.skip_to_cached()
+                        } => {}
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
                     Err(e)
@@ -1395,6 +1465,7 @@ impl Controller {
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
+                    self.set_online();
                     self.send_preload(&track, stream);
                 }
             }
@@ -1409,6 +1480,7 @@ impl Controller {
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
+                    self.set_online();
                     let key = self.cache_key(&track, &stream);
                     self.memo_put(&track, stream.clone());
                     self.sink.send(PlayerCommand::Prefetch { stream, key });

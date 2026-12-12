@@ -76,6 +76,7 @@ impl Rig {
 
     /// Puts a complete file for `id` into the cache (as a finished earlier play would).
     fn cache_track(&self, id: &str, body: &[u8]) {
+        let body = &mp4(body.to_vec());
         let e = self
             .media
             .audio_cache()
@@ -311,6 +312,12 @@ fn cached_preload_counts_as_a_play() {
 // ---- downloads --------------------------------------------------------------------------
 
 /// Range server; `gate` holds every response while set.
+/// Gives a test body an MP4 `ftyp` header (cached files are checked for one).
+fn mp4(mut body: Vec<u8>) -> Vec<u8> {
+    body[4..8].copy_from_slice(b"ftyp");
+    body
+}
+
 fn serve(body: Vec<u8>, gate: Arc<AtomicBool>) -> (String, Arc<AtomicBool>) {
     let server = Server::http("127.0.0.1:0").unwrap();
     let addr = server.server_addr().to_ip().unwrap();
@@ -370,9 +377,9 @@ fn local_stream(base: &str, id: &str, len: usize, bitrate: u32) -> AudioStream {
 #[test]
 fn download_pause_resume_finish_offline_and_remove() {
     let r = rig();
-    let body: Vec<u8> = (0..(CHUNK as usize * 3 + 99))
+    let body: Vec<u8> = mp4((0..(CHUNK as usize * 3 + 99))
         .map(|i| (i % 251) as u8)
-        .collect();
+        .collect());
     let gate = Arc::new(AtomicBool::new(true));
     let (base, stop) = serve(body.clone(), gate.clone());
     // "Best" picks the higher bitrate; the other URL does not exist.
@@ -478,7 +485,7 @@ fn failed_download_retries_with_backoff_then_fails_and_resumes() {
     assert!(evs.iter().any(|e| matches!(e,
         CoreEvent::DownloadChanged(u) if u.track.id == "n" && u.state == DownloadState::Failed)));
     // Resume all retries the failed ones; "n" now resolves to a working stream.
-    let body = vec![5u8; 3000];
+    let body = mp4(vec![5u8; 3000]);
     let (base, stop) = serve(body.clone(), Arc::new(AtomicBool::new(false)));
     audio.results.lock().unwrap().insert(
         "n".into(),
@@ -496,4 +503,128 @@ fn failed_download_retries_with_backoff_then_fails_and_resumes() {
     assert_eq!(store.downloaded_tracks().unwrap(), vec![track("n")]);
     stop.store(true, Ordering::SeqCst);
     dm.shutdown();
+}
+
+// ---- safety and recovery ---
+
+/// A complete cache file for `id` written straight to disk (no index row).
+fn stray_file(dir: &std::path::Path, id: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let p = dir.join(format!("{}.m4a", CacheKey::new("fake", id, "140").stem()));
+    std::fs::write(&p, mp4(vec![1u8; 100])).unwrap();
+    p
+}
+
+#[test]
+fn fallback_in_memory_store_never_deletes_cache_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("audio-cache");
+    let f = stray_file(&cache_dir, "kept");
+    let _m = MediaCache::open(cache_dir, Store::open_in_memory().unwrap()).unwrap();
+    assert!(
+        f.exists(),
+        "an empty fallback index must not wipe the cache"
+    );
+}
+
+#[test]
+fn reconcile_keeps_downloaded_files_and_skips_on_a_failed_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("audio-cache");
+    let db = dir.path().join("flowy.db");
+    let store = Store::open(&db).unwrap();
+    // A download points at a file whose index row is missing: never deleted.
+    let t = track("dl");
+    store.download_enqueue(&t).unwrap();
+    let stem = CacheKey::new("fake", "dl", "140").stem();
+    store.download_finish("fake", "dl", &stem, 100).unwrap();
+    let downloaded = stray_file(&cache_dir, "dl");
+    let orphan = stray_file(&cache_dir, "orphan");
+    drop(MediaCache::open(cache_dir.clone(), store.clone()).unwrap());
+    assert!(downloaded.exists());
+    assert!(!orphan.exists(), "a file nobody knows is still cleaned up");
+
+    // The index cannot be read: nothing is deleted.
+    let orphan = stray_file(&cache_dir, "orphan2");
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("ALTER TABLE audio_cache RENAME TO audio_cache_gone")
+        .unwrap();
+    drop(raw);
+    drop(MediaCache::open(cache_dir, store).unwrap());
+    assert!(orphan.exists());
+    assert!(downloaded.exists());
+}
+
+#[test]
+fn corrupt_cached_file_is_dropped_and_fetched_again() {
+    let r = rig();
+    r.cache_track("c", &[3u8; 2000]);
+    let stem = CacheKey::new("fake", "c", "140").stem();
+    // Same size, but no audio container header any more.
+    let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
+    std::fs::write(&path, [0u8; 2000]).unwrap();
+    r.play(&["c"]);
+    r.sink.wait_for("network load of c", |c| {
+        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
+            if key.track_id == "c" && !stream.url.is_empty())
+    });
+    assert_eq!(r.audio.calls_for("c"), 1);
+    assert!(!path.exists());
+}
+
+#[test]
+fn decoder_error_on_a_cached_file_refetches_instead_of_skipping() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    r.sink.wait_for("network load of a", |c| {
+        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
+            if key.track_id == "a" && !stream.url.is_empty())
+    });
+    assert_eq!(r.audio.calls_for("a"), 1);
+    assert_eq!(r.audio.calls_for("b"), 0, "the track was not skipped");
+}
+
+#[test]
+fn offline_state_is_remembered_so_later_uncached_tracks_skip_at_once() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.cache_track("b", &[4u8; 2000]);
+    r.audio.fail("x", ErrorKind::Network);
+    r.play(&["x", "a", "y", "b"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    let t0 = Instant::now();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink
+        .wait_for("disk load of b", |c| is_cached_load(c, "b"));
+    assert!(t0.elapsed() < Duration::from_secs(1));
+    assert_eq!(r.audio.calls_for("y"), 0, "no resolve while known offline");
+}
+
+#[test]
+fn lost_file_of_a_finished_download_queues_it_again() {
+    let r = rig();
+    r.cache_track("p", &[3u8; 2000]);
+    let t = track("p");
+    r.handle.send(AppCommand::DownloadTrack(t.clone()));
+    r.wait_event("done", |e| {
+        matches!(e, CoreEvent::DownloadChanged(u) if u.track.id == "p" && u.state == DownloadState::Done)
+    });
+    let stem = CacheKey::new("fake", "p", "140").stem();
+    let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
+    std::fs::write(&path, mp4(vec![3u8; 10])).unwrap(); // truncated
+    assert!(r.media.lookup(&t).is_none());
+    r.wait_event("queued again", |e| {
+        matches!(e, CoreEvent::DownloadChanged(u) if u.track.id == "p" && u.state == DownloadState::Queued)
+    });
+    // The pinned row stays until a new file is in.
+    assert!(r.store.audio_cache_get(&stem).is_some_and(|c| c.pinned));
 }

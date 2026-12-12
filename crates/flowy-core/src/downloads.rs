@@ -147,6 +147,17 @@ impl DownloadManager {
             shutdown: AtomicBool::new(false),
             backoff,
         });
+        // A finished download whose file turned out lost or corrupt is downloaded again.
+        let weak = Arc::downgrade(&inner);
+        inner.media.set_requeue_hook(Box::new(move |provider, id| {
+            if let Some(inner) = weak.upgrade() {
+                if let Some(r) = inner.store.download_get(provider, id) {
+                    inner.emit(&r);
+                }
+                *inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                inner.wake.notify_all();
+            }
+        }));
         for i in 0..DOWNLOAD_CONCURRENCY {
             let inner = inner.clone();
             let _ = std::thread::Builder::new()
@@ -450,9 +461,20 @@ fn worker(inner: Arc<Inner>) {
 
 fn run_job(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job: &Job) {
     let mut attempt = 0;
+    let done_bytes = || {
+        inner
+            .store
+            .download_get(&track.provider, &track.id)
+            .map_or(0, |r| r.bytes_done)
+    };
     let outcome = loop {
+        let before = done_bytes();
         match attempt_once(inner, rt, track, job) {
             Attempt::Retry(msg) if attempt < inner.backoff.len() => {
+                // An attempt that got further than the last one starts the retry count over.
+                if done_bytes() > before {
+                    attempt = 0;
+                }
                 if inner.sleep_or_stop(job, inner.backoff[attempt]) {
                     break Attempt::Stopped;
                 }

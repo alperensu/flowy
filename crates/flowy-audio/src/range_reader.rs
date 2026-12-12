@@ -588,10 +588,15 @@ impl RangeReader {
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);
             let r = shared.fetch(start, end, deadline).map(|f| f.data);
-            if let (Some(c), Ok(data)) = (&cache, &r) {
-                let _ = c.write_chunk(idx, data);
-            }
+            // Playback first; the disk write (fsync) follows off the reader's critical path.
+            let copy = match (&cache, &r) {
+                (Some(_), Ok(data)) => Some(data.clone()),
+                _ => None,
+            };
             let _ = tx.send((idx, r));
+            if let (Some(c), Some(data)) = (&cache, copy) {
+                let _ = c.write_chunk(idx, &data);
+            }
         });
     }
 

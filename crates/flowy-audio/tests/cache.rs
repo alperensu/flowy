@@ -360,3 +360,60 @@ fn background_fill_survives_a_reopened_reader() {
     drop(second);
     assert_eq!(e.read_chunk(3).unwrap(), body[(3 * CHUNK) as usize..]);
 }
+
+#[test]
+fn partial_file_holding_every_chunk_is_finished_on_next_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = pattern((CHUNK * 2 + 77) as usize);
+    let stem = key("crash").stem();
+    {
+        let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+        let e = cache.entry(&key("crash"));
+        e.init_total(body.len() as u64).unwrap();
+        e.write_chunk(0, &body[..CHUNK as usize]).unwrap();
+        e.write_chunk(1, &body[CHUNK as usize..2 * CHUNK as usize])
+            .unwrap();
+    }
+    // The last chunk reached the file and the map, then the app stopped before the rename.
+    let part = dir.path().join(format!("{stem}.part"));
+    let mut f = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+    use std::io::{Seek, SeekFrom, Write};
+    f.seek(SeekFrom::Start(2 * CHUNK)).unwrap();
+    f.write_all(&body[2 * CHUNK as usize..]).unwrap();
+    drop(f);
+    let mut map = b"FLWYMAP1".to_vec();
+    map.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    map.push(0b111);
+    std::fs::write(dir.path().join(format!("{stem}.map")), map).unwrap();
+
+    let rec = Arc::new(Recorder::default());
+    let cache = AudioCache::open(dir.path().to_path_buf(), rec.clone()).unwrap();
+    let e = cache.entry(&key("crash"));
+    assert!(!e.is_complete());
+    assert!(e.missing_chunks().is_empty());
+    assert!(e.complete_if_ready());
+    assert_eq!(cache.complete_len(&stem), Some(body.len() as u64));
+    assert_eq!(rec.completed.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn remove_reports_only_real_deletions_and_validity_needs_a_container_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let stem = key("v").stem();
+    let path = dir.path().join(format!("{stem}.m4a"));
+    std::fs::write(&path, [0u8; 64]).unwrap();
+    assert!(!cache.looks_valid(&stem));
+    let mut mp4 = vec![0u8; 64];
+    mp4[4..8].copy_from_slice(b"ftyp");
+    std::fs::write(&path, &mp4).unwrap();
+    assert!(cache.looks_valid(&stem));
+    let mut webm = vec![0u8; 64];
+    webm[..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
+    std::fs::write(&path, &webm).unwrap();
+    assert!(cache.looks_valid(&stem));
+    // Nothing on disk is still a successful removal.
+    assert!(cache.remove(&stem));
+    assert!(cache.remove(&stem));
+    assert!(!path.exists());
+}

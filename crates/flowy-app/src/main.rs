@@ -598,7 +598,13 @@ fn main() {
         post(move |sh| sh.set_sidebar(pinned, lists));
     }));
 
-    let media = open_media(&store, &dirs.images);
+    // Without the real database the cache index is empty: the cache stays off rather than
+    // treating every cached and downloaded file as unknown.
+    let media = if store_error {
+        None
+    } else {
+        open_media(&store, &dirs.images)
+    };
     {
         let (store, dir, media, images) = (
             store.clone(),
@@ -627,7 +633,11 @@ fn main() {
     );
 
     if store_error {
-        with_shell(|sh| sh.show_toast("Veritabanı açılamadı, ayarlar kaydedilmeyecek"));
+        with_shell(|sh| {
+            sh.show_toast(
+                "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
+            )
+        });
     }
     if switched {
         // OpenGL arka ucu seçilemedi: sonraki açılışlar doğrudan yazılım çizimiyle başlar.

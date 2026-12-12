@@ -182,6 +182,16 @@ impl AudioCache {
             .map(|m| m.len())
     }
 
+    /// True if the complete file of `stem` starts like an audio container (MP4 `ftyp` box or
+    /// WebM/EBML header). A file that does not is corrupt and must not be played from disk.
+    pub fn looks_valid(&self, stem: &str) -> bool {
+        let mut head = [0u8; 8];
+        let ok = File::open(self.path(stem, "m4a"))
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok();
+        ok && (&head[4..8] == b"ftyp" || head[..4] == [0x1A, 0x45, 0xDF, 0xA3])
+    }
+
     /// Stems with a live entry handle (playing, prefetching, downloading).
     pub fn active_stems(&self) -> Vec<String> {
         self.entries
@@ -199,19 +209,25 @@ impl AudioCache {
         if map.get(stem).is_some_and(|w| w.strong_count() > 0) {
             return false;
         }
+        // Reported as removed only if every file is really gone (Windows may hold a lock).
+        let mut ok = true;
         for ext in ["m4a", "part", "map"] {
-            let _ = std::fs::remove_file(self.path(stem, ext));
+            if let Err(e) = std::fs::remove_file(self.path(stem, ext))
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                ok = false;
+            }
         }
-        true
+        ok
     }
 
-    /// Cache files on disk (for reconciling with the index at startup).
-    pub fn disk_files(&self) -> Vec<DiskFile> {
-        let Ok(rd) = std::fs::read_dir(&self.dir) else {
-            return Vec::new();
-        };
+    /// Cache files on disk (for reconciling with the index at startup). An unreadable folder
+    /// is an error, never an empty list.
+    pub fn disk_files(&self) -> io::Result<Vec<DiskFile>> {
+        let rd = std::fs::read_dir(&self.dir)?;
         let mut out = Vec::new();
-        for e in rd.flatten() {
+        for e in rd {
+            let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
             let bytes = e.metadata().map(|m| m.len()).unwrap_or(0);
             if let Some(stem) = name.strip_suffix(".m4a") {
@@ -228,7 +244,7 @@ impl AudioCache {
                 });
             }
         }
-        out
+        Ok(out)
     }
 
     /// True once a write failed because the disk is full; cleared by reading it.
@@ -358,6 +374,20 @@ impl CacheEntry {
             .filter(|(_, h)| !**h)
             .map(|(i, _)| i as u64)
             .collect()
+    }
+
+    /// Finishes a partial file that already holds every chunk (the rename to the complete
+    /// file failed or the app stopped right before it). True if the entry is complete now.
+    pub fn complete_if_ready(&self) -> bool {
+        let mut st = self.lock();
+        if st.complete {
+            return true;
+        }
+        let Some(total) = st.total else { return false };
+        if st.have.is_empty() || !st.have.iter().all(|h| *h) {
+            return false;
+        }
+        self.finish(&mut st, total).is_ok()
     }
 
     /// Makes `stop` the owner of the background fill.
@@ -627,6 +657,7 @@ pub(crate) fn fill_with(
         }
     };
     entry.init_total(total).map_err(FillError::Disk)?;
+    entry.complete_if_ready();
     progress(entry.bytes_cached(), total);
     for idx in entry.missing_chunks() {
         if cancel() {
@@ -637,10 +668,14 @@ pub(crate) fn fill_with(
         }
         let end = (idx * CHUNK + CHUNK).min(total) - 1;
         let f = shared.fetch_now(idx * CHUNK, end)?;
+        // A short or long body is a network problem (retried), not a disk one.
+        if f.data.len() as u64 != chunk_len(total, idx) {
+            return Err(RangeError::Protocol("short range response".into()).into());
+        }
         entry.write_chunk(idx, &f.data).map_err(FillError::Disk)?;
         progress(entry.bytes_cached(), total);
     }
-    if entry.is_complete() {
+    if entry.is_complete() || entry.complete_if_ready() {
         Ok(total)
     } else {
         Err(FillError::Disk(io::Error::other("cache file incomplete")))
