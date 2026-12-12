@@ -201,6 +201,8 @@ struct Engine {
     load_tx: Sender<Loaded>,
     load_rx: Receiver<Loaded>,
     out: Option<Output>,
+    /// Tests only: no output device; positions are reported as if nothing were queued.
+    headless: bool,
     device_retry_at: Option<Instant>,
     mixer: Mixer<TrackSource>,
     buf: Vec<f32>,
@@ -242,9 +244,21 @@ impl Engine {
         ev_tx: Sender<PlayerEvent>,
         out: Output,
     ) -> Self {
+        let (rate, ch) = (out.rate, out.channels);
+        Self::with_output(cfg, cmd_rx, ev_tx, Some(out), rate, ch)
+    }
+
+    fn with_output(
+        cfg: EngineConfig,
+        cmd_rx: Receiver<PlayerCommand>,
+        ev_tx: Sender<PlayerEvent>,
+        out: Option<Output>,
+        rate: u32,
+        ch: usize,
+    ) -> Self {
         let (load_tx, load_rx) = unbounded();
-        let mixer = Mixer::new(out.rate, out.channels);
-        let eq = Equalizer::new(out.rate, out.channels);
+        let mixer = Mixer::new(rate, ch);
+        let eq = Equalizer::new(rate, ch);
         Engine {
             cfg,
             client: default_client(),
@@ -252,7 +266,8 @@ impl Engine {
             ev_tx,
             load_tx,
             load_rx,
-            out: Some(out),
+            out,
+            headless: false,
             device_retry_at: None,
             mixer,
             buf: Vec::new(),
@@ -341,6 +356,17 @@ impl Engine {
         if self.state != s {
             self.state = s;
             self.emit(PlayerEvent::State(s));
+        }
+    }
+
+    /// Reports the track ends still queued for the device, in order: their audio is being
+    /// discarded (seek, device change), so the listener has moved past them. A `Load` or
+    /// `Stop` drops them instead: the caller already left those tracks.
+    fn report_pending_ends(&mut self) {
+        let pending = self.ends.len();
+        self.ends.clear();
+        for _ in 0..pending {
+            self.emit(PlayerEvent::TrackEnded);
         }
     }
 
@@ -557,6 +583,8 @@ impl Engine {
         if let Some(s) = self.mixer.current_mut() {
             s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
         }
+        // Ends still queued (the mixer already moved on) come before the new position.
+        self.report_pending_ends();
         self.flush_output();
         self.near_end_sent = false;
         self.set_buffering(true);
@@ -666,7 +694,7 @@ impl Engine {
                 self.out = Some(out);
                 self.device_retry_at = None;
                 self.produced = 0;
-                self.ends.clear();
+                self.report_pending_ends();
                 self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
@@ -689,8 +717,11 @@ impl Engine {
     /// Position the listener actually hears: source read position minus what is still queued.
     fn heard_position(&self) -> Option<(u64, Option<u64>)> {
         let cur = self.mixer.current()?;
-        let out = self.out.as_ref()?;
-        let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
+        let queued_ms = match &self.out {
+            Some(out) => out.queued_frames() * 1000 / out.rate as u64,
+            None if self.headless => 0,
+            None => return None,
+        };
         Some((
             cur.position_ms().saturating_sub(queued_ms),
             cur.duration_ms(),
@@ -839,5 +870,84 @@ impl Engine {
         {
             self.emit_position();
         }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_common;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decoder::SourceOptions;
+    use test_common::{Behavior, fixture, serve, stream};
+
+    /// An engine without an output device, with a real (local HTTP) track as current.
+    fn headless_with_current() -> (Engine, Receiver<PlayerEvent>, test_common::TestServer) {
+        let body = fixture();
+        let srv = serve(body.clone(), Behavior::Normal);
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        let src = TrackSource::open_with(
+            default_client(),
+            stream(srv.url("/tone.m4a"), Some(body.len() as u64)),
+            Arc::new(NoRewrite),
+            48_000,
+            2,
+            0,
+            SourceOptions {
+                normalize: false,
+                skip_silence: false,
+            },
+        )
+        .expect("open fixture");
+        e.mixer.set_current(Some(src));
+        e.state = PlaybackState::Playing;
+        (e, ev_rx, srv)
+    }
+
+    #[test]
+    fn a_seek_reports_a_pending_track_end_before_the_new_position() {
+        let (mut e, rx, _srv) = headless_with_current();
+        // The mixer already moved on to the incoming track (current); the end of the
+        // outgoing one still waits in the output ring, not heard yet.
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Seek(1_000));
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        let ended: Vec<usize> = evs
+            .iter()
+            .enumerate()
+            .filter(|(_, ev)| matches!(ev, PlayerEvent::TrackEnded))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ended.len(), 1, "{evs:?}");
+        let position = evs
+            .iter()
+            .position(|ev| matches!(ev, PlayerEvent::Position { seek_gen: 1, .. }))
+            .expect("position after the seek");
+        assert!(ended[0] < position, "{evs:?}");
+        assert!(e.ends.is_empty());
+        // Nothing is reported twice later on.
+        e.emit_ended();
+        assert!(
+            rx.try_iter()
+                .all(|ev| !matches!(ev, PlayerEvent::TrackEnded))
+        );
+    }
+
+    #[test]
+    fn stop_drops_pending_track_ends() {
+        let (mut e, rx, _srv) = headless_with_current();
+        e.ends.push_back((48_000, 1));
+        e.handle(PlayerCommand::Stop);
+        let evs: Vec<PlayerEvent> = rx.try_iter().collect();
+        assert!(
+            !evs.iter().any(|ev| matches!(ev, PlayerEvent::TrackEnded)),
+            "{evs:?}"
+        );
+        assert!(e.ends.is_empty());
     }
 }

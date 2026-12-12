@@ -522,6 +522,8 @@ async fn end_of_track_timer_without_a_known_duration_just_stops() {
     handle.send(AppCommand::PlayTrack(t));
     settle().await;
     handle.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    // Commands and engine events use separate channels: apply the timer first.
+    settle().await;
     player_tx
         .send(flowy_audio::PlayerEvent::Position {
             ms: 5_000,
@@ -839,4 +841,48 @@ async fn a_stale_drop_answer_keeps_a_newer_preload() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     settle().await;
     assert_eq!(sink.loads(), ["https://fake/a.m4a"], "b plays gapless");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_seek_after_the_crossfade_finished_moves_the_timer_to_the_incoming_track() {
+    let (h, ev, sink, tx) = crossfade_rig(&["a", "b", "c"]).await;
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    // The mixer already swapped to b, a's end is still queued for the device. A seek (in b)
+    // discards that audio: the engine reports a's end first, then b's new position.
+    while ev.try_recv().is_ok() {}
+    h.send(AppCommand::Seek(1_000));
+    settle().await;
+    send(&tx, PlayerEvent::TrackEnded);
+    send(&tx, PlayerEvent::Buffering(true));
+    pos_gen(&tx, 1_000, 1);
+    settle().await;
+    sink.crossfading
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 0);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert_eq!(
+        now_playing(&evs),
+        Some(("b".to_string(), PlaybackState::Playing))
+    );
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, CoreEvent::SleepTimerChanged(Some(_)))),
+        "{evs:?}"
+    );
+    // The timer belongs to b now: its fade follows b's position, its end stops playback.
+    pos_gen(&tx, 185_000, 1);
+    settle().await;
+    assert_eq!(fade_outs(&sink), [(15_000, 20_000, false)]);
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    assert_paused_then_restored(&sink);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert!(evs.contains(&CoreEvent::SleepTimerChanged(None)), "{evs:?}");
+    assert_eq!(
+        now_playing(&evs),
+        Some(("c".to_string(), PlaybackState::Stopped))
+    );
 }
