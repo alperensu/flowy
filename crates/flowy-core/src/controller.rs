@@ -604,8 +604,7 @@ impl Controller {
                     && let Some((_, after, items)) = self.queue_undos.remove(at)
                 {
                     // Single use; only valid while nothing at all changed since the removal.
-                    if after == self.queue.revision() {
-                        self.queue.restore_upcoming(&items);
+                    if self.queue.undo_removal(&items, after) {
                         self.queue_mutated();
                     } else {
                         self.emit(CoreEvent::QueueRemoveRejected { op_id });

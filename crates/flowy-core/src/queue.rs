@@ -238,7 +238,6 @@ impl Queue {
     #[allow(clippy::should_implement_trait)]
     /// Advances to the next track. `None` at the end of the queue (current stays as is).
     pub fn next(&mut self) -> Option<Track> {
-        self.touch();
         if self.repeat == RepeatMode::One
             && let Some(c) = &self.cur
         {
@@ -256,6 +255,7 @@ impl Queue {
         } else {
             return None;
         };
+        self.touch();
         if let Some(prev) = self.cur.take() {
             self.history.push((prev, self.cur_idx));
             if self.history.len() > MAX_HISTORY {
@@ -281,8 +281,8 @@ impl Queue {
     /// Goes back to the previously played track. Whether to restart the current track instead
     /// (position > 3 s) is the controller's decision.
     pub fn prev(&mut self) -> Option<Track> {
-        self.touch();
         let (track, idx) = self.history.pop()?;
+        self.touch();
         if let Some(left) = self.cur.take() {
             match self.cur_idx {
                 // Manual track: it plays again when the user skips forward.
@@ -339,7 +339,7 @@ impl Queue {
     }
 
     /// Describes the rows `indices` of the upcoming list so a later
-    /// [`Queue::restore_upcoming`] can undo their removal. Out-of-range and repeated indices
+    /// [`Queue::undo_removal`] can undo their removal. Out-of-range and repeated indices
     /// are ignored.
     pub fn describe_removal(&self, indices: &[usize]) -> Vec<RemovedUpcoming> {
         let upcoming = self.upcoming();
@@ -365,7 +365,7 @@ impl Queue {
     }
 
     pub fn remove_upcoming(&mut self, i: usize) {
-        self.touch();
+        let before = self.upcoming_len();
         let m = self.manual.len();
         if i < m {
             self.manual.remove(i);
@@ -373,11 +373,18 @@ impl Queue {
             let idx = self.order.remove(self.next_ctx + (i - m));
             self.removed.insert(idx);
         }
+        if self.upcoming_len() != before {
+            self.touch();
+        }
+    }
+
+    fn upcoming_len(&self) -> usize {
+        self.manual.len() + self.order.len().saturating_sub(self.next_ctx)
     }
 
     /// Removes indices from a single upcoming snapshot, preserving playback and relative order.
     pub fn remove_upcoming_group(&mut self, indices: &[usize]) {
-        self.touch();
+        let before = self.upcoming_len();
         let manual = self.manual.len();
         let mut indices: HashSet<_> = indices.iter().copied().collect();
         let mut index = 0;
@@ -397,12 +404,26 @@ impl Queue {
                 true
             }
         });
+        if self.upcoming_len() != before {
+            self.touch();
+        }
     }
 
-    /// Puts rows removed by [`Queue::remove_upcoming_group`] back at their old indices, under
-    /// their old entry ids. Only valid while the queue is exactly as the removal left it (the
-    /// caller compares [`Queue::revision`]); `items` must be in ascending index order.
-    pub fn restore_upcoming(&mut self, items: &[RemovedUpcoming]) {
+    /// Undoes a removal: puts `items` (from [`Queue::describe_removal`]) back at their old
+    /// indices under their old entry ids, but only if the queue is still exactly as the removal
+    /// left it, i.e. [`Queue::revision`] equals `revision_after_removal`. A successful undo
+    /// changes the revision, so the same record can never be applied twice. Returns whether
+    /// anything was restored.
+    pub fn undo_removal(&mut self, items: &[RemovedUpcoming], revision_after_removal: u64) -> bool {
+        if self.rev != revision_after_removal || items.is_empty() {
+            return false;
+        }
+        self.restore_upcoming(items);
+        true
+    }
+
+    /// `items` must be in ascending index order.
+    fn restore_upcoming(&mut self, items: &[RemovedUpcoming]) {
         self.touch();
         for item in items {
             if self.upcoming_ids().contains(&item.id) {
@@ -427,11 +448,11 @@ impl Queue {
 
     /// Moves upcoming item `from` so that it ends up at index `to` of the upcoming list.
     pub fn move_upcoming(&mut self, from: usize, to: usize) {
-        self.touch();
         let total = self.manual.len() + self.order.len().saturating_sub(self.next_ctx);
         if from >= total || to >= total || from == to {
             return;
         }
+        self.touch();
         let m = self.manual.len();
         // Either a manual track or an index into `tracks`.
         let (manual_track, ctx_idx): (Option<(u64, Track)>, Option<usize>) = if from < m {
@@ -468,7 +489,6 @@ impl Queue {
     /// Moves sorted distinct upcoming indices as a block, anchoring the grabbed row at `to`
     /// where possible. Crossing the manual/context boundary uses the single-row rules.
     pub fn move_upcoming_group(&mut self, indices: &[usize], from: usize, to: usize) {
-        self.touch();
         let Ok(grabbed) = indices.binary_search(&from) else {
             return;
         };
@@ -486,6 +506,7 @@ impl Queue {
             self.move_upcoming(from, to);
             return;
         }
+        self.touch();
 
         enum Entry {
             Manual(u64, Track),
@@ -537,6 +558,9 @@ impl Queue {
     }
 
     pub fn clear_upcoming(&mut self) {
+        if self.upcoming_len() == 0 {
+            return;
+        }
         self.touch();
         self.manual.clear();
         self.removed
@@ -545,14 +569,12 @@ impl Queue {
     }
 
     pub fn set_repeat(&mut self, r: RepeatMode) {
-        self.touch();
         self.repeat = r;
     }
 
     /// Turns shuffling on or off. `recent` holds `provider:id` keys of recently played tracks,
     /// which are pushed to the end of the shuffled order.
     pub fn set_shuffle(&mut self, on: bool, recent: &HashSet<String>) {
-        self.touch();
         self.recent = recent.clone();
         if self.shuffle == on && !on {
             return;
@@ -562,6 +584,7 @@ impl Queue {
         if self.tracks.is_empty() {
             return;
         }
+        self.touch();
         self.rebuild_order(self.cur_idx);
         if !on && self.cur_idx.is_none() {
             self.next_ctx = resume

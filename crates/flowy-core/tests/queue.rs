@@ -188,7 +188,7 @@ fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
     let items = q.describe_removal(&indices);
     q.remove_upcoming_group(&indices);
     assert_eq!(ids(&q.upcoming()), ["m1", "t1", "t3", "t4"]);
-    q.restore_upcoming(&items);
+    assert!(q.undo_removal(&items, q.revision()));
     assert_eq!(ids(&q.upcoming()), ids(&before));
     assert_eq!(q.manual_len(), 3);
     // Undoing never duplicates: nothing to restore twice from a fresh description.
@@ -204,11 +204,7 @@ fn remove(q: &mut Queue, indices: &[usize]) -> (Vec<flowy_core::RemovedUpcoming>
 
 /// The undo rule used by the controller: apply only if nothing changed since the removal.
 fn undo(q: &mut Queue, items: &[flowy_core::RemovedUpcoming], rev: u64) -> bool {
-    if q.revision() != rev {
-        return false;
-    }
-    q.restore_upcoming(items);
-    true
+    q.undo_removal(items, rev)
 }
 
 #[test]
@@ -280,4 +276,44 @@ fn restoring_a_snapshot_never_reuses_entry_ids() {
     let unique: std::collections::HashSet<_> = all.iter().collect();
     assert_eq!(unique.len(), all.len());
     assert!(all[2] >= floor && all[3] >= floor);
+}
+
+#[test]
+fn no_op_mutations_do_not_change_the_revision() {
+    let mut q = Queue::with_seed(1);
+    assert_eq!(q.prev(), None); // empty history
+    assert_eq!(q.next(), None); // empty queue
+    q.remove_upcoming(3);
+    q.remove_upcoming_group(&[5]);
+    q.move_upcoming(0, 1);
+    q.move_upcoming_group(&[0, 1], 0, 1);
+    q.clear_upcoming();
+    q.set_repeat(RepeatMode::All);
+    q.set_shuffle(false, &Default::default());
+    assert_eq!(q.revision(), 0);
+    ctx(&mut q, 3, 0);
+    let rev = q.revision();
+    assert_eq!(q.prev(), None); // restart case: no history yet
+    q.set_repeat(RepeatMode::One);
+    q.next(); // repeat one keeps the track
+    assert_eq!(q.revision(), rev);
+    q.set_repeat(RepeatMode::Off);
+    q.next();
+    assert_ne!(q.revision(), rev);
+}
+
+#[test]
+fn undo_cannot_be_replayed_or_applied_while_the_row_plays() {
+    let mut q = Queue::with_seed(1);
+    q.add_last(track("x"));
+    q.add_last(track("y"));
+    let (items, rev) = remove(&mut q, &[0]);
+    assert!(q.undo_removal(&items, rev));
+    assert!(!q.undo_removal(&items, rev), "single use");
+    let (items, rev) = remove(&mut q, &[0]);
+    assert!(q.undo_removal(&items, rev));
+    let rev_now = q.revision();
+    q.next(); // x plays
+    assert!(!q.undo_removal(&items, rev_now));
+    assert_eq!(ids(&q.upcoming()), ["y"]);
 }

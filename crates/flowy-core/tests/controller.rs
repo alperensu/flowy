@@ -916,6 +916,52 @@ fn undo_after_a_track_change_is_rejected_without_duplicates() {
     assert_eq!(ids, ["z", "d"]);
 }
 
+#[test]
+fn second_delete_with_the_same_revision_is_rejected_and_the_first_stays_undoable() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 3);
+    for (op_id, idx) in [(1, 0), (2, 1)] {
+        r.handle.send(AppCommand::RemoveUpcomingGroup {
+            op_id,
+            revision: rev,
+            indices: vec![idx],
+        });
+    }
+    r.wait_event("op 1 applied", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.wait_event("op 2 rejected", |e| {
+        matches!(e, CoreEvent::QueueRemoveRejected { op_id: 2 })
+    });
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 3);
+    assert_eq!(ids, ["b", "c", "d"]);
+}
+
+#[test]
+fn restart_with_empty_history_keeps_the_undo_valid() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    let (_, rev) = queue_ids(&r, 2);
+    r.handle.send(AppCommand::RemoveUpcomingGroup {
+        op_id: 1,
+        revision: rev,
+        indices: vec![0],
+    });
+    r.wait_event("confirmation", |e| {
+        matches!(e, CoreEvent::QueueRemoved { op_id: 1, .. })
+    });
+    r.handle.send(AppCommand::Prev);
+    r.handle.send(AppCommand::RestoreUpcomingGroup { op_id: 1 });
+    let (ids, _) = queue_ids(&r, 2);
+    assert_eq!(ids, ["b", "c"]);
+}
+
 fn panicking_rig(audio: Arc<FakeAudio>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
