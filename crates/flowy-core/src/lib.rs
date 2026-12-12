@@ -16,7 +16,7 @@ pub use controller::{
     AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
     PROVIDER_PANIC_MESSAGE,
 };
-pub use downloads::{DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
+pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
 pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use listen::ListenClock;
 pub use media::{CacheHit, DownloadQuality, MediaCache, PrefetchMode};

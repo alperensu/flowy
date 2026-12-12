@@ -165,6 +165,35 @@ fn demo_download_query() -> Option<String> {
         .and_then(|i| args.get(i + 1).cloned())
 }
 
+/// İndirilen şarkının kapakları: arayüzün görsel önbelleğinden istediği adres ve boyutların
+/// aynısı (çevrimdışıyken aynı anahtarla bulunsun diye).
+fn cover_urls(t: &flowy_plugin_api::Track) -> Vec<(String, Option<u32>)> {
+    use flowy_app::pages::{LARGE_ART_PX, NOW_ART_PX, ROW_ART_PX};
+    let mut v = vec![
+        (
+            flowy_app::pages::row_art_url(t).to_string(),
+            Some(ROW_ART_PX),
+        ),
+        (
+            flowy_app::pages::large_art_url(&t.thumbnails),
+            Some(LARGE_ART_PX),
+        ),
+    ];
+    if let Some(th) = t.best_thumbnail(flowy_app::images::COVER_PX) {
+        v.push((th.url.clone(), Some(flowy_app::images::COVER_PX)));
+    }
+    if let Some(th) = t.best_thumbnail(400) {
+        v.push((th.url.clone(), None));
+    }
+    let (now, fallback) = flowy_app::pages::now_art_urls(&t.thumbnails);
+    v.push((now, Some(NOW_ART_PX)));
+    if let Some(f) = fallback {
+        v.push((f, Some(NOW_ART_PX)));
+    }
+    v.retain(|(u, _)| !u.is_empty());
+    v
+}
+
 /// Ses önbelleği (`<veri>/audio-cache`); açılamazsa önbelleksiz çalınır.
 fn open_media(store: &Store, images_dir: &std::path::Path) -> Option<Arc<MediaCache>> {
     let dir = images_dir.parent()?.join("audio-cache");
@@ -238,6 +267,7 @@ fn start_core(
                         media,
                         rewriter: yt.url_rewriter(),
                         images_dir: Some(images_dir),
+                        cover_urls: Some(Arc::new(cover_urls)),
                     },
                 ),
                 None => Controller::new(

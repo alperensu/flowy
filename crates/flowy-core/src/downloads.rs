@@ -56,7 +56,24 @@ impl Job {
     }
 }
 
+/// The `(url, size)` pairs the UI requests from the image cache for a track (`None` size =
+/// blurred background). Pinned covers must use exactly these keys to be found offline.
+pub type CoverUrls = Arc<dyn Fn(&Track) -> Vec<(String, Option<u32>)> + Send + Sync>;
+
+/// Default cover keys: the best thumbnail for each size the UI uses.
+fn default_cover_urls(t: &Track) -> Vec<(String, Option<u32>)> {
+    let mut v: Vec<(String, Option<u32>)> = PIN_SIZES
+        .iter()
+        .filter_map(|&px| best_thumbnail(&t.thumbnails, px).map(|th| (th.url.clone(), Some(px))))
+        .collect();
+    if let Some(th) = best_thumbnail(&t.thumbnails, BACKGROUND_SOURCE_PX) {
+        v.push((th.url.clone(), None));
+    }
+    v
+}
+
 struct Inner {
+    cover_urls: Mutex<Option<CoverUrls>>,
     store: Store,
     media: Arc<MediaCache>,
     provider: Arc<dyn AudioProvider>,
@@ -117,6 +134,7 @@ impl DownloadManager {
     ) -> DownloadManager {
         let _ = store.downloads_requeue_running();
         let inner = Arc::new(Inner {
+            cover_urls: Mutex::new(None),
             store,
             media,
             provider,
@@ -136,6 +154,15 @@ impl DownloadManager {
                 .spawn(move || worker(inner));
         }
         DownloadManager { inner }
+    }
+
+    /// Sets how cover image keys are derived (the app passes its own URL helpers).
+    pub fn set_cover_urls(&self, f: CoverUrls) {
+        *self
+            .inner
+            .cover_urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(f);
     }
 
     fn notify(&self) {
@@ -318,6 +345,18 @@ impl Inner {
         let _ = self.events.send(CoreEvent::Toast(msg.to_string()));
     }
 
+    fn covers(&self, t: &Track) -> Vec<(String, Option<u32>)> {
+        let f = self
+            .cover_urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match f {
+            Some(f) => f(t),
+            None => default_cover_urls(t),
+        }
+    }
+
     fn emit(&self, r: &DownloadRow) {
         let _ = self.events.send(CoreEvent::DownloadChanged(DownloadUpdate {
             key: track_key(&r.track),
@@ -341,13 +380,8 @@ impl Inner {
             self.media.drop_file(stem);
         }
         if let Some(images) = &self.images {
-            for px in PIN_SIZES {
-                if let Some(th) = best_thumbnail(&row.track.thumbnails, px) {
-                    images.unpin(&th.url, Some(px));
-                }
-            }
-            if let Some(th) = best_thumbnail(&row.track.thumbnails, BACKGROUND_SOURCE_PX) {
-                images.unpin(&th.url, None);
+            for (url, px) in self.covers(&row.track) {
+                images.unpin(&url, px);
             }
         }
     }
@@ -542,13 +576,8 @@ fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {
     }
     // Covers for offline display (best effort: a missing cover never fails the download).
     if let Some(images) = &inner.images {
-        for px in PIN_SIZES {
-            if let Some(th) = best_thumbnail(&track.thumbnails, px) {
-                let _ = images.pin(&th.url, Some(px));
-            }
-        }
-        if let Some(th) = best_thumbnail(&track.thumbnails, BACKGROUND_SOURCE_PX) {
-            let _ = images.pin(&th.url, None);
+        for (url, px) in inner.covers(track) {
+            let _ = images.pin(&url, px);
         }
     }
     inner.emit_current(track);

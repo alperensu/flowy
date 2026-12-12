@@ -50,6 +50,7 @@ fn rig() -> Rig {
             media: media.clone(),
             rewriter: Arc::new(NoRewrite),
             images_dir: None,
+            cover_urls: None,
         },
     );
     Rig {
@@ -266,6 +267,45 @@ fn offline_skips_uncached_tracks_to_the_next_cached_one() {
     );
     // "y" was skipped without a network attempt.
     assert_eq!(r.audio.calls_for("y"), 0);
+}
+
+#[test]
+fn non_network_resolve_errors_do_not_trigger_offline_skipping() {
+    let r = rig();
+    r.cache_track("z", &[3u8; 2000]);
+    r.audio.fail("x", ErrorKind::RateLimited);
+    r.play(&["x", "y", "z"]);
+    r.wait_event(
+        "old error toast",
+        |e| matches!(e, CoreEvent::Toast(m) if m == "Şarkı yüklenemedi, bağlantını kontrol et"),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::LoadCached { .. })),
+        "a rate limit is not offline"
+    );
+}
+
+#[test]
+fn cached_preload_counts_as_a_play() {
+    let r = rig();
+    r.cache_track("b", &[2u8; 3000]);
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::LoadCached { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 9000 })
+        .unwrap();
+    r.sink.wait_for("preload b", |c| {
+        matches!(c, PlayerCommand::PreloadCached { stream, key }
+            if key.track_id == "b" && stream.url.is_empty())
+    });
+    let stem = CacheKey::new("fake", "b", "140").stem();
+    assert_eq!(r.store.audio_cache_get(&stem).unwrap().play_count, 1);
+    assert_eq!(r.audio.calls_for("b"), 0);
 }
 
 // ---- downloads --------------------------------------------------------------------------

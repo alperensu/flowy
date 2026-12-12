@@ -328,3 +328,35 @@ fn offline_playback_from_cached_fixture() {
     assert!(s.duration_ms().unwrap() > 39_000);
     assert!(opened < std::time::Duration::from_secs(2), "{opened:?}");
 }
+
+#[test]
+fn background_fill_survives_a_reopened_reader() {
+    let body = pattern((CHUNK * 3 + 10) as usize);
+    let srv = serve(body.clone(), Behavior::Normal);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = AudioCache::open(dir.path().to_path_buf(), Arc::new(NoListener)).unwrap();
+    let e = cache.entry(&key("reopen"));
+    let open = || {
+        RangeReader::with_cache(
+            default_client(),
+            stream(srv.url("/a"), Some(body.len() as u64)),
+            Arc::new(NoRewrite),
+            Some(e.clone()),
+        )
+        .unwrap()
+    };
+    // Like a seek that reopens the decoder: the new reader exists before the old one drops.
+    let first = open();
+    let second = open();
+    drop(first);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !e.is_complete() {
+        assert!(
+            std::time::Instant::now() < end,
+            "fill stopped with the old reader"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(second);
+    assert_eq!(e.read_chunk(3).unwrap(), body[(3 * CHUNK) as usize..]);
+}

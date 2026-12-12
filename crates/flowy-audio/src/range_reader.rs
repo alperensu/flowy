@@ -469,8 +469,10 @@ impl RangeReader {
         let shared = Arc::new(Shared::new(client, &stream, rewriter));
         let (tx, rx) = unbounded();
         let mut ready = HashMap::new();
+        // The stream's own length wins (a stale partial of another length is discarded); a
+        // complete entry played offline carries its length in `content_length` anyway.
         let cached_len = cache.as_ref().and_then(|c| c.total());
-        let len = match cached_len.or(stream.content_length) {
+        let len = match stream.content_length.or(cached_len) {
             Some(n) if n > MAX_STREAM_LEN => {
                 return Err(RangeError::Protocol("stream too large".into()).into());
             }
@@ -517,11 +519,15 @@ impl RangeReader {
     /// Completes the cache file in the background (one chunk at a time, after the start of
     /// the stream is in) on a forked [`Shared`].
     fn start_fill(&self, entry: &Arc<CacheEntry>) {
-        if entry.is_complete() || entry.filling.swap(true, Ordering::SeqCst) {
+        if entry.is_complete() {
             return;
         }
+        entry.set_fill_owner(self.stop.clone());
+        if entry.filling.swap(true, Ordering::SeqCst) {
+            return; // a running fill continues under this reader
+        }
         let fill = self.shared.fork();
-        let (entry, stop, len) = (entry.clone(), self.stop.clone(), self.len);
+        let (entry, len) = (entry.clone(), self.len);
         let spawned = std::thread::Builder::new()
             .name("flowy-cache-fill".into())
             .spawn({
@@ -529,13 +535,19 @@ impl RangeReader {
                 move || {
                     // Let playback take the first chunks before competing for bandwidth.
                     for _ in 0..FILL_DELAY_STEPS {
-                        if stop.load(Ordering::Relaxed) {
+                        if entry.fill_stopped() {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
-                    if !stop.load(Ordering::Relaxed) {
-                        let _ = fill_with(&fill, Some(len), &entry, &stop, &mut |_, _| {});
+                    if !entry.fill_stopped() {
+                        let _ = fill_with(
+                            &fill,
+                            Some(len),
+                            &entry,
+                            &|| entry.fill_stopped(),
+                            &mut |_, _| {},
+                        );
                     }
                     entry.filling.store(false, Ordering::SeqCst);
                 }

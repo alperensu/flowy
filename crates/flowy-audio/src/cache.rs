@@ -253,6 +253,9 @@ pub struct CacheEntry {
     disabled: AtomicBool,
     /// A background fill is running for this entry.
     pub(crate) filling: AtomicBool,
+    /// Stop flag of the reader that currently owns the background fill. A reopened reader
+    /// (seek) takes over, so the old reader's drop does not end the fill.
+    fill_owner: Mutex<Option<Arc<AtomicBool>>>,
     loudness_db: Mutex<Option<f32>>,
 }
 
@@ -298,6 +301,7 @@ impl CacheEntry {
             state: Mutex::new(st),
             disabled: AtomicBool::new(false),
             filling: AtomicBool::new(false),
+            fill_owner: Mutex::new(None),
             loudness_db: Mutex::new(None),
         }
     }
@@ -354,6 +358,20 @@ impl CacheEntry {
             .filter(|(_, h)| !**h)
             .map(|(i, _)| i as u64)
             .collect()
+    }
+
+    /// Makes `stop` the owner of the background fill.
+    pub(crate) fn set_fill_owner(&self, stop: Arc<AtomicBool>) {
+        *self.fill_owner.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop);
+    }
+
+    /// True once the current fill owner was dropped.
+    pub(crate) fn fill_stopped(&self) -> bool {
+        self.fill_owner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_none_or(|s| s.load(Ordering::Relaxed))
     }
 
     /// Loudness passed on to the index when the file is created.
@@ -577,17 +595,24 @@ pub fn fetch_to_cache(
         return Ok(t);
     }
     let shared = Shared::new(client, stream, rewriter);
-    fill_with(&shared, stream.content_length, entry, cancel, progress)
+    fill_with(
+        &shared,
+        stream.content_length,
+        entry,
+        &|| cancel.load(Ordering::Relaxed),
+        progress,
+    )
 }
 
 pub(crate) fn fill_with(
     shared: &Shared,
     content_length: Option<u64>,
     entry: &CacheEntry,
-    cancel: &AtomicBool,
+    cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, FillError> {
-    let total = match entry.total().or(content_length) {
+    // The stream's own length wins: a stale partial of another length is then discarded.
+    let total = match content_length.or(entry.total()) {
         Some(t) => t,
         None => {
             let f = shared.fetch_now(0, CHUNK - 1)?;
@@ -604,7 +629,7 @@ pub(crate) fn fill_with(
     entry.init_total(total).map_err(FillError::Disk)?;
     progress(entry.bytes_cached(), total);
     for idx in entry.missing_chunks() {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel() {
             return Err(FillError::Cancelled);
         }
         if entry.has_chunk(idx) {

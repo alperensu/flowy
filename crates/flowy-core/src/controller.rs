@@ -17,7 +17,7 @@ use flowy_plugin_api::{
 use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::downloads::DownloadManager;
+use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
@@ -205,6 +205,8 @@ pub struct MediaOptions {
     pub rewriter: Arc<dyn UrlRewriter>,
     /// Image cache directory: covers of downloaded tracks are pinned there.
     pub images_dir: Option<PathBuf>,
+    /// The image keys the UI requests for a track (default: best thumbnail per size).
+    pub cover_urls: Option<CoverUrls>,
 }
 
 /// What `AppCommand::EndPreview` restores.
@@ -366,14 +368,18 @@ impl Controller {
             })
             .expect("spawn event bridge");
         let downloads = media.as_ref().map(|m| {
-            DownloadManager::start(
+            let d = DownloadManager::start(
                 store.clone(),
                 m.media.clone(),
                 audio_src.clone(),
                 m.rewriter.clone(),
                 m.images_dir.clone(),
                 ev_tx.clone(),
-            )
+            );
+            if let Some(f) = &m.cover_urls {
+                d.set_cover_urls(f.clone());
+            }
+            d
         });
         let core = Controller {
             queue: Queue::new(),
@@ -1050,6 +1056,7 @@ impl Controller {
         if let Some(m) = self.media.clone()
             && let Some(hit) = m.lookup(&next)
         {
+            m.touch(&hit.key);
             self.sink.send(PlayerCommand::PreloadCached {
                 stream: hit.stream(),
                 key: hit.key,
@@ -1344,9 +1351,12 @@ impl Controller {
                     },
                     // Offline (or the provider is unreachable): jump to the next track that
                     // plays from the disk cache instead of stopping or skipping one by one.
+                    // `Internal` is ambiguous: rustypipe panics when offline, so it counts too.
                     Err(e)
-                        if !matches!(e.kind, ErrorKind::NotFound | ErrorKind::Unavailable)
-                            && self.skip_to_cached() => {}
+                        if matches!(
+                            e.kind,
+                            ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Internal
+                        ) && self.skip_to_cached() => {}
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
                     Err(e)
