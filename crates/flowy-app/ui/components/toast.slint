@@ -4,6 +4,12 @@ import { Theme, Motion } from "../theme.slint";
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> shown;
+    // Yeni bildirimde değişir; açık bildirimin yerine gelen bildirimin şeridi doludan başlar.
+    in property <int> serial;
+    property <duration> started;
+    changed serial => {
+        root.started = animation-tick();
+    }
 
     height: 56px;
     width: min(label.preferred-width + 40px, 520px);
@@ -39,26 +45,16 @@ export component Toast inherits Rectangle {
             vertical-alignment: center;
         }
 
-        // Kalan süre şeridi: bildirim kapanana dek (Rust 3 sn sonra gizler) daralır.
-        if Motion.level > 0: Rectangle {
+        // Kalan süre şeridi: bildirim kapanana dek (Rust 3 sn sonra gizler) daralır. Süre son
+        // bildirimin geldiği andan ölçülür; yerine yeni bildirim gelince şerit yeniden dolar.
+        if Motion.level > 0 && root.shown: Rectangle {
             x: 20px;
             y: parent.height - 3px;
             height: 2px;
             border-radius: 1px;
             background: Theme.accent;
             opacity: 0.7;
-            width: pill.width - 40px;
-            states [
-                running when root.shown: {
-                    width: 0px;
-                    in {
-                        animate width { duration: 3000ms; easing: linear; }
-                    }
-                    out {
-                        animate width { duration: 0ms; }
-                    }
-                }
-            ]
+            width: (pill.width - 40px) * clamp(1 - (animation-tick() - root.started) / 3000ms, 0, 1);
         }
     }
 }

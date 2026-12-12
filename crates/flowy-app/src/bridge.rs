@@ -286,6 +286,18 @@ pub struct Shell {
     bg_flip_at: Option<Instant>,
     /// Bekletilen zemin ve ait olduğu şarkı anahtarı.
     bg_pending: Option<(String, Image)>,
+    /// Bekleyen zemin geçişi; küçültülünce durur, geri gelince uygulanır.
+    bg_timer: slint::Timer,
+    /// Çalan şarkının zemini istendi ve henüz gösterilmedi: kapak vurgusu onu bekler.
+    bg_expected: bool,
+    /// Kapak katmanı geçişi (zeminle aynı kural: geçiş sürerken görünür katman değişmez).
+    cover_flip_at: Option<Instant>,
+    cover_pending: Option<(String, Image, (u8, u8, u8))>,
+    cover_timer: slint::Timer,
+    /// Zemini gelmemiş şarkının kapak vurgusu (şarkı anahtarıyla).
+    accent_pending: Option<(String, (u8, u8, u8))>,
+    /// Pencere simge durumunda.
+    minimized: bool,
     volume_throttle: VolumeThrottle,
     position_throttle: PositionThrottle,
     position_second: Option<u64>,
@@ -332,6 +344,13 @@ impl Shell {
             bg_has_image: false,
             bg_flip_at: None,
             bg_pending: None,
+            bg_timer: slint::Timer::default(),
+            bg_expected: false,
+            cover_flip_at: None,
+            cover_pending: None,
+            cover_timer: slint::Timer::default(),
+            accent_pending: None,
+            minimized: false,
             volume_throttle: VolumeThrottle::default(),
             position_throttle: PositionThrottle::default(),
             position_second: None,
@@ -362,11 +381,13 @@ impl Shell {
                     && let Some(bg) = t.best_thumbnail(px)
                 {
                     loader.request(&self.key, &bg.url, ImageKind::Background(px));
+                    self.bg_expected = true;
                 }
             } else {
                 self.bg_has_image = false;
                 self.bg_pending = None;
                 self.state(|s| s.set_has_bg(false));
+                self.release_accent();
             }
         }
         if old.accent_fixed != prefs.accent_fixed {
@@ -390,6 +411,56 @@ impl Shell {
         self.apply_accent();
     }
 
+    /// Kapak vurgusu (ortam ışığı) ait olduğu bulanık zeminle birlikte değişir: zemin bekleniyorsa
+    /// vurgu da bekler, böylece eski zemin yeni şarkının tonunu almaz.
+    fn offer_accent(&mut self, key: &str, c: (u8, u8, u8)) {
+        if self.bg_expected {
+            self.accent_pending = Some((key.to_string(), c));
+        } else {
+            self.accent_pending = None;
+            self.set_cover_accent(c);
+        }
+    }
+
+    /// Zemin gösterildi ya da artık beklenmiyor: bekleyen vurgu, hâlâ çalan şarkınınsa uygulanır.
+    fn release_accent(&mut self) {
+        self.bg_expected = false;
+        if let Some((key, c)) = self.accent_pending.take()
+            && key == self.key
+        {
+            self.set_cover_accent(c);
+        }
+    }
+
+    /// Pencere küçültülünce bekleyen zemin ve kapak geçişleri durur; geri gelince uygulanır.
+    pub fn set_minimized(&mut self, on: bool) {
+        if self.minimized == on {
+            return;
+        }
+        self.minimized = on;
+        self.state(|s| s.set_window_minimized(on));
+        if on {
+            self.bg_timer.stop();
+            self.cover_timer.stop();
+        } else {
+            self.flush_pending();
+        }
+    }
+
+    /// Bekleyen geçişler (eski şarkıya aitse atılır).
+    fn flush_pending(&mut self) {
+        if let Some((key, img, accent)) = self.cover_pending.take()
+            && key == self.key
+        {
+            self.show_cover(key, img, accent);
+        }
+        if let Some((key, img)) = self.bg_pending.take()
+            && key == self.key
+        {
+            self.show_background(key, img);
+        }
+    }
+
     fn state<R>(&self, f: impl FnOnce(&AppState<'_>) -> R) -> Option<R> {
         self.ui.upgrade().map(|ui| f(&ui.global::<AppState>()))
     }
@@ -406,6 +477,8 @@ impl Shell {
         let seq = self.toast_seq;
         self.state(|s| {
             s.set_toast_text(text.into());
+            // Açık bildirimin yerine gelen bildirimin süre şeridi baştan başlar.
+            s.set_toast_serial((seq % i32::MAX as u64) as i32);
             s.set_toast_shown(true);
         });
         slint::Timer::single_shot(Duration::from_millis(TOAST_MS), move || {
@@ -634,6 +707,8 @@ impl Shell {
         let Some(loader) = &self.images else { return };
         // Kapak gelene kadar eskisi kalmaz: yanlış şarkının kapağını göstermemek için soldurulur.
         self.state(|s| s.set_has_cover(false));
+        self.cover_pending = None;
+        self.accent_pending = None;
         match t.best_thumbnail(crate::images::COVER_PX) {
             Some(cover) => {
                 loader.request(key, &cover.url, ImageKind::Cover);
@@ -641,9 +716,11 @@ impl Shell {
                     && let Some(bg) = t.best_thumbnail(px)
                 {
                     loader.request(key, &bg.url, ImageKind::Background(px));
+                    self.bg_expected = true;
                 } else {
                     self.bg_has_image = false;
                     self.bg_pending = None;
+                    self.bg_expected = false;
                     self.state(|s| s.set_has_bg(false));
                 }
             }
@@ -655,6 +732,9 @@ impl Shell {
     fn clear_images(&mut self) {
         self.bg_has_image = false;
         self.bg_pending = None;
+        self.bg_expected = false;
+        self.cover_pending = None;
+        self.accent_pending = None;
         let ui = self.ui.upgrade();
         if let Some(ui) = ui {
             let s = ui.global::<AppState>();
@@ -679,23 +759,53 @@ impl Shell {
         let Some(buf) = res.buffer else {
             // Alınamadı: önceki şarkının vurgusu/zemini yerine varsayılanlar.
             match res.kind {
-                ImageKind::Cover => self.set_cover_accent(DEFAULT_ACCENT),
+                ImageKind::Cover => self.offer_accent(&res.key, DEFAULT_ACCENT),
                 ImageKind::Background(_) => {
                     self.bg_has_image = false;
                     s.set_has_bg(false);
+                    self.release_accent();
                 }
             }
             return;
         };
         let img = Image::from_rgba8(buf);
         match res.kind {
-            ImageKind::Cover => {
-                s.set_cover(img);
-                s.set_has_cover(true);
-                self.set_cover_accent(res.accent);
-            }
+            ImageKind::Cover => self.show_cover(res.key, img, res.accent),
             ImageKind::Background(_) => self.show_background(res.key, img),
         }
+    }
+
+    /// Kapak katmanını çevirir (player_bar.slint iki katman). Önceki geçiş sürerken gelen kapak o
+    /// geçiş bitince uygulanır; arada yalnız en son kapak tutulur. Vurgu kapakla aynı anda verilir.
+    fn show_cover(&mut self, key: String, img: Image, accent: (u8, u8, u8)) {
+        if let Some(at) = self.cover_flip_at {
+            let elapsed = at.elapsed();
+            if elapsed < bg_fade() {
+                self.cover_pending = Some((key, img, accent));
+                if !self.minimized {
+                    self.cover_timer.start(
+                        slint::TimerMode::SingleShot,
+                        bg_fade().saturating_sub(elapsed),
+                        || {
+                            with_shell(|sh| {
+                                if let Some((key, img, accent)) = sh.cover_pending.take()
+                                    && key == sh.key
+                                {
+                                    sh.show_cover(key, img, accent);
+                                }
+                            })
+                        },
+                    );
+                }
+                return;
+            }
+        }
+        self.state(|s| {
+            s.set_cover(img);
+            s.set_has_cover(true);
+        });
+        self.cover_flip_at = Some(Instant::now());
+        self.offer_accent(&key, accent);
     }
 
     /// Boştaki katmana yazıp çevirir (`Motion.slow` çapraz geçiş). Bir geçiş sürerken gelen görüntü
@@ -705,19 +815,23 @@ impl Shell {
         if let Some(at) = self.bg_flip_at {
             let elapsed = at.elapsed();
             if elapsed < bg_fade() {
-                let first = self.bg_pending.is_none();
                 self.bg_pending = Some((key, img));
-                if first {
-                    slint::Timer::single_shot(bg_fade().saturating_sub(elapsed), || {
-                        with_shell(|sh| {
-                            // Bekleyen zemin başka bir şarkıya aitse atılır.
-                            if let Some((key, img)) = sh.bg_pending.take()
-                                && key == sh.key
-                            {
-                                sh.show_background(key, img);
-                            }
-                        })
-                    });
+                // Küçültülmüşken zamanlayıcı kurulmaz: pencere geri gelince uygulanır.
+                if !self.minimized {
+                    self.bg_timer.start(
+                        slint::TimerMode::SingleShot,
+                        bg_fade().saturating_sub(elapsed),
+                        || {
+                            with_shell(|sh| {
+                                // Bekleyen zemin başka bir şarkıya aitse atılır.
+                                if let Some((key, img)) = sh.bg_pending.take()
+                                    && key == sh.key
+                                {
+                                    sh.show_background(key, img);
+                                }
+                            })
+                        },
+                    );
                 }
                 return;
             }
@@ -738,6 +852,8 @@ impl Shell {
         self.bg_has_image = true;
         self.bg_flip_at = Some(Instant::now());
         s.set_has_bg(true);
+        // Zemin ve ortam tonu aynı şarkıdan, aynı anda.
+        self.release_accent();
     }
 
     fn on_sleep(&mut self, rem: Option<u64>) {

@@ -168,12 +168,38 @@ fn wire_window_buttons(ui: &AppWindow) {
     });
 }
 
+/// Pencerenin simge durumu köprüye bildirilir (görev çubuğu, Win+D ve üst bar düğmesi dahil):
+/// küçültülünce bekleyen efekt geçişleri durur. Windows küçültme ve geri gelişte `Resized` yollar.
+fn watch_minimized(ui: &AppWindow) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        if matches!(event, WindowEvent::Resized(_)) {
+            let weak = weak.clone();
+            // Olay işlenirken Slint özelliklerine dokunulmaz: sonraki turda.
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let minimized = ui
+                    .window()
+                    .with_winit_window(|w| w.is_minimized())
+                    .flatten()
+                    .unwrap_or(false);
+                with_shell(|sh| sh.set_minimized(minimized));
+            });
+        }
+        EventResult::Propagate
+    });
+}
+
 /// Pencere kapandıktan sonra: indirmeyi kes, çekirdeği kapat, son kuyruğu kaydet, sonra
 /// (seçildiyse) kurulumu başlat.
 fn on_exit(store: &Store, store_tx: &Sender<StoreJob>) {
     flowy_app::update::begin_shutdown();
-    // Çekirdek kapanmadan: kuyruğu ancak o verebilir.
-    save_queue(store);
+    // Çekirdek kapanmadan: kuyruğu ancak o verebilir. Kapanışta en iyi çaba: yeniden başlatma
+    // isteği, kuyruk kaydı `wire_restart`ta başarıyla bittikten sonra verilir.
+    if !save_queue(store) {
+        warn("kapanışta son kuyruk kaydedilemedi");
+    }
     shutdown_core();
     flowy_app::update::finish_shutdown();
     // Ayarlar'dan yeniden başlatma: ayarlar `wire_restart`ta boşaltıldı; kapanış sırasında
@@ -200,39 +226,77 @@ fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
     ui.global::<flowy_app::SettingsState>().on_restart(move || {
         // Bu kısa bekleme sırasında UI yeni ayar yazıları kuyruğa ekleyemez. Başarısız
         // olursa pencere açık kalır ve kullanıcı bildirimi görür.
-        if !flush_store(&store_tx) {
-            warn("yeniden başlatma için ayar kuyruğu zamanında boşalmadı");
-            with_shell(|sh| sh.show_toast("Yeniden başlatılamadı, lütfen Flowy'yi kapatıp açın"));
-            return;
+        match restart_gate(|| flush_store(&store_tx), || save_queue(&store)) {
+            Ok(()) => flowy_app::pages::controller::restart_app(),
+            Err(msg) => {
+                warn(format!("yeniden başlatma iptal edildi: {msg}"));
+                with_shell(|sh| sh.show_toast(msg));
+            }
         }
-        save_queue(&store);
-        flowy_app::pages::controller::restart_app();
     });
+}
+
+const RESTART_SETTINGS_TOAST: &str = "Yeniden başlatılamadı, lütfen Flowy'yi kapatıp açın";
+const RESTART_QUEUE_TOAST: &str = "Yeniden başlatılamadı, sıra kaydedilemedi";
+
+/// Yeniden başlatma yalnız ayar kuyruğu boşaldıktan ve çalma sırası kaydedildikten sonra
+/// sürer; aksi halde yeni süreç eski kayıtla açılabilirdi. Hata, kullanıcıya gösterilecek metindir.
+fn restart_gate(
+    flush_settings: impl FnOnce() -> bool,
+    save_queue: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    if !flush_settings() {
+        return Err(RESTART_SETTINGS_TOAST);
+    }
+    if !save_queue() {
+        return Err(RESTART_QUEUE_TOAST);
+    }
+    Ok(())
 }
 
 /// Çekirdeğin kuyruk yanıtı için en fazla beklenen süre (kapanışta).
 const SNAPSHOT_WAIT: Duration = Duration::from_millis(800);
 
 /// "Açılışta son kuyruğu geri yükle" açıksa çekirdeğin gerçek kuyruğunu (önizleme sırasında
-/// saklanan kuyruğu) yazar, kapalıysa eski kaydı siler. Çekirdek yanıt vermezse ya da kuyruk
-/// boşsa var olan kayıt korunur (erken kapanış sağlam kaydı silmez).
-fn save_queue(store: &Store) {
+/// saklanan kuyruğu) yazar, kapalıysa eski kaydı siler. Çekirdek henüz yoksa ya da kuyruk boşsa
+/// var olan kayıt korunur (erken kapanış sağlam kaydı silmez). Çekirdek zamanında yanıt vermezse
+/// ya da yazma başarısızsa `false` döner: kayıt güncel değildir.
+fn save_queue(store: &Store) -> bool {
     if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
         if let Err(e) = store.remove_settings(&[keys::LAST_QUEUE]) {
             warn(format!("son kuyruk silinemedi: {e:#}"));
+            return false;
         }
-        return;
+        return true;
     }
     let mut handle = None;
     with_shell(|sh| handle = sh.handle.clone());
-    let Some(handle) = handle else { return };
+    let Some(handle) = handle else { return true };
     let (tx, rx) = crossbeam_channel::bounded(1);
     handle.send(AppCommand::SnapshotQueue(tx));
-    let Ok(Some(snap)) = rx.recv_timeout(SNAPSHOT_WAIT) else {
-        return;
+    store_snapshot(store, &rx, SNAPSHOT_WAIT)
+}
+
+/// Çekirdeğin kuyruk yanıtını bekleyip yazar; yanıt gelmezse kayda dokunmaz ve `false` döner.
+fn store_snapshot(
+    store: &Store,
+    rx: &Receiver<Option<flowy_core::QueueSnapshot>>,
+    wait: Duration,
+) -> bool {
+    let snap = match rx.recv_timeout(wait) {
+        Ok(Some(snap)) => snap,
+        Ok(None) => return true,
+        Err(e) => {
+            warn(format!("çekirdek kuyruğu zamanında vermedi: {e}"));
+            return false;
+        }
     };
-    if let Err(e) = store.set(keys::LAST_QUEUE, &bridge::SavedQueue::from_snapshot(snap)) {
-        warn(format!("son kuyruk kaydedilemedi: {e:#}"));
+    match store.set(keys::LAST_QUEUE, &bridge::SavedQueue::from_snapshot(snap)) {
+        Ok(()) => true,
+        Err(e) => {
+            warn(format!("son kuyruk kaydedilemedi: {e:#}"));
+            false
+        }
     }
 }
 
@@ -703,6 +767,7 @@ fn main() {
         schedule_titlebar(ui.as_weak(), 0);
     }
     wire_window_buttons(&ui);
+    watch_minimized(&ui);
     wire_restart(&ui, store.clone(), store_tx.clone());
 
     // Kuyruk pencere kapanırken kaydedilir: kapanış sonrası adımlar (çekirdeği bekleme,
@@ -722,5 +787,61 @@ fn main() {
             return;
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_is_aborted_when_the_queue_was_not_saved() {
+        assert_eq!(restart_gate(|| true, || false), Err(RESTART_QUEUE_TOAST));
+        assert_eq!(restart_gate(|| false, || true), Err(RESTART_SETTINGS_TOAST));
+        assert_eq!(restart_gate(|| true, || true), Ok(()));
+    }
+
+    #[test]
+    fn queue_save_is_not_attempted_when_settings_did_not_flush() {
+        let mut saved = false;
+        assert!(
+            restart_gate(
+                || false,
+                || {
+                    saved = true;
+                    true
+                }
+            )
+            .is_err()
+        );
+        assert!(!saved);
+    }
+
+    #[test]
+    fn missing_snapshot_reply_is_a_failed_save_and_keeps_the_old_record() {
+        let store = Store::open_in_memory().unwrap();
+        let old = bridge::SavedQueue {
+            tracks: Vec::new(),
+            source: "single".into(),
+            position_ms: 42,
+        };
+        store.set(keys::LAST_QUEUE, &old).unwrap();
+
+        // The core never answers within the wait.
+        let (_tx, rx) = crossbeam_channel::bounded(1);
+        assert!(!store_snapshot(&store, &rx, Duration::from_millis(10)));
+        // The core is gone.
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        drop(tx);
+        assert!(!store_snapshot(&store, &rx, Duration::from_millis(10)));
+        assert_eq!(store.get::<bridge::SavedQueue>(keys::LAST_QUEUE), Some(old));
+    }
+
+    #[test]
+    fn empty_queue_reply_completes_the_save() {
+        let store = Store::open_in_memory().unwrap();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(None).unwrap();
+        assert!(store_snapshot(&store, &rx, Duration::from_millis(10)));
     }
 }

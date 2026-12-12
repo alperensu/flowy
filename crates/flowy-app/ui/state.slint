@@ -133,6 +133,11 @@ export global AppState {
     // Toast
     in-out property <string> toast-text;
     in-out property <bool> toast-shown;
+    // Her yeni bildirimde artar: süre şeridi baştan başlar.
+    in-out property <int> toast-serial;
+
+    // Pencere simge durumunda: kısa efektler iptal edilir (Rust günceller).
+    in-out property <bool> window-minimized;
 
     // Arka uç hazır mı (ses aygıtı açıldı ve denetleyici çalışıyor)
     in-out property <bool> core-ready;

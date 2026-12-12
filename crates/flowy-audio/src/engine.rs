@@ -10,7 +10,7 @@ use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
 use crate::decoder::{DecodeError, TrackSource};
 use crate::gain::volume_curve;
-use crate::mixer::{Mixer, SourceFailure};
+use crate::mixer::{MixResult, Mixer, SourceFailure};
 use crate::output::Output;
 use crate::range_reader::{RangeReader, default_client};
 
@@ -653,10 +653,11 @@ impl Engine {
         for _ in 0..res.ended {
             self.ends.push_back(self.produced);
         }
-        if res.ended > 0
-            && self.mixer.current().is_none()
-            && (self.next_token != 0 || self.primes[0].is_some())
-        {
+        if preload_missed(
+            &res,
+            self.mixer.current().is_some(),
+            self.next_token != 0 || self.primes[0].is_some(),
+        ) {
             self.next_token = 0;
             // Keep a completed chunk available for an ordinary Load after TrackEnded.
             self.emit(PlayerEvent::PreloadFailed(
@@ -730,5 +731,45 @@ impl Engine {
         {
             self.emit_position();
         }
+    }
+}
+
+/// The handover found no playable next track: it was still opening (`next_pending`) or it was
+/// open but had no PCM yet (dropped by the mixer). The core then loads the next track normally.
+fn preload_missed(res: &MixResult, has_current: bool, next_pending: bool) -> bool {
+    res.next_unprimed || (res.ended > 0 && !has_current && next_pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unprimed_next_at_the_boundary_is_a_preload_failure() {
+        let res = MixResult {
+            ended: 1,
+            next_unprimed: true,
+            ..MixResult::default()
+        };
+        assert!(preload_missed(&res, false, false));
+    }
+
+    #[test]
+    fn next_still_opening_at_the_boundary_is_a_preload_failure() {
+        let res = MixResult {
+            ended: 1,
+            ..MixResult::default()
+        };
+        assert!(preload_missed(&res, false, true));
+        assert!(!preload_missed(&res, false, false), "nothing queued");
+        assert!(
+            !preload_missed(&res, true, true),
+            "the next track took over"
+        );
+    }
+
+    #[test]
+    fn ordinary_mixing_is_not_a_preload_failure() {
+        assert!(!preload_missed(&MixResult::default(), true, true));
     }
 }

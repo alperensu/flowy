@@ -132,6 +132,13 @@ export component PlayerBar inherits GlassPanel {
                     // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
                     property <bool> bursting: false;
                     property <float> p: 0;
+                    // Küçültülünce patlama iptal edilir: temizleme zamanlayıcısı arkada çalışmaz.
+                    property <bool> minimized: AppState.window-minimized;
+                    changed minimized => {
+                        if self.minimized {
+                            self.bursting = false;
+                        }
+                    }
                     states [
                         burst when self.bursting: {
                             p: 1;
@@ -145,7 +152,7 @@ export component PlayerBar inherits GlassPanel {
                     ]
                     Timer {
                         interval: 700ms;
-                        running: like.bursting;
+                        running: like.bursting && !like.minimized;
                         triggered => { like.bursting = false; }
                     }
                     Rectangle {
@@ -175,7 +182,7 @@ export component PlayerBar inherits GlassPanel {
                         label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
                         transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
                         clicked => {
-                            if !AppState.now.liked && Motion.level > 0 {
+                            if !AppState.now.liked && Motion.level > 0 && !AppState.window-minimized {
                                 like.bursting = true;
                             }
                             AppState.toggle-like();

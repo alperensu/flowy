@@ -38,6 +38,11 @@ pub trait FrameSource {
     fn remaining_frames(&self) -> Option<u64>;
     /// Set when the source ended because of an error rather than reaching its end.
     fn take_failure(&mut self) -> Option<SourceFailure>;
+    /// The source has decoded PCM ready. An unprimed next source never starts a crossfade and
+    /// never takes over: the mixer will not trade a playing track for silence.
+    fn primed(&self) -> bool {
+        self.available() > 0
+    }
 }
 
 /// What happened during one `Mixer::mix` call.
@@ -51,6 +56,9 @@ pub struct MixResult {
     pub failure: Option<SourceFailure>,
     /// The current source had no data ready: the caller should treat this as buffering.
     pub starved: bool,
+    /// The current track ended while the next source had no PCM yet: the next source was dropped
+    /// instead of taking over, so the caller must treat the preload as failed.
+    pub next_unprimed: bool,
 }
 
 struct Fade {
@@ -140,9 +148,15 @@ impl<S: FrameSource> Mixer<S> {
         while out.len() - filled >= ch {
             if self.cur.is_none() {
                 match self.next.take() {
-                    Some(n) => {
+                    Some(n) if n.primed() => {
                         self.cur = Some(n);
                         self.fade = None;
+                    }
+                    Some(_) => {
+                        // Not ready at the boundary: never hand over to silence.
+                        res.next_unprimed = true;
+                        self.fade = None;
+                        break;
                     }
                     None => break,
                 }
@@ -151,7 +165,7 @@ impl<S: FrameSource> Mixer<S> {
 
             if self.fade.is_none()
                 && cf_frames > 0
-                && self.next.is_some()
+                && self.next.as_ref().is_some_and(|n| n.primed())
                 && let Some(rem) = cur.remaining_frames()
                 && rem <= cf_frames
             {
@@ -173,16 +187,12 @@ impl<S: FrameSource> Mixer<S> {
                     self.fade = None;
                     continue;
                 }
+                // Only the outgoing track bounds the step: a briefly starved incoming track is
+                // padded with silence and never stalls the one that is playing.
                 let want = ((out.len() - filled) / ch) as u64;
-                let avail_b = if next.finished() {
-                    usize::MAX
-                } else {
-                    next.available() / ch
-                };
                 let n = want
                     .min(fade.total - fade.elapsed)
-                    .min((cur.available() / ch) as u64)
-                    .min(avail_b as u64) as usize;
+                    .min((cur.available() / ch) as u64) as usize;
                 if n == 0 {
                     res.starved = true;
                     break;
