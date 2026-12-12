@@ -560,7 +560,11 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
         PaletteItem {
             kind: "Aktar".into(),
             title: "Bu listeyi aktar".into(),
-            subtitle: format!("{service} çalma listesini Flowy’ye taşı").into(),
+            subtitle: match import::pasted_tracks(url) {
+                Some(t) => format!("{} Spotify şarkısını Flowy’ye taşı", t.ids.len()),
+                None => format!("{service} çalma listesini Flowy’ye taşı"),
+            }
+            .into(),
             art: Image::default(),
             art_url: SharedString::new(),
         },

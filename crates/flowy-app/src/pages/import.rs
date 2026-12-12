@@ -10,8 +10,9 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use flowy_import::{
-    ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MatchOutcome,
-    SHORT_LINK_MESSAGE, SourceKind, parse_link,
+    ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MAX_TRACK_LINKS,
+    MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input, parse_link,
+    parse_track_links,
 };
 use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -26,16 +27,49 @@ use crate::{AppState, AppWindow, ImportCandidate, ImportRow, ImportState};
 pub const SPOTIFY_NO_ACCOUNT_LIMIT: u32 = 100;
 
 /// Kısaltma sınırı uyarısı (yalnız arka uç kırpıldığını bildirince gösterilir).
-pub const SPOTIFY_CAP_WARNING: &str = "Hesapsız yolla Spotify en fazla 100 şarkı veriyor; listenin tamamı için Spotify veri dışa aktarımını kullan.";
+pub const SPOTIFY_CAP_WARNING: &str = "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
 
 /// YouTube Music'e ulaşılamıyor (eşleştirme sırasında ağ hatası).
 pub const OFFLINE_YT: &str = "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene.";
 /// Spotify'a ulaşılamıyor (liste okunurken ağ hatası).
 pub const OFFLINE_SPOTIFY: &str = "Spotify'a şu an ulaşılamıyor; birazdan tekrar dene.";
 
-/// Yapıştırılan metin aktarılabilir bir liste bağlantısı mı.
+/// Yapıştırılan metin aktarılabilir mi: liste/albüm bağlantısı ya da Spotify şarkı
+/// bağlantıları (Spotify'da tümünü seç → kopyala).
 pub fn is_import_link(text: &str) -> bool {
-    parse_link(text).is_ok()
+    parse_input(text).is_ok()
+}
+
+/// Yapıştırılan Spotify şarkı bağlantıları (liste bağlantısı değilse).
+pub fn pasted_tracks(text: &str) -> Option<TrackLinks> {
+    if parse_link(text).is_ok() {
+        return None;
+    }
+    parse_track_links(text)
+}
+
+/// Alanda uzun bağlantı yığını yerine gösterilen kısa özet.
+pub fn pasted_label(t: &TrackLinks) -> String {
+    format!("{} Spotify şarkı bağlantısı yapıştırıldı", t.ids.len())
+}
+
+/// Yapıştırma özeti: atlanan tekrarlar ve tanınmayan parçalar.
+pub fn pasted_meta(t: &TrackLinks) -> String {
+    let mut parts = vec![format!("{} şarkı", t.ids.len())];
+    if t.duplicates > 0 {
+        parts.push(format!("{} tekrar atlandı", t.duplicates));
+    }
+    if t.ignored > 0 {
+        parts.push(format!("{} parça tanınmadı", t.ignored));
+    }
+    parts.join(" · ")
+}
+
+/// Sınır aşıldıysa uyarı.
+pub fn pasted_warning(t: &TrackLinks) -> Option<String> {
+    t.capped.then(|| {
+        format!("Bir seferde en fazla {MAX_TRACK_LINKS} şarkı aktarılabilir; ilk {MAX_TRACK_LINKS} şarkı alındı.")
+    })
 }
 
 /// Spotify kısa paylaşım bağlantısı (spotify.link, spoti.fi): aktarılamaz ama pencere
@@ -53,7 +87,7 @@ pub fn offers_import(text: &str) -> bool {
 /// ağa gidilmez). Kısa bağlantı ağa gitmeden yerel açıklamayı gösterir. Enter / düğme her
 /// geçerli bağlantıyı inceler.
 pub fn ready_to_inspect(text: &str) -> bool {
-    match parse_link(text) {
+    match parse_input(text) {
         Ok(flowy_import::ImportLink::YouTubePlaylist(id)) => youtube_list_complete(&id),
         Ok(_) => true,
         Err(ImportError::Unsupported(m)) => m == SHORT_LINK_MESSAGE,
@@ -93,9 +127,10 @@ fn error_kind(e: &ImportError) -> &'static str {
 /// Bağlantı Spotify'a mı ait (hata metni hangi servisi anacak).
 fn is_spotify_link(url: &str) -> bool {
     matches!(
-        parse_link(url),
+        parse_input(url),
         Ok(flowy_import::ImportLink::SpotifyAlbum(_)
-            | flowy_import::ImportLink::SpotifyPlaylist(_))
+            | flowy_import::ImportLink::SpotifyPlaylist(_)
+            | flowy_import::ImportLink::SpotifyTracks(_))
     )
 }
 
@@ -159,16 +194,24 @@ pub fn kind_label(k: SourceKind) -> &'static str {
         SourceKind::SpotifyPlaylist => "Spotify çalma listesi",
         SourceKind::SpotifyAlbum => "Spotify albümü",
         SourceKind::YouTubePlaylist => "YouTube çalma listesi",
+        SourceKind::SpotifyTracks => "Spotify şarkıları",
     }
 }
 
 fn is_spotify(k: SourceKind) -> bool {
-    matches!(k, SourceKind::SpotifyPlaylist | SourceKind::SpotifyAlbum)
+    matches!(
+        k,
+        SourceKind::SpotifyPlaylist | SourceKind::SpotifyAlbum | SourceKind::SpotifyTracks
+    )
 }
 
-/// İncelemede kırpılma belli mi: Spotify sayfası toplamı 100'den büyük bildirdiyse.
+/// İncelemede kırpılma belli mi: Spotify liste sayfası toplamı 100'den büyük bildirdiyse
+/// (yapıştırılan şarkı bağlantılarında sınır yok).
 pub fn inspect_truncated(s: &ImportSource) -> bool {
-    is_spotify(s.kind) && s.track_count.is_some_and(|n| n > SPOTIFY_NO_ACCOUNT_LIMIT)
+    matches!(
+        s.kind,
+        SourceKind::SpotifyPlaylist | SourceKind::SpotifyAlbum
+    ) && s.track_count.is_some_and(|n| n > SPOTIFY_NO_ACCOUNT_LIMIT)
 }
 
 /// Kaynak kartının alt satırı: "sahip · 42 şarkı".
@@ -415,6 +458,10 @@ pub struct Flow {
     /// Son başarılı inceleme (eşleştirme iptal/başarısız olunca kart yeniden gösterilir).
     pub source: Option<ImportSource>,
     pub review: Option<Review>,
+    /// Alanda bağlantı yığını yerine gösterilen özet (yapıştırılan şarkılar).
+    pub shown: String,
+    /// Eşleştirmeden önce Spotify şarkı sayfaları okunuyor.
+    pub reading: bool,
 }
 
 impl Default for Flow {
@@ -425,6 +472,8 @@ impl Default for Flow {
             seq: 0,
             source: None,
             review: None,
+            shown: String::new(),
+            reading: false,
         }
     }
 }
@@ -452,10 +501,14 @@ impl Flow {
     /// Bağlantı değişti.
     pub fn set_url(&mut self, url: &str) -> UrlChange {
         let url = url.trim();
-        if url == self.url || self.phase.step() != 0 {
+        if url == self.url
+            || (!self.shown.is_empty() && url == self.shown)
+            || self.phase.step() != 0
+        {
             return UrlChange::Unchanged;
         }
         self.url = url.to_string();
+        self.shown.clear();
         self.seq += 1;
         self.source = None;
         self.phase = Phase::Empty;
@@ -472,7 +525,7 @@ impl Flow {
             return None;
         }
         self.seq += 1;
-        if let Err(e) = parse_link(&self.url) {
+        if let Err(e) = parse_input(&self.url) {
             self.phase =
                 Phase::Failed(error_text(&e, &self.url, Stage::Inspect).unwrap_or_default());
             return None;
@@ -509,6 +562,7 @@ impl Flow {
         let total = s.track_count.map(|n| n as usize).unwrap_or(0);
         self.seq += 1;
         self.review = None;
+        self.reading = false;
         self.phase = Phase::Matching { done: 0, total };
         Some(self.seq)
     }
@@ -522,7 +576,13 @@ impl Flow {
         };
         match p {
             ImportProgress::Fetching => {}
+            ImportProgress::Reading { done: d, total: t } => {
+                self.reading = true;
+                *done = *d;
+                *total = *t;
+            }
             ImportProgress::Listed { total: t, .. } => {
+                self.reading = false;
                 *total = *t;
                 *done = 0;
             }
@@ -546,7 +606,14 @@ impl Flow {
                 self.phase = Phase::Review;
             }
             Err(e) => {
-                self.phase = match error_text(&e, &self.url, Stage::Match) {
+                // Şarkı sayfaları okunurken düştüyse Spotify anılır.
+                let stage = if self.reading {
+                    Stage::Inspect
+                } else {
+                    Stage::Match
+                };
+                self.reading = false;
+                self.phase = match error_text(&e, &self.url, stage) {
                     Some(m) => Phase::Failed(m),
                     None => self.back_to_source(),
                 };
@@ -568,6 +635,7 @@ impl Flow {
             return false;
         }
         self.seq += 1;
+        self.reading = false;
         self.phase = self.back_to_source();
         true
     }
@@ -837,6 +905,7 @@ impl ImportCtl {
         if !url.is_empty() && self.flow.phase.step() == 0 {
             s.set_text(url.into());
             if self.flow.set_url(url) == UrlChange::Link {
+                self.compact_field();
                 self.inspect();
             }
         }
@@ -876,8 +945,25 @@ impl ImportCtl {
         }
     }
 
+    /// Yapıştırılan şarkı bağlantıları alanda kısa bir özetle gösterilir (binlerce
+    /// bağlantı tek satırda tutulmaz); asıl metin akışta kalır.
+    fn compact_field(&mut self) {
+        let Some(t) = pasted_tracks(&self.flow.url) else {
+            return;
+        };
+        let label = pasted_label(&t);
+        if let Some(ui) = self.ui() {
+            ui.global::<ImportState>().set_text(label.as_str().into());
+        }
+        self.flow.shown = label;
+    }
+
     fn edited(&mut self, text: &str) {
-        match self.flow.set_url(text) {
+        let change = self.flow.set_url(text);
+        if change == UrlChange::Link {
+            self.compact_field();
+        }
+        match change {
             // Yazarken her harfte ağa gitme: kısa bekleme.
             UrlChange::Link => self.inspect_timer.start(
                 slint::TimerMode::SingleShot,
@@ -1212,6 +1298,7 @@ impl ImportCtl {
             s.set_done(done as i32);
             s.set_total(total as i32);
         }
+        s.set_reading(self.flow.reading);
     }
 
     fn render_counts(&self) {
@@ -1242,14 +1329,22 @@ impl ImportCtl {
             Some(src) => {
                 s.set_has_source(true);
                 s.set_src_title(ui_text(&src.title));
-                s.set_src_meta(ui_text(&source_meta(src)));
                 s.set_src_kind(kind_label(src.kind).into());
                 s.set_src_spotify(is_spotify(src.kind));
-                s.set_warning(if inspect_truncated(src) {
-                    SPOTIFY_CAP_WARNING.into()
-                } else {
-                    SharedString::new()
-                });
+                match pasted_tracks(&f.url).filter(|_| src.kind == SourceKind::SpotifyTracks) {
+                    Some(t) => {
+                        s.set_src_meta(ui_text(&pasted_meta(&t)));
+                        s.set_warning(pasted_warning(&t).unwrap_or_default().into());
+                    }
+                    None => {
+                        s.set_src_meta(ui_text(&source_meta(src)));
+                        s.set_warning(if inspect_truncated(src) {
+                            SPOTIFY_CAP_WARNING.into()
+                        } else {
+                            SharedString::new()
+                        });
+                    }
+                }
             }
             None => {
                 s.set_has_source(false);
@@ -1414,12 +1509,63 @@ mod tests {
         for bad in [
             "",
             "tarkan şımarık",
-            "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+            "https://open.spotify.com/artist/4uLU6hMCjMI75M1A2tKUQC",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "https://example.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
         ] {
             assert!(!is_import_link(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn pasted_track_links_flow() {
+        // Spotify kopyası tek satırlık alanda boşluklarla gelir.
+        let text = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC https://open.spotify.com/track/7GhIk7Il098yCjg4BQjzvb?si=x https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC çöp";
+        assert!(is_import_link(text) && ready_to_inspect(text));
+        let t = pasted_tracks(text).unwrap();
+        assert_eq!(t.ids.len(), 2);
+        assert_eq!(pasted_label(&t), "2 Spotify şarkı bağlantısı yapıştırıldı");
+        assert_eq!(
+            pasted_meta(&t),
+            "2 şarkı · 1 tekrar atlandı · 1 parça tanınmadı"
+        );
+        assert_eq!(pasted_warning(&t), None);
+        assert!(
+            pasted_tracks("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M").is_none()
+        );
+        // Alanda özet gösterilince akış özeti yeni metin saymaz.
+        let mut f = Flow::default();
+        assert_eq!(f.set_url(text), UrlChange::Link);
+        f.shown = pasted_label(&t);
+        assert_eq!(f.set_url(&pasted_label(&t)), UrlChange::Unchanged);
+        assert_eq!(f.url, text.trim());
+        assert!(f.begin_inspect().is_some());
+        // Yapıştırılan şarkılarda 100 sınırı uyarısı yok.
+        let src = ImportSource {
+            kind: SourceKind::SpotifyTracks,
+            title: "x".into(),
+            owner: None,
+            track_count: Some(3000),
+        };
+        assert!(!inspect_truncated(&src));
+        assert!(is_spotify(src.kind));
+        // Okuma ilerlemesi ve okuma sırasında düşen ağ hatası Spotify'ı anar.
+        let mut f = Flow::default();
+        f.set_url(text);
+        let g = f.begin_inspect().unwrap();
+        f.inspect_done(g, Ok(src));
+        let g = f.begin_match().unwrap();
+        assert!(f.progress(g, &ImportProgress::Reading { done: 1, total: 2 }));
+        assert!(f.reading);
+        assert_eq!(f.phase, Phase::Matching { done: 1, total: 2 });
+        f.match_done(g, Err(ImportError::Network(String::new())));
+        assert_eq!(f.phase, Phase::Failed(OFFLINE_SPOTIFY.into()));
+        assert!(!f.reading);
+    }
+
+    #[test]
+    fn cap_warning_offers_the_copy_route() {
+        assert!(SPOTIFY_CAP_WARNING.contains("Ctrl+A → Ctrl+C"));
     }
 
     #[test]

@@ -24,7 +24,10 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinHandle, JoinSet};
 
 pub use error::ImportError;
-pub use link::{ImportLink, SHORT_LINK_MESSAGE, parse_link};
+pub use link::{
+    ImportLink, MAX_TRACK_LINKS, SHORT_LINK_MESSAGE, TrackLinks, parse_input, parse_link,
+    parse_track_links,
+};
 pub use types::{
     ImportItem, ImportProgress, ImportResult, ImportSource, MAX_ARTISTS, MAX_TEXT_CHARS,
     MatchOutcome, SourceKind, SourceTrack, cap_text,
@@ -50,6 +53,89 @@ pub const YOUTUBE_MAX_ITEMS: usize = 5000;
 /// The import stops when this many first searches all failed.
 pub const FIRST_FAILURES_ABORT: usize = 8;
 const MAX_ALTERNATIVES: usize = 3;
+/// Parallel Spotify track page reads (pasted track links).
+pub const READ_CONCURRENCY: usize = 4;
+/// Tries per track page (with doubling backoff between them).
+pub const READ_ATTEMPTS: u32 = 3;
+/// Extra import time per pasted track link (reading + matching).
+pub const PER_TRACK_TIME: Duration = Duration::from_millis(900);
+/// Title of an import made from pasted track links.
+pub const PASTED_TITLE: &str = "Spotify’dan yapıştırılanlar";
+/// Source label of a pasted track that Spotify did not return.
+pub const UNREADABLE_REASON: &str = "Spotify’dan okunamadı";
+
+/// Reads pasted Spotify track ids with at most `concurrency` requests in flight,
+/// retrying each up to [`READ_ATTEMPTS`] times. Missing tracks are `None`. Stops with a
+/// network error when the first reads all fail (offline or blocked).
+pub(crate) async fn read_tracks<F, Fut>(
+    ids: &[String],
+    fetch: F,
+    concurrency: usize,
+    backoff: Duration,
+    send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
+) -> Result<Vec<Option<SourceTrack>>, ImportError>
+where
+    F: Fn(String) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Result<Option<SourceTrack>, ImportError>> + Send + 'static,
+{
+    let total = ids.len();
+    let mut out: Vec<Option<SourceTrack>> = vec![None; total];
+    let mut set: JoinSet<(usize, Result<Option<SourceTrack>, ImportError>)> = JoinSet::new();
+    let spawn = |set: &mut JoinSet<_>, i: usize| {
+        let fetch = fetch.clone();
+        let id = ids[i].clone();
+        set.spawn(async move {
+            let mut wait = backoff;
+            let mut attempt = 1;
+            let r = loop {
+                match fetch(id.clone()).await {
+                    Err(ImportError::NotFound) => break Ok(None),
+                    Err(_) if attempt < READ_ATTEMPTS => {
+                        tokio::time::sleep(wait).await;
+                        wait *= 2;
+                        attempt += 1;
+                    }
+                    r => break r,
+                }
+            };
+            (i, r)
+        });
+    };
+    let mut next = 0;
+    while next < total.min(concurrency.max(1)) {
+        spawn(&mut set, next);
+        next += 1;
+    }
+    let (mut done, mut failures) = (0, 0);
+    while let Some(j) = set.join_next().await {
+        let (i, r) = match j {
+            Ok(v) => v,
+            Err(e) if e.is_panic() => {
+                done += 1;
+                failures += 1;
+                continue;
+            }
+            Err(_) => return Err(ImportError::Cancelled),
+        };
+        done += 1;
+        match r {
+            Ok(t) => out[i] = t,
+            Err(_) => failures += 1,
+        }
+        if failures == done && done >= FIRST_FAILURES_ABORT.min(total).max(1) {
+            return Err(ImportError::Network(
+                "Spotify’dan şarkı bilgileri okunamıyor; bağlantını kontrol edip yeniden dene"
+                    .into(),
+            ));
+        }
+        send(ImportProgress::Reading { done, total })?;
+        if next < total {
+            spawn(&mut set, next);
+            next += 1;
+        }
+    }
+    Ok(out)
+}
 
 /// Search backend used for matching (YouTube Music in production, a fake in tests).
 pub(crate) trait TrackSearch: Send + Sync + 'static {
@@ -372,6 +458,8 @@ impl Importer {
 
     async fn fetch(&self, link: &ImportLink, youtube_limit: usize) -> Result<Fetched, ImportError> {
         match link {
+            // Read in `run_import` (needs progress); never reaches here.
+            ImportLink::SpotifyTracks(_) => Err(ImportError::Parse("iç hata".into())),
             ImportLink::SpotifyPlaylist(id) | ImportLink::SpotifyAlbum(id) => {
                 let (kind, skind) = match link {
                     ImportLink::SpotifyAlbum(_) => (SourceKind::SpotifyAlbum, SpotifyKind::Album),
@@ -427,7 +515,16 @@ impl Importer {
 
     /// Reads title, owner and track count without matching anything (at most 30 s).
     pub async fn inspect(&self, url: &str) -> Result<ImportSource, ImportError> {
-        let link = parse_link(url)?;
+        let link = parse_input(url)?;
+        if let ImportLink::SpotifyTracks(ids) = &link {
+            // Pasted links: nothing to fetch yet.
+            return Ok(ImportSource {
+                kind: SourceKind::SpotifyTracks,
+                title: PASTED_TITLE.into(),
+                owner: None,
+                track_count: u32::try_from(ids.len()).ok(),
+            });
+        }
         // One page is enough for YouTube metadata.
         let f = tokio::time::timeout(INSPECT_DEADLINE, self.fetch(&link, 1))
             .await
@@ -453,10 +550,15 @@ impl Importer {
     ) {
         let (tx, rx) = mpsc::unbounded_channel();
         let this = self.clone();
-        let link = parse_link(url);
+        let link = parse_input(url);
         let handle = tokio::spawn(async move {
             let link = link?;
-            let deadline = tokio::time::Instant::now() + IMPORT_DEADLINE;
+            // Pasted track lists can be long: every track adds reading and matching time.
+            let extra = match &link {
+                ImportLink::SpotifyTracks(ids) => PER_TRACK_TIME * ids.len() as u32,
+                _ => Duration::ZERO,
+            };
+            let deadline = tokio::time::Instant::now() + IMPORT_DEADLINE + extra;
             // Matching returns partial results at `deadline`; this outer bound (with a
             // short grace period) only guards the list fetch and anything unexpected.
             tokio::time::timeout_at(
@@ -519,6 +621,9 @@ impl Importer {
     ) -> Result<ImportResult, ImportError> {
         let send = |p: ImportProgress| tx.send(p).map_err(|_| ImportError::Cancelled);
         send(ImportProgress::Fetching)?;
+        if let ImportLink::SpotifyTracks(ids) = &link {
+            return self.run_pasted(ids, &send, deadline).await;
+        }
         let f = self.fetch(&link, YOUTUBE_MAX_ITEMS).await?;
         let mut stopped = None;
         let items = match f.items {
@@ -573,11 +678,192 @@ impl Importer {
             stopped,
         })
     }
+
+    /// Pasted track links: read each track page, match the readable ones, keep the
+    /// unreadable ones as `Failed` in their place.
+    async fn run_pasted(
+        &self,
+        ids: &[String],
+        send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
+        deadline: tokio::time::Instant,
+    ) -> Result<ImportResult, ImportError> {
+        let client = self.http.clone();
+        let fetch = move |id: String| {
+            let client = client.clone();
+            async move { spotify::fetch_track(&client, &id).await }
+        };
+        let read = tokio::time::timeout_at(
+            deadline,
+            read_tracks(ids, fetch, READ_CONCURRENCY, RETRY_BACKOFF, send),
+        )
+        .await
+        .map_err(|_| ImportError::Network("Spotify’dan okuma zaman aşımına uğradı".into()))??;
+        merge_pasted(read, |sources| async move {
+            send(ImportProgress::Listed {
+                title: PASTED_TITLE.into(),
+                total: sources.len(),
+            })?;
+            match_all(
+                self.yt.clone(),
+                sources,
+                MatchConfig::default(),
+                deadline,
+                send,
+            )
+            .await
+        })
+        .await
+    }
+}
+
+/// Matches the readable pasted tracks and puts the unreadable ones back in place.
+async fn merge_pasted<M, Fut>(
+    read: Vec<Option<SourceTrack>>,
+    match_fn: M,
+) -> Result<ImportResult, ImportError>
+where
+    M: FnOnce(Vec<SourceTrack>) -> Fut,
+    Fut: Future<Output = Result<MatchedAll, ImportError>>,
+{
+    let total = read.len();
+    let sources: Vec<SourceTrack> = read.iter().flatten().cloned().collect();
+    let m = match_fn(sources).await?;
+    let mut matched = m.items.into_iter();
+    let items = read
+        .into_iter()
+        .map(|r| match r {
+            Some(_) => matched.next().ok_or(ImportError::Parse("iç hata".into())),
+            None => Ok(ImportItem {
+                source: SourceTrack {
+                    title: "Bilinmeyen Spotify şarkısı".into(),
+                    artists: vec![],
+                    album: None,
+                    duration_ms: None,
+                    isrc: None,
+                },
+                outcome: MatchOutcome::Failed {
+                    reason: UNREADABLE_REASON.into(),
+                },
+            }),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ImportResult {
+        title: PASTED_TITLE.into(),
+        kind: SourceKind::SpotifyTracks,
+        items,
+        truncated: false,
+        source_total: u32::try_from(total).ok(),
+        stopped: m.stopped,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn st(title: &str) -> SourceTrack {
+        SourceTrack {
+            title: title.into(),
+            artists: vec!["A".into()],
+            album: None,
+            duration_ms: Some(1000),
+            isrc: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn pasted_tracks_are_read_with_retries_and_bounded_concurrency() {
+        let ids: Vec<String> = (0..10).map(|i| format!("id{i}")).collect();
+        let calls = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+        let live = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (c2, l2, p2) = (calls.clone(), live.clone(), peak.clone());
+        let fetch = move |id: String| {
+            let (calls, live, peak) = (c2.clone(), l2.clone(), p2.clone());
+            async move {
+                let n = {
+                    let mut m = calls.lock().unwrap();
+                    let e = m.entry(id.clone()).or_default();
+                    *e += 1;
+                    *e
+                };
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                live.fetch_sub(1, Ordering::SeqCst);
+                match id.as_str() {
+                    // Fails twice, then works.
+                    "id3" if n < 3 => Err(ImportError::Network("429".into())),
+                    "id5" => Err(ImportError::NotFound),
+                    "id7" => Err(ImportError::Network("hep hata".into())),
+                    _ => Ok(Some(st(&id))),
+                }
+            }
+        };
+        let progress = Mutex::new(vec![]);
+        let send = |p: ImportProgress| {
+            progress.lock().unwrap().push(p);
+            Ok(())
+        };
+        let out = read_tracks(&ids, fetch, 4, Duration::from_millis(2), &send)
+            .await
+            .unwrap();
+        assert_eq!(out.len(), 10);
+        assert_eq!(out[3].as_ref().unwrap().title, "id3");
+        assert!(out[5].is_none() && out[7].is_none());
+        assert_eq!(out.iter().flatten().count(), 8);
+        assert!(peak.load(Ordering::SeqCst) <= 4);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls["id3"], 3);
+        assert_eq!(calls["id5"], 1);
+        assert_eq!(calls["id7"], READ_ATTEMPTS as usize);
+        assert_eq!(
+            progress.lock().unwrap().last(),
+            Some(&ImportProgress::Reading {
+                done: 10,
+                total: 10
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn pasted_reading_gives_up_when_offline() {
+        let ids: Vec<String> = (0..20).map(|i| format!("id{i}")).collect();
+        let fetch = |_id: String| async { Err(ImportError::Network("yok".into())) };
+        let e = read_tracks(&ids, fetch, 4, Duration::from_millis(1), &|_| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, ImportError::Network(_)));
+    }
+
+    #[tokio::test]
+    async fn pasted_merge_keeps_order_and_unreadable_tracks() {
+        let read = vec![Some(st("a")), None, Some(st("b"))];
+        let r = merge_pasted(read, |sources| async move {
+            assert_eq!(sources.len(), 2);
+            Ok(MatchedAll {
+                items: sources
+                    .into_iter()
+                    .map(|s| ImportItem {
+                        source: s,
+                        outcome: MatchOutcome::NotFound,
+                    })
+                    .collect(),
+                stopped: None,
+            })
+        })
+        .await
+        .unwrap();
+        let titles: Vec<_> = r.items.iter().map(|i| i.source.title.as_str()).collect();
+        assert_eq!(titles, vec!["a", "Bilinmeyen Spotify şarkısı", "b"]);
+        assert!(
+            matches!(&r.items[1].outcome, MatchOutcome::Failed { reason } if reason == UNREADABLE_REASON)
+        );
+        assert_eq!(
+            (r.kind, r.source_total, r.truncated),
+            (SourceKind::SpotifyTracks, Some(3), false)
+        );
+    }
     use flowy_plugin_api::ArtistRef;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};

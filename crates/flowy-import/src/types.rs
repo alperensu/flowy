@@ -7,6 +7,8 @@ pub enum SourceKind {
     SpotifyPlaylist,
     SpotifyAlbum,
     YouTubePlaylist,
+    /// Pasted Spotify track links (Spotify: select all → copy).
+    SpotifyTracks,
 }
 
 /// Result of [`crate::Importer::inspect`].
@@ -127,6 +129,8 @@ impl ImportResult {
 pub enum ImportProgress {
     /// Reading the source list.
     Fetching,
+    /// Reading pasted Spotify track links one by one (`done` of `total`).
+    Reading { done: usize, total: usize },
     /// Source list read; `total` tracks will be processed.
     Listed { title: String, total: usize },
     /// One more track finished (`index` is its source position).

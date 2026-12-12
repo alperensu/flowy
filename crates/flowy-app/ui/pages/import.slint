@@ -47,6 +47,8 @@ export global ImportState {
     in-out property <bool> src-spotify;
     in-out property <string> warning;
     in-out property <int> done;
+    // Eşleştirmeden önce yapıştırılan Spotify şarkılarının bilgileri okunuyor.
+    in-out property <bool> reading;
     in-out property <int> total;
     // Sonuçlar
     in-out property <string> list-title;
@@ -571,7 +573,7 @@ export component ImportDialog inherits Rectangle {
                         field := TextField {
                             horizontal-stretch: 1;
                             icon: @image-url("../icons/list-music.svg");
-                            placeholder: "Spotify veya YouTube çalma listesi bağlantısı";
+                            placeholder: "Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları";
                             text <=> ImportState.text;
                             edited(t) => { ImportState.edited(t); }
                             accepted(t) => { ImportState.submit(); }
@@ -589,6 +591,12 @@ export component ImportDialog inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                    Text {
+                        text: "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
+                        font-size: Theme.fs-12;
+                        color: Theme.text-3;
+                        wrap: word-wrap;
                     }
 
                     if ImportState.inspecting: HorizontalLayout {
@@ -739,7 +747,7 @@ export component ImportDialog inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: ImportState.total == 0 ? "Liste okunuyor…" : ImportState.src-spotify ? "Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir." : "Şarkılar alınıyor…";
+                        text: ImportState.total == 0 ? "Liste okunuyor…" : ImportState.reading ? "Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak." : ImportState.src-spotify ? "Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir." : "Şarkılar alınıyor…";
                         font-size: Theme.fs-13;
                         color: Theme.text-2;
                         horizontal-alignment: center;

@@ -215,6 +215,109 @@ pub fn parse_embed(html: &str, kind: SpotifyKind) -> Result<Option<SpotifyList>,
     }))
 }
 
+#[derive(Deserialize)]
+struct TrackNextData {
+    props: TrackProps,
+}
+
+#[derive(Deserialize)]
+struct TrackProps {
+    #[serde(rename = "pageProps")]
+    page_props: TrackPageProps,
+}
+
+#[derive(Deserialize)]
+struct TrackPageProps {
+    #[serde(default)]
+    status: Option<u16>,
+    #[serde(default)]
+    state: Option<TrackState>,
+}
+
+#[derive(Deserialize)]
+struct TrackState {
+    data: TrackData,
+}
+
+#[derive(Deserialize)]
+struct TrackData {
+    entity: TrackEntity,
+}
+
+#[derive(Deserialize)]
+struct TrackEntity {
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artists: Vec<TrackArtist>,
+    #[serde(default)]
+    subtitle: Option<String>,
+    #[serde(default)]
+    duration: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TrackArtist {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Parses a track embed page (`/embed/track/<id>`): title, artists, duration.
+/// `Ok(None)` when the page reports the track as missing.
+pub fn parse_track_embed(html: &str) -> Result<Option<SourceTrack>, ImportError> {
+    let json = extract_next_data(html).ok_or_else(shape_changed)?;
+    let data: TrackNextData = serde_json::from_str(json).map_err(|_| shape_changed())?;
+    let pp = data.props.page_props;
+    if pp.status == Some(404) {
+        return Ok(None);
+    }
+    let e = pp.state.ok_or_else(shape_changed)?.data.entity;
+    if e.kind.as_deref().is_some_and(|k| k != "track") {
+        return Err(ImportError::Parse(
+            "Spotify beklenmeyen içerik türü döndürdü".into(),
+        ));
+    }
+    let title = cap_text(&e.name.or(e.title).unwrap_or_default());
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let mut artists: Vec<String> = e
+        .artists
+        .into_iter()
+        .filter_map(|a| a.name)
+        .map(|a| cap_text(&a))
+        .filter(|a| !a.is_empty())
+        .take(MAX_ARTISTS)
+        .collect();
+    if artists.is_empty() {
+        artists = e.subtitle.as_deref().map(split_artists).unwrap_or_default();
+    }
+    Ok(Some(SourceTrack {
+        title,
+        artists,
+        album: None,
+        duration_ms: e.duration.filter(|d| *d > 0),
+        isrc: None,
+    }))
+}
+
+/// One track's metadata from its public embed page; `Ok(None)` if Spotify has no
+/// such track.
+pub async fn fetch_track(client: &Client, id: &str) -> Result<Option<SourceTrack>, ImportError> {
+    if !crate::link::is_spotify_id(id) {
+        return Ok(None);
+    }
+    let url = format!("https://{SPOTIFY_HOST}/embed/track/{id}");
+    match get_text(client, &url).await? {
+        Some(html) => parse_track_embed(&html),
+        None => Ok(None),
+    }
+}
+
 /// Reads `<meta name="music:song_count" content="N"/>` from a playlist page.
 pub fn parse_song_count(html: &str) -> Option<u32> {
     const KEY: &str = r#"name="music:song_count" content=""#;
@@ -330,6 +433,20 @@ mod tests {
         );
         assert_eq!(l.tracks[0].artists.len(), MAX_ARTISTS);
         assert_eq!(truncation(l.raw_count, None), (None, true));
+    }
+
+    #[test]
+    fn track_embed_page() {
+        let html = r#"<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"track","name":"Never Gonna Give You Up","artists":[{"name":"Rick Astley","uri":"spotify:artist:x"},{"name":" "}],"duration":213560}}}}}}</script>"#;
+        let t = parse_track_embed(html).unwrap().unwrap();
+        assert_eq!(t.title, "Never Gonna Give You Up");
+        assert_eq!(t.artists, vec!["Rick Astley"]);
+        assert_eq!(t.duration_ms, Some(213_560));
+        let gone = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"status":404}}}</script>"#;
+        assert_eq!(parse_track_embed(gone).unwrap(), None);
+        let album = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"type":"album","name":"A"}}}}}}</script>"#;
+        assert!(parse_track_embed(album).is_err());
+        assert!(parse_track_embed("<html></html>").is_err());
     }
 
     #[test]

@@ -10,6 +10,104 @@ pub enum ImportLink {
     SpotifyPlaylist(String),
     SpotifyAlbum(String),
     YouTubePlaylist(String),
+    /// Many Spotify track links pasted at once (Spotify: select all tracks → copy).
+    /// Ids are unique, in paste order, at most [`MAX_TRACK_LINKS`].
+    SpotifyTracks(Vec<String>),
+}
+
+/// Most pasted track links read; the rest are ignored (and reported).
+pub const MAX_TRACK_LINKS: usize = 5000;
+/// Longest pasted text scanned for track links (bytes).
+pub const MAX_TRACK_TEXT: usize = 2 * 1024 * 1024;
+
+/// Pasted text read as a list of Spotify track links.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrackLinks {
+    /// Unique track ids in paste order (at most [`MAX_TRACK_LINKS`]).
+    pub ids: Vec<String>,
+    /// Repeated links dropped.
+    pub duplicates: usize,
+    /// Pieces that were not Spotify track links (ignored).
+    pub ignored: usize,
+    /// More than [`MAX_TRACK_LINKS`] unique links (or a too long text) were pasted.
+    pub capped: bool,
+}
+
+/// Reads one Spotify track id from a token: `https://open.spotify.com/track/<id>`
+/// (optionally `intl-xx/`, query string, no scheme) or `spotify:track:<id>`.
+pub fn track_id(token: &str) -> Option<&str> {
+    let t = token.trim();
+    if let Some(rest) = t
+        .get(..14)
+        .filter(|p| p.eq_ignore_ascii_case("spotify:track:"))
+        .map(|_| &t[14..])
+    {
+        return is_spotify_id(rest).then_some(rest);
+    }
+    let lower = t.to_ascii_lowercase();
+    let rest = ["https://", "http://", ""].iter().find_map(|scheme| {
+        let pre = format!("{scheme}open.spotify.com/");
+        lower.starts_with(&pre).then(|| &t[pre.len()..])
+    })?;
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    let mut segs = path.split('/').filter(|s| !s.is_empty());
+    let mut first = segs.next()?;
+    if is_intl_segment(&first.to_ascii_lowercase()) {
+        first = segs.next()?;
+    }
+    if first != "track" {
+        return None;
+    }
+    let id = segs.next()?;
+    (segs.next().is_none() && is_spotify_id(id)).then_some(id)
+}
+
+/// Splits pasted text (newlines, CRLF, spaces, commas) into Spotify track links. `None`
+/// when no track link is found.
+pub fn parse_track_links(text: &str) -> Option<TrackLinks> {
+    let mut capped = text.len() > MAX_TRACK_TEXT;
+    let text = if capped {
+        let mut end = MAX_TRACK_TEXT;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        &text[..end]
+    } else {
+        text
+    };
+    let mut out = TrackLinks::default();
+    let mut seen = std::collections::HashSet::new();
+    for tok in text
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|t| !t.is_empty())
+    {
+        match track_id(tok) {
+            Some(id) if seen.contains(id) => out.duplicates += 1,
+            Some(id) => {
+                if out.ids.len() >= MAX_TRACK_LINKS {
+                    capped = true;
+                    continue;
+                }
+                seen.insert(id.to_string());
+                out.ids.push(id.to_string());
+            }
+            None => out.ignored += 1,
+        }
+    }
+    out.capped = capped;
+    (!out.ids.is_empty()).then_some(out)
+}
+
+/// A pasted playlist/album link ([`parse_link`]) or, failing that, a list of Spotify
+/// track links. On failure the playlist-link error is returned.
+pub fn parse_input(text: &str) -> Result<ImportLink, ImportError> {
+    match parse_link(text) {
+        Ok(l) => Ok(l),
+        Err(e) => match parse_track_links(text) {
+            Some(t) => Ok(ImportLink::SpotifyTracks(t.ids)),
+            None => Err(e),
+        },
+    }
 }
 
 const MAX_INPUT_CHARS: usize = 2048;
@@ -197,6 +295,64 @@ mod tests {
     const SP: &str = "37i9dQZF1DXcBWIGoYBM5M";
     const AL: &str = "4aawyAB9vmqN3uQ7FjRGTy";
     const YT: &str = "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+
+    const T1: &str = "4uLU6hMCjMI75M1A2tKUQC";
+    const T2: &str = "7GhIk7Il098yCjg4BQjzvb";
+
+    #[test]
+    fn track_links_from_a_spotify_copy() {
+        // Spotify desktop copy: one link per line, CRLF on Windows, `?si=` sometimes.
+        let text = format!(
+            "https://open.spotify.com/track/{T1}\r\nhttps://open.spotify.com/intl-tr/track/{T2}?si=abc\r\n\r\n"
+        );
+        let t = parse_track_links(&text).unwrap();
+        assert_eq!(t.ids, vec![T1, T2]);
+        assert_eq!((t.duplicates, t.ignored, t.capped), (0, 0, false));
+        assert_eq!(
+            parse_input(&text).unwrap(),
+            ImportLink::SpotifyTracks(vec![T1.into(), T2.into()])
+        );
+    }
+
+    #[test]
+    fn track_links_uris_duplicates_and_junk() {
+        let text = format!(
+            "spotify:track:{T2}\nSPOTIFY:TRACK:{T1}\nnot a link\nhttps://open.spotify.com/track/{T2}\n\
+             https://open.spotify.com/album/{AL}\nhttps://evil.example/track/{T1}\n\
+             open.spotify.com/track/{T1}x\nhttps://open.spotify.com/track/{T1}/extra"
+        );
+        let t = parse_track_links(&text).unwrap();
+        assert_eq!(t.ids, vec![T2, T1]);
+        assert_eq!(t.duplicates, 1);
+        assert_eq!(t.ignored, 7);
+        // Slint's single-line field turns newlines into spaces.
+        let one_line =
+            format!("https://open.spotify.com/track/{T1} https://open.spotify.com/track/{T2}");
+        assert_eq!(parse_track_links(&one_line).unwrap().ids.len(), 2);
+        assert!(parse_track_links("merhaba dünya").is_none());
+        assert!(parse_track_links("").is_none());
+        // A playlist link stays a playlist link.
+        assert_eq!(
+            parse_input(&format!("https://open.spotify.com/playlist/{SP}")).unwrap(),
+            ImportLink::SpotifyPlaylist(SP.into())
+        );
+        assert!(parse_input("merhaba").is_err());
+    }
+
+    #[test]
+    fn track_links_are_capped() {
+        let ids: Vec<String> = (0..MAX_TRACK_LINKS + 3)
+            .map(|i| format!("{i:0>22}"))
+            .collect();
+        let text = ids
+            .iter()
+            .map(|i| format!("spotify:track:{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let t = parse_track_links(&text).unwrap();
+        assert_eq!(t.ids.len(), MAX_TRACK_LINKS);
+        assert!(t.capped);
+    }
 
     #[test]
     fn accepted_links() {
