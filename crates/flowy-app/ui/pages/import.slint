@@ -36,6 +36,8 @@ export global ImportState {
     in-out property <bool> spotify-available;
     in-out property <bool> spotify-armed;
     in-out property <bool> spotify-copied;
+    // Yapıştırılan Spotify şarkıları: liste adı eşleştirmeden önce sorulur (Rust yazar).
+    in-out property <bool> ask-name;
     // Bu derlemede pano dinleme var (yalnız Windows kabuğu kurar).
     in-out property <bool> spotify-capture;
     // Pano dinlenirken Spotify bağlantısı bulunamadıysa sabit bir bilgi metni.
@@ -667,7 +669,7 @@ export component ImportDialog inherits Rectangle {
                         wrap: word-wrap;
                     }
 
-                    if ImportState.spotify-copied: VerticalLayout {
+                    if ImportState.spotify-copied || ImportState.ask-name: VerticalLayout {
                         spacing: Theme.sp-4;
                         Text {
                             text: "Liste adı";
@@ -678,7 +680,17 @@ export component ImportDialog inherits Rectangle {
                             icon: @image-url("../icons/pencil.svg");
                             placeholder: "Liste adı";
                             text <=> ImportState.name;
-                            init => { self.focus-input(); }
+                            // Pano yolunda odak ada geçer; yapıştırma kutusundayken bağlantı alanında kalır.
+                            init => {
+                                if ImportState.spotify-copied {
+                                    self.focus-input();
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin.";
+                            font-size: Theme.fs-12;
+                            color: Theme.text-3;
                         }
                     }
 

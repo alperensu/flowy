@@ -2,6 +2,19 @@ import { Theme, Motion } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
 
+// Beğenilenler karosu: mor-mavi degrade üzerinde dolu kalp (kenar çubuğu, kütüphane, başlık).
+export component LikedTile inherits Rectangle {
+    in property <float> icon-ratio: 0.4;
+    border-radius: Theme.r-cover-s;
+    background: @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
+    Image {
+        source: @image-url("../icons/heart-fill.svg");
+        width: root.width * root.icon-ratio;
+        height: root.height * root.icon-ratio;
+        colorize: #ffffff;
+    }
+}
+
 // Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
 export component Card inherits Rectangle {
     in property <image> cover;
@@ -10,6 +23,8 @@ export component Card inherits Rectangle {
     in property <bool> round-cover: false;
     // Görsel yokken kapak alanında gösterilen ikon (yerel listeler, klasörler).
     in property <image> placeholder-icon;
+    // Beğenilenler: kapak yerine degrade kalp karosu.
+    in property <bool> liked-tile: false;
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
     // Listedeki sıra: ilk 12 kart kademeli girer (<0 ya da ≥12: girişsiz).
@@ -49,7 +64,12 @@ export component Card inherits Rectangle {
         animate transform-scale { duration: Motion.base; easing: Motion.spring; }
         animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.fast; easing: Motion.ease; }
 
-        if root.cover.width == 0 && root.placeholder-icon.width > 0: Image {
+        if root.liked-tile && root.cover.width == 0: LikedTile {
+            width: 100%;
+            height: 100%;
+            icon-ratio: 0.34;
+        }
+        if root.cover.width == 0 && root.placeholder-icon.width > 0 && !root.liked-tile: Image {
             source: root.placeholder-icon;
             width: 40%;
             height: 40%;

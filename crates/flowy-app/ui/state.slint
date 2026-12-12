@@ -28,11 +28,20 @@ export struct NowPlayingView {
 }
 
 export struct SidebarItem {
-    // "playlist" | "liked"
+    // "playlist" | "liked" | "album" | "artist"
     kind: string,
+    // Rota kimliği (yerel liste `local:N`).
     id: string,
     title: string,
+    // "Çalma listesi • 12 şarkı", "Albüm • Sanatçı", "Sanatçı".
     subtitle: string,
+    // Kapak (yerel listede mozaik). Satır görününce `Pages.want-art-sticky(art-url, 96)`.
+    art: image,
+    art-url: string,
+    // Sabitlenmiş: satırda küçük raptiye.
+    pinned: bool,
+    // Bağlam menüsü için kart kimliği (yerel listede sayı, albüm/sanatçıda anahtar).
+    menu-id: string,
 }
 
 export struct QueueItem {
@@ -161,8 +170,8 @@ export global AppState {
     in-out property <bool> nav-back;
 
     // Kenar çubuğu ve kuyruk
-    in-out property <[SidebarItem]> pinned;
-    in-out property <[SidebarItem]> playlists;
+    // Kenar çubuğu kitaplığı: önce sabitlenenler, sonra öteki yerel listeler (tek kaydırma).
+    in-out property <[SidebarItem]> library;
     in-out property <[QueueItem]> queue;
     in-out property <int> queue-model-tick;
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
@@ -424,6 +433,8 @@ export global DetailState {
     callback toggle-pin();
     callback retry();
     callback rename();
+    // Yerel liste başlığındaki "⋯": liste menüsü (pencere koordinatları).
+    callback more-menu(length, length);
     callback delete-list();
     callback select-row(int, bool, bool);
     callback select-all();

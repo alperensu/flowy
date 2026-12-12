@@ -18,6 +18,8 @@ mod prompts;
 pub mod search;
 pub mod settings;
 
+use std::collections::HashSet;
+
 use flowy_core::{AppCommand, QueueSource, track_key};
 use flowy_plugin_api::{
     AlbumSummary, ArtistSummary, Lyrics, LyricsLine, MediaItem, PlaylistSummary, Thumbnail, Track,
@@ -96,6 +98,52 @@ pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
     best_thumbnail(thumbs, LARGE_ART_PX)
         .map(|t| sized_thumb(&t.url, LARGE_ART_PX))
         .unwrap_or_default()
+}
+
+/// Mozaik için tek seferde okunacak ilk şarkı sayısı (veritabanı sorgusu sınırı). Bu aralıkta dört
+/// uygun kapak yoksa yine de eldeki liste sonuna kadar taranır (`mosaic_art_url` sınır koymaz).
+pub const MOSAIC_SCAN: usize = 200;
+
+/// Görsel yüklemeyen liste kapağı: ilk dört farklı albüm kapağından 2x2 mozaik; dörtten azsa
+/// ilk şarkının kapağı (tek parça). `tile_px` parçaların istendiği boyut (`ROW_ART_PX`,
+/// `CARD_ART_PX` ya da `LARGE_ART_PX`); kapak yoksa boş.
+pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: u32) -> String {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut urls: Vec<String> = Vec::with_capacity(4);
+    for t in tracks {
+        let url = if tile_px == LARGE_ART_PX {
+            large_art_url(&t.thumbnails)
+        } else {
+            thumb_url(&t.thumbnails, tile_px).to_string()
+        };
+        if url.is_empty() {
+            continue;
+        }
+        // Aynı albümün şarkıları (ya da aynı kapak) bir kez sayılır.
+        let album = t
+            .album
+            .as_ref()
+            .map(|a| a.id.trim())
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("a:{id}"));
+        // Kümeler yalnız aday KABUL edilince güncellenir; reddedilen aday sonrakini engellemez.
+        let url_key = format!("u:{url}");
+        let fresh = !seen.contains(&url_key) && album.as_ref().is_none_or(|a| !seen.contains(a));
+        if fresh {
+            seen.insert(url_key);
+            if let Some(a) = album {
+                seen.insert(a);
+            }
+            urls.push(url);
+            if urls.len() == 4 {
+                break;
+            }
+        }
+    }
+    if urls.len() < 4 {
+        urls.truncate(1);
+    }
+    crate::images::mosaic_key(tile_px, &urls)
 }
 
 /// Ekranda gösterilen sunucu/kullanıcı metninin üst sınırı (karakter).

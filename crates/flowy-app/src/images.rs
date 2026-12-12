@@ -153,6 +153,11 @@ const CARD_LOGICAL_PX: f32 = 152.0;
 const CARD_CORNER: f32 = 8.0 / 152.0;
 const ROW_REQUEST_PX: u32 = 72;
 const CARD_REQUEST_PX: u32 = 160;
+/// Kenar çubuğu küçük resmi: 48 mantıksal px, köşe 4.
+const SIDE_LOGICAL_PX: f32 = 48.0;
+const SIDE_CORNER: f32 = 4.0 / 48.0;
+/// Kenar çubuğu küçük resmi isteği (48 px, yüksek DPI için iki katı).
+pub const SIDE_REQUEST_PX: u32 = 96;
 
 /// Bir küçük resim isteğinin nasıl karşılanacağı.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +182,7 @@ pub fn plan_art(requested_px: u32, scale: f32, light: bool) -> ArtPlan {
     let (logical, corner) = match requested_px {
         ROW_REQUEST_PX => (ROW_LOGICAL_PX, ROW_CORNER),
         CARD_REQUEST_PX => (CARD_LOGICAL_PX, CARD_CORNER),
+        SIDE_REQUEST_PX => (SIDE_LOGICAL_PX, SIDE_CORNER),
         _ => return keep,
     };
     let scale = if scale.is_finite() && scale > 0.0 {
@@ -252,6 +258,104 @@ pub fn round_corners(img: &mut RgbaImage, radius: u32) {
             }
         }
     }
+}
+
+/// Mozaik kapak adresinin öneki. Biçim: `flowy-mosaic:<parça px>` ardından satır başına bir
+/// kapak adresi (1 ya da 4 adres). Ağa gitmez: yükleyici parçaları her zamanki adres ve
+/// boyutla (indirilmiş şarkıların sabitlenmiş kapakları dahil) ister ve birleştirir.
+/// Parçalar değişince adres de değişir; birleşik görüntü ArtCache'te bu adresle tutulur.
+pub const MOSAIC_PREFIX: &str = "flowy-mosaic:";
+
+/// Parçaların istenebileceği boyutlar (her zamanki satır, kart ve büyük kapak istekleri).
+const MOSAIC_TILE_PX: [u32; 3] = [72, 160, 480];
+
+/// Mozaik adresi kurar. `urls` 1 ya da 4 adres olmalı; değilse ya da bir adres boşsa,
+/// satır sonu ya da önek içeriyorsa boş döner.
+pub fn mosaic_key(tile_px: u32, urls: &[String]) -> String {
+    let ok = matches!(urls.len(), 1 | 4)
+        && MOSAIC_TILE_PX.contains(&tile_px)
+        && urls
+            .iter()
+            .all(|u| !u.is_empty() && !u.contains('\n') && !u.starts_with(MOSAIC_PREFIX));
+    if !ok {
+        return String::new();
+    }
+    let mut key = format!("{MOSAIC_PREFIX}{tile_px}");
+    for u in urls {
+        key.push('\n');
+        key.push_str(u);
+    }
+    key
+}
+
+/// Mozaik adresini çözer: parça boyutu ve 1 ya da 4 adres. Mozaik değilse ya da biçim
+/// bozuksa `None` (iç içe mozaik kabul edilmez).
+pub fn parse_mosaic(url: &str) -> Option<(u32, Vec<&str>)> {
+    let rest = url.strip_prefix(MOSAIC_PREFIX)?;
+    let mut lines = rest.split('\n');
+    let px: u32 = lines.next()?.parse().ok()?;
+    let urls: Vec<&str> = lines.collect();
+    let ok = MOSAIC_TILE_PX.contains(&px)
+        && matches!(urls.len(), 1 | 4)
+        && urls
+            .iter()
+            .all(|u| !u.is_empty() && !u.starts_with(MOSAIC_PREFIX));
+    ok.then_some((px, urls))
+}
+
+/// Kareye kırpılmış parçaları `side` kenarlı tuvale dizer: tek parça tuvali doldurur, dört
+/// parça 2x2 (sol üst, sağ üst, sol alt, sağ alt). Başka sayıda parçada ilk parça kullanılır.
+pub fn compose_mosaic(tiles: &[&RgbaImage], side: u32) -> RgbaImage {
+    use image::imageops::{FilterType, overlay, resize};
+    let side = side.max(2);
+    let fit = |img: &RgbaImage, px: u32| resize(&center_square(img), px, px, FilterType::Triangle);
+    if tiles.len() != 4 {
+        return match tiles.first() {
+            Some(t) => fit(t, side),
+            None => RgbaImage::new(side, side),
+        };
+    }
+    let half = side / 2;
+    let mut out = RgbaImage::from_pixel(side, side, image::Rgba([0, 0, 0, 255]));
+    for (i, t) in tiles.iter().enumerate() {
+        let (col, row) = ((i % 2) as u32, (i / 2) as u32);
+        // Tek kenarlı boyutta sağ/alt parça bir piksel geniş olur: boşluk kalmaz.
+        let w = if col == 0 { half } else { side - half };
+        let h = if row == 0 { half } else { side - half };
+        let part = resize(&center_square(t), w, h, FilterType::Triangle);
+        overlay(
+            &mut out,
+            &part,
+            i64::from(col * half),
+            i64::from(row * half),
+        );
+    }
+    out
+}
+
+/// Kapak ya da mozaik: mozaikse parçalar önbellekten alınıp birleştirilir. Dört parçadan
+/// biri alınamazsa alınabilen ilk parça tek kapak olur; hiçbiri yoksa hata.
+fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+    let Some((tile_px, urls)) = parse_mosaic(url) else {
+        return cache.get_or_fetch(url, px);
+    };
+    let mut tiles = Vec::with_capacity(urls.len());
+    let mut last_err = None;
+    for u in urls {
+        match cache.get_or_fetch(u, tile_px) {
+            Ok(img) => tiles.push(img),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if tiles.is_empty() {
+        return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("mozaik parçası yok")));
+    }
+    let refs: Vec<&RgbaImage> = if tiles.len() == 4 {
+        tiles.iter().map(|t| t.as_ref()).collect()
+    } else {
+        vec![tiles[0].as_ref()]
+    };
+    Ok(Arc::new(compose_mosaic(&refs, px)))
 }
 
 fn to_buffer(img: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
@@ -471,13 +575,13 @@ fn run_thumbs(
             let plan = plan_art(job.px, scale, light);
             // Köşeli planda kırpma kare kenarı hedefe yetsin diye 16:9'a kadar geniş kapak
             // için uzun kenar hedefin 16/9 katı alınır (istek boyutunu aşmaz): 1x satır 64 px
-            // (72 yerine, ~%21 az piksel), kart 160 px (zaten tavan).
-            let fetch = if plan.corner_px > 0 {
+            // (72 yerine, ~%21 az piksel), kart 160 px (zaten tavan). Mozaik zaten karedir.
+            let fetch = if plan.corner_px > 0 && parse_mosaic(&job.url).is_none() {
                 cover_fetch_px(plan.fetch_px, job.px)
             } else {
                 plan.fetch_px
             };
-            match cache.get_or_fetch(&job.url, fetch) {
+            match fetch_art(cache, &job.url, fetch) {
                 Ok(img) => {
                     let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
                     let buffer = if plan.corner_px > 0 {
@@ -653,6 +757,65 @@ mod tests {
         assert!(img.pixels().all(|p| p[3] == 255));
         round_corners(&mut img, 100);
         assert_eq!(img.get_pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn mosaic_key_round_trips_one_or_four_tiles() {
+        let four: Vec<String> = (0..4).map(|i| format!("https://a/{i}")).collect();
+        let key = mosaic_key(160, &four);
+        let (px, urls) = parse_mosaic(&key).expect("mozaik");
+        assert_eq!(px, 160);
+        assert_eq!(
+            urls,
+            ["https://a/0", "https://a/1", "https://a/2", "https://a/3"]
+        );
+        let one = mosaic_key(72, &four[..1]);
+        assert_eq!(parse_mosaic(&one).map(|(_, u)| u.len()), Some(1));
+        // Geçersiz: 2 ya da 3 parça, boş/satır sonlu adres, bilinmeyen boyut, iç içe mozaik.
+        assert!(mosaic_key(160, &four[..2]).is_empty());
+        assert!(mosaic_key(160, &four[..3]).is_empty());
+        assert!(mosaic_key(160, &[String::new()]).is_empty());
+        assert!(mosaic_key(160, &["a\nb".to_string()]).is_empty());
+        assert!(mosaic_key(99, &four[..1]).is_empty());
+        assert!(mosaic_key(160, std::slice::from_ref(&key)).is_empty());
+        assert!(parse_mosaic("https://a/0").is_none());
+        assert!(parse_mosaic("flowy-mosaic:160").is_none());
+        assert!(parse_mosaic("flowy-mosaic:x\nhttps://a").is_none());
+        assert!(parse_mosaic("flowy-mosaic:160\nflowy-mosaic:72\nx").is_none());
+    }
+
+    #[test]
+    fn compose_mosaic_places_four_tiles_in_a_grid() {
+        let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+        let tiles: Vec<RgbaImage> = colors
+            .iter()
+            .map(|c| RgbaImage::from_pixel(30, 20, image::Rgba([c[0], c[1], c[2], 255])))
+            .collect();
+        let refs: Vec<&RgbaImage> = tiles.iter().collect();
+        let out = compose_mosaic(&refs, 41);
+        assert_eq!(out.dimensions(), (41, 41));
+        let px = |x, y| {
+            let p = out.get_pixel(x, y);
+            [p[0], p[1], p[2]]
+        };
+        assert_eq!(px(5, 5), colors[0]);
+        assert_eq!(px(35, 5), colors[1]);
+        assert_eq!(px(5, 35), colors[2]);
+        assert_eq!(px(35, 35), colors[3]);
+        // Tek kenarlı boyutta boşluk kalmaz: son satır ve sütun dolu.
+        assert_eq!(px(40, 40), colors[3]);
+        assert!(out.pixels().all(|p| p[3] == 255));
+        // Tek parça tuvali doldurur.
+        let single = compose_mosaic(&refs[..1], 16);
+        assert_eq!(single.dimensions(), (16, 16));
+        assert!(single.pixels().all(|p| [p[0], p[1], p[2]] == colors[0]));
+    }
+
+    #[test]
+    fn sidebar_size_gets_its_own_light_plan() {
+        assert_eq!(plan_art(SIDE_REQUEST_PX, 1.0, true).fetch_px, 48);
+        assert_eq!(plan_art(SIDE_REQUEST_PX, 1.0, true).corner_px, 4);
+        assert_eq!(plan_art(SIDE_REQUEST_PX, 1.0, false).fetch_px, 96);
     }
 
     #[test]

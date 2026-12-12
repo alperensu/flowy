@@ -480,6 +480,22 @@ fn fill<T: Clone + 'static>(
     }
 }
 
+/// Kenar çubuğunda aynı anda tutulacak en çok yüklü kapak. Sanal liste yalnız görünen satırları
+/// kurar ama model satırlarındaki görüntüler satır ekrandan çıkınca da kalırdı; sınır aşılınca
+/// yeni yüklenen satırdan en uzaktakiler bırakılır (görününce `want-art-sticky` geri ister).
+pub(super) const SIDEBAR_ART_KEEP: usize = 96;
+
+/// `loaded`: kapağı yüklü satır sırası. Bırakılacak sıralar: `center`'a en uzak olanlar
+/// (`keep` kadarı kalır).
+pub(super) fn far_art_rows(loaded: &[usize], center: usize, keep: usize) -> Vec<usize> {
+    if loaded.len() <= keep {
+        return Vec::new();
+    }
+    let mut by_distance: Vec<usize> = loaded.to_vec();
+    by_distance.sort_by_key(|&i| (i.abs_diff(center), i));
+    by_distance.split_off(keep)
+}
+
 /// Modeldeki tüm kapakları bırakır (sayfa kapanınca). Satırlar yeniden kurulunca
 /// `want-art` ile ArtCache'ten ya da diskten geri gelir.
 fn strip<T: Clone + 'static>(m: &ModelRc<T>, has: impl Fn(&T) -> bool, clear: impl Fn(&mut T)) {
@@ -515,7 +531,7 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
 
 /// Bugünün yerel tarihi (gün, ay, yıl): "Beğenilenler (12.12.2026)" adı için.
 #[cfg(windows)]
-fn today() -> (u32, u32, i32) {
+pub(super) fn today() -> (u32, u32, i32) {
     let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
     // SAFETY: GetLocalTime yalnız verilen SYSTEMTIME yapısını doldurur; işaretçi geçerli bir
     // yerel değişkeni gösterir.
@@ -615,7 +631,7 @@ fn personalized(
 
 /// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
 #[cfg(not(windows))]
-fn today() -> (u32, u32, i32) {
+pub(super) fn today() -> (u32, u32, i32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -1125,6 +1141,29 @@ impl PagesCtl {
             |r: &PaletteItem| &r.art_url,
             |r, i| r.art = i,
         );
+        // Kenar çubuğu kapakları (sabitlenenler ve listeler).
+        let side = |m: ModelRc<crate::SidebarItem>| {
+            fill(&m, url, img, |r| &r.art_url, |r, i| r.art = i);
+            let mut loaded = Vec::new();
+            let mut center = None;
+            for i in 0..m.row_count() {
+                if let Some(r) = m.row_data(i) {
+                    if r.art.size().width > 0 {
+                        loaded.push(i);
+                    }
+                    if center.is_none() && r.art_url.as_str() == url {
+                        center = Some(i);
+                    }
+                }
+            }
+            for i in far_art_rows(&loaded, center.unwrap_or(0), SIDEBAR_ART_KEEP) {
+                if let Some(mut r) = m.row_data(i) {
+                    r.art = Image::default();
+                    m.set_row_data(i, r);
+                }
+            }
+        };
+        side(ui.global::<AppState>().get_library());
         fill(
             &ui.global::<AppState>().get_queue(),
             url,
@@ -2309,6 +2348,16 @@ impl PagesCtl {
                     pin_meta.insert(key, m);
                 }
             }
+            // Liste kapakları: ilk şarkıların farklı albüm kapaklarından mozaik.
+            let covers: HashMap<i64, String> = playlists
+                .iter()
+                .map(|p| {
+                    let head = st
+                        .playlist_head(p.id, super::MOSAIC_SCAN)
+                        .unwrap_or_default();
+                    (p.id, super::mosaic_art_url(&head, super::CARD_ART_PX))
+                })
+                .collect();
             let folder_name =
                 folder.and_then(|f| folders.iter().find(|x| x.id == f).map(|x| x.name.clone()));
             post_pages(move |p| {
@@ -2325,6 +2374,7 @@ impl PagesCtl {
                     filter,
                     sort,
                     folder,
+                    covers: &covers,
                 });
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());
@@ -2453,11 +2503,12 @@ impl PagesCtl {
                     self.store(move |st| {
                         let res = st.liked();
                         post_pages(move |p| match res {
-                            Ok(t) => p.detail_loaded(
-                                seq,
-                                page,
-                                local_vm("Çalma listesi", "Beğenilen şarkılar", t),
-                            ),
+                            Ok(t) => {
+                                // Beğenilenlerin kapağı arayüzdeki kalp karosu.
+                                let mut vm = local_vm("Çalma listesi", "Beğenilen şarkılar", t);
+                                vm.art_url = String::new();
+                                p.detail_loaded(seq, page, vm);
+                            }
                             Err(e) => p.detail_failed(seq, &format!("{e:#}")),
                         });
                     });
@@ -3058,11 +3109,11 @@ impl PagesCtl {
         view.positions = sorted.iter().map(|entry| entry.position).collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
         let mut vm = local_vm("Çalma listen", &view.name, tracks);
-        vm.art_url = view
-            .entries
-            .first()
-            .map(|entry| super::large_art_url(&entry.track.thumbnails))
-            .unwrap_or_default();
+        // Kapak liste sırasından (görünüm sıralamasından değil): ilk farklı albüm kapakları.
+        vm.art_url = super::mosaic_art_url(
+            view.entries.iter().map(|entry| &entry.track),
+            super::LARGE_ART_PX,
+        );
         let id = self.route.1.clone();
         self.show_detail(Page::Playlist, &id, vm);
         self.publish_playlist_selection();
@@ -3445,7 +3496,17 @@ impl PagesCtl {
                 };
                 let want = !card.pinned;
                 self.store(move |st| match st.set_pinned(kind, &id, want) {
-                    Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
+                    Ok(()) => post_pages(move |p| {
+                        p.reload_library_and_sidebar();
+                        // Aynı öğenin sayfası açıksa başlıktaki raptiye de güncellenir.
+                        let shown = p
+                            .detail_pin
+                            .as_ref()
+                            .is_some_and(|(k, key, _)| *k == kind && *key == id);
+                        if shown && let Some(ui) = p.ui() {
+                            ui.global::<DetailState>().set_pinned(want);
+                        }
+                    }),
                     Err(e) => {
                         warn(format!("sabitlenemedi: {e:#}"));
                         toast(pin_error_text(st, want));
@@ -4955,6 +5016,21 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
+    d.on_more_menu(|x, y| {
+        with_pages(|p| {
+            if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
+                let d = ui.global::<DetailState>();
+                let card = CardItem {
+                    kind: "local".into(),
+                    id: n.to_string().into(),
+                    title: d.get_title(),
+                    pinned: d.get_pinned(),
+                    ..Default::default()
+                };
+                p.card_menu(card, x, y);
+            }
+        })
+    });
     d.on_delete_list(|| {
         with_pages(|p| {
             if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
@@ -5341,6 +5417,23 @@ fn wire_game_settings(st: &SettingsState<'_>) {
             })
         })
     });
+}
+
+#[cfg(test)]
+mod sidebar_art_tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_art_beyond_the_keep_window_is_released_farthest_first() {
+        let loaded: Vec<usize> = (0..10).collect();
+        assert!(far_art_rows(&loaded, 5, 10).is_empty());
+        let mut drop = far_art_rows(&loaded, 5, 4);
+        drop.sort_unstable();
+        // 5'e en yakın dört (4, 5, 6, 3 ya da 7) kalır; kalan altısı bırakılır.
+        assert_eq!(drop.len(), 6);
+        assert!(!drop.contains(&5) && !drop.contains(&4) && !drop.contains(&6));
+        assert!(drop.contains(&0) && drop.contains(&9));
+    }
 }
 
 #[cfg(test)]

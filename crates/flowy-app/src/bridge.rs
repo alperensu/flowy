@@ -12,7 +12,7 @@ use flowy_core::{
     AppCommand, ControllerHandle, CoreEvent, NowPlaying, QueueSource, RepeatMode, track_key,
 };
 use flowy_plugin_api::Track;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::images::{DEFAULT_ACCENT, ImageKind, ImageLoader, ImageResult};
 use crate::{AppState, AppWindow, NowPlayingView, NowState, Page, QueueItem, SidebarItem, Theme};
@@ -911,10 +911,33 @@ impl Shell {
 
     // --- Kenar çubuğu ---
 
-    pub fn set_sidebar(&self, pinned: Vec<SidebarItem>, playlists: Vec<SidebarItem>) {
+    /// Kenar çubuğu kitaplığı: sabitlenenler, sonra öteki listeler. Yüklü kapaklar aynı
+    /// adresli satırlara taşınır (yeniden yüklemede küçük resimler sönüp yeniden gelmez).
+    pub fn set_sidebar(&self, pinned: Vec<SidebarEntry>, playlists: Vec<SidebarEntry>) {
         self.state(|s| {
-            s.set_pinned(ModelRc::new(VecModel::from(pinned)));
-            s.set_playlists(ModelRc::new(VecModel::from(playlists)));
+            let old = s.get_library();
+            let mut known: std::collections::HashMap<SharedString, Image> =
+                std::collections::HashMap::new();
+            for i in 0..old.row_count() {
+                if let Some(r) = old.row_data(i)
+                    && !r.art_url.is_empty()
+                    && r.art.size().width > 0
+                {
+                    known.insert(r.art_url, r.art);
+                }
+            }
+            let rows: Vec<SidebarItem> = pinned
+                .into_iter()
+                .chain(playlists)
+                .map(|e| {
+                    let mut item = SidebarItem::from(e);
+                    if let Some(img) = known.get(&item.art_url) {
+                        item.art = img.clone();
+                    }
+                    item
+                })
+                .collect();
+            s.set_library(ModelRc::new(VecModel::from(rows)));
         });
     }
 
@@ -1292,14 +1315,66 @@ fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
 
+/// Kenar çubuğu satırı (iş parçacıkları arasında taşınabilir; görüntü UI'da yüklenir).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SidebarEntry {
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: String,
+    pub pinned: bool,
+    pub menu_id: String,
+}
+
+impl From<SidebarEntry> for SidebarItem {
+    fn from(e: SidebarEntry) -> Self {
+        SidebarItem {
+            kind: e.kind.into(),
+            id: e.id.into(),
+            title: crate::pages::ui_text(&e.title),
+            subtitle: crate::pages::ui_text(&e.subtitle),
+            art: slint::Image::default(),
+            art_url: e.art_url.into(),
+            pinned: e.pinned,
+            menu_id: e.menu_id.into(),
+        }
+    }
+}
+
+/// Kenar çubuğu küçük resmi: verilen adres (kart boyutunda önbellekte) tek parçalık mozaik
+/// olarak 96 px'e küçültülür; boşsa boş.
+fn side_art(card_url: &str) -> String {
+    if card_url.is_empty() {
+        return String::new();
+    }
+    crate::images::mosaic_key(crate::pages::CARD_ART_PX, &[card_url.to_string()])
+}
+
 /// Kenar çubuğu verisini `Store`'dan okur (UI iş parçacığı dışında çağrılır).
-pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<SidebarItem>) {
+pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<SidebarEntry>) {
     use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
     let playlists = store.playlists().unwrap_or_else(|e| {
         crate::warn(format!("çalma listeleri okunamadı: {e:#}"));
         Vec::new()
     });
+    // Liste kapakları: ilk şarkıların farklı albüm kapaklarından mozaik (satır boyutu parçalar).
+    let covers: std::collections::HashMap<i64, String> = playlists
+        .iter()
+        .map(|p| {
+            let head = store
+                .playlist_head(p.id, crate::pages::MOSAIC_SCAN)
+                .unwrap_or_default();
+            (
+                p.id,
+                crate::pages::mosaic_art_url(&head, crate::pages::ROW_ART_PX),
+            )
+        })
+        .collect();
+    let item = |p: &flowy_store::LocalPlaylist| {
+        playlist_item(p, covers.get(&p.id).map_or("", String::as_str))
+    };
     let pinned = store
         .pinned()
         .unwrap_or_else(|e| {
@@ -1308,46 +1383,65 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarItem>, Vec<Sideba
         })
         .into_iter()
         .filter_map(|(kind, key)| match kind {
-            PinKind::Liked => Some(SidebarItem {
+            PinKind::Liked => Some(SidebarEntry {
                 kind: "liked".into(),
                 id: crate::pages::LIKED_ROUTE.into(),
                 title: "Beğenilen şarkılar".into(),
-                subtitle: SharedString::new(),
+                subtitle: liked_subtitle(store.liked_count().ok()),
+                pinned: true,
+                ..Default::default()
             }),
-            PinKind::Playlist => playlists
-                .iter()
-                .find(|p| p.id.to_string() == key)
-                .map(playlist_item),
+            PinKind::Playlist => playlists.iter().find(|p| p.id.to_string() == key).map(item),
             // Ad, sabitlerken önbelleğe yazılan bilgiden gelir.
             PinKind::Album | PinKind::Artist => {
                 let meta: Option<PinMeta> = store
                     .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
                     .and_then(|j| serde_json::from_str(&j).ok());
-                Some(SidebarItem {
-                    kind: if kind == PinKind::Album {
-                        "album"
-                    } else {
-                        "artist"
+                let album = kind == PinKind::Album;
+                let art = meta
+                    .as_ref()
+                    .map(|m| side_art(&m.art_url))
+                    .unwrap_or_default();
+                let subtitle = match (&meta, album) {
+                    (Some(m), true) if !m.subtitle.trim().is_empty() => {
+                        format!("Albüm • {}", m.subtitle.trim())
                     }
-                    .into(),
-                    title: crate::pages::ui_text(
-                        &meta.map(|m| m.title).unwrap_or_else(|| key.clone()),
-                    ),
-                    id: key.into(),
-                    subtitle: SharedString::new(),
+                    (_, true) => "Albüm".to_string(),
+                    (_, false) => "Sanatçı".to_string(),
+                };
+                Some(SidebarEntry {
+                    kind: if album { "album" } else { "artist" }.into(),
+                    title: meta.map(|m| m.title).unwrap_or_else(|| key.clone()),
+                    subtitle,
+                    art_url: art,
+                    pinned: true,
+                    menu_id: key.clone(),
+                    id: key,
                 })
             }
         })
         .collect();
-    let lists = playlists.iter().map(playlist_item).collect();
+    // Sabitlenmiş listeler yalnız üstte (iki kez görünmez).
+    let lists = playlists.iter().filter(|p| !p.pinned).map(item).collect();
     (pinned, lists)
 }
 
-fn playlist_item(p: &flowy_store::LocalPlaylist) -> SidebarItem {
-    SidebarItem {
+/// "Çalma listesi • 12 şarkı" (sayı bilinmiyorsa yalnız tür).
+pub fn liked_subtitle(count: Option<usize>) -> String {
+    match count {
+        Some(n) => format!("Çalma listesi • {n} şarkı"),
+        None => "Çalma listesi".into(),
+    }
+}
+
+fn playlist_item(p: &flowy_store::LocalPlaylist, cover: &str) -> SidebarEntry {
+    SidebarEntry {
         kind: "playlist".into(),
-        id: crate::pages::controller::local_route(p.id).into(),
-        title: crate::pages::ui_text(&p.name),
-        subtitle: format!("{} şarkı", p.track_count).into(),
+        id: crate::pages::controller::local_route(p.id),
+        title: p.name.clone(),
+        subtitle: format!("Çalma listesi • {} şarkı", p.track_count),
+        art_url: cover.into(),
+        pinned: p.pinned,
+        menu_id: p.id.to_string(),
     }
 }
