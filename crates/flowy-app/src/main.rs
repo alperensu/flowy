@@ -384,6 +384,9 @@ fn relaunch_software() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
+    #[cfg(windows)]
+    system::release_single_instance();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     args.push(SOFTWARE_FALLBACK_FLAG.into());
     std::process::Command::new(exe).args(args).spawn().is_ok()
@@ -402,6 +405,13 @@ fn main() {
         &update_dir,
     );
 
+    #[cfg(windows)]
+    {
+        let custom_dir = std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty());
+        if !system::single_instance(custom_dir) {
+            return;
+        }
+    }
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
     let dirs = resolve_dirs();
 

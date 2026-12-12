@@ -3,6 +3,7 @@
 mod media_controls;
 mod placement;
 mod shell;
+mod single;
 mod taskbar;
 
 use std::cell::RefCell;
@@ -76,7 +77,7 @@ fn with_integration(f: impl FnOnce(&mut Integration)) {
 /// Ayarları okur (tepsiye küçült, genel kısayollar) ve entegrasyonu hazırlar.
 pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
     flowy_app::window::set_close_to_tray(store.get(keys::CLOSE_TO_TRAY).unwrap_or(false));
-    flowy_app::window::set_global_hotkeys(store.get(keys::GLOBAL_HOTKEYS).unwrap_or(true));
+    flowy_app::window::set_global_hotkeys(store.get(keys::GLOBAL_HOTKEYS).unwrap_or(false));
     shell::set_notice_shown(store.get(keys::TRAY_NOTICE_SHOWN).unwrap_or(false));
     flowy_app::window::set_hotkeys_listener(Box::new(|on| {
         with_integration(|integration| {
@@ -92,6 +93,16 @@ pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
             ..Integration::default()
         });
     });
+}
+
+/// Tek örnek kilidi. `false` dönerse ilk örnek öne getirildi, bu süreç çıkmalı.
+pub(super) fn single_instance(data_dir_override: bool) -> bool {
+    !single::enforce(data_dir_override) || single::acquire()
+}
+
+/// Kendini yeniden başlatmadan önce kilidi bırakır.
+pub(super) fn release_single_instance() {
+    single::release();
 }
 
 /// Gösterimden önce kayıtlı pencere konumunu/boyutunu uygular.

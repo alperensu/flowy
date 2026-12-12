@@ -16,6 +16,8 @@ use windows::core::BOOL;
 
 /// Son bilinen durum (büyütülmüş/simge durumundayken normal konum korunur).
 static LAST: Mutex<Option<WindowState>> = Mutex::new(None);
+/// Oturum kapanırken (WM_ENDSESSION) yazmak için depo.
+static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
 fn last() -> std::sync::MutexGuard<'static, Option<WindowState>> {
     LAST.lock().unwrap_or_else(|p| p.into_inner())
@@ -62,6 +64,7 @@ pub(super) fn work_areas() -> Vec<Rect> {
 
 /// Gösterimden önce: kayıtlı durumu ekranlara oturtup Slint penceresine uygular.
 pub(super) fn restore(window: &slint::Window, store: &Store) {
+    *STORE.lock().unwrap_or_else(|p| p.into_inner()) = Some(store.clone());
     let Some(saved) = store.get::<WindowState>(keys::WINDOW_STATE) else {
         return;
     };
@@ -124,5 +127,13 @@ pub(super) fn save(store: &Store) {
     let Some(state) = *last() else { return };
     if let Err(e) = store.set(keys::WINDOW_STATE, &state) {
         warn(format!("pencere konumu kaydedilemedi: {e:#}"));
+    }
+}
+
+/// Oturum kapanırken: kayıtlı depoya yazar (UI iş parçacığı, kısa SQLite yazımı).
+pub(super) fn save_registered() {
+    let store = STORE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(store) = store {
+        save(&store);
     }
 }

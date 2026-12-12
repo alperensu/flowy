@@ -182,7 +182,7 @@ pub fn schedule_backdrop<C: ComponentHandle + 'static>(
 // Sistem tepsisi / genel kısayol ayarları (ayarlar sayfası bunları bağlar).
 
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
-static GLOBAL_HOTKEYS: AtomicBool = AtomicBool::new(true);
+static GLOBAL_HOTKEYS: AtomicBool = AtomicBool::new(false);
 
 type HotkeysListener = Box<dyn Fn(bool)>;
 
@@ -247,15 +247,29 @@ pub fn truncate_utf16(s: &str, max_units: usize) -> String {
     out
 }
 
+/// Denetim ve yön değiştirme karakterlerini boşlukla değiştirir, ardışık boşlukları teke
+/// indirir (şarkı verisi ipucuna filtrelenmeden girmesin).
+pub fn sanitize_display(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}');
+            if c.is_control() || bidi { ' ' } else { c }
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Tepsi ipucu: "Sanatçı – Şarkı"; çalan yoksa "Flowy".
 pub fn tray_tooltip(artists: &[&str], title: &str) -> String {
     let artist = artists
         .iter()
-        .map(|a| a.trim())
+        .map(|a| sanitize_display(a))
         .filter(|a| !a.is_empty())
         .collect::<Vec<_>>()
         .join(", ");
-    let title = title.trim();
+    let title = sanitize_display(title);
+    let title = title.as_str();
     let text = match (artist.is_empty(), title.is_empty()) {
         (true, true) => "Flowy".to_string(),
         (true, false) => title.to_string(),
@@ -526,6 +540,12 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_strips_control_and_bidi() {
+        assert_eq!(sanitize_display("a\u{202E}b\0c\n d"), "a b c d");
+        assert_eq!(tray_tooltip(&["X\u{202E}"], "T\r\nU"), "X – T U");
+    }
+
+    #[test]
     fn tooltip_formats_and_falls_back() {
         assert_eq!(tray_tooltip(&["Sezen Aksu"], "Hey"), "Sezen Aksu – Hey");
         assert_eq!(tray_tooltip(&["A", "B"], "T"), "A, B – T");
@@ -576,7 +596,6 @@ mod tests {
         set_global_hotkeys(false);
         assert_eq!(seen.get(), Some(false));
         assert!(!global_hotkeys());
-        set_global_hotkeys(true);
         set_close_to_tray(true);
         assert!(close_to_tray());
         set_close_to_tray(false);

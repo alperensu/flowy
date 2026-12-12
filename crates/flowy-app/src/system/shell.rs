@@ -13,15 +13,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     DefSubclassProc, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
+    NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, RemoveWindowSubclass,
+    SetWindowSubclass, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON,
-    IDI_APPLICATION, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
-    SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL,
-    WM_RBUTTONUP, WM_SIZE, WM_WINDOWPOSCHANGED,
+    IDI_APPLICATION, IMAGE_ICON, IsIconic, IsWindow, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXSMICON,
+    SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION,
+    WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE,
+    WM_WINDOWPOSCHANGED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -30,12 +32,18 @@ use super::{Action, placement, with_integration};
 const SUBCLASS_ID: usize = 2;
 const TRAY_UID: u32 = 1;
 const WM_TRAY: u32 = 0x8000 + 0x31; // WM_APP + 0x31
+const NIN_SELECT: u32 = 0x400;
+const NIN_KEYSELECT: u32 = 0x401;
 const VOLUME_STEP: f32 = 0.05;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// İkinci başlatma bu kayıtlı iletiyle ilk örneği öne getirir.
+pub(super) static SHOW_EXISTING: AtomicU32 = AtomicU32::new(0);
 /// Bildirim alanı simgesi gerçekten eklendi (yoksa pencere asla gizlenmez).
 static TRAY_OK: AtomicBool = AtomicBool::new(false);
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+/// Oturum kapanıyor: WM_CLOSE tepsiye gizlemesin.
+static ENDING: AtomicBool = AtomicBool::new(false);
 static HOTKEY_REPORTED: AtomicBool = AtomicBool::new(false);
 static NOTICE_SHOWN: AtomicBool = AtomicBool::new(false);
 
@@ -121,12 +129,21 @@ impl Shell {
             d.hIcon = icon;
         }
         d.szTip = utf16(&self.tip);
-        // SAFETY: geçerli NOTIFYICONDATAW.
-        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &d) }.as_bool();
-        TRAY_OK.store(ok, Ordering::Relaxed);
-        if !ok {
+        // SAFETY: geçerli NOTIFYICONDATAW. Simge zaten varsa (TaskbarCreated başka nedenle
+        // yayınlandıysa) önce sil; başarısızlık yok sayılır. Ekleme olmazsa değiştirmeyi dene.
+        let ok = unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &d);
+            Shell_NotifyIconW(NIM_ADD, &d).as_bool() || Shell_NotifyIconW(NIM_MODIFY, &d).as_bool()
+        };
+        if ok {
+            let mut v = self.data(windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(0));
+            v.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            // SAFETY: geçerli NOTIFYICONDATAW.
+            let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &v) };
+        } else {
             warn("bildirim alanı simgesi eklenemedi");
         }
+        TRAY_OK.store(ok, Ordering::Relaxed);
     }
 
     /// Explorer yeniden başlayınca simgeyi yeniden ekler.
@@ -197,11 +214,10 @@ impl Shell {
 impl Drop for Shell {
     fn drop(&mut self) {
         self.set_hotkeys(false);
-        if TRAY_OK.swap(false, Ordering::Relaxed) {
-            let d = self.data(windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(0));
-            // SAFETY: eklediğimiz simge.
-            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &d) };
-        }
+        TRAY_OK.store(false, Ordering::Relaxed);
+        let d = self.data(windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(0));
+        // SAFETY: bu pencereye ait simge; yoksa çağrı zararsızca başarısız olur.
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &d) };
         if self.subclassed {
             // SAFETY: aynı iş parçacığı ve aynı (işlev, kimlik) çifti; pencere yoksa başarısız olur.
             let _ = unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass), SUBCLASS_ID) };
@@ -247,7 +263,24 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             }
             None
         }
-        WM_CLOSE if flowy_app::window::close_to_tray() && TRAY_OK.load(Ordering::Relaxed) => {
+        WM_QUERYENDSESSION => {
+            ENDING.store(true, Ordering::Relaxed);
+            placement::save_registered();
+            None
+        }
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                placement::save_registered();
+            } else {
+                ENDING.store(false, Ordering::Relaxed);
+            }
+            None
+        }
+        WM_CLOSE
+            if flowy_app::window::close_to_tray()
+                && TRAY_OK.load(Ordering::Relaxed)
+                && !ENDING.load(Ordering::Relaxed) =>
+        {
             // SAFETY: geçerli HWND.
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -261,17 +294,21 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             Some(LRESULT(0))
         }
         WM_TRAY => {
+            // NOTIFYICON_VERSION_4: LOWORD(lParam) olay, HIWORD(lParam) simge kimliği.
+            if ((lparam.0 >> 16) & 0xffff) as u32 != TRAY_UID {
+                return Some(LRESULT(0));
+            }
+            let raw = hwnd.0 as isize;
             match (lparam.0 & 0xffff) as u32 {
-                WM_LBUTTONUP => {
-                    let raw = hwnd.0 as isize;
-                    post(move || restore(HWND(raw as _)));
-                }
-                WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    let raw = hwnd.0 as isize;
-                    post(move || show_menu(HWND(raw as _)));
-                }
+                WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => post(move || restore(HWND(raw as _))),
+                WM_RBUTTONUP | WM_CONTEXTMENU => post(move || show_menu(HWND(raw as _))),
                 _ => {}
             }
+            Some(LRESULT(0))
+        }
+        m if m != 0 && m == SHOW_EXISTING.load(Ordering::Relaxed) => {
+            let raw = hwnd.0 as isize;
+            post(move || restore(HWND(raw as _)));
             Some(LRESULT(0))
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
@@ -304,8 +341,11 @@ fn first_time_notice() {
 }
 
 pub(super) fn restore(hwnd: HWND) {
-    // SAFETY: geçerli HWND, UI iş parçacığı.
+    // SAFETY: HWND ertelenmiş çağrıda ölmüş olabilir; IsWindow ile doğrulanır.
     unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
         let _ = ShowWindow(hwnd, SW_SHOW);
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -349,8 +389,12 @@ fn show_menu(hwnd: HWND) {
         with_integration(|i| state = i.tray_state());
         state
     };
-    // SAFETY: menü bu işlevde oluşturulup yok edilir; HWND geçerli.
+    // SAFETY: menü bu işlevde oluşturulup yok edilir; HWND ertelenmişti, IsWindow ile doğrulanır.
     unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            MENU_OPEN.store(false, Ordering::Relaxed);
+            return;
+        }
         if let Ok(menu) = CreatePopupMenu() {
             let gray = if has_track {
                 MF_STRING
@@ -370,7 +414,7 @@ fn show_menu(hwnd: HWND) {
             let _ = SetForegroundWindow(hwnd);
             let cmd = TrackPopupMenu(
                 menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
                 at.x,
                 at.y,
                 None,
