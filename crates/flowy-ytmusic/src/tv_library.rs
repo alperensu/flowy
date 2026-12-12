@@ -238,6 +238,16 @@ fn empty_error() -> ProviderError {
     )
 }
 
+/// A 200 response without usable content: a sign-in alert means the session was
+/// not accepted, anything else is unsupported or missing.
+fn unusable_response(value: &Value) -> ProviderError {
+    if parser::sign_in_alert(value) {
+        auth_error()
+    } else {
+        empty_error()
+    }
+}
+
 fn response_size_error() -> ProviderError {
     ProviderError::new(ErrorKind::Other, "YouTube TV yanıtı çok büyük")
 }
@@ -306,14 +316,19 @@ where
                     "YouTube TV zaman aşımına uğradı",
                 ));
             }
-            _ => {
+            // The total time limit is a limit, not an error.
+            Err(_) => {
+                truncated = Some(LIBRARY_LIMIT_MESSAGE);
+                break;
+            }
+            Ok(Err(_)) => {
                 truncated = Some(LIBRARY_ERROR_MESSAGE);
                 break;
             }
         };
     }
     if playlists.is_empty() {
-        Err(empty_error())
+        Err(unusable_response(first))
     } else {
         Ok((playlists, truncated))
     }
@@ -365,7 +380,7 @@ where
     }
     // Only an explicitly empty container is an empty list; anything unparsed is unsupported.
     if tracks.is_empty() && !first_empty {
-        return Err(empty_error());
+        return Err(unusable_response(first));
     }
     let mut summary = parser::playlist_header(first, id).unwrap_or_else(|| PlaylistSummary {
         id: id.to_string(),

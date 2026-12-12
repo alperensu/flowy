@@ -382,6 +382,11 @@ fn ui_text(value: &str) -> String {
             !(c.is_control() && *c != '\t')
                 && !('\u{202A}'..='\u{202E}').contains(c)
                 && !('\u{2066}'..='\u{2069}').contains(c)
+                // Invisible marks; ZWJ/ZWNJ stay for emoji and scripts.
+                && !matches!(
+                    c,
+                    '\u{061C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2060}' | '\u{FEFF}'
+                )
         })
         .take(300)
         .collect::<String>()
@@ -444,62 +449,99 @@ pub(super) fn library_page(root: &Value) -> LibraryPage {
     page
 }
 
-fn has_alert(root: &Value) -> bool {
+fn has_key(root: &Value, keys: &[&str]) -> bool {
     let mut found = false;
     walk(root, &mut |key, _| {
-        found |= matches!(
-            key,
-            "alertRenderer" | "messageRenderer" | "alerts" | "error" | "errors"
-        );
+        found |= keys.contains(&key);
         !found
     });
     found
 }
 
-fn title_marks_recommendations(item: &Value) -> bool {
-    let mut titles = vec![text(&item["title"])];
-    for pointer in [
-        "/header/shelfHeaderRenderer/title",
-        "/headerRenderer/shelfHeaderRenderer/title",
-        "/header/gridHeaderRenderer/title",
-        "/headerRenderer/title",
-        "/header/title",
-    ] {
-        titles.push(item.pointer(pointer).and_then(text));
+/// Alerts and error objects. A `messageRenderer` is informational (for example
+/// "this playlist has no videos") and is not an error.
+fn has_alert(root: &Value) -> bool {
+    has_key(
+        root,
+        &[
+            "alertRenderer",
+            "alertWithButtonRenderer",
+            "alerts",
+            "error",
+            "errors",
+        ],
+    )
+}
+
+/// An alert that carries a sign-in endpoint or a Google sign-in URL. Decided by
+/// structure only, never by the localized alert text.
+pub(super) fn sign_in_alert(root: &Value) -> bool {
+    fn sign_in(value: &Value) -> bool {
+        let mut found = false;
+        walk(value, &mut |key, item| {
+            found |= matches!(key, "signInEndpoint" | "signInCommand")
+                || (key == "url"
+                    && item
+                        .as_str()
+                        .and_then(|u| url::Url::parse(u).ok())
+                        .is_some_and(|u| u.host_str() == Some("accounts.google.com")));
+            !found
+        });
+        found
     }
-    titles.into_iter().flatten().any(|title| {
-        let title = title.to_lowercase();
-        [
-            "recommend",
-            "related",
-            "suggest",
-            "similar",
-            "öner",
-            "ilgili",
-            "benzer",
+    let mut found = false;
+    walk(root, &mut |key, item| {
+        if matches!(key, "alertRenderer" | "alertWithButtonRenderer" | "alerts") {
+            found |= sign_in(item);
+            return false;
+        }
+        !found
+    });
+    found
+}
+
+/// Renderer keys whose items can be tracks.
+fn video_items(grid: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    grid["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .flatten()
+        .map(|(key, item)| (key.as_str(), item))
+        .filter(|(key, item)| match *key {
+            "playlistVideoRenderer"
+            | "playlistPanelVideoRenderer"
+            | "gridVideoRenderer"
+            | "videoRenderer" => true,
+            "tileRenderer" => item["contentType"].as_str() == Some("TILE_CONTENT_TYPE_VIDEO"),
+            _ => false,
+        })
+}
+
+/// A playlist entry carries a playlist set id or a playlist position; recommended
+/// videos do not.
+fn playlist_video_item(key: &str, item: &Value) -> bool {
+    matches!(key, "playlistVideoRenderer" | "playlistPanelVideoRenderer")
+        || ["setVideoId", "playlistSetVideoId", "playlistItemData"]
+            .iter()
+            .any(|field| item.get(*field).is_some())
+        || [
+            "/onSelectCommand/watchEndpoint",
+            "/navigationEndpoint/watchEndpoint",
         ]
         .iter()
-        .any(|word| title.contains(word))
-    })
-}
-
-fn grid_has_video_items(grid: &Value) -> bool {
-    grid["items"].as_array().is_some_and(|items| {
-        items.iter().any(|item| {
-            item.get("playlistVideoRenderer").is_some()
-                || item.get("playlistPanelVideoRenderer").is_some()
-                || item.get("gridVideoRenderer").is_some()
-                || item.get("videoRenderer").is_some()
-                || item["tileRenderer"]["contentType"].as_str() == Some("TILE_CONTENT_TYPE_VIDEO")
+        .filter_map(|pointer| item.pointer(pointer))
+        .any(|endpoint| {
+            endpoint.get("playlistSetVideoId").is_some()
+                || (endpoint["playlistId"].is_string() && endpoint.get("index").is_some())
         })
-    })
 }
 
-/// A grid is the main section only with playlist-video items and no recommendation title.
-fn main_grid(grid: &Value, shelf: Option<&Value>) -> bool {
-    grid_has_video_items(grid)
-        && !title_marks_recommendations(grid)
-        && !shelf.is_some_and(title_marks_recommendations)
+/// A grid is the main section only when it holds playlist entries. Titles are
+/// never consulted: they are localized and user playlists may use any name.
+fn main_grid(grid: &Value) -> bool {
+    video_items(grid).any(|(key, item)| playlist_video_item(key, item))
 }
 
 fn main_playlist_containers(root: &Value) -> Vec<&Value> {
@@ -521,13 +563,10 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
                     | "playlistPanelContinuation"
                     | "gridContinuation"
                     | "continuationItems"
-            ) || (key == "gridRenderer" && main_grid(value, None))
+            ) || (key == "gridRenderer" && main_grid(value))
             {
                 containers.push(value);
-            } else if !matches!(
-                key.as_str(),
-                "shelfRenderer" | "horizontalListRenderer" | "reelShelfRenderer"
-            ) {
+            } else if !matches!(key.as_str(), "horizontalListRenderer" | "reelShelfRenderer") {
                 find(value, containers);
             }
         }
@@ -538,19 +577,50 @@ fn main_playlist_containers(root: &Value) -> Vec<&Value> {
     containers
 }
 
+/// Grids with video items outside any main section, for the fallback walk.
+fn candidate_grids(root: &Value) -> Vec<&Value> {
+    let mut grids = Vec::new();
+    walk(root, &mut |key, item| match key {
+        "gridRenderer" => {
+            if video_items(item).next().is_some() {
+                grids.push(item);
+            }
+            false
+        }
+        "horizontalListRenderer" | "reelShelfRenderer" => false,
+        "shelfRenderer" => item.pointer("/content/gridRenderer").is_some(),
+        _ => true,
+    });
+    grids
+}
+
+/// A playlist-specific container whose `contents` is empty or holds only
+/// informational `messageRenderer` entries.
 fn explicit_empty_container(root: &Value) -> bool {
     let mut empty = false;
     walk(root, &mut |key, item| {
         if matches!(
             key,
             "playlistVideoListRenderer" | "playlistPanelRenderer" | "playlistVideoListContinuation"
-        ) && item["contents"].as_array().is_some_and(Vec::is_empty)
-        {
+        ) && item["contents"].as_array().is_some_and(|contents| {
+            contents
+                .iter()
+                .all(|entry| entry.get("messageRenderer").is_some())
+        }) {
             empty = true;
         }
         !empty
     });
     empty
+}
+
+/// A playlist page (header present) that only shows an informational message.
+fn header_with_message(root: &Value) -> bool {
+    has_key(root, &["messageRenderer"])
+        && has_key(
+            root,
+            &["playlistHeaderRenderer", "playlistMetadataRenderer"],
+        )
 }
 
 pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
@@ -563,9 +633,20 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
     };
     let mut containers = main_playlist_containers(root);
     let fallback = containers.is_empty();
+    // Unverified TV shapes: a grid outside the main section is read only when it
+    // is the single item source. Several candidates are ambiguous and read none.
+    let mut sections = true;
+    let mut no_grids = false;
     if fallback {
-        // Unverified TV shapes: walk the whole tree; side shelves stay excluded.
-        containers.push(root);
+        match candidate_grids(root).as_slice() {
+            [only] => containers.push(only),
+            [] => {
+                containers.push(root);
+                sections = false;
+                no_grids = true;
+            }
+            _ => {}
+        }
     }
     for container in containers {
         page.recognized |= !fallback;
@@ -590,10 +671,9 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
             | "lockupViewModel"
             | "horizontalListRenderer"
             | "reelShelfRenderer" => false,
-            // A shelf is the main section only when it wraps a grid.
-            "shelfRenderer" => item
-                .pointer("/content/gridRenderer")
-                .is_some_and(|grid| main_grid(grid, Some(item))),
+            // Inside the main section a shelf counts only when it wraps a grid.
+            "shelfRenderer" => sections && item.pointer("/content/gridRenderer").is_some(),
+            "gridRenderer" => sections,
             "continuationItemRenderer" => {
                 if page.continuation.is_none() {
                     page.continuation = continuation(
@@ -616,11 +696,14 @@ pub(super) fn tracks(root: &Value, limit: usize) -> TrackPage {
         });
     }
     page.recognized |= page.continuation.is_some() || !page.items.is_empty();
-    page.empty_confirmed = !fallback
-        && page.items.is_empty()
+    page.empty_confirmed = page.items.is_empty()
         && page.continuation.is_none()
         && !has_alert(root)
-        && explicit_empty_container(root);
+        && if fallback {
+            no_grids && header_with_message(root)
+        } else {
+            explicit_empty_container(root)
+        };
     page
 }
 
@@ -661,6 +744,8 @@ pub(super) fn collect_shapes(root: &Value, seen: &mut std::collections::BTreeSet
         "appendContinuationItemsAction",
         "reloadContinuationItemsCommand",
         "alertRenderer",
+        "alertWithButtonRenderer",
+        "messageRenderer",
         "error",
     ];
     walk(root, &mut |key, _| {

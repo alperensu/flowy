@@ -278,25 +278,237 @@ async fn only_an_explicitly_empty_container_is_an_empty_list() {
     assert_eq!(lockup.kind, ErrorKind::NotFound);
 }
 
+fn playlist_tile(id: &str, title: &str, index: u32) -> Value {
+    json!({"tileRenderer": {
+        "contentType":"TILE_CONTENT_TYPE_VIDEO",
+        "onSelectCommand":{"watchEndpoint":{"videoId":id, "playlistId":"PLmine", "index":index}},
+        "metadata":{"tileMetadataRenderer":{"title":{"simpleText":title}}}
+    }})
+}
+
+fn shelf(title: &str, items: Vec<Value>) -> Value {
+    json!({"shelfRenderer":{
+        "headerRenderer":{"shelfHeaderRenderer":{"title":{"simpleText":title}}},
+        "content":{"gridRenderer":{"items":items}}
+    }})
+}
+
 #[test]
-fn fallback_walk_skips_recommendation_and_non_video_grids() {
+fn shelves_are_chosen_by_structure_not_by_title() {
+    // A user playlist named "Önerilenler" next to a related-videos shelf: the
+    // playlist entries carry a playlist position, the related videos do not.
     let page = parser::tracks(
-        &json!({"sections":[
-            {"shelfRenderer":{"title":{"simpleText":"Önerilen videolar"},"content":{"gridRenderer":{"items":[
-                video_tile("abcdefghij1", "Öneri")]}}}},
+        &json!({"contents":{"tvBrowseRenderer":{"content":{"sectionListRenderer":{"contents":[
+            shelf("Önerilenler", vec![
+                playlist_tile("abcdefghij1", "Bir", 0),
+                playlist_tile("abcdefghij2", "İki", 1),
+            ]),
+            shelf("İlgili videolar", vec![video_tile("abcdefghij3", "Yan")]),
             {"shelfRenderer":{"content":{"gridRenderer":{"items":[
-                {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","contentId":"PLx","title":"Liste"}}]}}}},
-            {"shelfRenderer":{"title":{"simpleText":"Liste"},"content":{"gridRenderer":{"items":[
-                video_tile("abcdefghij2", "Ana")]}}}}
+                {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST","contentId":"PLx","title":"Liste"}}
+            ]}}}}
+        ]}}}}}),
+        10,
+    );
+    assert_eq!(ids(&page), ["abcdefghij1", "abcdefghij2"]);
+    assert!(page.recognized);
+
+    // The same related shelf beside a playlist container stays out.
+    let page = parser::tracks(
+        &json!({"contents":[
+            {"playlistVideoListRenderer":{"contents":[
+                {"playlistVideoRenderer":{"videoId":"abcdefghij4","title":"Ana"}}
+            ]}},
+            shelf("Benzer", vec![video_tile("abcdefghij5", "Yan")])
         ]}),
         10,
     );
-    assert_eq!(ids(&page), ["abcdefghij2"]);
+    assert_eq!(ids(&page), ["abcdefghij4"]);
+}
+
+#[test]
+fn fallback_reads_a_grid_outside_the_main_section_only_as_the_single_source() {
+    let single = parser::tracks(
+        &json!({"sections":[shelf("Önerilenler", vec![video_tile("abcdefghij1", "Bir")])]}),
+        10,
+    );
+    assert_eq!(ids(&single), ["abcdefghij1"]);
+
+    let ambiguous = parser::tracks(
+        &json!({"sections":[
+            shelf("Liste", vec![video_tile("abcdefghij1", "Bir")]),
+            shelf("İlgili videolar", vec![video_tile("abcdefghij2", "Yan")])
+        ]}),
+        10,
+    );
+    assert!(ambiguous.items.is_empty());
+    assert!(!ambiguous.recognized);
+    assert!(!ambiguous.empty_confirmed);
+}
+
+#[tokio::test]
+async fn user_playlist_named_like_recommendations_is_imported() {
+    let result = collect_playlist(
+        &json!({
+            "header":{"playlistHeaderRenderer":{"title":{"simpleText":"Önerilenler"}}},
+            "contents":{"sectionListRenderer":{"contents":[
+                shelf("Önerilenler", vec![playlist_tile("abcdefghij1", "Bir", 0)]),
+                shelf("İlgili videolar", vec![video_tile("abcdefghij2", "Yan")])
+            ]}}
+        }),
+        "PLmine",
+        20,
+        deadline(),
+        |_| async { panic!("No continuation expected") },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.playlist.summary.title, "Önerilenler");
+    assert_eq!(
+        result
+            .playlist
+            .tracks
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["abcdefghij1"]
+    );
+}
+
+async fn run_single(value: Value) -> ProviderResult<FullPlaylist> {
+    collect_playlist(
+        &value,
+        "LM",
+        20,
+        deadline(),
+        |_| async { panic!("No continuation expected") },
+        &mut |_| {},
+    )
+    .await
+}
+
+#[tokio::test]
+async fn message_renderer_is_an_empty_list_not_an_error() {
+    let message = json!({"messageRenderer":{"text":{"simpleText":"Bu listede video yok"}}});
+    let inside = run_single(json!({"contents":{"playlistVideoListRenderer":{
+        "contents":[message.clone()]
+    }}}))
+    .await
+    .unwrap();
+    assert!(inside.playlist.tracks.is_empty());
+    assert!(inside.complete);
+
+    let beside_header = run_single(json!({
+        "header":{"playlistHeaderRenderer":{"title":"Boş liste"}},
+        "contents":{"sectionListRenderer":{"contents":[
+            {"itemSectionRenderer":{"contents":[message.clone()]}}
+        ]}}
+    }))
+    .await
+    .unwrap();
+    assert!(beside_header.playlist.tracks.is_empty());
+    assert_eq!(beside_header.playlist.summary.title, "Boş liste");
+
+    // A message without a playlist page is no evidence of an empty list.
+    let bare = run_single(json!({"contents":[message]})).await.unwrap_err();
+    assert_eq!(bare.kind, ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn sign_in_alert_is_an_auth_error_and_other_alerts_are_not_found() {
+    let sign_in = run_single(json!({
+        "alerts":[{"alertWithButtonRenderer":{
+            "type":"ERROR",
+            "button":{"buttonRenderer":{"command":{"signInEndpoint":{}}}}
+        }}],
+        "contents":{"playlistVideoListRenderer":{"contents":[]}}
+    }))
+    .await
+    .unwrap_err();
+    assert_eq!(sign_in.kind, ErrorKind::Auth);
+    assert!(!liked_fallback_error(&sign_in));
+
+    let login_url = run_single(json!({"alerts":[{"alertRenderer":{"type":"ERROR",
+        "url":"https://accounts.google.com/ServiceLogin"}}]}))
+    .await
+    .unwrap_err();
+    assert_eq!(login_url.kind, ErrorKind::Auth);
+
+    let other = run_single(json!({"alerts":[{"alertRenderer":{"type":"ERROR",
+        "url":"https://www.youtube.com/"}}]}))
+    .await
+    .unwrap_err();
+    assert_eq!(other.kind, ErrorKind::NotFound);
+
+    // A sign-in endpoint outside an alert (for example a menu) means nothing.
+    let menu = run_single(json!({"menu":{"signInEndpoint":{}}}))
+        .await
+        .unwrap_err();
+    assert_eq!(menu.kind, ErrorKind::NotFound);
+
+    let library = collect_library(
+        &json!({"alerts":[{"alertRenderer":{"button":{"signInEndpoint":{}}}}]}),
+        deadline(),
+        |_| async { panic!("No continuation expected") },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(library.kind, ErrorKind::Auth);
+}
+
+#[tokio::test]
+async fn library_paging_stops_on_empty_pages_page_limit_and_deadline() {
+    let calls = Cell::new(0);
+    let (lists, reason) =
+        collect_library(&library_page_with("PLone", Some("t0")), deadline(), |_| {
+            calls.set(calls.get() + 1);
+            let token = format!("t{}", calls.get());
+            async move { Ok(library_page_with("PLone", Some(&token))) }
+        })
+        .await
+        .unwrap();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
+    assert_eq!(calls.get(), MAX_EMPTY_LIBRARY_PAGES);
+
+    let calls = Cell::new(0);
+    let (lists, reason) =
+        collect_library(&library_page_with("PL0", Some("t0")), deadline(), |_| {
+            calls.set(calls.get() + 1);
+            let n = calls.get();
+            async move { Ok(library_page_with(&format!("PL{n}"), Some(&format!("t{n}")))) }
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls.get(), MAX_LIBRARY_PAGES - 1);
+    assert_eq!(lists.len(), MAX_LIBRARY_PAGES);
+    assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
+
+    let (lists, reason) = collect_library(
+        &library_page_with("PLone", Some("t0")),
+        Instant::now(),
+        |_| std::future::pending(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(reason, Some(LIBRARY_LIMIT_MESSAGE));
+
+    let timeout = collect_library(
+        &json!({"continuationItemRenderer":{"continuationEndpoint":{
+            "continuationCommand":{"token":"t0"}}}}),
+        Instant::now(),
+        |_| std::future::pending(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(timeout.kind, ErrorKind::Timeout);
 }
 
 #[test]
 fn track_parser_sanitizes_tv_titles_and_artists() {
-    let title = format!("A\u{202e}B\u{0007}{}", "x".repeat(305));
+    let title = format!("A\u{202e}\u{200f}\u{feff}B\u{0007}{}", "x".repeat(305));
     let page = parser::tracks(
         &json!({"playlistVideoListRenderer":{"contents":[
             {"playlistVideoRenderer":{
