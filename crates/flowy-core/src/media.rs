@@ -159,6 +159,10 @@ fn evict(store: &Store, cache: &AudioCache) {
 /// Called when a finished download was queued again (its file was lost or corrupt).
 pub(crate) type RequeueHook = Box<dyn Fn(&str, &str) + Send + Sync>;
 
+/// Suffix of the format part of the cache key a repair downloads into (a separate file that
+/// replaces the pinned one only once it is complete and checked).
+pub(crate) const REPAIR_SUFFIX: &str = "~onarim";
+
 /// Owns the disk cache and its index.
 pub struct MediaCache {
     store: Store,
@@ -170,6 +174,8 @@ pub struct MediaCache {
     /// network without the cache for this session, never deleted.
     skipped: Mutex<HashSet<String>>,
     requeue_hook: OnceLock<RequeueHook>,
+    /// Asks the download manager to fetch a fresh copy of a pinned file in the background.
+    repair_hook: OnceLock<RequeueHook>,
 }
 
 impl MediaCache {
@@ -188,6 +194,7 @@ impl MediaCache {
             bad: Mutex::new(HashSet::new()),
             skipped: Mutex::new(HashSet::new()),
             requeue_hook: OnceLock::new(),
+            repair_hook: OnceLock::new(),
         });
         m.reconcile();
         evict(&m.store, &m.cache);
@@ -262,6 +269,73 @@ impl MediaCache {
         let _ = self.requeue_hook.set(hook);
     }
 
+    pub(crate) fn set_repair_hook(&self, hook: RequeueHook) {
+        let _ = self.repair_hook.set(hook);
+    }
+
+    fn skip_for_session(&self, stem: &str) {
+        self.skipped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(stem.to_string());
+    }
+
+    /// A pinned file looks broken: it is kept (and played from the network meanwhile) while a
+    /// fresh copy is downloaded to replace it.
+    fn repair(&self, provider: &str, track_id: &str, stem: &str) {
+        self.skip_for_session(stem);
+        if let Some(hook) = self.repair_hook.get() {
+            hook(provider, track_id);
+        }
+    }
+
+    /// Puts a repaired copy (complete file `tmp`, `bytes` long) in place of the pinned file
+    /// `target` in one rename. `WouldBlock` while the target is open.
+    pub(crate) fn finish_repair(&self, tmp: &str, target: &str, bytes: u64) -> std::io::Result<()> {
+        self.cache.replace(tmp, target)?;
+        let _ = self.store.audio_cache_complete(target, bytes);
+        let _ = self.store.audio_cache_remove(tmp);
+        self.skipped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(target);
+        self.bad
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(target);
+        Ok(())
+    }
+
+    /// Drops the old file of a download that was repaired into a different format.
+    pub(crate) fn drop_replaced(&self, stem: &str) {
+        let _ = self.store.audio_cache_set_pinned(stem, false);
+        if self.cache.remove(stem) {
+            let _ = self.store.audio_cache_remove(stem);
+        } else {
+            self.skip_for_session(stem);
+        }
+    }
+
+    /// Deletes a leftover file (e.g. a failed repair copy) unless it is open.
+    pub(crate) fn discard(&self, stem: &str) {
+        if self.cache.remove(stem) {
+            let _ = self.store.audio_cache_remove(stem);
+        }
+    }
+
+    /// True while `stem` holds a corrupt file that could not be deleted yet (downloads wait).
+    pub(crate) fn bad_still_open(&self, stem: &str) -> bool {
+        let mut bad = self.bad.lock().unwrap_or_else(|e| e.into_inner());
+        if !bad.contains(stem) {
+            return false;
+        }
+        if self.cache.remove(stem) {
+            bad.remove(stem);
+            return false;
+        }
+        true
+    }
+
     /// A finished download whose file is `stem` goes back to the queue.
     fn requeue_download(&self, provider: &str, track_id: &str, stem: &str) {
         if let Some(d) = self.store.download_get(provider, track_id)
@@ -280,20 +354,26 @@ impl MediaCache {
     /// Drops a complete file that cannot be played (wrong size, not an audio container, or the
     /// decoder failed on it): deleted, or kept out of use for this session while it is still
     /// open. A pinned file's download is queued again; its row stays until the new file is in.
+    ///
+    /// A pinned (downloaded) file is never deleted here: if it is still on disk it is kept and
+    /// repaired in the background; only a missing one is downloaded again.
     pub fn invalidate(&self, provider: &str, track_id: &str, stem: &str) {
         let pinned = self.store.audio_cache_get(stem).is_some_and(|r| r.pinned);
-        if self.cache.remove(stem) {
-            if !pinned {
-                let _ = self.store.audio_cache_remove(stem);
+        if pinned {
+            if self.cache.complete_len(stem).is_some() {
+                self.repair(provider, track_id, stem);
+            } else {
+                self.requeue_download(provider, track_id, stem);
             }
+            return;
+        }
+        if self.cache.remove(stem) {
+            let _ = self.store.audio_cache_remove(stem);
         } else {
             self.bad
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(stem.to_string());
-        }
-        if pinned {
-            self.requeue_download(provider, track_id, stem);
         }
     }
 
@@ -370,26 +450,40 @@ impl MediaCache {
         })
     }
 
-    /// After a playback error on a file served from disk: drops it if it is corrupt (or
-    /// decoded wrong despite a valid header); if it cannot be read, leaves it on disk and
-    /// keeps it out of use for this session. True if it was dropped.
-    pub fn playback_failed(&self, provider: &str, track_id: &str, stem: &str) -> bool {
-        let Some(bytes) = self.store.audio_cache_get(stem).map(|r| r.bytes) else {
+    /// After a playback error on a file served from disk. Only a decode (format) error on a
+    /// file that re-checks as corrupt drops an ordinary cached file; an I/O error or a file
+    /// that still checks valid is only kept out of use for this session. A pinned file is
+    /// never deleted: it is kept and, after a decode error, repaired in the background.
+    /// True if the file was dropped.
+    pub fn playback_failed(
+        &self,
+        provider: &str,
+        track_id: &str,
+        stem: &str,
+        io_error: bool,
+    ) -> bool {
+        let Some(row) = self.store.audio_cache_get(stem) else {
             return false;
         };
-        match self.cache.check_complete(stem, bytes) {
-            FileCheck::Unavailable => {
-                self.skipped
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(stem.to_string());
-                false
-            }
-            FileCheck::Valid | FileCheck::Corrupt => {
-                self.invalidate(provider, track_id, stem);
-                true
-            }
+        if io_error {
+            self.skip_for_session(stem);
+            return false;
         }
+        let check = self.cache.check_complete(stem, row.bytes);
+        if row.pinned {
+            if check == FileCheck::Unavailable {
+                self.skip_for_session(stem);
+            } else {
+                self.repair(provider, track_id, stem);
+            }
+            return false;
+        }
+        if check == FileCheck::Corrupt {
+            self.invalidate(provider, track_id, stem);
+            return true;
+        }
+        self.skip_for_session(stem);
+        false
     }
 
     /// Records a play served from the cache.

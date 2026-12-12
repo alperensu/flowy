@@ -2,21 +2,21 @@
 //! retries with backoff, pause / resume / cancel. A finished download is a complete, pinned
 //! cache entry plus the track metadata and pinned cover images.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use flowy_audio::cache::{CacheKey, FillError, fetch_to_cache, format_of};
+use flowy_audio::cache::{CacheKey, FileCheck, FillError, fetch_to_cache, format_of};
 use flowy_audio::{RangeError, UrlRewriter, shared_client};
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Track, best_thumbnail, with_timeout,
 };
 use flowy_store::{CollectionKind, DownloadRow, DownloadState, ImageCache, Store};
 
-use crate::media::{DownloadQuality, MediaCache};
+use crate::media::{DownloadQuality, MediaCache, REPAIR_SUFFIX};
 use crate::queue::track_key;
 use crate::state::{CoreEvent, DownloadUpdate};
 
@@ -34,6 +34,8 @@ const PIN_SIZES: [u32; 3] = [72, 128, 800];
 const BACKGROUND_SOURCE_PX: u32 = 400;
 const IDLE_WAKE: Duration = Duration::from_secs(30);
 const BUSY_WAIT: Duration = Duration::from_secs(5);
+/// How long a repaired copy waits for the old file to be released (× `BUSY_WAIT`).
+const REPAIR_SWAP_TRIES: u32 = 24;
 
 pub const MSG_DISK_FULL: &str = "Disk dolu";
 const MSG_UNAVAILABLE: &str = "Bu şarkı indirilemiyor";
@@ -86,6 +88,8 @@ struct Inner {
     wake_flag: Mutex<bool>,
     shutdown: AtomicBool,
     backoff: Vec<Duration>,
+    /// Finished downloads whose file looks broken: a fresh copy replaces it once complete.
+    repairs: Mutex<VecDeque<Track>>,
 }
 
 /// Handle to the download workers; cheap to clone.
@@ -149,6 +153,7 @@ impl DownloadManager {
             wake_flag: Mutex::new(false),
             shutdown: AtomicBool::new(false),
             backoff,
+            repairs: Mutex::new(VecDeque::new()),
         });
         // A finished download whose file turned out lost or corrupt is downloaded again.
         let weak = Arc::downgrade(&inner);
@@ -157,6 +162,20 @@ impl DownloadManager {
                 if let Some(r) = inner.store.download_get(provider, id) {
                     inner.emit(&r);
                 }
+                *inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                inner.wake.notify_all();
+            }
+        }));
+        let weak = Arc::downgrade(&inner);
+        inner.media.set_repair_hook(Box::new(move |provider, id| {
+            if let Some(inner) = weak.upgrade()
+                && let Some(r) = inner.store.download_get(provider, id)
+            {
+                let mut q = inner.repairs.lock().unwrap_or_else(|e| e.into_inner());
+                if !q.iter().any(|t| track_key(t) == track_key(&r.track)) {
+                    q.push_back(r.track);
+                }
+                drop(q);
                 *inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 inner.wake.notify_all();
             }
@@ -430,6 +449,15 @@ fn worker(inner: Arc<Inner>) {
         return;
     };
     while !inner.shutdown.load(Ordering::SeqCst) {
+        let repair = inner
+            .repairs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        if let Some(t) = repair {
+            run_repair(&inner, &rt, &t);
+            continue;
+        }
         let Some(track) = inner.store.download_claim_next() else {
             let mut flag = inner.wake_flag.lock().unwrap_or_else(|e| e.into_inner());
             if !*flag {
@@ -563,7 +591,7 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         return Attempt::Fail(MSG_UNAVAILABLE);
     };
     let key = CacheKey::new(p, id, &format_of(&stream.url));
-    if !inner.media.usable(&key.stem()) {
+    if inner.media.bad_still_open(&key.stem()) {
         // A corrupt file is still open (playing): try again once it is released.
         return Attempt::Busy;
     }
@@ -595,6 +623,86 @@ fn attempt_once(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track, job:
         }
         Err(FillError::Range(_)) => Attempt::Retry(MSG_NETWORK),
     }
+}
+
+/// Downloads a fresh copy of a finished download whose file looks broken. The old file stays
+/// pinned and in place until the new one is complete and checks valid; then one rename (same
+/// format) or a re-pin (other format) swaps them. A failure leaves everything as it was.
+fn run_repair(inner: &Inner, rt: &tokio::runtime::Runtime, track: &Track) {
+    let (p, id) = (&track.provider, &track.id);
+    let Some(row) = inner.store.download_get(p, id) else {
+        return;
+    };
+    let (DownloadState::Done, Some(old)) = (row.state, row.stem.clone()) else {
+        return;
+    };
+    let provider = inner.provider.clone();
+    let t2 = track.clone();
+    let resolved = rt.block_on(async move {
+        tokio::spawn(
+            async move { with_timeout(RESOLVE_TIMEOUT, provider.resolve_streams(&t2)).await },
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+    });
+    let Some(stream) = resolved.and_then(|s| pick(s, inner.media.download_quality())) else {
+        return;
+    };
+    let format = format_of(&stream.url);
+    let fresh = CacheKey::new(p, id, &format);
+    let same = fresh.stem() == old;
+    let key = if same {
+        CacheKey::new(p, id, &format!("{format}{REPAIR_SUFFIX}"))
+    } else {
+        fresh
+    };
+    let stem = key.stem();
+    let entry = inner.media.audio_cache().entry(&key);
+    entry.set_loudness(stream.loudness_db);
+    let stop = AtomicBool::new(false);
+    let total = match fetch_to_cache(
+        shared_client(),
+        &stream,
+        inner.rewriter.clone(),
+        &entry,
+        &stop,
+        &mut |_, _| {},
+    ) {
+        Ok(t) if inner.media.audio_cache().check_complete(&stem, t) == FileCheck::Valid => t,
+        _ => {
+            drop(entry);
+            inner.media.discard(&stem);
+            return;
+        }
+    };
+    if !same {
+        drop(entry);
+        if let Ok(true) = inner.store.download_finish(p, id, &stem, total) {
+            inner.media.drop_replaced(&old);
+            inner.emit_current(track);
+        }
+        return;
+    }
+    // The open entry keeps the copy out of eviction until the rename.
+    for _ in 0..REPAIR_SWAP_TRIES {
+        match inner.media.finish_repair(&stem, &old, total) {
+            Ok(()) => {
+                let _ = inner.store.download_finish(p, id, &old, total);
+                inner.emit_current(track);
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if inner.shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(BUSY_WAIT);
+            }
+            Err(_) => break,
+        }
+    }
+    drop(entry);
+    inner.media.discard(&stem);
 }
 
 fn finish(inner: &Inner, track: &Track, key: &CacheKey, bytes: u64) -> Attempt {

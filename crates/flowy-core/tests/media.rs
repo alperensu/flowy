@@ -583,12 +583,13 @@ fn decoder_error_on_a_cached_file_refetches_instead_of_skipping() {
     r.player
         .send(PlayerEvent::Error("decode failed".into()))
         .unwrap();
-    r.sink.wait_for("network load of a", |c| {
-        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
-            if key.track_id == "a" && !stream.url.is_empty())
-    });
+    // The file still checks valid: it stays, and the track plays from the network.
+    r.sink
+        .wait_for("network load of a", |c| network_load_avoiding(c, "a"));
     assert_eq!(r.audio.calls_for("a"), 1);
     assert_eq!(r.audio.calls_for("b"), 0, "the track was not skipped");
+    let stem = CacheKey::new("fake", "a", "140").stem();
+    assert!(r.media.audio_cache().complete_len(&stem).is_some());
 }
 
 #[test]
@@ -620,7 +621,7 @@ fn lost_file_of_a_finished_download_queues_it_again() {
     });
     let stem = CacheKey::new("fake", "p", "140").stem();
     let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
-    std::fs::write(&path, mp4(vec![3u8; 10])).unwrap(); // truncated
+    std::fs::remove_file(&path).unwrap(); // lost
     assert!(r.media.lookup(&t).is_none());
     r.wait_event("queued again", |e| {
         matches!(e, CoreEvent::DownloadChanged(u) if u.track.id == "p" && u.state == DownloadState::Queued)
@@ -834,4 +835,127 @@ fn playback_error_on_an_unreadable_file_keeps_it_and_plays_from_network() {
     drop(lock);
     assert!(path.exists());
     assert!(r.store.audio_cache_get(&stem).is_some());
+}
+
+// ---- 5th round: playback failures never delete good or pinned files ---
+
+/// A network load of `id` that does not use its (skipped) 140-format cache file.
+fn network_load_avoiding(c: &PlayerCommand, id: &str) -> bool {
+    let skipped = CacheKey::new("fake", id, "140").stem();
+    let url = format!("/{id}.");
+    match c {
+        PlayerCommand::Load { stream, .. } => stream.url.contains(&url),
+        PlayerCommand::LoadCached { stream, key, .. } => {
+            stream.url.contains(&url) && key.stem() != skipped
+        }
+        _ => false,
+    }
+}
+
+fn cached_path(r: &Rig, id: &str) -> std::path::PathBuf {
+    let stem = CacheKey::new("fake", id, "140").stem();
+    r.media.audio_cache().dir().join(format!("{stem}.m4a"))
+}
+
+#[test]
+fn io_error_during_playback_keeps_the_file() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.play(&["a"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    // Even if the file is unreadable only for a moment (it checks fine again now).
+    r.player
+        .send(PlayerEvent::Error(format!(
+            "{} read failed (at 5000 ms)",
+            flowy_audio::decoder::IO_ERROR_PREFIX
+        )))
+        .unwrap();
+    r.sink
+        .wait_for("network load of a", |c| network_load_avoiding(c, "a"));
+    assert!(cached_path(&r, "a").exists());
+    let stem = CacheKey::new("fake", "a", "140").stem();
+    assert!(r.store.audio_cache_get(&stem).is_some());
+}
+
+#[test]
+fn decode_error_drops_an_unpinned_file_only_when_it_checks_corrupt() {
+    let r = rig();
+    r.cache_track("a", &[3u8; 2000]);
+    r.play(&["a"]);
+    r.sink
+        .wait_for("disk load of a", |c| is_cached_load(c, "a"));
+    std::thread::sleep(Duration::from_millis(100));
+    std::fs::write(cached_path(&r, "a"), [0u8; 2000]).unwrap(); // corrupted meanwhile
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    r.sink.wait_for("network load of a", |c| {
+        matches!(c, PlayerCommand::LoadCached { stream, key, .. }
+            if key.track_id == "a" && !stream.url.is_empty())
+    });
+    assert!(!cached_path(&r, "a").exists());
+}
+
+#[test]
+fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
+    let r = rig();
+    r.cache_track("p", &[3u8; 2000]);
+    let t = track("p");
+    r.handle.send(AppCommand::DownloadTrack(t.clone()));
+    wait_state(&r, "p", DownloadState::Done);
+    let old = std::fs::read(cached_path(&r, "p")).unwrap();
+
+    let fresh = mp4(vec![7u8; 3000]);
+    let gate = Arc::new(AtomicBool::new(true));
+    let (base, stop) = serve(fresh.clone(), gate.clone());
+    r.audio.results.lock().unwrap().insert(
+        "p".into(),
+        Ok(vec![local_stream(&base, "p", fresh.len(), 128_000)]),
+    );
+    r.play(&["p"]);
+    r.sink
+        .wait_for("disk load of p", |c| is_cached_load(c, "p"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    // Played from the network meanwhile; the repair download waits at the gate.
+    r.sink.wait_for(
+        "network load of p",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.contains("/p.")),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        std::fs::read(cached_path(&r, "p")).unwrap(),
+        old,
+        "original kept"
+    );
+    assert_eq!(
+        r.store.download_get("fake", "p").unwrap().state,
+        DownloadState::Done
+    );
+
+    gate.store(false, Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_secs(10);
+    while std::fs::read(cached_path(&r, "p")).ok().as_deref() != Some(&fresh[..]) {
+        assert!(
+            Instant::now() < end,
+            "the checked copy never replaced the file"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let stem = CacheKey::new("fake", "p", "140").stem();
+    let row = r.store.audio_cache_get(&stem).unwrap();
+    assert!(row.pinned && row.complete);
+    assert_eq!(row.bytes, fresh.len() as u64);
+    // The repair copy left no row or file behind.
+    let rows = r.store.audio_cache_all().unwrap();
+    assert_eq!(rows.iter().filter(|c| c.track_id == "p").count(), 1);
+    assert!(
+        r.media.lookup(&t).is_some(),
+        "the replaced file plays from disk again"
+    );
+    stop.store(true, Ordering::SeqCst);
 }

@@ -23,11 +23,19 @@ use crate::gain::normalization_gain;
 use crate::mixer::{FrameSource, SourceFailure};
 use crate::range_reader::{RangeReader, is_expired};
 
+/// Start of an engine error message caused by reading (disk or network), not by the data:
+/// such a failure says nothing about whether a cached file is corrupt.
+pub const IO_ERROR_PREFIX: &str = "io:";
+
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
     /// The stream URL expired (HTTP 403/410) while reading.
     #[error("stream URL expired")]
     Expired,
+    /// Reading the source failed (I/O), the data itself may be fine.
+    #[error("io: {0}")]
+    Io(String),
+    /// The data could not be demuxed or decoded (format error).
     #[error("{0}")]
     Other(String),
 }
@@ -37,7 +45,7 @@ impl From<io::Error> for DecodeError {
         if is_expired(&e) {
             DecodeError::Expired
         } else {
-            DecodeError::Other(e.to_string())
+            DecodeError::Io(e.to_string())
         }
     }
 }
@@ -509,7 +517,7 @@ impl Decoding {
             self.dec = (self.reopen)()?;
         }
         match self.dec.seek(ms) {
-            Err(DecodeError::Other(_)) => {
+            Err(DecodeError::Other(_) | DecodeError::Io(_)) => {
                 self.dec = (self.reopen)()?;
                 self.dec.seek(ms)
             }
@@ -870,8 +878,8 @@ impl FrameSource for TrackSource {
             DecodeError::Expired => SourceFailure::Expired {
                 at_ms: self.position_ms(),
             },
-            DecodeError::Other(m) => {
-                SourceFailure::Other(format!("{m} (at {} ms)", self.position_ms()))
+            e @ (DecodeError::Other(_) | DecodeError::Io(_)) => {
+                SourceFailure::Other(format!("{e} (at {} ms)", self.position_ms()))
             }
         })
     }

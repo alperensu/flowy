@@ -240,6 +240,23 @@ impl AudioCache {
         }
     }
 
+    /// Moves the complete file of `from` over the complete file of `to` in one rename (the
+    /// old file stays until then). Refused while `to` is open.
+    pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if map.get(to).is_some_and(|w| w.strong_count() > 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "cache file in use",
+            ));
+        }
+        let (src, dst) = (self.path(from, "m4a"), self.path(to, "m4a"));
+        if is_link(&src)? || is_link(&dst)? {
+            return Err(io::Error::other("cache file is a link"));
+        }
+        std::fs::rename(&src, &dst)
+    }
+
     /// Stems with a live entry handle (playing, prefetching, downloading).
     pub fn active_stems(&self) -> Vec<String> {
         self.entries

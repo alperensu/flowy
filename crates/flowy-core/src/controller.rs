@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::cache::{CacheKey, format_of};
+use flowy_audio::decoder::IO_ERROR_PREFIX;
 use flowy_audio::{
     AudioHandle, DEVICE_ERROR_PREFIX, PlaybackState, PlayerCommand, PlayerEvent, UrlRewriter,
 };
@@ -1292,7 +1293,8 @@ impl Controller {
                     && let Some(m) = self.media.clone()
                 {
                     // Only a corrupt file is dropped; an unreadable one stays on disk.
-                    m.playback_failed(&key.provider, &key.track_id, &key.stem());
+                    let io_error = msg.starts_with(IO_ERROR_PREFIX);
+                    m.playback_failed(&key.provider, &key.track_id, &key.stem(), io_error);
                     self.load_gen += 1;
                     self.engine_ready = false;
                     let at = self.position_ms;
