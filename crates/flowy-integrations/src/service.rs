@@ -541,6 +541,8 @@ struct Cur {
     artists: String,
     album: Option<String>,
     cover: Option<String>,
+    /// `music.youtube.com/watch?v=` adresi (yalnız geçerli YouTube Music kimliğinde).
+    watch_url: Option<String>,
     duration_ms: Option<u64>,
     state: PlaybackState,
     private: bool,
@@ -921,6 +923,7 @@ impl Engine {
                         .join(", "),
                     album: t.album.as_ref().map(|a| a.name.clone()),
                     cover: cover_of(t),
+                    watch_url: discord::watch_url(&t.provider, &t.id),
                     duration_ms: t.duration_ms.filter(|d| *d > 0),
                     state: np.state,
                     private: np.private_session,
@@ -1035,6 +1038,7 @@ impl Engine {
             start,
             end,
             cover_url: c.cover.clone(),
+            watch_url: c.watch_url.clone(),
             // `flowy` görseli yalnız yerleşik uygulamada yüklüdür; özel kimlikte boş kalırdı.
             fallback_image: Some(s.app_id.as_str()) == crate::DEFAULT_DISCORD_APP_ID,
         })

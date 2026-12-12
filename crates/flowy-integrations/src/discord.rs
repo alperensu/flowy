@@ -63,6 +63,8 @@ pub struct Activity {
     pub end: Option<i64>,
     /// Yalnızca `https` adresleri kullanılır.
     pub cover_url: Option<String>,
+    /// Parçanın `music.youtube.com` adresi; varsa ikinci düğme olur.
+    pub watch_url: Option<String>,
     /// Kapak yokken uygulamanın kendi `flowy` görselini kullan (yalnız yerleşik kimlikte yüklü).
     pub fallback_image: bool,
 }
@@ -79,6 +81,7 @@ impl Activity {
             && self.artists == o.artists
             && self.album == o.album
             && self.cover_url == o.cover_url
+            && self.watch_url == o.watch_url
             && near(self.start, o.start)
             && near(self.end, o.end)
     }
@@ -96,11 +99,32 @@ fn clip(s: &str) -> String {
     t
 }
 
+/// Flowy sürüm sayfası (her etkinlikteki ilk düğme).
+pub const DOWNLOAD_URL: &str = "https://github.com/alperensu/flowy/releases/latest";
+
+/// YouTube Music parçası için dinleme adresi; kimlik 11 karakterlik video kimliği değilse `None`.
+pub fn watch_url(provider: &str, id: &str) -> Option<String> {
+    (provider == "ytmusic"
+        && id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then(|| format!("https://music.youtube.com/watch?v={id}"))
+}
+
 pub fn activity_json(a: &Activity) -> Value {
     let mut act = json!({
         "type": 2,
+        // Üye listesinde uygulama adı yerine şarkı adı (0 ad, 1 durum, 2 ayrıntı).
+        "status_display_type": 2,
         "details": clip(&a.title),
     });
+    // En çok 2 düğme, etiket en çok 32 karakter. Başkaları görür; sahibi kendi düğmesini görmez.
+    let mut buttons = vec![json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL })];
+    if let Some(u) = a.watch_url.as_deref().filter(|u| u.starts_with("https://")) {
+        buttons.push(json!({ "label": "Şarkıyı dinle", "url": u }));
+    }
+    act["buttons"] = json!(buttons);
     if !a.artists.trim().is_empty() {
         act["state"] = json!(clip(&a.artists));
     }
@@ -609,8 +633,38 @@ mod tests {
             start: Some(1000),
             end: Some(1200),
             cover_url: Some("https://img.example/c.jpg".into()),
+            watch_url: Some("https://music.youtube.com/watch?v=dQw4w9WgXcQ".into()),
             fallback_image: true,
         }
+    }
+
+    #[test]
+    fn activity_shows_song_title_and_buttons() {
+        let v = activity_json(&act());
+        assert_eq!(v["type"], 2);
+        assert_eq!(v["status_display_type"], 2);
+        assert_eq!(v["details"], "Şarkı");
+        assert_eq!(v["state"], "Sanatçı");
+        let b = v["buttons"].as_array().unwrap();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0]["label"], "Flowy'yi indir");
+        assert_eq!(b[0]["url"], DOWNLOAD_URL);
+        assert_eq!(b[1]["label"], "Şarkıyı dinle");
+        assert_eq!(b[1]["url"], "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+        for x in b {
+            assert!(x["label"].as_str().unwrap().chars().count() <= 32);
+        }
+        let mut a = act();
+        a.watch_url = None;
+        assert_eq!(activity_json(&a)["buttons"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn watch_url_needs_a_valid_youtube_id() {
+        assert!(watch_url("ytmusic", "dQw4w9WgXcQ").is_some());
+        assert_eq!(watch_url("ytmusic", "short"), None);
+        assert_eq!(watch_url("ytmusic", "dQw4w9WgXc&"), None);
+        assert_eq!(watch_url("local", "dQw4w9WgXcQ"), None);
     }
 
     fn parse_frames(mut b: &[u8]) -> Vec<(u32, Value)> {
