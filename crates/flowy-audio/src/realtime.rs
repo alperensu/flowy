@@ -77,8 +77,8 @@ pub fn lower_current_thread_priority() -> bool {
 #[cfg(windows)]
 mod win {
     use windows_sys::Win32::System::Threading::{
-        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
-        THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_TIME_CRITICAL,
+        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority,
+        THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_TIME_CRITICAL,
     };
 
     pub fn raise_producer() -> bool {

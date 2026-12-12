@@ -17,9 +17,7 @@ use crossbeam_channel::Sender;
 use flowy_audio::PlaybackState;
 use flowy_chords::display::transpose_label;
 use flowy_chords::voicings::Instrument;
-use flowy_core::{
-    AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key,
-};
+use flowy_core::{AppCommand, CollectionKind, ControllerHandle, CoreEvent, QueueSource, track_key};
 use flowy_import::counter::{self, CounterPermit};
 use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};

@@ -85,10 +85,12 @@ impl ChordsPanel {
     pub fn apply_core(&mut self, key: &str, state: &ChordsState) -> bool {
         // Boşta (bölüm kapalı) ya da pil tasarrufundayken gelen olay, iptalden hemen önce yola
         // çıkmış eski bir iletidir: durumu bozmasın.
-        if key != self.track_key || matches!(
+        if key != self.track_key
+            || matches!(
                 self.phase,
                 Phase::Idle | Phase::BatterySaver | Phase::GameMode
-            ) {
+            )
+        {
             return false;
         }
         self.phase = match state {
