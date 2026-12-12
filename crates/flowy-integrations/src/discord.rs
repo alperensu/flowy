@@ -198,7 +198,7 @@ pub fn activity_json(a: &Activity) -> Value {
             assets["large_url"] = json!(url);
         } else if let Some(album) = &a.album {
             assets["small_image"] = json!(
-                "https://raw.githubusercontent.com/alperensu/flowy/master/assets/brand/icon/flowy-128.png"
+                "https://raw.githubusercontent.com/alperensu/flowy/main/assets/brand/icon/flowy-128.png"
             );
             assets["small_text"] = json!(clip(album));
             assets["small_url"] = json!(url);
@@ -915,6 +915,10 @@ mod tests {
         a.party = None;
         let v = activity_json(&a);
         assert_eq!(v["assets"]["small_url"].as_str(), a.album_url.as_deref());
+        // Küçük simge deponun varsayılan dalındaki (main) dosyaya işaret eder; `master` 404 verir.
+        let small = v["assets"]["small_image"].as_str().unwrap();
+        assert!(small.starts_with("https://raw.githubusercontent.com/alperensu/flowy/main/"));
+        assert!(!small.contains("/master/"));
         assert!(v.get("party").is_none() && v.get("secrets").is_none());
     }
 

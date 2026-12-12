@@ -18,12 +18,37 @@ use crate::connections::integrations;
 use crate::pages::controller::with_pages;
 use crate::{AppState, AppWindow, ConnectionsState, SettingsState};
 
-const PUBLISH: Duration = Duration::from_secs(5);
+/// Dinleyen yokken en seyrek nabız: oturum satırını canlı tutar ve "Katıl" için ilk durumu verir.
+/// Sunucu satırı 120 sn sonra siler; nabız bunun yarısıdır.
+const HEARTBEAT: Duration = Duration::from_secs(60);
+/// Dinleyen varken en seyrek yayın (değişiklikler ayrıca hemen yayınlanır). Konuk konumu
+/// ekstrapole ettiği için sıklık yalnız kaymayı sınırlar.
+const LISTENER_PUBLISH: Duration = Duration::from_secs(15);
+/// Dinleyen yokken "dinleyen var mı" yoklaması (yalnız okuma; yazma bütçesi harcamaz).
+const PROBE: Duration = Duration::from_secs(10);
+/// İzinsiz kalma ya da hata sonrası ev sahibinin yeniden denemeden önce bekleyeceği süre.
+const RETRY_DELAY: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(2);
+/// Bağlantı kesikliği: yanıt alınamadan geçebilecek en uzun süre.
 const STALE: Duration = Duration::from_secs(18);
+/// Katılırken ilk örnek en çok bir nabız (60 sn) eski olabilir; dinleyen görülene kadar bu kadar
+/// yaşlı örnek kabul edilir.
+const JOIN_SAMPLE_AGE: Duration = Duration::from_secs(90);
+/// İlk taze örnekten sonra ev sahibi `LISTENER_PUBLISH` ile yazar; bundan eski örnek ev sahibinin
+/// koptuğu demektir.
+const ACTIVE_SAMPLE_AGE: Duration = Duration::from_secs(40);
+/// Bir örneğin "taze" (ev sahibi dinleyen kipine geçti) sayılacağı yaş.
+const FRESH_SAMPLE_AGE: Duration = Duration::from_secs(20);
+/// Katılma daveti, ayarlar henüz yüklenmediği için izinsiz görünüyorsa bu kadar beklenir.
+const INVITE_HOLD: Duration = Duration::from_secs(10);
 const MAX_POSITION: u64 = 86_400_000;
 const DRIFT_MS: u64 = 2_000;
-const LOAD_GRACE: Duration = Duration::from_secs(4);
+/// Konuğun şarkıyı yüklemesi için her denemeden sonra beklenen süreler; en çok 3 deneme.
+const LOAD_WAITS: [Duration; 3] = [
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+    Duration::from_secs(25),
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Snapshot {
@@ -126,6 +151,12 @@ struct Host {
     last: Option<(Snapshot, Instant)>,
     in_flight: bool,
     party: Option<Party>,
+    /// Sunucu, son yazmada son ~30 sn içinde bir konuğun okuduğunu bildirdi.
+    listeners: bool,
+    last_probe: Option<Instant>,
+    probe_in_flight: bool,
+    /// Dinleyen yeni görüldü: bir sonraki yayın hemen yapılır.
+    force: bool,
 }
 
 impl Host {
@@ -136,23 +167,91 @@ impl Host {
             last: None,
             in_flight: false,
             party: None,
+            listeners: false,
+            last_probe: None,
+            probe_in_flight: false,
+            force: false,
         })
     }
 
+    /// Yayın zamanı mı? Dinleyen yokken yalnız ilk yayın (oturumu ve "Katıl"ı kurar) ve en çok
+    /// dakikada bir nabız; dinleyen varken değişiklikte ya da `LISTENER_PUBLISH` aralığında.
     fn publish_due(&self, state: &Snapshot, now: Instant) -> bool {
-        !self.in_flight
-            && self.last.as_ref().is_none_or(|(old, at)| {
-                let elapsed = now.saturating_duration_since(*at);
-                let expected = if old.playing {
-                    old.position.saturating_add(elapsed.as_millis() as u64)
-                } else {
-                    old.position
-                };
-                elapsed >= PUBLISH
-                    || old.track != state.track
-                    || old.playing != state.playing
-                    || expected.abs_diff(state.position) > 1_000
-            })
+        if self.in_flight {
+            return false;
+        }
+        let Some((old, at)) = &self.last else {
+            return true;
+        };
+        let elapsed = now.saturating_duration_since(*at);
+        if !self.listeners {
+            return elapsed >= HEARTBEAT;
+        }
+        let expected = if old.playing {
+            old.position.saturating_add(elapsed.as_millis() as u64)
+        } else {
+            old.position
+        };
+        self.force
+            || elapsed >= LISTENER_PUBLISH
+            || old.track != state.track
+            || old.playing != state.playing
+            || expected.abs_diff(state.position) > 1_000
+    }
+
+    /// Dinleyen yokken oturum kurulduktan sonra periyodik "dinleyen var mı" yoklaması.
+    fn probe_due(&self, now: Instant) -> bool {
+        !self.listeners
+            && !self.in_flight
+            && !self.probe_in_flight
+            && self.party.is_some()
+            && self
+                .last_probe
+                .is_none_or(|at| now.saturating_duration_since(at) >= PROBE)
+    }
+}
+
+/// Konuğun şarkı yükleme denemeleri: her denemeden sonra yerel parçanın uzak parçaya dönmesi
+/// beklenir; süre dolunca (artan bekleme) yeniden denenir, en çok 3 deneme.
+#[derive(Default)]
+struct LoadRetry {
+    track: String,
+    attempts: usize,
+    last: Option<Instant>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LoadStep {
+    /// Önceki deneme hâlâ yükleniyor olabilir.
+    Wait,
+    Load,
+    GiveUp,
+}
+
+impl LoadRetry {
+    fn step(&mut self, track: &str, now: Instant) -> LoadStep {
+        if self.track != track {
+            *self = Self {
+                track: track.into(),
+                ..Self::default()
+            };
+        }
+        if let Some(last) = self.last {
+            let wait = LOAD_WAITS[self.attempts - 1];
+            if now.saturating_duration_since(last) < wait {
+                return LoadStep::Wait;
+            }
+            if self.attempts >= LOAD_WAITS.len() {
+                return LoadStep::GiveUp;
+            }
+        }
+        self.attempts += 1;
+        self.last = Some(now);
+        LoadStep::Load
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -164,8 +263,10 @@ struct Guest {
     in_flight: bool,
     latest: Option<(Remote, Instant, u64)>,
     resolving: Option<String>,
-    loaded_at: Option<Instant>,
+    retry: LoadRetry,
     applied_sample: Option<Instant>,
+    /// Ev sahibinin dinleyen kipine geçtiği (taze örnek) görüldü.
+    fresh_seen: bool,
 }
 
 impl Guest {
@@ -178,8 +279,9 @@ impl Guest {
             in_flight: false,
             latest: None,
             resolving: None,
-            loaded_at: None,
+            retry: LoadRetry::default(),
             applied_sample: None,
+            fresh_seen: false,
         }
     }
 
@@ -192,6 +294,17 @@ impl Guest {
 
     fn expired(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.last_seen) >= STALE
+    }
+
+    /// Örnek kabul edilir mi? Katılırken (dinleyen kipi henüz görülmedi) en çok bir nabız yaşında
+    /// olabilir; ev sahibi dinleyen kipine geçince çok daha sıkı.
+    fn sample_ok(&self, age_ms: u64) -> bool {
+        let limit = if self.fresh_seen {
+            ACTIVE_SAMPLE_AGE
+        } else {
+            JOIN_SAMPLE_AGE
+        };
+        age_ms < limit.as_millis() as u64
     }
 
     fn current(&self, revision: u64, track: &str) -> bool {
@@ -217,12 +330,27 @@ enum Request {
         id: String,
         revision: u64,
     },
+    /// Ev sahibinin "dinleyen var mı" yoklaması (yalnız okuma).
+    Probe {
+        id: String,
+    },
     Stop(Sender<()>),
 }
 
 enum Reply {
-    Published { id: String, status: Option<u16> },
-    State { revision: u64, result: ReadResult },
+    Published {
+        id: String,
+        status: Option<u16>,
+        listeners: bool,
+    },
+    Probed {
+        id: String,
+        listeners: Option<bool>,
+    },
+    State {
+        revision: u64,
+        result: ReadResult,
+    },
 }
 
 enum ReadResult {
@@ -245,17 +373,40 @@ fn relay(requests: Receiver<Request>, replies: Sender<Reply>) {
                 token,
                 playback,
             } => {
-                let status = client
+                let response = client.as_ref().and_then(|c| {
+                    c.post(format!("{RELAY_ORIGIN}/v1/oturum/{id}"))
+                        .bearer_auth(token)
+                        .json(&playback)
+                        .send()
+                        .ok()
+                });
+                let listeners = response
+                    .as_ref()
+                    .is_some_and(|r| r.headers().get("x-dinleyen").is_some_and(|v| v == "1"));
+                let status = response.map(|r| r.status().as_u16());
+                Reply::Published {
+                    id,
+                    status,
+                    listeners,
+                }
+            }
+            Request::Probe { id } => {
+                let listeners = client
                     .as_ref()
                     .and_then(|c| {
-                        c.post(format!("{RELAY_ORIGIN}/v1/oturum/{id}"))
-                            .bearer_auth(token)
-                            .json(&playback)
+                        c.get(format!("{RELAY_ORIGIN}/v1/oturum/{id}/dinleyen"))
                             .send()
                             .ok()
                     })
-                    .map(|r| r.status().as_u16());
-                Reply::Published { id, status }
+                    .filter(|r| r.status().is_success())
+                    .and_then(|r| {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        r.take(129).read_to_end(&mut bytes).ok()?;
+                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                    })
+                    .and_then(|v| v["dinleyen"].as_bool());
+                Reply::Probed { id, listeners }
             }
             Request::End { id, token } => {
                 if let Some(c) = &client {
@@ -341,6 +492,30 @@ struct Together {
     guest: Option<Guest>,
     revision: u64,
     next_host: Option<Instant>,
+    /// Pencereyi gösterip öne alır (main.rs verir; birlikte dinleme daveti geldiğinde çağrılır).
+    activate: fn(),
+    /// Alınmış ama ayarlar yüklenmediği için henüz işlenmemiş davet ve alınma anı.
+    pending_invite: Option<(Invite, Instant)>,
+}
+
+/// Bir davetin ne olacağı.
+#[derive(Debug, PartialEq, Eq)]
+enum InviteStep {
+    Join,
+    /// Ayarlar henüz yüklenmemiş olabilir: bekle.
+    Hold,
+    /// Ayarlar yüklü ve birlikte dinleme kapalı.
+    Refuse,
+}
+
+fn invite_step(permitted: bool, waited: Duration) -> InviteStep {
+    if permitted {
+        InviteStep::Join
+    } else if waited < INVITE_HOLD {
+        InviteStep::Hold
+    } else {
+        InviteStep::Refuse
+    }
 }
 
 impl Together {
@@ -361,7 +536,7 @@ impl Together {
     fn leave(&mut self, ui: &AppWindow) {
         self.guest = None;
         ui.global::<AppState>().set_listen_together("".into());
-        self.next_host = Some(Instant::now() + PUBLISH);
+        self.next_host = Some(Instant::now() + RETRY_DELAY);
     }
 
     fn permitted(&self, ui: &AppWindow) -> bool {
@@ -375,11 +550,27 @@ impl Together {
 
     fn tick(&mut self, ui: &AppWindow, meta: Option<crate::meta::Meta>, now: Instant) {
         let integration = integrations();
-        let invite = integration
+        if let Some(invite) = integration
             .as_ref()
             .and_then(|i| i.take_discord_join())
-            .and_then(|s| Invite::parse(&s));
-        if !self.permitted(ui) {
+            .and_then(|s| Invite::parse(&s))
+        {
+            // Katıl'a basan kullanıcı Flowy'nin açılmasını bekliyor: pencere (tepsideyse de) öne gelir.
+            (self.activate)();
+            self.pending_invite = Some((invite, now));
+        }
+        let permitted = self.permitted(ui);
+        let mut invite = None;
+        if let Some((pending, since)) = self.pending_invite.take() {
+            match invite_step(permitted, now.saturating_duration_since(since)) {
+                InviteStep::Join => invite = Some(pending),
+                InviteStep::Hold => self.pending_invite = Some((pending, since)),
+                InviteStep::Refuse => {
+                    toast("Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin.");
+                }
+            }
+        }
+        if !permitted {
             self.stop_host(integration.as_deref());
             if self.guest.is_some() {
                 self.leave(ui);
@@ -415,7 +606,10 @@ impl Together {
                     .is_ok();
                 guest.last_poll = Some(now);
             }
-            self.follow(meta, now);
+            if self.follow(meta, now) {
+                self.leave(ui);
+                toast("Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi.");
+            }
             return;
         }
         let state = integration
@@ -443,6 +637,15 @@ impl Together {
                 })
                 .is_ok();
             host.last = Some((state, now));
+            host.force = false;
+        } else if host.probe_due(now) {
+            host.probe_in_flight = self
+                .requests
+                .send(Request::Probe {
+                    id: host.id.clone(),
+                })
+                .is_ok();
+            host.last_probe = Some(now);
         }
     }
 
@@ -454,14 +657,33 @@ impl Together {
         now: Instant,
     ) {
         match response {
-            Reply::Published { id, status } => {
+            Reply::Probed { id, listeners } => {
+                let Some(host) = self.host.as_mut().filter(|h| h.id == id) else {
+                    return;
+                };
+                host.probe_in_flight = false;
+                if listeners == Some(true) {
+                    host.listeners = true;
+                    host.force = true;
+                }
+            }
+            Reply::Published {
+                id,
+                status,
+                listeners,
+            } => {
                 let Some(host) = self.host.as_mut().filter(|h| h.id == id) else {
                     return;
                 };
                 host.in_flight = false;
+                if status == Some(204) {
+                    host.listeners = listeners;
+                }
                 if status == Some(403) {
                     self.stop_host(integration);
-                    self.next_host = Some(now + PUBLISH);
+                    self.next_host = Some(now + RETRY_DELAY);
+                } else if status == Some(429) {
+                    // Geçici hız sınırı: oturum ve "Katıl" kalır, sonraki yayında yeniden denenir.
                 } else if status == Some(204)
                     && host.party.is_none()
                     && let Some(i) = integration
@@ -486,9 +708,10 @@ impl Together {
                 };
                 guest.in_flight = false;
                 match result {
-                    ReadResult::Active(remote, latency)
-                        if remote.age() < STALE.as_millis() as u64 =>
-                    {
+                    ReadResult::Active(remote, latency) if guest.sample_ok(remote.age()) => {
+                        if remote.age() < FRESH_SAMPLE_AGE.as_millis() as u64 {
+                            guest.fresh_seen = true;
+                        }
                         guest.last_seen = now;
                         guest.latest = Some((remote, now, latency));
                         ui.global::<AppState>()
@@ -504,32 +727,26 @@ impl Together {
         }
     }
 
-    fn follow(&mut self, meta: Option<crate::meta::Meta>, now: Instant) {
-        let Some(guest) = &mut self.guest else { return };
-        let Some((remote, at, latency)) = &guest.latest else {
-            return;
+    /// Konuğu ev sahibinin durumuna getirir. `true`: şarkı birkaç denemede de yüklenemedi, konuk
+    /// oturumdan ayrılmalı.
+    fn follow(&mut self, meta: Option<crate::meta::Meta>, now: Instant) -> bool {
+        let Some(guest) = &mut self.guest else {
+            return false;
         };
-        if guest
-            .loaded_at
-            .is_some_and(|loaded| now.saturating_duration_since(loaded) < LOAD_GRACE)
-            && self
-                .local
-                .track
-                .as_ref()
-                .is_none_or(|t| t.id != remote.playback.track)
-        {
-            return;
-        }
+        let Some((remote, at, latency)) = &guest.latest else {
+            return false;
+        };
         if let Some(track) = self
             .local
             .track
             .as_ref()
             .filter(|t| t.provider == "ytmusic" && t.id == remote.playback.track)
         {
+            guest.retry.reset();
             // Her ağ örneği en fazla bir düzeltme üretir; motor tekrar konum verene kadar beklenir.
             if self.local.state == Some(PlaybackState::Stopped) || guest.applied_sample == Some(*at)
             {
-                return;
+                return false;
             }
             guest.applied_sample = Some(*at);
             let target = remote.position_at(
@@ -548,19 +765,31 @@ impl Together {
                 });
             }
         } else if let Some(meta) = meta
-            && guest.resolving.as_deref() != Some(&remote.playback.track)
+            && guest.resolving.is_none()
         {
-            let id = remote.playback.track.clone();
-            let revision = guest.revision;
-            guest.resolving = Some(id.clone());
-            let yt = meta.yt.clone();
-            meta.spawn(async move {
-                let query = id.clone();
-                let track =
-                    crate::meta::guarded(async move { yt.track_by_video_id(&query).await }).await;
-                let _ = slint::invoke_from_event_loop(move || resolve(revision, &id, track.ok()));
-            });
+            // Yerel parça henüz ev sahibininki değil: yüklenmesi beklenir, artan beklemeyle en
+            // çok 3 kez yeniden denenir (her deneme kuyruğu sıfırladığı için sık denenmez).
+            match guest.retry.step(&remote.playback.track, now) {
+                LoadStep::Wait => {}
+                LoadStep::GiveUp => return true,
+                LoadStep::Load => {
+                    let id = remote.playback.track.clone();
+                    let revision = guest.revision;
+                    guest.resolving = Some(id.clone());
+                    let yt = meta.yt.clone();
+                    meta.spawn(async move {
+                        let query = id.clone();
+                        let track =
+                            crate::meta::guarded(async move { yt.track_by_video_id(&query).await })
+                                .await;
+                        let _ = slint::invoke_from_event_loop(move || {
+                            resolve(revision, &id, track.ok())
+                        });
+                    });
+                }
+            }
         }
+        false
     }
 }
 
@@ -584,10 +813,14 @@ fn toast(text: &'static str) {
 
 fn resolve(revision: u64, id: &str, track: Option<Track>) {
     with_together(|ui, s| {
-        let Some(guest) = s.guest.as_mut().filter(|g| g.current(revision, id)) else {
+        let Some(guest) = s.guest.as_mut().filter(|g| g.revision == revision) else {
             return;
         };
         guest.resolving = None;
+        if !guest.current(revision, id) {
+            // Ev sahibi bu arada başka şarkıya geçti; sonuç bayat.
+            return;
+        }
         let Some(track) = track else {
             s.leave(ui);
             toast("Arkadaşının şarkısı açılamadı");
@@ -600,14 +833,13 @@ fn resolve(revision: u64, id: &str, track: Option<Track>) {
             *latency + at.elapsed().as_millis() as u64,
             track.duration_ms,
         );
-        guest.loaded_at = Some(Instant::now());
         guest.applied_sample = Some(*at);
         let playing = remote.playback.playing;
         with_shell(|sh| sh.send(AppCommand::PlayTrackAt { track, ms, playing }));
     });
 }
 
-pub fn install(ui: &AppWindow) {
+pub fn install(ui: &AppWindow, activate: fn()) {
     let (tx, rx) = unbounded();
     let (send, recv) = unbounded();
     if std::thread::Builder::new()
@@ -635,6 +867,8 @@ pub fn install(ui: &AppWindow) {
                 guest: None,
                 revision: 0,
                 next_host: None,
+                activate,
+                pending_invite: None,
             },
         ));
     });
@@ -730,14 +964,14 @@ mod tests {
         assert_ne!(host.id, host.token);
         assert!(valid_session(&host.id) && valid_session(&host.token));
         let playing = playback(true);
+        // İlk yayın oturumu ve "Katıl"ı kurar.
         assert!(host.publish_due(&playing, now));
         host.last = Some((playing.clone(), now));
         assert!(!host.publish_due(&playing, now));
-        assert!(host.publish_due(&playback(false), now));
         host.in_flight = true;
-        assert!(!host.publish_due(&playback(false), now + PUBLISH));
+        host.listeners = true;
+        assert!(!host.publish_due(&playback(false), now + LISTENER_PUBLISH));
         host.in_flight = false;
-        assert!(host.publish_due(&playing, now + PUBLISH));
 
         let invite = Invite::parse(&format!("{}.Deniz", host.id)).unwrap();
         let mut guest = Guest::new(invite, 1, now);
@@ -756,5 +990,142 @@ mod tests {
         assert!(!guest.current(2, "dQw4w9WgXcQ"));
         assert!(!guest.current(1, "abcdefghijk"));
         assert!(guest.expired(now + STALE));
+    }
+
+    fn published(host: &mut Host, state: &Snapshot, at: Instant, listeners: bool) {
+        host.last = Some((state.clone(), at));
+        host.listeners = listeners;
+        host.force = false;
+    }
+
+    #[test]
+    fn without_listeners_the_host_only_sends_a_slow_heartbeat() {
+        let t0 = Instant::now();
+        let mut host = Host::new().unwrap();
+        let song = playback(true);
+        assert!(host.publish_due(&song, t0), "ilk yayın oturumu kurar");
+        published(&mut host, &song, t0, false);
+        // Şarkı değişse, duraklatılsa ya da konum atlasa bile dinleyen yokken yayın yok.
+        let other = Snapshot {
+            track: "abcdefghijk".into(),
+            ..playback(false)
+        };
+        for secs in [1, 5, 15, 30, 59] {
+            let at = t0 + Duration::from_secs(secs);
+            assert!(!host.publish_due(&other, at), "{secs} sn");
+        }
+        assert!(host.publish_due(&other, t0 + HEARTBEAT));
+        // Nabız TTL'nin (120 sn) çok altında kalır.
+        assert!(HEARTBEAT * 2 <= Duration::from_secs(120));
+        // Oturum kurulmadan (parti yok) yoklama yapılmaz; kurulunca 10 sn'de bir.
+        assert!(!host.probe_due(t0 + PROBE));
+        host.party = Some(Party {
+            id: host.id.clone(),
+            join: format!("{}.Deniz", host.id),
+        });
+        // Oturum kurulur kurulmaz ilk yoklama hemen yapılır.
+        assert!(host.probe_due(t0));
+        host.last_probe = Some(t0);
+        assert!(!host.probe_due(t0 + PROBE - Duration::from_millis(1)));
+        assert!(host.probe_due(t0 + PROBE));
+        host.probe_in_flight = true;
+        assert!(!host.probe_due(t0 + PROBE * 3));
+    }
+
+    #[test]
+    fn with_a_listener_the_host_publishes_changes_at_once_and_otherwise_every_15s() {
+        let t0 = Instant::now();
+        let mut host = Host::new().unwrap();
+        let song = playback(true);
+        published(&mut host, &song, t0, true);
+        let later = t0 + Duration::from_secs(3);
+        // Konum beklenen çizgide: yayın yok.
+        let on_track = Snapshot {
+            position: song.position + 3_000,
+            ..song.clone()
+        };
+        assert!(!host.publish_due(&on_track, later));
+        // Sıçrama, duraklatma ve şarkı değişimi hemen yayınlanır.
+        let jumped = Snapshot {
+            position: song.position + 30_000,
+            ..song.clone()
+        };
+        assert!(host.publish_due(&jumped, later));
+        assert!(host.publish_due(&playback(false), later));
+        let other = Snapshot {
+            track: "abcdefghijk".into(),
+            ..song.clone()
+        };
+        assert!(host.publish_due(&other, later));
+        // Değişiklik yoksa LISTENER_PUBLISH aralığı.
+        let steady = |secs: u64| Snapshot {
+            position: song.position + secs * 1000,
+            ..song.clone()
+        };
+        assert!(!host.publish_due(&steady(14), t0 + Duration::from_secs(14)));
+        assert!(host.publish_due(&steady(15), t0 + LISTENER_PUBLISH));
+        // Yoklama dinleyeni bulunca bir sonraki tik hemen yayınlar; yayın başlayınca bayrak söner.
+        let mut host = Host::new().unwrap();
+        published(&mut host, &song, t0, false);
+        assert!(!host.publish_due(&on_track, later));
+        host.listeners = true;
+        host.force = true;
+        assert!(host.publish_due(&on_track, later));
+        // Uçuştaki istek varken ikinci yayın yok.
+        host.in_flight = true;
+        assert!(!host.publish_due(&other, later));
+    }
+
+    #[test]
+    fn guest_accepts_a_heartbeat_old_sample_only_while_joining() {
+        let now = Instant::now();
+        let invite = Invite::parse(&format!("{}.Deniz", "a".repeat(32))).unwrap();
+        let mut guest = Guest::new(invite, 1, now);
+        let sec = |s: u64| s * 1000;
+        // Katılırken bir nabız (60 sn) eski örnek kabul edilir; 90 sn ve üstü edilmez.
+        assert!(guest.sample_ok(sec(60)));
+        assert!(!guest.sample_ok(sec(90)));
+        // Ev sahibi dinleyen kipine geçince eşik daralır (ev sahibi koptu = hızlı fark).
+        guest.fresh_seen = true;
+        assert!(guest.sample_ok(sec(39)));
+        assert!(!guest.sample_ok(sec(40)));
+        assert!(HEARTBEAT < JOIN_SAMPLE_AGE);
+        assert!(LISTENER_PUBLISH < ACTIVE_SAMPLE_AGE);
+    }
+
+    #[test]
+    fn load_retries_wait_back_off_and_stop_after_three() {
+        let t0 = Instant::now();
+        let mut retry = LoadRetry::default();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(retry.step("aaaaaaaaaaa", at(0)), LoadStep::Load);
+        // Yükleme sürerken tekrar yüklenmez (eski hata: her 4 sn'de yeniden başlatıyordu).
+        for s in [1, 4, 7] {
+            assert_eq!(retry.step("aaaaaaaaaaa", at(s)), LoadStep::Wait, "{s}");
+        }
+        assert_eq!(retry.step("aaaaaaaaaaa", at(8)), LoadStep::Load);
+        assert_eq!(retry.step("aaaaaaaaaaa", at(8 + 14)), LoadStep::Wait);
+        assert_eq!(retry.step("aaaaaaaaaaa", at(8 + 15)), LoadStep::Load);
+        assert_eq!(retry.step("aaaaaaaaaaa", at(23 + 24)), LoadStep::Wait);
+        // Üçüncü denemeden sonra son bekleme dolunca vazgeçilir; dördüncü deneme yok.
+        assert_eq!(retry.step("aaaaaaaaaaa", at(23 + 25)), LoadStep::GiveUp);
+        assert_eq!(retry.attempts, 3);
+        // Ev sahibi başka şarkıya geçerse sayaç yeniden başlar; yüklenince sıfırlanır.
+        assert_eq!(retry.step("bbbbbbbbbbb", at(80)), LoadStep::Load);
+        assert_eq!(retry.attempts, 1);
+        retry.reset();
+        assert_eq!(retry.step("bbbbbbbbbbb", at(81)), LoadStep::Load);
+    }
+
+    #[test]
+    fn invite_is_held_while_settings_load_then_refused_with_a_message() {
+        assert_eq!(invite_step(true, Duration::ZERO), InviteStep::Join);
+        assert_eq!(invite_step(true, INVITE_HOLD * 2), InviteStep::Join);
+        assert_eq!(invite_step(false, Duration::ZERO), InviteStep::Hold);
+        assert_eq!(
+            invite_step(false, INVITE_HOLD - Duration::from_millis(1)),
+            InviteStep::Hold
+        );
+        assert_eq!(invite_step(false, INVITE_HOLD), InviteStep::Refuse);
     }
 }

@@ -44,32 +44,66 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-pub(crate) fn register_portable_protocol() -> windows::core::Result<()> {
-    let exe = std::env::current_exe()?;
-    if !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file() {
-        return Ok(());
+/// Kayıt defterine yazılacak (alt anahtar, değer adı, REG_SZ verisi) üçlüleri. `None` ad,
+/// anahtarın varsayılan değeridir.
+type RegEntry = (String, Option<&'static str>, String);
+
+/// `"yol"` biçiminde tırnaklı yürütülebilir dosya yolu.
+fn quoted(exe: &std::path::Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+
+/// `flowy://` protokolü: `Flowy.exe "%1"`.
+fn flowy_protocol_entries(exe: &std::path::Path) -> Vec<RegEntry> {
+    let root = r"Software\Classes\flowy".to_string();
+    vec![
+        (root.clone(), None, "URL:Flowy".into()),
+        (root.clone(), Some("URL Protocol"), String::new()),
+        (
+            format!(r"{root}\shell\open\command"),
+            None,
+            format!("{} \"%1\"", quoted(exe)),
+        ),
+    ]
+}
+
+/// Discord'un "Katıl" düğmesi Flowy kapalıyken uygulamayı başlatsın diye kullandığı
+/// `discord-<uygulama kimliği>` protokolü. Bu makinede kurulu başka oyunların kayıtlarıyla aynı
+/// biçimdir: varsayılan `URL:Run game <kimlik> protocol`, boş `URL Protocol` ve argümansız
+/// `shell\open\command`. Katılma bilgisi (secret) komut satırında gelmez; Flowy açıldıktan
+/// sonra Discord'a bağlanıp `ACTIVITY_JOIN` olayını alır.
+fn discord_launch_entries(app_id: &str, exe: &std::path::Path) -> Option<Vec<RegEntry>> {
+    if !flowy_integrations::valid_app_id(app_id) {
+        return None;
     }
-    let mut command = wide("\"");
-    command.pop();
-    command.extend(std::os::windows::ffi::OsStrExt::encode_wide(
-        exe.as_os_str(),
-    ));
-    command.extend(wide("\" \"%1\""));
-    let protocol = wide(r"Software\Classes\flowy");
-    let open = wide(r"Software\Classes\flowy\shell\open\command");
-    let declaration = wide("URL Protocol");
-    let label = wide("URL:Flowy");
-    // SAFETY: tüm adlar ve REG_SZ değerleri UTF-16, NUL sonlu ve çağrı boyunca geçerli.
-    unsafe {
-        for (key, name, value) in [
-            (&protocol, PCWSTR::null(), label.as_slice()),
-            (&protocol, PCWSTR(declaration.as_ptr()), &[0u16][..]),
-            (&open, PCWSTR::null(), command.as_slice()),
-        ] {
+    let root = format!(r"Software\Classes\discord-{app_id}");
+    Some(vec![
+        (
+            root.clone(),
+            None,
+            format!("URL:Run game {app_id} protocol"),
+        ),
+        (root.clone(), Some("URL Protocol"), String::new()),
+        (
+            format!(r"{root}\DefaultIcon"),
+            None,
+            format!("{},0", quoted(exe)),
+        ),
+        (format!(r"{root}\shell\open\command"), None, quoted(exe)),
+    ])
+}
+
+fn write_entries(entries: &[RegEntry]) -> windows::core::Result<()> {
+    for (key, name, value) in entries {
+        let key = wide(key);
+        let name = name.map(wide);
+        let value = wide(value);
+        // SAFETY: tüm adlar ve REG_SZ değerleri UTF-16, NUL sonlu ve çağrı boyunca geçerli.
+        unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 PCWSTR(key.as_ptr()),
-                name,
+                name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())),
                 REG_SZ.0,
                 Some(value.as_ptr().cast()),
                 (value.len() * 2) as u32,
@@ -80,6 +114,23 @@ pub(crate) fn register_portable_protocol() -> windows::core::Result<()> {
     Ok(())
 }
 
+pub(crate) fn register_portable_protocol() -> windows::core::Result<()> {
+    let exe = std::env::current_exe()?;
+    if !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file() {
+        return Ok(());
+    }
+    write_entries(&flowy_protocol_entries(&exe))
+}
+
+/// Discord "Katıl" için başlatma komutunu geçerli kullanıcıya kaydeder (kurulu ve taşınabilir).
+pub(crate) fn register_discord_launch(app_id: &str) -> windows::core::Result<()> {
+    let exe = std::env::current_exe()?;
+    match discord_launch_entries(app_id, &exe) {
+        Some(entries) => write_entries(&entries),
+        None => Ok(()),
+    }
+}
+
 struct Mailbox {
     mapping: isize,
     lock: isize,
@@ -87,8 +138,13 @@ struct Mailbox {
 
 impl Mailbox {
     fn open() -> Option<Self> {
-        let mapping_name = wide(MAILBOX_NAME);
-        let lock_name = wide(MAILBOX_LOCK);
+        Self::open_named(MAILBOX_NAME, MAILBOX_LOCK)
+    }
+
+    /// Adlar parametredir; testler üretimdeki `Local\Flowy.*` nesnelerine dokunmaz.
+    fn open_named(mapping: &str, lock: &str) -> Option<Self> {
+        let mapping_name = wide(mapping);
+        let lock_name = wide(lock);
         // SAFETY: oturum içi NUL sonlu adlar. Eşleme RAM'de ve yalnızca bağlantı kadar büyük.
         unsafe {
             let lock = CreateMutexW(None, false, PCWSTR(lock_name.as_ptr())).ok()?;
@@ -368,6 +424,94 @@ mod tests {
             assert_eq!(WaitForSingleObject(ev, 0), WAIT_OBJECT_0);
             assert_ne!(WaitForSingleObject(ev, 0), WAIT_OBJECT_0);
             let _ = CloseHandle(ev);
+        }
+    }
+
+    fn unique(tag: &str) -> (String, String) {
+        let id = format!("{}.{tag}", std::process::id());
+        (
+            format!("Local\\Flowy.DeepLink.test.{id}"),
+            format!("Local\\Flowy.DeepLinkLock.test.{id}"),
+        )
+    }
+
+    #[test]
+    fn mailbox_forwards_one_link_from_a_second_instance_once() {
+        let (map, lock) = unique("forward");
+        let first = Mailbox::open_named(&map, &lock).unwrap();
+        // İkinci süreç aynı adlı nesneleri açar (burada aynı süreçte ikinci tutamaç).
+        let second = Mailbox::open_named(&map, &lock).unwrap();
+        assert_eq!(first.exchange(None), None);
+        let link = DeepLink::parse("flowy://album/MPREb_x-y_012").unwrap();
+        assert_eq!(second.exchange(Some(&link)), None);
+        assert_eq!(first.exchange(None), Some(link));
+        // Tüketilen bağlantı ikinci kez teslim edilmez.
+        assert_eq!(first.exchange(None), None);
+        // Son yazılan kazanır.
+        let a = DeepLink::parse("flowy://sarki/dQw4w9WgXcQ").unwrap();
+        let b = DeepLink::parse("flowy://sanatci/UCabcdefghijklmnopqrstuv").unwrap();
+        second.exchange(Some(&a));
+        second.exchange(Some(&b));
+        assert_eq!(first.exchange(None), Some(b));
+    }
+
+    #[test]
+    fn mailbox_ignores_garbage_and_oversized_lengths() {
+        let (map, lock) = unique("garbage");
+        let mailbox = Mailbox::open_named(&map, &lock).unwrap();
+        let write = |bytes: &[u8]| {
+            // SAFETY: eşleme MAILBOX_BYTES uzunluğunda; yalnız o kadarı yazılır.
+            unsafe {
+                let view = MapViewOfFile(mailbox.mapping as _, FILE_MAP_WRITE, 0, 0, MAILBOX_BYTES);
+                assert!(!view.Value.is_null());
+                let mut buf = [0u8; MAILBOX_BYTES];
+                buf[..bytes.len()].copy_from_slice(bytes);
+                std::ptr::copy_nonoverlapping(buf.as_ptr(), view.Value.cast::<u8>(), MAILBOX_BYTES);
+                UnmapViewOfFile(view);
+            }
+        };
+        // Uzunluk baytı eşlemeyi aşıyor.
+        write(&[255, b'f', b'l']);
+        assert_eq!(mailbox.exchange(None), None);
+        // Geçerli uzunluk, geçersiz bağlantı (ek bayrak enjeksiyonu).
+        let bad = b"flowy://sarki/dQw4w9WgXcQ --apply-update";
+        let mut msg = vec![bad.len() as u8];
+        msg.extend_from_slice(bad);
+        write(&msg);
+        assert_eq!(mailbox.exchange(None), None);
+        // UTF-8 olmayan içerik.
+        write(&[3, 0xff, 0xfe, 0xfd]);
+        assert_eq!(mailbox.exchange(None), None);
+    }
+
+    #[test]
+    fn protocol_entries_match_the_discord_launch_convention() {
+        let exe = std::path::Path::new(r"C:\Program Files\Flowy\Flowy.exe");
+        let flowy = flowy_protocol_entries(exe);
+        assert_eq!(flowy[2].0, r"Software\Classes\flowy\shell\open\command");
+        assert_eq!(flowy[2].2, r#""C:\Program Files\Flowy\Flowy.exe" "%1""#);
+
+        let id = "1581313092778852457";
+        let d = discord_launch_entries(id, exe).unwrap();
+        assert_eq!(d[0].0, format!(r"Software\Classes\discord-{id}"));
+        assert_eq!(d[0].2, format!("URL:Run game {id} protocol"));
+        assert_eq!(d[1].1, Some("URL Protocol"));
+        // Discord katılma bilgisini komut satırında vermez: argümansız komut.
+        let command = d
+            .iter()
+            .find(|e| e.0.ends_with(r"shell\open\command"))
+            .unwrap();
+        assert_eq!(command.2, r#""C:\Program Files\Flowy\Flowy.exe""#);
+        // Özel (geçerli) kimlik de kaydedilir; geçersiz kimlik asla anahtar üretmez.
+        assert!(discord_launch_entries("987654321098765432", exe).is_some());
+        for bad in [
+            "",
+            "abc",
+            "12345",
+            r"1581313092778852457\..\x",
+            "1581313092778852457 ",
+        ] {
+            assert!(discord_launch_entries(bad, exe).is_none(), "{bad:?}");
         }
     }
 }

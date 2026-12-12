@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod connections;
 pub mod game;
 pub mod images;
+pub mod launch;
 pub mod listen_together;
 pub mod meta;
 pub mod motion;

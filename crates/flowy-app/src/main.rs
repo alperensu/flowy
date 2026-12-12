@@ -952,30 +952,40 @@ fn open_deep_link(link: flowy_integrations::deep_link::DeepLink) {
     with_pages(|p| p.open_deep_link(link));
 }
 
+/// Birlikte dinleme daveti gelince pencereyi gösterir (tepsideyse geri getirir) ve öne alır.
+fn activate_window() {
+    #[cfg(windows)]
+    system::show_main_window();
+}
+
+/// Discord "Katıl" Flowy kapalıyken uygulamayı başlatabilsin diye `discord-<kimlik>` protokolünü
+/// kaydeder. Özel veri klasöründe (geliştirme/test) kayıt defterine dokunulmaz.
+#[cfg(windows)]
+fn register_discord_launch(store: &Store) {
+    use flowy_integrations::{DEFAULT_DISCORD_APP_ID, keys, resolve_discord_app_id};
+    if std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty())
+        || !flowy_integrations::discord_enabled(store)
+    {
+        return;
+    }
+    let app_id = resolve_discord_app_id(
+        &store
+            .get::<String>(keys::DISCORD_APP_ID)
+            .unwrap_or_default(),
+        DEFAULT_DISCORD_APP_ID,
+    );
+    if let Err(e) = system::register_discord_launch(&app_id) {
+        warn(format!("Discord başlatma komutu kaydedilemedi: {e}"));
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
-    let mut args = std::env::args_os().skip(1);
-    let deep_link = match args.next() {
-        Some(arg)
-            if arg
-                .to_string_lossy()
-                .get(..6)
-                .is_some_and(|s| s.eq_ignore_ascii_case("flowy:")) =>
-        {
-            // Protokol çağrısı başka bir komut satırı işlemiyle birleştirilemez.
-            let link = arg
-                .to_str()
-                .and_then(flowy_integrations::deep_link::DeepLink::parse);
-            if args.next().is_some() || link.is_none() {
-                return;
-            }
-            link
-        }
-        Some(arg) if arg == SOFTWARE_FALLBACK_FLAG => args
-            .filter_map(|arg| arg.into_string().ok())
-            .find_map(|arg| flowy_integrations::deep_link::DeepLink::parse(&arg)),
-        _ => None,
+    // Protokol bağlantısı yalnız izin listesindeki bayraklarla birleşebilir (bkz. `launch`).
+    let deep_link = match flowy_app::launch::parse_args(std::env::args_os().skip(1)) {
+        flowy_app::launch::Launch::Run(link) => link,
+        flowy_app::launch::Launch::Reject => return,
     };
     if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-yt-library") {
         #[cfg(debug_assertions)]
@@ -1003,7 +1013,9 @@ fn main() {
         // Yeniden başlatılan süreç "var olan örneği öne getirip çık" yoluna hiç girmez: eski
         // sürecin bitmesini bekler ve kilidi aldıktan sonra açılır.
         let can_start = match flowy_app::restart::parse_restart_pid(std::env::args()) {
-            Some(old_pid) => system::handover_after_restart(old_pid, custom_dir),
+            Some(old_pid) => {
+                system::handover_after_restart(old_pid, custom_dir, deep_link.as_ref())
+            }
             None => system::single_instance(custom_dir, deep_link.as_ref()),
         };
         if !can_start {
@@ -1028,6 +1040,10 @@ fn main() {
             )
         }
     };
+    #[cfg(windows)]
+    if !store_error {
+        register_discord_launch(&store);
+    }
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
@@ -1102,7 +1118,7 @@ fn main() {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
-    flowy_app::listen_together::install(&ui);
+    flowy_app::listen_together::install(&ui, activate_window);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
         with_pages(|p| p.set_data_dir(dir));

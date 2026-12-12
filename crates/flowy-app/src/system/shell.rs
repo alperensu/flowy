@@ -413,6 +413,15 @@ pub(super) fn apply_pending_activation() {
     }
 }
 
+/// Pencereyi koşulsuz gösterir ve öne alır (tepsiye küçültülmüşse geri getirir). Discord "Katıl"
+/// gibi kullanıcının açıkça başlattığı eylemler içindir; UI iş parçacığından çağrılır.
+pub(crate) fn show_main_window() {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw != 0 {
+        restore(HWND(raw as _));
+    }
+}
+
 /// HWND bu sürecin canlı penceresi mi (ertelenen tutamaç yeniden kullanılmış olabilir).
 fn owned_window(hwnd: HWND) -> bool {
     let mut pid = 0u32;
