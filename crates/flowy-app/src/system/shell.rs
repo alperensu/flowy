@@ -1,0 +1,395 @@
+//! Bildirim alanı simgesi, tepsiye küçültme, genel kısayollar ve pencere durumu izleme.
+//! Hepsi tek bir pencere alt sınıfında (SetWindowSubclass) çalışır; ileti işleme UI
+//! iş parçacığındadır ve ağır işler olay döngüsüne bırakılır.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use flowy_app::window::{HOTKEY_MODIFIERS, HOTKEYS, HotkeyAction, hotkey_for_id};
+use flowy_app::{keys, warn};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+};
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON,
+    IDI_APPLICATION, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED,
+    MF_SEPARATOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL,
+    WM_RBUTTONUP, WM_SIZE, WM_WINDOWPOSCHANGED,
+};
+use windows::core::{PCWSTR, w};
+
+use super::{Action, placement, with_integration};
+
+const SUBCLASS_ID: usize = 2;
+const TRAY_UID: u32 = 1;
+const WM_TRAY: u32 = 0x8000 + 0x31; // WM_APP + 0x31
+const VOLUME_STEP: f32 = 0.05;
+
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// Bildirim alanı simgesi gerçekten eklendi (yoksa pencere asla gizlenmez).
+static TRAY_OK: AtomicBool = AtomicBool::new(false);
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+static HOTKEY_REPORTED: AtomicBool = AtomicBool::new(false);
+static NOTICE_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn set_notice_shown(shown: bool) {
+    NOTICE_SHOWN.store(shown, Ordering::Relaxed);
+}
+
+pub(super) struct Shell {
+    hwnd: HWND,
+    icon: Option<(HICON, bool)>, // (simge, bize ait mi)
+    tip: String,
+    registered: [bool; HOTKEYS.len()],
+    subclassed: bool,
+}
+
+fn utf16<const N: usize>(s: &str) -> [u16; N] {
+    let mut out = [0u16; N];
+    for (dst, unit) in out.iter_mut().take(N - 1).zip(s.encode_utf16()) {
+        *dst = unit;
+    }
+    out
+}
+
+fn load_icon() -> Option<(HICON, bool)> {
+    // SAFETY: kaynak simgesi (exe, kimlik 1) yüklenir; başarısızsa paylaşılan sistem simgesi.
+    unsafe {
+        if let Ok(module) = GetModuleHandleW(None)
+            && let Ok(handle) = LoadImageW(
+                Some(module.into()),
+                PCWSTR(std::ptr::without_provenance::<u16>(1)),
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR,
+            )
+            && !handle.is_invalid()
+        {
+            return Some((HICON(handle.0), true));
+        }
+        LoadIconW(None, IDI_APPLICATION).ok().map(|i| (i, false))
+    }
+}
+
+impl Shell {
+    pub(super) fn new(hwnd: HWND) -> Self {
+        // SAFETY: sabit, NUL sonlu ileti adı.
+        let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        TASKBAR_CREATED.store(created, Ordering::Relaxed);
+        // SAFETY: pencereyi oluşturan iş parçacığındayız; alt sınıf veri taşımaz (refdata 0).
+        let subclassed =
+            unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID, 0) }.as_bool();
+        if !subclassed {
+            warn("tepsi ve kısayollar için pencere kancası kurulamadı");
+        }
+        let mut shell = Self {
+            hwnd,
+            icon: load_icon(),
+            tip: "Flowy".into(),
+            registered: [false; HOTKEYS.len()],
+            subclassed,
+        };
+        if subclassed {
+            shell.add_tray();
+        }
+        placement::track(hwnd);
+        shell
+    }
+
+    fn data(&self, flags: windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS) -> NOTIFYICONDATAW {
+        // SAFETY: NOTIFYICONDATAW düz veri; sıfırlanmış hâli geçerlidir.
+        let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        d.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        d.hWnd = self.hwnd;
+        d.uID = TRAY_UID;
+        d.uFlags = flags;
+        d
+    }
+
+    fn add_tray(&mut self) {
+        let mut d = self.data(NIF_MESSAGE | NIF_ICON | NIF_TIP);
+        d.uCallbackMessage = WM_TRAY;
+        if let Some((icon, _)) = self.icon {
+            d.hIcon = icon;
+        }
+        d.szTip = utf16(&self.tip);
+        // SAFETY: geçerli NOTIFYICONDATAW.
+        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &d) }.as_bool();
+        TRAY_OK.store(ok, Ordering::Relaxed);
+        if !ok {
+            warn("bildirim alanı simgesi eklenemedi");
+        }
+    }
+
+    /// Explorer yeniden başlayınca simgeyi yeniden ekler.
+    pub(super) fn readd_tray(&mut self) {
+        self.add_tray();
+    }
+
+    pub(super) fn set_tooltip(&mut self, tip: &str) {
+        if self.tip == tip {
+            return;
+        }
+        self.tip = tip.to_string();
+        if !TRAY_OK.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut d = self.data(NIF_TIP);
+        d.szTip = utf16(tip);
+        // SAFETY: geçerli NOTIFYICONDATAW.
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) }.as_bool() {
+            warn("bildirim alanı ipucu güncellenemedi");
+        }
+    }
+
+    fn balloon(&self, title: &str, text: &str) {
+        if !TRAY_OK.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut d = self.data(NIF_INFO);
+        d.szInfoTitle = utf16(title);
+        d.szInfo = utf16(text);
+        d.dwInfoFlags = NIIF_INFO;
+        // SAFETY: geçerli NOTIFYICONDATAW.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    }
+
+    /// Genel kısayolları kaydeder/kaldırır. Kaydedilemeyenler (başka uygulama kullanıyor)
+    /// oturum başına bir kez Türkçe bildirilir.
+    pub(super) fn set_hotkeys(&mut self, enabled: bool) {
+        let mut failed = Vec::new();
+        for (i, hk) in HOTKEYS.iter().enumerate() {
+            if enabled && !self.registered[i] {
+                let mut mods = HOT_KEY_MODIFIERS(HOTKEY_MODIFIERS);
+                if !hk.repeat {
+                    mods |= MOD_NOREPEAT;
+                }
+                // SAFETY: geçerli HWND, sabit kimlik ve tuş.
+                match unsafe { RegisterHotKey(Some(self.hwnd), hk.id, mods, hk.vk) } {
+                    Ok(()) => self.registered[i] = true,
+                    Err(_) => failed.push(hk.label),
+                }
+            } else if !enabled && self.registered[i] {
+                // SAFETY: bu pencereye kaydettiğimiz kimlik.
+                let _ = unsafe { UnregisterHotKey(Some(self.hwnd), hk.id) };
+                self.registered[i] = false;
+            }
+        }
+        if !failed.is_empty() && !HOTKEY_REPORTED.swap(true, Ordering::Relaxed) {
+            let msg = format!(
+                "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {}",
+                failed.join(", ")
+            );
+            warn(&msg);
+            flowy_app::bridge::post(move |sh| sh.show_toast(&msg));
+        }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        self.set_hotkeys(false);
+        if TRAY_OK.swap(false, Ordering::Relaxed) {
+            let d = self.data(windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(0));
+            // SAFETY: eklediğimiz simge.
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &d) };
+        }
+        if self.subclassed {
+            // SAFETY: aynı iş parçacığı ve aynı (işlev, kimlik) çifti; pencere yoksa başarısız olur.
+            let _ = unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass), SUBCLASS_ID) };
+        }
+        if let Some((icon, true)) = self.icon.take() {
+            // SAFETY: LoadImageW ile yüklediğimiz paylaşımsız simge.
+            let _ = unsafe { DestroyIcon(icon) };
+        }
+    }
+}
+
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let handled = std::panic::catch_unwind(|| handle(hwnd, msg, wparam, lparam));
+    match handled {
+        Ok(Some(result)) => return result,
+        Ok(None) => {}
+        Err(_) => {
+            let _ = std::panic::catch_unwind(|| warn("tepsi iletisi işlenemedi"));
+        }
+    }
+    // SAFETY: işlenmeyen iletiler zincirdeki sonraki yordama gider.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    match msg {
+        WM_WINDOWPOSCHANGED | WM_SIZE => {
+            placement::track(hwnd);
+            None
+        }
+        WM_NCDESTROY => {
+            // Pencere ölüyor: kayıtları bırak (Drop yeniden denerse zararsızdır).
+            // SAFETY: aynı iş parçacığı.
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS_ID);
+            }
+            None
+        }
+        WM_CLOSE if flowy_app::window::close_to_tray() && TRAY_OK.load(Ordering::Relaxed) => {
+            // SAFETY: geçerli HWND.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            post(first_time_notice);
+            Some(LRESULT(0))
+        }
+        WM_HOTKEY => {
+            let hk = hotkey_for_id(wparam.0 as i32)?;
+            post(move || run_hotkey(hk.action));
+            Some(LRESULT(0))
+        }
+        WM_TRAY => {
+            match (lparam.0 & 0xffff) as u32 {
+                WM_LBUTTONUP => {
+                    let raw = hwnd.0 as isize;
+                    post(move || restore(HWND(raw as _)));
+                }
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    let raw = hwnd.0 as isize;
+                    post(move || show_menu(HWND(raw as _)));
+                }
+                _ => {}
+            }
+            Some(LRESULT(0))
+        }
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            post(|| with_integration(|i| i.readd_tray()));
+            None
+        }
+        _ => None,
+    }
+}
+
+fn post(f: impl FnOnce() + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(f);
+}
+
+fn first_time_notice() {
+    if NOTICE_SHOWN.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    with_integration(|i| {
+        if let Some(shell) = &i.shell {
+            shell.balloon(
+                "Flowy arka planda çalışıyor",
+                "Pencere tepsiye küçültüldü. Geri açmak için simgeye tıkla; kapatmak için sağ tıklayıp Çıkış'ı seç.",
+            );
+        }
+        if let Some(tx) = &i.persist {
+            super::persist_bool(tx, keys::TRAY_NOTICE_SHOWN, true);
+        }
+    });
+}
+
+pub(super) fn restore(hwnd: HWND) {
+    // SAFETY: geçerli HWND, UI iş parçacığı.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+fn run_hotkey(action: HotkeyAction) {
+    match action {
+        HotkeyAction::PlayPause => with_integration(|i| i.command(Action::Toggle)),
+        HotkeyAction::Next => with_integration(|i| i.command(Action::Next)),
+        HotkeyAction::Previous => with_integration(|i| i.command(Action::Previous)),
+        HotkeyAction::VolumeUp => nudge_volume(VOLUME_STEP),
+        HotkeyAction::VolumeDown => nudge_volume(-VOLUME_STEP),
+    }
+}
+
+fn nudge_volume(delta: f32) {
+    use crate::AppState;
+    use slint::ComponentHandle;
+    let Some(ui) = crate::sh_ui() else { return };
+    let state = ui.global::<AppState>();
+    let v = (state.get_volume() + delta).clamp(0.0, 1.0);
+    state.invoke_set_volume(v);
+    state.invoke_commit_volume(v);
+}
+
+const ID_TOGGLE: usize = 1;
+const ID_NEXT: usize = 2;
+const ID_PREV: usize = 3;
+const ID_SHOW: usize = 4;
+const ID_QUIT: usize = 5;
+
+fn show_menu(hwnd: HWND) {
+    if MENU_OPEN.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let (playing, has_track) = {
+        let mut state = (false, false);
+        with_integration(|i| state = i.tray_state());
+        state
+    };
+    // SAFETY: menü bu işlevde oluşturulup yok edilir; HWND geçerli.
+    unsafe {
+        if let Ok(menu) = CreatePopupMenu() {
+            let gray = if has_track {
+                MF_STRING
+            } else {
+                MF_STRING | MF_GRAYED
+            };
+            let toggle = if playing { w!("Duraklat") } else { w!("Oynat") };
+            let _ = AppendMenuW(menu, gray, ID_TOGGLE, toggle);
+            let _ = AppendMenuW(menu, gray, ID_NEXT, w!("Sonraki"));
+            let _ = AppendMenuW(menu, gray, ID_PREV, w!("Önceki"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, ID_SHOW, w!("Flowy'yi göster"));
+            let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Çıkış"));
+            let mut at = POINT::default();
+            let _ = GetCursorPos(&mut at);
+            // Menünün dışına tıklayınca kapanması için pencere öne alınmalı.
+            let _ = SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                at.x,
+                at.y,
+                None,
+                hwnd,
+                None,
+            );
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(menu);
+            match cmd.0 as usize {
+                ID_TOGGLE => with_integration(|i| i.command(Action::Toggle)),
+                ID_NEXT => with_integration(|i| i.command(Action::Next)),
+                ID_PREV => with_integration(|i| i.command(Action::Previous)),
+                ID_SHOW => restore(hwnd),
+                ID_QUIT => {
+                    let _ = slint::quit_event_loop();
+                }
+                _ => {}
+            }
+        }
+    }
+    MENU_OPEN.store(false, Ordering::Relaxed);
+}

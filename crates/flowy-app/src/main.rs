@@ -492,6 +492,8 @@ fn main() {
             }))
         });
     }
+    #[cfg(windows)]
+    let store_for_system = store.clone();
     start_core(store, volume, dirs.ytmusic.clone());
 
     if store_error {
@@ -506,7 +508,10 @@ fn main() {
         with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
     }
     #[cfg(windows)]
-    system::prepare(dirs.images);
+    {
+        system::prepare(dirs.images, &store_for_system, &store_tx);
+        system::restore_window(ui.window(), &store_for_system);
+    }
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
@@ -522,7 +527,10 @@ fn main() {
 
     let run = ui.run();
     #[cfg(windows)]
-    system::shutdown();
+    {
+        system::save_window(&store_for_system);
+        system::shutdown();
+    }
     on_exit();
     if let Err(e) = run {
         warn(format!("olay döngüsü hatası: {e}"));

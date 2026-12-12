@@ -1,7 +1,11 @@
 //! Windows 11 Mica/Acrylic pencere zemini (window-vibrancy). Pencere ancak olay döngüsü
 //! başladıktan sonra var olduğundan uygulama bir `Timer` ile denenir.
 
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
@@ -172,4 +176,409 @@ pub fn schedule_backdrop<C: ComponentHandle + 'static>(
         });
     }
     attempt(weak, kind, 0, Box::new(done));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sistem tepsisi / genel kısayol ayarları (ayarlar sayfası bunları bağlar).
+
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
+static GLOBAL_HOTKEYS: AtomicBool = AtomicBool::new(true);
+
+type HotkeysListener = Box<dyn Fn(bool)>;
+
+thread_local! {
+    static HOTKEYS_LISTENER: RefCell<Option<HotkeysListener>> = const { RefCell::new(None) };
+}
+
+/// "Kapatınca tepsiye küçült" açık mı.
+pub fn close_to_tray() -> bool {
+    CLOSE_TO_TRAY.load(Ordering::Relaxed)
+}
+
+/// "Kapatınca tepsiye küçült" ayarını anında uygular. Kalıcılık çağıranındır
+/// (`keys::CLOSE_TO_TRAY`).
+pub fn set_close_to_tray(on: bool) {
+    CLOSE_TO_TRAY.store(on, Ordering::Relaxed);
+}
+
+/// Genel kısayollar açık mı.
+pub fn global_hotkeys() -> bool {
+    GLOBAL_HOTKEYS.load(Ordering::Relaxed)
+}
+
+/// Genel kısayolları açar/kapatır (UI iş parçacığında çağrılmalı): kısayollar anında
+/// kaydedilir ya da kaldırılır. Kalıcılık çağıranındır (`keys::GLOBAL_HOTKEYS`).
+pub fn set_global_hotkeys(on: bool) {
+    GLOBAL_HOTKEYS.store(on, Ordering::Relaxed);
+    HOTKEYS_LISTENER.with_borrow(|l| {
+        if let Some(l) = l {
+            l(on);
+        }
+    });
+}
+
+/// Windows entegrasyonu `set_global_hotkeys` değişimini bununla izler.
+pub fn set_hotkeys_listener(listener: Box<dyn Fn(bool)>) {
+    HOTKEYS_LISTENER.with_borrow_mut(|l| *l = Some(listener));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saf mantık: tepsi ipucu, kısayol tablosu, pencere konumu.
+
+/// `NOTIFYICONDATAW.szTip` 128 UTF-16 birimdir (sonda NUL).
+pub const TRAY_TIP_MAX_UNITS: usize = 127;
+
+/// `max_units` UTF-16 birimini aşarsa sondan keser ve `…` ekler (vekil çiftleri bölünmez).
+pub fn truncate_utf16(s: &str, max_units: usize) -> String {
+    if s.encode_utf16().count() <= max_units {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let n = c.len_utf16();
+        if used + n + 1 > max_units {
+            break;
+        }
+        used += n;
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// Tepsi ipucu: "Sanatçı – Şarkı"; çalan yoksa "Flowy".
+pub fn tray_tooltip(artists: &[&str], title: &str) -> String {
+    let artist = artists
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let title = title.trim();
+    let text = match (artist.is_empty(), title.is_empty()) {
+        (true, true) => "Flowy".to_string(),
+        (true, false) => title.to_string(),
+        (false, true) => artist,
+        (false, false) => format!("{artist} – {title}"),
+    };
+    truncate_utf16(&text, TRAY_TIP_MAX_UNITS)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyAction {
+    PlayPause,
+    Next,
+    Previous,
+    VolumeUp,
+    VolumeDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hotkey {
+    /// `RegisterHotKey` kimliği.
+    pub id: i32,
+    pub action: HotkeyAction,
+    /// Sanal tuş kodu (VK_*).
+    pub vk: u32,
+    /// Kullanıcıya gösterilen ad.
+    pub label: &'static str,
+    /// Basılı tutmada yinelensin mi (ses düzeyi için evet).
+    pub repeat: bool,
+}
+
+/// Ctrl+Alt (MOD_CONTROL | MOD_ALT).
+pub const HOTKEY_MODIFIERS: u32 = 0x0002 | 0x0001;
+
+pub const HOTKEYS: [Hotkey; 5] = [
+    Hotkey {
+        id: 0x7101,
+        action: HotkeyAction::PlayPause,
+        vk: 0x20,
+        label: "Ctrl+Alt+Boşluk",
+        repeat: false,
+    },
+    Hotkey {
+        id: 0x7102,
+        action: HotkeyAction::Next,
+        vk: 0x27,
+        label: "Ctrl+Alt+→",
+        repeat: false,
+    },
+    Hotkey {
+        id: 0x7103,
+        action: HotkeyAction::Previous,
+        vk: 0x25,
+        label: "Ctrl+Alt+←",
+        repeat: false,
+    },
+    Hotkey {
+        id: 0x7104,
+        action: HotkeyAction::VolumeUp,
+        vk: 0x26,
+        label: "Ctrl+Alt+↑",
+        repeat: true,
+    },
+    Hotkey {
+        id: 0x7105,
+        action: HotkeyAction::VolumeDown,
+        vk: 0x28,
+        label: "Ctrl+Alt+↓",
+        repeat: true,
+    },
+];
+
+pub fn hotkey_for_id(id: i32) -> Option<Hotkey> {
+    HOTKEYS.iter().copied().find(|h| h.id == id)
+}
+
+/// Ekran koordinatlarında dikdörtgen (sol/üst dahil, sağ/alt hariç).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+    fn intersect(&self, o: &Rect) -> Option<Rect> {
+        let r = Rect::new(
+            self.left.max(o.left),
+            self.top.max(o.top),
+            self.right.min(o.right),
+            self.bottom.min(o.bottom),
+        );
+        (r.width() > 0 && r.height() > 0).then_some(r)
+    }
+}
+
+/// Kalıcı pencere durumu: dış sol/üst köşe ve istemci boyutu (fiziksel piksel). Büyütülmüşse
+/// konum/boyut büyütmeden önceki normal konumdur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+pub const MIN_WINDOW_W: i32 = 480;
+pub const MIN_WINDOW_H: i32 = 320;
+/// Başlık çubuğu şeridinin kullanıcının tutabileceği kadar görünür olması için gereken en az
+/// genişlik ve yükseklik.
+const GRAB_W: i32 = 160;
+const GRAB_H: i32 = 24;
+const TITLE_STRIP: i32 = 48;
+
+/// Kaydedilmiş durumu mevcut ekranların çalışma alanlarına (`areas[0]` birincil) oturtur.
+/// Başlık şeridi hiçbir ekranda yeterince görünmüyorsa (ekran çıkarıldı) pencere birincil
+/// çalışma alanının ortasına alınır. Çalışma alanı yoksa `None`.
+pub fn clamp_window_state(saved: WindowState, areas: &[Rect]) -> Option<WindowState> {
+    let primary = areas.first()?;
+    let w = i32::try_from(saved.width).unwrap_or(i32::MAX);
+    let h = i32::try_from(saved.height).unwrap_or(i32::MAX);
+    let strip = Rect::new(
+        saved.x,
+        saved.y,
+        saved.x.saturating_add(w),
+        saved.y.saturating_add(TITLE_STRIP),
+    );
+    let best = areas
+        .iter()
+        .filter_map(|a| {
+            let i = strip.intersect(a)?;
+            (i.width() >= GRAB_W.min(w) && i.height() >= GRAB_H).then_some((a, i.width()))
+        })
+        .max_by_key(|(_, width)| *width)
+        .map(|(a, _)| a);
+    let (area, centered) = match best {
+        Some(a) => (a, false),
+        None => (primary, true),
+    };
+    let aw = area.width();
+    let ah = area.height();
+    let w = w.max(MIN_WINDOW_W).min(aw);
+    let h = h
+        .max(MIN_WINDOW_H)
+        .min((ah - TITLE_STRIP).max(MIN_WINDOW_H.min(ah)));
+    let (x, y) = if centered {
+        (area.left + (aw - w) / 2, area.top + (ah - h) / 2)
+    } else {
+        (
+            saved.x.clamp(area.left, (area.right - w).max(area.left)),
+            saved.y.clamp(area.top, (area.bottom - h).max(area.top)),
+        )
+    };
+    Some(WindowState {
+        x,
+        y,
+        width: w as u32,
+        height: h as u32,
+        maximized: saved.maximized,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn primary() -> Rect {
+        Rect::new(0, 0, 1920, 1040)
+    }
+    fn right_monitor() -> Rect {
+        Rect::new(1920, 0, 3840, 1040)
+    }
+    fn state(x: i32, y: i32, w: u32, h: u32) -> WindowState {
+        WindowState {
+            x,
+            y,
+            width: w,
+            height: h,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn visible_window_is_unchanged() {
+        let s = state(100, 80, 1200, 800);
+        assert_eq!(clamp_window_state(s, &[primary()]), Some(s));
+    }
+
+    #[test]
+    fn removed_monitor_recenters_on_primary() {
+        let s = state(2500, 100, 1200, 800);
+        let r = clamp_window_state(s, &[primary()]).unwrap();
+        assert_eq!((r.x, r.y, r.width, r.height), (360, 120, 1200, 800));
+        assert!(r.x >= 0 && r.x + r.width as i32 <= 1920);
+    }
+
+    #[test]
+    fn window_on_second_monitor_stays_when_present() {
+        let s = state(2100, 100, 1200, 800);
+        let r = clamp_window_state(s, &[primary(), right_monitor()]).unwrap();
+        assert_eq!(r, s);
+    }
+
+    #[test]
+    fn negative_coordinate_monitor_is_supported() {
+        let left = Rect::new(-1920, 0, 0, 1040);
+        let s = state(-1800, 50, 1000, 700);
+        assert_eq!(clamp_window_state(s, &[primary(), left]), Some(s));
+        // Aynı konum, sol ekran yokken birincile taşınır.
+        let r = clamp_window_state(s, &[primary()]).unwrap();
+        assert!(r.x >= 0);
+    }
+
+    #[test]
+    fn partially_offscreen_is_pulled_inside() {
+        let s = state(1500, 900, 1200, 800);
+        let r = clamp_window_state(s, &[primary()]).unwrap();
+        assert!(r.x + r.width as i32 <= 1920 && r.y + r.height as i32 <= 1040);
+        assert!(r.x >= 0 && r.y >= 0);
+    }
+
+    #[test]
+    fn oversize_is_shrunk_and_tiny_is_grown() {
+        let r = clamp_window_state(state(0, 0, 5000, 4000), &[primary()]).unwrap();
+        assert!(r.width <= 1920 && r.height <= 1040);
+        let r = clamp_window_state(state(10, 10, 10, 10), &[primary()]).unwrap();
+        assert_eq!(
+            (r.width as i32, r.height as i32),
+            (MIN_WINDOW_W, MIN_WINDOW_H)
+        );
+    }
+
+    #[test]
+    fn title_strip_above_screen_recenters() {
+        let r = clamp_window_state(state(100, -3000, 1000, 700), &[primary()]).unwrap();
+        assert!(r.y >= 0);
+    }
+
+    #[test]
+    fn maximized_flag_survives_and_no_areas_is_none() {
+        let mut s = state(100, 100, 1000, 700);
+        s.maximized = true;
+        assert!(clamp_window_state(s, &[primary()]).unwrap().maximized);
+        assert_eq!(clamp_window_state(s, &[]), None);
+    }
+
+    #[test]
+    fn state_roundtrips_as_json() {
+        let s = state(-5, 7, 900, 600);
+        let j = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<WindowState>(&j).unwrap(), s);
+    }
+
+    #[test]
+    fn tooltip_formats_and_falls_back() {
+        assert_eq!(tray_tooltip(&["Sezen Aksu"], "Hey"), "Sezen Aksu – Hey");
+        assert_eq!(tray_tooltip(&["A", "B"], "T"), "A, B – T");
+        assert_eq!(tray_tooltip(&[], "T"), "T");
+        assert_eq!(tray_tooltip(&[], ""), "Flowy");
+    }
+
+    #[test]
+    fn tooltip_truncates_to_127_utf16_units() {
+        let long = "ş".repeat(300);
+        let t = tray_tooltip(&["A"], &long);
+        assert_eq!(t.encode_utf16().count(), TRAY_TIP_MAX_UNITS);
+        assert!(t.ends_with('…'));
+        // Vekil çifti (2 birim) bölünmez.
+        let emoji = "😀".repeat(100);
+        let t = truncate_utf16(&emoji, 127);
+        assert!(t.encode_utf16().count() <= 127);
+        assert!(t.ends_with('…'));
+        assert_eq!(truncate_utf16("kısa", 127), "kısa");
+    }
+
+    #[test]
+    fn hotkey_table_is_unique_and_ctrl_alt() {
+        for (i, a) in HOTKEYS.iter().enumerate() {
+            for b in &HOTKEYS[i + 1..] {
+                assert_ne!(a.id, b.id);
+                assert_ne!(a.vk, b.vk);
+                assert_ne!(a.action, b.action);
+            }
+            assert_eq!(hotkey_for_id(a.id), Some(*a));
+        }
+        assert_eq!(HOTKEY_MODIFIERS, 0x3);
+        let vk = |a| HOTKEYS.iter().find(|h| h.action == a).unwrap().vk;
+        assert_eq!(vk(HotkeyAction::PlayPause), 0x20);
+        assert_eq!(vk(HotkeyAction::Next), 0x27);
+        assert_eq!(vk(HotkeyAction::Previous), 0x25);
+        assert_eq!(vk(HotkeyAction::VolumeUp), 0x26);
+        assert_eq!(vk(HotkeyAction::VolumeDown), 0x28);
+        assert_eq!(hotkey_for_id(1), None);
+    }
+
+    #[test]
+    fn prefs_toggle_and_notify_listener() {
+        use std::rc::Rc;
+        let seen = Rc::new(std::cell::Cell::new(None));
+        let s2 = seen.clone();
+        set_hotkeys_listener(Box::new(move |on| s2.set(Some(on))));
+        set_global_hotkeys(false);
+        assert_eq!(seen.get(), Some(false));
+        assert!(!global_hotkeys());
+        set_global_hotkeys(true);
+        set_close_to_tray(true);
+        assert!(close_to_tray());
+        set_close_to_tray(false);
+    }
 }
