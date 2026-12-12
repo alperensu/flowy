@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
-    Album, Artist, ErrorKind, HomeShelf, MediaItem, MetadataProvider, Playlist, ProviderError,
-    ProviderResult, SearchResults, Track, with_timeout,
+    Album, Artist, ArtistSummary, ErrorKind, HomeShelf, MediaItem, MetadataProvider, Playlist,
+    ProviderError, ProviderResult, SearchResults, Track, with_timeout,
 };
 
 use rustypipe::model::{MusicSearchResult, TrackItem};
@@ -61,6 +61,39 @@ impl YtMusic {
             Some(e) if shelves.is_empty() => Err(e),
             _ => Ok(shelves),
         }
+    }
+
+    /// Genel (kişisel olmayan) ana sayfa rafları: yeni çıkan albümler ve bölge listeleri.
+    /// İki istek paralel; biri başarısız olursa diğerinin rafları döner.
+    pub async fn generic_home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        let q = self.query();
+        let (new, charts) = tokio::join!(
+            self.run(q.music_new_albums()),
+            self.run(q.music_charts(Some(self.country())))
+        );
+        let mut shelves = vec![];
+        let mut first_err = None;
+        match new {
+            Ok(a) => shelves.extend(shelf_new_albums(&a)),
+            Err(e) => first_err = Some(e),
+        }
+        match charts {
+            Ok(c) => shelves.extend(shelves_from_charts(&c)),
+            Err(e) => first_err = first_err.or(Some(e)),
+        }
+        match (shelves.is_empty(), first_err) {
+            (true, Some(e)) => Err(e),
+            _ => Ok(shelves),
+        }
+    }
+
+    /// Yalnız sanatçı araması (tek istek): ilk açılış seçicisi ve tür tohumları için.
+    pub async fn search_artists(&self, q: &str) -> ProviderResult<Vec<ArtistSummary>> {
+        let Some(q) = normalize_query(q) else {
+            return Ok(vec![]);
+        };
+        let r = self.run(self.query().music_search_artists(&q)).await?;
+        Ok(r.items.items.iter().map(map_artist_item).collect())
     }
 
     /// Song and video results with extra pages: the first page plus up to `extra_pages`
@@ -236,32 +269,13 @@ impl MetadataProvider for YtMusic {
     }
 
     async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
-        let q = self.query();
-        let (new, charts) = tokio::join!(
-            self.run(q.music_new_albums()),
-            self.run(q.music_charts(Some(self.country())))
-        );
-        let mut shelves = vec![];
-        let mut first_err = None;
-        match new {
-            Ok(a) => shelves.extend(shelf_new_albums(&a)),
-            Err(e) => first_err = Some(e),
+        let mut shelves = self.generic_home().await?;
+        // Oturum hatası `capabilities().library` ile arayüze yansır; ana sayfa yine de
+        // anonim raflarla döner.
+        if let Ok(p) = self.personal_home().await {
+            shelves.splice(0..0, p);
         }
-        match charts {
-            Ok(c) => shelves.extend(shelves_from_charts(&c)),
-            Err(e) => first_err = first_err.or(Some(e)),
-        }
-        match (shelves.is_empty(), first_err) {
-            (true, Some(e)) => Err(e),
-            _ => {
-                // Oturum hatası `capabilities().library` ile arayüze yansır; ana sayfa
-                // yine de anonim raflarla döner.
-                if let Ok(p) = self.personal_home().await {
-                    shelves.splice(0..0, p);
-                }
-                Ok(shelves)
-            }
-        }
+        Ok(shelves)
     }
 
     async fn radio(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>> {

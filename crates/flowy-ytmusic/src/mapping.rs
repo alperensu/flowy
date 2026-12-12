@@ -509,6 +509,7 @@ pub fn map_music_artist(a: &MusicArtist) -> Artist {
         albums: albums.into_iter().map(map_album_item).collect(),
         singles: singles.into_iter().map(map_album_item).collect(),
         related: a.similar_artists.iter().map(map_artist_item).collect(),
+        playlists: a.playlists.iter().map(map_playlist_item).collect(),
     }
 }
 

@@ -63,6 +63,9 @@ pub struct Artist {
     pub singles: Vec<AlbumSummary>,
     pub related: Vec<ArtistSummary>,
     pub radio_seed: Option<String>,
+    /// Sanatçının yer aldığı listeler ve karışımlar (sağlayıcı vermiyorsa boş).
+    #[serde(default)]
+    pub playlists: Vec<PlaylistSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
