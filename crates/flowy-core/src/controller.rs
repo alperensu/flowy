@@ -571,6 +571,14 @@ impl Controller {
                     self.queue_mutated();
                 }
             }
+            AppCommand::RestoreUpcomingGroup {
+                after_revision,
+                items,
+            } => {
+                let exact = after_revision == self.queue_revision;
+                self.queue.restore_upcoming(&items, exact);
+                self.queue_mutated();
+            }
             AppCommand::MoveUpcomingGroup {
                 revision,
                 indices,

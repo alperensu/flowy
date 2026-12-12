@@ -1884,7 +1884,7 @@ impl PagesCtl {
                 .playlist_selection
                 .rows()
                 .iter()
-                .map(|&i| view.positions[i])
+                .filter_map(|&i| view.positions.get(i).copied())
                 .collect();
             self.remove_playlist_rows(id, positions, None);
         }

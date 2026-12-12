@@ -3,7 +3,7 @@
 use flowy_audio::PlaybackState;
 use flowy_plugin_api::{Lyrics, Track};
 
-use crate::queue::{QueueSource, RepeatMode};
+use crate::queue::{QueueSource, RemovedUpcoming, RepeatMode};
 use crate::sleep::SleepTimer;
 
 /// The queue as saved on exit: current track first, then the upcoming ones in play order.
@@ -42,6 +42,12 @@ pub enum AppCommand {
     RemoveUpcomingGroup {
         revision: u64,
         indices: Vec<usize>,
+    },
+    /// Undoes a `RemoveUpcomingGroup` that produced `after_revision`: exact positions when the
+    /// queue is unchanged since, otherwise relative to the surviving neighbours.
+    RestoreUpcomingGroup {
+        after_revision: u64,
+        items: Vec<RemovedUpcoming>,
     },
     MoveUpcomingGroup {
         revision: u64,

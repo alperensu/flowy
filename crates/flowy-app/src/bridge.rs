@@ -280,6 +280,11 @@ pub struct Shell {
     queue_selection: crate::selection::Selection,
     queue_size: usize,
     queue_revision: u64,
+    queue_tracks: Vec<Track>,
+    queue_manual: usize,
+    /// Gönderilmiş toplu silme: sonuç revizyonu ve geri alma kayıtları. İlgili `QueueChanged`
+    /// o revizyonla gelirse "Geri al" gösterilir; gelmezse (silme düştü) atılır.
+    pending_queue_undo: Option<(u64, Vec<flowy_core::RemovedUpcoming>)>,
     ui: slint::Weak<AppWindow>,
     pub handle: Option<ControllerHandle>,
     track: Option<Track>,
@@ -333,6 +338,9 @@ impl Shell {
             queue_selection: Default::default(),
             queue_size: 0,
             queue_revision: 0,
+            queue_tracks: Vec::new(),
+            queue_manual: 0,
+            pending_queue_undo: None,
             ui: ui.as_weak(),
             handle: None,
             track: None,
@@ -503,10 +511,12 @@ impl Shell {
                     pages.invoke_defer_focus("queue".into(), first.min(remaining - 1) as i32);
                 }
             }
-            self.send(AppCommand::RemoveUpcomingGroup {
-                revision: self.queue_revision,
-                indices,
-            });
+            let revision = self.queue_revision;
+            self.pending_queue_undo = Some((
+                revision.wrapping_add(1),
+                flowy_core::describe_removal(&self.queue_tracks, self.queue_manual, &indices),
+            ));
+            self.send(AppCommand::RemoveUpcomingGroup { revision, indices });
         }
     }
 
@@ -706,6 +716,27 @@ impl Shell {
             } => {
                 self.queue_size = tracks.len();
                 self.queue_revision = revision;
+                if let Some((after, items)) = self.pending_queue_undo.take()
+                    && after == revision
+                    && !items.is_empty()
+                {
+                    let text = if items.len() == 1 {
+                        "1 şarkı kuyruktan çıkarıldı".to_string()
+                    } else {
+                        format!("{} şarkı kuyruktan çıkarıldı", items.len())
+                    };
+                    let handle = self.handle.clone();
+                    self.show_undo_toast(&text, move || {
+                        if let Some(h) = handle {
+                            h.send(AppCommand::RestoreUpcomingGroup {
+                                after_revision: after,
+                                items,
+                            });
+                        }
+                    });
+                }
+                self.queue_manual = manual.min(tracks.len());
+                self.queue_tracks = tracks.clone();
                 self.clear_queue_selection();
                 let items: Vec<QueueItem> = tracks
                     .iter()

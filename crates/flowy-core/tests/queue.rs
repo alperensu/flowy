@@ -3,7 +3,7 @@ mod common;
 use std::collections::HashSet;
 
 use common::track;
-use flowy_core::{Queue, QueueSource, RepeatMode};
+use flowy_core::{Queue, QueueSource, RepeatMode, describe_removal};
 
 fn ids(ts: &[flowy_plugin_api::Track]) -> Vec<String> {
     ts.iter().map(|t| t.id.clone()).collect()
@@ -169,4 +169,60 @@ fn removed_and_cleared_tracks_do_not_return_when_shuffle_toggles() {
     q.clear_upcoming();
     q.set_shuffle(true, &HashSet::new());
     assert!(q.upcoming().is_empty());
+}
+
+fn queue_with_manual() -> Queue {
+    let mut q = Queue::with_seed(1);
+    ctx(&mut q, 6, 0);
+    q.add_last(track("m1"));
+    q.add_last(track("m2"));
+    q.add_last(track("m3"));
+    q
+}
+
+#[test]
+fn undo_restores_exact_positions_when_the_queue_is_unchanged() {
+    let mut q = queue_with_manual();
+    let before = q.upcoming();
+    let indices = [1, 2, 4, 7];
+    let items = describe_removal(&before, q.manual_len(), &indices);
+    q.remove_upcoming_group(&indices);
+    assert_eq!(ids(&q.upcoming()), ["m1", "t1", "t3", "t4"]);
+    q.restore_upcoming(&items, true);
+    assert_eq!(ids(&q.upcoming()), ids(&before));
+    assert_eq!(q.manual_len(), 3);
+    // Undoing never duplicates: nothing to restore twice from a fresh description.
+    assert_eq!(q.upcoming().len(), before.len());
+}
+
+#[test]
+fn undo_after_the_queue_changed_uses_surviving_neighbours() {
+    let mut q = queue_with_manual();
+    let before = q.upcoming(); // m1 m2 m3 t1 t2 t3 t4 t5
+    let indices = [1, 4];
+    let items = describe_removal(&before, q.manual_len(), &indices);
+    q.remove_upcoming_group(&indices); // m1 m3 t1 t3 t4 t5
+    q.add_next(track("new")); // new m1 m3 t1 t3 t4 t5
+    q.restore_upcoming(&items, false);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["new", "m1", "m2", "m3", "t1", "t2", "t3", "t4", "t5"]
+    );
+    assert_eq!(q.manual_len(), 4);
+}
+
+#[test]
+fn undo_falls_back_to_the_old_index_when_the_neighbour_is_gone() {
+    let mut q = queue_with_manual();
+    let before = q.upcoming();
+    let indices = [3, 4];
+    let items = describe_removal(&before, q.manual_len(), &indices);
+    q.remove_upcoming_group(&indices); // m1 m2 m3 t3 t4 t5
+    q.remove_upcoming_group(&[2]); // anchor m3 gone
+    q.restore_upcoming(&items, false);
+    let after = ids(&q.upcoming());
+    assert_eq!(after.len(), 7);
+    assert_eq!(after.iter().filter(|i| *i == "t1").count(), 1);
+    assert_eq!(after.iter().filter(|i| *i == "t2").count(), 1);
+    assert!(after.iter().position(|i| i == "t1") < after.iter().position(|i| i == "t2"));
 }

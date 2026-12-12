@@ -35,6 +35,48 @@ pub fn track_key(t: &Track) -> String {
     format!("{}:{}", t.provider, t.id)
 }
 
+/// A row removed from the upcoming list, with what is needed to put it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemovedUpcoming {
+    /// Index in the upcoming list before the removal.
+    pub index: usize,
+    /// Whether it was a manually added ("Sıradakiler") track.
+    pub manual: bool,
+    pub track: Track,
+    /// `track_key` of the nearest preceding row that survived the removal, if any.
+    pub anchor: Option<String>,
+}
+
+/// Describes the rows `indices` of `upcoming` (the first `manual` are manual) so a later
+/// [`Queue::restore_upcoming`] can undo their removal. Out-of-range and repeated indices are
+/// ignored.
+pub fn describe_removal(
+    upcoming: &[Track],
+    manual: usize,
+    indices: &[usize],
+) -> Vec<RemovedUpcoming> {
+    let removed: std::collections::BTreeSet<usize> = indices
+        .iter()
+        .copied()
+        .filter(|&i| i < upcoming.len())
+        .collect();
+    let mut anchor: Option<String> = None;
+    let mut out = Vec::new();
+    for (i, track) in upcoming.iter().enumerate() {
+        if removed.contains(&i) {
+            out.push(RemovedUpcoming {
+                index: i,
+                manual: i < manual,
+                track: track.clone(),
+                anchor: anchor.clone(),
+            });
+        } else {
+            anchor = Some(track_key(track));
+        }
+    }
+    out
+}
+
 #[derive(Clone)]
 pub struct Queue {
     /// Context tracks in their original order.
@@ -300,6 +342,48 @@ impl Queue {
                 true
             }
         });
+    }
+
+    /// Puts rows removed by [`Queue::remove_upcoming_group`] back. With `exact` (the list is
+    /// still as the removal left it) every row returns to its old index; otherwise each row
+    /// goes right after the surviving neighbour it followed (or at its old index when that
+    /// neighbour is gone). `items` must be in ascending index order.
+    pub fn restore_upcoming(&mut self, items: &[RemovedUpcoming], exact: bool) {
+        let mut last: Option<(Option<String>, usize)> = None;
+        for item in items {
+            let manual_len = self.manual.len();
+            let total = manual_len + self.order.len().saturating_sub(self.next_ctx);
+            let mut at = if exact {
+                item.index
+            } else {
+                let after = match &item.anchor {
+                    None => Some(0),
+                    Some(key) => self
+                        .upcoming()
+                        .iter()
+                        .position(|t| &track_key(t) == key)
+                        .map(|p| p + 1),
+                };
+                match (after, &last) {
+                    (Some(_), Some((a, p))) if *a == item.anchor => p + 1,
+                    (Some(p), _) => p,
+                    (None, _) => item.index,
+                }
+            };
+            at = at.min(total);
+            if item.manual {
+                let at = at.min(manual_len);
+                self.manual.insert(at, item.track.clone());
+                last = Some((item.anchor.clone(), at));
+            } else {
+                let at = at.max(manual_len);
+                self.tracks.push(item.track.clone());
+                let new = self.tracks.len() - 1;
+                let slot = (self.next_ctx + (at - manual_len)).min(self.order.len());
+                self.order.insert(slot, new);
+                last = Some((item.anchor.clone(), at));
+            }
+        }
     }
 
     /// Moves upcoming item `from` so that it ends up at index `to` of the upcoming list.

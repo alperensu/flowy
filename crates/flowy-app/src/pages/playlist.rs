@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashSet};
 
 use flowy_store::PlaylistEntry;
 use icu_normalizer::ComposingNormalizer;
@@ -104,37 +104,30 @@ fn normalize(value: &str) -> String {
         .join(" ")
 }
 
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
-
+/// Rows that repeat an earlier kept row, by `(provider, id)` or by normalized title plus
+/// primary artist. A row is a duplicate only when it directly matches a kept row; matches are
+/// never chained through rows that were themselves dropped or through a different key.
 pub(super) fn duplicate_positions(entries: &[PlaylistEntry]) -> Vec<i64> {
     let ordered = sorted_entries(entries, PlaylistSort::default());
-    let mut parent: Vec<_> = (0..ordered.len()).collect();
-    let mut ids = HashMap::new();
-    let mut metadata = HashMap::new();
-    for (i, entry) in ordered.iter().enumerate() {
+    let mut ids = HashSet::new();
+    let mut metadata = HashSet::new();
+    let mut duplicates = Vec::new();
+    for entry in ordered {
         let track = &entry.track;
         let title = normalize(&track.title);
         let artist = normalize(&track.artist_line());
-        let by_id = (!track.id.is_empty()).then(|| *ids.entry(track.id.as_str()).or_insert(i));
-        let by_metadata = (!title.is_empty() && !artist.is_empty())
-            .then(|| *metadata.entry((title, artist)).or_insert(i));
-        for previous in [by_id, by_metadata].into_iter().flatten() {
-            let left = root(&mut parent, i);
-            let right = root(&mut parent, previous);
-            parent[left.max(right)] = left.min(right);
+        let by_id = (!track.id.is_empty()).then(|| (track.provider.clone(), track.id.clone()));
+        let by_metadata = (!title.is_empty() && !artist.is_empty()).then_some((title, artist));
+        let seen = by_id.as_ref().is_some_and(|k| ids.contains(k))
+            || by_metadata.as_ref().is_some_and(|k| metadata.contains(k));
+        if seen {
+            duplicates.push(entry.position);
+        } else {
+            ids.extend(by_id);
+            metadata.extend(by_metadata);
         }
     }
-    ordered
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| (parent[i] != i).then_some(e.position))
-        .collect()
+    duplicates
 }
 
 #[cfg(test)]
@@ -196,6 +189,32 @@ mod tests {
             entry(13, "", "Aynı başlık", ""),
             entry(8, "else", "ışık şehir", "Farklı sanatçı"),
         ];
-        assert_eq!(duplicate_positions(&entries), [7, 20]);
+        assert_eq!(duplicate_positions(&entries), [20]);
+    }
+
+    #[test]
+    fn duplicates_are_not_chained_through_different_keys() {
+        // pos 20 shares its id with pos 2 and its title with pos 7; pos 7 must survive.
+        let entries = [
+            entry(2, "ref", "Başka başlık", "Başka sanatçı"),
+            entry(7, "alt", "Ortak", "Kişi"),
+            entry(20, "ref", "Ortak", "Kişi"),
+        ];
+        assert_eq!(duplicate_positions(&entries), [20]);
+        // A dropped row does not register its keys, so later rows only match kept ones.
+        let entries = [
+            entry(1, "a", "Bir", "X"),
+            entry(2, "a", "İki", "Y"),
+            entry(3, "b", "İki", "Y"),
+        ];
+        assert_eq!(duplicate_positions(&entries), [2]);
+    }
+
+    #[test]
+    fn duplicate_ids_respect_the_provider() {
+        let mut other = entry(2, "same", "Farklı", "Kişi");
+        other.track.provider = "local".into();
+        let entries = [entry(1, "same", "Bir", "X"), other];
+        assert!(duplicate_positions(&entries).is_empty());
     }
 }
