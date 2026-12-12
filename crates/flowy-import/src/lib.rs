@@ -14,8 +14,10 @@ pub mod spotify_export;
 mod types;
 
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use flowy_plugin_api::{ErrorKind, ProviderError, ProviderResult, Track};
@@ -93,29 +95,72 @@ pub fn is_rate_limit_message(m: &str) -> bool {
 /// 429 of the job.
 #[derive(Default)]
 struct RateGate {
-    until: std::sync::Mutex<Option<tokio::time::Instant>>,
-    count: std::sync::atomic::AtomicUsize,
+    state: std::sync::Mutex<RateState>,
+}
+
+#[derive(Default)]
+struct RateState {
+    block: Option<RateBlock>,
+    count: usize,
+}
+
+#[derive(Clone, Copy)]
+enum RateBlock {
+    Paused(tokio::time::Instant),
+    Stopped(Option<Duration>),
 }
 
 impl RateGate {
-    async fn wait(&self) {
+    async fn fetch(
+        &self,
+        request: impl Future<Output = spotify::TrackRead>,
+    ) -> Result<spotify::TrackRead, Option<Duration>> {
+        let mut request = pin!(request);
+        let mut started = false;
         loop {
-            let until = *self.until.lock().unwrap_or_else(|e| e.into_inner());
-            match until {
-                Some(t) if t > tokio::time::Instant::now() => tokio::time::sleep_until(t).await,
-                _ => return,
+            let result = poll_fn(|cx| {
+                if started {
+                    return request.as_mut().poll(cx).map(Ok);
+                }
+                // Start under the same lock used to record a 429. Release it
+                // after the first poll so requests can be in flight together.
+                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                match state.block {
+                    Some(block @ RateBlock::Stopped(_)) => return Poll::Ready(Err(block)),
+                    Some(block @ RateBlock::Paused(t)) if t > tokio::time::Instant::now() => {
+                        return Poll::Ready(Err(block));
+                    }
+                    _ => {}
+                }
+                started = true;
+                request.as_mut().poll(cx).map(Ok)
+            })
+            .await;
+            match result {
+                Ok(read) => return Ok(read),
+                Err(RateBlock::Paused(t)) => tokio::time::sleep_until(t).await,
+                Err(RateBlock::Stopped(wait)) => return Err(wait),
             }
         }
     }
 
-    /// Records a 429 (pausing everyone until `now + wait`); returns the job's 429 count.
-    fn limited(&self, wait: Duration) -> usize {
-        let t = tokio::time::Instant::now() + wait;
-        let mut u = self.until.lock().unwrap_or_else(|e| e.into_inner());
-        if u.is_none_or(|old| old < t) {
-            *u = Some(t);
+    /// Records a 429 and returns the job's stop reason if its limit was reached.
+    fn limited(&self, wait: Duration) -> Result<(), Option<Duration>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(RateBlock::Stopped(reason)) = state.block {
+            return Err(reason);
         }
-        self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        state.count += 1;
+        if wait > http::MAX_RETRY_AFTER || state.count >= READ_RATE_LIMIT_STOP {
+            let reason = (wait > http::MAX_RETRY_AFTER).then_some(wait);
+            state.block = Some(RateBlock::Stopped(reason));
+            return Err(reason);
+        }
+        let t = tokio::time::Instant::now() + wait;
+        if !matches!(state.block, Some(RateBlock::Paused(old)) if old >= t) {
+            state.block = Some(RateBlock::Paused(t));
+        }
+        Ok(())
     }
 }
 
@@ -147,16 +192,19 @@ impl Default for ReadConfig {
 
 async fn read_one<F, Fut>(id: String, fetch: F, gate: Arc<RateGate>, cfg: ReadConfig) -> ReadOut
 where
-    F: Fn(String) -> Fut,
+    F: Fn(String) -> Fut + Sync,
     Fut: Future<Output = spotify::TrackRead>,
 {
     use spotify::TrackRead;
     let mut wait = cfg.backoff;
     let mut tries = 0;
     loop {
-        gate.wait().await;
+        let result = match gate.fetch(async { fetch(id.clone()).await }).await {
+            Ok(result) => result,
+            Err(reason) => return ReadOut::Stop(reason),
+        };
         tries += 1;
-        match fetch(id.clone()).await {
+        match result {
             TrackRead::Found(t) => return ReadOut::Read(Some(t)),
             TrackRead::Missing => return ReadOut::Read(None),
             // A page we cannot understand will not change on retry.
@@ -168,12 +216,8 @@ where
             TrackRead::Transient(_) => return ReadOut::Failed,
             TrackRead::RateLimited(after) => {
                 let wait = after.unwrap_or(cfg.rate_wait);
-                // A long requested wait is not sat out inside the import.
-                if wait > http::MAX_RETRY_AFTER {
-                    return ReadOut::Stop(Some(wait));
-                }
-                if gate.limited(wait) >= READ_RATE_LIMIT_STOP {
-                    return ReadOut::Stop(None);
+                if let Err(reason) = gate.limited(wait) {
+                    return ReadOut::Stop(reason);
                 }
                 if tries >= READ_MAX_TRIES {
                     return ReadOut::Failed;
@@ -204,7 +248,7 @@ pub(crate) async fn read_tracks<F, Fut>(
     send: &impl Fn(ImportProgress) -> Result<(), ImportError>,
 ) -> Result<ReadAll, ImportError>
 where
-    F: Fn(String) -> Fut + Clone + Send + 'static,
+    F: Fn(String) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = spotify::TrackRead> + Send + 'static,
 {
     let total = ids.len();
@@ -1138,6 +1182,48 @@ mod tests {
             matches!(&e, ImportError::Network(m) if m.contains("10 dakika")),
             "{e}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_long_retry_after_blocks_other_requests_before_queue_cancellation() {
+        let gate = Arc::new(RateGate::default());
+        let first_request = tokio::sync::Notify::new();
+        let limit_recorded = tokio::sync::Notify::new();
+        let calls = AtomicUsize::new(0);
+        let wait = Duration::from_secs(61);
+
+        let retrying = read_one(
+            "retrying".into(),
+            |_| async {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    first_request.notify_one();
+                    limit_recorded.notified().await;
+                    spotify::TrackRead::Transient(spot_net())
+                } else {
+                    spotify::TrackRead::Missing
+                }
+            },
+            gate.clone(),
+            quick(),
+        );
+        let limiting = async {
+            first_request.notified().await;
+            let result = read_one(
+                "limited".into(),
+                |_| async { spotify::TrackRead::RateLimited(http::retry_after(Some("61"))) },
+                gate,
+                quick(),
+            )
+            .await;
+            limit_recorded.notify_one();
+            result
+        };
+
+        // Let the first worker try to retry without a queue to cancel it.
+        let (retrying, limiting) = tokio::join!(retrying, limiting);
+        assert!(matches!(limiting, ReadOut::Stop(Some(after)) if after == wait));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(retrying, ReadOut::Stop(Some(after)) if after == wait));
     }
 
     #[tokio::test]
