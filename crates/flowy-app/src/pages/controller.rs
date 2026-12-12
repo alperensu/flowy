@@ -19,7 +19,11 @@ use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
-use super::home::{ShelfVm, dedup_recent, home_shelves};
+use super::home::{
+    ArtistSet, GENRES, HomeRaw, MAX_GENRE_SEARCHES, SeedArtist, ShelfVm, TOP_ARTIST_DAYS,
+    TOP_ARTIST_LIMIT, compose_remote, dedup_recent, fetch_artist_pages, fetch_ids, home_shelves,
+    merge_seeds, needs_onboarding, personal_feed, primary_artist, taste_artists, visible_recent,
+};
 use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
     liked_playlist_name, pin_meta_key, sort_from_index,
@@ -45,9 +49,9 @@ use crate::meta::{Meta, guarded};
 use crate::prefs::{ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
-    MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
-    Shelf, StoreJob, TrackRow, keys, warn,
+    AppState, AppWindow, CardItem, DetailState, DialogState, HiddenArtistRow, HomeState,
+    LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem, PaletteState, SearchState,
+    SeedChip, Settings, SettingsState, Shelf, StoreJob, TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -62,6 +66,11 @@ const CARD_PIN: i32 = 100;
 const CARD_RENAME: i32 = 101;
 const CARD_MOVE: i32 = 102;
 const CARD_DELETE: i32 = 103;
+/// Ana sayfa kartı: sanatçıyı ana sayfada gizle ("İlgilenmiyorum").
+const CARD_HIDE_ARTIST: i32 = 104;
+/// İlk açılış seçicisinde gösterilen en çok arama sonucu ve seçilebilecek sanatçı.
+const SEED_RESULTS: usize = 6;
+const SEED_PICK_LIMIT: usize = 10;
 /// Liste seçici: 200 + dizin; 199 yeni liste.
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
@@ -208,8 +217,22 @@ pub struct PagesCtl {
     palette_timer: slint::Timer,
     home_loaded: Option<std::time::Instant>,
     home_loading: bool,
-    /// Son başarılı ana sayfa yanıtı: önbellek tazeyken "Son çalınanlar" yeniden kurulurken kullanılır.
-    home_remote: Vec<flowy_plugin_api::HomeShelf>,
+    /// Son başarılı ana sayfa verisi (ham): gizleme, "Geri al" ve genel liste ayarı ağsız
+    /// yeniden uygulanır; önbellek tazeyken "Son çalınanlar" da bununla yeniden kurulur.
+    home_raw: Option<HomeRaw>,
+    /// Gösterilen "Son çalınanlar" (gizleme süzgecinden önce).
+    home_recent: Vec<Track>,
+    home_hidden: Vec<flowy_store::HiddenArtist>,
+    home_show_generic: bool,
+    /// Ana sayfa dışındayken gizleme/ayar değişti: dönüşte raflar yeniden kurulur.
+    home_dirty: bool,
+    /// Ana sayfa kartı (`tür|kimlik`) → gizlenecek ana sanatçı (kimlik, ad).
+    home_card_artists: HashMap<String, (Option<String>, String)>,
+    /// İlk açılış seçicisi: son sanatçı araması, seçilenler ve arama nesli.
+    seed_results: Vec<flowy_plugin_api::ArtistSummary>,
+    seed_picked: Vec<SeedArtist>,
+    seed_gen: u64,
+    seed_timer: slint::Timer,
     /// Gösterilen "Son çalınanlar" rafının şarkı anahtarları (değişmediyse model yenilenmez).
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
@@ -369,6 +392,49 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Ana sayfanın ham verisini alır: bağlı hesabın rafları ve genel raflar paralel, sonra zevk
+/// profilindeki sanatçıların sayfaları (en çok `FETCH_ARTISTS`, `FETCH_CONCURRENCY`
+/// eşzamanlı). Yalnız hiçbir şey alınamazsa hata döner.
+async fn build_home_raw(
+    yt: std::sync::Arc<flowy_ytmusic::YtMusic>,
+    top: Vec<flowy_store::TopArtist>,
+    seeds: Vec<SeedArtist>,
+    hidden: ArtistSet,
+    has_account: bool,
+) -> flowy_plugin_api::ProviderResult<HomeRaw> {
+    let acc = yt.clone();
+    let account = async move {
+        if has_account {
+            // Oturum hatası `capabilities().library` ile arayüze yansır.
+            acc.personal_home().await.unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    let (account, generic) = tokio::join!(account, yt.generic_home());
+    let (taste, _) = taste_artists(&top, &account, &seeds, &hidden);
+    let pages = fetch_artist_pages(fetch_ids(&taste), |id| {
+        let yt = yt.clone();
+        async move { yt.artist(&id).await }
+    })
+    .await;
+    let feed = personal_feed(&taste, &pages);
+    let generic = match generic {
+        Ok(g) => g,
+        Err(e) if account.is_empty() && pages.is_empty() => return Err(e),
+        Err(e) => {
+            warn(format!("genel ana sayfa rafları alınamadı: {e}"));
+            Vec::new()
+        }
+    };
+    Ok(HomeRaw {
+        account,
+        taste,
+        feed,
+        generic,
+    })
+}
+
 /// Başarılı arama sonucunu depo iş parçacığında dinleme geçmişine göre kişiselleştirir
 /// (ayar kapalıysa dokunmaz), sonra `done` çağrılır. UI iş parçacığı beklemez.
 fn personalized(
@@ -445,7 +511,16 @@ impl PagesCtl {
             palette_timer: slint::Timer::default(),
             home_loaded: None,
             home_loading: false,
-            home_remote: Vec::new(),
+            home_raw: None,
+            home_recent: Vec::new(),
+            home_hidden: Vec::new(),
+            home_show_generic: false,
+            home_dirty: false,
+            home_card_artists: HashMap::new(),
+            seed_results: Vec::new(),
+            seed_picked: Vec::new(),
+            seed_gen: 0,
+            seed_timer: slint::Timer::default(),
             home_recent_keys: Vec::new(),
             detail_cache: VecDeque::new(),
             detail_art_url: String::new(),
@@ -839,7 +914,7 @@ impl PagesCtl {
             return;
         }
         if fresh && !force {
-            // Öneriler taze; yalnız yerel "Son çalınanlar" değişmiş olabilir.
+            // Öneriler taze; yalnız yerel "Son çalınanlar" ya da gizlenenler değişmiş olabilir.
             self.store(|st| {
                 let recent = dedup_recent(
                     st.recent_plays(60)
@@ -848,7 +923,8 @@ impl PagesCtl {
                         .map(|(t, _)| t)
                         .collect(),
                 );
-                post_pages(move |p| p.home_recent_refresh(recent));
+                let hidden = st.hidden_artists().unwrap_or_default();
+                post_pages(move |p| p.home_recent_refresh(recent, hidden));
             });
             return;
         }
@@ -871,6 +947,7 @@ impl PagesCtl {
         {
             ui.global::<HomeState>().set_status(0);
         }
+        let has_account = meta.yt.capabilities().library;
         self.store(move |st| {
             let recent = dedup_recent(
                 st.recent_plays(60)
@@ -879,59 +956,105 @@ impl PagesCtl {
                     .map(|(t, _)| t)
                     .collect(),
             );
+            let top = st
+                .home_top_artists(now_ms(), TOP_ARTIST_DAYS, TOP_ARTIST_LIMIT)
+                .unwrap_or_else(|e| {
+                    warn(format!("en çok dinlenen sanatçılar okunamadı: {e:#}"));
+                    Vec::new()
+                });
+            let hidden = st.hidden_artists().unwrap_or_default();
+            let seeds: Vec<SeedArtist> = st.get(keys::HOME_SEED_ARTISTS).unwrap_or_default();
+            let done: bool = st.get(keys::HOME_ONBOARDING_DONE).unwrap_or(false);
+            let show_generic: bool = st.get(keys::HOME_SHOW_GENERIC).unwrap_or(false);
+            let has_history = !top.is_empty() || !recent.is_empty();
+            if needs_onboarding(has_history, has_account, &seeds, done) {
+                post_pages(move |p| p.home_onboarding(hidden, show_generic));
+                return;
+            }
+            let hidden_set = ArtistSet::from_hidden(&hidden);
             meta.clone().spawn(async move {
                 let yt = meta.yt.clone();
-                let remote = guarded(async move { yt.home().await }).await;
-                post_pages(move |p| p.home_loaded(recent, remote));
+                let raw = guarded(build_home_raw(yt, top, seeds, hidden_set, has_account)).await;
+                post_pages(move |p| p.home_loaded(recent, hidden, show_generic, raw));
             });
         });
     }
 
-    fn home_recent_refresh(&mut self, recent: Vec<Track>) {
+    fn home_recent_refresh(&mut self, recent: Vec<Track>, hidden: Vec<flowy_store::HiddenArtist>) {
         let keys: Vec<String> = recent.iter().map(track_key).collect();
-        if self.home_loading || self.home_loaded.is_none() || keys == self.home_recent_keys {
+        if self.home_loading || self.home_loaded.is_none() {
             return;
         }
-        let remote = self.home_remote.clone();
-        self.render_home(recent, Ok(remote), false);
+        if keys == self.home_recent_keys && hidden == self.home_hidden && !self.home_dirty {
+            return;
+        }
+        self.home_hidden = hidden;
+        self.render_home(recent, false);
     }
 
     fn home_loaded(
         &mut self,
         recent: Vec<Track>,
-        remote: flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::HomeShelf>>,
+        hidden: Vec<flowy_store::HiddenArtist>,
+        show_generic: bool,
+        raw: flowy_plugin_api::ProviderResult<HomeRaw>,
     ) {
         self.home_loading = false;
-        self.render_home(recent, remote, true);
-    }
-
-    /// Rafları kurar. `from_network` yalnız ağdan yeni yanıt geldiğinde doğrudur; yerel
-    /// "Son çalınanlar" tazelemesi önbellekteki yanıtı yeniden kullanır, TTL'yi uzatmaz.
-    fn render_home(
-        &mut self,
-        recent: Vec<Track>,
-        remote: flowy_plugin_api::ProviderResult<Vec<flowy_plugin_api::HomeShelf>>,
-        from_network: bool,
-    ) {
-        self.home_recent_keys = recent.iter().map(track_key).collect();
-        let Some(ui) = self.ui() else { return };
-        let h = ui.global::<HomeState>();
-        let (remote, failed) = match remote {
-            Ok(r) => (r, false),
+        self.home_hidden = hidden;
+        self.home_show_generic = show_generic;
+        let failed = match raw {
+            Ok(r) => {
+                self.home_raw = Some(r);
+                self.home_loaded = Some(std::time::Instant::now());
+                false
+            }
             Err(e) => {
                 warn(format!("ana sayfa alınamadı: {e}"));
-                (Vec::new(), true)
+                true
             }
         };
+        self.render_home(recent, failed);
+    }
+
+    /// Rafları önbellekteki ham veriden kurar (ağ yok). `failed`: son ağ isteği başarısızdı.
+    fn render_home(&mut self, recent: Vec<Track>, failed: bool) {
+        self.home_recent_keys = recent.iter().map(track_key).collect();
+        self.home_recent = recent.clone();
+        self.home_dirty = false;
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        let hidden = ArtistSet::from_hidden(&self.home_hidden);
+        let recent = visible_recent(&recent, &hidden);
+        let remote = self
+            .home_raw
+            .as_ref()
+            .map(|r| compose_remote(r, &hidden, self.home_show_generic))
+            .unwrap_or_default();
         let shelves = home_shelves(&recent, &remote);
-        // Şarkı kartları: rafın şarkı listesi ve dizini.
+        // Şarkı kartları: rafın şarkı listesi ve dizini. Kart → ana sanatçı ("İlgilenmiyorum").
         self.card_tracks.clear();
+        self.home_card_artists.clear();
         let recent_n = recent.len().min(super::home::SHELF_LIMIT);
         let mut shelf_tracks: Vec<Vec<Track>> = Vec::new();
         if !recent.is_empty() {
+            for t in recent.iter().take(recent_n) {
+                let m = flowy_plugin_api::MediaItem::Track(t.clone());
+                if let Some(a) = primary_artist(&m) {
+                    self.home_card_artists
+                        .insert(format!("track|{}", track_key(t)), a);
+                }
+            }
             shelf_tracks.push(recent.into_iter().take(recent_n).collect());
         }
         for s in &remote {
+            for m in s.items.iter().take(super::home::SHELF_LIMIT) {
+                if let Some(a) = primary_artist(m) {
+                    let card = super::media_card(m);
+                    self.home_card_artists
+                        .entry(format!("{}|{}", card.kind, card.id))
+                        .or_insert(a);
+                }
+            }
             let ts: Vec<Track> = s
                 .items
                 .iter()
@@ -956,7 +1079,7 @@ impl PagesCtl {
                 if failed {
                     "Ana sayfa yüklenemedi. İnternet bağlantını kontrol edip yeniden dene."
                 } else {
-                    "Şu an gösterilecek öneri yok."
+                    "Şu an gösterilecek öneri yok. Biraz müzik dinledikçe ana sayfa sana göre dolar."
                 }
                 .into(),
             );
@@ -965,12 +1088,316 @@ impl PagesCtl {
         }
         if failed {
             toast("Öneriler yüklenemedi; yalnız son çalınanlar gösteriliyor");
-        } else if from_network {
-            self.home_loaded = Some(std::time::Instant::now());
-            self.home_remote = remote;
         }
         h.set_shelves(shelves_model(shelves));
         h.set_status(1);
+    }
+
+    /// Gizleme ya da ayar değişti: ana sayfa açıksa raflar önbellekten yeniden kurulur,
+    /// değilse dönüşte kurulur.
+    fn rerender_home(&mut self) {
+        if self.home_loaded.is_none() {
+            return;
+        }
+        if self.route.0 == Page::Home && !self.home_loading {
+            let recent = self.home_recent.clone();
+            self.render_home(recent, false);
+        } else {
+            self.home_dirty = true;
+        }
+    }
+
+    // --- Ana sayfa: ilk açılış seçicisi ---
+
+    fn home_onboarding(&mut self, hidden: Vec<flowy_store::HiddenArtist>, show_generic: bool) {
+        self.home_loading = false;
+        self.home_hidden = hidden;
+        self.home_show_generic = show_generic;
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        h.set_shelves(vec_model(Vec::new()));
+        h.set_finishing(false);
+        self.sync_seed_models();
+        h.set_status(4);
+    }
+
+    fn sync_seed_models(&self) {
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        let chip = |id: &str, name: &str| SeedChip {
+            id: id.into(),
+            name: super::ui_text(name),
+        };
+        h.set_seed_results(vec_model(
+            self.seed_results
+                .iter()
+                .map(|a| chip(&a.id, &a.name))
+                .collect(),
+        ));
+        h.set_seed_picked(vec_model(
+            self.seed_picked
+                .iter()
+                .map(|a| chip(&a.id, &a.name))
+                .collect(),
+        ));
+    }
+
+    fn toggle_genre(&self, i: i32) {
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        let m = h.get_genre_on();
+        let mut v: Vec<bool> = (0..GENRES.len())
+            .map(|k| m.row_data(k).unwrap_or(false))
+            .collect();
+        if let Some(x) = usize::try_from(i).ok().and_then(|i| v.get_mut(i)) {
+            *x = !*x;
+        }
+        h.set_genre_on(vec_model(v));
+    }
+
+    fn selected_genres(&self) -> Vec<String> {
+        let Some(ui) = self.ui() else {
+            return Vec::new();
+        };
+        let m = ui.global::<HomeState>().get_genre_on();
+        GENRES
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| m.row_data(*k).unwrap_or(false))
+            .map(|(_, g)| (*g).to_string())
+            .collect()
+    }
+
+    fn seed_search(&mut self, text: SharedString) {
+        self.seed_gen += 1;
+        let gen_ = self.seed_gen;
+        let q = text.trim().to_string();
+        let Some(ui) = self.ui() else { return };
+        if q.is_empty() {
+            self.seed_timer.stop();
+            self.seed_results.clear();
+            self.sync_seed_models();
+            ui.global::<HomeState>().set_seed_status(0);
+            return;
+        }
+        ui.global::<HomeState>().set_seed_status(1);
+        self.seed_timer
+            .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
+                with_pages(|p| p.fetch_seed_artists(gen_, q.clone()))
+            });
+    }
+
+    fn fetch_seed_artists(&mut self, gen_: u64, q: String) {
+        if gen_ != self.seed_gen {
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            if let Some(ui) = self.ui() {
+                ui.global::<HomeState>().set_seed_status(4);
+            }
+            return;
+        };
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.search_artists(&q).await }).await;
+            post_pages(move |p| {
+                if gen_ != p.seed_gen {
+                    return;
+                }
+                let status = match res {
+                    Ok(v) => {
+                        let picked: HashSet<String> =
+                            p.seed_picked.iter().map(|s| s.id.clone()).collect();
+                        p.seed_results = v
+                            .into_iter()
+                            .filter(|a| !a.id.is_empty() && !picked.contains(&a.id))
+                            .take(SEED_RESULTS)
+                            .collect();
+                        if p.seed_results.is_empty() { 3 } else { 2 }
+                    }
+                    Err(e) => {
+                        warn(format!("sanatçı araması yapılamadı: {e}"));
+                        p.seed_results.clear();
+                        4
+                    }
+                };
+                p.sync_seed_models();
+                if let Some(ui) = p.ui() {
+                    ui.global::<HomeState>().set_seed_status(status);
+                }
+            });
+        });
+    }
+
+    fn pick_seed(&mut self, i: i32) {
+        let Some(i) = usize::try_from(i)
+            .ok()
+            .filter(|i| *i < self.seed_results.len())
+        else {
+            return;
+        };
+        if self.seed_picked.len() >= SEED_PICK_LIMIT {
+            toast("En fazla 10 sanatçı seçebilirsin");
+            return;
+        }
+        let a = self.seed_results.remove(i);
+        if !self.seed_picked.iter().any(|s| s.id == a.id) {
+            self.seed_picked.push(SeedArtist {
+                id: a.id,
+                name: a.name,
+            });
+        }
+        self.sync_seed_models();
+    }
+
+    fn unpick_seed(&mut self, i: i32) {
+        if let Some(i) = usize::try_from(i)
+            .ok()
+            .filter(|i| *i < self.seed_picked.len())
+        {
+            self.seed_picked.remove(i);
+            self.sync_seed_models();
+        }
+    }
+
+    fn finish_onboarding(&mut self) {
+        let genres = self.selected_genres();
+        let picked = self.seed_picked.clone();
+        if genres.is_empty() && picked.is_empty() {
+            toast("Bir tür ya da sanatçı seç; istersen “Geç” de diyebilirsin");
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            toast("Müzik servisi henüz hazır değil");
+            return;
+        };
+        let Some(ui) = self.ui() else { return };
+        let h = ui.global::<HomeState>();
+        if h.get_finishing() {
+            return;
+        }
+        h.set_finishing(true);
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            // Türler sağlayıcıda sanatçı aramasıyla tohum sanatçılara çevrilir (tür başına
+            // bir istek, sırayla). Başarısız tür atlanır.
+            let mut from_genres = Vec::new();
+            for g in genres.iter().take(MAX_GENRE_SEARCHES) {
+                let yt = yt.clone();
+                let q = g.clone();
+                if let Ok(v) = guarded(async move { yt.search_artists(&q).await }).await {
+                    from_genres.push(v);
+                }
+            }
+            let seeds = merge_seeds(&picked, &from_genres);
+            post_pages(move |p| p.onboarding_resolved(seeds, genres));
+        });
+    }
+
+    fn onboarding_resolved(&mut self, seeds: Vec<SeedArtist>, genres: Vec<String>) {
+        if let Some(ui) = self.ui() {
+            ui.global::<HomeState>().set_finishing(false);
+        }
+        if seeds.is_empty() {
+            toast(
+                "Seçimlerin için sanatçı bulunamadı. İnternet bağlantını kontrol edip yeniden dene.",
+            );
+            return;
+        }
+        self.seed_picked.clear();
+        self.seed_results.clear();
+        self.store(move |st| {
+            let entries = [
+                (keys::HOME_SEED_ARTISTS, serde_json::to_value(&seeds)),
+                (keys::HOME_SEED_GENRES, serde_json::to_value(&genres)),
+                (keys::HOME_ONBOARDING_DONE, serde_json::to_value(true)),
+            ];
+            let entries: Vec<(&str, serde_json::Value)> = entries
+                .into_iter()
+                .filter_map(|(k, v)| v.ok().map(|v| (k, v)))
+                .collect();
+            if let Err(e) = st.set_settings(&entries) {
+                warn(format!("ilk açılış seçimleri kaydedilemedi: {e:#}"));
+                toast("Seçimler kaydedilemedi");
+                return;
+            }
+            post_pages(|p| p.load_home(true));
+        });
+    }
+
+    fn skip_onboarding(&mut self) {
+        self.store(|st| {
+            if let Err(e) = st.set(keys::HOME_ONBOARDING_DONE, &true) {
+                warn(format!("ilk açılış seçimi kaydedilemedi: {e:#}"));
+            }
+            post_pages(|p| p.load_home(true));
+        });
+    }
+
+    // --- Ana sayfa: gizlenen sanatçılar ---
+
+    fn hide_card_artist(&mut self, card: &CardItem) {
+        let key = format!("{}|{}", card.kind, card.id);
+        let Some((id, name)) = self.home_card_artists.get(&key).cloned() else {
+            return;
+        };
+        self.store(move |st| match st.hide_artist(id.as_deref(), &name) {
+            Ok(Some(row)) => post_pages(move |p| p.artist_hidden(row)),
+            Ok(None) => {}
+            Err(e) => {
+                warn(format!("sanatçı gizlenemedi: {e:#}"));
+                toast("Sanatçı gizlenemedi");
+            }
+        });
+    }
+
+    fn artist_hidden(&mut self, row: flowy_store::HiddenArtist) {
+        self.home_hidden.retain(|h| h.key != row.key);
+        self.home_hidden.insert(0, row.clone());
+        self.rerender_home();
+        self.load_hidden_artists();
+        let key = row.key.clone();
+        let text = format!(
+            "“{}” ana sayfada gösterilmeyecek",
+            super::safe_text(&row.name, 60)
+        );
+        with_shell(|sh| {
+            sh.show_undo_toast(&text, move || {
+                // Bildirim Shell ödünç alınmışken çalışır; geri alma sonraki turda.
+                post_pages(move |p| p.unhide_artist(key));
+            })
+        });
+    }
+
+    fn unhide_artist(&mut self, key: String) {
+        self.store(move |st| match st.unhide_artist(&key) {
+            Ok(_) => post_pages(move |p| {
+                p.home_hidden.retain(|h| h.key != key);
+                p.rerender_home();
+                p.load_hidden_artists();
+            }),
+            Err(e) => {
+                warn(format!("gizleme kaldırılamadı: {e:#}"));
+                toast("Gizleme kaldırılamadı");
+            }
+        });
+    }
+
+    fn load_hidden_artists(&self) {
+        self.store(|st| {
+            let rows = st.hidden_artists().unwrap_or_default();
+            post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                ui.global::<SettingsState>().set_hidden_artists(vec_model(
+                    rows.iter()
+                        .map(|h| HiddenArtistRow {
+                            key: h.key.as_str().into(),
+                            name: super::ui_text(&h.name),
+                        })
+                        .collect(),
+                ));
+            });
+        });
     }
 
     // --- Arama ---
@@ -2056,8 +2483,20 @@ impl PagesCtl {
             "album" | "artist" if card.pinned => {
                 vec![e("Sabitlemeyi kaldır", CARD_PIN, "pin-off", 0)]
             }
-            _ => return,
+            _ => Vec::new(),
         };
+        let mut entries = entries;
+        if self.route.0 == Page::Home
+            && matches!(card.kind.as_str(), "track" | "album" | "artist")
+            && self
+                .home_card_artists
+                .contains_key(&format!("{}|{}", card.kind, card.id))
+        {
+            entries.push(e("İlgilenmiyorum", CARD_HIDE_ARTIST, "x", 1));
+        }
+        if entries.is_empty() {
+            return;
+        }
         let title = card.title.to_string();
         self.open_menu(MenuCtx::Card(card), title, entries, x, y);
     }
@@ -2190,6 +2629,7 @@ impl PagesCtl {
             .then(|| id.parse().ok())
             .flatten();
         match action {
+            CARD_HIDE_ARTIST => self.hide_card_artist(&card),
             CARD_PIN => {
                 let kind = match card.kind.as_str() {
                     "local" => PinKind::Playlist,
@@ -2666,6 +3106,7 @@ impl PagesCtl {
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let stats = st.stats_enabled();
+            let home_generic: bool = st.get(keys::HOME_SHOW_GENERIC).unwrap_or(false);
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 let s = ui.global::<SettingsState>();
@@ -2676,9 +3117,11 @@ impl PagesCtl {
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
                 s.set_stats(stats);
+                s.set_home_generic(home_generic);
                 s.set_version(env!("CARGO_PKG_VERSION").into());
             });
         });
+        self.load_hidden_artists();
     }
 
     /// Hazır ayarı uygular: alt ayarları yazar ve kaydeder. Pencere zemini değiştiyse yeniden
@@ -2975,13 +3418,20 @@ fn wire(ui: &AppWindow) {
     });
     pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
 
-    ui.global::<HomeState>().on_retry(|| {
+    let h = ui.global::<HomeState>();
+    h.on_retry(|| {
         with_pages(|p| {
             if !p.retry_core() {
                 p.load_home(true);
             }
         })
     });
+    h.on_toggle_genre(|i| with_pages(|p| p.toggle_genre(i)));
+    h.on_seed_search(|t| with_pages(|p| p.seed_search(t)));
+    h.on_pick_seed(|i| with_pages(|p| p.pick_seed(i)));
+    h.on_unpick_seed(|i| with_pages(|p| p.unpick_seed(i)));
+    h.on_finish_onboarding(|| with_pages(|p| p.finish_onboarding()));
+    h.on_skip_onboarding(|| with_pages(|p| p.skip_onboarding()));
 
     let s = ui.global::<SearchState>();
     s.on_edited(|t| with_pages(|p| p.search_edited(t)));
@@ -3250,6 +3700,17 @@ fn wire(ui: &AppWindow) {
             p.persist(flowy_core::SEARCH_PERSONALIZE_KEY, on);
         })
     });
+    st.on_set_home_generic(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_home_generic(on);
+            }
+            p.persist(keys::HOME_SHOW_GENERIC, on);
+            p.home_show_generic = on;
+            p.rerender_home();
+        })
+    });
+    st.on_unhide_artist(|key| with_pages(|p| p.unhide_artist(key.to_string())));
     st.on_set_sleep(|i| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

@@ -63,6 +63,15 @@ pub mod keys {
     /// `u32` yüzde: 2, 5, 10 (ses kaydırıcısında ok tuşu adımı).
     pub const VOLUME_STEP: &str = "player.volume_step";
 
+    /// `bool`, varsayılan kapalı: ana sayfada genel (bölge) raflar süzülmeden gösterilir.
+    pub const HOME_SHOW_GENERIC: &str = "home.show_generic";
+    /// `Vec<pages::home::SeedArtist>`: ilk açılışta seçilen ya da türlerden bulunan sanatçılar.
+    pub const HOME_SEED_ARTISTS: &str = "home.seed_artists";
+    /// `Vec<String>`: ilk açılışta seçilen türler (`pages::home::GENRES`).
+    pub const HOME_SEED_GENRES: &str = "home.seed_genres";
+    /// `bool`: ilk açılış seçicisi tamamlandı ya da geçildi.
+    pub const HOME_ONBOARDING_DONE: &str = "home.onboarding_done";
+
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
     pub const RESETTABLE: &[&str] = &[
@@ -82,6 +91,7 @@ pub mod keys {
         RESTORE_QUEUE,
         PAUSE_ON_MUTE,
         VOLUME_STEP,
+        HOME_SHOW_GENERIC,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,

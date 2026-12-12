@@ -217,11 +217,37 @@ export global Pages {
     callback card-menu(CardItem, length, length);
 }
 
+// İlk açılış seçicisinde bir sanatçı (arama sonucu ya da seçilen).
+export struct SeedChip {
+    id: string,
+    name: string,
+}
+
+// Ayarlar → Gizlenen sanatçılar satırı.
+export struct HiddenArtistRow {
+    key: string,
+    name: string,
+}
+
 export global HomeState {
     in-out property <[Shelf]> shelves;
+    // 0 yükleniyor, 1 raflar, 2 hata, 3 boş, 4 ilk açılış seçicisi
     in-out property <int> status: 0;
     in-out property <string> message;
     callback retry();
+    // İlk açılış seçicisi: türler (`home::GENRES` sırası) ve seçili olanlar.
+    in-out property <[bool]> genre-on: [false, false, false, false, false, false, false, false, false, false, false, false];
+    in-out property <[SeedChip]> seed-results;
+    in-out property <[SeedChip]> seed-picked;
+    // Sanatçı araması: 0 boş, 1 aranıyor, 2 sonuç, 3 sonuç yok, 4 hata
+    in-out property <int> seed-status: 0;
+    in-out property <bool> finishing;
+    callback toggle-genre(int);
+    callback seed-search(string);
+    callback pick-seed(int);
+    callback unpick-seed(int);
+    callback finish-onboarding();
+    callback skip-onboarding();
 }
 
 export global SearchState {
@@ -459,6 +485,11 @@ export global SettingsState {
     callback restart();
     callback set-private(bool);
     callback set-search-personalize(bool);
+    // Ana sayfa: genel (bölge) rafları süzülmeden göster; gizlenen sanatçılar.
+    in-out property <bool> home-generic: false;
+    in-out property <[HiddenArtistRow]> hidden-artists;
+    callback set-home-generic(bool);
+    callback unhide-artist(string);
     callback set-sleep(int);
     callback clear-cache();
     callback clear-history();

@@ -978,6 +978,44 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-search-personalize(v); }
                         }
                     }
+                    if SettingsState.shown("home-generic", 5): Row {
+                        sid: "home-generic";
+                        eyebrow: root.eyebrow(5);
+                        label: "Ana sayfada genel listeleri göster";
+                        hint: "Kapalıyken yeni çıkanlar ve bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir.";
+                        Toggle {
+                            label: "Ana sayfada genel listeleri göster";
+                            on: SettingsState.home-generic;
+                            toggled(v) => { SettingsState.set-home-generic(v); }
+                        }
+                    }
+                    if SettingsState.shown("home-hidden", 5): Row {
+                        sid: "home-hidden";
+                        eyebrow: root.eyebrow(5);
+                        label: "Gizlenen sanatçılar";
+                        hint: SettingsState.hidden-artists.length == 0
+                            ? "Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin."
+                            : "Bu sanatçılar ana sayfada gösterilmez. Kaldırınca yeniden önerilebilirler.";
+                        if SettingsState.hidden-artists.length > 0: VerticalLayout {
+                            spacing: Theme.sp-4;
+                            for h in SettingsState.hidden-artists: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                alignment: end;
+                                Text {
+                                    text: h.name;
+                                    max-width: 220px;
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                PillButton {
+                                    text: "Kaldır";
+                                    clicked => { SettingsState.unhide-artist(h.key); }
+                                }
+                            }
+                        }
+                    }
                     if SettingsState.shown("stats", 5): Row {
                         sid: "stats";
                         eyebrow: root.eyebrow(5);

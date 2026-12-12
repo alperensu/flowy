@@ -197,7 +197,7 @@ fn account_artists(account: &[HomeShelf]) -> Vec<TasteArtist> {
         }
     }
     // Kararlı sıralama: eşit sayıda ilk görülen önde.
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|c| std::cmp::Reverse(c.1));
     counts.into_iter().map(|(a, _)| a).collect()
 }
 
@@ -318,13 +318,13 @@ pub fn personal_feed(taste: &[TasteArtist], pages: &[Artist]) -> PersonalFeed {
                 })
                 .collect();
             // En yeni önce; yılı olmayanlar sona (sıra korunur).
-            v.sort_by(|a, b| b.year.unwrap_or(0).cmp(&a.year.unwrap_or(0)));
+            v.sort_by_key(|a| std::cmp::Reverse(a.year.unwrap_or(0)));
             v.truncate(RELEASES_PER_ARTIST);
             v
         })
         .collect();
     let mut new_releases = round_robin(&mut per_artist, |a| a.id.clone());
-    new_releases.sort_by(|a, b| b.year.unwrap_or(0).cmp(&a.year.unwrap_or(0)));
+    new_releases.sort_by_key(|a| std::cmp::Reverse(a.year.unwrap_or(0)));
 
     let mut related: Vec<Vec<ArtistSummary>> = pages
         .iter()
@@ -938,6 +938,23 @@ mod tests {
         assert_eq!(got, ["id0", "id1", "id2", "id4", "id6"]);
         assert!(peak.load(Ordering::SeqCst) <= FETCH_CONCURRENCY);
         assert!(peak.load(Ordering::SeqCst) > 1);
+    }
+
+    #[test]
+    fn ui_matches_rust_lists_and_settings_are_searchable() {
+        let home = include_str!("../../ui/pages/home.slint");
+        for g in GENRES {
+            assert!(home.contains(&format!("\"{g}\"")), "{g}");
+        }
+        let settings = include_str!("../../ui/pages/settings.slint");
+        for id in ["home-generic", "home-hidden"] {
+            assert!(settings.contains(&format!("sid: \"{id}\"")), "{id}");
+            assert!(crate::prefs::ENTRIES.iter().any(|e| e.id == id), "{id}");
+        }
+        let ids = |q: &str| -> Vec<&str> { crate::prefs::search(q).iter().map(|e| e.id).collect() };
+        assert!(ids("genel listeler").contains(&"home-generic"));
+        assert!(ids("ilgilenmiyorum").contains(&"home-hidden"));
+        assert!(crate::keys::RESETTABLE.contains(&crate::keys::HOME_SHOW_GENERIC));
     }
 
     #[test]

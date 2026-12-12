@@ -1,7 +1,135 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { HomeState } from "../state.slint";
-import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle } from "../components/page_parts.slint";
+import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
+import { PillButton } from "../components/buttons.slint";
+
+// İlk açılış seçicisinde bir tür satırı (dört çip). `base`: satırın ilk tür dizini.
+component GenreRow inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <int> base;
+    spacing: Theme.sp-8;
+    alignment: start;
+    for g[i] in root.names: Chip {
+        text: g;
+        selected: HomeState.genre-on[root.base + i];
+        clicked => { HomeState.toggle-genre(root.base + i); }
+    }
+}
+
+// İlk açılış: geçmiş ve bağlı hesap yokken tür ve sanatçı seçimi.
+component Onboarding inherits VerticalLayout {
+    spacing: Theme.sp-16;
+    alignment: start;
+
+    VerticalLayout {
+        spacing: Theme.sp-4;
+        SectionTitle {
+            text: "Neler dinlemeyi seversin?";
+        }
+        Text {
+            text: "Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Dinledikçe kendi geçmişin devralır.";
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+
+    // Türler (`home::GENRES` ile aynı sıra).
+    VerticalLayout {
+        spacing: Theme.sp-8;
+        GenreRow {
+            base: 0;
+            names: ["Türkçe rap", "Türkçe pop", "Türk rock", "Arabesk"];
+        }
+        GenreRow {
+            base: 4;
+            names: ["Anadolu rock", "Elektronik", "Yabancı pop", "Yabancı rap"];
+        }
+        GenreRow {
+            base: 8;
+            names: ["Lo-fi", "Caz", "Klasik", "Metal"];
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.sp-8;
+        padding-top: Theme.sp-8;
+        Text {
+            text: "Sevdiğin sanatçılar";
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        HorizontalLayout {
+            alignment: start;
+            TextField {
+                width: 420px;
+                icon: @image-url("../icons/search.svg");
+                placeholder: "Sanatçı ara";
+                edited(t) => { HomeState.seed-search(t); }
+                accepted(t) => { HomeState.seed-search(t); }
+            }
+        }
+        if HomeState.seed-status == 1: Text {
+            text: "Aranıyor…";
+            font-size: Theme.fs-13;
+            color: Theme.text-3;
+        }
+        if HomeState.seed-status == 3: Text {
+            text: "Bu adla sanatçı bulunamadı.";
+            font-size: Theme.fs-13;
+            color: Theme.text-3;
+        }
+        if HomeState.seed-status == 4: Text {
+            text: "Arama yapılamadı. İnternet bağlantını kontrol et.";
+            font-size: Theme.fs-13;
+            color: Theme.text-3;
+        }
+        if HomeState.seed-status == 2: Rectangle {
+            height: 32px;
+            clip: true;
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                for a[i] in HomeState.seed-results: Chip {
+                    text: "+ " + a.name;
+                    clicked => { HomeState.pick-seed(i); }
+                }
+            }
+        }
+        if HomeState.seed-picked.length > 0: Rectangle {
+            height: 32px;
+            clip: true;
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                for a[i] in HomeState.seed-picked: Chip {
+                    text: a.name + "  ×";
+                    selected: true;
+                    clicked => { HomeState.unpick-seed(i); }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.sp-8;
+        alignment: start;
+        padding-top: Theme.sp-8;
+        ActionButton {
+            primary: true;
+            text: HomeState.finishing ? "Hazırlanıyor…" : "Devam et";
+            icon: @image-url("../icons/music.svg");
+            enabled: !HomeState.finishing;
+            clicked => { HomeState.finish-onboarding(); }
+        }
+        PillButton {
+            text: "Geç";
+            clicked => { HomeState.skip-onboarding(); }
+        }
+    }
+}
 
 // Ana sayfa: raflar (dikeyde sanal liste, her raf yatay kaydırmalı).
 export component HomePage inherits Rectangle {
@@ -52,6 +180,14 @@ export component HomePage inherits Rectangle {
             body: HomeState.message;
             action: "Yeniden dene";
             act => { HomeState.retry(); }
+        }
+
+        if HomeState.status == 4: ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-bottom: Theme.sp-24;
+                Onboarding { }
+            }
         }
 
         if HomeState.status == 1: ListView {

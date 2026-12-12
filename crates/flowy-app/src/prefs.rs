@@ -405,6 +405,18 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Aramayı kişiselleştir",
         "kişiselleştirme öneri",
     ),
+    e(
+        "home-generic",
+        5,
+        "Ana sayfada genel listeleri göster",
+        "ana sayfa öneri yeni çıkan albümler türkiye listeleri bölge süzgeç kişisel",
+    ),
+    e(
+        "home-hidden",
+        5,
+        "Gizlenen sanatçılar",
+        "ana sayfa ilgilenmiyorum gizle engelle sanatçı öneri",
+    ),
     e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",
