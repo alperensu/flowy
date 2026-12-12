@@ -1,7 +1,10 @@
 fn main() {
     slint_build::compile_with_config(
         "ui/app.slint",
-        slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()),
+        // Hata ayıklama kurulumunda öğe sorgulama (başsız arayüz testleri) için hata ayıklama bilgisi.
+        slint_build::CompilerConfiguration::new()
+            .with_style("fluent-dark".into())
+            .with_debug_info(std::env::var("PROFILE").as_deref() != Ok("release")),
     )
     .expect("Slint arayüzü derlenemedi");
 

@@ -1,7 +1,14 @@
 import { Theme } from "../theme.slint";
 
+// Açık modal var mı (palet, menü, iletişim kutusu, aktarma, hesap kitaplığı). Kökte (app.slint)
+// yazılır. Modal açıkken Boşluk odaktaki düğmeyi çalıştırır; kapalıyken kökteki çal/duraklat
+// kısayoluna geçer.
+export global ModalState {
+    in-out property <bool> open;
+}
+
 // Klavye odağı. Etkileşimli bileşenin SON çocuğu olarak konur (halka üstte çizilsin diye) ve
-// bileşeni kaplar. Tab/Shift+Tab ile odaklanır; Enter ve Space `activate`, Menü tuşu ve
+// bileşeni kaplar. Tab/Shift+Tab ile odaklanır; Enter `activate` (Space yalnız modal açıkken; aksi halde kökte çal/duraklat olur), Menü tuşu ve
 // Shift+F10 `menu`, yukarı/aşağı ok `step(-1 | 1)` çağırır (`arrows` açıksa). Fareyle tıklamak
 // odağı çalmaz (metin kutusundaki odak korunur); halka yalnız klavye odağında görünür.
 export component KeyFocus inherits FocusScope {
@@ -17,9 +24,14 @@ export component KeyFocus inherits FocusScope {
 
     focus-on-click: false;
     key-pressed(e) => {
-        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || e.text == " ") {
+        if !e.modifiers.alt && !e.modifiers.control && (e.text == Key.Return || (e.text == " " && ModalState.open)) {
             root.activate();
             return accept;
+        }
+        // Modal dışında Boşluk düğmeyi çalıştırmaz: üst öğeye (kök kısayol alanı) geçer, orada
+        // çal/duraklat olur. Düğmeler Enter ile çalışır.
+        if e.text == " " && !ModalState.open {
+            return reject;
         }
         if root.has-menu && (e.text == Key.Menu || (e.modifiers.shift && e.text == Key.F10)) {
             root.menu();
