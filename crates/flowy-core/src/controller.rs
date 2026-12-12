@@ -1620,6 +1620,8 @@ impl Controller {
             || self.buffering
             || self.state != PlaybackState::Playing
             || self.sleep.is_end_of_track()
+            // "URL only" (the "Pil dostu" preset) means no audio bytes ahead of time.
+            || self.preload_mode == PreloadMode::UrlOnly
         {
             return;
         }
@@ -2373,6 +2375,11 @@ impl Controller {
                     && let Some(stream) = pick_stream(streams)
                 {
                     self.set_online();
+                    if self.preload_mode == PreloadMode::UrlOnly {
+                        // The mode changed while the URL was resolving: keep the URL, skip the bytes.
+                        self.memo_put(&track, stream);
+                        return;
+                    }
                     let key = self.cache_key(&track, &stream);
                     self.memo_put(&track, stream.clone());
                     self.sink.send(PlayerCommand::Prefetch { stream, key });

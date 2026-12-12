@@ -252,6 +252,20 @@ fn prefetch_mode_next2_and_off() {
 }
 
 #[test]
+fn url_only_preload_mode_does_not_prefetch_audio() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetPreload(flowy_core::PreloadMode::UrlOnly));
+    r.play(&["a", "b", "c"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::LoadCached { .. }));
+    r.playing_until(8000);
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(r.prefetches().is_empty());
+    assert_eq!(r.audio.calls_for("b"), 0);
+}
+
+#[test]
 fn offline_skips_uncached_tracks_to_the_next_cached_one() {
     let r = rig();
     r.cache_track("z", &[3u8; 2000]);
