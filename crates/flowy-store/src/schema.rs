@@ -153,6 +153,20 @@ const MIGRATIONS: &[&str] = &[
         FOREIGN KEY (kind, id) REFERENCES download_collections(kind, id) ON DELETE CASCADE
     );
     ",
+    // 4: offline scrobble queue (ListenBrainz / Last.fm), see scrobble_queue.rs.
+    "
+    CREATE TABLE scrobble_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        account TEXT NOT NULL DEFAULT '',
+        payload TEXT NOT NULL,
+        listened_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX scrobble_queue_due ON scrobble_queue(provider, account, next_attempt_at, listened_at);
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
@@ -161,7 +175,7 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         anyhow::bail!("veritabanı daha yeni bir Flowy sürümüne ait");
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i + 1)?;
         tx.commit()?;

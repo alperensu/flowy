@@ -8,6 +8,7 @@ mod images;
 mod library;
 mod listening;
 mod schema;
+mod scrobble_queue;
 mod settings;
 mod stats;
 mod taste;
@@ -24,6 +25,7 @@ pub use listening::{
     COUNTED_LISTEN_MS, EndedReason, ImportStats, ListenArtist, ListenEvent, MIN_LISTEN_MS,
     RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET, local_utc_offset_min, unix_now_ms,
 };
+pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use stats::{
     AlbumStat, ArtistStat, Comparison, DayStat, FirstListen, ListeningStats, LocalDate,
     MonthSummary, PersonalityKind, PersonalityLabel, RangeAlign, RepeatDay, StatsPreset,
@@ -92,6 +94,21 @@ impl Store {
             taste_flight: Arc::default(),
             persistent,
         })
+    }
+
+    /// Opens a second, independent connection to the same database file (same clock), so
+    /// a background thread does not share this handle's mutex. `None` for in-memory
+    /// databases (callers then fall back to `clone()`).
+    pub fn reopen(&self) -> Option<Store> {
+        let path = self.conn().path().map(str::to_string)?;
+        if path.is_empty() {
+            return None;
+        }
+        let conn = Connection::open(&path).ok()?;
+        conn.pragma_update(None, "journal_mode", "WAL").ok()?;
+        Self::init(conn, true)
+            .ok()
+            .map(|s| s.with_clock(self.clock.clone()))
     }
 
     /// Replaces the clock (used for TTLs and timestamps).

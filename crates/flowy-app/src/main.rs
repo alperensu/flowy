@@ -341,13 +341,17 @@ fn start_core(
             *CORE_DONE.lock().unwrap_or_else(|p| p.into_inner()) = Some(done_rx);
             // Olay pompası: her olay UI iş parçacığında uygulanır. Olay döngüsü bittiyse
             // (kapanış) olaylar atılır, çekirdek kapanana kadar kanal boşaltılır.
+            // İsteğe bağlı entegrasyonlar (scrobble, Discord): ayarlarla kapalı gelir.
+            let integrations = flowy_integrations::Integrations::start(store.clone());
             while let Ok(ev) = events.recv() {
+                integrations.feed(&ev);
                 let _ = slint::invoke_from_event_loop(move || {
                     #[cfg(windows)]
                     system::apply(&ev);
                     with_shell(|sh| sh.apply(ev));
                 });
             }
+            drop(integrations);
             drop(done_tx);
         });
 }

@@ -1,0 +1,32 @@
+[package]
+name = "flowy-integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "İsteğe bağlı entegrasyonlar: ListenBrainz, Last.fm scrobble ve Discord Rich Presence"
+
+[dependencies]
+crossbeam-channel.workspace = true
+flowy-audio = { path = "../flowy-audio" }
+flowy-core = { path = "../flowy-core" }
+flowy-plugin-api = { path = "../flowy-plugin-api" }
+flowy-store = { path = "../flowy-store" }
+keyring.workspace = true
+md-5 = "0.10"
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# OS keyring backends (tokens live only there); same set as flowy-ytmusic.
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }

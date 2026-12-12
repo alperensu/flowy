@@ -18,7 +18,7 @@ pub use controller::{
 };
 pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
 pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
-pub use listen::ListenClock;
+pub use listen::{LISTEN_COMPLETE_MS, ListenClock, listen_complete};
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,

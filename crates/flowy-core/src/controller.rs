@@ -40,8 +40,6 @@ const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 /// "Prev" restarts the current track when it is past this position.
 const PREV_RESTART_MS: u64 = 3000;
-/// History counts after this much listening, or half of the track.
-const HISTORY_MS: u64 = 30_000;
 /// Position jumps bigger than this (seeks) do not count as listening.
 const MAX_LISTEN_STEP_MS: u64 = 3000;
 /// Stop skipping unplayable tracks after this many in a row.
@@ -1405,10 +1403,7 @@ impl Controller {
         if self.recorded || self.private_session || self.preview.is_some() {
             return;
         }
-        let half = self
-            .duration_ms
-            .is_some_and(|d| d > 0 && self.listened_ms * 2 >= d);
-        if self.listened_ms >= HISTORY_MS || half {
+        if crate::listen::listen_complete(self.listened_ms, self.duration_ms) {
             if let Some(t) = self.queue.current() {
                 let _ = self.store.record_play(t, now_unix());
             }
