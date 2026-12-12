@@ -1032,3 +1032,66 @@ fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
     );
     stop.store(true, Ordering::SeqCst);
 }
+
+#[test]
+fn a_repair_in_flight_is_held_and_restarts_on_release() {
+    let r = rig();
+    r.cache_track("p", &[3u8; 2000]);
+    let t = track("p");
+    r.handle.send(AppCommand::DownloadTrack(t.clone()));
+    wait_state(&r, "p", DownloadState::Done);
+    let old = std::fs::read(cached_path(&r, "p")).unwrap();
+
+    let fresh = mp4(vec![7u8; 5 * CHUNK as usize / 2]);
+    let gate = Arc::new(AtomicBool::new(true));
+    let (base, stop) = serve(fresh.clone(), gate.clone());
+    r.audio.results.lock().unwrap().insert(
+        "p".into(),
+        Ok(vec![local_stream(&base, "p", fresh.len(), 128_000)]),
+    );
+    r.play(&["p"]);
+    r.sink
+        .wait_for("disk load of p", |c| is_cached_load(c, "p"));
+    std::thread::sleep(Duration::from_millis(100));
+    r.player
+        .send(PlayerEvent::Error("decode failed".into()))
+        .unwrap();
+    // Played from the network meanwhile; the repair download waits at the gate.
+    r.sink.wait_for(
+        "network load of p",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.contains("/p.")),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        std::fs::read(cached_path(&r, "p")).unwrap(),
+        old,
+        "original kept"
+    );
+    assert_eq!(
+        r.store.download_get("fake", "p").unwrap().state,
+        DownloadState::Done
+    );
+
+    // Game mode holds downloads while the repair request hangs: the copy is dropped before
+    // it completes (a later chunk sees the stop) and the old file stays untouched.
+    r.handle.send(AppCommand::HoldDownloads(true));
+    std::thread::sleep(Duration::from_millis(100));
+    gate.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        std::fs::read(cached_path(&r, "p")).unwrap(),
+        old,
+        "a held repair must not replace the file"
+    );
+    // Release: the repair starts over and the checked copy replaces the file.
+    r.handle.send(AppCommand::HoldDownloads(false));
+    let end = Instant::now() + Duration::from_secs(15);
+    while std::fs::read(cached_path(&r, "p")).ok().as_deref() != Some(&fresh[..]) {
+        assert!(
+            Instant::now() < end,
+            "the held repair never restarted after the release"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    stop.store(true, Ordering::SeqCst);
+}

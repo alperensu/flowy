@@ -18,6 +18,26 @@ use flowy_core::PreloadMode;
 pub const DEBOUNCE: Duration = Duration::from_secs(3);
 /// Mod etkinken oyunun ön plan değişmeden kapanmasını yakalamak için yeniden değerlendirme.
 pub const ACTIVE_RECHECK: Duration = Duration::from_secs(30);
+/// Oyun henüz algılanmamışken (Flowy odakta değil, ön planda başka pencere var) pencere
+/// boyutu değişip tam ekrana geçen oyunu yakalamak için en sık yeniden değerlendirme.
+pub const IDLE_RECHECK: Duration = Duration::from_secs(5);
+
+/// Yeniden değerlendirme zamanlayıcısının aralığı; `None` ise zamanlayıcı çalışmaz (yoklama
+/// yok: ön pencere yokken, Flowy odaktayken ya da mod kapalıyken hiçbir şey kurulmaz).
+pub fn recheck_interval(
+    mode: Mode,
+    engaged_or_detected: bool,
+    flowy_focused: bool,
+    has_foreground: bool,
+) -> Option<Duration> {
+    if mode == Mode::Off {
+        return None;
+    }
+    if engaged_or_detected {
+        return Some(ACTIVE_RECHECK);
+    }
+    (has_foreground && !flowy_focused).then_some(IDLE_RECHECK)
+}
 
 /// Ayar anahtarları.
 pub mod keys {
@@ -567,6 +587,24 @@ pub fn init_config(cfg: Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recheck_runs_only_while_a_foreign_window_may_turn_into_a_game() {
+        let idle = |mode, focused, fg| recheck_interval(mode, false, focused, fg);
+        // Odak değişmeden tam ekrana geçen oyun için seyrek yeniden değerlendirme.
+        assert_eq!(idle(Mode::Auto, false, true), Some(IDLE_RECHECK));
+        assert!(IDLE_RECHECK >= Duration::from_secs(5));
+        // Flowy odaktayken, ön pencere yokken ya da mod kapalıyken zamanlayıcı yok.
+        assert_eq!(idle(Mode::Auto, true, true), None);
+        assert_eq!(idle(Mode::Auto, false, false), None);
+        assert_eq!(idle(Mode::Off, false, true), None);
+        // Etkin ya da algılanmış oyunda eski 30 sn.
+        assert_eq!(
+            recheck_interval(Mode::Auto, true, false, true),
+            Some(ACTIVE_RECHECK)
+        );
+        assert_eq!(recheck_interval(Mode::Off, true, false, true), None);
+    }
 
     const MON: Rect = Rect {
         left: 0,

@@ -1059,6 +1059,11 @@ impl Shell {
     /// Kapak katmanını çevirir (player_bar.slint iki katman). Önceki geçiş sürerken gelen kapak o
     /// geçiş bitince uygulanır; arada yalnız en son kapak tutulur. Vurgu kapakla aynı anda verilir.
     fn show_cover(&mut self, key: String, img: Image, accent: (u8, u8, u8)) {
+        if self.quiet {
+            // Oyun modu: görsel uygulanmaz, yalnız en son kapak tutulur (çıkışta `flush_pending`).
+            self.cover_pending = Some((key, img, accent));
+            return;
+        }
         if let Some(at) = self.cover_flip_at {
             let elapsed = at.elapsed();
             if elapsed < bg_fade() {
@@ -1093,6 +1098,11 @@ impl Shell {
     /// o geçiş bitince uygulanır; arada yalnız en son görüntü tutulur. Böylece yarı görünür bir
     /// katmanın içeriği hiç birden değişmez.
     fn show_background(&mut self, key: String, img: Image) {
+        if self.quiet {
+            // Oyun modu: zemin uygulanmaz, yalnız en sonuncusu tutulur (çıkışta `flush_pending`).
+            self.bg_pending = Some((key, img));
+            return;
+        }
         if let Some(at) = self.bg_flip_at {
             let elapsed = at.elapsed();
             if elapsed < bg_fade() {

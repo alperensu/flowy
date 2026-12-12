@@ -666,6 +666,7 @@ impl RangeReader {
         let deadline = std::time::Instant::now() + self.wait;
         let cache = self.cache.clone();
         std::thread::spawn(move || {
+            crate::realtime::raise_producer_thread();
             let start = idx * CHUNK;
             let end = (start + CHUNK - 1).min(len - 1);
             let r = shared.fetch(start, end, deadline).map(|f| f.data);

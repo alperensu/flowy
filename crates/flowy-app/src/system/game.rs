@@ -1,25 +1,25 @@
-//! Oyun modu algılayıcısı (Windows). Yoklama döngüsü yok: ön plan penceresi değişince
+//! Oyun modu algılayıcısı (Windows). Ön plan olayı tabanlı (yoğun yoklama yok): ön plan penceresi değişince
 //! (`SetWinEventHook(EVENT_SYSTEM_FOREGROUND)`, süreç dışı, UI iş parçacığının ileti
 //! döngüsünde), ekran ayarı değişince (`WM_DISPLAYCHANGE`, shell.rs) ve yalnız mod etkinken
-//! 30 sn'de bir yeniden değerlendirilir. Karar saf mantıkta (`flowy_app::game`).
+//! 30 sn'de bir; mod kapalı değilken Flowy odakta değil ve başka bir pencere ön plandaysa
+//! 5 sn'de bir (odak değişmeden tam ekrana geçen oyun için) yeniden değerlendirilir. Karar saf mantıkta (`flowy_app::game`).
 //!
 //! Başka süreçlere hiçbir şey enjekte edilmez, belleği okunmaz: yalnız pencere bilgisi
 //! (konum, stil, sınıf) ve `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` +
 //! `QueryFullProcessImageNameW` ile exe yolu alınır.
 //!
-//! Öncelik notu: süreç sınıfı BELOW_NORMAL yapılınca normal iş parçacıklarının (arayüz,
-//! çözücü, ağ, indirme) taban önceliği düşer. Ses çıkış iş parçacığı ve cpal geri çağrısı
-//! MMCSS "Pro Audio" görevine kayıtlıdır (`flowy_audio::realtime`); MMCSS önceliği zamanlayıcı
-//! hizmeti doğrudan atar (gerçek zamanlı aralık), süreç sınıfından türetilmez, bu yüzden sınıf
-//! değişikliği o iş parçacıklarını düşürmez. Sıra da önemsiz: kayıt ses başlarken yapılır,
-//! sınıf sonra değişse de kayıt sürer. MMCSS kaydı başarısız olduysa yedek
-//! `THREAD_PRIORITY_TIME_CRITICAL` kullanılır; o da her normal sınıfta 15 düzeyine sabitlenir
-//! (BELOW_NORMAL'da da 15), yani etkilenmez. Düşen tek ses işi çözücü/doldurma iş
-//! parçacıklarıdır; ses halkası (birkaç yüz ms) bu yüzden boşalmaz ama ağır bir oyun CPU'yu
-//! tamamen doldurursa en büyük risk budur.
+//! Öncelik notu: süreç sınıfı BELOW_NORMAL yapılınca normal iş parçacıklarının taban önceliği
+//! 8'den 6'ya iner. Ses çıkış iş parçacığı ve cpal geri çağrısı MMCSS "Pro Audio" görevinde (ya
+//! da yedek olarak TIME_CRITICAL), süreç sınıfından etkilenmez. Üreticiler (çözücü, aralık
+//! okuma, parça açma ve ön yükleme işçileri) başlarken `THREAD_PRIORITY_HIGHEST` alır
+//! (`flowy_audio::realtime::raise_producer_thread`): BELOW_NORMAL altında taban 8 kalır, yani
+//! ağır bir oyun karşısında müzik üreticileri aç kalmaz. Arka plan önbellek doldurma,
+//! ön getirme, indirme ve arayüz iş parçacıkları düşük sınıfı alır (istenen davranış).
+//! Çıkışta (`stop`) sınıf geri yüklenir; yeniden başlatılan süreç NORMAL başlar.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use flowy_app::bridge::with_shell;
@@ -58,7 +58,12 @@ struct Detector {
     status: String,
     debounce_timer: slint::Timer,
     recheck_timer: slint::Timer,
+    /// `recheck_timer`ın şu anki aralığı (değişince yeniden kurulur).
+    recheck_every: Option<Duration>,
 }
+
+/// Kuyrukta bekleyen bir ön plan değerlendirmesi var mı.
+static EVAL_QUEUED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static DETECTOR: RefCell<Option<Detector>> = const { RefCell::new(None) };
@@ -96,6 +101,7 @@ pub(super) fn start() {
             status: String::new(),
             debounce_timer: slint::Timer::default(),
             recheck_timer: slint::Timer::default(),
+            recheck_every: None,
         });
     });
     game::set_config_listener(Box::new(|cfg| {
@@ -112,6 +118,9 @@ pub(super) fn start() {
 
 /// Kancayı kaldırır (kapanış).
 pub(super) fn stop() {
+    // Çıkış ya da yeniden başlatmadan önce süreç önceliği geri yüklenir: yeniden başlatılan
+    // süreç BELOW_NORMAL sınıfını miras almasın.
+    set_low_priority(false);
     let detector = DETECTOR.with_borrow_mut(Option::take);
     if let Some(d) = detector
         && let Some(hook) = d.hook
@@ -132,8 +141,17 @@ unsafe extern "system" fn win_event(
 ) {
     if event == EVENT_SYSTEM_FOREGROUND {
         // Geri çağrı iç içe ileti döngülerinde (menü, sürükleme) de gelebilir: burada hiçbir
-        // durum ödünç alınmaz, değerlendirme olay döngüsünün sonraki turunda yapılır.
-        let _ = slint::invoke_from_event_loop(evaluate);
+        // durum ödünç alınmaz, değerlendirme olay döngüsünün sonraki turunda yapılır. Bekleyen
+        // bir değerlendirme varken yenisi kuyruğa girmez (olay fırtınası tek işe iner).
+        if !EVAL_QUEUED.swap(true, Ordering::AcqRel)
+            && slint::invoke_from_event_loop(|| {
+                EVAL_QUEUED.store(false, Ordering::Release);
+                evaluate();
+            })
+            .is_err()
+        {
+            EVAL_QUEUED.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -199,13 +217,23 @@ pub(super) fn evaluate() {
         plan = game::transition(d.applied, next);
         d.applied = next;
         game::set_engaged(next.engaged);
-        if next.engaged || d.debounce.active() {
-            if !d.recheck_timer.running() {
-                d.recheck_timer
-                    .start(slint::TimerMode::Repeated, game::ACTIVE_RECHECK, evaluate);
+        // Etkinken 30 sn, aksi halde yalnız başka bir pencere ön plandayken 5 sn: odak
+        // değişmeden tam ekrana geçen oyun yakalanır. Ön pencere yokken ya da Flowy odaktayken
+        // zamanlayıcı çalışmaz.
+        let every = game::recheck_interval(
+            d.cfg.mode,
+            next.engaged || d.debounce.active(),
+            focused,
+            info.is_some(),
+        );
+        if every != d.recheck_every || (every.is_some() && !d.recheck_timer.running()) {
+            d.recheck_every = every;
+            match every {
+                Some(period) => d
+                    .recheck_timer
+                    .start(slint::TimerMode::Repeated, period, evaluate),
+                None => d.recheck_timer.stop(),
             }
-        } else {
-            d.recheck_timer.stop();
         }
         let text = game::status_text(d.detected.as_deref());
         if text != d.status {
