@@ -508,12 +508,13 @@ pub async fn send_crash_report(p: &CrashPayload<'_>) -> Result<(), ImportError> 
     crash_outcome(resp.status())
 }
 
-/// Yanıtın sonucu: başarı `Ok`; kalıcı red (429 ve 408 dışındaki 4xx) `Unsupported`, yani aynı
-/// rapor yeniden denenmez; ağ hatası, 5xx ve 429 `Network` (rapor bekler, sonra yeniden denenir).
+/// Yanıtın sonucu: başarı `Ok`; kalıcı red (404, 408 ve 429 dışındaki 4xx; 400 ve 403 dahil)
+/// `Unsupported`, yani aynı rapor yeniden denenmez. Ağ hatası, 5xx, 429, 408 ve 404 `Network`:
+/// rapor bekler ve sonra yeniden denenir (404: Worker henüz yayımlanmamış olabilir).
 pub fn crash_outcome(status: reqwest::StatusCode) -> Result<(), ImportError> {
     if status.is_success() {
         Ok(())
-    } else if status.is_client_error() && !matches!(status.as_u16(), 408 | 429) {
+    } else if status.is_client_error() && !matches!(status.as_u16(), 404 | 408 | 429) {
         Err(ImportError::Unsupported("sunucu raporu reddetti".into()))
     } else {
         Err(ImportError::Network("rapor gönderilemedi".into()))
@@ -586,6 +587,7 @@ mod tests {
         assert!(crash_outcome(StatusCode::NO_CONTENT).is_ok());
         for code in [
             StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
             StatusCode::PAYLOAD_TOO_LARGE,
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
         ] {
@@ -597,6 +599,7 @@ mod tests {
         for code in [
             StatusCode::TOO_MANY_REQUESTS,
             StatusCode::REQUEST_TIMEOUT,
+            StatusCode::NOT_FOUND,
             StatusCode::SERVICE_UNAVAILABLE,
             StatusCode::INTERNAL_SERVER_ERROR,
         ] {
