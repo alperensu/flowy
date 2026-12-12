@@ -55,7 +55,8 @@ fn tab_reaches_both_actions_from_a_focused_recommendation_row() {
     press(Key::Return.into());
     press(Key::Tab.into());
     press(Key::Tab.into());
-    press(" ".into());
+    // Modal dışında Boşluk çal/duraklat kısayoludur (bosluk-tusu); düğmeler Enter ile çalışır.
+    press(Key::Return.into());
 
     assert_eq!(*actions.borrow(), [("seç", 0), ("ekle", 0), ("engelle", 0)]);
 }
