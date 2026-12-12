@@ -279,9 +279,11 @@ fn data_dirs_override_and_default() {
     assert_eq!(d.db, PathBuf::from("X:/tmp/f/flowy.db"));
     assert_eq!(d.images, PathBuf::from("X:/tmp/f/images"));
     assert_eq!(d.ytmusic, PathBuf::from("X:/tmp/f/ytmusic"));
+    assert_eq!(d.logs, PathBuf::from("X:/tmp/f/logs"));
     let d = data_dirs(None, PathBuf::from("R:/roam"), PathBuf::from("L:/local"));
     assert_eq!(d.db, PathBuf::from("R:/roam/Flowy/flowy.db"));
     assert_eq!(d.images, PathBuf::from("L:/local/Flowy/images"));
+    assert_eq!(d.logs, PathBuf::from("L:/local/Flowy/logs"));
 }
 
 #[test]

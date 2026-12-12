@@ -509,6 +509,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "sayaç dinlenme sanatçı kimliği gizlilik paylaş katkı",
     ),
     e(
+        "crash-reports",
+        6,
+        "Çökme raporlarını gönder",
+        "çökme donma hata rapor geliştirici gönder sor her zaman asla",
+    ),
+    e(
         "home-personalize",
         6,
         "Ana sayfayı dinleme geçmişime göre kişiselleştir",
@@ -879,6 +885,7 @@ mod tests {
         assert!(ids("gecis").contains(&"crossfade"));
         assert!(ids("İstatistik").contains(&"stats"));
         assert!(ids("SAYAÇ").contains(&"counter"));
+        assert!(ids("çökme").contains(&"crash-reports"));
         assert!(ids("animasyon").contains(&"motion-level"));
         assert!(ids("  ").is_empty());
         assert!(ids("yokboyleayar").is_empty());

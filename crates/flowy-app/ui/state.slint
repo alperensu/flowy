@@ -510,8 +510,13 @@ export global DialogState {
     in-out property <string> confirm-label: "Tamam";
     in-out property <string> cancel-label: "Vazgeç";
     in-out property <bool> destructive;
+    // İsteğe bağlı onay kutusu (boş etiket: yok) ve bağlantı (boş etiket: yok).
+    in-out property <string> check-label;
+    in-out property <bool> checked;
+    in-out property <string> link-label;
     callback confirm(string);
     callback cancel();
+    callback link();
 }
 
 // Geri bildirim penceresi (1-5 yıldız + isteğe bağlı metin).
@@ -659,12 +664,15 @@ export global SettingsState {
     callback set-light-mode(bool);
     // Oyun modu (src/game.rs): 0 Otomatik, 1 Her zaman açık, 2 Kapalı.
     in-out property <int> game-mode: 0;
+    // Çökme raporları: 0 Sor, 1 Her zaman, 2 Asla.
+    in-out property <int> crash-reports: 0;
     in-out property <bool> game-pause-downloads: true;
     in-out property <[string]> game-list;
     in-out property <[string]> game-exclude;
     // Canlı durum: "Şu an: oyun algılandı (game.exe)" / "Oyun yok" (Rust yazar).
-    in-out property <string> game-status: "Oyun yok";
+    in-out property <string> game-status: "Oyun algılanmadı";
     callback set-game-mode(int);
+    callback set-crash-reports(int);
     callback set-game-pause-downloads(bool);
     callback add-game();
     callback remove-game(int);

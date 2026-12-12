@@ -75,19 +75,6 @@ fn harden_dll_search() {
     }
 }
 
-/// Dağıtım derlemesinde panik iletisi (üçüncü taraf `unwrap` metni, sunucu yanıtı) kayda
-/// yazılmaz; yalnız konum yazılır.
-#[cfg(not(debug_assertions))]
-fn install_panic_hook() {
-    std::panic::set_hook(Box::new(|info| {
-        let at = info
-            .location()
-            .map(|l| format!("{}:{}", l.file(), l.line()))
-            .unwrap_or_else(|| "?".into());
-        warn(format!("beklenmeyen hata ({at})"));
-    }));
-}
-
 /// Kapanışta çekirdeğin bitmesi (dinleme kaydı yazılır) için en fazla beklenen süre.
 const CORE_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
@@ -961,8 +948,14 @@ fn main() {
         probe_home();
         return;
     }
-    #[cfg(not(debug_assertions))]
-    install_panic_hook();
+    // Dosya günlüğü, panik kancası ve stderr yönlendirmesi her şeyden önce: açılıştaki
+    // hatalar da `logs/` altına düşer. Panik iletisi ve yığın maskelenerek yalnız yerel rapora
+    // yazılır; gönderim kullanıcının onayıyla olur (Ayarlar > Gizlilik).
+    let dirs = resolve_dirs();
+    flowy_app::diag::init(&dirs.logs, env!("CARGO_PKG_VERSION"));
+    #[cfg(windows)]
+    flowy_app::diag::capture_stderr();
+    flowy_app::diag::install_panic_hook(None);
     // `--apply-update` ile başlatıldıysa güncellemeyi uygular ve çıkar; yoksa hemen döner.
     let update_dir = resolve_update_dir();
     flowy_update::apply_pending_update_and_exit(
@@ -985,7 +978,6 @@ fn main() {
         }
     }
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
-    let dirs = resolve_dirs();
 
     // Ayarlar pencereden önce gerekir: arka uç, zemin efekti ve saydam pencere gösterimden
     // önce seçilir. Bu tek SQLite açılışı olay döngüsü başlamadan yapılır.
@@ -1080,6 +1072,26 @@ fn main() {
     with_pages(|p| p.set_thumbs(thumbs));
     // Açılışta çalışan çizim arka ucu: bunu değiştiren ayar otomatik yeniden başlatma getirir.
     with_pages(|p| p.set_renderer_baseline(light || switched));
+    with_pages(|p| {
+        p.set_crash_pref(
+            flowy_app::reports::CrashPref::parse(
+                &store.get::<String>(keys::CRASH_REPORTS).unwrap_or_default(),
+            ),
+            false,
+        )
+    });
+    {
+        // Önceki oturumların gönderilmemiş raporları (bu oturumun bekçisi daha kurulmadı).
+        let logs = dirs.logs.clone();
+        let _ = std::thread::Builder::new()
+            .name("flowy-rapor-tara".into())
+            .spawn(move || {
+                let pending = flowy_app::diag::pending_reports(&logs);
+                if !pending.is_empty() {
+                    post_pages(move |p| p.crash_reports_found(pending));
+                }
+            });
+    }
     flowy_app::game::init_config(flowy_app::game::Config::load(&store));
     with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
@@ -1149,6 +1161,9 @@ fn main() {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
             system::attach(&ui);
+            if let Some(h) = flowy_app::window::win32_hwnd(ui.window()) {
+                flowy_app::diag::set_ui_window(h.0 as isize);
+            }
         }
         if res == BackdropResult::Applied
             && let Some(ui) = sh_ui()
@@ -1188,7 +1203,24 @@ fn main() {
             slint::CloseRequestResponse::HideWindow
         });
     }
+    // Donma bekçisi: arayüz 500 ms'de bir kalp atışı bırakır; 5 sn atış yoksa ve pencere
+    // iletilere yanıt vermiyorsa `logs/hang-*.txt` (ve oturumda bir küçük döküm) yazılır.
+    let heartbeat = slint::Timer::default();
+    heartbeat.start(
+        slint::TimerMode::Repeated,
+        flowy_app::diag::BEAT_EVERY,
+        flowy_app::diag::beat,
+    );
+    flowy_app::diag::start_watchdog(flowy_app::diag::WatchdogConfig {
+        dir: dirs.logs.clone(),
+        threshold: flowy_app::diag::HANG_AFTER,
+        poll: Duration::from_secs(1),
+        minidump: true,
+    });
     let run = ui.run();
+    // Kapanış işleri (çekirdeği bekleme, güncelleme) donma sayılmaz.
+    drop(heartbeat);
+    flowy_app::diag::disarm();
     #[cfg(windows)]
     {
         system::save_window(&store);

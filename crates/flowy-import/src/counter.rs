@@ -402,9 +402,161 @@ pub async fn month_count(
     Ok(parse_count(&body))
 }
 
+// --- Çökme ve donma raporları ---
+
+/// Sunucu gövde sınırının (40 KB) altında kalan gönderim sınırı.
+pub const CRASH_BODY_MAX: usize = 39 * 1024;
+/// Yığın ve günlük kuyruğu en çok bu kadar bayt (sunucu 16 KB karakter kabul eder).
+pub const CRASH_FIELD_MAX: usize = 16 * 1024;
+const CRASH_MESSAGE_MAX: usize = 4000;
+const CRASH_OS_MAX: usize = 100;
+
+/// Gönderilecek çökme/donma raporu (alanlar istemcide maskelenmiştir).
+#[derive(Debug, Clone, Copy)]
+pub struct CrashPayload<'a> {
+    pub version: &'a str,
+    pub os: &'a str,
+    /// `"cokme"` ya da `"donma"`.
+    pub kind: &'a str,
+    pub message: &'a str,
+    pub backtrace: &'a str,
+    pub log_tail: &'a str,
+}
+
+fn head_chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+fn head_bytes(s: &str, max: usize) -> &str {
+    let mut cut = max.min(s.len());
+    while !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &s[..cut]
+}
+
+fn tail_bytes(s: &str, max: usize) -> &str {
+    let mut start = s.len().saturating_sub(max);
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
+}
+
+/// JSON gövdesi: yığının başı ve günlüğün sonu korunur; kaçışlarla büyüyen gövde
+/// `CRASH_BODY_MAX` altına inene kadar ikisi kırpılır. Geçersiz sürüm/tür: `None`.
+pub fn crash_body(p: &CrashPayload<'_>) -> Option<String> {
+    let version_ok = !p.version.is_empty()
+        && p.version.len() <= 20
+        && p.version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'));
+    if !version_ok || !matches!(p.kind, "cokme" | "donma") {
+        return None;
+    }
+    let os = head_chars(p.os, CRASH_OS_MAX);
+    let message = head_chars(p.message, CRASH_MESSAGE_MAX);
+    let mut bt_max = CRASH_FIELD_MAX;
+    let mut log_max = CRASH_FIELD_MAX;
+    loop {
+        let body = serde_json::to_string(&serde_json::json!({
+            "version": p.version,
+            "os": os,
+            "kind": p.kind,
+            "message": message,
+            "backtrace": head_bytes(p.backtrace, bt_max),
+            "log_tail": tail_bytes(p.log_tail, log_max),
+        }))
+        .ok()?;
+        if body.len() <= CRASH_BODY_MAX {
+            return Some(body);
+        }
+        if bt_max == 0 && log_max == 0 {
+            return None;
+        }
+        bt_max = bt_max * 3 / 4;
+        log_max = log_max * 3 / 4;
+    }
+}
+
+fn crash_url() -> Url {
+    Url::parse(&format!("{BASE_URL}/v1/cokme")).expect("sabit adres")
+}
+
+/// Bir çökme raporunu gönderir (kullanıcı onayıyla; sayaç izninden bağımsızdır). Kuyruk ya da
+/// yeniden deneme yok: başarısız rapor yerelde gönderilmemiş kalır.
+pub async fn send_crash_report(p: &CrashPayload<'_>) -> Result<(), ImportError> {
+    let body = crash_body(p).ok_or_else(|| ImportError::Parse("geçersiz rapor".into()))?;
+    let url = crash_url();
+    if !is_allowed(&url) {
+        return Err(ImportError::Network("izin verilmeyen adres".into()));
+    }
+    let resp = client()
+        .map_err(net)?
+        .post(url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .map_err(net)?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(ImportError::Network("rapor gönderilemedi".into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn payload<'a>(bt: &'a str, log: &'a str) -> CrashPayload<'a> {
+        CrashPayload {
+            version: "0.2.3",
+            os: "Windows 10.0.26300.1",
+            kind: "cokme",
+            message: "index out of bounds",
+            backtrace: bt,
+            log_tail: log,
+        }
+    }
+
+    #[test]
+    fn crash_body_fits_the_worker_limit_even_with_escapes() {
+        // Ters bölü ve satır sonları kaçışla iki katına çıkar.
+        let bt = "C:\\a\\b\n".repeat(10_000);
+        let log = "\"x\"\\\n".repeat(10_000);
+        let body = crash_body(&payload(&bt, &log)).unwrap();
+        assert!(body.len() <= CRASH_BODY_MAX, "{}", body.len());
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(v["backtrace"].as_str().unwrap().starts_with("C:\\a\\b"));
+        assert!(v["log_tail"].as_str().unwrap().ends_with("\"x\"\\\n"));
+        assert_eq!(v["kind"], "cokme");
+        assert_eq!(
+            v.as_object().unwrap().keys().cloned().collect::<Vec<_>>(),
+            ["backtrace", "kind", "log_tail", "message", "os", "version"]
+        );
+        // Kısa rapor olduğu gibi gider; çok baytlı karakterler bölünmez.
+        let body = crash_body(&payload("ş".repeat(9000).as_str(), "kısa")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(v["backtrace"].as_str().unwrap().len() <= CRASH_FIELD_MAX);
+        assert_eq!(v["log_tail"], "kısa");
+    }
+
+    #[test]
+    fn crash_body_rejects_bad_version_or_kind() {
+        let mut p = payload("", "");
+        p.version = "1 2";
+        assert!(crash_body(&p).is_none());
+        let mut p = payload("", "");
+        p.kind = "baska";
+        assert!(crash_body(&p).is_none());
+        let mut p = payload("", "");
+        p.kind = "donma";
+        assert!(crash_body(&p).is_some());
+        assert!(is_allowed(&crash_url()));
+    }
 
     const ID: &str = "UCabcdefghijklmnopqrstuv";
 

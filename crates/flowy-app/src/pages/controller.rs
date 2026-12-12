@@ -5,6 +5,7 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod crash_ctl;
 mod dl_ctl;
 
 use std::cell::RefCell;
@@ -136,6 +137,8 @@ enum DialogCtx {
     ResetSettings,
     CounterConsent,
     DeleteDownloads,
+    /// "Flowy geçen sefer çöktü/dondu": bekleyen rapor dosyaları.
+    CrashReport(Vec<std::path::PathBuf>),
 }
 
 struct LocalPlaylistView {
@@ -304,6 +307,9 @@ pub struct PagesCtl {
     now_stats_gen: u64,
     now_mine: Option<u64>,
     prompt_job: bool,
+    /// Sorulmayı bekleyen çökme/donma raporları ve gönderme tercihi.
+    crash_pending: Vec<std::path::PathBuf>,
+    crash_pref: crate::reports::CrashPref,
     lib_folder: Option<i64>,
     now_track: Option<Track>,
     now_key: String,
@@ -728,6 +734,8 @@ impl PagesCtl {
             now_stats_gen: 0,
             now_mine: None,
             prompt_job: false,
+            crash_pending: Vec::new(),
+            crash_pref: crate::reports::CrashPref::default(),
             lib_folder: None,
             now_track: None,
             now_key: String::new(),
@@ -757,7 +765,7 @@ impl PagesCtl {
 
     // --- Oyun modu (system/game.rs çağırır; kayıtlı tercihler değişmez) ---
 
-    /// Etkin hareket seviyesini yeniden hesaplar (oyun modu `game::engaged()` ile 0 yapar).
+    /// Etkin hareket seviyesini yeniden hesaplar (oyun modu `game::ui_quiet()` ile 0 yapar).
     pub fn game_motion(&self) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SettingsState>();
@@ -820,7 +828,7 @@ impl PagesCtl {
         s.set_game_exclude(list(&cfg.excluded));
     }
 
-    /// Canlı durum satırı ("Şu an: oyun algılandı (game.exe)" / "Oyun yok").
+    /// Canlı durum satırı ("Şu an: VALORANT algılandı" / "Oyun algılanmadı").
     pub fn set_game_status(&self, text: &str) {
         if let Some(ui) = self.ui() {
             ui.global::<SettingsState>().set_game_status(text.into());
@@ -1185,6 +1193,7 @@ impl PagesCtl {
 
     /// `AppState.page/route-id` değişti: sayfanın verisini yükler.
     pub fn route_changed(&mut self) {
+        crate::diag::note_action("sayfa değişti");
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<AppState>();
         let route = (s.get_page(), s.get_route_id().to_string());
@@ -3539,6 +3548,10 @@ impl PagesCtl {
         d.set_confirm_label(confirm.into());
         d.set_cancel_label("Vazgeç".into());
         d.set_destructive(destructive);
+        crate::diag::note_action("iletişim kutusu açıldı");
+        d.set_check_label(SharedString::new());
+        d.set_checked(false);
+        d.set_link_label(SharedString::new());
         d.set_open(true);
         self.dialog = Some(ctx);
     }
@@ -3547,6 +3560,9 @@ impl PagesCtl {
     fn dialog_cancel(&mut self) {
         if matches!(self.dialog, Some(DialogCtx::CounterConsent)) {
             self.answer_counter_consent(false);
+        }
+        if let Some(DialogCtx::CrashReport(paths)) = &self.dialog {
+            crate::reports::skip(paths);
         }
         self.dialog_close();
     }
@@ -3597,6 +3613,11 @@ impl PagesCtl {
 
     fn prompt_tick(&mut self) {
         if self.prompt_job || self.modal_open() {
+            return;
+        }
+        // Çökme raporu sorusu diğer sorulardan önce gelir.
+        if !self.crash_pending.is_empty() {
+            self.ask_crash_reports();
             return;
         }
         self.prompt_job = true;
@@ -3866,6 +3887,10 @@ impl PagesCtl {
                 self.delete_all_downloads();
                 return;
             }
+            DialogCtx::CrashReport(paths) => {
+                self.crash_dialog_send(paths);
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -3898,6 +3923,7 @@ impl PagesCtl {
                 | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
                 | DialogCtx::DeleteDownloads
+                | DialogCtx::CrashReport(_)
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -4098,7 +4124,7 @@ impl PagesCtl {
         let saver = self.chords_battery_saver();
         match (track, self.chords_enabled()) {
             // Oyun modunda akor çözümlemesi yapılmaz; oyundan çıkınca `game_quiet` yeniden ister.
-            (Some(_), true) if crate::game::engaged() => {
+            (Some(_), true) if crate::game::ui_quiet() => {
                 self.send_quiet(AppCommand::AnalyzeChords(None));
                 self.chords.phase = Phase::GameMode;
             }
@@ -4482,6 +4508,7 @@ impl PagesCtl {
                 let shown = game.clone();
                 crate::game::update_config(move |c| *c = game);
                 p.show_game_config(&shown);
+                p.set_crash_pref(crate::reports::CrashPref::Ask, false);
                 apply_ui_prefs(&ui, &prefs);
                 p.art.set_limit(prefs.perf.image_cache.ui_bytes());
                 with_shell(|sh| sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes()));
@@ -4947,6 +4974,7 @@ fn wire(ui: &AppWindow) {
     let dl = ui.global::<DialogState>();
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
     dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
+    dl.on_link(|| with_pages(|p| p.dialog_link()));
     let fb = ui.global::<FeedbackState>();
     fb.on_request(|| with_pages(|p| p.open_feedback(false)));
     fb.on_set_rating(|n| {
@@ -5272,6 +5300,9 @@ pub fn local_route(id: i64) -> String {
 
 /// Ayarlar → Performans → Oyun modu.
 fn wire_game_settings(st: &SettingsState<'_>) {
+    st.on_set_crash_reports(|i| {
+        with_pages(|p| p.set_crash_pref(crate::reports::CrashPref::from_index(i), true))
+    });
     st.on_set_game_mode(|i| {
         with_pages(|p| p.change_game_config(|c| c.mode = crate::game::Mode::from_index(i)))
     });

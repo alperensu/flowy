@@ -584,6 +584,13 @@ impl Shell {
         self.images.as_ref().map_or(0, ImageLoader::drop_memory)
     }
 
+    /// Paylaşılan görsel önbelleğini başka bir iş parçacığında bırakan işlev.
+    pub fn image_memory_releaser(&self) -> Option<Box<dyn Fn() -> usize + Send>> {
+        self.images
+            .as_ref()
+            .map(|l| Box::new(l.memory_releaser()) as Box<dyn Fn() -> usize + Send>)
+    }
+
     /// Bekleyen geçişler (eski şarkıya aitse atılır).
     fn flush_pending(&mut self) {
         if let Some((key, img, accent)) = self.cover_pending.take()
@@ -611,7 +618,7 @@ impl Shell {
 
     pub fn show_toast(&mut self, text: &str) {
         // Oyun sırasında bildirim gösterilmez (oyunun üstünde çizim ve dikkat dağıtma yok).
-        if crate::game::engaged() {
+        if crate::game::ui_quiet() {
             crate::warn(format!("oyun modu: bildirim gösterilmedi: {text}"));
             return;
         }

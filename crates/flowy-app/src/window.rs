@@ -222,6 +222,19 @@ pub fn open_folder(dir: &std::path::Path) -> bool {
     open_folder_impl(&dir)
 }
 
+/// Metin dosyasını (çökme raporu) varsayılan düzenleyicide açar. Yalnız var olan, mutlak
+/// yollu bir `.txt` dosyası kabul edilir.
+pub fn open_text_file(path: &std::path::Path) -> bool {
+    if !path.is_absolute() || !path.is_file() || path.extension().is_none_or(|e| e != "txt") {
+        return false;
+    }
+    let Ok(path) = path.canonicalize() else {
+        return false;
+    };
+    open_folder_impl(&path)
+}
+
+/// Kabuğun "open" fiilini klasöre ya da dosyaya uygular.
 #[cfg(target_os = "windows")]
 fn open_folder_impl(dir: &std::path::Path) -> bool {
     use std::os::windows::ffi::OsStrExt;

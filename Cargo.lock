@@ -1568,6 +1568,7 @@ dependencies = [
  "sha2 0.10.9",
  "slint",
  "slint-build",
+ "tempfile",
  "tokio",
  "url",
  "window-vibrancy",
