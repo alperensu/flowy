@@ -46,6 +46,25 @@ export struct TrackRow {
     liked: bool,
     art: image,
     art-url: string,
+    // İndirme durumu: 0 yok, 1 sırada/iniyor, 2 indirildi, 3 duraklatıldı, 4 hata.
+    dl: int,
+    // 0..1 (iniyorsa); 0 ise belirsiz dönüş.
+    dl-progress: float,
+    // Çevrimdışı ve indirilmemiş: soluk gösterilir (Rust hesaplar).
+    dimmed: bool,
+}
+
+// "İndirilenler" listesi satırı. kind: "album" | "playlist" | "liked" | "track".
+// state: 0 yok, 1 iniyor, 2 indirildi, 3 duraklatıldı, 4 hata.
+export struct DownloadItem {
+    kind: string,
+    id: string,
+    title: string,
+    subtitle: string,
+    state: int,
+    progress: float,
+    art: image,
+    art-url: string,
 }
 
 // Kart (raflar, ızgaralar). kind: "album" | "artist" | "playlist" | "track" | "local" |
@@ -201,6 +220,8 @@ export global Pages {
     public function wants-focus(list: string, index: int) -> bool {
         self.focus-pending && self.focus-list == list && self.focus-index == index
     }
+    // Çevrimdışı mod (bir çözümleme ağ yüzünden başarısız oldu): indirilmemiş satırlar soluk.
+    in-out property <bool> offline;
     // Satır/kart görünür oldu: küçük resim iste (url, piksel).
     callback want-art(string, int);
     // Kuyruk çekmecesi ve palet satırları: sayfa değişince iptal edilmeyen istek.
@@ -281,6 +302,21 @@ export global LibraryState {
     callback close-folder();
 }
 
+// Kütüphane → İndirilenler (filtre 4).
+export global DownloadsState {
+    in-out property <[DownloadItem]> items;
+    // 0 yükleniyor, 1 hazır, 3 boş
+    in-out property <int> status: 0;
+    in-out property <string> total-text;
+    // 0 yok, 1 "Tümünü duraklat", 2 "Tümünü sürdür"
+    in-out property <int> bulk: 0;
+    callback toggle-all();
+    // Satırı aç (koleksiyon sayfası ya da şarkıyı çal).
+    callback open(int);
+    // Satırı indirilenlerden kaldır.
+    callback remove(int);
+}
+
 export global DetailState {
     // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;
@@ -311,6 +347,13 @@ export global DetailState {
     // Sayfanın kaynağı şu an kuyrukta (çalıyor ya da duraklatılmış): "Çal" düğmesi
     // duraklat/devam eder.
     in-out property <bool> source-active;
+    // İndir düğmesi (albüm, liste, beğenilenler): 0 İndir, 1 iniyor, 2 indirildi, 3 duraklatıldı, 4 hata.
+    in-out property <bool> dl-visible;
+    in-out property <int> dl-state;
+    in-out property <string> dl-label: "İndir";
+    in-out property <float> dl-progress;
+    // Düğmeye basıldı (pencere x, y: iniyorken küçük menü oraya açılır).
+    callback dl-click(length, length);
     callback play-all();
     callback shuffle-all();
     callback radio();
@@ -415,6 +458,10 @@ export global SettingsState {
     in-out property <int> volume-step: 1;
     in-out property <bool> stats: true;
     in-out property <string> data-dir;
+    // Ayarlar → İndirmeler: 0 en iyi, 1 veri tasarrufu.
+    in-out property <int> dl-quality: 0;
+    in-out property <string> dl-usage-text: "Hesaplanıyor…";
+    in-out property <string> dl-folder;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
     // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
@@ -443,6 +490,9 @@ export global SettingsState {
     callback set-stats(bool);
     callback clear-stats();
     callback open-data-folder();
+    callback set-dl-quality(int);
+    callback delete-downloads();
+    callback open-downloads-folder();
     callback reset-settings();
     callback search(string);
     callback crossfade-moved(float);

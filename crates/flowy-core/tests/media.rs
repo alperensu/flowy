@@ -277,6 +277,10 @@ fn offline_skips_uncached_tracks_to_the_next_cached_one() {
         matches!(c, PlayerCommand::LoadCached { .. })
     });
     assert!(is_cached_load(&c, "z"), "{c:?}");
+    // The UI learns about offline mode (dims tracks that are not downloaded).
+    r.wait_event("offline state", |e| {
+        matches!(e, CoreEvent::OfflineChanged(true))
+    });
     r.wait_event(
         "offline toast",
         |e| matches!(e, CoreEvent::Toast(m) if m == OFFLINE_SKIP_MESSAGE),

@@ -1,7 +1,125 @@
-import { Theme } from "../theme.slint";
-import { LibraryState } from "../state.slint";
+import { ListView } from "std-widgets.slint";
+import { Theme, Motion } from "../theme.slint";
+import { LibraryState, DownloadsState, DownloadItem, Pages } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton } from "../components/page_parts.slint";
+import { IconButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
+
+// İndirilenler listesinde bir satır: kapak, ad, durum, kaldır.
+component DownloadRow inherits Rectangle {
+    in property <DownloadItem> item;
+    in property <int> index;
+    height: 56px;
+    border-radius: Theme.r-cover-s + 2px;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: list-item;
+    accessible-label: root.item.title + ", " + root.item.subtitle;
+    accessible-action-default => { DownloadsState.open(root.index); }
+
+    init => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+    changed item => {
+        if root.item.art-url != "" && root.item.art.width == 0 {
+            Pages.want-art(root.item.art-url, 72);
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { DownloadsState.open(root.index); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-8;
+        spacing: Theme.sp-12;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - self.height) / 2;
+            border-radius: root.item.kind == "track" ? 6px : Theme.r-cover-s;
+            clip: true;
+            background: #ffffff0d;
+            Image {
+                source: root.item.art;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+                opacity: self.source.width > 0 ? 1 : 0;
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                font-size: Theme.fs-13;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.subtitle;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            width: 24px;
+            if root.item.state == 1: ProgressRing {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                progress: root.item.progress;
+                indeterminate: root.item.progress <= 0.001;
+                tint: Theme.accent;
+            }
+            if root.item.state == 2: Image {
+                source: @image-url("../icons/circle-check.svg");
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.accent;
+            }
+            if root.item.state == 3: Image {
+                source: @image-url("../icons/pause.svg");
+                width: 16px;
+                height: 16px;
+                x: 1px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-2;
+            }
+            if root.item.state == 4: Image {
+                source: @image-url("../icons/circle-alert.svg");
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                colorize: #e89a8c;
+            }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/trash-2.svg");
+            icon-size: 16px;
+            label: "İndirilenlerden kaldır";
+            clicked => { DownloadsState.remove(root.index); }
+        }
+    }
+
+    KeyFocus {
+        radius: Theme.r-cover-s + 2px;
+        activate => { DownloadsState.open(root.index); }
+    }
+}
 
 // Kütüphane: beğenilenler, listeler, klasörler, sabitlenenler; filtre çipleri ve sıralama.
 export component LibraryPage inherits Rectangle {
@@ -85,40 +203,76 @@ export component LibraryPage inherits Rectangle {
                 selected: LibraryState.filter == 3;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
             }
+            Chip {
+                text: "İndirilenler";
+                selected: LibraryState.filter == 4;
+                clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
+            }
             Rectangle { horizontal-stretch: 1; }
-            Text {
+            if LibraryState.filter != 4: Text {
                 text: "Sırala";
                 font-size: Theme.fs-12;
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
-            Chip {
+            if LibraryState.filter != 4: Chip {
                 text: "Son";
                 selected: LibraryState.sort == 0;
                 clicked => { LibraryState.set-sort(0); }
             }
-            Chip {
+            if LibraryState.filter != 4: Chip {
                 text: "Alfabetik";
                 selected: LibraryState.sort == 1;
                 clicked => { LibraryState.set-sort(1); }
             }
-            Chip {
+            if LibraryState.filter != 4: Chip {
                 text: "Oluşturulma";
                 selected: LibraryState.sort == 2;
                 clicked => { LibraryState.set-sort(2); }
             }
         }
 
-        if LibraryState.status == 1: CardGrid {
+        // İndirilenler: toplam boyut, tümünü duraklat/sürdür, liste.
+        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: HorizontalLayout {
+            spacing: Theme.sp-12;
+            padding-right: Theme.sp-16;
+            Text {
+                text: DownloadsState.total-text;
+                font-size: Theme.fs-13;
+                color: Theme.text-2;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if DownloadsState.bulk != 0: ActionButton {
+                icon: DownloadsState.bulk == 1 ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+                text: DownloadsState.bulk == 1 ? "Tümünü duraklat" : "Tümünü sürdür";
+                clicked => { DownloadsState.toggle-all(); }
+            }
+        }
+        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: ListView {
+            vertical-stretch: 1;
+            for it[i] in DownloadsState.items: DownloadRow {
+                item: it;
+                index: i;
+            }
+        }
+        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3: EmptyState {
+            vertical-stretch: 1;
+            icon: @image-url("../icons/download.svg");
+            title: "Henüz indirilen yok";
+            body: "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin.";
+        }
+        if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 1: CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
         }
-        if LibraryState.status == 3: EmptyState {
+        if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 3: EmptyState {
             vertical-stretch: 1;
             icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
             title: LibraryState.in-folder ? "Bu klasör boş" : LibraryState.filter == 2 ? "Henüz sanatçı yok" : "Henüz albüm yok";
             body: LibraryState.in-folder ? "Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin." : "Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.";
         }
-        if LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
+        if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
+        if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }
     }
 }

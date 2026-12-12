@@ -876,7 +876,10 @@ impl Shell {
                     self.show_toast(msg);
                 }
             }
-            CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
+            // Satırlar, düğmeler ve kütüphane listesi sayfalarda (pages::controller) güncellenir.
+            CoreEvent::DownloadChanged(_)
+            | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
             CoreEvent::AudioSettings(_) => {}
         }

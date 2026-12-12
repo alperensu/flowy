@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings } from "theme.slint";
-import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState } from "state.slint";
+import { AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState } from "state.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
 import { Card } from "components/cards.slint";
@@ -27,7 +27,7 @@ import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar } from "shell/titlebar.slint";
 
-export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
+export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState }
 
 export component AppWindow inherits Window {

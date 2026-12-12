@@ -247,6 +247,8 @@ pub struct Controller {
     prefetched_gen: u64,
     /// The offline skip message was shown (reset by the next successful resolve).
     offline_notified: bool,
+    /// Last value sent as `CoreEvent::OfflineChanged`.
+    offline_reported: bool,
     /// Set by a resolve that failed for lack of connection, cleared by one that worked.
     offline_since: Option<Instant>,
     /// Timeouts and internal errors in a row (two of them count as offline).
@@ -512,6 +514,7 @@ impl Controller {
             memo: HashMap::new(),
             prefetched_gen: 0,
             offline_notified: false,
+            offline_reported: false,
             offline_since: None,
             unclear_failures: 0,
             unclear_since: None,
@@ -1519,6 +1522,16 @@ impl Controller {
         self.offline_since = None;
         self.offline_notified = false;
         self.reset_unclear();
+        self.sync_offline();
+    }
+
+    /// Tells the UI when offline mode starts or ends (dims tracks that are not downloaded).
+    fn sync_offline(&mut self) {
+        let offline = self.offline_since.is_some();
+        if offline != self.offline_reported {
+            self.offline_reported = offline;
+            self.emit(CoreEvent::OfflineChanged(offline));
+        }
     }
 
     fn reset_unclear(&mut self) {
@@ -1534,6 +1547,11 @@ impl Controller {
     /// The count covers two different tracks within [`OFFLINE_RECHECK`]; any other kind of
     /// error (the provider answered) starts it over.
     fn note_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
+        self.record_resolve_failure(kind, track);
+        self.sync_offline();
+    }
+
+    fn record_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
         match kind {
             ErrorKind::Network => self.offline_since = Some(Instant::now()),
             ErrorKind::Timeout | ErrorKind::Internal => {

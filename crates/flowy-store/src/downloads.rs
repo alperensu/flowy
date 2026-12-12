@@ -400,6 +400,32 @@ impl Store {
         Ok(rows)
     }
 
+    /// Which tracks belong to which downloaded collection: `(kind, id, provider, track_id)`,
+    /// in collection order. Read-only; the "İndirilenler" list uses it to tell a collection's
+    /// tracks from songs downloaded on their own.
+    pub fn download_memberships(
+        &self,
+    ) -> anyhow::Result<Vec<(CollectionKind, String, String, String)>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT kind, id, provider, track_id FROM download_collection_tracks
+             ORDER BY kind, id, position",
+        )?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .flatten()
+            .filter_map(|(k, id, p, t)| Some((CollectionKind::parse(&k)?, id, p, t)))
+            .collect();
+        Ok(rows)
+    }
+
     /// True if the collection was recorded as downloaded.
     pub fn download_collection_exists(&self, kind: CollectionKind, id: &str) -> bool {
         self.conn()

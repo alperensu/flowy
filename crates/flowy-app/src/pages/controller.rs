@@ -5,6 +5,8 @@
 //! Kural: bu modül `bridge::with_shell`i yalnız arayüz geri çağrılarından çağırır; çekirdek
 //! olayları (`on_core_event`) içinden asla (Shell o sırada ödünç alınmıştır).
 
+mod dl_ctl;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -18,6 +20,7 @@ use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
+use self::dl_ctl::{DlState, DlTarget};
 use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{ShelfVm, dedup_recent, home_shelves};
 use super::library::{
@@ -85,6 +88,11 @@ enum MenuCtx {
         playlist: i64,
         folders: Vec<(i64, String)>,
     },
+    /// Başlıktaki İndir düğmesinin menüsü (iniyorken / indirilmişken).
+    Download {
+        target: DlTarget,
+        tracks: Vec<Track>,
+    },
 }
 
 enum RawDetail {
@@ -107,6 +115,7 @@ enum DialogCtx {
     },
     ClearStats,
     ResetSettings,
+    DeleteDownloads,
 }
 
 struct LocalPlaylistView {
@@ -240,6 +249,8 @@ pub struct PagesCtl {
     lyric_offset_ready: bool,
     lyric_track_gen: u64,
     lyric_position: u64,
+    /// İndirme durumu: izleyici, arayüz yazım toplayıcısı, çevrimdışı bayrağı, İndirilenler listesi.
+    dl: DlState,
 }
 
 thread_local! {
@@ -471,6 +482,7 @@ impl PagesCtl {
             lyric_offset_ready: false,
             lyric_track_gen: 0,
             lyric_position: 0,
+            dl: DlState::default(),
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
@@ -478,6 +490,7 @@ impl PagesCtl {
         super::account_library::install(ui, store_tx);
         with_pages(|p| {
             p.load_liked();
+            p.load_downloads();
             p.load_settings();
             p.route_changed();
         });
@@ -705,6 +718,7 @@ impl PagesCtl {
         shelves(d.get_shelves());
         shelves(ui.global::<HomeState>().get_shelves());
         cards(ui.global::<LibraryState>().get_items());
+        dl_ctl::fill_download_art(&ui, url, img);
         fill(
             &ui.global::<PaletteState>().get_items(),
             url,
@@ -735,7 +749,10 @@ impl PagesCtl {
                 strip_cards(&s.get_albums());
                 strip_cards(&s.get_playlists());
             }
-            Page::Library => strip_cards(&ui.global::<LibraryState>().get_items()),
+            Page::Library => {
+                strip_cards(&ui.global::<LibraryState>().get_items());
+                dl_ctl::strip_download_art(&ui);
+            }
             Page::Album | Page::Artist | Page::Playlist => {
                 let d = ui.global::<DetailState>();
                 strip_tracks(&d.get_tracks());
@@ -820,7 +837,10 @@ impl PagesCtl {
                 }
             }
             Page::NowPlaying => self.request_now_art(),
-            Page::Settings => self.refresh_cache_size(),
+            Page::Settings => {
+                self.refresh_cache_size();
+                self.refresh_dl_settings();
+            }
         }
     }
 
@@ -1084,7 +1104,8 @@ impl PagesCtl {
         let s = ui.global::<SearchState>();
         match res {
             Ok(r) => {
-                let tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+                let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+                self.decorate_rows(&mut tabs.tracks);
                 self.lists.insert("search", r.tracks);
                 s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
                 s.set_tab(tabs.first_tab());
@@ -1173,7 +1194,8 @@ impl PagesCtl {
                 artists: vec![],
                 playlists: vec![],
             };
-            let rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            let mut rows = search_tabs(&all, |t| self.liked.contains(&track_key(t))).tracks;
+            self.decorate_rows(&mut rows);
             let counts = s.get_tab_counts();
             let mut c: Vec<i32> = counts.iter().collect();
             if let Some(first) = c.first_mut() {
@@ -1348,6 +1370,11 @@ impl PagesCtl {
         let sort = sort_from_index(l.get_sort());
         let folder = self.lib_folder;
         let seq = self.route_gen;
+        // İndirilenler sekmesi (filtre 4): kartlar yerine indirme listesi.
+        if l.get_filter() == 4 && folder.is_none() {
+            self.load_downloads_list();
+            return;
+        }
         if l.get_items().row_count() == 0 {
             l.set_status(0);
         }
@@ -1468,6 +1495,7 @@ impl PagesCtl {
         };
         d.set_kind(kind.into());
         d.set_has_art(false);
+        self.clear_dl_target();
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
         d.set_selectable(false);
@@ -1610,12 +1638,13 @@ impl PagesCtl {
         let d = ui.global::<DetailState>();
         let route = PlaylistRoute::parse(id);
         let local = matches!(route, Some(PlaylistRoute::Local(_))) && page == Page::Playlist;
-        let rows: Vec<TrackRow> = vm
+        let mut rows: Vec<TrackRow> = vm
             .tracks
             .iter()
             .enumerate()
             .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
             .collect();
+        self.decorate_rows(&mut rows);
         self.detail_source = Some(match page {
             Page::Album => QueueSource::Album(id.to_string()),
             Page::Artist => QueueSource::Artist(id.to_string()),
@@ -1686,6 +1715,7 @@ impl PagesCtl {
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
         self.lists.insert("detail", vm.tracks);
+        self.set_dl_target(page, id, &vm.title);
         self.sync_source_active();
         self.detail_art_url = vm.art_url.clone();
         if !vm.art_url.is_empty() {
@@ -2015,7 +2045,8 @@ impl PagesCtl {
         };
         let liked = self.liked.contains(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
-        let entries = menu_entries(&track, liked, in_local);
+        let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
+        let entries = menu_entries(&track, liked, in_local, dl);
         let title = track.title.clone();
         self.open_menu(
             MenuCtx::Track {
@@ -2083,6 +2114,8 @@ impl PagesCtl {
                             AppCommand::AddLast(_) => Some("Sıraya eklendi"),
                             AppCommand::AddNext(_) => Some("Sıradaki şarkı olarak eklendi"),
                             AppCommand::StartRadio(_) => Some("Radyo hazırlanıyor"),
+                            AppCommand::DownloadTrack(_) => Some("İndirme başladı"),
+                            AppCommand::RemoveDownload(_) => Some("İndirilenlerden kaldırıldı"),
                             _ => None,
                         };
                         self.send(cmd);
@@ -2145,6 +2178,7 @@ impl PagesCtl {
                 }
             }
             MenuCtx::Card(card) => self.card_action(card, action, x, y),
+            MenuCtx::Download { target, tracks } => self.dl_menu_action(target, tracks, action),
         }
     }
 
@@ -2340,6 +2374,11 @@ impl PagesCtl {
                 self.reset_settings();
                 return;
             }
+            DialogCtx::DeleteDownloads => {
+                self.dialog_close();
+                self.delete_all_downloads();
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -2370,6 +2409,7 @@ impl PagesCtl {
                 DialogCtx::Delete(n) => st.delete_playlist(n),
                 DialogCtx::ClearStats
                 | DialogCtx::ResetSettings
+                | DialogCtx::DeleteDownloads
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -2649,6 +2689,9 @@ impl PagesCtl {
                     self.load_library(&id);
                 }
             }
+            CoreEvent::DownloadChanged(_)
+            | CoreEvent::DownloadRemoved { .. }
+            | CoreEvent::OfflineChanged(_) => self.dl_core_event(ev),
             _ => {}
         }
     }
@@ -3070,6 +3113,7 @@ fn wire(ui: &AppWindow) {
     // "Çal" karıştırmayı kapatır, "Karıştır" açar: kuyruk karıştırma kipi çekirdekte tek
     // durumdur (ayar olarak kaydedilmez), bu iki düğme bilerek onu belirler.
     d.on_play_all(|| with_pages(|p| p.play_all()));
+    d.on_dl_click(|x, y| with_pages(|p| p.dl_click(x, y)));
     d.on_shuffle_all(|| {
         with_pages(|p| {
             let n = p.lists.get("detail").map(|v| v.len()).unwrap_or(0);
@@ -3376,6 +3420,13 @@ fn wire(ui: &AppWindow) {
         })
     });
     st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
+    st.on_set_dl_quality(|i| with_pages(|p| p.set_dl_quality(i)));
+    st.on_delete_downloads(|| with_pages(|p| p.confirm_delete_downloads()));
+    st.on_open_downloads_folder(|| with_pages(|p| p.open_downloads_folder()));
+    let dls = ui.global::<crate::DownloadsState>();
+    dls.on_toggle_all(|| with_pages(|p| p.downloads_toggle_all()));
+    dls.on_open(|i| with_pages(|p| p.downloads_open(i)));
+    dls.on_remove(|i| with_pages(|p| p.downloads_remove(i)));
     st.on_reset_settings(|| {
         with_pages(|p| {
             p.open_dialog(

@@ -293,12 +293,13 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 10] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
     "Ses",
     "Önbellek",
+    "İndirmeler",
     "Gizlilik",
     "Güncellemeler",
     "Gelişmiş",
@@ -414,37 +415,61 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Görsel önbelleğini temizle",
         "önbellek temizle sil",
     ),
-    e("private", 5, "Gizli oturum", "gizlilik özel oturum"),
+    e(
+        "dl-quality",
+        5,
+        "İndirme kalitesi",
+        "indirme kalite veri tasarrufu bit hızı çevrimdışı",
+    ),
+    e(
+        "dl-usage",
+        5,
+        "İndirilenlerin kapladığı yer",
+        "indirme depolama disk boyut çevrimdışı",
+    ),
+    e(
+        "dl-delete",
+        5,
+        "İndirilenleri sil",
+        "indirme sil temizle çevrimdışı",
+    ),
+    e(
+        "dl-folder",
+        5,
+        "İndirme klasörü",
+        "indirme klasör konum aç çevrimdışı",
+    ),
+    e("private", 6, "Gizli oturum", "gizlilik özel oturum"),
     e(
         "personalize",
-        5,
+        6,
         "Aramayı kişiselleştir",
         "kişiselleştirme öneri",
     ),
-    e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
+    e("history", 6, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",
-        5,
+        6,
         "Dinleme istatistiklerini tut",
         "istatistik sayım",
     ),
-    e("stats-clear", 5, "İstatistikleri temizle", "istatistik sil"),
+    e("stats-clear", 6, "İstatistikleri temizle", "istatistik sil"),
     e(
         "update-version",
-        6,
+        7,
         "Yüklü sürüm",
         "güncelleme sürüm denetle",
     ),
-    e("update-auto", 6, "Otomatik güncelle", "güncelleme otomatik"),
+    e("update-auto", 7, "Otomatik güncelle", "güncelleme otomatik"),
     e(
         "render",
-        7,
+        8,
         "Çizim",
         "donanım hızlandırma opengl hafif mod yazılım",
     ),
-    e("data-folder", 7, "Veri klasörünü aç", "klasör dosya veri"),
-    e("reset", 7, "Ayarları sıfırla", "sıfırla varsayılan"),
-    e("about", 8, "Flowy hakkında", "sürüm lisans hakkında"),
+    e("data-folder", 8, "Veri klasörünü aç", "klasör dosya veri"),
+    e("reset", 8, "Ayarları sıfırla", "sıfırla varsayılan"),
+    e("about", 9, "Flowy hakkında", "sürüm lisans hakkında"),
 ];
 
 /// Türkçe büyük/küçük harf ve aksan katlama: "İ/I/ı" → "i", "Ş" → "s" vb.

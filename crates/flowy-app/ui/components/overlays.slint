@@ -55,6 +55,10 @@ component MenuItemRow inherits Rectangle {
             : root.entry.icon == "pencil" ? @image-url("../icons/pencil.svg")
             : root.entry.icon == "folder" ? @image-url("../icons/folder.svg")
             : root.entry.icon == "library-big" ? @image-url("../icons/library-big.svg")
+            : root.entry.icon == "download" ? @image-url("../icons/download.svg")
+            : root.entry.icon == "pause" ? @image-url("../icons/pause.svg")
+            : root.entry.icon == "play" ? @image-url("../icons/play.svg")
+            : root.entry.icon == "x" ? @image-url("../icons/x.svg")
             : @image-url("../icons/list-music.svg");
     }
     Text {

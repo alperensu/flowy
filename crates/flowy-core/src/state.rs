@@ -203,6 +203,9 @@ pub enum CoreEvent {
     DownloadRemoved {
         key: String,
     },
+    /// The connection was lost (`true`: a resolve failed for lack of network) or came back.
+    /// Sent only when the state changes.
+    OfflineChanged(bool),
     /// Equalizer, skip-silence and sleep-fade settings; sent after every change and on
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),

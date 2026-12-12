@@ -5,6 +5,7 @@
 mod account_library;
 pub mod controller;
 pub mod detail;
+pub mod downloads;
 pub mod home;
 pub mod import;
 pub mod library;
@@ -164,6 +165,9 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         liked,
         art: Image::default(),
         art_url: thumb_url(&t.thumbnails, ROW_ART_PX),
+        dl: downloads::DL_NONE,
+        dl_progress: 0.0,
+        dimmed: false,
     }
 }
 
@@ -309,10 +313,13 @@ pub enum MenuAction {
     GoArtist,
     GoAlbum,
     RemoveFromPlaylist,
+    /// İndir ya da (indirilmişse / iniyorsa) indirilenlerden kaldır.
+    Download,
+    RemoveDownload,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 8] = [
+    pub const ALL: [MenuAction; 10] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -321,6 +328,8 @@ impl MenuAction {
         MenuAction::GoArtist,
         MenuAction::GoAlbum,
         MenuAction::RemoveFromPlaylist,
+        MenuAction::Download,
+        MenuAction::RemoveDownload,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -351,7 +360,10 @@ fn first_artist_id(t: &Track) -> Option<&str> {
 
 /// Şarkı için menü öğeleri. Yerel listedeyse "Listeden çıkar" eklenir. Sanatçı/albüm
 /// kimliği yoksa ilgili öğe devre dışıdır.
-pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool) -> Vec<MenuEntry> {
+///
+/// `dl`: şarkının indirme kodu (`downloads::DL_*`); indirilmiş, iniyor ya da duraklatılmışsa
+/// "İndirilenlerden kaldır", aksi halde "İndir" gösterilir.
+pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) -> Vec<MenuEntry> {
     // Gruplar: sıra | liste/beğeni/radyo | gezinme | yıkıcı.
     let entry = |a: MenuAction, label: &str, enabled: bool, icon: &str, group: i32| MenuEntry {
         label: label.into(),
@@ -359,7 +371,10 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool) -> Vec<Menu
         enabled,
         icon: icon.into(),
         group,
-        danger: a == MenuAction::RemoveFromPlaylist,
+        danger: matches!(
+            a,
+            MenuAction::RemoveFromPlaylist | MenuAction::RemoveDownload
+        ),
     };
     let mut v = vec![
         entry(MenuAction::AddLast, "Sıraya ekle", true, "list-plus", 0),
@@ -373,6 +388,20 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool) -> Vec<Menu
             1,
         ),
         entry(MenuAction::Radio, "Radyo başlat", true, "radio", 1),
+        if matches!(
+            dl,
+            downloads::DL_DONE | downloads::DL_ACTIVE | downloads::DL_PAUSED
+        ) {
+            entry(
+                MenuAction::RemoveDownload,
+                "İndirilenlerden kaldır",
+                true,
+                "trash-2",
+                1,
+            )
+        } else {
+            entry(MenuAction::Download, "İndir", true, "download", 1)
+        },
         entry(
             MenuAction::GoArtist,
             "Sanatçıya git",
@@ -411,6 +440,8 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::GoArtist => MenuEffect::Navigate(Page::Artist, first_artist_id(t)?.into()),
         MenuAction::GoAlbum => MenuEffect::Navigate(Page::Album, t.album.as_ref()?.id.clone()),
         MenuAction::RemoveFromPlaylist => MenuEffect::RemoveFromPlaylist,
+        MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
+        MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),
     })
 }
 

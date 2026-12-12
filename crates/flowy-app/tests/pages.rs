@@ -153,8 +153,8 @@ fn track_row_maps_fields() {
 // --- Bağlam menüsü ---
 
 #[test]
-fn context_menu_has_seven_actions() {
-    let items = menu_entries(&track("a", "Gidiyorum"), false, false);
+fn context_menu_has_eight_actions() {
+    let items = menu_entries(&track("a", "Gidiyorum"), false, false, 0);
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
         labels,
@@ -164,15 +164,36 @@ fn context_menu_has_seven_actions() {
             "Listeye ekle",
             "Beğen",
             "Radyo başlat",
+            "İndir",
             "Sanatçıya git",
             "Albüme git"
         ]
     );
     assert!(items.iter().all(|e| e.enabled));
-    let liked = menu_entries(&track("a", "x"), true, true);
+    let liked = menu_entries(&track("a", "x"), true, true, 0);
     assert_eq!(liked[3].label, "Beğeniyi kaldır");
-    assert_eq!(liked.len(), 8);
-    assert_eq!(liked[7].label, "Listeden çıkar");
+    assert_eq!(liked.len(), 9);
+    assert_eq!(liked[8].label, "Listeden çıkar");
+}
+
+#[test]
+fn context_menu_download_entry_follows_the_download_state() {
+    use flowy_app::pages::downloads::{DL_ACTIVE, DL_DONE, DL_FAILED, DL_NONE, DL_PAUSED};
+    let label = |dl| {
+        menu_entries(&track("a", "x"), false, false, dl)
+            .iter()
+            .find(|e| {
+                [MenuAction::Download, MenuAction::RemoveDownload]
+                    .contains(&MenuAction::from_index(e.action).expect("bilinen eylem"))
+            })
+            .map(|e| (e.label.to_string(), e.danger))
+            .expect("indirme girişi")
+    };
+    assert_eq!(label(DL_NONE), ("İndir".to_string(), false));
+    assert_eq!(label(DL_FAILED), ("İndir".to_string(), false));
+    for dl in [DL_DONE, DL_ACTIVE, DL_PAUSED] {
+        assert_eq!(label(dl), ("İndirilenlerden kaldır".to_string(), true));
+    }
 }
 
 #[test]
@@ -201,7 +222,7 @@ fn artist_popular_dedupes_and_drops_lyric_uploads() {
 
 #[test]
 fn context_menu_groups_and_marks_destructive() {
-    let items = menu_entries(&track("a", "x"), false, true);
+    let items = menu_entries(&track("a", "x"), false, true, 0);
     let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
     assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
     assert_eq!(groups.first(), Some(&0));
@@ -217,9 +238,9 @@ fn context_menu_groups_and_marks_destructive() {
 
 #[test]
 fn context_menu_disables_missing_links() {
-    let items = menu_entries(&bare_track(), false, false);
-    assert!(!items[5].enabled, "sanatçı kimliği yok");
-    assert!(!items[6].enabled, "albüm yok");
+    let items = menu_entries(&bare_track(), false, false, 0);
+    assert!(!items[6].enabled, "sanatçı kimliği yok");
+    assert!(!items[7].enabled, "albüm yok");
     assert!(menu_effect(MenuAction::GoArtist, &bare_track()).is_none());
     assert!(menu_effect(MenuAction::GoAlbum, &bare_track()).is_none());
 }
