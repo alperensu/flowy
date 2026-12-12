@@ -787,16 +787,19 @@ impl Controller {
                     eprintln!("[uyarı] flowy-core: akıllı karıştırma kaydedilemedi: {e:#}");
                 }
                 if matches!(self.queue.source(), Some(QueueSource::Playlist(k)) if *k == playlist) {
-                    let removed = self.queue.set_smart(on);
+                    let revision = self.queue.revision();
+                    self.queue.set_smart(on);
                     self.smart_reset();
-                    if removed > 0 {
+                    if self.queue.revision() != revision {
                         self.emit_now_playing();
                         self.queue_mutated();
                     }
                     self.smart_refill();
                 }
             }
-            AppCommand::AcceptRecommendation(t) => self.accept_recommendation(t),
+            AppCommand::AcceptRecommendation { revision, index } => {
+                self.accept_recommendation(revision, index);
+            }
             AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
@@ -1195,7 +1198,13 @@ impl Controller {
         }
     }
 
-    fn accept_recommendation(&mut self, t: Track) {
+    fn accept_recommendation(&mut self, revision: u64, index: usize) {
+        if revision != self.queue_revision {
+            return;
+        }
+        let Some(t) = self.queue.upcoming_recommendation(index).cloned() else {
+            return;
+        };
         let key = track_key(&t);
         let Some(QueueSource::Playlist(playlist)) = self.queue.source().cloned() else {
             return;

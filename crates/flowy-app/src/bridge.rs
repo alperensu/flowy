@@ -755,8 +755,11 @@ impl Shell {
 
     /// Kuyruktaki önerilen satır `index`: listeye kalıcı ekler.
     pub fn accept_recommendation(&self, index: usize) {
-        if let Some(t) = self.recommended_at(index) {
-            self.send(AppCommand::AcceptRecommendation(t));
+        if self.queue_recommended.get(index) == Some(&true) {
+            self.send(AppCommand::AcceptRecommendation {
+                revision: self.queue_revision,
+                index,
+            });
         }
     }
 

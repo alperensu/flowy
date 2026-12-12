@@ -768,9 +768,6 @@ fn relaunch_software() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    // Yeni süreç tek örnek kilidini ilk örnek sanmasın.
-    #[cfg(windows)]
-    system::release_single_instance();
     let mut args =
         flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id(), false);
     args.push(SOFTWARE_FALLBACK_FLAG.into());
@@ -819,10 +816,12 @@ fn main() {
     {
         let custom_dir = std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty());
         // Yeniden başlatılan süreç "var olan örneği öne getirip çık" yoluna hiç girmez: eski
-        // sürecin bitmesini bekler ve kilidi alır (alamazsa da açılır).
-        if let Some(old_pid) = flowy_app::restart::parse_restart_pid(std::env::args()) {
-            system::handover_after_restart(old_pid, custom_dir);
-        } else if !system::single_instance(custom_dir) {
+        // sürecin bitmesini bekler ve kilidi aldıktan sonra açılır.
+        let can_start = match flowy_app::restart::parse_restart_pid(std::env::args()) {
+            Some(old_pid) => system::handover_after_restart(old_pid, custom_dir),
+            None => system::single_instance(custom_dir),
+        };
+        if !can_start {
             return;
         }
     }

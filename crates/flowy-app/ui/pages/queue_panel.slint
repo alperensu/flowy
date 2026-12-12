@@ -74,6 +74,40 @@ component QueueRow inherits Rectangle {
         root.take-focus();
     }
 
+    // Öneri satırında Tab önce satıra, sonra iki öneri düğmesine gider.
+    kf := KeyFocus {
+        radius: 10px;
+        arrows: true;
+        activate => { AppState.queue-select(root.index, false, false); }
+        step(d) => {
+            if root.index + d >= 0 && root.index + d < root.count {
+                Pages.request-focus("queue", root.index + d);
+            }
+        }
+        other(e) => {
+            if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
+                AppState.queue-select-all();
+                return accept;
+            }
+            if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
+                if to >= 0 && to < root.count {
+                    // Odak, kuyruk modeli yenilenince taşınan satırın yeni yerine geçer.
+                    Pages.defer-focus("queue", to);
+                    root.moved(root.index, to);
+                }
+                return accept;
+            }
+            if e.text == Key.Delete || e.text == Key.Backspace {
+                // Silinen satırın yerine gelen (yoksa bir önceki) satır odak alır; liste
+                // boşalıyorsa odak köke döner.
+                AppState.queue-delete-selection(root.index);
+                return accept;
+            }
+            reject
+        }
+    }
+
     // Bırakma yeri göstergesi
     if root.drag-from >= 0 && !root.dragging && root.target == root.index: Rectangle {
         y: root.drag-from < root.index ? root.height - 2px : 0px;
@@ -197,24 +231,27 @@ component QueueRow inherits Rectangle {
 
                 if root.item.recommended: Rectangle {
                     width: 64px;
+                    opacity: row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
                     HorizontalLayout {
                         alignment: end;
                         spacing: Theme.sp-4;
-                        IconButton {
+                        add := IconButton {
                             icon: @image-url("../icons/plus.svg");
                             icon-size: 16px;
                             label: "Listeye ekle";
-                            opacity: row-ta.has-hover ? 1 : 0;
-                            tab-stop: false;
-                            clicked => { AppState.queue-accept-recommendation(root.index); }
+                            clicked => {
+                                if self.focused { kf.focus(); }
+                                AppState.queue-accept-recommendation(root.index);
+                            }
                         }
-                        IconButton {
+                        ban := IconButton {
                             icon: @image-url("../icons/ban.svg");
                             icon-size: 16px;
                             label: "Bunu önerme";
-                            opacity: row-ta.has-hover ? 1 : 0;
-                            tab-stop: false;
-                            clicked => { AppState.queue-reject-recommendation(root.index); }
+                            clicked => {
+                                if self.focused { kf.focus(); }
+                                AppState.queue-reject-recommendation(root.index);
+                            }
                         }
                     }
                 }
@@ -234,39 +271,6 @@ component QueueRow inherits Rectangle {
         }
     }
 
-    // Klavye: oklar komşu satır, Alt+yukarı/aşağı satırı taşır, Delete kuyruktan kaldırır.
-    kf := KeyFocus {
-        radius: 10px;
-        arrows: true;
-        activate => { AppState.queue-select(root.index, false, false); }
-        step(d) => {
-            if root.index + d >= 0 && root.index + d < root.count {
-                Pages.request-focus("queue", root.index + d);
-            }
-        }
-        other(e) => {
-            if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
-                AppState.queue-select-all();
-                return accept;
-            }
-            if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
-                let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
-                if to >= 0 && to < root.count {
-                    // Odak, kuyruk modeli yenilenince taşınan satırın yeni yerine geçer.
-                    Pages.defer-focus("queue", to);
-                    root.moved(root.index, to);
-                }
-                return accept;
-            }
-            if e.text == Key.Delete || e.text == Key.Backspace {
-                // Silinen satırın yerine gelen (yoksa bir önceki) satır odak alır; liste
-                // boşalıyorsa odak köke döner.
-                AppState.queue-delete-selection(root.index);
-                return accept;
-            }
-            reject
-        }
-    }
 }
 
 // Kuyruk paneli içeriği: şimdi çalan, Sıradakiler (elle eklenenler), bağlamdan sonrakiler.

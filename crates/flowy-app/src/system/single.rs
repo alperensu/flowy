@@ -136,22 +136,27 @@ pub(super) fn try_acquire_quiet() -> bool {
     };
     match handle {
         Ok(h) if exists => {
-            // SAFETY: az önce açılan kendi tutamacımız.
+            // SAFETY: az önce açılan kendi mutex tutamacımız.
             let _ = unsafe { CloseHandle(h) };
-            false
         }
         Ok(h) => {
             HELD.store(h.0 as isize, Ordering::Relaxed);
             if let Some(event) = event {
                 listen(event);
             }
-            true
+            return true;
         }
         Err(e) => {
             warn(format!("tek örnek kilidi alınamadı: {e}"));
-            true
+            // Çakışma değil, API hatası: acquire() gibi açılışı engelleme.
+            return true;
         }
     }
+    if let Some(event) = event {
+        // SAFETY: dinlemeye başlamadan önce açtığımız kendi olay tutamacımız.
+        let _ = unsafe { CloseHandle(event) };
+    }
+    false
 }
 
 /// `pid` süreci en çok `timeout` içinde bitti mi (ya da hiç açılamadı: yok sayılır)?
@@ -165,15 +170,6 @@ pub(super) fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
         let r = WaitForSingleObject(h, ms);
         let _ = CloseHandle(h);
         r == WAIT_OBJECT_0
-    }
-}
-
-/// Yeniden başlatmadan önce (yazılım çizimi) kilidi bırakır.
-pub(super) fn release() {
-    let h = HELD.swap(0, Ordering::Relaxed);
-    if h != 0 {
-        // SAFETY: CreateMutexW'nin döndürdüğü tutamaç, bir kez kapatılır.
-        let _ = unsafe { CloseHandle(HANDLE(h as _)) };
     }
 }
 

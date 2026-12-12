@@ -74,8 +74,11 @@ pub enum AppCommand {
         playlist: String,
         on: bool,
     },
-    /// Adds a recommended track to the local playlist that is playing, for good.
-    AcceptRecommendation(Track),
+    /// Adds a recommendation from the displayed queue revision to its local playlist.
+    AcceptRecommendation {
+        revision: u64,
+        index: usize,
+    },
     /// "Bunu önerme": removes a recommended track from the queue and never suggests it again.
     RejectRecommendation(Track),
     RemoveUpcoming(usize),

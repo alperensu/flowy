@@ -11,6 +11,7 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     // Tab sırasına girsin mi (satır kendi tuşlarını sunuyorsa kapatılır).
     in property <bool> tab-stop: true;
+    out property <bool> focused: kf.has-focus;
     callback clicked;
 
     width: 32px;
@@ -49,7 +50,7 @@ export component IconButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    KeyFocus {
+    kf := KeyFocus {
         enabled: root.enabled;
         focus-on-tab-navigation: root.tab-stop;
         radius: root.height / 2;

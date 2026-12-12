@@ -1664,15 +1664,16 @@ impl Rig {
         self.handle.send(AppCommand::SetShuffle(true));
     }
 
-    fn wait_recs(&self) -> (Vec<flowy_plugin_api::Track>, Vec<bool>) {
+    fn wait_recs(&self) -> (Vec<flowy_plugin_api::Track>, Vec<bool>, u64) {
         match self.wait_event("recommendations", |e| {
             matches!(e, CoreEvent::QueueChanged { recommended, .. } if recommended.iter().any(|r| *r))
         }) {
             CoreEvent::QueueChanged {
                 tracks,
                 recommended,
+                revision,
                 ..
-            } => (tracks, recommended),
+            } => (tracks, recommended, revision),
             _ => unreachable!(),
         }
     }
@@ -1682,7 +1683,7 @@ impl Rig {
 fn smart_shuffle_recommends_from_the_radio_without_playlist_tracks_or_duplicates() {
     let r = rig();
     r.play_smart("local:1");
-    let (tracks, flags) = r.wait_recs();
+    let (tracks, flags, _) = r.wait_recs();
     assert_eq!(tracks.len(), flags.len());
     let recs: Vec<&str> = tracks
         .iter()
@@ -1727,7 +1728,7 @@ fn turning_smart_shuffle_off_drops_pending_recommendations() {
 fn rejecting_a_recommendation_removes_it_and_is_remembered() {
     let r = rig();
     r.play_smart("local:1");
-    let (tracks, flags) = r.wait_recs();
+    let (tracks, flags, _) = r.wait_recs();
     let rec = tracks
         .iter()
         .zip(&flags)
@@ -1760,31 +1761,69 @@ fn rejecting_a_recommendation_removes_it_and_is_remembered() {
 }
 
 #[test]
-fn accepting_a_recommendation_adds_it_to_the_local_playlist() {
+fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
     let r = rig();
     let id = r.store.create_playlist("Liste", None).unwrap();
     let key = format!("local:{id}");
     r.play_smart(&key);
-    let (tracks, flags) = r.wait_recs();
-    let rec = tracks
-        .iter()
-        .zip(&flags)
-        .find(|(_, f)| **f)
-        .map(|(t, _)| t.clone())
-        .unwrap();
-    r.handle.send(AppCommand::AcceptRecommendation(rec.clone()));
+    let (tracks, flags, revision) = r.wait_recs();
+    let index = flags.iter().position(|f| *f).unwrap();
+    let rec = &tracks[index];
+    let cmd = AppCommand::AcceptRecommendation { revision, index };
+    r.handle.send(cmd.clone());
+    r.handle.send(cmd);
     r.wait_event(
         "playlist changed",
         |e| matches!(e, CoreEvent::PlaylistChanged { playlist } if *playlist == key),
     );
-    let saved = r.store.playlist_tracks(id).unwrap();
-    assert!(saved.iter().any(|t| t.id == rec.id));
     // It stays in the queue but is no longer marked; the other recommendation keeps its mark.
     r.wait_event("queue without the mark", |e| {
         matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
             if tracks.iter().zip(recommended).any(|(t, f)| t.id == rec.id && !*f)
                 && recommended.iter().any(|x| *x))
     });
+    // Commands are processed in order. The snapshot reply means both accepts have finished.
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::SnapshotQueue(tx));
+    rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        r.store.playlist_tracks(id).unwrap(),
+        std::slice::from_ref(rec)
+    );
+}
+
+#[test]
+fn accepting_a_stale_recommendation_does_not_modify_the_new_playlist() {
+    let r = rig();
+    let a = r.store.create_playlist("A", None).unwrap();
+    let b = r.store.create_playlist("B", None).unwrap();
+    r.play_smart(&format!("local:{a}"));
+    let (_, flags, revision) = r.wait_recs();
+    let index = flags.iter().position(|f| *f).unwrap();
+
+    let b_key = format!("local:{b}");
+    r.store.set_smart_shuffle(&b_key, true).unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r", "s"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist(b_key),
+    });
+    let (_, new_flags, new_revision) = r.wait_recs();
+    assert!(new_flags[index]);
+    assert_ne!(new_revision, revision);
+
+    r.handle
+        .send(AppCommand::AcceptRecommendation { revision, index });
+    let ordinary_index = new_flags.iter().position(|f| !*f).unwrap();
+    r.handle.send(AppCommand::AcceptRecommendation {
+        revision: new_revision,
+        index: ordinary_index,
+    });
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::SnapshotQueue(tx));
+    rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(r.store.playlist_tracks(a).unwrap().is_empty());
+    assert!(r.store.playlist_tracks(b).unwrap().is_empty());
 }
 
 #[test]

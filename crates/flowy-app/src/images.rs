@@ -173,9 +173,7 @@ pub struct ImageResult {
 #[derive(Clone)]
 pub struct ImageLoader {
     tx: Sender<Job>,
-    /// Disk sınırı (bayt); önbellek iş parçacığında kurulunca `cache` dolar.
-    limit: Arc<AtomicU64>,
-    cache: Arc<std::sync::OnceLock<Arc<ImageCache>>>,
+    limits: Sender<u64>,
 }
 
 impl ImageLoader {
@@ -189,22 +187,19 @@ impl ImageLoader {
     ) -> (ImageLoader, ThumbLoader) {
         let (tx, rx) = unbounded::<Job>();
         let (ttx, trx) = bounded::<ThumbJob>(THUMB_QUEUE);
+        let (limits, limit_rx) = unbounded();
         let generation = Arc::new(AtomicU64::new(0));
         let tgen = generation.clone();
-        let limit = Arc::new(AtomicU64::new(disk_limit));
-        let slot: Arc<std::sync::OnceLock<Arc<ImageCache>>> = Arc::default();
-        let (tlimit, tslot) = (limit.clone(), slot.clone());
         let _ = std::thread::Builder::new()
             .name("flowy-images".into())
             .spawn(move || {
-                let first = tlimit.load(Ordering::Relaxed);
-                let cache = Arc::new(ImageCache::new(dir, MEM_LIMIT).with_disk_limit(first));
-                let _ = tslot.set(cache.clone());
-                // Kurulurken değişen sınır kaçmasın.
-                let now = tlimit.load(Ordering::Relaxed);
-                if now != first {
-                    cache.set_disk_limit(now);
-                }
+                let cache = ImageCache::new(dir, MEM_LIMIT);
+                let first = limit_rx.try_iter().last().unwrap_or(disk_limit);
+                let cache = Arc::new(cache.with_disk_limit(first));
+                let prune_cache = cache.clone();
+                let _ = std::thread::Builder::new()
+                    .name("flowy-image-prune".into())
+                    .spawn(move || apply_disk_limits(&prune_cache, limit_rx));
                 let on_thumb = Arc::new(on_thumb);
                 for i in 0..THUMB_WORKERS {
                     let (cache, trx, tgen, on_thumb) =
@@ -216,11 +211,7 @@ impl ImageLoader {
                 run(&cache, &rx, &on_done);
             });
         (
-            ImageLoader {
-                tx,
-                limit,
-                cache: slot,
-            },
+            ImageLoader { tx, limits },
             ThumbLoader {
                 tx: ttx,
                 generation,
@@ -228,14 +219,9 @@ impl ImageLoader {
         )
     }
 
-    /// Disk sınırını hemen uygular; aşıldıysa en eski görseller arka planda silinir.
+    /// Disk sınırını arka planda uygular; aşıldıysa en eski görseller silinir.
     pub fn set_disk_limit(&self, bytes: u64) {
-        self.limit.store(bytes, Ordering::Relaxed);
-        if let Some(cache) = self.cache.get().cloned() {
-            let _ = std::thread::Builder::new()
-                .name("flowy-image-prune".into())
-                .spawn(move || cache.set_disk_limit(bytes));
-        }
+        let _ = self.limits.send(bytes);
     }
 
     pub fn request(&self, key: &str, url: &str, kind: ImageKind) {
@@ -244,6 +230,32 @@ impl ImageLoader {
             url: url.to_string(),
             kind,
         });
+    }
+}
+
+/// Tek iş parçacığı biriken sınır değişikliklerinden yalnız sonuncusunu uygular.
+fn apply_disk_limits(cache: &ImageCache, limits: Receiver<u64>) {
+    while let Ok(first) = limits.recv() {
+        cache.set_disk_limit(limits.try_iter().last().unwrap_or(first));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_queued_disk_limit_wins() {
+        let path = std::env::temp_dir().join(format!("flowy-image-limit-{}", std::process::id()));
+        let cache = ImageCache::new(path, MEM_LIMIT);
+        let (tx, rx) = unbounded();
+        tx.send(100).unwrap();
+        tx.send(10_000).unwrap();
+        drop(tx);
+
+        apply_disk_limits(&cache, rx);
+
+        assert_eq!(cache.disk_limit(), 10_000);
     }
 }
 

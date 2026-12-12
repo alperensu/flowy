@@ -145,8 +145,8 @@ impl Queue {
     pub fn set_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
         self.touch();
         self.history.clear();
+        self.drop_recommendations();
         self.removed.clear();
-        self.rec.clear();
         self.cur_rec = false;
         self.source = Some(source);
         if start >= tracks.len() {
@@ -595,8 +595,17 @@ impl Queue {
 
     /// Switching it off also removes the pending recommendations (the playing track stays).
     pub fn set_smart(&mut self, on: bool) -> usize {
+        let turning_off = self.smart && !on;
         self.smart = on;
-        if on { 0 } else { self.remove_recommended() }
+        if on {
+            return 0;
+        }
+        let removed = self.remove_recommended();
+        // A removal undo must not resurrect recommendations after smart shuffle is off.
+        if turning_off && removed == 0 {
+            self.touch();
+        }
+        removed
     }
 
     /// Recommendations are inserted only while smart shuffle and shuffle are both on.
@@ -621,6 +630,19 @@ impl Queue {
                     .map(|&i| self.rec.contains(&self.ids[i])),
             )
             .collect()
+    }
+
+    /// The pending recommendation at `index` in the upcoming list, if any.
+    pub(crate) fn upcoming_recommendation(&self, index: usize) -> Option<&Track> {
+        let (id, track) = if index < self.manual.len() {
+            let (id, track) = &self.manual[index];
+            (*id, track)
+        } else {
+            let &i =
+                self.order[self.next_ctx.min(self.order.len())..].get(index - self.manual.len())?;
+            (self.ids[i], &self.tracks[i])
+        };
+        self.rec.contains(&id).then_some(track)
     }
 
     /// Recommendations still waiting in the upcoming list.
@@ -729,21 +751,27 @@ impl Queue {
 
     /// Removes the recommendations from the upcoming list; returns how many went.
     pub fn remove_recommended(&mut self) -> usize {
+        self.remove_recommended_matching(|_| true)
+    }
+
+    fn remove_recommended_matching(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
         let next = self.next_ctx.min(self.order.len());
-        let mut gone = 0;
+        let before = self.upcoming_len();
         let mut pos = 0;
-        let (rec, ids, removed) = (&self.rec, &self.ids, &mut self.removed);
+        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
+        self.manual
+            .retain(|(id, t)| !rec.contains(id) || !matches(t));
         self.order.retain(|&i| {
             let at = pos;
             pos += 1;
-            if at >= next && rec.contains(&ids[i]) {
+            if at >= next && rec.contains(&ids[i]) && matches(&tracks[i]) {
                 removed.insert(i);
-                gone += 1;
                 false
             } else {
                 true
             }
         });
+        let gone = before - self.upcoming_len();
         if gone > 0 {
             self.touch();
         }
@@ -756,6 +784,7 @@ impl Queue {
         if self.rec.is_empty() {
             return;
         }
+        self.manual.retain(|(id, _)| !self.rec.contains(id));
         for (i, id) in self.ids.iter().enumerate() {
             if self.rec.contains(id) {
                 self.removed.insert(i);
@@ -788,25 +817,7 @@ impl Queue {
 
     /// Removes the upcoming recommendation `key` from the queue; returns how many rows went.
     pub fn remove_recommended_key(&mut self, key: &str) -> usize {
-        let next = self.next_ctx.min(self.order.len());
-        let mut gone = 0;
-        let mut pos = 0;
-        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
-        self.order.retain(|&i| {
-            let at = pos;
-            pos += 1;
-            if at >= next && rec.contains(&ids[i]) && track_key(&tracks[i]) == key {
-                removed.insert(i);
-                gone += 1;
-                false
-            } else {
-                true
-            }
-        });
-        if gone > 0 {
-            self.touch();
-        }
-        gone
+        self.remove_recommended_matching(|t| track_key(t) == key)
     }
 
     pub fn clear_upcoming(&mut self) {

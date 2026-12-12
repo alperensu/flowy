@@ -164,25 +164,30 @@ pub struct Handover {
 }
 
 /// Önce eski sürecin bitmesi beklenir (`wait_old` verilen süreyle bir kez çağrılır, bittiyse
-/// `true`), sonra kilit `LOCK_WAIT` boyunca `LOCK_STEP` aralıkla denenir. Kilit alınamazsa da
-/// süreç çıkmaz: çağıran pencereyi yine açar (sessiz çıkış yok).
+/// `true`), sonra kilit `LOCK_WAIT` boyunca `LOCK_STEP` aralıkla denenir.
+/// Eski süreç kapanmazsa veya kilit alınamazsa devir başarısızdır.
 pub fn handover(
     wait_old: impl FnOnce(Duration) -> bool,
     mut try_lock: impl FnMut() -> bool,
     mut sleep: impl FnMut(Duration),
 ) -> Handover {
-    let old_exited = wait_old(OLD_EXIT_WAIT);
+    if !wait_old(OLD_EXIT_WAIT) {
+        return Handover {
+            old_exited: false,
+            locked: false,
+        };
+    }
     let mut waited = Duration::ZERO;
     loop {
         if try_lock() {
             return Handover {
-                old_exited,
+                old_exited: true,
                 locked: true,
             };
         }
         if waited >= LOCK_WAIT {
             return Handover {
-                old_exited,
+                old_exited: true,
                 locked: false,
             };
         }
@@ -253,11 +258,11 @@ mod tests {
     }
 
     #[test]
-    fn gives_up_after_the_lock_wait_without_exiting() {
+    fn handover_fails_when_another_process_keeps_the_lock() {
         let mut tries = 0u32;
         let mut slept = Duration::ZERO;
         let r = handover(
-            |_| false,
+            |_| true,
             || {
                 tries += 1;
                 false
@@ -267,12 +272,22 @@ mod tests {
         assert_eq!(
             r,
             Handover {
-                old_exited: false,
+                old_exited: true,
                 locked: false
             }
         );
         assert_eq!(slept, LOCK_WAIT);
         assert_eq!(tries, 51);
+    }
+
+    #[test]
+    fn handover_fails_before_trying_the_lock_if_the_old_process_is_still_running() {
+        let r = handover(
+            |_| false,
+            || panic!("eski süreç kapanmadan kilit denenmemeli"),
+            |_| panic!("eski süreç kapanmadığında tekrar beklenmemeli"),
+        );
+        assert!(!r.old_exited && !r.locked);
     }
 
     #[test]

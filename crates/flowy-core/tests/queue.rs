@@ -415,6 +415,47 @@ fn turning_smart_off_removes_pending_recommendations_but_not_the_playing_one() {
 }
 
 #[test]
+fn turning_smart_off_invalidates_an_undo_even_with_no_pending_recommendations() {
+    let mut q = smart_queue(3);
+    assert_eq!(q.place_recommendations(&mut pool(1)), 1);
+    let items = q.describe_removal(&[2]);
+    q.remove_upcoming_group(&[2]);
+    let revision = q.revision();
+    assert_eq!(q.set_smart(false), 0);
+    assert!(!q.undo_removal(&items, revision));
+    assert_eq!(q.upcoming().len(), 2);
+}
+
+#[test]
+fn moved_recommendations_are_removed_from_the_manual_section() {
+    let mut q = smart_queue(9);
+    q.add_last(track("manual"));
+    q.add_last(track("rec0"));
+    assert_eq!(q.place_recommendations(&mut pool(3)), 3);
+    q.move_upcoming(4, 0);
+    assert_eq!(&q.upcoming_recommended()[..3], &[true, false, false]);
+
+    let mut rejected = q.clone();
+    assert_eq!(rejected.remove_recommended_key("fake:rec0"), 1);
+    assert_eq!(rejected.upcoming()[1].id, "rec0");
+    assert_eq!(rejected.manual_len(), 2);
+
+    let mut disabled = q.clone();
+    assert_eq!(disabled.set_smart(false), 3);
+    assert_eq!(disabled.manual_len(), 2);
+    assert_eq!(disabled.upcoming().len(), 10);
+
+    let mut reshuffled = q.clone();
+    reshuffled.set_shuffle(true, &HashSet::new());
+    assert_eq!(reshuffled.manual_len(), 2);
+    assert_eq!(reshuffled.upcoming().len(), 10);
+
+    ctx(&mut q, 2, 0);
+    assert_eq!(q.manual_len(), 2);
+    assert_eq!(q.upcoming()[0].id, "manual");
+}
+
+#[test]
 fn accepting_or_rejecting_a_recommendation_updates_the_queue() {
     let mut q = smart_queue(9);
     let mut p = pool(6);
