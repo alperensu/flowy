@@ -1199,10 +1199,12 @@ impl Controller {
     }
 
     fn accept_recommendation(&mut self, revision: u64, index: usize) {
-        if revision != self.queue_revision {
-            return;
-        }
-        let Some(t) = self.queue.upcoming_recommendation(index).cloned() else {
+        let Some(t) = (revision == self.queue_revision)
+            .then(|| self.queue.upcoming_recommendation(index).cloned())
+            .flatten()
+        else {
+            // Kuyruk tık anında değişmiş: yanlış satıra işlem yapma, kullanıcıya haber ver.
+            self.toast("Kuyruk değişti, tekrar dene");
             return;
         };
         let key = track_key(&t);

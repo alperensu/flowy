@@ -468,6 +468,24 @@ fn accepting_or_rejecting_a_recommendation_updates_the_queue() {
 }
 
 #[test]
+fn rejecting_an_already_removed_recommendation_invalidates_undo() {
+    let mut q = smart_queue(9);
+    q.place_recommendations(&mut pool(3));
+    let rec_at = q
+        .upcoming()
+        .iter()
+        .position(|t| t.id == "rec0")
+        .expect("öneri kuyrukta");
+    let items = q.describe_removal(&[rec_at]);
+    q.remove_upcoming_group(&[rec_at]);
+    let after_removal = q.revision();
+    // Reddetme, öneri zaten silinmişken gelir: hiçbir şey çıkmaz ama revizyon değişmeli.
+    assert_eq!(q.remove_recommended_key("fake:rec0"), 0);
+    assert!(!q.undo_removal(&items, after_removal));
+    assert!(q.upcoming().iter().all(|t| t.id != "rec0"));
+}
+
+#[test]
 fn context_keys_and_seeds_ignore_recommendations() {
     let mut q = smart_queue(9);
     q.place_recommendations(&mut pool(3));

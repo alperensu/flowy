@@ -108,12 +108,17 @@ pub(super) fn handover_after_restart(old_pid: u32, data_dir_override: bool) -> b
         || !single::enforce(data_dir_override) || single::try_acquire_quiet(),
         std::thread::sleep,
     );
+    if r.locked {
+        return true;
+    }
     if !r.old_exited {
         warn("yeniden başlatma: eski süreç 10 sn içinde kapanmadı");
-    } else if !r.locked {
-        warn("yeniden başlatma: tek örnek kilidi alınamadı, açılış durduruldu");
+    } else {
+        warn("yeniden başlatma: tek örnek kilidi alınamadı");
     }
-    r.locked
+    // Sessizce çıkma: var olan örneği öne getir (ona haber verir) ve çık; kilit bu arada
+    // boşaldıysa normal açılışa devam et.
+    single_instance(data_dir_override)
 }
 
 /// Özel başlık çubuğunun kapat düğmesi: pencereye WM_CLOSE gönderir, böylece tepsiye küçültme

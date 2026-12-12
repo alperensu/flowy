@@ -817,7 +817,13 @@ impl Queue {
 
     /// Removes the upcoming recommendation `key` from the queue; returns how many rows went.
     pub fn remove_recommended_key(&mut self, key: &str) -> usize {
-        self.remove_recommended_matching(|t| track_key(t) == key)
+        let gone = self.remove_recommended_matching(|t| track_key(t) == key);
+        if gone == 0 {
+            // Reddedilen öneri zaten kuyrukta değilse (örn. toplu silmeyle gitti) bile
+            // revizyon değişir; eski bir geri alma kaydı engellenen öneriyi geri getiremez.
+            self.touch();
+        }
+        gone
     }
 
     pub fn clear_upcoming(&mut self) {
