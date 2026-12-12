@@ -1,7 +1,6 @@
 // Flowy dinlenme sayacı: bağımlılıksız modül Worker'ı.
 // Bağlamalar: DB (D1, flowy-sayac), SINIR / SINIR_YAZ / SINIR_GERI (Rate Limiting: okuma, yazma, geri bildirim).
-// Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz. Tek istisna: birlikte dinle bloğunun
-// günlük "yeni oturum" sayacı (dosya sonu); orada yalnızca IP'nin tuzlu özeti, o günün bütçe satırında tutulur.
+// Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
 const SARKI = /^[A-Za-z0-9_-]{11}$/;
@@ -376,6 +375,8 @@ export default {
 // bloğun dışında yalnızca üç kanca vardır: handle() başındaki `oturumYonlendir`, `scheduled` içindeki
 // `oturumZamanlandi` ve wrangler.jsonc'taki ratelimits/cron/vars satırları. KOVA_BAGLAMA'ya dokunulmaz.
 //
+// GİZLİLİK İSTİSNASI: dosya başındaki "kimlik saklanmaz" kuralının tek istisnası aşağıdaki günlük "yeni oturum"
+// sayacıdır (ayrıntı aşağıda: yalnız tuzlu IP özeti, o günün bütçe satırında, ertesi gün silinir).
 // Bağlamalar: SINIR_OTURUM_OKU (IP başına okuma), SINIR_OTURUM_YAZ (IP başına yazma),
 // SINIR_OTURUM_KIMLIK (oturum başına yazma; anahtar oturum kimliği). Hız sınırı periyotları 60 sn'dir.
 //
