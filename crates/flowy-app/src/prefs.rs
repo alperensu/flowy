@@ -79,6 +79,8 @@ pub struct PerfSettings {
     /// Çalan şarkının kapağından bulanık pencere zemini.
     pub cover_background: bool,
     pub image_cache: ImageCacheSize,
+    /// Şarkı sonuna yaklaşınca sıradakinin akış adresini önceden çözme.
+    pub preload: bool,
 }
 
 impl Default for PerfSettings {
@@ -90,6 +92,7 @@ impl Default for PerfSettings {
             backdrop: 1,
             cover_background: true,
             image_cache: ImageCacheSize::Medium,
+            preload: true,
         }
     }
 }
@@ -131,6 +134,7 @@ impl Preset {
                 backdrop: 0,
                 cover_background: false,
                 image_cache: ImageCacheSize::Small,
+                preload: false,
             }),
             Preset::Balanced => Some(PerfSettings::default()),
             Preset::Smooth => Some(PerfSettings {
@@ -139,6 +143,7 @@ impl Preset {
                 backdrop: 2,
                 cover_background: true,
                 image_cache: ImageCacheSize::Large,
+                preload: true,
             }),
             Preset::Custom => None,
         }
@@ -292,6 +297,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "mica acrylic saydamlık türü",
     ),
     e(
+        "preload",
+        2,
+        "Sıradaki şarkıyı önceden hazırla",
+        "ön yükleme preload sonraki geçiş boşluk",
+    ),
+    e(
         "titlebar",
         0,
         "Üst bar",
@@ -406,6 +417,8 @@ pub fn fold(s: &str) -> String {
             'Ö' | 'ö' => vec!['o'],
             'Ç' | 'ç' => vec!['c'],
             'Â' | 'â' => vec!['a'],
+            // "I" + birleşik üst nokta (U+0307) da "i" olsun: nokta atılır.
+            '\u{0307}' => vec![],
             c => c.to_lowercase().collect(),
         })
         .collect()
@@ -441,6 +454,12 @@ pub fn hits_string(hits: &[&SettingEntry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fold_drops_combining_dot_above() {
+        assert_eq!(super::fold("I\u{0307}ptal"), "iptal");
+        assert_eq!(super::fold("i\u{0307}"), "i");
+    }
+
     use super::*;
 
     #[test]
@@ -487,6 +506,10 @@ mod tests {
             },
             PerfSettings {
                 image_cache: ImageCacheSize::Large,
+                ..base
+            },
+            PerfSettings {
+                preload: false,
                 ..base
             },
         ];

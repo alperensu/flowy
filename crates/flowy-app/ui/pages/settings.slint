@@ -316,7 +316,19 @@ export component SettingsPage inherits Rectangle {
         SettingsState.category = max(0, min(root.cats.length - 1, i));
     }
 
-    Flickable {
+    // Arama sonucu görünür alanın dışında kaldıysa sonuçların başına kaydırılır.
+    property <string> first-hit: SettingsState.first-hit;
+    changed first-hit => {
+        if root.searching && root.first-hit != "" {
+            // Sonuç başlığı + ilk satırın kabaca yüksekliği.
+            let top = content.absolute-position.y - col.absolute-position.y;
+            if top < -fl.content-y || top + 120px > fl.height - fl.content-y {
+                fl.content-y = -max(0px, min(top - Theme.sp-16, col.preferred-height - fl.height));
+            }
+        }
+    }
+
+    fl := Flickable {
         content-height: col.preferred-height;
 
         col := VerticalLayout {
@@ -381,7 +393,7 @@ export component SettingsPage inherits Rectangle {
                     index: 0;
                     title: "Pil dostu";
                     desc: "En az pil ve bellek.";
-                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek.";
+                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkı önceden hazırlanmaz.";
                     memory: SettingsState.preset-memory[0];
                     selected: SettingsState.preset == 0;
                     level: 0;
@@ -394,7 +406,7 @@ export component SettingsPage inherits Rectangle {
                     index: 1;
                     title: "Dengeli";
                     desc: "Çoğu bilgisayar için.";
-                    detail: "Sakin hareket, Mica zemin, kapak arka planı, orta önbellek.";
+                    detail: "Sakin hareket, Mica zemin, kapak arka planı, orta önbellek, sıradaki şarkı önceden hazırlanır.";
                     memory: SettingsState.preset-memory[1];
                     selected: SettingsState.preset == 1;
                     level: 2;
@@ -407,7 +419,7 @@ export component SettingsPage inherits Rectangle {
                     index: 2;
                     title: "Akıcı";
                     desc: "Güçlü bilgisayarlar için, en canlı görünüm.";
-                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek.";
+                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki şarkı önceden hazırlanır.";
                     memory: SettingsState.preset-memory[2];
                     selected: SettingsState.preset == 2;
                     level: 3;
@@ -602,20 +614,21 @@ export component SettingsPage inherits Rectangle {
                         sid: "backdrop";
                         eyebrow: root.eyebrow(0);
                         label: "Pencere zemini";
-                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : "Windows 11 Mica veya Acrylic. Yeniden başlatınca uygulanır.";
+                        // Zemin uygulanamadıysa (Windows 10 gibi) etkin olan düz zemin gösterilir.
+                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : SettingsState.backdrop-failed ? "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor." : "Windows 11 Mica veya Acrylic. Yeniden başlatınca uygulanır.";
                         Chip {
                             text: "Kapalı";
-                            selected: SettingsState.backdrop == 0;
+                            selected: SettingsState.backdrop == 0 || SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(0); }
                         }
                         Chip {
                             text: "Mica";
-                            selected: SettingsState.backdrop == 1;
+                            selected: SettingsState.backdrop == 1 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(1); }
                         }
                         Chip {
                             text: "Acrylic";
-                            selected: SettingsState.backdrop == 2;
+                            selected: SettingsState.backdrop == 2 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(2); }
                         }
                     }
@@ -758,6 +771,17 @@ export component SettingsPage inherits Rectangle {
                             label: "Açılışta son kuyruğu geri yükle";
                             on: SettingsState.restore-queue;
                             toggled(v) => { SettingsState.set-restore-queue(v); }
+                        }
+                    }
+                    if SettingsState.shown("preload", 2): Row {
+                        sid: "preload";
+                        eyebrow: root.eyebrow(2);
+                        label: "Sıradaki şarkıyı önceden hazırla";
+                        hint: "Şarkı bitmeye yakın sıradakinin akışı hazırlanır, geçiş boşluksuz olur. Kapalıyken daha az ağ ve pil kullanılır.";
+                        Toggle {
+                            label: "Sıradaki şarkıyı önceden hazırla";
+                            on: SettingsState.preload;
+                            toggled(v) => { SettingsState.set-preload(v); }
                         }
                     }
                     if SettingsState.shown("sleep", 2): Row {

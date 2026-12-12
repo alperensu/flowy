@@ -1095,3 +1095,90 @@ fn restore_queue_is_ignored_once_something_is_queued() {
     let loads = r.sink.loads();
     assert!(!loads.iter().any(|u| u.ends_with("/a.m4a")), "{loads:?}");
 }
+
+#[test]
+fn restore_with_an_unplayable_first_track_loads_the_next_paused() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::NotFound);
+    let r = rig_with(audio);
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Single,
+        position_ms: 5_000,
+    });
+    let c = r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert!(
+        matches!(
+            c,
+            PlayerCommand::Load {
+                autoplay: false,
+                ..
+            }
+        ),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn play_pressed_while_a_restored_track_resolves_is_not_lost() {
+    let audio = FakeAudio::new();
+    audio.delay("a", Duration::from_millis(300));
+    let r = rig_with(audio);
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![track("a")],
+        start: 0,
+        source: QueueSource::Single,
+        position_ms: 2_000,
+    });
+    r.wait_event(
+        "paused",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused),
+    );
+    r.handle.send(AppCommand::TogglePlay);
+    let c = r
+        .sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    assert!(
+        matches!(
+            c,
+            PlayerCommand::Load {
+                autoplay: true,
+                start_ms: 2_000,
+                ..
+            }
+        ),
+        "{c:?}"
+    );
+}
+
+fn snapshot(r: &Rig) -> Option<flowy_core::QueueSnapshot> {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::SnapshotQueue(tx));
+    rx.recv_timeout(Duration::from_secs(2))
+        .expect("snapshot reply")
+}
+
+#[test]
+fn snapshot_is_none_when_empty_and_keeps_the_real_queue_during_a_preview() {
+    let r = rig();
+    assert_eq!(snapshot(&r), None);
+    r.play(&["a", "b"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::Preview(track("p")));
+    let s = snapshot(&r).expect("queue");
+    let ids: Vec<_> = s.tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+}
+
+#[test]
+fn clear_stats_replies() {
+    let r = rig();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::ClearStats(tx));
+    assert!(rx.recv_timeout(Duration::from_secs(2)).expect("reply"));
+}

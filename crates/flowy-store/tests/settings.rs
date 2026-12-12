@@ -53,3 +53,14 @@ fn remove_settings_deletes_only_given_keys() {
     assert_eq!(s.get::<u32>("a"), None);
     assert_eq!(s.get::<u32>("b"), Some(2));
 }
+
+#[test]
+fn set_settings_writes_all_and_setting_len_measures() {
+    let s = Store::open_in_memory().unwrap();
+    s.set_settings(&[("a", serde_json::json!(1)), ("b", serde_json::json!("xyz"))])
+        .unwrap();
+    assert_eq!(s.get::<u32>("a"), Some(1));
+    assert_eq!(s.get::<String>("b").as_deref(), Some("xyz"));
+    assert_eq!(s.setting_len("b"), Some(5));
+    assert_eq!(s.setting_len("missing"), None);
+}

@@ -212,6 +212,44 @@ pub struct SavedQueue {
     pub position_ms: u64,
 }
 
+/// Kayıtlı kuyruğun ayrıştırılmadan önceki en büyük boyutu.
+pub const SAVED_QUEUE_MAX_BYTES: usize = 512 * 1024;
+/// Parça alanlarının en büyük uzunlukları (bozuk ya da elle büyütülmüş kayıtlara karşı).
+const ID_MAX: usize = 256;
+const TEXT_MAX: usize = 1024;
+
+impl SavedQueue {
+    /// Çekirdeğin gerçek kuyruğundan (önizleme sırasında saklanan kuyruk) kayıt.
+    pub fn from_snapshot(s: flowy_core::QueueSnapshot) -> SavedQueue {
+        let mut tracks = s.tracks;
+        tracks.truncate(SAVED_QUEUE_MAX);
+        SavedQueue {
+            tracks,
+            source: crate::pages::settings::source_to_string(&s.source),
+            position_ms: s.position_ms,
+        }
+    }
+
+    /// Geri yüklemeden önce: sınırı aşan alanları olan parçalar atılır, liste kısaltılır.
+    pub fn sanitized(mut self) -> SavedQueue {
+        let ok = |t: &Track| {
+            t.id.len() <= ID_MAX
+                && t.provider.len() <= ID_MAX
+                && t.title.len() <= TEXT_MAX
+                && t.artists.len() <= 32
+                && t.artists.iter().all(|a| a.name.len() <= TEXT_MAX)
+                && t.thumbnails.len() <= 16
+                && t.thumbnails.iter().all(|th| th.url.len() <= 2048)
+        };
+        self.tracks.retain(ok);
+        self.tracks.truncate(SAVED_QUEUE_MAX);
+        if self.source.len() > TEXT_MAX {
+            self.source = "single".into();
+        }
+        self
+    }
+}
+
 /// Görünüm ve ses tercihleri (Ayarlar'dan canlı değişir).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShellPrefs {
@@ -257,8 +295,6 @@ pub struct Shell {
     playing: bool,
     /// Kuyruk kaydı için: çalan kaynağın kimliği, sıradakiler ve son konum.
     source: Option<QueueSource>,
-    upcoming: Vec<Track>,
-    position_ms: u64,
     /// Kapağın vurgusu (sabit vurgu kapatılınca geri dönmek için).
     cover_accent: (u8, u8, u8),
 }
@@ -303,8 +339,6 @@ impl Shell {
             paused_by_mute: false,
             playing: false,
             source: None,
-            upcoming: Vec::new(),
-            position_ms: 0,
             cover_accent: DEFAULT_ACCENT,
         };
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
@@ -353,23 +387,6 @@ impl Shell {
     fn set_cover_accent(&mut self, c: (u8, u8, u8)) {
         self.cover_accent = c;
         self.apply_accent();
-    }
-
-    /// Kapanışta kaydedilecek kuyruk; kuyruk boşsa `None`.
-    pub fn saved_queue(&self) -> Option<SavedQueue> {
-        let current = self.track.clone()?;
-        let mut tracks = Vec::with_capacity(1 + self.upcoming.len());
-        tracks.push(current);
-        tracks.extend(self.upcoming.iter().take(SAVED_QUEUE_MAX - 1).cloned());
-        Some(SavedQueue {
-            tracks,
-            source: self
-                .source
-                .as_ref()
-                .map(crate::pages::settings::source_to_string)
-                .unwrap_or_else(|| "single".into()),
-            position_ms: self.position_ms,
-        })
     }
 
     fn state<R>(&self, f: impl FnOnce(&AppState<'_>) -> R) -> Option<R> {
@@ -521,7 +538,6 @@ impl Shell {
         match ev {
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
             CoreEvent::Position { ms, duration_ms } => {
-                self.position_ms = ms;
                 let update_bar = self.position_throttle.should_update(ms);
                 let second = ms / 1000;
                 let update_text = self.position_second != Some(second);
@@ -549,7 +565,6 @@ impl Shell {
                 });
             }
             CoreEvent::QueueChanged { tracks, manual } => {
-                self.upcoming = tracks.clone();
                 let items: Vec<QueueItem> = tracks
                     .iter()
                     .map(|t| QueueItem {

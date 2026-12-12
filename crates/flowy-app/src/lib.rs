@@ -47,6 +47,8 @@ pub mod keys {
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
     /// Son kuyruk (JSON, `bridge::SavedQueue`); kapanışta yazılır.
     pub const LAST_QUEUE: &str = "player.last_queue";
+    /// `bool`, varsayılan açık: şarkı sonuna yaklaşınca sıradakinin akışı önceden çözülür.
+    pub const PRELOAD: &str = "player.preload";
     /// `bool`: sessize alınca duraklat, ses açılınca devam et.
     pub const PAUSE_ON_MUTE: &str = "player.pause_on_mute";
     /// `u32` yüzde: 2, 5, 10 (ses kaydırıcısında ok tuşu adımı).
@@ -67,6 +69,7 @@ pub mod keys {
         COMPACT,
         COVER_ROUND,
         TITLEBAR,
+        PRELOAD,
         RESTORE_QUEUE,
         PAUSE_ON_MUTE,
         VOLUME_STEP,

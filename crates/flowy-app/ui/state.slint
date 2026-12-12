@@ -351,6 +351,8 @@ export global SettingsState {
     // Üst bar: 0 Flowy, 1 Windows (yeniden başlatınca).
     in-out property <int> titlebar: 0;
     in-out property <bool> gl-failed;
+    // Seçili Mica/Acrylic zemini bu oturumda uygulanamadı (düz zemin etkin).
+    in-out property <bool> backdrop-failed;
     in-out property <bool> restart-needed;
     in-out property <bool> private-session;
     in-out property <bool> search-personalize: true;
@@ -417,6 +419,9 @@ export global SettingsState {
     callback set-transparency(bool);
     callback set-backdrop(int);
     callback set-titlebar(int);
+    // Sıradaki şarkıyı önceden hazırla (Pil dostu kapatır).
+    in-out property <bool> preload: true;
+    callback set-preload(bool);
     callback set-light-mode(bool);
     callback reset-gl();
     callback restart();

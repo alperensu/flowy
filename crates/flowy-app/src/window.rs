@@ -162,3 +162,54 @@ pub fn schedule_backdrop<C: ComponentHandle + 'static>(
     }
     attempt(weak, kind, 0, Box::new(done));
 }
+
+/// Klasörü Dosya Gezgini'nde açar. Yalnız var olan mutlak bir klasör kabul edilir;
+/// `explorer.exe` PATH'te aranmaz (kabuk "open" fiili doğrudan klasöre uygulanır).
+pub fn open_folder(dir: &std::path::Path) -> bool {
+    if !dir.is_absolute() || !dir.is_dir() {
+        return false;
+    }
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    open_folder_impl(&dir)
+}
+
+#[cfg(target_os = "windows")]
+fn open_folder_impl(dir: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let path = wide(dir.as_os_str());
+    let verb = wide(std::ffi::OsStr::new("open"));
+    // SAFETY: sıfırla biten UTF-16 dizgiler çağrı boyunca yaşar; diğer işaretçiler boş.
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            path.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // 32'den büyük değer başarı demektir.
+    r as isize > 32
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_folder_impl(_dir: &std::path::Path) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn open_folder_rejects_relative_and_missing_paths() {
+        assert!(!super::open_folder(std::path::Path::new("relative\\dir")));
+        assert!(!super::open_folder(std::path::Path::new(
+            "C:\\flowy-yok-boyle-bir-klasor-9f3c"
+        )));
+    }
+}

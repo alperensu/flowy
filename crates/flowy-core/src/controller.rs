@@ -153,6 +153,11 @@ pub struct Controller {
     /// True once the engine confirmed our latest Load (its `LoadStarted`). Until then,
     /// playback events still belong to the previous track and are ignored.
     engine_ready: bool,
+    /// A paused load (restored queue) is still resolving: no Load has reached the engine yet,
+    /// so a Play now would be ignored there. Play is remembered in `pending_play` instead.
+    paused_resolve: bool,
+    pending_play: bool,
+    preload_enabled: bool,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
     /// Mirrors the engine's buffering flag.
@@ -311,6 +316,9 @@ impl Controller {
             preload_epoch: 0,
             radio_epoch: 0,
             engine_ready: false,
+            paused_resolve: false,
+            pending_play: false,
+            preload_enabled: true,
             last_active: PlaybackState::Playing,
             buffering: false,
             listen: None,
@@ -460,6 +468,16 @@ impl Controller {
                 }
             }
             AppCommand::TogglePlay => match self.state {
+                PlaybackState::Playing if self.paused_resolve => {
+                    self.pending_play = false;
+                    self.state = PlaybackState::Paused;
+                    self.emit_now_playing();
+                }
+                PlaybackState::Paused if self.paused_resolve => {
+                    self.pending_play = true;
+                    self.state = PlaybackState::Playing;
+                    self.emit_now_playing();
+                }
                 PlaybackState::Playing => self.sink.send(PlayerCommand::Pause),
                 PlaybackState::Paused => self.sink.send(PlayerCommand::Play),
                 PlaybackState::Stopped => {
@@ -516,6 +534,16 @@ impl Controller {
                 source,
                 position_ms,
             } => self.restore_queue(tracks, start, source, position_ms),
+            AppCommand::SnapshotQueue(reply) => {
+                let _ = reply.send(self.snapshot_queue());
+            }
+            AppCommand::SetPreload(on) => self.preload_enabled = on,
+            AppCommand::ClearStats(reply) => {
+                // The running listen started before the clear: it is not recorded.
+                self.listen = None;
+                let ok = self.store.clear_listen_events().is_ok();
+                let _ = reply.send(ok);
+            }
             AppCommand::ToggleLike(t) => self.toggle_like(t),
             AppCommand::SetPrivateSession(on) => {
                 self.private_session = on;
@@ -699,9 +727,15 @@ impl Controller {
     /// The queue's current track just became the playing one: reset per-track state, announce
     /// it, fetch lyrics, and (if `load`) resolve and load its stream.
     fn enter_current(&mut self, load: bool) {
+        self.enter_current_with(load, true);
+    }
+
+    fn enter_current_with(&mut self, load: bool, autoplay: bool) {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
+        self.paused_resolve = false;
+        self.pending_play = false;
         // Normally already flushed with a precise reason by the caller.
         self.finish_listen(EndedReason::Skipped);
         self.listen = Some(ListenSession {
@@ -736,11 +770,13 @@ impl Controller {
         self.expiries = 0;
         self.played_since_expiry = 0;
         if load {
-            self.spawn_resolve(track, 0, true);
+            self.spawn_resolve(track, 0, autoplay);
         }
     }
 
     fn spawn_resolve(&mut self, track: Track, start_ms: u64, autoplay: bool) {
+        self.paused_resolve = !autoplay;
+        self.pending_play = false;
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.load_gen;
@@ -773,8 +809,23 @@ impl Controller {
         });
     }
 
+    fn snapshot_queue(&self) -> Option<crate::state::QueueSnapshot> {
+        let (queue, position_ms) = match &self.preview {
+            Some(snap) => (&snap.queue, snap.position_ms),
+            None => (&self.queue, self.position_ms),
+        };
+        let current = queue.current()?.clone();
+        let mut tracks = vec![current];
+        tracks.extend(queue.upcoming());
+        Some(crate::state::QueueSnapshot {
+            tracks,
+            source: queue.source().cloned().unwrap_or(QueueSource::Single),
+            position_ms,
+        })
+    }
+
     fn request_preload(&self) {
-        if self.sleep == SleepState::EndOfTrack {
+        if !self.preload_enabled || self.sleep == SleepState::EndOfTrack {
             return;
         }
         let Some(next) = self.queue.peek_next() else {
@@ -807,6 +858,12 @@ impl Controller {
     }
 
     fn on_unplayable(&mut self) {
+        self.on_unplayable_with(true);
+    }
+
+    /// `autoplay` false: the failed load was a paused one (restored queue); the next track is
+    /// loaded paused too, nothing starts playing by itself.
+    fn on_unplayable_with(&mut self, autoplay: bool) {
         self.finish_listen(EndedReason::Error);
         self.skips += 1;
         if self.skips >= MAX_SKIPS {
@@ -822,7 +879,23 @@ impl Controller {
         if self.skips == 1 {
             self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor");
         }
-        self.advance();
+        if autoplay {
+            self.advance();
+            return;
+        }
+        match self.queue.skip() {
+            Some(_) => {
+                self.enter_current_with(true, false);
+                self.last_active = PlaybackState::Paused;
+                self.state = PlaybackState::Paused;
+                self.emit_now_playing();
+            }
+            None => {
+                self.sink.send(PlayerCommand::Stop);
+                self.state = PlaybackState::Stopped;
+                self.emit_now_playing();
+            }
+        }
     }
 
     // ---- engine events --------------------------------------------------------------------
@@ -1031,6 +1104,9 @@ impl Controller {
                 if epoch != self.load_gen {
                     return;
                 }
+                // A Play pressed while this paused load was resolving starts it now.
+                let autoplay = autoplay || std::mem::take(&mut self.pending_play);
+                self.paused_resolve = false;
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
@@ -1040,7 +1116,7 @@ impl Controller {
                                 autoplay,
                             });
                         }
-                        None => self.on_unplayable(),
+                        None => self.on_unplayable_with(autoplay),
                     },
                     // A provider panic is treated like an unplayable track: skip (capped by
                     // MAX_SKIPS) instead of leaving the track paused with no duration.
@@ -1050,7 +1126,7 @@ impl Controller {
                             ErrorKind::NotFound | ErrorKind::Unavailable | ErrorKind::Internal
                         ) =>
                     {
-                        self.on_unplayable()
+                        self.on_unplayable_with(autoplay)
                     }
                     Err(_) => {
                         // A failed re-resolve after stream expiry ends a partly heard track.

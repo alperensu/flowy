@@ -6,6 +6,14 @@ use flowy_plugin_api::{Lyrics, Track};
 use crate::queue::{QueueSource, RepeatMode};
 use crate::sleep::SleepTimer;
 
+/// The queue as saved on exit: current track first, then the upcoming ones in play order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueSnapshot {
+    pub tracks: Vec<Track>,
+    pub source: QueueSource,
+    pub position_ms: u64,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     PlayContext {
@@ -32,6 +40,14 @@ pub enum AppCommand {
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     ClearUpcoming,
+    /// Replies with the user's real queue (during a preview: the saved one), or `None` when
+    /// nothing is queued. Used to save the queue on exit.
+    SnapshotQueue(crossbeam_channel::Sender<Option<QueueSnapshot>>),
+    /// Preloading the next track near the end of the current one (on by default).
+    SetPreload(bool),
+    /// Deletes the listening statistics and drops the running listen, so it cannot write
+    /// pre-clear listening time back. Replies with the result.
+    ClearStats(crossbeam_channel::Sender<bool>),
     /// Restores a saved queue (app start): `tracks[start]` becomes current, paused at
     /// `position_ms` and loaded in the background; nothing plays until `TogglePlay`.
     /// Ignored when something is already loaded or `start` is out of range.

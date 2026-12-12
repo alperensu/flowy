@@ -93,6 +93,8 @@ enum DialogCtx {
     NewFolder,
     Rename(i64),
     Delete(i64),
+    ClearStats,
+    ResetSettings,
 }
 
 /// UI tarafı küçük resim önbelleği (LRU). Sınır görsel önbellek ayarından gelir
@@ -197,6 +199,8 @@ pub struct PagesCtl {
     /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
     now_source: Option<QueueSource>,
     now_state: PlaybackState,
+    /// Hazır ayar uygulanırken ayar yazıları burada toplanır, tek işlemde yazılır.
+    batch: std::cell::RefCell<Option<Vec<(&'static str, serde_json::Value)>>>,
     detail_pin: Option<(PinKind, String, PinMeta)>,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
@@ -423,6 +427,7 @@ impl PagesCtl {
             detail_source: None,
             now_source: None,
             now_state: PlaybackState::Stopped,
+            batch: std::cell::RefCell::new(None),
             detail_pin: None,
             detail_waiting: false,
             menu: None,
@@ -452,6 +457,13 @@ impl PagesCtl {
 
     fn store(&self, job: impl FnOnce(&Store) + Send + 'static) {
         let _ = self.store_tx.send(Box::new(job));
+    }
+
+    /// Çekirdek henüz yoksa sessizce atlar (ayar açılışta yeniden gönderilir).
+    fn send_quiet(&self, cmd: AppCommand) {
+        if let Some(h) = &self.handle {
+            h.send(cmd);
+        }
     }
 
     fn send(&self, cmd: AppCommand) {
@@ -2103,8 +2115,24 @@ impl PagesCtl {
         let Some(ctx) = self.dialog.take() else {
             return;
         };
+        match ctx {
+            DialogCtx::ClearStats => {
+                self.dialog_close();
+                self.clear_stats();
+                return;
+            }
+            DialogCtx::ResetSettings => {
+                self.dialog_close();
+                self.reset_settings();
+                return;
+            }
+            _ => {}
+        }
         let name = clean_name(&text);
-        let needs_name = !matches!(ctx, DialogCtx::Delete(_));
+        let needs_name = matches!(
+            ctx,
+            DialogCtx::NewPlaylist { .. } | DialogCtx::NewFolder | DialogCtx::Rename(_)
+        );
         if needs_name && name.is_none() {
             // Boş ad: kutu açık kalır.
             self.dialog = Some(ctx);
@@ -2126,6 +2154,7 @@ impl PagesCtl {
                 DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
+                DialogCtx::ClearStats | DialogCtx::ResetSettings => Ok(()),
             };
             match res {
                 Ok(()) => post_pages(move |p| {
@@ -2395,6 +2424,7 @@ impl PagesCtl {
             return;
         };
         let old = super::settings::perf_from_ui(&ui);
+        *self.batch.borrow_mut() = Some(Vec::new());
         self.set_motion_level(v.motion);
         ui.global::<Settings>().set_transparency(v.transparency);
         self.persist(keys::TRANSPARENCY, v.transparency);
@@ -2405,6 +2435,23 @@ impl PagesCtl {
         }
         self.set_cover_bg(v.cover_background);
         self.set_image_cache(v.image_cache);
+        self.set_preload(v.preload);
+        let entries = self.batch.borrow_mut().take().unwrap_or_default();
+        self.store(move |st| {
+            let refs: Vec<(&str, serde_json::Value)> =
+                entries.iter().map(|(k, v)| (*k, v.clone())).collect();
+            if let Err(e) = st.set_settings(&refs) {
+                warn(format!("hazır ayar kaydedilemedi: {e:#}"));
+            }
+        });
+        refresh_preset(&ui);
+    }
+
+    fn set_preload(&mut self, on: bool) {
+        let Some(ui) = self.ui() else { return };
+        ui.global::<SettingsState>().set_preload(on);
+        self.send_quiet(AppCommand::SetPreload(on));
+        self.persist(keys::PRELOAD, on);
         refresh_preset(&ui);
     }
 
@@ -2466,6 +2513,11 @@ impl PagesCtl {
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
                 p.send(AppCommand::SetNormalize(false));
+                p.send(AppCommand::SetPreload(prefs.perf.preload));
+                p.send(AppCommand::SetSleepTimer(None));
+                if let Some(ui) = p.ui() {
+                    ui.global::<SettingsState>().set_sleep(0);
+                }
                 p.load_settings();
                 p.restart_needed();
                 toast("Ayarlar varsayılana döndü");
@@ -2473,17 +2525,32 @@ impl PagesCtl {
         });
     }
 
-    fn open_data_folder(&self) {
-        let Some(dir) = self.data_dir.clone() else {
+    fn clear_stats(&self) {
+        let Some(h) = self.handle.clone() else {
+            toast("Oynatıcı henüz hazır değil");
             return;
         };
-        #[cfg(target_os = "windows")]
-        let opened = std::process::Command::new("explorer.exe")
-            .arg(&dir)
-            .spawn()
-            .is_ok();
-        #[cfg(not(target_os = "windows"))]
-        let opened = false;
+        // Çekirdek çalan dinlemeyi de bırakır; yanıtı UI iş parçacığını tutmadan beklenir.
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        h.send(AppCommand::ClearStats(tx));
+        let _ = std::thread::Builder::new()
+            .name("flowy-clear-stats".into())
+            .spawn(
+                move || match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(true) => toast("Dinleme istatistikleri temizlendi"),
+                    _ => {
+                        warn("istatistikler temizlenemedi".to_string());
+                        toast("Dinleme istatistikleri temizlenemedi");
+                    }
+                },
+            );
+    }
+
+    fn open_data_folder(&self) {
+        let opened = self
+            .data_dir
+            .as_deref()
+            .is_some_and(crate::window::open_folder);
         if !opened {
             toast("Veri klasörü açılamadı");
         }
@@ -2505,6 +2572,13 @@ impl PagesCtl {
     }
 
     fn persist<T: serde::Serialize + Send + 'static>(&self, key: &'static str, v: T) {
+        if let Some(batch) = self.batch.borrow_mut().as_mut() {
+            match serde_json::to_value(&v) {
+                Ok(json) => batch.push((key, json)),
+                Err(e) => warn(format!("ayar kaydedilemedi ({key}): {e:#}")),
+            }
+            return;
+        }
         self.store(move |st| {
             if let Err(e) = st.set(key, &v) {
                 warn(format!("ayar kaydedilemedi ({key}): {e:#}"));
@@ -2565,15 +2639,21 @@ fn restart_app() {
         }
         args.push(a);
     }
-    match std::process::Command::new(exe).args(args).spawn() {
-        Ok(_) => {
-            let _ = slint::quit_event_loop();
-        }
-        Err(e) => {
-            warn(format!("yeniden başlatılamadı: {e}"));
-            toast("Yeniden başlatılamadı");
-        }
+    // Yeni süreç, bu süreç kuyruğu kaydedip bekleyen ayar yazılarını bitirdikten sonra
+    // (main::on_exit) açılır: önceki oturumun kaydını okumaz.
+    *RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()) = Some((exe, args));
+    if slint::quit_event_loop().is_err() {
+        RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take();
+        toast("Yeniden başlatılamadı");
     }
+}
+
+type Relaunch = (std::path::PathBuf, Vec<String>);
+static RELAUNCH: std::sync::Mutex<Option<Relaunch>> = std::sync::Mutex::new(None);
+
+/// Kapanışta açılacak yeni süreç (Ayarlar'dan yeniden başlatma), varsa.
+pub fn take_relaunch() -> Option<Relaunch> {
+    RELAUNCH.lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
 fn wire(ui: &AppWindow) {
@@ -2812,6 +2892,7 @@ fn wire(ui: &AppWindow) {
             p.restart_needed();
         })
     });
+    st.on_set_preload(|on| with_pages(|p| p.set_preload(on)));
     st.on_set_titlebar(|i| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -2982,17 +3063,31 @@ fn wire(ui: &AppWindow) {
     });
     st.on_clear_stats(|| {
         with_pages(|p| {
-            p.store(|st| match st.clear_listen_events() {
-                Ok(()) => toast("Dinleme istatistikleri temizlendi"),
-                Err(e) => {
-                    warn(format!("istatistikler temizlenemedi: {e:#}"));
-                    toast("Dinleme istatistikleri temizlenemedi");
-                }
-            })
+            p.open_dialog(
+                DialogCtx::ClearStats,
+                "Dinleme istatistikleri silinsin mi?",
+                "Tüm dinleme kayıtları, en çok dinlenenler ve dinleme süreleri silinir; çalan şarkının bu ana kadarki dinlemesi de sayılmaz. Kütüphane, beğeniler ve çalma listeleri korunur. Bu işlem geri alınamaz.",
+                false,
+                "",
+                "Sil",
+                true,
+            )
         })
     });
     st.on_open_data_folder(|| with_pages(|p| p.open_data_folder()));
-    st.on_reset_settings(|| with_pages(|p| p.reset_settings()));
+    st.on_reset_settings(|| {
+        with_pages(|p| {
+            p.open_dialog(
+                DialogCtx::ResetSettings,
+                "Ayarlar varsayılana dönsün mü?",
+                "Görünüm, hareket, performans hazır ayarı, renk, zemin, üst bar, geçiş, ses dengeleme, kişiselleştirme ve kuyruk geri yükleme ayarları ilk haline döner; açık uyku zamanlayıcısı kapanır. Kütüphane, geçmiş ve dinleme istatistikleri korunur.",
+                false,
+                "",
+                "Varsayılana döndür",
+                true,
+            )
+        })
+    });
     st.on_search(|q| with_pages(|p| p.search_settings(q.as_str())));
     st.on_clear_history(|| {
         with_pages(|p| {

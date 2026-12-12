@@ -96,7 +96,8 @@ export component DetailHeader inherits Rectangle {
                     primary: true;
                     // Metin değişince yandaki düğmeler kaymasın.
                     min-width: 124px;
-                    enabled: DetailState.tracks.length > 0;
+                    // Liste boşalsa da çalan kaynak duraklatılıp sürdürülebilir.
+                    enabled: DetailState.tracks.length > 0 || DetailState.source-active;
                     clicked => { DetailState.play-all(); }
                 }
                 ActionButton {

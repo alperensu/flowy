@@ -138,6 +138,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
             image_cache: ImageCacheSize::parse(
                 &st.get::<String>(keys::IMAGE_CACHE).unwrap_or_default(),
             ),
+            preload: st.get(keys::PRELOAD).unwrap_or(d.preload),
         },
         follow_system: st.get(keys::MOTION_FOLLOW_SYSTEM).unwrap_or(true),
         accent: st
@@ -182,6 +183,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_backdrop(p.perf.backdrop);
     s.set_cover_bg(p.perf.cover_background);
     s.set_image_cache(p.perf.image_cache.index());
+    s.set_preload(p.perf.preload);
     s.set_accent(accent_index(&p.accent));
     s.set_text_scale(text_scale_index(p.text_scale));
     s.set_cover_round(i32::from(p.cover_round));
@@ -200,6 +202,7 @@ pub fn perf_from_ui(ui: &AppWindow) -> PerfSettings {
         backdrop: s.get_backdrop(),
         cover_background: s.get_cover_bg(),
         image_cache: ImageCacheSize::from_index(s.get_image_cache()),
+        preload: s.get_preload(),
     }
 }
 
@@ -348,6 +351,7 @@ mod tests {
         st.set(keys::BACKDROP, &backdrop_value(b.backdrop)).unwrap();
         st.set(keys::COVER_BACKGROUND, &b.cover_background).unwrap();
         st.set(keys::IMAGE_CACHE, &b.image_cache.as_str()).unwrap();
+        st.set(keys::PRELOAD, &b.preload).unwrap();
         assert_eq!(Preset::detect(&load_ui_prefs(&st).perf), Preset::Battery);
         st.set(keys::MOTION_LEVEL, &1u8).unwrap();
         assert_eq!(Preset::detect(&load_ui_prefs(&st).perf), Preset::Custom);
