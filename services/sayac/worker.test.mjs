@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, discordKacir, geriBildirimDogrula,
+  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, geriBildirimDogrula,
   handle, temizle,
 } from './worker.js';
 
@@ -668,6 +668,7 @@ const RAPOR = {
   version: '0.2.3',
   os: 'Windows 10.0.26300.1 (25H2)',
   kind: 'cokme',
+  consent: 'cokme-v1',
   message: 'index out of bounds\nkonum: src/a.rs:1',
   backtrace: '0: flowy::a\n1: flowy::b',
   log_tail: '2026-12-12T00:00:00.000Z [uyarı] x',
@@ -695,6 +696,19 @@ test('çökme raporu doğrulaması: sürüm, tür ve alan sınırları', () => {
   assert.equal(cokmeDogrula({ ...RAPOR, log_tail: 7 }), null);
   assert.equal(cokmeDogrula([]), null);
   assert.equal(cokmeDogrula({ ...RAPOR, message: '\n\n  ' }).ilkSatir, '(ileti yok)');
+});
+
+test('çökme: onay beyanı yoksa ya da geçersizse 400; D1 ve Discord\'a hiçbir şey gitmez', async () => {
+  assert.equal(COKME_ONAY, 'cokme-v1');
+  const { consent: _, ...onaysiz } = RAPOR;
+  assert.equal(cokmeDogrula(onaysiz), null);
+  for (const kotu of [false, true, 1, 'cokme-v0', 'evet', null, '']) {
+    assert.equal(cokmeDogrula({ ...RAPOR, consent: kotu }), null, String(kotu));
+  }
+  const env = yerelEnv();
+  assert.equal((await handle(cokmePost(onaysiz), env, ARALIK)).status, 400);
+  assert.equal((await handle(cokmePost({ ...RAPOR, consent: false }), env, ARALIK)).status, 400);
+  assert.equal(cokmeSatirlari(env.DB).length, 0);
 });
 
 test('POST /v1/cokme kaydeder, 204 döner; IP ve UA saklanmaz', async () => {

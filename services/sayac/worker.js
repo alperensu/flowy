@@ -26,6 +26,8 @@ const COKME_ALAN = 16 * 1024;
 const COKME_ILETI = 4000;
 const COKME_OS = 100;
 const COKME_ILK_SATIR = 200;
+/** İstemcinin gönderdiği sürümlü onay beyanı; yoksa ya da farklıysa rapor kabul edilmez. */
+export const COKME_ONAY = 'cokme-v1';
 // Günlük toplam çökme raporu üst sınırı. `env.GUNLUK_COKME` ile değişir.
 export const GUNLUK_COKME = 300;
 // Discord'a saatte en çok bu kadar geri bildirim iletilir (fazlası yalnız saklanır).
@@ -277,7 +279,10 @@ const metinMi = (d, sinir) => typeof d === 'string' && [...d].length <= sinir;
 /** Çökme raporunu doğrular; geçerliyse kayıt, değilse null. */
 export function cokmeDogrula(veri) {
   if (!veri || typeof veri !== 'object' || Array.isArray(veri)) return null;
-  const { version, os, kind, message, backtrace = '', log_tail = '' } = veri;
+  const { version, os, kind, message, backtrace = '', log_tail = '', consent } = veri;
+  // Sunucu tarafı onay denetimi: kullanıcı onayını belirten sürümlü beyan zorunludur (beyan
+  // gerçek tıklamayı tek başına kanıtlamaz; onaysız ya da eski istemcileri eler).
+  if (consent !== COKME_ONAY) return null;
   if (typeof version !== 'string' || !SURUM.test(version)) return null;
   if (kind !== 'cokme' && kind !== 'donma') return null;
   if (!metinMi(os, COKME_OS) || !metinMi(message, COKME_ILETI)) return null;
