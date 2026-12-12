@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use flowy_import::link::{episode_id, spotify_link_tokens};
 use flowy_import::{
     ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MAX_TRACK_LINKS,
     MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input, parse_link,
@@ -27,7 +28,7 @@ use crate::{AppState, AppWindow, ImportCandidate, ImportRow, ImportState};
 pub const SPOTIFY_NO_ACCOUNT_LIMIT: u32 = 100;
 
 /// Kısaltma sınırı uyarısı (yalnız arka uç kırpıldığını bildirince gösterilir).
-pub const SPOTIFY_CAP_WARNING: &str = "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
+pub const SPOTIFY_CAP_WARNING: &str = "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C.";
 
 /// YouTube Music'e ulaşılamıyor (eşleştirme sırasında ağ hatası).
 pub const OFFLINE_YT: &str = "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene.";
@@ -116,6 +117,40 @@ impl ImportInput {
             },
         }
     }
+}
+
+pub const MAX_CLIPBOARD_BYTES: usize = flowy_import::link::MAX_TRACK_TEXT;
+
+/// Pano metninden yalnız doğrulanmış ve normalleştirilmiş bağlantılar kalır.
+pub struct ClipboardImport {
+    input: ImportInput,
+    episodes: usize,
+}
+
+pub fn clipboard_import(text: &str) -> Option<ClipboardImport> {
+    if text.len() > MAX_CLIPBOARD_BYTES {
+        return None;
+    }
+    let mut unique_episodes = std::collections::HashSet::new();
+    let episode_links = spotify_link_tokens(text)
+        .filter_map(episode_id)
+        .inspect(|id| {
+            unique_episodes.insert(*id);
+        })
+        .count();
+    let episodes = unique_episodes.len();
+    let mut tracks = parse_track_links(text);
+    if let Some(tracks) = &mut tracks {
+        // Bölümler ayrıca bildirilir; tanınmayan metin sayısına karışmasın.
+        tracks.ignored -= episode_links;
+    } else if episodes == 0 {
+        return None;
+    }
+    let input = ImportInput {
+        text: tracks.as_ref().map(canonical_tracks).unwrap_or_default(),
+        pasted: tracks,
+    };
+    Some(ClipboardImport { input, episodes })
 }
 
 /// Seyreltme aralığı: aynı aşamadaki ilerleme bundan sık arayüze yazılmaz.
@@ -944,6 +979,10 @@ pub fn show_input(input: ImportInput) {
     with_ctl(|c| c.show(input));
 }
 
+pub fn show_clipboard(request: ClipboardImport, name: &str) {
+    with_ctl(|c| c.show_clipboard(request, name));
+}
+
 /// Küçük resim geldi (controller `apply_art`).
 pub fn apply_art(ui: &AppWindow, url: &str, img: &Image) {
     let s = ui.global::<ImportState>();
@@ -1021,10 +1060,9 @@ impl ImportCtl {
         self.importer.clone()
     }
 
-    fn show(&mut self, input: ImportInput) {
-        let Some(ui) = self.ui() else { return };
+    fn open(&mut self, from_clipboard: bool) -> Option<AppWindow> {
+        let ui = self.ui()?;
         let s = ui.global::<ImportState>();
-        // Palet ve kuyruk çekmecesi kapanır (tek modal).
         ui.global::<AppState>().set_queue_open(false);
         if !s.get_open() {
             self.flow.reset();
@@ -1033,14 +1071,62 @@ impl ImportCtl {
             self.auto_name = SharedString::new();
             s.set_tab(0);
             s.set_confirm_close(false);
+            s.set_open(true);
+            if !from_clipboard {
+                s.invoke_spotify_dialog(true);
+            }
         }
-        s.set_open(true);
         s.set_focus_seq(s.get_focus_seq() + 1);
+        Some(ui)
+    }
+
+    fn show(&mut self, input: ImportInput) {
+        let Some(ui) = self.open(false) else { return };
+        let s = ui.global::<ImportState>();
         if !input.text.is_empty() && self.flow.phase.step() == 0 {
+            s.set_spotify_copied(false);
+            s.set_spotify_episodes(0);
             s.set_text(input.text.as_str().into());
             if self.flow.set_input(input) == UrlChange::Link {
                 self.compact_field();
                 self.inspect();
+            }
+        }
+        self.render();
+    }
+
+    fn show_clipboard(&mut self, request: ClipboardImport, name: &str) {
+        if self.flow.phase.step() != 0 {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        self.inspect_timer.stop();
+        self.flow.reset();
+        s.set_text(SharedString::new());
+        self.open(true);
+        let count = request
+            .input
+            .pasted
+            .as_ref()
+            .map_or(0, |tracks| tracks.ids.len() as u32);
+        s.set_spotify_copied(true);
+        s.set_spotify_episodes(request.episodes as i32);
+        s.set_name(name.into());
+        self.auto_name = SharedString::new();
+        if count > 0 {
+            self.flow.set_input(request.input);
+            self.compact_field();
+            if let Some(seq) = self.flow.begin_inspect() {
+                self.flow.inspect_done(
+                    seq,
+                    Ok(ImportSource {
+                        kind: SourceKind::SpotifyTracks,
+                        title: flowy_import::PASTED_TITLE.into(),
+                        owner: None,
+                        track_count: Some(count),
+                    }),
+                );
             }
         }
         self.render();
@@ -1058,6 +1144,9 @@ impl ImportCtl {
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
             s.set_open(false);
+            s.invoke_spotify_dialog(false);
+            s.set_spotify_copied(false);
+            s.set_spotify_episodes(0);
             s.set_confirm_close(false);
             s.set_text(SharedString::new());
             s.set_name(SharedString::new());
@@ -1094,6 +1183,16 @@ impl ImportCtl {
 
     fn edited(&mut self, text: &str) {
         let change = self.flow.set_url(text);
+        if change != UrlChange::Unchanged
+            && let Some(ui) = self.ui()
+        {
+            let s = ui.global::<ImportState>();
+            if s.get_spotify_copied() {
+                s.set_spotify_copied(false);
+                s.set_spotify_episodes(0);
+                s.set_name(SharedString::new());
+            }
+        }
         if change == UrlChange::Link {
             self.compact_field();
         }
@@ -1114,7 +1213,12 @@ impl ImportCtl {
     /// Enter / birincil düğme: bağlantı adımında incele ya da eşleştirmeyi başlat.
     fn submit(&mut self) {
         if let Some(ui) = self.ui() {
-            let t = ui.global::<ImportState>().get_text();
+            let state = ui.global::<ImportState>();
+            if state.get_spotify_copied() {
+                // Spotify kimliğinden başlık/sanatçı çözümü Spotify ağı gerektirir.
+                return;
+            }
+            let t = state.get_text();
             self.flow.set_url(&t);
         }
         // Eşleştirme hatasından sonra kaynak hâlâ geçerliyse doğrudan yeniden dener.
@@ -1180,6 +1284,7 @@ impl ImportCtl {
         };
         if let Some(ui) = self.ui() {
             let s = ui.global::<ImportState>();
+            s.invoke_spotify_stop();
             let title = self
                 .flow
                 .source
@@ -1533,6 +1638,41 @@ fn update_pick(m: &ModelRc<ImportRow>, item: usize, code: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_maps_only_valid_spotify_items_to_a_compact_request() {
+        let track = "4aawyAB9vmqN3uQ7FjRGTy";
+        let episode = "37i9dQZF1DXcBWIGoYBM5M";
+        let input = format!(
+            "rastgele metin https://open.spotify.com/intl-tr/track/{track}?si=private\r\nspotify:track:{track} spotify:episode:{episode} https://open.spotify.com/episode/{episode}"
+        );
+        let request = clipboard_import(&input).unwrap();
+        assert_eq!(request.input.text, format!("spotify:track:{track}"));
+        let summary = request.input.pasted.unwrap();
+        assert_eq!(summary.ids, [track]);
+        assert_eq!(summary.duplicates, 1);
+        assert_eq!(summary.ignored, 2);
+        assert_eq!(request.episodes, 1);
+        let request = clipboard_import(&format!("spotify:episode:{episode}")).unwrap();
+        assert_eq!(request.episodes, 1);
+        assert!(request.input.text.is_empty());
+        assert!(request.input.pasted.is_none());
+    }
+
+    #[test]
+    fn clipboard_ignores_unrelated_or_oversize_text() {
+        let id = "4aawyAB9vmqN3uQ7FjRGTy";
+        for text in [
+            String::new(),
+            "rastgele metin".into(),
+            format!("https://open.spotify.com/playlist/{id}"),
+            format!("https://example.org/track/{id}"),
+            format!("https://open.spotify.com.evil.example/episode/{id}"),
+            format!("spotify:track:{id}{}", " ".repeat(MAX_CLIPBOARD_BYTES)),
+        ] {
+            assert!(clipboard_import(&text).is_none());
+        }
+    }
     use flowy_plugin_api::ArtistRef;
 
     fn t(id: &str, title: &str) -> Track {

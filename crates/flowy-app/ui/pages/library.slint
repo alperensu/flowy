@@ -3,6 +3,59 @@ import { LibraryState } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton } from "../components/page_parts.slint";
 import { ImportState } from "import.slint";
 
+component SpotifyImportCard inherits Rectangle {
+    property <bool> help;
+    vertical-stretch: 0;
+    border-radius: Theme.r-card;
+    background: Theme.hover;
+
+    VerticalLayout {
+        padding: Theme.sp-12;
+        spacing: Theme.sp-8;
+        Text {
+            text: "Spotify açık — listelerini aktar";
+            font-size: Theme.fs-15;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: "Spotify’da listeyi aç, Ctrl+A, sonra Ctrl+C. Gerisini Flowy halleder.";
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if root.help: Text {
+            text: "Başlat’a basınca Flowy yeni pano değişikliklerini 5 dakika dinler. Spotify şarkı bağlantılarını algılayınca liste adı için bir pencere açar.";
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if ImportState.spotify-armed: Text {
+            text: "Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin.";
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            ActionButton {
+                primary: true;
+                enabled: !ImportState.spotify-armed;
+                text: "Başlat";
+                clicked => { ImportState.spotify-start(); }
+            }
+            ActionButton {
+                text: "Nasıl?";
+                clicked => { root.help = !root.help; }
+            }
+            ActionButton {
+                text: "Kapat";
+                clicked => { ImportState.spotify-dismiss(); }
+            }
+        }
+    }
+}
+
 // Kütüphane: beğenilenler, listeler, klasörler, sabitlenenler; filtre çipleri ve sıralama.
 export component LibraryPage inherits Rectangle {
     property <bool> narrow: root.width < 760px;
@@ -61,6 +114,8 @@ export component LibraryPage inherits Rectangle {
                 }
             }
         }
+
+        if !LibraryState.in-folder && ImportState.spotify-available: SpotifyImportCard {}
 
         if !LibraryState.in-folder: HorizontalLayout {
             spacing: Theme.sp-8;

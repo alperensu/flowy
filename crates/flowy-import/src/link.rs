@@ -38,11 +38,20 @@ pub struct TrackLinks {
 /// Reads one Spotify track id from a token: `https://open.spotify.com/track/<id>`
 /// (optionally `intl-xx/`, query string, no scheme) or `spotify:track:<id>`.
 pub fn track_id(token: &str) -> Option<&str> {
+    spotify_item_id(token, "track", "spotify:track:")
+}
+
+/// Reads an episode ID using the same strict URI/URL rules as a track.
+pub fn episode_id(token: &str) -> Option<&str> {
+    spotify_item_id(token, "episode", "spotify:episode:")
+}
+
+fn spotify_item_id<'a>(token: &'a str, kind: &str, uri_prefix: &str) -> Option<&'a str> {
     let t = token.trim();
     if let Some(rest) = t
-        .get(..14)
-        .filter(|p| p.eq_ignore_ascii_case("spotify:track:"))
-        .map(|_| &t[14..])
+        .get(..uri_prefix.len())
+        .filter(|p| p.eq_ignore_ascii_case(uri_prefix))
+        .map(|_| &t[uri_prefix.len()..])
     {
         return is_spotify_id(rest).then_some(rest);
     }
@@ -57,11 +66,16 @@ pub fn track_id(token: &str) -> Option<&str> {
     if is_intl_segment(&first.to_ascii_lowercase()) {
         first = segs.next()?;
     }
-    if first != "track" {
+    if first != kind {
         return None;
     }
     let id = segs.next()?;
     (segs.next().is_none() && is_spotify_id(id)).then_some(id)
+}
+
+pub fn spotify_link_tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|t| !t.is_empty())
 }
 
 /// Splits pasted text (newlines, CRLF, spaces, commas) into Spotify track links. `None`
@@ -80,10 +94,7 @@ pub fn parse_track_links(text: &str) -> Option<TrackLinks> {
     };
     let mut out = TrackLinks::default();
     let mut seen = std::collections::HashSet::new();
-    for tok in text
-        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-        .filter(|t| !t.is_empty())
-    {
+    for tok in spotify_link_tokens(text) {
         match track_id(tok) {
             Some(id) if seen.contains(id) => out.duplicates += 1,
             Some(id) => {

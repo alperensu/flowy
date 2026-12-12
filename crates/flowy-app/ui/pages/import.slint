@@ -31,6 +31,10 @@ export struct ImportRow {
 
 export global ImportState {
     in-out property <bool> open;
+    in-out property <bool> spotify-available;
+    in-out property <bool> spotify-armed;
+    in-out property <bool> spotify-copied;
+    in-out property <int> spotify-episodes;
     // 0 bağlantı, 1 eşleştirme, 2 sonuçlar
     in-out property <int> step;
     in-out property <string> text;
@@ -70,6 +74,10 @@ export global ImportState {
     // Sonuç adımında kapatma onayı açık ("Eşleştirme sonuçları silinsin mi?").
     in-out property <bool> confirm-close;
     callback show(string);
+    callback spotify-start();
+    callback spotify-stop();
+    callback spotify-dismiss();
+    callback spotify-dialog(bool);
     callback close();
     callback edited(string);
     callback submit();
@@ -593,10 +601,27 @@ export component ImportDialog inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
+                        text: ImportState.spotify-armed
+                            ? "Pano dinleniyor. Spotify’da listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas."
+                            : "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
                         font-size: Theme.fs-12;
                         color: Theme.text-3;
                         wrap: word-wrap;
+                    }
+
+                    if ImportState.spotify-copied: VerticalLayout {
+                        spacing: Theme.sp-4;
+                        Text {
+                            text: "Liste adı";
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                        }
+                        TextField {
+                            icon: @image-url("../icons/pencil.svg");
+                            placeholder: "Liste adı";
+                            text <=> ImportState.name;
+                            init => { self.focus-input(); }
+                        }
                     }
 
                     if ImportState.inspecting: HorizontalLayout {
@@ -670,13 +695,19 @@ export component ImportDialog inherits Rectangle {
                     if ImportState.warning != "": Notice {
                         text: ImportState.warning;
                     }
+                    if ImportState.spotify-episodes > 0: Notice {
+                        text: "\{ImportState.spotify-episodes} Spotify podcast bölümü bulundu. Eşleştirme podcast bölümlerini desteklemiyor.";
+                    }
+                    if ImportState.spotify-copied && ImportState.has-source: Notice {
+                        text: "Bu bağlantıları eşleştirmek için Spotify’dan şarkı bilgisi alınması gerekiyor.";
+                    }
                     if ImportState.message != "": Notice {
                         text: ImportState.message;
                         tone: 1;
                     }
 
                     // Boşken: nereden bağlantı alınır.
-                    if !ImportState.has-source && !ImportState.inspecting && ImportState.message == "": VerticalLayout {
+                    if !ImportState.spotify-copied && !ImportState.has-source && !ImportState.inspecting && ImportState.message == "": VerticalLayout {
                         spacing: Theme.sp-12;
                         padding-left: Theme.sp-4;
                         padding-top: Theme.sp-8;
@@ -716,7 +747,7 @@ export component ImportDialog inherits Rectangle {
                             text: "Vazgeç";
                             clicked => { ImportState.close(); }
                         }
-                        ActionButton {
+                        if !ImportState.spotify-copied: ActionButton {
                             // Devre dışıyken açık dolgu yerine soluk ikincil görünüm (koyu yazı kaybolmasın).
                             primary: self.enabled;
                             enabled: ImportState.has-source || ImportState.retry || (ImportState.text != "" && !ImportState.inspecting);

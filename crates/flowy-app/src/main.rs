@@ -970,7 +970,7 @@ fn main() {
     schedule_backdrop(ui.as_weak(), backdrop, |res| {
         #[cfg(windows)]
         if let Some(ui) = sh_ui() {
-            system::attach(ui.window());
+            system::attach(&ui);
         }
         if let BackdropResult::Failed(e) = res {
             warn(format!("pencere zemini uygulanamadı: {e}"));

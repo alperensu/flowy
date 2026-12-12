@@ -32,6 +32,8 @@ pub mod keys {
     pub const GLOBAL_HOTKEYS: &str = "ui.global_hotkeys";
     /// `bool`: "tepsiye küçültüldü" bildirimi bir kez gösterildi.
     pub const TRAY_NOTICE_SHOWN: &str = "ui.tray_notice_shown";
+    /// `bool`: Spotify pano aktarımı önerisi kullanıcı tarafından kapatıldı.
+    pub const SPOTIFY_IMPORT_DISMISSED: &str = "ui.spotify_import_dismissed";
     /// `window::WindowState` (JSON): son pencere konumu, boyutu ve büyütülmüş durumu.
     pub const WINDOW_STATE: &str = "ui.window_state";
     /// `u8` 0..=3: kayıtlı hareket seviyesi (0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli).
