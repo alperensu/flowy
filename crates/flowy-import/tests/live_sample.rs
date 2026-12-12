@@ -104,7 +104,9 @@ async fn sample_full_import() {
             match &it.outcome {
                 MatchOutcome::Matched { track, confidence } => {
                     k += 1;
-                    if k.is_multiple_of(6) {
+                    if k.is_multiple_of(6)
+                        || std::env::var("FLOWY_SAMPLE_DETAIL").as_deref() == Ok("all")
+                    {
                         println!(
                             "EL OK {confidence:.2} | {src} => {} - {:?} {}s",
                             track.title,
