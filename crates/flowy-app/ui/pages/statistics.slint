@@ -4,7 +4,8 @@ import { AutoScrollView } from "../components/autoscroll.slint";
 
 export struct StatisticRow { title: string, subtitle: string, art-url: string, art: image }
 export struct HistoryRow { id: string, day: string, time: string, track: StatisticRow }
-export struct StorySlide { kicker: string, title: string, detail: string }
+// `count` >= 0 ise kartta büyük bir sayı sayarak belirir (örn. dakika); `count-label` yanındaki birim.
+export struct StorySlide { kicker: string, title: string, detail: string, count: int, count-label: string }
 
 export global StatisticsState {
     in-out property <int> range;
@@ -84,23 +85,71 @@ component Ranking inherits VerticalLayout {
     for row in root.rows: CoverLine { entry: row; }
 }
 
+// Yılın özeti: tam panel kartlar. Hareket düzeyine uyar: Kapalı'da her şey anında (kendiliğinden
+// ilerleme ve sayım yok); Sade ve üstünde kart girişi, sayı sayımı ve kart başına ilerleme çubuğu.
+// Tüm hareket zamanlayıcılarla sürülür ve yalnız çalışırken yeniden çizdirir.
 component StoryOverlay inherits Rectangle {
     background: #171522;
     clip: true;
     property <bool> last: StatisticsState.slide + 1 >= StatisticsState.slides.length;
     property <StorySlide> current: StatisticsState.slides[StatisticsState.slide];
     property <[color]> slide-colors: [#1d213a, #42253d, #122e33, #34292b, #262244];
-    property <bool> auto-play: !root.last && !StatisticsState.paused && Motion.level > 1;
+    property <bool> auto-play: !root.last && !StatisticsState.paused && Motion.level > 0;
+    // Kartın giriş ilerlemesi 0..1 (sayım, solma ve kayma) ve kartın kalan süre çubuğu 0..1.
+    property <float> enter: 1;
+    property <float> progress: 0;
+    property <int> slide-id: StatisticsState.slide;
+    // 33 ms'de bir ilerler; süre Motion'dan gelir (Kapalı: anında).
+    property <duration> enter-time: Motion.slow * 2.5;
+    function pad3(m: int) -> string {
+        return m < 10 ? "00" + m : m < 100 ? "0" + m : "" + m;
+    }
+    // Binlik ayraçlı sayı (Türkçe: 12.345).
+    function group-thousands(n: int) -> string {
+        if n < 1000 {
+            return "" + n;
+        }
+        if n < 1000000 {
+            return floor(n / 1000) + "." + root.pad3(mod(n, 1000));
+        }
+        return floor(n / 1000000) + "." + root.pad3(mod(floor(n / 1000), 1000)) + "." + root.pad3(mod(n, 1000));
+    }
+    // Çıkış eğrisi: hızlı başlar, yumuşak oturur.
+    function eased(t: float) -> float {
+        let u = 1 - min(1.0, max(0.0, t));
+        return 1 - u * u * u;
+    }
+    // Öğe `k` (0, 1, 2...) kademeli girer: önce üst yazı, sonra başlık, sayı, ayrıntı.
+    function part(k: int) -> float {
+        return root.eased((root.enter - k * 0.14) / 0.5);
+    }
+    function reset() {
+        root.progress = 0;
+        root.enter = Motion.level > 0 ? 0 : 1;
+    }
+    init => { root.reset(); }
+    changed slide-id => { root.reset(); }
     function advance() {
         if !root.last {
             StatisticsState.slide += 1;
-            clock.restart();
         }
     }
-    clock := Timer {
-        interval: 5500ms;
+    // Kart girişi / sayım.
+    Timer {
+        interval: 33ms;
+        running: root.enter < 1 && Motion.level > 0;
+        triggered => { root.enter = min(1.0, root.enter + 33ms / root.enter-time); }
+    }
+    // Kendiliğinden ilerleme: çubuk 5,5 sn'de dolar ve sıradaki karta geçer. Duraklatınca durur.
+    Timer {
+        interval: 33ms;
         running: root.auto-play;
-        triggered => { root.advance(); }
+        triggered => {
+            root.progress = min(1.0, root.progress + 33ms / 5500ms);
+            if root.progress >= 1 {
+                root.advance();
+            }
+        }
     }
     VerticalLayout {
         padding: Theme.sp-24;
@@ -110,15 +159,27 @@ component StoryOverlay inherits Rectangle {
             for slide[i] in StatisticsState.slides: Rectangle {
                 height: 4px;
                 border-radius: 2px;
-                background: i <= StatisticsState.slide ? #f5c990 : #ffffff3b;
-                animate background { duration: Motion.fast; easing: Motion.ease; }
+                clip: true;
+                background: #ffffff3b;
+                // Geçen kartlar dolu, şimdiki kart kalan süreyi gösterir (Kapalı'da dolu), sonrakiler boş.
+                Rectangle {
+                    x: 0;
+                    width: parent.width * (i < StatisticsState.slide ? 1.0 : i == StatisticsState.slide ? (Motion.level > 0 && !root.last ? root.progress : 1.0) : 0.0);
+                    height: parent.height;
+                    background: #f5c990;
+                }
             }
         }
         card := Rectangle {
             vertical-stretch: 1;
+            clip: true;
             background: root.slide-colors[StatisticsState.slide];
             animate background { duration: Motion.base; easing: Motion.ease; }
+            // İçerik sağdan kayarak ve solarak girer; öğeler kademeli belirir.
             VerticalLayout {
+                x: (1 - root.eased(root.enter)) * 36px;
+                width: parent.width;
+                height: parent.height;
                 padding: 28px;
                 spacing: Theme.sp-16;
                 alignment: center;
@@ -128,8 +189,9 @@ component StoryOverlay inherits Rectangle {
                     color: #f5c990;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                    opacity: root.part(0);
                 }
-                Text {
+                if root.current.title != "": Text {
                     text: root.current.title;
                     font-family: Theme.font-display;
                     font-size: card.width < 520px ? Theme.fs-28 : Theme.fs-40;
@@ -137,13 +199,35 @@ component StoryOverlay inherits Rectangle {
                     color: #fff6ed;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                    opacity: root.part(1);
+                    transform-scale: 0.94 + 0.06 * root.part(1);
                 }
-                Text {
+                // Sayı sayarak belirir; bitince tam değeri gösterir.
+                if root.current.count >= 0: VerticalLayout {
+                    spacing: 2px;
+                    opacity: root.part(2);
+                    Text {
+                        text: root.group-thousands(round(root.current.count * root.eased(root.enter)));
+                        font-family: Theme.font-display;
+                        font-size: card.width < 520px ? Theme.fs-40 : Theme.fs-40 * 1.5;
+                        font-weight: 800;
+                        color: #f5c990;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.current.count-label;
+                        font-size: Theme.fs-15;
+                        color: #eee1e6;
+                        horizontal-alignment: center;
+                    }
+                }
+                if root.current.detail != "": Text {
                     text: root.current.detail;
                     font-size: Theme.fs-15;
                     color: #eee1e6;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                    opacity: root.part(3);
                 }
             }
             TouchArea {
@@ -156,7 +240,7 @@ component StoryOverlay inherits Rectangle {
             spacing: Theme.sp-8;
             PillButton { text: "Kapat"; clicked => { StatisticsState.slide = -1; } }
             Rectangle { horizontal-stretch: 1; }
-            if !root.last && Motion.level > 1: PillButton {
+            if !root.last && Motion.level > 0: PillButton {
                 text: StatisticsState.paused ? "Sürdür" : "Duraklat";
                 clicked => { StatisticsState.paused = !StatisticsState.paused; }
             }
@@ -165,6 +249,8 @@ component StoryOverlay inherits Rectangle {
                 primary: true;
                 text: "PNG olarak kaydet";
                 clicked => {
+                    // Giriş sürerken kaydedilen kart yarım kalmasın: önce tam hâle gelir.
+                    root.enter = 1;
                     StatisticsState.save-story(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
                 }
             }

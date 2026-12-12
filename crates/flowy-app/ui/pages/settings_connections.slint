@@ -126,7 +126,7 @@ component GroupTitle inherits Text {
 
 export component ConnectionsSection inherits VerticalLayout {
     spacing: 6px;
-    property <bool> on-screen: AppState.page == Page.settings && (SettingsState.category == 9 || SettingsState.searching);
+    property <bool> on-screen: AppState.page == Page.settings && (SettingsState.category == 10 || SettingsState.searching);
     init => { ConnectionsState.visibility(self.on-screen); }
     changed on-screen => { ConnectionsState.visibility(self.on-screen); }
 
@@ -136,7 +136,7 @@ export component ConnectionsSection inherits VerticalLayout {
         min-height: self.preferred-height + 6px;
         vertical-alignment: bottom;
     }
-    if SettingsState.shown("conn-discord", 9) && !ConnectionsState.discord-available: Row {
+    if SettingsState.shown("conn-discord", 10) && !ConnectionsState.discord-available: Row {
         sid: "conn-discord";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Discord'da dinlediğimi göster";
@@ -148,7 +148,7 @@ export component ConnectionsSection inherits VerticalLayout {
             toggled(v) => { ConnectionsState.set-discord(v); }
         }
     }
-    if SettingsState.shown("conn-discord", 9) && ConnectionsState.discord-available: Row {
+    if SettingsState.shown("conn-discord", 10) && ConnectionsState.discord-available: Row {
         sid: "conn-discord";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Discord'da dinlediğimi göster";
@@ -159,7 +159,7 @@ export component ConnectionsSection inherits VerticalLayout {
             toggled(v) => { ConnectionsState.set-discord(v); }
         }
     }
-    if SettingsState.shown("conn-discord-paused", 9) && ConnectionsState.discord-available: Row {
+    if SettingsState.shown("conn-discord-paused", 10) && ConnectionsState.discord-available: Row {
         sid: "conn-discord-paused";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Duraklatınca da göster";
@@ -170,14 +170,14 @@ export component ConnectionsSection inherits VerticalLayout {
             toggled(v) => { ConnectionsState.set-discord-paused(v); }
         }
     }
-    if SettingsState.shown("conn-discord-status", 9): Row {
+    if SettingsState.shown("conn-discord-status", 10): Row {
         sid: "conn-discord-status";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Discord durumu";
         hint: ConnectionsState.discord-status;
         StatusDot { level: ConnectionsState.discord-level; }
     }
-    if SettingsState.shown("conn-discord-advanced", 9): Row {
+    if SettingsState.shown("conn-discord-advanced", 10): Row {
         sid: "conn-discord-advanced";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Gelişmiş";
@@ -187,7 +187,7 @@ export component ConnectionsSection inherits VerticalLayout {
             clicked => { ConnectionsState.discord-advanced = !ConnectionsState.discord-advanced; }
         }
     }
-    if SettingsState.shown("conn-discord-advanced", 9) && ConnectionsState.discord-advanced: Row {
+    if SettingsState.shown("conn-discord-advanced", 10) && ConnectionsState.discord-advanced: Row {
         sid: "conn-discord-id";
         label: "Kendi Discord uygulama kimliğin";
         hint: ConnectionsState.discord-id-error != "" ? ConnectionsState.discord-id-error : "İsteğe bağlı. Boş bırakırsan Flowy’nin yerleşik kimliği kullanılır. Yalnız rakamlardan oluşur.";
@@ -210,7 +210,7 @@ export component ConnectionsSection inherits VerticalLayout {
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
     }
-    if SettingsState.shown("conn-lb", 9): Row {
+    if SettingsState.shown("conn-lb", 10): Row {
         sid: "conn-lb";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "ListenBrainz’e dinlediklerimi gönder";
@@ -222,7 +222,7 @@ export component ConnectionsSection inherits VerticalLayout {
             toggled(v) => { ConnectionsState.set-lb(v); }
         }
     }
-    if SettingsState.shown("conn-lb-account", 9): Row {
+    if SettingsState.shown("conn-lb-account", 10): Row {
         sid: "conn-lb-account";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: ConnectionsState.lb-connected ? "Bağlı hesap: " + ConnectionsState.lb-user :
@@ -262,7 +262,7 @@ export component ConnectionsSection inherits VerticalLayout {
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
     }
-    if SettingsState.shown("conn-lf", 9): Row {
+    if SettingsState.shown("conn-lf", 10): Row {
         sid: "conn-lf";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Last.fm’e dinlediklerimi gönder";
@@ -275,7 +275,7 @@ export component ConnectionsSection inherits VerticalLayout {
         }
     }
     // Anahtarlar yok ya da değiştiriliyor: kendi Last.fm API anahtarın ve gizli anahtarın.
-    if SettingsState.shown("conn-lf-account", 9) && (!ConnectionsState.lf-has-keys || ConnectionsState.lf-edit-keys): Row {
+    if SettingsState.shown("conn-lf-account", 10) && (!ConnectionsState.lf-has-keys || ConnectionsState.lf-edit-keys): Row {
         sid: "conn-lf-account";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Last.fm API anahtarların";
@@ -305,7 +305,7 @@ export component ConnectionsSection inherits VerticalLayout {
             clicked => { ConnectionsState.lf-edit-keys = false; }
         }
     }
-    if SettingsState.shown("conn-lf-account", 9) && ConnectionsState.lf-has-keys && !ConnectionsState.lf-edit-keys: Row {
+    if SettingsState.shown("conn-lf-account", 10) && ConnectionsState.lf-has-keys && !ConnectionsState.lf-edit-keys: Row {
         sid: "conn-lf-account";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: ConnectionsState.lf-connected ? "Bağlı hesap: " + ConnectionsState.lf-user :
@@ -345,7 +345,7 @@ export component ConnectionsSection inherits VerticalLayout {
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
     }
-    if SettingsState.shown("conn-private", 9): Row {
+    if SettingsState.shown("conn-private", 10): Row {
         sid: "conn-private";
         eyebrow: SettingsState.searching ? "Bağlantılar" : "";
         label: "Gizli oturum (hiçbir şey gönderilmez)";

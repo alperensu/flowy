@@ -127,13 +127,17 @@ fn hidden_features_render_without_a_native_window() {
         StorySlide {
             kicker: "Yılın özeti".into(),
             title: "2026 senin ritminle".into(),
-            detail: "1284 dakika · 86 gün".into(),
+            detail: "86 gün dinledin".into(),
+            count: 1284,
+            count_label: "dakika".into(),
         },
         StorySlide {
             kicker: "Flowy · Yılın özeti".into(),
-            title: "2026 / 1284 dakika".into(),
+            title: "2026".into(),
             detail: "Örnek sanatçı · Gün Batımından Sonra\n62 farklı sanatçı · 104 farklı şarkı"
                 .into(),
+            count: 1284,
+            count_label: "dakika".into(),
         },
     ]));
     for (width, height) in [(640, 600), (1280, 800), (1920, 1080)] {
@@ -161,7 +165,7 @@ fn hidden_features_render_without_a_native_window() {
             ),
             (6, "gizlilik", &["blocked-tracks"][..]),
             (
-                13,
+                9,
                 "sistem",
                 &[
                     "close-to-tray",
@@ -178,6 +182,11 @@ fn hidden_features_render_without_a_native_window() {
         settings.set_searching(false);
         settings.set_hits("|".into());
         settings.set_first_hit("".into());
+        // Kategori listesi (arama dışı): "Sistem", "Gelişmiş"in hemen altında ve görünür.
+        for (category, name) in [(8, "kategori-gelismis"), (9, "kategori-sistem")] {
+            settings.set_category(category);
+            render(&ui, output, name);
+        }
 
         let import = ui.global::<ImportState>();
         import.set_open(true);
@@ -191,6 +200,9 @@ fn hidden_features_render_without_a_native_window() {
         import.set_export_lists(model(vec![
             "Örnek Spotify listesi".into(),
             "Beğenilen şarkılar".into(),
+            "Sabah yürüyüşü için çok uzun adlı bir çalma listesi, sığmayan kısım kesilir".into(),
+            "Spotify dinleme geçmişi".into(),
+            "Antrenman".into(),
         ]));
         render(&ui, output, "spotify-onizleme");
         import.set_open(false);

@@ -969,11 +969,13 @@ export component TextField inherits Rectangle {
 
     Text {
         x: input.x;
+        width: input.width;
         text: root.placeholder;
         font-size: Theme.fs-15;
         color: Theme.text-3;
         visible: input.text == "";
         vertical-alignment: center;
+        overflow: elide;
     }
 
     input := TextInput {

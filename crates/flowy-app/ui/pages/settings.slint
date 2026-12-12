@@ -429,7 +429,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Sözler", "Hakkında", "Sistem"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Sistem", "Bağlantılar", "Performans", "Sözler", "Hakkında"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
@@ -440,11 +440,11 @@ export component SettingsPage inherits Rectangle {
         "Geçmiş, istatistik ve kişiselleştirme.",
         "Yeni sürümler.",
         "Çizim, veri klasörü ve sıfırlama.",
+        "Windows başlangıcı, tepsi davranışı ve medya denetimleri.",
         "Discord etkinliği, ListenBrainz ve Last.fm.",
         "Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder.",
         "Söz paneli ve akor gösterimi.",
         "Sürüm ve lisans.",
-        "Windows başlangıcı, tepsi davranışı ve medya denetimleri.",
     ];
     // Aramada satırın üstündeki kategori adı.
     function eyebrow(cat: int) -> string {
@@ -938,9 +938,9 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if SettingsState.shown("close-to-tray", 13): Row {
+                    if SettingsState.shown("close-to-tray", 9): Row {
                         sid: "close-to-tray";
-                        eyebrow: root.eyebrow(13);
+                        eyebrow: root.eyebrow(9);
                         label: "Kapatınca tepsiye küçült";
                         hint: "Kapatma düğmesi Flowy’yi bildirim alanına gönderir.";
                         Toggle {
@@ -949,9 +949,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-close-to-tray(v); }
                         }
                     }
-                    if SettingsState.shown("global-hotkeys", 13): Row {
+                    if SettingsState.shown("global-hotkeys", 9): Row {
                         sid: "global-hotkeys";
-                        eyebrow: root.eyebrow(13);
+                        eyebrow: root.eyebrow(9);
                         label: "Genel medya kısayolları";
                         hint: "Başka bir uygulamadayken Ctrl+Alt+Boşluk ve ok tuşlarını kullan.";
                         Toggle {
@@ -960,9 +960,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-global-hotkeys(v); }
                         }
                     }
-                    if SettingsState.shown("startup", 13): Row {
+                    if SettingsState.shown("startup", 9): Row {
                         sid: "startup";
-                        eyebrow: root.eyebrow(13);
+                        eyebrow: root.eyebrow(9);
                         label: "Windows ile başlat";
                         hint: SettingsState.startup-supported ? "Oturum açıldığında Flowy’yi çalıştır." : "Yalnız kurulu Windows sürümünde kullanılabilir.";
                         if SettingsState.startup-supported: Toggle {
@@ -971,9 +971,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-startup(v); }
                         }
                     }
-                    if SettingsState.shown("media-controls", 13): Row {
+                    if SettingsState.shown("media-controls", 9): Row {
                         sid: "media-controls";
-                        eyebrow: root.eyebrow(13);
+                        eyebrow: root.eyebrow(9);
                         label: "Windows medya denetimleri";
                         hint: SettingsState.media-controls-supported ? "Windows’un medya panelinde Flowy’yi göster." : "Bu cihazda kullanılamıyor.";
                         if SettingsState.media-controls-supported: Toggle {
@@ -1571,9 +1571,9 @@ export component SettingsPage inherits Rectangle {
                     ConnectionsSection { }
 
                     // --- Performans (10): oyun modu ---
-                    if SettingsState.shown("game-mode", 10): Row {
+                    if SettingsState.shown("game-mode", 11): Row {
                         sid: "game-mode";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Oyun modu";
                         hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun ya da listedeki bir oyun açılınca kendiliğinden açılır. ") + "Oyun sırasında animasyonlar durur, bellek boşaltılır ve Flowy düşük öncelikte çalışır; müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
                         Chip {
@@ -1592,9 +1592,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SettingsState.set-game-mode(2); }
                         }
                     }
-                    if SettingsState.shown("game-downloads", 10): Row {
+                    if SettingsState.shown("game-downloads", 11): Row {
                         sid: "game-downloads";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Oyun sırasında indirmeleri duraklat";
                         hint: "Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır.";
                         Toggle {
@@ -1603,9 +1603,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-game-pause-downloads(v); }
                         }
                     }
-                    if SettingsState.shown("game-list", 10): Row {
+                    if SettingsState.shown("game-list", 11): Row {
                         sid: "game-list";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Oyun listesi";
                         hint: SettingsState.game-list.length == 0 ? "Kendiliğinden algılanmayan bir oyunu ekle (pencere modunda da sayılır)." : "Bu programlar her zaman oyun sayılır.";
                         VerticalLayout {
@@ -1636,9 +1636,9 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if SettingsState.shown("game-exclude", 10): Row {
+                    if SettingsState.shown("game-exclude", 11): Row {
                         sid: "game-exclude";
-                        eyebrow: root.eyebrow(10);
+                        eyebrow: root.eyebrow(11);
                         label: "Hariç tutulanlar";
                         hint: "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir.";
                         VerticalLayout {
@@ -1671,9 +1671,9 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Sözler (11) ---
-                    if SettingsState.shown("chords-panel", 11): Row {
+                    if SettingsState.shown("chords-panel", 12): Row {
                         sid: "chords-panel";
-                        eyebrow: root.eyebrow(11);
+                        eyebrow: root.eyebrow(12);
                         label: "Enstrüman bölümü";
                         hint: "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir.";
                         Toggle {
@@ -1682,9 +1682,9 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-chords-panel(v); }
                         }
                     }
-                    if SettingsState.shown("chords-instrument", 11): Row {
+                    if SettingsState.shown("chords-instrument", 12): Row {
                         sid: "chords-instrument";
-                        eyebrow: root.eyebrow(11);
+                        eyebrow: root.eyebrow(12);
                         label: "Varsayılan enstrüman";
                         hint: "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir.";
                         for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
@@ -1695,9 +1695,9 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Hakkında (12) ---
-                    if SettingsState.shown("feedback", 12): Row {
+                    if SettingsState.shown("feedback", 13): Row {
                         sid: "feedback";
-                        eyebrow: root.eyebrow(12);
+                        eyebrow: root.eyebrow(13);
                         label: "Geri bildirim";
                         hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
                         PillButton {
@@ -1706,9 +1706,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 12): Row {
+                    if SettingsState.shown("about", 13): Row {
                         sid: "about";
-                        eyebrow: root.eyebrow(12);
+                        eyebrow: root.eyebrow(13);
                         label: "Flowy " + SettingsState.version;
                         hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
                         // Marka işareti (vurgu rengi).

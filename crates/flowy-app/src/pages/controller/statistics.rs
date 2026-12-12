@@ -368,28 +368,34 @@ impl PagesCtl {
 }
 
 fn year_slides(y: YearSummary) -> Vec<StorySlide> {
-    let slide = |kicker: &str, title: String, detail: String| StorySlide {
-        kicker: kicker.into(),
-        title: super::super::ui_text(&title),
-        detail: super::super::ui_text(&detail),
-    };
+    let slide =
+        |kicker: &str, title: String, detail: String, count: Option<(u64, &str)>| StorySlide {
+            kicker: kicker.into(),
+            title: super::super::ui_text(&title),
+            detail: super::super::ui_text(&detail),
+            count: count.map_or(-1, |(n, _)| i32::try_from(n).unwrap_or(i32::MAX)),
+            count_label: count.map_or("", |(_, label)| label).into(),
+        };
     let mut slides = vec![slide(
         "Yılın özeti",
         format!("{} senin ritminle", y.year),
-        format!("{} dakika · {} gün", y.stats.total_minutes, y.days_listened),
+        format!("{} gün dinledin", y.days_listened),
+        Some((y.stats.total_minutes, "dakika")),
     )];
     if let Some(song) = y.stats.top_tracks.first() {
         slides.push(slide(
             "En çok dinlediğin şarkı",
             song.title.clone(),
             song.artists.join(", "),
+            None,
         ));
     }
     if let Some(artist) = y.stats.top_artists.first() {
         slides.push(slide(
             "En çok dinlediğin sanatçı",
             artist.name.clone(),
-            format!("{} dinleme", artist.plays),
+            String::new(),
+            Some((artist.plays, "dinleme")),
         ));
     }
     if let Some(label) = &y.primary_label {
@@ -397,19 +403,20 @@ fn year_slides(y: YearSummary) -> Vec<StorySlide> {
             "Dinleyici profilin",
             label.title.clone(),
             label.description.clone(),
+            None,
         ));
     }
     slides.push(slide(
         "Flowy · Yılın özeti",
-        format!("{} / {} dakika", y.year, y.stats.total_minutes),
+        y.year.to_string(),
         match (y.stats.top_artists.first(), y.stats.top_tracks.first()) {
             (Some(a), Some(t)) => format!(
-                "{} · {}
-{} farklı sanatçı · {} farklı şarkı",
+                "{} · {}\n{} farklı sanatçı · {} farklı şarkı",
                 a.name, t.title, y.stats.distinct_artists, y.stats.distinct_tracks
             ),
             _ => "Bu yıl için henüz yeterli dinleme kaydı yok.".into(),
         },
+        Some((y.stats.total_minutes, "dakika")),
     ));
     slides
 }
@@ -426,6 +433,26 @@ pub(super) fn apply_art(ui: &AppWindow, url: &str, img: &Image) {
         |r| &r.track.art_url,
         |r, i| r.track.art = i,
     );
+}
+
+/// Sayfadan çıkınca kapakları bırakır: modeller globaldir, görüntüler bellekte kalırdı.
+pub(super) fn strip_art(ui: &AppWindow) {
+    let s = ui.global::<StatisticsState>();
+    for model in [s.get_songs(), s.get_artists(), s.get_albums()] {
+        for (i, mut row) in model.iter().enumerate() {
+            if row.art.size().width != 0 {
+                row.art = Image::default();
+                model.set_row_data(i, row);
+            }
+        }
+    }
+    let history = s.get_history();
+    for (i, mut row) in history.iter().enumerate() {
+        if row.track.art.size().width != 0 {
+            row.track.art = Image::default();
+            history.set_row_data(i, row);
+        }
+    }
 }
 
 fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {

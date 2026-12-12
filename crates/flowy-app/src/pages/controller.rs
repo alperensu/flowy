@@ -1157,6 +1157,7 @@ impl PagesCtl {
                 d.set_art(Image::default());
                 d.set_has_art(false);
             }
+            Page::Statistics => statistics::strip_art(&ui),
             Page::NowPlaying => {
                 // 800 px kapak (~2,5 MB) sayfa kapanınca bırakılır; dönünce yeniden istenir.
                 let n = ui.global::<NowState>();
@@ -5124,10 +5125,18 @@ fn wire(ui: &AppWindow) {
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>().set_audio_prefetch(on);
             }
-            p.persist(
-                flowy_store::CACHE_PREFETCH_KEY,
-                if on { "next" } else { "off" },
-            );
+            // Açarken elle ayarlanmış "next2" korunur; yalnız "off" ya da yok ise "next" yazılır.
+            p.store(move |st| {
+                let current = st.get::<String>(flowy_store::CACHE_PREFETCH_KEY);
+                let value = match (on, current.as_deref()) {
+                    (false, _) => "off",
+                    (true, Some("next2")) => "next2",
+                    (true, _) => "next",
+                };
+                if let Err(e) = st.set(flowy_store::CACHE_PREFETCH_KEY, &value) {
+                    warn(format!("ayar kaydedilemedi (cache.prefetch): {e:#}"));
+                }
+            });
         })
     });
     st.on_set_audio_cache_index(|i| {

@@ -131,6 +131,8 @@ $config = [ordered]@{
         languages     = @('Turkish', 'English')
         installerIcon = $icon
         compression   = 'lzma'
+        # Kaldırınca "Windows ile başlat" Run girdisi de silinir (ölü başlangıç girdisi kalmasın).
+        installerHooks = (Join-Path $PSScriptRoot 'nsis-hooks.nsh')
     }
 }
 $configPath = Join-Path $work 'packager.json'

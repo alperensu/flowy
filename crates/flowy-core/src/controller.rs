@@ -784,6 +784,10 @@ impl Controller {
     }
 
     fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        // The clicked row itself is blocked: say so, then continue with the next playable one.
+        if tracks.get(start).is_some_and(|t| self.is_blocked(t)) {
+            self.toast("Bu şarkı çalma engeli listesinde; sıradakine geçildi");
+        }
         let Some((tracks, start)) = self.playable_context(tracks, start) else {
             self.toast("Sırada çalınabilir şarkı yok");
             return;
@@ -1150,6 +1154,17 @@ impl Controller {
                 }
                 self.blocked_tracks.insert(key.clone());
                 self.rec_pool.retain(|t| track_key(t) != key);
+                // A removed row group holding this track must not bring it back on "Geri al".
+                let dropped: Vec<u64> = self
+                    .queue_undos
+                    .iter()
+                    .filter(|u| u.2.iter().any(|i| track_key(&i.track) == key))
+                    .map(|u| u.0)
+                    .collect();
+                self.queue_undos.retain(|u| !dropped.contains(&u.0));
+                for op_id in dropped {
+                    self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                }
                 if let Some(snap) = &mut self.preview
                     && snap.queue.prune_track(&key)
                 {

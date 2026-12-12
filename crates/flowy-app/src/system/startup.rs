@@ -19,7 +19,8 @@ fn command() -> std::io::Result<Vec<u16>> {
         .collect())
 }
 
-pub(super) fn enabled() -> bool {
+/// Kayıtlı başlangıç komutu (yoksa `None`), sondaki NUL olmadan.
+fn stored() -> Option<Vec<u16>> {
     let mut current = vec![0u16; 16_384];
     let mut bytes = (current.len() * 2) as u32;
     // SAFETY: Windows receives a writable buffer of exactly the supplied byte length.
@@ -34,8 +35,29 @@ pub(super) fn enabled() -> bool {
             Some(&mut bytes),
         )
     }
-    .is_ok()
-        && current.first().is_some_and(|value| *value != 0)
+    .ok()
+    .ok()?;
+    let len = current
+        .iter()
+        .position(|c| *c == 0)
+        .unwrap_or(current.len());
+    (len > 0).then(|| current[..len].to_vec())
+}
+
+/// Başlangıç girdisi var mı. Girdi başka bir yolu gösteriyorsa (kurulum klasörü değişti)
+/// bu kopyanın komutuyla sessizce yenilenir; böylece "açık" görünen anahtar ölü bir yola
+/// işaret etmez.
+pub(super) fn enabled() -> bool {
+    let Some(value) = stored() else {
+        return false;
+    };
+    if let Ok(mut now) = command() {
+        now.pop();
+        if now != value {
+            let _ = set(true);
+        }
+    }
+    true
 }
 
 pub(super) fn set(on: bool) -> anyhow::Result<()> {

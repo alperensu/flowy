@@ -1885,6 +1885,7 @@ impl ImportCtl {
                 let result = path.map_or(Err(ExportError::Cancelled), |path| {
                     read_spotify_export(&path, &ExportOptions::default(), &cancel, &|_| {}).map(
                         |export| {
+                            let warnings = export.summary.warnings.clone();
                             let mut lists = export.playlists_for_matching();
                             let liked = export.liked_for_matching();
                             if !liked.is_empty() {
@@ -1928,7 +1929,7 @@ impl ImportCtl {
                                 });
                             }
                             lists.retain(|list| !list.tracks.is_empty());
-                            lists
+                            (lists, warnings)
                         },
                     )
                 });
@@ -1938,13 +1939,19 @@ impl ImportCtl {
                     }
                     c.export_cancel = None;
                     match result {
-                        Ok(lists) if !lists.is_empty() => {
+                        Ok((lists, _)) if !lists.is_empty() => {
                             c.export_lists = lists;
                             c.select_export(0);
                         }
-                        Ok(_) => {
-                            c.flow.phase =
-                                Phase::Failed("Dosyada aktarılabilir şarkı bulunamadı.".into())
+                        Ok((_, warnings)) => {
+                            // Atlanan dosya (ör. çok büyük) nedeni kullanıcıya gösterilir.
+                            let mut text = String::from("Dosyada aktarılabilir şarkı bulunamadı.");
+                            if let Some(first) = warnings.first() {
+                                text.push(' ');
+                                text.push_str(first);
+                                text.push('.');
+                            }
+                            c.flow.phase = Phase::Failed(text)
                         }
                         Err(ExportError::Cancelled) => c.flow.phase = Phase::Empty,
                         Err(err) => c.flow.phase = Phase::Failed(err.to_string()),
