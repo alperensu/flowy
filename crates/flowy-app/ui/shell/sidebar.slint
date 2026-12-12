@@ -3,6 +3,8 @@ import { Theme, Motion } from "../theme.slint";
 import { AppState, Page, SidebarItem } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { IconButton } from "../components/buttons.slint";
+import { ImportState } from "../pages/import.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -212,8 +214,20 @@ export component Sidebar inherits GlassPanel {
             }
             if AppState.pinned.length > 0: Rectangle { height: Theme.sp-12; }
 
-            SectionLabel {
-                text: "Çalma listelerin";
+            HorizontalLayout {
+                SectionLabel {
+                    text: "Çalma listelerin";
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    width: 24px;
+                    height: 24px;
+                    icon: @image-url("../icons/import.svg");
+                    icon-size: 14px;
+                    label: "Liste aktar";
+                    clicked => { ImportState.show(""); }
+                }
             }
             if AppState.playlists.length == 0: Text {
                 text: "Henüz çalma listen yok";

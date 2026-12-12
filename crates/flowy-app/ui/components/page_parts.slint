@@ -720,6 +720,11 @@ export component TextField inherits Rectangle {
     public function select-all() {
         input.select-all();
     }
+    // Panodaki metni kutudaki metnin yerine yapıştırır.
+    public function paste-replace() {
+        input.select-all();
+        input.paste();
+    }
 
     height: 44px;
     border-radius: 22px;

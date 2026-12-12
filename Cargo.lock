@@ -1551,6 +1551,7 @@ dependencies = [
  "crossbeam-channel",
  "flowy-audio",
  "flowy-core",
+ "flowy-import",
  "flowy-lrclib",
  "flowy-plugin-api",
  "flowy-store",

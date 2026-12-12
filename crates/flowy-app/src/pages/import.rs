@@ -1,0 +1,1513 @@
+//! Çalma listesi aktarma: Spotify / YouTube bağlantısı → eşleştirme → gözden geçirme →
+//! yerel liste. Hesap gerekmez (arka uç: `flowy-import`).
+//!
+//! Saf kısım (`Flow`, `Review`, metin eşlemeleri) test edilir; `ImportCtl` UI iş
+//! parçacığında yaşar, ağ işleri Meta çalışma zamanında koşar ve sonuçlar
+//! `invoke_from_event_loop` ile geri döner. Her iş bir sıra numarası (`seq`) taşır: iptal ya da yeni
+//! bağlantıdan sonra gelen eski sonuç yok sayılır.
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use flowy_import::{
+    ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer, MatchOutcome,
+    SHORT_LINK_MESSAGE, SourceKind, parse_link,
+};
+use flowy_plugin_api::Track;
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+
+use super::controller::{post_pages, with_pages};
+use super::{row_art_url, ui_text};
+use crate::bridge::format_ms;
+use crate::meta::Meta;
+use crate::{AppState, AppWindow, ImportCandidate, ImportRow, ImportState};
+
+/// Hesapsız Spotify yolunun en çok verdiği şarkı sayısı (gömülü sayfa sınırı).
+pub const SPOTIFY_NO_ACCOUNT_LIMIT: u32 = 100;
+
+/// Kısaltma sınırı uyarısı (yalnız arka uç kırpıldığını bildirince gösterilir).
+pub const SPOTIFY_CAP_WARNING: &str = "Hesapsız yolla Spotify en fazla 100 şarkı veriyor; listenin tamamı için Spotify veri dışa aktarımını kullan.";
+
+/// YouTube Music'e ulaşılamıyor (eşleştirme sırasında ağ hatası).
+pub const OFFLINE_YT: &str = "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene.";
+/// Spotify'a ulaşılamıyor (liste okunurken ağ hatası).
+pub const OFFLINE_SPOTIFY: &str = "Spotify'a şu an ulaşılamıyor; birazdan tekrar dene.";
+
+/// Yapıştırılan metin aktarılabilir bir liste bağlantısı mı (palet ve otomatik inceleme).
+pub fn is_import_link(text: &str) -> bool {
+    parse_link(text).is_ok()
+}
+
+/// Bağlantı Spotify'a mı ait (hata metni hangi servisi anacak).
+fn is_spotify_link(url: &str) -> bool {
+    matches!(
+        parse_link(url),
+        Ok(flowy_import::ImportLink::SpotifyAlbum(_)
+            | flowy_import::ImportLink::SpotifyPlaylist(_))
+    )
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn sentence(s: &str) -> String {
+    let s = capitalize(s.trim());
+    if s.ends_with(['.', '!', '?']) {
+        s
+    } else {
+        format!("{s}.")
+    }
+}
+
+/// Aşama: liste okunurken mi, eşleştirirken mi (ağ hatasında hangi servis anılacak).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Inspect,
+    Match,
+}
+
+/// Arka uç hatası → sakin Türkçe metin. Ham hata metni gösterilmez (yalnız uyarı kaydına).
+/// İptal için `None`.
+pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
+    let spotify = is_spotify_link(url);
+    Some(match e {
+        ImportError::Cancelled => return None,
+        ImportError::InvalidUrl(m) if m == "bağlantı boş" => "Önce bir bağlantı yapıştır.".into(),
+        ImportError::InvalidUrl(_) => "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır.".into(),
+        ImportError::Unsupported(m) if m == SHORT_LINK_MESSAGE => sentence(m),
+        // Arka uç metinleri zaten Türkçe ve kullanıcıya yönelik (karışım, gizli liste…).
+        ImportError::Unsupported(m) => sentence(m),
+        ImportError::NotFound => {
+            "Liste bulunamadı ya da herkese açık değil. Bağlantıyı ve listenin gizlilik ayarını kontrol et.".into()
+        }
+        ImportError::Parse(_) => {
+            if spotify {
+                "Spotify listesi okunamadı; birazdan tekrar dene.".into()
+            } else {
+                "Liste okunamadı; birazdan tekrar dene.".into()
+            }
+        }
+        ImportError::Network(_) | ImportError::Provider(_) => {
+            if spotify && stage == Stage::Inspect {
+                OFFLINE_SPOTIFY.into()
+            } else {
+                OFFLINE_YT.into()
+            }
+        }
+    })
+}
+
+pub fn kind_label(k: SourceKind) -> &'static str {
+    match k {
+        SourceKind::SpotifyPlaylist => "Spotify çalma listesi",
+        SourceKind::SpotifyAlbum => "Spotify albümü",
+        SourceKind::YouTubePlaylist => "YouTube çalma listesi",
+    }
+}
+
+fn is_spotify(k: SourceKind) -> bool {
+    matches!(k, SourceKind::SpotifyPlaylist | SourceKind::SpotifyAlbum)
+}
+
+/// İncelemede kırpılma belli mi: Spotify sayfası toplamı 100'den büyük bildirdiyse.
+pub fn inspect_truncated(s: &ImportSource) -> bool {
+    is_spotify(s.kind) && s.track_count.is_some_and(|n| n > SPOTIFY_NO_ACCOUNT_LIMIT)
+}
+
+/// Kaynak kartının alt satırı: "sahip · 42 şarkı".
+pub fn source_meta(s: &ImportSource) -> String {
+    let count = match s.track_count {
+        Some(n) if inspect_truncated(s) => {
+            format!("{n} şarkı · ilk {SPOTIFY_NO_ACCOUNT_LIMIT} şarkı aktarılabilir")
+        }
+        Some(n) => format!("{n} şarkı"),
+        None => "Şarkı sayısı bilinmiyor".into(),
+    };
+    match s.owner.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+        Some(o) => format!("{o} · {count}"),
+        None => count,
+    }
+}
+
+// --- Gözden geçirme ---
+
+/// Emin olunamayan bir şarkı için kullanıcının kararı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Undecided,
+    /// Aday dizini (0 = en iyi tahmin).
+    Chosen(usize),
+    /// "Hiçbiri": listeye eklenmez.
+    Nothing,
+}
+
+impl Pick {
+    /// Arayüz kodu: -1 karar yok, -2 hiçbiri, ≥0 aday.
+    pub fn code(self) -> i32 {
+        match self {
+            Pick::Undecided => -1,
+            Pick::Nothing => -2,
+            Pick::Chosen(i) => i as i32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Matched,
+    Uncertain,
+    Missing,
+}
+
+pub fn group_of(o: &MatchOutcome) -> Group {
+    match o {
+        MatchOutcome::Matched { .. } => Group::Matched,
+        MatchOutcome::Uncertain { .. } => Group::Uncertain,
+        MatchOutcome::NotFound | MatchOutcome::Failed { .. } => Group::Missing,
+    }
+}
+
+/// Bir sonucun adayları: en iyi tahmin önce, sonra seçenekler.
+pub fn candidates(o: &MatchOutcome) -> Vec<&Track> {
+    match o {
+        MatchOutcome::Matched { track, .. } => vec![track],
+        MatchOutcome::Uncertain {
+            best, alternatives, ..
+        } => std::iter::once(best).chain(alternatives.iter()).collect(),
+        _ => vec![],
+    }
+}
+
+/// Eşleştirme sonucu ve kullanıcı kararları.
+#[derive(Debug, Clone)]
+pub struct Review {
+    pub title: String,
+    pub kind: SourceKind,
+    pub items: Vec<ImportItem>,
+    pub picks: Vec<Pick>,
+    pub truncated: bool,
+    pub source_total: Option<u32>,
+    pub stopped: Option<String>,
+}
+
+impl Review {
+    pub fn new(r: ImportResult) -> Review {
+        let picks = vec![Pick::Undecided; r.items.len()];
+        Review {
+            title: r.title,
+            kind: r.kind,
+            items: r.items,
+            picks,
+            truncated: r.truncated,
+            source_total: r.source_total,
+            stopped: r.stopped,
+        }
+    }
+
+    /// Kaynak sırasındaki dizinler, gruplara ayrılmış.
+    pub fn indices(&self, g: Group) -> Vec<usize> {
+        (0..self.items.len())
+            .filter(|&i| group_of(&self.items[i].outcome) == g)
+            .collect()
+    }
+
+    pub fn count(&self, g: Group) -> usize {
+        self.items
+            .iter()
+            .filter(|i| group_of(&i.outcome) == g)
+            .count()
+    }
+
+    pub fn undecided(&self) -> usize {
+        self.items
+            .iter()
+            .zip(&self.picks)
+            .filter(|(i, p)| group_of(&i.outcome) == Group::Uncertain && **p == Pick::Undecided)
+            .count()
+    }
+
+    /// Yalnız emin olunamayan şarkılar için; geçersiz aday yok sayılır.
+    pub fn set_pick(&mut self, item: usize, pick: Pick) -> bool {
+        let Some(it) = self.items.get(item) else {
+            return false;
+        };
+        if group_of(&it.outcome) != Group::Uncertain {
+            return false;
+        }
+        if let Pick::Chosen(c) = pick
+            && c >= candidates(&it.outcome).len()
+        {
+            return false;
+        }
+        self.picks[item] = pick;
+        true
+    }
+
+    /// Karar verilmemiş her belirsiz şarkıda en iyi tahmini seçer (verilen kararlar kalır).
+    pub fn accept_all_best(&mut self) -> usize {
+        let mut n = 0;
+        for (it, p) in self.items.iter().zip(self.picks.iter_mut()) {
+            if group_of(&it.outcome) == Group::Uncertain && *p == Pick::Undecided {
+                *p = Pick::Chosen(0);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Listeye girecek şarkılar, kaynak sırasıyla.
+    pub fn final_tracks(&self) -> Vec<Track> {
+        self.items
+            .iter()
+            .zip(&self.picks)
+            .filter_map(|(it, p)| match (&it.outcome, p) {
+                (MatchOutcome::Matched { track, .. }, _) => Some(track.clone()),
+                (o @ MatchOutcome::Uncertain { .. }, Pick::Chosen(c)) => {
+                    candidates(o).get(*c).map(|t| (*t).clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn track(&self, item: usize, cand: usize) -> Option<Track> {
+        let it = self.items.get(item)?;
+        candidates(&it.outcome).get(cand).map(|t| (*t).clone())
+    }
+
+    /// Kırpılma uyarısı: yalnız arka uç Spotify listesinin kırpıldığını bildirdiyse.
+    pub fn cap_warning(&self) -> bool {
+        self.truncated && is_spotify(self.kind)
+    }
+
+    /// Üst bilgi satırı: "100 şarkıdan 92'si eklenecek" vb.
+    pub fn notes(&self) -> Vec<String> {
+        let mut v = vec![];
+        if self.cap_warning() {
+            v.push(SPOTIFY_CAP_WARNING.to_string());
+        } else if self.truncated {
+            v.push(match self.source_total {
+                Some(t) => format!(
+                    "Listenin ilk {} şarkısı alındı (toplam {t}).",
+                    self.items.len()
+                ),
+                None => format!("Listenin ilk {} şarkısı alındı.", self.items.len()),
+            });
+        }
+        if let Some(s) = &self.stopped {
+            v.push(sentence(&format!("Eşleştirme erken durdu: {s}")));
+        }
+        v
+    }
+}
+
+/// Bulunamayan satırın açıklaması.
+pub fn missing_note(o: &MatchOutcome) -> String {
+    match o {
+        MatchOutcome::Failed { reason } => format!("Aranamadı: {reason}"),
+        _ => "YouTube Music'te bulunamadı".into(),
+    }
+}
+
+/// Oluşturma düğmesinin altındaki ipucu.
+pub fn create_hint(r: &Review) -> String {
+    let n = r.final_tracks().len();
+    let u = r.undecided();
+    match (n, u) {
+        (0, 0) => "Eklenecek şarkı yok.".into(),
+        (_, 0) => format!("{n} şarkı eklenecek."),
+        (_, u) => format!("{n} şarkı eklenecek · karar vermediğin {u} şarkı eklenmeyecek."),
+    }
+}
+
+// --- Akış ---
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Phase {
+    /// Bağlantı bekleniyor.
+    Empty,
+    Inspecting,
+    Inspected(ImportSource),
+    /// İnceleme/eşleştirme hatası (sakin metin).
+    Failed(String),
+    Matching {
+        done: usize,
+        total: usize,
+    },
+    Review,
+    Creating,
+}
+
+impl Phase {
+    /// Arayüz adımı: 0 bağlantı, 1 eşleştirme, 2 sonuçlar.
+    pub fn step(&self) -> i32 {
+        match self {
+            Phase::Empty | Phase::Inspecting | Phase::Inspected(_) | Phase::Failed(_) => 0,
+            Phase::Matching { .. } => 1,
+            Phase::Review | Phase::Creating => 2,
+        }
+    }
+}
+
+/// Saf akış durumu (UI'dan bağımsız, test edilir).
+#[derive(Debug, Clone)]
+pub struct Flow {
+    pub url: String,
+    pub phase: Phase,
+    pub seq: u64,
+    /// Son başarılı inceleme (eşleştirme iptal/başarısız olunca kart yeniden gösterilir).
+    pub source: Option<ImportSource>,
+    pub review: Option<Review>,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        Flow {
+            url: String::new(),
+            phase: Phase::Empty,
+            seq: 0,
+            source: None,
+            review: None,
+        }
+    }
+}
+
+impl Flow {
+    /// Bağlantı değişti. Aynı metin tekrar gelirse (yapıştırma + edited) bir şey olmaz.
+    /// Dönen `true`: incelemeye değer bir bağlantı (çağıran incelemeyi başlatır).
+    pub fn set_url(&mut self, url: &str) -> bool {
+        let url = url.trim();
+        if url == self.url {
+            return false;
+        }
+        if self.phase.step() != 0 {
+            return false;
+        }
+        self.url = url.to_string();
+        self.seq += 1;
+        self.source = None;
+        self.phase = Phase::Empty;
+        is_import_link(url)
+    }
+
+    /// İnceleme başlar; kuşak döner. Bağlantı geçersizse hemen `Failed`.
+    pub fn begin_inspect(&mut self) -> Option<u64> {
+        if self.phase.step() != 0 {
+            return None;
+        }
+        self.seq += 1;
+        if let Err(e) = parse_link(&self.url) {
+            self.phase =
+                Phase::Failed(error_text(&e, &self.url, Stage::Inspect).unwrap_or_default());
+            return None;
+        }
+        self.source = None;
+        self.phase = Phase::Inspecting;
+        Some(self.seq)
+    }
+
+    pub fn inspect_done(&mut self, seq: u64, r: Result<ImportSource, ImportError>) -> bool {
+        if seq != self.seq || self.phase != Phase::Inspecting {
+            return false;
+        }
+        match r {
+            Ok(s) => {
+                self.source = Some(s.clone());
+                self.phase = Phase::Inspected(s);
+            }
+            Err(e) => {
+                self.phase = match error_text(&e, &self.url, Stage::Inspect) {
+                    Some(m) => Phase::Failed(m),
+                    None => Phase::Empty,
+                };
+            }
+        }
+        true
+    }
+
+    /// Eşleştirme başlar (yalnız incelenmiş bir listede).
+    pub fn begin_match(&mut self) -> Option<u64> {
+        let Phase::Inspected(s) = &self.phase else {
+            return None;
+        };
+        let total = s.track_count.map(|n| n as usize).unwrap_or(0);
+        self.seq += 1;
+        self.review = None;
+        self.phase = Phase::Matching { done: 0, total };
+        Some(self.seq)
+    }
+
+    pub fn progress(&mut self, seq: u64, p: &ImportProgress) -> bool {
+        if seq != self.seq {
+            return false;
+        }
+        let Phase::Matching { done, total } = &mut self.phase else {
+            return false;
+        };
+        match p {
+            ImportProgress::Fetching => {}
+            ImportProgress::Listed { total: t, .. } => {
+                *total = *t;
+                *done = 0;
+            }
+            ImportProgress::Track {
+                done: d, total: t, ..
+            } => {
+                *done = (*d).max(*done);
+                *total = *t;
+            }
+        }
+        true
+    }
+
+    pub fn match_done(&mut self, seq: u64, r: Result<ImportResult, ImportError>) -> bool {
+        if seq != self.seq || !matches!(self.phase, Phase::Matching { .. }) {
+            return false;
+        }
+        match r {
+            Ok(res) => {
+                self.review = Some(Review::new(res));
+                self.phase = Phase::Review;
+            }
+            Err(e) => {
+                self.phase = match error_text(&e, &self.url, Stage::Match) {
+                    Some(m) => Phase::Failed(m),
+                    None => self.back_to_source(),
+                };
+            }
+        }
+        true
+    }
+
+    fn back_to_source(&self) -> Phase {
+        match &self.source {
+            Some(s) => Phase::Inspected(s.clone()),
+            None => Phase::Empty,
+        }
+    }
+
+    /// Eşleştirmeyi iptal eder: kaynak kartına döner. Dönen `true`: bir iş iptal edildi.
+    pub fn cancel(&mut self) -> bool {
+        if !matches!(self.phase, Phase::Matching { .. }) {
+            return false;
+        }
+        self.seq += 1;
+        self.phase = self.back_to_source();
+        true
+    }
+
+    /// Sonuçlardan bağlantı adımına döner (sonuçlar atılır).
+    pub fn restart(&mut self) {
+        self.seq += 1;
+        self.review = None;
+        self.phase = self.back_to_source();
+    }
+
+    /// Eşleştirme hatasından sonra (kaynak geçerli) kaynak kartına döner.
+    pub fn retry_source(&mut self) -> bool {
+        match (&self.phase, &self.source) {
+            (Phase::Failed(_), Some(s)) => {
+                self.phase = Phase::Inspected(s.clone());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn begin_create(&mut self) -> bool {
+        if self.phase != Phase::Review {
+            return false;
+        }
+        self.phase = Phase::Creating;
+        true
+    }
+
+    pub fn create_failed(&mut self) {
+        if self.phase == Phase::Creating {
+            self.phase = Phase::Review;
+        }
+    }
+
+    /// Hata durumunda kaynak kartı gösterilir mi (eşleştirme hatası, kaynak hâlâ geçerli).
+    pub fn shown_source(&self) -> Option<&ImportSource> {
+        match &self.phase {
+            Phase::Inspected(s) => Some(s),
+            Phase::Failed(_) => self.source.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+// --- Arayüz denetleyicisi ---
+
+/// Sonuç satırı arayüz modeli.
+fn candidate_vm(t: &Track) -> ImportCandidate {
+    ImportCandidate {
+        title: ui_text(&t.title),
+        artist: ui_text(&t.artist_line()),
+        duration: t.duration_ms.map(format_ms).unwrap_or_default(),
+        art: Image::default(),
+        art_url: row_art_url(t),
+    }
+}
+
+fn row_vm(r: &Review, i: usize) -> ImportRow {
+    let it = &r.items[i];
+    let cands: Vec<ImportCandidate> = candidates(&it.outcome)
+        .into_iter()
+        .map(candidate_vm)
+        .collect();
+    let note = if group_of(&it.outcome) == Group::Missing {
+        missing_note(&it.outcome)
+    } else {
+        String::new()
+    };
+    ImportRow {
+        index: i as i32,
+        title: ui_text(&it.source.title),
+        artist: ui_text(&it.source.artists.join(", ")),
+        duration: it.source.duration_ms.map(format_ms).unwrap_or_default(),
+        note: ui_text(&note),
+        cands: ModelRc::new(VecModel::from(cands)),
+        picked: if group_of(&it.outcome) == Group::Matched {
+            0
+        } else {
+            r.picks[i].code()
+        },
+    }
+}
+
+/// Model satırlarındaki küçük resimleri doldurur (iç içe aday modeli yerinde güncellenir).
+fn fill_rows(m: &ModelRc<ImportRow>, url: &str, img: &Image) {
+    for i in 0..m.row_count() {
+        let Some(row) = m.row_data(i) else { continue };
+        for c in 0..row.cands.row_count() {
+            if let Some(mut cand) = row.cands.row_data(c)
+                && cand.art_url == url
+                && cand.art.size().width == 0
+            {
+                cand.art = img.clone();
+                row.cands.set_row_data(c, cand);
+            }
+        }
+    }
+}
+
+struct ImportCtl {
+    ui: slint::Weak<AppWindow>,
+    flow: Flow,
+    importer: Option<Importer>,
+    /// Koşan eşleştirmenin iptal tutamacı (kuşağıyla).
+    abort: Option<(u64, tokio::task::AbortHandle)>,
+    inspect_timer: slint::Timer,
+}
+
+thread_local! {
+    static CTL: RefCell<Option<ImportCtl>> = const { RefCell::new(None) };
+}
+
+fn with_ctl(f: impl FnOnce(&mut ImportCtl)) {
+    CTL.with(|c| match c.try_borrow_mut() {
+        Ok(mut c) => {
+            if let Some(c) = c.as_mut() {
+                f(c)
+            }
+        }
+        Err(_) => crate::warn("aktarma durumu meşgul, güncelleme atlandı"),
+    });
+}
+
+fn post_ctl(f: impl FnOnce(&mut ImportCtl) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_ctl(f));
+}
+
+/// Ağ istemcisi (Meta) sayfa denetleyicisinden alınır.
+fn meta() -> Option<Meta> {
+    let mut m = None;
+    with_pages(|p| m = p.meta());
+    m
+}
+
+/// Bağlantıyı (varsa) doldurup aktarma penceresini açar.
+pub fn show(url: &str) {
+    with_ctl(|c| c.show(url));
+}
+
+/// Küçük resim geldi (controller `apply_art`).
+pub fn apply_art(ui: &AppWindow, url: &str, img: &Image) {
+    let s = ui.global::<ImportState>();
+    if !s.get_open() || s.get_step() != 2 {
+        return;
+    }
+    fill_rows(&s.get_matched(), url, img);
+    fill_rows(&s.get_uncertain(), url, img);
+}
+
+pub fn install(ui: &AppWindow) {
+    CTL.with(|c| {
+        *c.borrow_mut() = Some(ImportCtl {
+            ui: ui.as_weak(),
+            flow: Flow::default(),
+            importer: None,
+            abort: None,
+            inspect_timer: slint::Timer::default(),
+        })
+    });
+    let s = ui.global::<ImportState>();
+    s.on_show(|u| show(&u));
+    s.on_close(|| with_ctl(|c| c.close()));
+    s.on_edited(|t| with_ctl(|c| c.edited(&t)));
+    s.on_submit(|| with_ctl(|c| c.submit()));
+    s.on_cancel(|| with_ctl(|c| c.cancel()));
+    s.on_restart(|| with_ctl(|c| c.restart()));
+    s.on_pick(|row, cand| with_ctl(|c| c.pick(row, cand)));
+    s.on_accept_all(|| with_ctl(|c| c.accept_all()));
+    s.on_preview(|row, cand| with_ctl(|c| c.preview(row, cand)));
+    s.on_create(|name| with_ctl(|c| c.create(&name)));
+}
+
+/// İlerleme olayları bu sıklıktan hızlı arayüze yazılmaz.
+const PROGRESS_EVERY: Duration = Duration::from_millis(60);
+
+impl ImportCtl {
+    fn ui(&self) -> Option<AppWindow> {
+        self.ui.upgrade()
+    }
+
+    fn importer(&mut self, meta: &Meta) -> Option<Importer> {
+        if self.importer.is_none() {
+            match Importer::new(meta.yt.clone()) {
+                Ok(i) => self.importer = Some(i),
+                Err(e) => crate::warn(format!("aktarıcı kurulamadı: {e}")),
+            }
+        }
+        self.importer.clone()
+    }
+
+    fn show(&mut self, url: &str) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        // Palet ve kuyruk çekmecesi kapanır (tek modal).
+        ui.global::<AppState>().set_queue_open(false);
+        if !s.get_open() {
+            self.flow = Flow::default();
+            s.set_text(SharedString::new());
+            s.set_name(SharedString::new());
+            s.set_tab(0);
+        }
+        s.set_open(true);
+        s.set_focus_seq(s.get_focus_seq() + 1);
+        let url = url.trim();
+        if !url.is_empty() && self.flow.phase.step() == 0 {
+            s.set_text(url.into());
+            if self.flow.set_url(url) {
+                self.inspect();
+            }
+        }
+        self.render();
+    }
+
+    fn close(&mut self) {
+        if self.flow.phase == Phase::Creating {
+            return;
+        }
+        self.abort_running();
+        self.inspect_timer.stop();
+        self.flow = Flow::default();
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<ImportState>();
+            s.set_open(false);
+            s.set_text(SharedString::new());
+            s.set_name(SharedString::new());
+            clear_rows(&s);
+            ui.global::<AppState>().invoke_restore_focus();
+        }
+    }
+
+    fn abort_running(&mut self) {
+        if let Some((_, h)) = self.abort.take() {
+            h.abort();
+        }
+    }
+
+    fn edited(&mut self, text: &str) {
+        if self.flow.set_url(text) {
+            // Yazarken her harfte ağa gitme: kısa bekleme.
+            self.inspect_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(350),
+                || with_ctl(|c| c.inspect()),
+            );
+        } else {
+            self.inspect_timer.stop();
+        }
+        self.render();
+    }
+
+    /// Enter / birincil düğme: bağlantı adımında incele ya da eşleştirmeyi başlat.
+    fn submit(&mut self) {
+        if let Some(ui) = self.ui() {
+            let t = ui.global::<ImportState>().get_text();
+            self.flow.set_url(&t);
+        }
+        // Eşleştirme hatasından sonra kaynak hâlâ geçerliyse doğrudan yeniden dener.
+        if self.flow.retry_source() {
+            self.start_match();
+            return;
+        }
+        match &self.flow.phase {
+            Phase::Inspected(_) => self.start_match(),
+            Phase::Empty | Phase::Failed(_) => self.inspect(),
+            _ => {}
+        }
+    }
+
+    fn inspect(&mut self) {
+        self.inspect_timer.stop();
+        let Some(seq) = self.flow.begin_inspect() else {
+            self.render();
+            return;
+        };
+        let url = self.flow.url.clone();
+        let Some(meta) = meta() else {
+            self.flow
+                .inspect_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return;
+        };
+        let Some(importer) = self.importer(&meta) else {
+            self.flow
+                .inspect_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return;
+        };
+        self.render();
+        meta.spawn(async move {
+            // Sağlayıcı içindeki bir panik sayfayı "okunuyor"da bırakmasın.
+            let r = match tokio::spawn(async move { importer.inspect(&url).await }).await {
+                Ok(r) => r,
+                Err(_) => Err(ImportError::Network("inceleme görevi durdu".into())),
+            };
+            if let Err(e) = &r {
+                crate::warn(format!("liste incelenemedi: {e}"));
+            }
+            post_ctl(move |c| {
+                if c.flow.inspect_done(seq, r) {
+                    c.render();
+                }
+            });
+        });
+    }
+
+    fn start_match(&mut self) {
+        let Some(seq) = self.flow.begin_match() else {
+            return;
+        };
+        let url = self.flow.url.clone();
+        let importer = meta().and_then(|m| self.importer(&m).map(|i| (m, i)));
+        let Some((meta, importer)) = importer else {
+            self.flow
+                .match_done(seq, Err(ImportError::Network(String::new())));
+            self.render();
+            return;
+        };
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<ImportState>();
+            let title = self
+                .flow
+                .source
+                .as_ref()
+                .map(|s| s.title.clone())
+                .unwrap_or_default();
+            s.set_name(ui_text(&title));
+            s.set_tab(0);
+        }
+        self.render();
+        meta.spawn(async move {
+            let (mut rx, handle) = importer.import(&url);
+            let abort = handle.abort_handle();
+            post_ctl(move |c| {
+                if c.flow.seq == seq && matches!(c.flow.phase, Phase::Matching { .. }) {
+                    c.abort = Some((seq, abort));
+                } else {
+                    // Başlamadan iptal edildi.
+                    abort.abort();
+                }
+            });
+            // İlerleme: kanal boşaltılır, en son durum arayüze en çok ~16 kez/sn yazılır.
+            let mut last = tokio::time::Instant::now() - PROGRESS_EVERY;
+            let mut pending: Option<ImportProgress> = None;
+            loop {
+                let next = if pending.is_some() {
+                    match tokio::time::timeout_at(last + PROGRESS_EVERY, rx.recv()).await {
+                        Ok(v) => v,
+                        Err(_) => {
+                            if let Some(p) = pending.take() {
+                                last = tokio::time::Instant::now();
+                                post_ctl(move |c| c.on_progress(seq, p));
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    rx.recv().await
+                };
+                let Some(p) = next else { break };
+                if tokio::time::Instant::now() >= last + PROGRESS_EVERY {
+                    last = tokio::time::Instant::now();
+                    pending = None;
+                    post_ctl(move |c| c.on_progress(seq, p));
+                } else {
+                    pending = Some(p);
+                }
+            }
+            if let Some(p) = pending.take() {
+                post_ctl(move |c| c.on_progress(seq, p));
+            }
+            let r = match handle.await {
+                Ok(r) => r,
+                Err(e) if e.is_cancelled() => Err(ImportError::Cancelled),
+                Err(_) => Err(ImportError::Network("aktarma görevi durdu".into())),
+            };
+            if let Err(e) = &r {
+                crate::warn(format!("aktarma başarısız: {e}"));
+            }
+            post_ctl(move |c| c.on_done(seq, r));
+        });
+    }
+
+    fn on_progress(&mut self, seq: u64, p: ImportProgress) {
+        if self.flow.progress(seq, &p) {
+            self.render_progress();
+        }
+    }
+
+    fn on_done(&mut self, seq: u64, r: Result<ImportResult, ImportError>) {
+        if matches!(&self.abort, Some((g, _)) if *g == seq) {
+            self.abort = None;
+        }
+        if !self.flow.match_done(seq, r) {
+            return;
+        }
+        if let (Some(ui), Some(rev)) = (self.ui(), &self.flow.review) {
+            let s = ui.global::<ImportState>();
+            // Belirsiz varsa önce onlar gösterilir.
+            s.set_tab(if rev.count(Group::Uncertain) > 0 {
+                1
+            } else {
+                0
+            });
+            set_rows(&s, rev);
+        }
+        self.render();
+    }
+
+    fn cancel(&mut self) {
+        if self.flow.cancel() {
+            self.abort_running();
+            self.render();
+        }
+    }
+
+    fn restart(&mut self) {
+        if self.flow.phase != Phase::Review {
+            return;
+        }
+        self.flow.restart();
+        if let Some(ui) = self.ui() {
+            clear_rows(&ui.global::<ImportState>());
+        }
+        self.render();
+    }
+
+    fn pick(&mut self, item: i32, cand: i32) {
+        if self.flow.phase != Phase::Review {
+            return;
+        }
+        let Some(rev) = self.flow.review.as_mut() else {
+            return;
+        };
+        let Ok(item) = usize::try_from(item) else {
+            return;
+        };
+        let pick = match cand {
+            -2 => Pick::Nothing,
+            c if c >= 0 => Pick::Chosen(c as usize),
+            _ => Pick::Undecided,
+        };
+        // Aynı seçeneğe yeniden tıklamak kararı geri alır.
+        let pick = if rev.picks.get(item) == Some(&pick) {
+            Pick::Undecided
+        } else {
+            pick
+        };
+        if rev.set_pick(item, pick)
+            && let Some(ui) = self.ui()
+        {
+            let s = ui.global::<ImportState>();
+            update_pick(&s.get_uncertain(), item, pick.code());
+            self.render_counts();
+        }
+    }
+
+    fn accept_all(&mut self) {
+        if self.flow.phase != Phase::Review {
+            return;
+        }
+        let Some(rev) = self.flow.review.as_mut() else {
+            return;
+        };
+        if rev.accept_all_best() == 0 {
+            return;
+        }
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<ImportState>();
+            let m = s.get_uncertain();
+            for i in 0..m.row_count() {
+                if let Some(mut r) = m.row_data(i)
+                    && r.picked == -1
+                {
+                    r.picked = 0;
+                    m.set_row_data(i, r);
+                }
+            }
+            self.render_counts();
+        }
+    }
+
+    fn preview(&mut self, item: i32, cand: i32) {
+        let t = self
+            .flow
+            .review
+            .as_ref()
+            .and_then(|r| r.track(usize::try_from(item).ok()?, usize::try_from(cand).ok()?));
+        if let Some(t) = t {
+            with_pages(|p| p.play_track(t));
+        }
+    }
+
+    fn create(&mut self, name: &str) {
+        let Some(name) = super::library::clean_name(name) else {
+            if let Some(ui) = self.ui() {
+                ui.global::<ImportState>()
+                    .set_create_error("Listeye bir ad ver.".into());
+            }
+            return;
+        };
+        let Some(tracks) = self.flow.review.as_ref().map(Review::final_tracks) else {
+            return;
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        if !self.flow.begin_create() {
+            return;
+        }
+        self.render();
+        let n = tracks.len();
+        with_pages(move |p| {
+            p.store_job(move |st| {
+                let res = st.create_playlist(&name, None).and_then(|id| {
+                    match st.add_to_playlist(id, &tracks) {
+                        Ok(()) => Ok(id),
+                        Err(e) => {
+                            // Yarım liste kalmasın.
+                            let _ = st.delete_playlist(id);
+                            Err(e)
+                        }
+                    }
+                });
+                match res {
+                    Ok(id) => post_pages(move |p| {
+                        with_ctl(|c| {
+                            c.flow.phase = Phase::Review;
+                            c.close();
+                        });
+                        p.open_created_playlist(id, &name, n);
+                    }),
+                    Err(e) => {
+                        crate::warn(format!("aktarılan liste kaydedilemedi: {e:#}"));
+                        post_ctl(|c| {
+                            c.flow.create_failed();
+                            if let Some(ui) = c.ui() {
+                                ui.global::<ImportState>()
+                                    .set_create_error("Liste kaydedilemedi; tekrar dene.".into());
+                            }
+                            c.render();
+                        });
+                    }
+                }
+            })
+        });
+    }
+
+    fn render_progress(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        if let Phase::Matching { done, total } = self.flow.phase {
+            s.set_done(done as i32);
+            s.set_total(total as i32);
+        }
+    }
+
+    fn render_counts(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        let Some(r) = &self.flow.review else { return };
+        s.set_n_matched(r.count(Group::Matched) as i32);
+        s.set_n_uncertain(r.count(Group::Uncertain) as i32);
+        s.set_n_missing(r.count(Group::Missing) as i32);
+        s.set_n_undecided(r.undecided() as i32);
+        s.set_n_final(r.final_tracks().len() as i32);
+        s.set_create_hint(create_hint(r).into());
+    }
+
+    fn render(&self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<ImportState>();
+        let f = &self.flow;
+        s.set_step(f.phase.step());
+        s.set_inspecting(f.phase == Phase::Inspecting);
+        s.set_creating(f.phase == Phase::Creating);
+        s.set_message(match &f.phase {
+            Phase::Failed(m) => m.as_str().into(),
+            _ => SharedString::new(),
+        });
+        s.set_retry(matches!(f.phase, Phase::Failed(_)) && f.source.is_some());
+        match f.shown_source() {
+            Some(src) => {
+                s.set_has_source(true);
+                s.set_src_title(ui_text(&src.title));
+                s.set_src_meta(ui_text(&source_meta(src)));
+                s.set_src_kind(kind_label(src.kind).into());
+                s.set_src_spotify(is_spotify(src.kind));
+                s.set_warning(if inspect_truncated(src) {
+                    SPOTIFY_CAP_WARNING.into()
+                } else {
+                    SharedString::new()
+                });
+            }
+            None => {
+                s.set_has_source(false);
+                s.set_warning(SharedString::new());
+            }
+        }
+        if f.phase.step() == 0 {
+            s.set_create_error(SharedString::new());
+        }
+        self.render_progress();
+        if let Some(r) = &f.review {
+            s.set_notes(ui_text(&r.notes().join("\n")));
+            s.set_list_title(ui_text(&r.title));
+            self.render_counts();
+        }
+    }
+}
+
+fn set_rows(s: &ImportState, r: &Review) {
+    let rows = |g| -> ModelRc<ImportRow> {
+        ModelRc::new(VecModel::from(
+            r.indices(g)
+                .into_iter()
+                .map(|i| row_vm(r, i))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    s.set_matched(rows(Group::Matched));
+    s.set_uncertain(rows(Group::Uncertain));
+    s.set_missing(rows(Group::Missing));
+}
+
+fn clear_rows(s: &ImportState) {
+    let empty = || ModelRc::new(VecModel::<ImportRow>::default());
+    s.set_matched(empty());
+    s.set_uncertain(empty());
+    s.set_missing(empty());
+}
+
+fn update_pick(m: &ModelRc<ImportRow>, item: usize, code: i32) {
+    for i in 0..m.row_count() {
+        if let Some(mut r) = m.row_data(i)
+            && r.index == item as i32
+        {
+            r.picked = code;
+            m.set_row_data(i, r);
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowy_plugin_api::ArtistRef;
+
+    fn t(id: &str, title: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: title.into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "Sanatçı".into(),
+            }],
+            album: None,
+            duration_ms: Some(200_000),
+            thumbnails: vec![],
+            explicit: false,
+        }
+    }
+
+    fn src(title: &str) -> flowy_import::SourceTrack {
+        flowy_import::SourceTrack {
+            title: title.into(),
+            artists: vec!["Sanatçı".into()],
+            album: None,
+            duration_ms: Some(200_000),
+            isrc: None,
+        }
+    }
+
+    fn item(title: &str, outcome: MatchOutcome) -> ImportItem {
+        ImportItem {
+            source: src(title),
+            outcome,
+        }
+    }
+
+    fn matched(id: &str) -> MatchOutcome {
+        MatchOutcome::Matched {
+            track: t(id, id),
+            confidence: 0.95,
+        }
+    }
+
+    fn uncertain(best: &str, alts: &[&str]) -> MatchOutcome {
+        MatchOutcome::Uncertain {
+            best: t(best, best),
+            confidence: 0.6,
+            alternatives: alts.iter().map(|a| t(a, a)).collect(),
+        }
+    }
+
+    fn result(items: Vec<ImportItem>, kind: SourceKind, truncated: bool) -> ImportResult {
+        ImportResult {
+            title: "Liste".into(),
+            kind,
+            items,
+            truncated,
+            source_total: if truncated { Some(250) } else { None },
+            stopped: None,
+        }
+    }
+
+    fn sample() -> Review {
+        Review::new(result(
+            vec![
+                item("a", matched("A")),
+                item("b", uncertain("B1", &["B2", "B3"])),
+                item("c", MatchOutcome::NotFound),
+                item("d", uncertain("D1", &[])),
+                item(
+                    "e",
+                    MatchOutcome::Failed {
+                        reason: "arama zaman aşımına uğradı".into(),
+                    },
+                ),
+                item("f", matched("F")),
+            ],
+            SourceKind::SpotifyPlaylist,
+            false,
+        ))
+    }
+
+    fn ids(v: &[Track]) -> Vec<&str> {
+        v.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    fn source(kind: SourceKind, n: Option<u32>) -> ImportSource {
+        ImportSource {
+            kind,
+            title: "Yol Şarkıları".into(),
+            owner: Some("alp".into()),
+            track_count: n,
+        }
+    }
+
+    #[test]
+    fn url_detection() {
+        for ok in [
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "open.spotify.com/intl-tr/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc",
+            "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
+            "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+            "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+            "https://music.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+            "  https://youtube.com/watch?v=dQw4w9WgXcQ&list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI  ",
+        ] {
+            assert!(is_import_link(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "tarkan şımarık",
+            "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://example.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+        ] {
+            assert!(!is_import_link(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn grouping_keeps_source_order() {
+        let r = sample();
+        assert_eq!(r.indices(Group::Matched), vec![0, 5]);
+        assert_eq!(r.indices(Group::Uncertain), vec![1, 3]);
+        assert_eq!(r.indices(Group::Missing), vec![2, 4]);
+        assert_eq!(r.count(Group::Missing), 2);
+        assert_eq!(r.undecided(), 2);
+        assert_eq!(
+            missing_note(&r.items[4].outcome),
+            "Aranamadı: arama zaman aşımına uğradı"
+        );
+        assert_eq!(
+            missing_note(&r.items[2].outcome),
+            "YouTube Music'te bulunamadı"
+        );
+    }
+
+    #[test]
+    fn picks_and_final_tracks_in_source_order() {
+        let mut r = sample();
+        // Karar yoksa yalnız eşleşenler.
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "F"]);
+        assert!(r.set_pick(1, Pick::Chosen(2)));
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "B3", "F"]);
+        // Geçersiz aday ve belirsiz olmayan satır reddedilir.
+        assert!(!r.set_pick(3, Pick::Chosen(1)));
+        assert!(!r.set_pick(0, Pick::Nothing));
+        assert!(!r.set_pick(99, Pick::Nothing));
+        assert!(r.set_pick(3, Pick::Nothing));
+        assert_eq!(r.undecided(), 0);
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "B3", "F"]);
+        assert_eq!(create_hint(&r), "3 şarkı eklenecek.");
+    }
+
+    #[test]
+    fn accept_all_keeps_existing_decisions() {
+        let mut r = sample();
+        r.set_pick(3, Pick::Nothing);
+        assert_eq!(r.accept_all_best(), 1);
+        assert_eq!(r.picks[1], Pick::Chosen(0));
+        assert_eq!(r.picks[3], Pick::Nothing);
+        assert_eq!(ids(&r.final_tracks()), vec!["A", "B1", "F"]);
+        assert_eq!(r.accept_all_best(), 0);
+    }
+
+    #[test]
+    fn create_hint_mentions_undecided() {
+        let r = sample();
+        assert_eq!(
+            create_hint(&r),
+            "2 şarkı eklenecek · karar vermediğin 2 şarkı eklenmeyecek."
+        );
+        assert_eq!(Pick::Undecided.code(), -1);
+        assert_eq!(Pick::Nothing.code(), -2);
+        assert_eq!(Pick::Chosen(1).code(), 1);
+    }
+
+    #[test]
+    fn cap_warning_only_when_backend_signals_truncation() {
+        let r = Review::new(result(vec![], SourceKind::SpotifyPlaylist, true));
+        assert!(r.cap_warning());
+        assert_eq!(r.notes(), vec![SPOTIFY_CAP_WARNING.to_string()]);
+        let r = Review::new(result(vec![], SourceKind::SpotifyPlaylist, false));
+        assert!(!r.cap_warning());
+        assert!(r.notes().is_empty());
+        // YouTube kırpılması Spotify uyarısını göstermez.
+        let r = Review::new(result(vec![], SourceKind::YouTubePlaylist, true));
+        assert!(!r.cap_warning());
+        assert_eq!(
+            r.notes(),
+            vec!["Listenin ilk 0 şarkısı alındı (toplam 250).".to_string()]
+        );
+        // İnceleme: yalnız sayfa toplamı 100'ü aşınca.
+        assert!(inspect_truncated(&source(
+            SourceKind::SpotifyPlaylist,
+            Some(250)
+        )));
+        assert!(!inspect_truncated(&source(
+            SourceKind::SpotifyPlaylist,
+            Some(100)
+        )));
+        assert!(!inspect_truncated(&source(
+            SourceKind::SpotifyPlaylist,
+            None
+        )));
+        assert!(!inspect_truncated(&source(
+            SourceKind::YouTubePlaylist,
+            Some(900)
+        )));
+    }
+
+    #[test]
+    fn source_meta_text() {
+        assert_eq!(
+            source_meta(&source(SourceKind::SpotifyPlaylist, Some(42))),
+            "alp · 42 şarkı"
+        );
+        assert_eq!(
+            source_meta(&source(SourceKind::SpotifyPlaylist, Some(250))),
+            "alp · 250 şarkı · ilk 100 şarkı aktarılabilir"
+        );
+        let mut s = source(SourceKind::YouTubePlaylist, None);
+        s.owner = None;
+        assert_eq!(source_meta(&s), "Şarkı sayısı bilinmiyor");
+    }
+
+    #[test]
+    fn errors_are_calm_turkish() {
+        let sp = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+        let yt = "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+        let net = ImportError::Network("error sending request for url (...)".into());
+        assert_eq!(
+            error_text(&net, yt, Stage::Inspect).as_deref(),
+            Some(OFFLINE_YT)
+        );
+        assert_eq!(
+            error_text(&net, sp, Stage::Match).as_deref(),
+            Some(OFFLINE_YT)
+        );
+        assert_eq!(
+            error_text(&net, sp, Stage::Inspect).as_deref(),
+            Some(OFFLINE_SPOTIFY)
+        );
+        let p = ImportError::Provider("rustypipe: HTTP 500 at /youtubei/v1".into());
+        assert_eq!(
+            error_text(&p, yt, Stage::Inspect).as_deref(),
+            Some(OFFLINE_YT)
+        );
+        assert_eq!(error_text(&ImportError::Cancelled, yt, Stage::Match), None);
+        let parse = ImportError::Parse("missing field `trackList`".into());
+        let m = error_text(&parse, sp, Stage::Inspect).unwrap();
+        assert!(!m.contains("trackList"), "{m}");
+        let short = ImportError::Unsupported(SHORT_LINK_MESSAGE.into());
+        assert_eq!(
+            error_text(&short, "x", Stage::Inspect).as_deref(),
+            Some("Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır.")
+        );
+        let bad = parse_link("merhaba dünya").unwrap_err();
+        let m = error_text(&bad, "merhaba dünya", Stage::Inspect).unwrap();
+        assert!(m.starts_with("Bu bağlantıyı tanıyamadım"), "{m}");
+    }
+
+    const SP: &str = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+
+    #[test]
+    fn flow_inspect_then_match_then_review() {
+        let mut f = Flow::default();
+        assert_eq!(f.phase.step(), 0);
+        assert!(!f.set_url("tarkan"));
+        assert!(f.set_url(SP));
+        // Aynı metin (yapıştır + edited) ikinci kez incelemeyi tetiklemez.
+        assert!(!f.set_url(SP));
+        let g = f.begin_inspect().unwrap();
+        assert_eq!(f.phase, Phase::Inspecting);
+        let s = source(SourceKind::SpotifyPlaylist, Some(3));
+        assert!(f.inspect_done(g, Ok(s.clone())));
+        assert_eq!(f.phase, Phase::Inspected(s.clone()));
+        let g = f.begin_match().unwrap();
+        assert_eq!(f.phase, Phase::Matching { done: 0, total: 3 });
+        assert_eq!(f.phase.step(), 1);
+        assert!(f.progress(
+            g,
+            &ImportProgress::Listed {
+                title: "x".into(),
+                total: 2
+            }
+        ));
+        assert!(f.progress(
+            g,
+            &ImportProgress::Track {
+                index: 1,
+                done: 1,
+                total: 2
+            }
+        ));
+        assert_eq!(f.phase, Phase::Matching { done: 1, total: 2 });
+        // URL alanı eşleştirme sırasında değişmez.
+        assert!(!f.set_url("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"));
+        let r = result(
+            vec![item("a", matched("A")), item("b", MatchOutcome::NotFound)],
+            SourceKind::SpotifyPlaylist,
+            false,
+        );
+        assert!(f.match_done(g, Ok(r)));
+        assert_eq!(f.phase, Phase::Review);
+        assert_eq!(f.phase.step(), 2);
+        assert!(f.begin_create());
+        assert!(!f.begin_create());
+        f.create_failed();
+        assert_eq!(f.phase, Phase::Review);
+        f.restart();
+        assert_eq!(f.phase, Phase::Inspected(s));
+        assert!(f.review.is_none());
+    }
+
+    #[test]
+    fn flow_ignores_stale_results() {
+        let mut f = Flow::default();
+        f.set_url(SP);
+        let g1 = f.begin_inspect().unwrap();
+        // Kullanıcı bağlantıyı değiştirdi: eski inceleme sonucu yok sayılır.
+        f.set_url("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy");
+        assert!(!f.inspect_done(g1, Ok(source(SourceKind::SpotifyPlaylist, Some(5)))));
+        assert_eq!(f.phase, Phase::Empty);
+        let g2 = f.begin_inspect().unwrap();
+        assert!(f.inspect_done(g2, Ok(source(SourceKind::SpotifyAlbum, Some(5)))));
+        let g3 = f.begin_match().unwrap();
+        // İptal: kaynak kartına döner, geç gelen ilerleme ve sonuç yok sayılır.
+        assert!(f.cancel());
+        assert!(matches!(f.phase, Phase::Inspected(_)));
+        assert!(!f.progress(g3, &ImportProgress::Fetching));
+        assert!(!f.match_done(g3, Ok(result(vec![], SourceKind::SpotifyAlbum, false))));
+        assert!(matches!(f.phase, Phase::Inspected(_)));
+        assert!(!f.cancel());
+    }
+
+    #[test]
+    fn flow_errors() {
+        let mut f = Flow::default();
+        f.set_url("bu bir bağlantı değil");
+        assert_eq!(f.begin_inspect(), None);
+        assert!(matches!(&f.phase, Phase::Failed(m) if m.starts_with("Bu bağlantıyı")));
+        f.set_url(SP);
+        let g = f.begin_inspect().unwrap();
+        f.inspect_done(g, Err(ImportError::NotFound));
+        assert!(matches!(&f.phase, Phase::Failed(m) if m.starts_with("Liste bulunamadı")));
+        assert!(f.shown_source().is_none());
+        // Eşleştirme ağ hatası: mesaj + kaynak kartı (yeniden dene).
+        let g = {
+            f.phase = Phase::Empty;
+            let g = f.begin_inspect().unwrap();
+            f.inspect_done(g, Ok(source(SourceKind::SpotifyPlaylist, Some(2))));
+            f.begin_match().unwrap()
+        };
+        f.match_done(g, Err(ImportError::Network("x".into())));
+        assert_eq!(f.phase, Phase::Failed(OFFLINE_YT.into()));
+        assert!(f.shown_source().is_some());
+        // İptal hatası sessizce kaynağa döner.
+        f.phase = Phase::Inspected(f.source.clone().unwrap());
+        let g = f.begin_match().unwrap();
+        f.match_done(g, Err(ImportError::Cancelled));
+        assert!(matches!(f.phase, Phase::Inspected(_)));
+        // Belirsiz olmayan aşamada begin_match yok.
+        f.phase = Phase::Empty;
+        assert_eq!(f.begin_match(), None);
+    }
+}

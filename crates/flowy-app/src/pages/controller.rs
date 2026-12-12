@@ -405,6 +405,7 @@ impl PagesCtl {
         };
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
+        super::import::install(ui);
         with_pages(|p| {
             p.load_liked();
             p.load_settings();
@@ -425,6 +426,42 @@ impl PagesCtl {
             Some(h) => h.send(cmd),
             None => toast("Oynatıcı henüz hazır değil"),
         }
+    }
+
+    /// Ağ istemcisi (liste aktarma kullanır); henüz kurulmadıysa `None`.
+    pub fn meta(&self) -> Option<Meta> {
+        if self.meta.is_none() {
+            // Hiç kurulamadıysa yeniden dener (sonuç `set_meta` ile gelir).
+            self.core_retry_soon();
+        }
+        self.meta.clone()
+    }
+
+    fn core_retry_soon(&self) {
+        if self.meta_failed {
+            slint::Timer::single_shot(Duration::ZERO, || {
+                with_pages(|p| {
+                    p.retry_core();
+                })
+            });
+        }
+    }
+
+    /// Veritabanı iş parçacığında iş çalıştırır.
+    pub fn store_job(&self, job: impl FnOnce(&Store) + Send + 'static) {
+        self.store(job);
+    }
+
+    /// Tek şarkıyı hemen çalar (aktarma önizlemesi).
+    pub fn play_track(&self, t: Track) {
+        self.send(AppCommand::PlayTrack(t));
+    }
+
+    /// Aktarılan liste oluşturuldu: kütüphane ve kenar çubuğu yenilenir, listeye gidilir.
+    pub fn open_created_playlist(&mut self, id: i64, name: &str, n: usize) {
+        self.reload_library_and_sidebar();
+        self.navigate(Page::Playlist, &local_route(id));
+        toast_owned(format!("“{name}” listesi oluşturuldu ({n} şarkı)"));
     }
 
     pub fn set_meta(&mut self, meta: Meta) {
@@ -584,6 +621,7 @@ impl PagesCtl {
             |r: &crate::QueueItem| &r.art_url,
             |r, i| r.art = i,
         );
+        super::import::apply_art(&ui, url, img);
     }
 
     /// Kapanan sayfanın modellerindeki kapakları bırakır: modeller globaldir ve sayfa
@@ -1073,6 +1111,15 @@ impl PagesCtl {
         self.palette_gen += 1;
         let Some(ui) = self.ui() else { return };
         let ps = ui.global::<PaletteState>();
+        // Çalma listesi bağlantısı: aramak yerine "Bu listeyi aktar" önerilir.
+        if let Some((row, target)) = super::palette_import_item(&text) {
+            self.palette_timer.stop();
+            self.palette_targets = vec![target];
+            ps.set_items(vec_model(vec![row]));
+            ps.set_selected(0);
+            ps.set_status(2);
+            return;
+        }
         let Some(key) = debounce_key(&text) else {
             self.palette_timer.stop();
             ps.set_status(0);
@@ -1162,6 +1209,10 @@ impl PagesCtl {
         match target {
             PaletteTarget::Play(t) => self.send(AppCommand::PlayTrack(t)),
             PaletteTarget::Open(page, id) => self.navigate(page, &id),
+            // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
+            PaletteTarget::Import(url) => {
+                slint::Timer::single_shot(Duration::ZERO, move || super::import::show(&url))
+            }
         }
     }
 

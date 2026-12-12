@@ -5,6 +5,7 @@
 pub mod controller;
 pub mod detail;
 pub mod home;
+pub mod import;
 pub mod library;
 pub mod search;
 pub mod settings;
@@ -537,6 +538,34 @@ pub fn drag_target(from: usize, dy: f32, row_h: f32, len: usize) -> usize {
 pub enum PaletteTarget {
     Play(Track),
     Open(Page, String),
+    /// Yapıştırılan çalma listesi bağlantısını aktarma penceresinde açar.
+    Import(String),
+}
+
+/// Palet metni bir çalma listesi bağlantısıysa tek satırlık "Bu listeyi aktar" önerisi.
+pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
+    let url = text.trim();
+    if !import::is_import_link(url) {
+        return None;
+    }
+    let lower = url.to_ascii_lowercase();
+    let service = if lower.contains("spotify") {
+        "Spotify"
+    } else if lower.contains("music.youtube") {
+        "YouTube Music"
+    } else {
+        "YouTube"
+    };
+    Some((
+        PaletteItem {
+            kind: "Aktar".into(),
+            title: "Bu listeyi aktar".into(),
+            subtitle: format!("{service} çalma listesini Flowy’ye taşı").into(),
+            art: Image::default(),
+            art_url: SharedString::new(),
+        },
+        PaletteTarget::Import(url.to_string()),
+    ))
 }
 
 /// Paletteki en çok şarkı sayısı.

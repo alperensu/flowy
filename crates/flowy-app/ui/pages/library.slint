@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { LibraryState } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton } from "../components/page_parts.slint";
+import { ImportState } from "import.slint";
 
 // Kütüphane: beğenilenler, listeler, klasörler, sabitlenenler; filtre çipleri ve sıralama.
 export component LibraryPage inherits Rectangle {
@@ -37,6 +38,12 @@ export component LibraryPage inherits Rectangle {
                         text: root.narrow ? "" : "Yeni liste";
                         accessible-label: "Yeni liste";
                         clicked => { LibraryState.new-playlist(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/import.svg");
+                        text: root.narrow ? "" : "Liste aktar";
+                        accessible-label: "Liste aktar";
+                        clicked => { ImportState.show(""); }
                     }
                     ActionButton {
                         icon: @image-url("../icons/folder-plus.svg");
