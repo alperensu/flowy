@@ -75,8 +75,10 @@ pub(crate) struct RateGate {
 struct GateState {
     pause_until: Option<Instant>,
     next_start: Instant,
-    /// 429 events in a row (reset by any success).
+    /// 429 events in a row (reset by a success of a request started after the last event).
     streak: u32,
+    /// When the last 429 event was registered (what the streak counts).
+    event_at: Option<Instant>,
     /// 429 responses seen in the job.
     limited: usize,
 }
@@ -88,6 +90,7 @@ impl RateGate {
                 pause_until: None,
                 next_start: Instant::now(),
                 streak: 0,
+                event_at: None,
                 limited: 0,
             }),
         }
@@ -118,15 +121,30 @@ impl RateGate {
     /// a row; responses to requests that started before the pause (same event) do not
     /// grow it again. `Retry-After` can lengthen the wait, a `0` or missing one does not
     /// shorten it.
+    #[cfg(test)]
     pub(crate) fn limited(&self, after: Option<Duration>, cfg: &ReadConfig) -> Duration {
+        self.limited_since(Instant::now(), after, cfg)
+    }
+
+    /// Like [`limited`](Self::limited) for a request that started at `started`: a response
+    /// to a request that began before the last event is part of that event, even after its
+    /// pause has run out.
+    pub(crate) fn limited_since(
+        &self,
+        started: Instant,
+        after: Option<Duration>,
+        cfg: &ReadConfig,
+    ) -> Duration {
         let mut s = self.lock();
         let now = Instant::now();
         s.limited += 1;
+        let same_event = s.event_at.is_some_and(|at| started <= at);
         if let Some(p) = s.pause_until
-            && p > now
+            && (p > now || same_event)
         {
-            return p - now;
+            return p.saturating_duration_since(now);
         }
+        s.event_at = Some(now);
         s.streak += 1;
         let grown = cfg
             .rate_start
@@ -140,8 +158,18 @@ impl RateGate {
         wait
     }
 
+    #[cfg(test)]
     pub(crate) fn succeeded(&self) {
         self.lock().streak = 0;
+    }
+
+    /// A success of a request started at `started` ends the streak only if it started after
+    /// the last 429 event: a late answer to an older request says nothing about the limit now.
+    pub(crate) fn succeeded_since(&self, started: Instant) {
+        let mut s = self.lock();
+        if s.event_at.is_none_or(|at| started > at) {
+            s.streak = 0;
+        }
     }
 
     /// Time left of the current pause.
@@ -167,13 +195,14 @@ where
     let (mut tries, mut limited) = (0u32, 0u32);
     loop {
         gate.permit(cfg.pace).await;
+        let started = Instant::now();
         match fetch(id.clone()).await {
             TrackRead::Found(t) => {
-                gate.succeeded();
+                gate.succeeded_since(started);
                 return ReadState::Found(t);
             }
             TrackRead::Missing => {
-                gate.succeeded();
+                gate.succeeded_since(started);
                 return ReadState::Missing;
             }
             // A page we cannot understand will not change on retry.
@@ -187,7 +216,7 @@ where
                 wait *= 2;
             }
             TrackRead::RateLimited(after) => {
-                gate.limited(after, &cfg);
+                gate.limited_since(started, after, &cfg);
                 limited += 1;
                 if limited >= cfg.max_limited {
                     return ReadState::Failed(FailKind::SpotifyLimit);
@@ -515,6 +544,30 @@ mod tests {
             g.succeeded();
             assert_eq!(g.lock().streak, 0);
         });
+    }
+
+    #[tokio::test]
+    async fn late_answers_of_older_requests_do_not_touch_the_streak() {
+        let cfg = ReadConfig {
+            rate_start: Duration::from_millis(20),
+            rate_max: Duration::from_millis(120),
+            ..quick()
+        };
+        let g = RateGate::new();
+        let old = Instant::now();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let w = g.limited(None, &cfg);
+        assert_eq!(g.lock().streak, 1);
+        // A success of a request that began before the pause does not end the streak.
+        g.succeeded_since(old);
+        assert_eq!(g.lock().streak, 1);
+        // Neither does a late 429 of that request, even after the pause ran out.
+        tokio::time::sleep(w + Duration::from_millis(5)).await;
+        g.limited_since(old, None, &cfg);
+        assert_eq!(g.lock().streak, 1);
+        // A request started after the event does.
+        g.succeeded_since(Instant::now());
+        assert_eq!(g.lock().streak, 0);
     }
 
     #[tokio::test]
