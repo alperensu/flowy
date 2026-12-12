@@ -13,6 +13,11 @@ impl PagesCtl {
     /// Tercihi uygular; `save` ise kaydeder (ayarlardan ya da "Her zaman gönder" kutusundan).
     pub fn set_crash_pref(&mut self, pref: CrashPref, save: bool) {
         self.crash_pref = pref;
+        // "Asla": sıradaki gönderimler durur ve oturumda yeni küçük döküm yazılmaz.
+        if pref == CrashPref::Never {
+            reports::cancel_sends();
+        }
+        crate::diag::set_dumps_allowed(pref != CrashPref::Never);
         if let Some(ui) = self.ui() {
             ui.global::<SettingsState>().set_crash_reports(pref.index());
         }

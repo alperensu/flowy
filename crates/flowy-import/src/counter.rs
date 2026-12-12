@@ -408,6 +408,8 @@ pub async fn month_count(
 pub const CRASH_BODY_MAX: usize = 39 * 1024;
 /// Yığın ve günlük kuyruğu en çok bu kadar bayt (sunucu 16 KB karakter kabul eder).
 pub const CRASH_FIELD_MAX: usize = 16 * 1024;
+/// Sunucunun beklediği sürümlü onay beyanı (`/v1/cokme`).
+pub const CRASH_CONSENT: &str = "cokme-v1";
 const CRASH_MESSAGE_MAX: usize = 4000;
 const CRASH_OS_MAX: usize = 100;
 
@@ -463,6 +465,9 @@ pub fn crash_body(p: &CrashPayload<'_>) -> Option<String> {
             "version": p.version,
             "os": os,
             "kind": p.kind,
+            // Sürümlü onay beyanı: sunucu bu olmadan raporu kabul etmez. Rapor yalnız kullanıcı
+            // onayıyla ("Gönder" ya da "Her zaman") gönderilir.
+            "consent": CRASH_CONSENT,
             "message": message,
             "backtrace": head_bytes(p.backtrace, bt_max),
             "log_tail": tail_bytes(p.log_tail, log_max),
@@ -500,8 +505,16 @@ pub async fn send_crash_report(p: &CrashPayload<'_>) -> Result<(), ImportError> 
         .send()
         .await
         .map_err(net)?;
-    if resp.status().is_success() {
+    crash_outcome(resp.status())
+}
+
+/// Yanıtın sonucu: başarı `Ok`; kalıcı red (429 ve 408 dışındaki 4xx) `Unsupported`, yani aynı
+/// rapor yeniden denenmez; ağ hatası, 5xx ve 429 `Network` (rapor bekler, sonra yeniden denenir).
+pub fn crash_outcome(status: reqwest::StatusCode) -> Result<(), ImportError> {
+    if status.is_success() {
         Ok(())
+    } else if status.is_client_error() && !matches!(status.as_u16(), 408 | 429) {
+        Err(ImportError::Unsupported("sunucu raporu reddetti".into()))
     } else {
         Err(ImportError::Network("rapor gönderilemedi".into()))
     }
@@ -533,9 +546,18 @@ mod tests {
         assert!(v["backtrace"].as_str().unwrap().starts_with("C:\\a\\b"));
         assert!(v["log_tail"].as_str().unwrap().ends_with("\"x\"\\\n"));
         assert_eq!(v["kind"], "cokme");
+        assert_eq!(v["consent"], CRASH_CONSENT);
         assert_eq!(
             v.as_object().unwrap().keys().cloned().collect::<Vec<_>>(),
-            ["backtrace", "kind", "log_tail", "message", "os", "version"]
+            [
+                "backtrace",
+                "consent",
+                "kind",
+                "log_tail",
+                "message",
+                "os",
+                "version"
+            ]
         );
         // Kısa rapor olduğu gibi gider; çok baytlı karakterler bölünmez.
         let body = crash_body(&payload("ş".repeat(9000).as_str(), "kısa")).unwrap();
@@ -556,6 +578,30 @@ mod tests {
         p.kind = "donma";
         assert!(crash_body(&p).is_some());
         assert!(is_allowed(&crash_url()));
+    }
+
+    #[test]
+    fn permanent_4xx_is_a_rejection_but_transient_failures_are_retried_later() {
+        use reqwest::StatusCode;
+        assert!(crash_outcome(StatusCode::NO_CONTENT).is_ok());
+        for code in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ] {
+            assert!(matches!(
+                crash_outcome(code),
+                Err(ImportError::Unsupported(_))
+            ));
+        }
+        for code in [
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert!(matches!(crash_outcome(code), Err(ImportError::Network(_))));
+        }
     }
 
     const ID: &str = "UCabcdefghijklmnopqrstuv";

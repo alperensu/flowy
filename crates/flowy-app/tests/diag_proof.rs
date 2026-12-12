@@ -37,8 +37,10 @@ fn forced_panic_writes_a_crash_report_and_stalled_heartbeat_writes_a_hang_report
     let tmp = tempfile::tempdir().unwrap();
     let crash_dir = tmp.path().join("crash");
     let hang_dir = tmp.path().join("hang");
+    let dump_dir = tmp.path().join("dumps");
     std::fs::create_dir_all(&crash_dir).unwrap();
     std::fs::create_dir_all(&hang_dir).unwrap();
+    std::fs::create_dir_all(&dump_dir).unwrap();
     let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\deneme".into());
     diag::log(
         "uyarı",
@@ -102,7 +104,7 @@ fn forced_panic_writes_a_crash_report_and_stalled_heartbeat_writes_a_hang_report
         dir: hang_dir.clone(),
         threshold: Duration::from_millis(400),
         poll: Duration::from_millis(100),
-        minidump: true,
+        dump_dir: Some(dump_dir.clone()),
     }));
     let hangs = wait_for(&hang_dir, "hang-", ".txt", Duration::from_secs(10));
     assert_eq!(hangs.len(), 1, "{hangs:?}");
@@ -121,7 +123,7 @@ fn forced_panic_writes_a_crash_report_and_stalled_heartbeat_writes_a_hang_report
             .message
             .contains("son arayüz eylemi: oyun modu: öncelik")
     );
-    let dumps = wait_for(&hang_dir, "hang-", ".dmp", Duration::from_secs(10));
+    let dumps = wait_for(&dump_dir, "hang-", ".dmp", Duration::from_secs(10));
     assert_eq!(dumps.len(), 1, "{dumps:?}");
     let size = std::fs::metadata(&dumps[0]).unwrap().len();
     println!("KÜÇÜK DÖKÜM: {} ({size} bayt)", dumps[0].display());
@@ -130,10 +132,13 @@ fn forced_panic_writes_a_crash_report_and_stalled_heartbeat_writes_a_hang_report
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(files(&hang_dir, "hang-", ".txt").len(), 1);
     // Atış geri gelip yeniden durunca yeni rapor; döküm oturumda bir kez.
+    // Pencere tutamağı yokken rapor için eşiğin üç katı duraklama gerekir (3 x 400 ms).
     diag::beat();
-    std::thread::sleep(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(files(&hang_dir, "hang-", ".txt").len(), 2);
-    assert_eq!(files(&hang_dir, "hang-", ".dmp").len(), 1);
+    assert_eq!(files(&dump_dir, "hang-", ".dmp").len(), 1);
+    // Döküm rapor klasörüne hiç yazılmaz; gönderim kodu o klasörü görmez.
+    assert!(files(&hang_dir, "hang-", ".dmp").is_empty());
     // Bekleyen raporlar sonraki açılışta sorulacaklar listesinde.
     assert_eq!(diag::pending_reports(&hang_dir).len(), 2);
     assert_eq!(diag::pending_reports(&crash_dir).len(), 1);

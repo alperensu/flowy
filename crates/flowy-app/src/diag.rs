@@ -5,10 +5,16 @@
 //!   satır sınırlı bir kanala bırakılır, kanal doluysa atılır.
 //! - Maskeleme: kullanıcı klasörü `%USERPROFILE%` olur, `\Users\<ad>` kalıpları ve belirteç,
 //!   çerez, parola gibi değerler `<gizli>` olur. Rapora ve sunucuya da aynı maske uygulanır.
-//! - Panik kancası: `logs/crash-<zaman>.txt` (sürüm, Windows yapısı, ileti, yığın, son 200 satır).
+//! - Panik kancası: `logs/crash-<zaman>.txt` (sürüm, Windows yapısı, ileti, ham yığın çerçeveleri,
+//!   son günlük satırları). Kanca tahsis yapmaz, kilit beklemez ve sembol çözmez: yığındaki sabit
+//!   bir tampona yazar ve dosyayı doğrudan `CreateFileW` ile açar. Maskeleme sonraki açılışta
+//!   (`sanitize_pending`) ve gönderim sınırında uygulanır.
 //! - Donma bekçisi: arayüz 500 ms'de bir kalp atışı bırakır; 5 sn atış yoksa
 //!   `logs/hang-<zaman>.txt` (son satırlar, oyun modu durumu, son arayüz eylemi) ve oturum başına
-//!   en çok bir küçük döküm (`hang-<zaman>.dmp`, MiniDumpNormal, boyut sınırlı, yalnız yerel).
+//!   en çok bir küçük döküm (`%LOCALAPPDATA%\\Flowy\\dumps\\hang-<zaman>.dmp`, MiniDumpNormal,
+//!   boyut sınırlı). Döküm veri klasörü geçersiz kılınsa da yerel kullanıcı klasöründe kalır,
+//!   rapor klasöründen ayrıdır (gönderim kodu o klasöre hiç bakmaz) ve rapor tercihi "Asla" ise
+//!   yazılmaz.
 //! - Raporlar: gönderilmemiş `crash-*.txt` / `hang-*.txt` bir sonraki açılışta sorulur. Gönderilen
 //!   `*.gonderildi.txt`, gönderilmeyen `*.gonderilmedi.txt` olur; en çok 20 rapor tutulur.
 
@@ -49,6 +55,13 @@ static RING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static GAME_STATE: Mutex<String> = Mutex::new(String::new());
 static LAST_ACTION: Mutex<&'static str> = Mutex::new("-");
 static INFO: OnceLock<Info> = OnceLock::new();
+/// "Asla" seçilmediyse (varsayılan) küçük döküm yazılabilir.
+static DUMPS_ALLOWED: AtomicBool = AtomicBool::new(true);
+
+/// Küçük dökümün yazılıp yazılmayacağı (rapor tercihi "Asla" ise `false`).
+pub fn set_dumps_allowed(allowed: bool) {
+    DUMPS_ALLOWED.store(allowed, Ordering::Relaxed);
+}
 
 /// Rapora yazılan sabit bilgiler.
 #[derive(Debug, Clone, Default)]
@@ -169,18 +182,26 @@ fn writer(dir: &Path, rx: &Receiver<String>) {
     let path = dir.join("flowy.log");
     let mut file = open_append(&path);
     let mut size = std::fs::metadata(&path).map_or(0, |m| m.len());
-    while let Ok(line) = rx.recv() {
-        let bytes = line.len() as u64 + 2;
+    while let Ok(mut line) = rx.recv() {
+        // Satır ve satır sonu tek yazımda gider (eşzamanlı yazıcılarda satırlar karışmasın).
+        line.push_str("\r\n");
+        let bytes = line.len() as u64;
         if size + bytes > LOG_MAX_BYTES {
             drop(file.take());
             rotate(dir);
             file = open_append(&path);
-            size = 0;
+            size = std::fs::metadata(&path).map_or(0, |m| m.len());
+            if size + bytes > LOG_MAX_BYTES {
+                // Döndürme başarısız (dosya kilitli): dosya sınırı aşmasın, satır atılır.
+                continue;
+            }
+        }
+        // Açılış başarısızsa her satırda yeniden denenir.
+        if file.is_none() {
+            file = open_append(&path);
         }
         if let Some(f) = file.as_mut()
-            && f.write_all(line.as_bytes())
-                .and_then(|()| f.write_all(b"\r\n"))
-                .is_ok()
+            && f.write_all(line.as_bytes()).is_ok()
         {
             size += bytes;
         }
@@ -233,7 +254,16 @@ const SECRET_KEYS: &[&str] = &[
     "session",
     "sid",
     "visitor_data",
+    "visitordata",
     "account_id",
+    "accountid",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "authtoken",
+    "auth_token",
+    "client_secret",
+    "clientsecret",
     "hesap",
 ];
 
@@ -306,6 +336,12 @@ fn mask_users(s: &str) -> String {
     out
 }
 
+/// Kaçışlı JSON'daki `\"` kapanışı: `i` konumundaki `\`, ardından gelen `quote` ile birlikte
+/// bir kaçışlı tırnaktır.
+fn escaped_quote_at(bytes: &[u8], i: usize, quote: u8) -> bool {
+    bytes[i] == b'\\' && bytes.get(i + 1) == Some(&quote)
+}
+
 fn mask_secrets(s: &str) -> String {
     let lower = s.to_ascii_lowercase();
     let bytes = s.as_bytes();
@@ -323,18 +359,22 @@ fn mask_secrets(s: &str) -> String {
                 if j < s.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
                     continue;
                 }
-                let key_end = j;
-                while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ') {
+                // Anahtardan sonra tırnak, kaçış ve boşluklar atlanır (`"k"`, `\"k\"`, `k :`).
+                while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ' | b'\\') {
                     j += 1;
                 }
                 let bearer = *key == "bearer";
+                let mut quote = None;
                 if !bearer {
                     if j < s.len() && matches!(bytes[j], b'=' | b':') {
                         j += 1;
                     } else {
                         continue;
                     }
-                    while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ') {
+                    while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ' | b'\\') {
+                        if matches!(bytes[j], b'"' | b'\'') {
+                            quote = Some(bytes[j]);
+                        }
                         j += 1;
                     }
                     // "Authorization: Bearer <değer>": şema adı atlanır, değer maskelenir.
@@ -347,21 +387,31 @@ fn mask_secrets(s: &str) -> String {
                 let value_start = j;
                 // Çerez ve yetki başlıklarının tamamı (birden çok değer) satır sonuna kadar.
                 let whole_line = matches!(*key, "cookie" | "set-cookie" | "authorization");
-                while j < s.len()
-                    && !(whole_line && matches!(bytes[j], b'\n' | b'\r'))
-                    && (whole_line
-                        || !matches!(
-                            bytes[j],
-                            b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'\n' | b'\r' | b'}' | b')'
-                        ))
-                {
+                while j < s.len() {
+                    let b = bytes[j];
+                    if matches!(b, b'\n' | b'\r') {
+                        break;
+                    }
+                    if whole_line {
+                        j += 1;
+                        continue;
+                    }
+                    if let Some(q) = quote {
+                        // Tırnaklı değer boşluk içerebilir: kapanış tırnağına kadar.
+                        if b == q || escaped_quote_at(bytes, j, q) {
+                            break;
+                        }
+                    } else if matches!(b, b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'}' | b')')
+                        || escaped_quote_at(bytes, j, b'"')
+                    {
+                        break;
+                    }
                     j += 1;
                 }
                 if j == value_start {
                     continue;
                 }
                 out.push_str(&s[i..value_start]);
-                let _ = key_end;
                 out.push_str("<gizli>");
                 i = j;
                 continue 'outer;
@@ -386,9 +436,17 @@ fn floor_char(s: &str, max: usize) -> usize {
 
 /// `2026-12-12T21:05:09.123Z`.
 pub fn timestamp(t: SystemTime) -> String {
+    let mut s = String::with_capacity(24);
+    let _ = write_timestamp(&mut s, t);
+    s
+}
+
+/// `timestamp`ın tahsissiz biçimi (panik kancası için).
+fn write_timestamp(w: &mut impl std::fmt::Write, t: SystemTime) -> std::fmt::Result {
     let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (y, m, day, hh, mm, ss) = civil(d.as_secs());
-    format!(
+    write!(
+        w,
         "{y:04}-{m:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}.{:03}Z",
         d.subsec_millis()
     )
@@ -396,9 +454,16 @@ pub fn timestamp(t: SystemTime) -> String {
 
 /// Dosya adı için: `20261212-210509-123`.
 pub fn file_stamp(t: SystemTime) -> String {
+    let mut s = String::with_capacity(20);
+    let _ = write_file_stamp(&mut s, t);
+    s
+}
+
+fn write_file_stamp(w: &mut impl std::fmt::Write, t: SystemTime) -> std::fmt::Result {
     let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (y, m, day, hh, mm, ss) = civil(d.as_secs());
-    format!(
+    write!(
+        w,
         "{y:04}{m:02}{day:02}-{hh:02}{mm:02}{ss:02}-{:03}",
         d.subsec_millis()
     )
@@ -496,6 +561,20 @@ impl Report {
         t
     }
 
+    /// Tüm alanları maskelenmiş kopya (idempotent). Yazım ve gönderim sınırlarında uygulanır.
+    pub fn redacted(&self) -> Report {
+        let profile = info().profile;
+        let profile = profile.as_deref();
+        Report {
+            kind: self.kind,
+            version: self.version.clone(),
+            os: redact(&self.os, profile),
+            message: redact(&self.message, profile),
+            backtrace: redact(&self.backtrace, profile),
+            log_tail: redact(&self.log_tail, profile),
+        }
+    }
+
     pub fn parse(text: &str) -> Option<Report> {
         let mut kind = None;
         let mut version = String::new();
@@ -551,7 +630,7 @@ pub fn write_report(dir: &Path, report: &Report, extra: &[(&str, String)]) -> Op
         report.kind.prefix(),
         file_stamp(SystemTime::now())
     ));
-    std::fs::write(&path, report.to_text(extra)).ok()?;
+    std::fs::write(&path, report.redacted().to_text(extra)).ok()?;
     prune_reports(dir, MAX_REPORTS);
     Some(path)
 }
@@ -581,6 +660,23 @@ pub fn pending_reports(dir: &Path) -> Vec<PathBuf> {
         .collect();
     v.sort();
     v
+}
+
+/// Önceki oturumda panik kancasının maskesiz yazdığı bekleyen raporları maskeler (kanca tahsis
+/// yapamadığı için maskeleme burada yapılır) ve rapor sayısını sınırlar. Açılışta, raporlar
+/// sorulmadan ya da gösterilmeden önce çağrılır.
+pub fn sanitize_pending(dir: &Path) {
+    let profile = info().profile;
+    for path in pending_reports(dir) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let clean = redact(&text, profile.as_deref());
+        if clean != text {
+            let _ = std::fs::write(&path, clean);
+        }
+    }
+    prune_reports(dir, MAX_REPORTS);
 }
 
 /// Raporu gönderildi ya da gönderilmeyecek olarak işaretler (yeniden adlandırır).
@@ -634,38 +730,91 @@ pub const MAX_REPORTS_PER_SESSION: usize = 3;
 static CRASHES_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static HANGS_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Panik kancası: önce `logs/crash-<zaman>.txt` yazar, sonra önceki kancayı çağırır. Yığın her
-/// zaman yakalanır (`RUST_BACKTRACE` gerekmez). `dir` verilmezse `init` klasörü kullanılır.
+/// Panik kancasının yığındaki tamponu (tahsis yok, kilit yok).
+const HOOK_BUF: usize = 32 * 1024;
+/// Kancanın en çok kaç yığın çerçevesi yazacağı.
+const HOOK_FRAMES: usize = 62;
+
+/// Yığında duran, taşınca sessizce kesen sabit boyutlu yazıcı.
+struct FixedBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> FixedBuf<N> {
+    fn new() -> Self {
+        FixedBuf {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl<const N: usize> std::fmt::Write for FixedBuf<N> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let mut n = s.len().min(N - self.len);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+/// Kancanın başlangıçta hazırladığı, çökme anında yalnız okunan bilgiler.
+struct HookCtx {
+    #[cfg(not(windows))]
+    dir: PathBuf,
+    /// `dir`in UTF-16 hâli (çökme anında yol kurmak için tahsis gerekmesin).
+    #[cfg(windows)]
+    dir_wide: Vec<u16>,
+    exe: String,
+    /// Exe imajının tabanı ve boyutu (0: bilinmiyor).
+    base: usize,
+    size: usize,
+}
+
+/// Panik kancası: önce `logs/crash-<zaman>.txt` yazar, sonra (yalnız hata ayıklama
+/// derlemesinde) önceki kancayı çağırır. `dir` verilmezse `init` klasörü kullanılır.
+///
+/// Kanca kilit ve tahsis yapmaz (panik, bellek yöneticisinin ya da yükleyicinin kilidi
+/// tutulurken de olabilir): metin yığındaki sabit bir tampona yazılır, günlük halkası yalnız
+/// `try_lock` ile okunur, yığın `RtlCaptureStackBackTrace` ile ham adres olarak alınır (sembol
+/// çözümü yok; çözüm modül tabanı ve uzaklıkla çevrimdışı yapılır) ve dosya doğrudan
+/// `CreateFileW` ile açılır. Maskeleme tahsis gerektirdiği için burada değil, sonraki açılışta
+/// (`sanitize_pending`) ve gönderim sınırında yapılır. dbghelp'e dokunulmadığından bekçinin
+/// `MiniDumpWriteDump` çağrısıyla yarışmaz.
 pub fn install_panic_hook(dir: Option<PathBuf>) {
     let previous = std::panic::take_hook();
+    let dir = dir.or_else(|| self::dir().map(Path::to_path_buf));
+    let (base, size) = exe_image();
+    let ctx = dir.map(|dir| HookCtx {
+        #[cfg(windows)]
+        dir_wide: {
+            use std::os::windows::ffi::OsStrExt;
+            dir.as_os_str().encode_wide().collect()
+        },
+        #[cfg(not(windows))]
+        dir,
+        exe: std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "flowy.exe".into()),
+        base,
+        size,
+    });
     std::panic::set_hook(Box::new(move |info| {
         // Kanca içinde yeniden panik olursa ikinci rapor yazılmaz.
         if !IN_HOOK.swap(true, Ordering::AcqRel) {
-            let payload = info
-                .payload()
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "(ileti yok)".into());
-            let at = info
-                .location()
-                .map(|l| format!("{}:{}", l.file(), l.line()))
-                .unwrap_or_else(|| "?".into());
-            let thread = std::thread::current().name().unwrap_or("adsız").to_string();
-            let message = format!("{payload}\nkonum: {at}\niş parçacığı: {thread}");
-            log("panik", format!("beklenmeyen hata ({at}, {thread})"));
-            if CRASHES_WRITTEN.fetch_add(1, Ordering::AcqRel) < MAX_REPORTS_PER_SESSION {
-                // Sembol yoksa (dağıtım derlemesi) yığın `<unknown>` olur: ham çerçeveler
-                // modül+uzaklık olarak, modül tabanıyla birlikte gönderilen metne eklenir.
-                let bt = format!(
-                    "modül tabanı: {}\n--- ham çerçeveler (modül+uzaklık) ---\n{}--- yığın ---\n{:#}",
-                    module_base(),
-                    raw_frames(),
-                    std::backtrace::Backtrace::force_capture()
-                );
-                if let Some(dir) = dir.clone().or_else(|| self::dir().map(Path::to_path_buf)) {
-                    let _ = write_crash(&dir, &message, &bt);
-                }
+            if let Some(ctx) = &ctx
+                && CRASHES_WRITTEN.fetch_add(1, Ordering::AcqRel) < MAX_REPORTS_PER_SESSION
+            {
+                write_crash_record(ctx, info);
             }
             IN_HOOK.store(false, Ordering::Release);
         }
@@ -675,26 +824,138 @@ pub fn install_panic_hook(dir: Option<PathBuf>) {
     }));
 }
 
-/// Çökme raporunu yazar (panik kancası ve kanıt testi).
-pub fn write_crash(dir: &Path, message: &str, backtrace: &str) -> Option<PathBuf> {
-    let i = info();
-    let profile = i.profile.as_deref();
-    let report = Report {
-        kind: Kind::Crash,
-        version: i.version.clone(),
-        os: i.os.clone(),
-        message: redact(message, profile),
-        backtrace: redact(backtrace, profile),
-        log_tail: tail_text(),
+/// Çökme kaydını yığındaki tampona kurar ve dosyaya yazar (tahsis ve kilit yok).
+fn write_crash_record(ctx: &HookCtx, info: &std::panic::PanicHookInfo<'_>) {
+    use std::fmt::Write as _;
+    let mut b = FixedBuf::<HOOK_BUF>::new();
+    let payload = info
+        .payload()
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(ileti yok)");
+    let now = SystemTime::now();
+    let (version, os) = INFO.get().map_or((env!("CARGO_PKG_VERSION"), "?"), |i| {
+        (i.version.as_str(), i.os.as_str())
+    });
+    let _ = write!(
+        b,
+        "Flowy cokme raporu\ntür: cokme\nsürüm: {version}\nos: {os}\nzaman: "
+    );
+    let _ = write_timestamp(&mut b, now);
+    let _ = writeln!(
+        b,
+        "\nmodül tabanı: {:#x}\n{SEC_MESSAGE}\n{payload:.1500}",
+        ctx.base
+    );
+    if let Some(l) = info.location() {
+        let _ = writeln!(b, "konum: {}:{}", l.file(), l.line());
+    }
+    let thread = std::thread::current();
+    let _ = writeln!(b, "iş parçacığı: {}", thread.name().unwrap_or("adsız"));
+    let _ = writeln!(
+        b,
+        "{SEC_BACKTRACE}\nmodül tabanı: {:#x}\n--- ham çerçeveler (modül+uzaklık) ---",
+        ctx.base
+    );
+    let mut frames = [std::ptr::null_mut::<std::ffi::c_void>(); HOOK_FRAMES];
+    let n = capture_frames(&mut frames);
+    for (i, &addr) in frames[..n].iter().enumerate() {
+        let addr = addr as usize;
+        if ctx.base != 0 && addr >= ctx.base && addr < ctx.base + ctx.size {
+            let _ = writeln!(b, "{i:2}: {}+{:#x}", ctx.exe, addr - ctx.base);
+        } else {
+            let _ = writeln!(b, "{i:2}: {addr:#x}");
+        }
+    }
+    let _ = writeln!(b, "{SEC_LOG}");
+    write_ring_tail(&mut b);
+    let mut stamp = FixedBuf::<32>::new();
+    let _ = write_file_stamp(&mut stamp, now);
+    persist_crash(ctx, &stamp, b.as_bytes());
+}
+
+/// Günlük halkasının en yeni satırlarını (sığdığı kadar) tampona yazar; kilit tutuluyorsa
+/// beklemez, hiçbir şey yazmaz.
+fn write_ring_tail<const N: usize>(b: &mut FixedBuf<N>) {
+    let guard = match RING.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
     };
-    write_report(
-        dir,
-        &report,
-        &[
-            ("zaman", timestamp(SystemTime::now())),
-            ("modül tabanı", module_base()),
-        ],
-    )
+    write_tail_of(b, &guard);
+}
+
+/// `lines`ın en yeni satırlarını, tampona sığdığı kadar, eskiden yeniye yazar.
+fn write_tail_of<const N: usize>(b: &mut FixedBuf<N>, lines: &VecDeque<String>) {
+    use std::fmt::Write as _;
+    let mut room = N - b.len;
+    let mut take = 0;
+    for line in lines.iter().rev() {
+        let need = line.len() + 1;
+        if need > room {
+            break;
+        }
+        room -= need;
+        take += 1;
+    }
+    for line in lines.iter().skip(lines.len() - take) {
+        let _ = writeln!(b, "{line}");
+    }
+}
+
+#[cfg(windows)]
+fn persist_crash(ctx: &HookCtx, stamp: &FixedBuf<32>, bytes: &[u8]) {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+    };
+    let mut path = [0u16; 600];
+    let name = ctx
+        .dir_wide
+        .iter()
+        .copied()
+        .chain(std::iter::once(u16::from(b'\\')))
+        .chain("crash-".bytes().map(u16::from))
+        .chain(stamp.as_bytes().iter().map(|&c| u16::from(c)))
+        .chain(".txt".bytes().map(u16::from));
+    let mut len = 0;
+    for (n, unit) in name.enumerate() {
+        if n >= path.len() - 1 {
+            return;
+        }
+        path[n] = unit;
+        len = n + 1;
+    }
+    path[len] = 0;
+    // SAFETY: sıfırla biten yerel yol; güvenlik özniteliği ve şablon boş.
+    let h = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE || h.is_null() {
+        return;
+    }
+    // SAFETY: yeni açılan, yalnız bu dosya nesnesine ait tutamak; düşünce kapanır.
+    let mut file = unsafe { std::fs::File::from_raw_handle(h) };
+    let _ = file.write_all(bytes);
+}
+
+#[cfg(not(windows))]
+fn persist_crash(ctx: &HookCtx, stamp: &FixedBuf<32>, bytes: &[u8]) {
+    let name = format!(
+        "crash-{}.txt",
+        std::str::from_utf8(stamp.as_bytes()).unwrap_or("x")
+    );
+    let _ = std::fs::write(ctx.dir.join(name), bytes);
 }
 
 // --- Donma bekçisi ---
@@ -778,15 +1039,15 @@ pub fn set_ui_window(hwnd: isize) {
     UI_HWND.store(hwnd, Ordering::Relaxed);
 }
 
-/// Ana pencere `WM_NULL`a 500 ms içinde yanıt veriyor mu. Pencere bilinmiyorsa `false`.
+/// Ana pencere `WM_NULL`a 500 ms içinde yanıt veriyor mu. Pencere bilinmiyorsa `None`.
 #[cfg(windows)]
-fn ui_window_responds() -> bool {
+fn ui_window_responds() -> Option<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL,
     };
     let h = UI_HWND.load(Ordering::Relaxed);
     if h == 0 {
-        return false;
+        return None;
     }
     let mut result = 0usize;
     // SAFETY: yalnız boş ileti; pencere kapanmışsa çağrı hata döner.
@@ -801,12 +1062,22 @@ fn ui_window_responds() -> bool {
             &mut result,
         )
     };
-    r != 0
+    Some(r != 0)
 }
 
 #[cfg(not(windows))]
-fn ui_window_responds() -> bool {
-    false
+fn ui_window_responds() -> Option<bool> {
+    None
+}
+
+/// Bekçi duraklamayı rapora çevirmeli mi. Pencere yanıt veriyorsa (kip döngüsü) hayır, yanıt
+/// vermiyorsa evet. Pencere tutamağı hiç alınamadıysa doğrulama yapılamaz: yalnız eşiğin üç
+/// katı duraklamada (uzun sürükleme ya da menü yanlış pozitifi olamayacak kadar uzun) rapor yazılır.
+fn should_report_hang(responds: Option<bool>, stalled_ms: u64, threshold_ms: u64) -> bool {
+    match responds {
+        Some(r) => !r,
+        None => stalled_ms >= threshold_ms.saturating_mul(3),
+    }
 }
 
 /// Bekçi ayarları (testlerde kısaltılır).
@@ -815,8 +1086,9 @@ pub struct WatchdogConfig {
     pub dir: PathBuf,
     pub threshold: Duration,
     pub poll: Duration,
-    /// Küçük döküm yazılsın mı (oturum başına en çok bir).
-    pub minidump: bool,
+    /// Küçük dökümün yazılacağı yerel klasör (oturum başına en çok bir döküm); `None`: döküm
+    /// yok. Rapor klasöründen ayrı olmalıdır (bkz. `local_dump_dir`).
+    pub dump_dir: Option<PathBuf>,
 }
 
 static DUMPED: AtomicBool = AtomicBool::new(false);
@@ -827,6 +1099,10 @@ pub fn start_watchdog(cfg: WatchdogConfig) -> bool {
         .name("flowy-bekci".into())
         .spawn(move || {
             raise_thread_priority();
+            // Önceki oturumda yazılırken kesilen yarım dökümler silinir.
+            if let Some(d) = &cfg.dump_dir {
+                prune_dumps(d, MAX_DUMPS);
+            }
             let mut watch = Watch::default();
             loop {
                 std::thread::sleep(cfg.poll);
@@ -840,10 +1116,14 @@ pub fn start_watchdog(cfg: WatchdogConfig) -> bool {
                     // Arayüz iş parçacığı iletileri işliyorsa (pencere sürükleme ya da tepsi
                     // menüsü gibi bir kip döngüsü) donma sayılmaz; bir sonraki turda yeniden
                     // bakılır.
-                    if ui_window_responds() {
-                        watch.forgive();
+                    if should_report_hang(
+                        ui_window_responds(),
+                        stalled_ms,
+                        cfg.threshold.as_millis() as u64,
+                    ) {
+                        let _ = write_hang(&cfg.dir, cfg.dump_dir.as_deref(), stalled_ms);
                     } else {
-                        let _ = write_hang(&cfg.dir, stalled_ms, cfg.minidump);
+                        watch.forgive();
                     }
                 }
             }
@@ -852,7 +1132,7 @@ pub fn start_watchdog(cfg: WatchdogConfig) -> bool {
 }
 
 /// Donma raporunu (ve izin varsa oturumun tek dökümünü) yazar. Önce metin, sonra döküm.
-pub fn write_hang(dir: &Path, stalled_ms: u64, minidump: bool) -> Option<PathBuf> {
+pub fn write_hang(dir: &Path, dump_dir: Option<&Path>, stalled_ms: u64) -> Option<PathBuf> {
     if HANGS_WRITTEN.fetch_add(1, Ordering::AcqRel) >= MAX_REPORTS_PER_SESSION {
         log(
             "bekçi",
@@ -868,7 +1148,7 @@ pub fn write_hang(dir: &Path, stalled_ms: u64, minidump: bool) -> Option<PathBuf
         os: i.os.clone(),
         message: format!(
             "arayüz iş parçacığı {stalled_ms} ms yanıt vermedi\noyun modu: {}\nson arayüz eylemi: {}",
-            game_state(),
+            redact(&game_state(), info().profile.as_deref()),
             last_action()
         ),
         backtrace: String::new(),
@@ -882,15 +1162,21 @@ pub fn write_hang(dir: &Path, stalled_ms: u64, minidump: bool) -> Option<PathBuf
             ("modül tabanı", module_base()),
         ],
     )?;
-    if minidump && !DUMPED.swap(true, Ordering::AcqRel) {
+    if let Some(dump_dir) = dump_dir
+        && is_local_path(dump_dir)
+        && DUMPS_ALLOWED.load(Ordering::Relaxed)
+        && std::fs::create_dir_all(dump_dir).is_ok()
+        && !DUMPED.swap(true, Ordering::AcqRel)
+    {
         // Önce geçici adla yazılır: yarım döküm hiçbir zaman `.dmp` olarak görünmez.
-        let dump = path.with_extension("dmp");
-        let partial = path.with_extension("dmp.yaziliyor");
+        let stem = path.file_stem()?.to_os_string();
+        let dump = dump_dir.join(&stem).with_extension("dmp");
+        let partial = dump_dir.join(&stem).with_extension("dmp.yaziliyor");
         let ok = write_minidump(&partial)
             && std::fs::metadata(&partial).is_ok_and(|m| m.len() > 0 && m.len() <= DUMP_MAX_BYTES)
             && std::fs::rename(&partial, &dump).is_ok();
         if ok {
-            prune_dumps(dir, MAX_DUMPS);
+            prune_dumps(dump_dir, MAX_DUMPS);
         } else {
             let _ = std::fs::remove_file(&partial);
         }
@@ -898,12 +1184,41 @@ pub fn write_hang(dir: &Path, stalled_ms: u64, minidump: bool) -> Option<PathBuf
     Some(path)
 }
 
+/// Dökümün yazılacağı yerel klasör: `%LOCALAPPDATA%\Flowy\dumps`. `FLOWY_DATA_DIR` ya da
+/// paylaşılan/eşitlenen bir klasör kullanılmaz; kullanıcı profili klasörü varsayılan olarak yalnız
+/// kullanıcıya, sistem ve yöneticilere açıktır. Yerel yol bulunamazsa `None` (döküm yazılmaz).
+pub fn local_dump_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("Flowy")
+        .join("dumps");
+    is_local_path(&dir).then_some(dir)
+}
+
+/// Yol ağ paylaşımı (UNC) ya da cihaz yolu değil, sürücü harfli yerel bir yol mu.
+fn is_local_path(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    if s.starts_with("\\\\") || s.starts_with("//") {
+        return false;
+    }
+    let b = s.as_bytes();
+    cfg!(not(windows)) || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
+
+/// Yarım kalmış `.dmp.yaziliyor` dosyalarını siler ve en çok `keep` döküm tutar.
 fn prune_dumps(dir: &Path, keep: usize) {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
+        .collect();
+    for p in &entries {
+        if p.to_string_lossy().ends_with(".dmp.yaziliyor") {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let mut v: Vec<PathBuf> = entries
+        .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "dmp"))
         .collect();
     v.sort();
@@ -971,16 +1286,10 @@ fn module_base() -> String {
     "?".into()
 }
 
-/// Çağıranın yığınındaki dönüş adresleri, `modül.exe+0x...` olarak (yalnız dosya adı, yol yok).
+/// Çağıranın yığınındaki dönüş adreslerini yazar (tahsis yok); yazılan sayıyı döndürür.
 #[cfg(windows)]
-fn raw_frames() -> String {
-    use windows_sys::Win32::Foundation::HMODULE;
+fn capture_frames(frames: &mut [*mut std::ffi::c_void]) -> usize {
     use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
-    use windows_sys::Win32::System::LibraryLoader::{
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        GetModuleFileNameW, GetModuleHandleExW,
-    };
-    let mut frames = [std::ptr::null_mut::<std::ffi::c_void>(); 62];
     // SAFETY: yerel dizi ve boyutu verilir; karma çıktısı istenmez.
     let n = unsafe {
         RtlCaptureStackBackTrace(
@@ -990,35 +1299,36 @@ fn raw_frames() -> String {
             std::ptr::null_mut(),
         )
     };
-    let mut out = String::new();
-    for (i, &addr) in frames[..usize::from(n)].iter().enumerate() {
-        let mut module: HMODULE = std::ptr::null_mut();
-        // SAFETY: adres bir kod adresidir; başvuru sayısı değişmez, tutamak bırakılmaz.
-        let found = unsafe {
-            GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                addr as *const u16,
-                &mut module,
-            )
-        } != 0;
-        if found {
-            let mut buf = [0u16; 260];
-            // SAFETY: yerel tampon ve boyutu.
-            let len = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) };
-            let path = String::from_utf16_lossy(&buf[..len as usize]);
-            let name = path.rsplit(['\\', '/']).next().unwrap_or("?");
-            let _ = writeln!(out, "{i:2}: {name}+{:#x}", addr as usize - module as usize);
-        } else {
-            let _ = writeln!(out, "{i:2}: {:#x}", addr as usize);
-        }
-    }
-    out
+    usize::from(n)
 }
 
 #[cfg(not(windows))]
-fn raw_frames() -> String {
-    String::new()
+fn capture_frames(_frames: &mut [*mut std::ffi::c_void]) -> usize {
+    0
+}
+
+/// Çalışan exe'nin imaj tabanı ve boyutu (PE başlığından); bilinmiyorsa `(0, 0)`.
+#[cfg(windows)]
+fn exe_image() -> (usize, usize) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    // SAFETY: boş ad: çağıran exe'nin kendi imajı; başlık okumaları imaj sınırları içindedir
+    // (DOS başlığı + NT başlığı, `SizeOfImage` NT başlığının 80. baytı).
+    unsafe {
+        let base = GetModuleHandleW(std::ptr::null()) as usize;
+        if base == 0 || *(base as *const u16) != 0x5A4D {
+            return (0, 0);
+        }
+        let nt = base + *((base + 0x3c) as *const u32) as usize;
+        if *(nt as *const u32) != 0x0000_4550 {
+            return (0, 0);
+        }
+        (base, *((nt + 80) as *const u32) as usize)
+    }
+}
+
+#[cfg(not(windows))]
+fn exe_image() -> (usize, usize) {
+    (0, 0)
 }
 
 /// "Windows 10.0.26300.1234 (25H2)".
@@ -1094,7 +1404,7 @@ static STDERR_CAPTURED: AtomicBool = AtomicBool::new(false);
 pub fn capture_stderr() -> bool {
     use std::io::Read;
     use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
     use windows_sys::Win32::System::Pipes::CreatePipe;
     let mut read: HANDLE = std::ptr::null_mut();
@@ -1107,11 +1417,23 @@ pub fn capture_stderr() -> bool {
     let original = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
     // SAFETY: yeni yazma ucu sürecin stderr'i olur; boru süreç boyunca açık kalır.
     if unsafe { SetStdHandle(STD_ERROR_HANDLE, write) } == 0 {
+        // SAFETY: yeni açılan, kimseye verilmemiş iki boru ucu.
+        unsafe {
+            CloseHandle(read);
+            CloseHandle(write);
+        }
         return false;
     }
     STDERR_CAPTURED.store(true, Ordering::Relaxed);
-    let tee = (cfg!(debug_assertions) && original != INVALID_HANDLE_VALUE && !original.is_null())
-        .then_some(original as usize);
+    let original_ok = original != INVALID_HANDLE_VALUE && !original.is_null();
+    let tee = (cfg!(debug_assertions) && original_ok).then_some(original as usize);
+    // Okuyucu biterse eski stderr geri konur (yoksa geçersiz tutamak: Rust bunu yutar); aksi
+    // hâlde boru kapanmış bir `eprintln!` her çağrıda panikler.
+    let restore = if original_ok {
+        original as usize
+    } else {
+        INVALID_HANDLE_VALUE as usize
+    };
     // SAFETY: okuma ucu yalnız bu dosya nesnesine aittir.
     let mut reader = unsafe { std::fs::File::from_raw_handle(read) };
     std::thread::Builder::new()
@@ -1124,10 +1446,13 @@ pub fn capture_stderr() -> bool {
             });
             let mut buf = [0u8; 4096];
             let mut pending: Vec<u8> = Vec::new();
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
                 if let Some(c) = console.as_mut() {
                     let _ = c.write_all(&buf[..n]);
                 }
@@ -1145,6 +1470,9 @@ pub fn capture_stderr() -> bool {
                     pending.clear();
                 }
             }
+            STDERR_CAPTURED.store(false, Ordering::Relaxed);
+            // SAFETY: eski (ya da geçersiz) tutamak süreç boyunca geçerlidir.
+            unsafe { SetStdHandle(STD_ERROR_HANDLE, restore as HANDLE) };
         })
         .is_ok()
 }
@@ -1318,5 +1646,151 @@ mod tests {
             w.check(605_000, 900, 5000, 1000),
             Verdict::Hang { .. }
         ));
+    }
+
+    #[test]
+    fn escaped_json_camel_case_and_spaced_values_are_masked() {
+        let s = redact(r#"{\"access_token\":\"DUMMY_TOKEN\",\"ok\":1}"#, None);
+        assert!(!s.contains("DUMMY_TOKEN"), "{s}");
+        assert!(s.contains(r#"\"ok\":1"#), "{s}");
+        let s = redact(
+            r#"{"visitorData":"CgtDUMMYvisitor","accountId":"123456","x":"y"}"#,
+            None,
+        );
+        assert!(!s.contains("DUMMYvisitor") && !s.contains("123456"), "{s}");
+        assert!(s.contains(r#""x":"y""#), "{s}");
+        let s = redact(r#""access_token" : "abc def ghi" sonra"#, None);
+        assert!(!s.contains("abc") && !s.contains("ghi"), "{s}");
+        assert!(s.ends_with("sonra"), "{s}");
+        let s = redact(r"{'refreshToken': 'DUMMY refresh'}", None);
+        assert!(!s.contains("DUMMY"), "{s}");
+        // İdempotent: ikinci maskeleme değeri değiştirmez.
+        let once = redact(r#"{\"access_token\":\"DUMMY\"} C:\Users\ali\a"#, None);
+        assert_eq!(redact(&once, None), once);
+    }
+
+    #[test]
+    fn written_reports_and_the_hang_message_are_masked_centrally() {
+        let dir = tempfile::tempdir().unwrap();
+        set_game_state(r"oyun: C:\Users\gizlikisi\Games\x token=ABCDEF".into());
+        let path = write_hang(dir.path(), None, 5000).unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !text.contains("gizlikisi") && !text.contains("ABCDEF"),
+            "{text}"
+        );
+        let r = Report {
+            kind: Kind::Crash,
+            version: "0.2.3".into(),
+            os: "w".into(),
+            message: "cookie: SAPISID=zzzz".into(),
+            backtrace: String::new(),
+            log_tail: "password=hunter2".into(),
+        };
+        let p = write_report(dir.path(), &r, &[]).unwrap();
+        let text = std::fs::read_to_string(p).unwrap();
+        assert!(
+            !text.contains("zzzz") && !text.contains("hunter2"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn hook_buffer_truncates_on_char_boundaries_without_overflow() {
+        use std::fmt::Write as _;
+        let mut b = FixedBuf::<8>::new();
+        let _ = write!(b, "abcşşş");
+        assert_eq!(std::str::from_utf8(b.as_bytes()).unwrap(), "abcşş");
+        let _ = write!(b, "toolong");
+        assert_eq!(b.as_bytes().len(), 8);
+    }
+
+    #[test]
+    fn ring_tail_writes_the_newest_lines_that_fit() {
+        let lines: VecDeque<String> = (0..5).map(|i| format!("satir-{i}")).collect();
+        let mut b = FixedBuf::<20>::new();
+        write_tail_of(&mut b, &lines);
+        // Her satır 7 bayt + satır sonu = 8; 20 baytlık yer iki satır alır, en yenileri.
+        assert_eq!(
+            std::str::from_utf8(b.as_bytes()).unwrap(),
+            "satir-3\nsatir-4\n"
+        );
+        let mut b = FixedBuf::<4>::new();
+        write_tail_of(&mut b, &lines);
+        assert!(b.as_bytes().is_empty());
+    }
+
+    #[test]
+    fn unknown_ui_window_needs_a_triple_length_stall_to_report() {
+        assert!(!should_report_hang(Some(true), 60_000, 5000));
+        assert!(should_report_hang(Some(false), 5000, 5000));
+        assert!(!should_report_hang(None, 6000, 5000));
+        assert!(!should_report_hang(None, 14_999, 5000));
+        assert!(should_report_hang(None, 15_000, 5000));
+    }
+
+    #[test]
+    fn dump_dir_must_be_local_and_stale_partials_are_pruned() {
+        assert!(!is_local_path(Path::new(r"\\sunucu\paylasim\Flowy\dumps")));
+        assert!(!is_local_path(Path::new("//sunucu/paylasim/x")));
+        if cfg!(windows) {
+            assert!(is_local_path(Path::new(
+                r"C:\Users\x\AppData\Local\Flowy\dumps"
+            )));
+            assert!(!is_local_path(Path::new(r"dumps")));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        for n in [
+            "hang-1.dmp",
+            "hang-2.dmp",
+            "hang-3.dmp",
+            "hang-4.dmp.yaziliyor",
+        ] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        prune_dumps(d, MAX_DUMPS);
+        let mut left: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["hang-2.dmp", "hang-3.dmp"]);
+    }
+
+    #[test]
+    fn startup_sanitizing_masks_an_unredacted_crash_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("crash-20261212-000000-000.txt");
+        std::fs::write(
+            &path,
+            "Flowy cokme raporu\ntür: cokme\nsürüm: 0.2.3\nos: w\n=== ileti ===\nC:\\Users\\kimse\\a token=SIR123\n=== yığın ===\n=== son günlük ===\n",
+        )
+        .unwrap();
+        sanitize_pending(dir.path());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("kimse") && !text.contains("SIR123"),
+            "{text}"
+        );
+        assert!(Report::parse(&text).is_some());
+    }
+
+    #[test]
+    fn writer_retries_a_missing_file_and_keeps_lines_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_path_buf();
+        let (tx, rx) = sync_channel::<String>(4);
+        let wd = d.clone();
+        let h = std::thread::spawn(move || writer(&wd, &rx));
+        tx.send("bir".into()).unwrap();
+        tx.send("iki".into()).unwrap();
+        drop(tx);
+        h.join().unwrap();
+        assert_eq!(
+            std::fs::read(d.join("flowy.log")).unwrap(),
+            b"bir\r\niki\r\n"
+        );
     }
 }

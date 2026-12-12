@@ -1086,6 +1086,8 @@ fn main() {
         let _ = std::thread::Builder::new()
             .name("flowy-rapor-tara".into())
             .spawn(move || {
+                // Kancanın maskesiz yazdığı önceki raporlar sorulmadan önce maskelenir.
+                flowy_app::diag::sanitize_pending(&logs);
                 let pending = flowy_app::diag::pending_reports(&logs);
                 if !pending.is_empty() {
                     post_pages(move |p| p.crash_reports_found(pending));
@@ -1215,7 +1217,7 @@ fn main() {
         dir: dirs.logs.clone(),
         threshold: flowy_app::diag::HANG_AFTER,
         poll: Duration::from_secs(1),
-        minidump: true,
+        dump_dir: flowy_app::diag::local_dump_dir(),
     });
     let run = ui.run();
     // Kapanış işleri (çekirdeği bekleme, güncelleme) donma sayılmaz.
