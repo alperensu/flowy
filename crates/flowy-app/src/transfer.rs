@@ -320,6 +320,14 @@ fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(crate) fn sanitize_log_message(message: &str) -> String {
+    message
+        .chars()
+        .take(200)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
 pub(crate) fn select_file(
     write: bool,
     ext: &'static str,
@@ -329,11 +337,10 @@ pub(crate) fn select_file(
     if PICKING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let owner = owner_window();
     if let Err(e) = std::thread::Builder::new()
         .name("flowy-file-picker".into())
         .spawn(move || {
-            let selected = pick(write, ext, suggestion, owner);
+            let selected = pick(write, ext, suggestion);
             PICKING.store(false, Ordering::Release);
             done(selected);
         })
@@ -343,21 +350,8 @@ pub(crate) fn select_file(
     }
 }
 
-/// Çağıran (UI) iş parçacığının etkin penceresi: dosya penceresinin sahibi olur, böylece ana
-/// pencerenin arkasında kalmaz ve ana pencere diyalog açıkken devre dışı olur.
 #[cfg(windows)]
-fn owner_window() -> isize {
-    // SAFETY: yalnız çağıran iş parçacığının etkin pencere tutamacını okur.
-    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() as isize }
-}
-
-#[cfg(not(windows))]
-fn owner_window() -> isize {
-    0
-}
-
-#[cfg(windows)]
-fn pick(write: bool, ext: &str, suggestion: &str, owner: isize) -> anyhow::Result<Option<PathBuf>> {
+fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathBuf>> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
@@ -375,7 +369,7 @@ fn pick(write: bool, ext: &str, suggestion: &str, owner: isize) -> anyhow::Resul
     }
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: owner as _,
+        hwndOwner: std::ptr::null_mut(),
         lpstrFilter: filter.as_ptr(),
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
@@ -409,13 +403,22 @@ fn pick(write: bool, ext: &str, suggestion: &str, owner: isize) -> anyhow::Resul
 }
 
 #[cfg(not(windows))]
-fn pick(_: bool, _: &str, _: &str, _: isize) -> anyhow::Result<Option<PathBuf>> {
+fn pick(_: bool, _: &str, _: &str) -> anyhow::Result<Option<PathBuf>> {
     bail!("Yerel dosya seçimi Windows gerektirir")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_message_sanitization_replaces_controls_and_caps_length() {
+        assert_eq!(
+            sanitize_log_message("first\nsecond\rthird\t\u{0001}"),
+            "first second third  "
+        );
+        assert_eq!(sanitize_log_message(&"x".repeat(201)).chars().count(), 200);
+    }
 
     fn exported(store: &Store) -> (tempfile::TempDir, PathBuf, Value) {
         let dir = tempfile::tempdir().unwrap();

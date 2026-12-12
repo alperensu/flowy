@@ -4422,7 +4422,12 @@ impl PagesCtl {
                     crate::transfer::import_settings(&path, st)
                 };
                 if let Err(e) = result {
-                    warn(format!("ayar dosyası: {e:#}"));
+                    let message = format!("ayar dosyası: {e:#}");
+                    warn(if export {
+                        message
+                    } else {
+                        crate::transfer::sanitize_log_message(&message)
+                    });
                     toast(if export {
                         "Ayarlar dışa aktarılamadı"
                     } else {

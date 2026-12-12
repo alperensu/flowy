@@ -726,6 +726,9 @@ impl Engine {
                 // start (so the default was opened) is adopted when it is announced later.
                 let reopen =
                     !self.headless && needs_reopen(self.opened_device.as_deref(), &preferred);
+                if self.output_device != preferred {
+                    self.fallback_told = None;
+                }
                 self.output_device = preferred;
                 if reopen {
                     self.reopen_device(false);
@@ -1253,6 +1256,24 @@ mod tests {
     use super::*;
     use crate::decoder::SourceOptions;
     use test_common::{Behavior, fixture, serve, stream};
+
+    #[test]
+    fn changing_output_device_resets_fallback_notice_without_reopening() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut engine =
+            Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        engine.headless = true;
+        engine.output_device = Some("broken".into());
+        engine.fallback_told = Some("broken".into());
+
+        engine.handle(PlayerCommand::SetOutputDevice(None));
+        assert_eq!(engine.fallback_told, None);
+
+        engine.fallback_told = Some("broken".into());
+        engine.handle(PlayerCommand::SetOutputDevice(Some("broken".into())));
+        assert_eq!(engine.fallback_told, None);
+    }
 
     #[test]
     fn unprimed_next_at_the_boundary_is_a_preload_failure() {
