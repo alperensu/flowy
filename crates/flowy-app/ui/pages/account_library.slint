@@ -1,0 +1,222 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { GlassPanel } from "../components/glass.slint";
+import { SectionTitle } from "../components/page_parts.slint";
+
+export global AccountState {
+    in-out property <bool> signed-in;
+    in-out property <bool> signing-in;
+    in-out property <bool> signing-out;
+    in-out property <bool> cancelling;
+    in-out property <string> code;
+    in-out property <string> verification-url;
+    in-out property <string> message;
+    callback sign-in();
+    callback cancel-login();
+    callback open-verification();
+    callback sign-out();
+    callback show-library();
+}
+
+export enum AccountLibraryPhase { idle, loading, fetching, saving, cancelling }
+
+export struct AccountLibraryRow {
+    id: string,
+    title: string,
+    detail: string,
+}
+
+export global AccountLibraryState {
+    in-out property <bool> open;
+    in-out property <AccountLibraryPhase> phase;
+    in-out property <[AccountLibraryRow]> rows;
+    in-out property <string> message;
+    in-out property <bool> retry;
+    callback reload();
+    callback import-row(int);
+    callback cancel();
+    callback close();
+}
+
+// Hap düğmesinin aktarma penceresi için odağı yönlendirilebilen çeşidi.
+export component AccountButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> selected;
+    callback clicked();
+
+    public function take-focus() { keys.focus(); }
+    changed selected => { if root.selected { root.take-focus(); } }
+    init => { if root.selected { root.take-focus(); } }
+
+    height: 32px;
+    min-width: caption.preferred-width + 32px;
+    border-radius: 16px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.glass-border;
+    background: !root.enabled ? #ffffff08 : root.primary ? (hit.has-hover ? #ffffff : Theme.text) :
+        hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : #ffffff0a;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    caption := Text {
+        text: root.text;
+        color: !root.enabled ? Theme.text-3 : root.primary ? Theme.bg : Theme.text;
+        font-size: Theme.fs-13;
+        font-weight: 600;
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    keys := KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+export component AccountLibraryDialog inherits Rectangle {
+    property <AccountLibraryPhase> phase: AccountLibraryState.phase;
+    property <bool> idle: root.phase == AccountLibraryPhase.idle;
+    property <bool> can-cancel: root.phase == AccountLibraryPhase.loading || root.phase == AccountLibraryPhase.fetching;
+    property <int> focus-index: 0;
+    property <int> action-count: AccountLibraryState.retry ? 2 : 1;
+    property <length> row-height: 56px;
+    background: #00000080;
+
+    changed phase => {
+        root.focus-index = 0;
+        if root.idle || root.can-cancel {
+            footer.take-focus();
+        } else {
+            keys.focus();
+        }
+    }
+
+    TouchArea {
+        clicked => { if root.idle { AccountLibraryState.close(); } }
+    }
+
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        init => { footer.take-focus(); }
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.idle { AccountLibraryState.close(); }
+                return accept;
+            }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if root.idle {
+                    let delta = e.text == Key.Backtab || e.modifiers.shift ? -1 : 1;
+                    let count = root.action-count + AccountLibraryState.rows.length;
+                    let next = Math.mod(root.focus-index + delta + count, count);
+                    if next >= root.action-count {
+                        let top = (next - root.action-count) * root.row-height;
+                        list.content-y = min(0px, max(min(list.content-y, -top), list.visible-height - top - root.row-height));
+                    }
+                    root.focus-index = next;
+                }
+                return accept;
+            }
+            reject
+        }
+
+        GlassPanel {
+            elevated: true;
+            width: min(620px, root.width - 48px);
+            height: min(520px, root.height - 48px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: #1c1d23fa;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: Theme.sp-24;
+                spacing: Theme.sp-12;
+
+                SectionTitle { text: "Hesabımdaki listeler"; }
+
+                if AccountLibraryState.message != "": Text {
+                    text: AccountLibraryState.message;
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+
+                list := ScrollView {
+                    visible: AccountLibraryState.rows.length > 0;
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    content-height: AccountLibraryState.rows.length * root.row-height;
+
+                    VerticalLayout {
+                        width: list.visible-width;
+                        padding-right: Theme.sp-8;
+                        for row[i] in AccountLibraryState.rows: Rectangle {
+                            height: root.row-height;
+                            border-radius: Theme.r-card;
+                            background: Math.mod(i, 2) == 0 ? #ffffff08 : transparent;
+                            HorizontalLayout {
+                                padding-left: Theme.sp-12;
+                                padding-right: Theme.sp-12;
+                                spacing: Theme.sp-12;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: row.title;
+                                        font-size: Theme.fs-13;
+                                        color: Theme.text;
+                                        overflow: elide;
+                                    }
+                                    if row.detail != "": Text {
+                                        text: row.detail;
+                                        font-size: Theme.fs-12;
+                                        color: Theme.text-2;
+                                    }
+                                }
+                                AccountButton {
+                                    text: "Aktar";
+                                    label: row.title + " listesini aktar";
+                                    enabled: root.idle;
+                                    selected: root.idle && root.focus-index == i + root.action-count;
+                                    clicked => { AccountLibraryState.import-row(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.sp-8;
+                    if AccountLibraryState.retry && root.idle: AccountButton {
+                        text: "Tekrar dene";
+                        label: "Hesabımdaki listeleri yeniden yükle";
+                        selected: root.focus-index == 1;
+                        clicked => { AccountLibraryState.reload(); }
+                    }
+                    footer := AccountButton {
+                        text: root.idle ? "Kapat" : root.phase == AccountLibraryPhase.cancelling ? "İptal ediliyor…" : root.can-cancel ? "İptal" : "Kaydediliyor…";
+                        enabled: root.idle || root.can-cancel;
+                        selected: root.focus-index == 0 && self.enabled;
+                        clicked => {
+                            if root.idle { AccountLibraryState.close(); }
+                            else if root.can-cancel { AccountLibraryState.cancel(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

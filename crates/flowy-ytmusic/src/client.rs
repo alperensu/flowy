@@ -166,6 +166,10 @@ impl YtMusic {
         self.locale.0
     }
 
+    pub(crate) fn language(&self) -> Language {
+        self.locale.1
+    }
+
     pub(crate) fn query(&self) -> RustyPipeQuery {
         self.rp_handle().query()
     }

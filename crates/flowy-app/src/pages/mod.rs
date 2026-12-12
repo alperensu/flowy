@@ -2,6 +2,7 @@
 //!
 //! Sunucudan gelen metinler her zaman düz metin olarak gösterilir (Slint `Text`).
 
+mod account_library;
 pub mod controller;
 pub mod detail;
 pub mod home;

@@ -1,7 +1,6 @@
 //! İsteğe bağlı YouTube Music hesabı. İki ayrı yetenek vardır:
 //!
-//! - **Aygıt kodu girişi** (OAuth): yalnızca "kimlikli oynatma" (TV istemcisi; yaş
-//!   kısıtlı içerik). Kütüphane/beğeniler için YETMEZ.
+//! - **Aygıt kodu girişi** (OAuth): TV istemcisiyle kimlikli oynatma ve kitaplık aktarımı.
 //! - **Çerez içe aktarma**: kütüphane, beğenilen şarkılar ve kişisel raflar.
 //!
 //! rustypipe OAuth belirtecini (`oauth_token`) ve çerezi (`auth_cookie`) kendi önbellek
@@ -65,7 +64,7 @@ const LIBRARY_LIMIT: usize = 200;
 pub struct AccountCaps {
     /// Aygıt kodu oturumu var: yaş kısıtlı içerik için kimlikli oynatma.
     pub authenticated_playback: bool,
-    /// Çerez oturumu var ve geçerli: kütüphane, beğeniler, kişisel raflar.
+    /// YouTube Music çerez oturumu var ve geçerli: web kitaplığı ve kişisel raflar.
     pub library: bool,
 }
 
@@ -652,7 +651,7 @@ impl CacheStorage for KeyringStorage {
 // ---------------------------------------------------------------------------
 
 /// Giriş akışı hataları: sunucu metni (belirteç içerebilir) asla iletilmez.
-fn login_err(e: &RpError) -> ProviderError {
+pub(crate) fn login_err(e: &RpError) -> ProviderError {
     match e {
         RpError::Auth(AuthError::DeviceCodeExpired) => {
             ProviderError::new(ErrorKind::Auth, "kodun süresi doldu; yeniden dene")
@@ -674,7 +673,7 @@ fn login_err(e: &RpError) -> ProviderError {
 }
 
 /// Kütüphane istekleri: hata türü korunur, ham metin atılır.
-fn library_err(e: &RpError) -> ProviderError {
+pub(crate) fn library_err(e: &RpError) -> ProviderError {
     let mut pe = crate::mapping::map_error(e);
     pe.message = match pe.kind {
         ErrorKind::Auth => "YouTube Music oturumu gerekli veya geçersiz".to_string(),
@@ -685,10 +684,10 @@ fn library_err(e: &RpError) -> ProviderError {
     pe
 }
 
-fn no_library() -> ProviderError {
+pub(crate) fn no_library() -> ProviderError {
     ProviderError::new(
         ErrorKind::Auth,
-        "kütüphane için YouTube çerezi içe aktarılmalı",
+        "kitaplığı okumak için YouTube hesabında oturum açılmalı",
     )
 }
 
@@ -710,7 +709,7 @@ impl YtMusic {
         c.authenticated_playback || c.library
     }
 
-    /// Aygıt kodu akışını başlatır (yalnız kimlikli oynatma sağlar). Dönen bağlantı
+    /// Aygıt kodu akışını başlatır. Dönen bağlantı
     /// doğrulanmıştır; arayüz tarayıcıda açıp `user_code`'u gösterir, ardından
     /// [`YtMusic::finish_login`] çağrılır. Zaten OAuth oturumu varsa hata verir.
     pub async fn begin_login(&self) -> ProviderResult<DeviceCode> {
@@ -747,6 +746,14 @@ impl YtMusic {
     /// Kullanıcı kodu onaylayana veya kodun süresi dolana kadar bekler; belirteç anahtar
     /// deposuna yazılır ve yazımın bu girişe ait olduğu doğrulanır; değilse geri alınır.
     pub async fn finish_login(&self) -> ProviderResult<()> {
+        self.finish_login_cancellable(std::future::pending()).await
+    }
+
+    /// Aygıt kodu yoklamasını kullanıcı vazgeçtiğinde durdurur.
+    pub async fn finish_login_cancellable(
+        &self,
+        cancel: impl std::future::Future<Output = ()>,
+    ) -> ProviderResult<()> {
         let code = self
             .pending_login
             .lock()
@@ -757,15 +764,19 @@ impl YtMusic {
         let gen_at_start = self.auth_gen.load(Ordering::SeqCst);
         self.secrets.reset_last_save();
         let wait = Duration::from_secs(u64::from(code.expires_in) + 5);
-        let res = with_timeout(
+        let poll = with_timeout(
             wait,
             self.guard(async {
                 rp.user_auth_wait_for_login(&code)
                     .await
                     .map_err(|e| login_err(&e))
             }),
-        )
-        .await;
+        );
+        let res = tokio::select! {
+            biased;
+            _ = cancel => None,
+            res = poll => Some(res),
+        };
         // Bekleme boyunca yenilemeyi `pending_login` engeller (kullanıcı dakikalarca
         // onaylayabilir; kilit bu sürede tutulmaz). Sonrası kilit altında.
         let _auth = self.auth_lock.lock().await;
@@ -773,6 +784,19 @@ impl YtMusic {
             // Beklerken çıkış yapıldı: bu giriş oturumu geri getirmez (eski deposu kapalı).
             return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
         }
+        let Some(res) = res else {
+            self.pending_login
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            // RustyPipe belirteci belleğe yazdıktan sonra depoyu bekliyor olabilir.
+            // O durumda kalıcı veriden yeni bir istemci kurarak yarım oturumu bırak.
+            if crate::guard::auth_caps(&rp).0 {
+                self.replace_rustypipe()
+                    .map_err(|_| ProviderError::new(ErrorKind::Internal, "giriş durdurulamadı"))?;
+            }
+            return Err(ProviderError::new(ErrorKind::Auth, "giriş iptal edildi"));
+        };
         if let Err(e) = res {
             // Ağ hatası ve yakalanan iç hata (panik) geçicidir: kod korunur, tekrar denenebilir.
             if !matches!(e.kind, ErrorKind::Network | ErrorKind::Internal) {
@@ -892,16 +916,23 @@ impl YtMusic {
         }
     }
 
-    fn mark_library_err(&self, e: &ProviderError) {
+    pub(crate) fn mark_library_err(&self, e: &ProviderError) {
         if e.kind == ErrorKind::Auth {
             self.session_expired.store(true, Ordering::SeqCst);
         }
     }
 
-    /// Beğenilen şarkılar (salt okunur). Çerez oturumu yoksa `ErrorKind::Auth`.
+    /// Beğenilen şarkılar. TV oturumunda şarkı listesi yoksa beğenilen videolar döner.
     pub async fn liked_tracks(&self) -> ProviderResult<Playlist> {
-        if !self.capabilities().library {
-            return Err(no_library());
+        let caps = self.capabilities();
+        if !caps.library {
+            return if caps.authenticated_playback {
+                self.tv_account_playlist("LM", LIBRARY_LIMIT, |_| {})
+                    .await
+                    .map(|result| result.playlist)
+            } else {
+                Err(no_library())
+            };
         }
         let q = self.query().authenticated();
         let r = with_timeout(
@@ -919,10 +950,15 @@ impl YtMusic {
         r
     }
 
-    /// Kütüphanedeki kayıtlı çalma listeleri (salt okunur). Çerez oturumu yoksa `Auth`.
+    /// Kütüphanedeki kayıtlı çalma listeleri (salt okunur).
     pub async fn library_playlists(&self) -> ProviderResult<Vec<PlaylistSummary>> {
-        if !self.capabilities().library {
-            return Err(no_library());
+        let caps = self.capabilities();
+        if !caps.library {
+            return if caps.authenticated_playback {
+                self.tv_library_playlists().await
+            } else {
+                Err(no_library())
+            };
         }
         let q = self.query().authenticated();
         let r = with_timeout(

@@ -364,7 +364,7 @@ impl PagesCtl {
             meta_failed: false,
             core_retry: None,
             handle: None,
-            store_tx,
+            store_tx: store_tx.clone(),
             images_dir,
             thumbs: None,
             art: ArtCache::default(),
@@ -406,6 +406,7 @@ impl PagesCtl {
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
         super::import::install(ui);
+        super::account_library::install(ui, store_tx);
         with_pages(|p| {
             p.load_liked();
             p.load_settings();
@@ -472,6 +473,9 @@ impl PagesCtl {
     }
 
     pub fn set_meta(&mut self, meta: Meta) {
+        if let Some(ui) = self.ui() {
+            super::account_library::set_caps(&ui, meta.yt.capabilities());
+        }
         self.meta = Some(meta);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
@@ -1294,7 +1298,7 @@ impl PagesCtl {
         });
     }
 
-    fn reload_library_and_sidebar(&mut self) {
+    pub(super) fn reload_library_and_sidebar(&mut self) {
         if self.route.0 == Page::Library {
             let id = self.route.1.clone();
             self.load_library(&id);

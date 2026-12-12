@@ -4,6 +4,7 @@ import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, SectionTitle } from "../components/page_parts.slint";
+import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 
 // Aç/kapa anahtarı.
 component Toggle inherits Rectangle {
@@ -96,6 +97,13 @@ component Divider inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     property <bool> narrow: root.width < 720px;
+    property <bool> account-library-open: AccountLibraryState.open;
+    changed account-library-open => {
+        if !self.account-library-open {
+            if AccountState.signed-in { library-opener.take-focus(); }
+            else { login-button.take-focus(); }
+        }
+    }
 
     Flickable {
         content-height: col.preferred-height;
@@ -109,6 +117,74 @@ export component SettingsPage inherits Rectangle {
 
             PageTitle {
                 text: "Ayarlar";
+            }
+
+            Section {
+                title: "Hesap";
+                Row {
+                    label: "YouTube Music";
+                    hint: AccountState.signing-out ? "Oturum kapatılıyor…" :
+                        AccountState.signed-in ? "Giriş yapıldı" :
+                        AccountState.cancelling ? "Giriş iptal ediliyor…" :
+                        AccountState.signing-in ? AccountState.code == "" ? "Giriş kodu alınıyor…" : "Tarayıcıda kodu girip girişe izin ver." :
+                        "YouTube hesabını Flowy’ye bağla.";
+                    login-button := AccountButton {
+                        visible: !AccountState.signed-in && !AccountState.signing-in;
+                        enabled: self.visible;
+                        text: "YouTube ile giriş yap";
+                        primary: true;
+                        clicked => { AccountState.sign-in(); }
+                    }
+                    if AccountState.signed-in && !AccountState.signing-out: PillButton {
+                        text: "Çıkış yap";
+                        clicked => { AccountState.sign-out(); }
+                    }
+                    if AccountState.signing-in: AccountButton {
+                        enabled: !AccountState.cancelling;
+                        text: "İptal";
+                        clicked => { AccountState.cancel-login(); }
+                    }
+                }
+                if AccountState.code != "": VerticalLayout {
+                    spacing: Theme.sp-8;
+                    padding-bottom: Theme.sp-12;
+                    Text {
+                        text: AccountState.code;
+                        color: Theme.text;
+                        font-size: Theme.fs-28;
+                        font-weight: 700;
+                        accessible-role: text;
+                        accessible-label: "Giriş kodu " + AccountState.code;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        AccountButton {
+                            text: AccountState.verification-url;
+                            label: "Doğrulama sayfasını tarayıcıda aç";
+                            primary: true;
+                            selected: true;
+                            clicked => { AccountState.open-verification(); }
+                        }
+                    }
+                }
+                if AccountState.signed-in && !AccountState.signing-out: Divider { }
+                Row {
+                    visible: AccountState.signed-in && !AccountState.signing-out;
+                    label: "Kitaplıktan aktar";
+                    hint: "YouTube Music listelerini Flowy’ye kopyala.";
+                    library-opener := AccountButton {
+                        text: "Hesabımdaki listeler";
+                        clicked => { AccountState.show-library(); }
+                    }
+                }
+                if AccountState.message != "": Text {
+                    text: AccountState.message;
+                    color: Theme.text-2;
+                    font-size: Theme.fs-13;
+                    wrap: word-wrap;
+                    min-height: self.preferred-height + Theme.sp-8;
+                    vertical-alignment: center;
+                }
             }
 
             if SettingsState.restart-needed: Rectangle {
