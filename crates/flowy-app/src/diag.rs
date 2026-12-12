@@ -254,6 +254,12 @@ const SECRET_KEYS: &[&str] = &[
     "session",
     "sid",
     "visitor_data",
+    "login_info",
+    "visitor_info1_live",
+    "datasyncid",
+    "sapisidhash",
+    "email",
+    "gaia",
     "visitordata",
     "account_id",
     "accountid",
@@ -266,6 +272,52 @@ const SECRET_KEYS: &[&str] = &[
     "clientsecret",
     "hesap",
 ];
+
+/// Bileşik tanımlayıcıların gizli sayıldığı sonekler (`po_token_session` değil ama `oauth_token`,
+/// `session_id`, `csrf-token`, `poToken`, `secret_key`): sonekten önce `_`/`-` ya da camelCase
+/// büyük harf sınırı olmalı ("monkey" ya da "keyboard" eşleşmez).
+const SECRET_SUFFIXES: &[&str] = &[
+    "token",
+    "key",
+    "secret",
+    "password",
+    "passwd",
+    "session",
+    "sessionid",
+    "visitor-id",
+    "visitor_id",
+    "session_id",
+    "sid",
+    "cookie",
+    "psid",
+    "apisid",
+    "psidts",
+    "psidcc",
+];
+
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+}
+
+/// Tanımlayıcı gizli bir anahtar adı mı (tam eşleşme ya da sınırlı sonek).
+fn secret_ident(orig: &str) -> bool {
+    let lower = orig.to_ascii_lowercase();
+    if SECRET_KEYS.contains(&lower.as_str()) {
+        return true;
+    }
+    let ob = orig.as_bytes();
+    SECRET_SUFFIXES.iter().any(|suf| {
+        let Some(pos) = lower.len().checked_sub(suf.len()) else {
+            return false;
+        };
+        if !lower.ends_with(suf) {
+            return false;
+        }
+        pos == 0
+            || matches!(ob[pos - 1], b'_' | b'-')
+            || (ob[pos].is_ascii_uppercase() && !ob[pos - 1].is_ascii_uppercase())
+    })
+}
 
 /// Kullanıcı klasörünü `%USERPROFILE%` ile, diğer `Users\<ad>` kalıplarını `<kullanıcı>` ile ve
 /// gizli anahtarların değerlerini `<gizli>` ile değiştirir.
@@ -320,6 +372,20 @@ fn mask_users(s: &str) -> String {
             while j < s.len() && !matches!(bytes[j], b'\\' | b'/' | b'"' | b'\'' | b' ' | b'\n') {
                 j += 1;
             }
+            // Boşluklu kullanıcı adı ("Ali Veli"): ad bir ayraçla (`\` ya da `/`) bitiyorsa boşluklar
+            // da addan sayılır (en çok 64 bayt); aksi hâlde ilk boşlukta durulur.
+            if j < s.len() && bytes[j] == b' ' {
+                let mut k = j;
+                while k < s.len()
+                    && k - (i + sep_len) <= 64
+                    && !matches!(bytes[k], b'\\' | b'/' | b'"' | b'\'' | b'\n')
+                {
+                    k += 1;
+                }
+                if k < s.len() && matches!(bytes[k], b'\\' | b'/') && k - (i + sep_len) <= 64 {
+                    j = k;
+                }
+            }
             let name = &lower[i + sep_len..j];
             if matches!(name, "public" | "default" | "all users") || name.is_empty() {
                 out.push_str(&s[i + sep_len..j]);
@@ -348,73 +414,75 @@ fn mask_secrets(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     'outer: while i < s.len() {
-        let word_start = i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
-        if word_start {
-            for key in SECRET_KEYS {
-                if !lower[i..].starts_with(key) {
-                    continue;
-                }
-                let mut j = i + key.len();
-                // Anahtar tam sözcük olmalı ("keyboard" değil).
-                if j < s.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-                    continue;
-                }
-                // Anahtardan sonra tırnak, kaçış ve boşluklar atlanır (`"k"`, `\"k\"`, `k :`).
-                while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ' | b'\\') {
-                    j += 1;
-                }
-                let bearer = *key == "bearer";
-                let mut quote = None;
-                if !bearer {
-                    if j < s.len() && matches!(bytes[j], b'=' | b':') {
-                        j += 1;
-                    } else {
-                        continue;
-                    }
+        let word_start = i == 0 || !is_ident(bytes[i - 1]);
+        if word_start && is_ident(bytes[i]) {
+            let mut e = i;
+            while e < s.len() && is_ident(bytes[e]) {
+                e += 1;
+            }
+            let key: &str = &lower[i..e];
+            if secret_ident(&s[i..e]) {
+                'try_mask: {
+                    let mut j = e;
+                    // Anahtardan sonra tırnak, kaçış ve boşluklar atlanır (`"k"`, `\"k\"`, `k :`).
                     while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ' | b'\\') {
-                        if matches!(bytes[j], b'"' | b'\'') {
-                            quote = Some(bytes[j]);
-                        }
                         j += 1;
                     }
-                    // "Authorization: Bearer <değer>": şema adı atlanır, değer maskelenir.
-                    for scheme in ["bearer ", "basic "] {
-                        if lower[j..].starts_with(scheme) {
-                            j += scheme.len();
+                    let bearer = key == "bearer";
+                    let mut quote = None;
+                    if !bearer {
+                        if j < s.len() && matches!(bytes[j], b'=' | b':') {
+                            j += 1;
+                        } else {
+                            break 'try_mask;
+                        }
+                        while j < s.len() && matches!(bytes[j], b'"' | b'\'' | b' ' | b'\\') {
+                            if matches!(bytes[j], b'"' | b'\'') {
+                                quote = Some(bytes[j]);
+                            }
+                            j += 1;
+                        }
+                        // "Authorization: Bearer <değer>": şema adı atlanır, değer maskelenir.
+                        for scheme in ["bearer ", "basic "] {
+                            if lower[j..].starts_with(scheme) {
+                                j += scheme.len();
+                            }
                         }
                     }
-                }
-                let value_start = j;
-                // Çerez ve yetki başlıklarının tamamı (birden çok değer) satır sonuna kadar.
-                let whole_line = matches!(*key, "cookie" | "set-cookie" | "authorization");
-                while j < s.len() {
-                    let b = bytes[j];
-                    if matches!(b, b'\n' | b'\r') {
-                        break;
-                    }
-                    if whole_line {
-                        j += 1;
-                        continue;
-                    }
-                    if let Some(q) = quote {
-                        // Tırnaklı değer boşluk içerebilir: kapanış tırnağına kadar.
-                        if b == q || escaped_quote_at(bytes, j, q) {
+                    let value_start = j;
+                    // Çerez ve yetki başlıklarının tamamı (birden çok değer) satır sonuna kadar.
+                    let whole_line = matches!(key, "cookie" | "set-cookie" | "authorization");
+                    while j < s.len() {
+                        let b = bytes[j];
+                        if matches!(b, b'\n' | b'\r') {
                             break;
                         }
-                    } else if matches!(b, b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'}' | b')')
-                        || escaped_quote_at(bytes, j, b'"')
-                    {
-                        break;
+                        if whole_line {
+                            j += 1;
+                            continue;
+                        }
+                        if let Some(q) = quote {
+                            // Tırnaklı değer boşluk içerebilir: kapanış tırnağına kadar.
+                            if b == q || escaped_quote_at(bytes, j, q) {
+                                break;
+                            }
+                        } else if matches!(
+                            b,
+                            b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'}' | b')'
+                        ) || escaped_quote_at(bytes, j, b'"')
+                        {
+                            break;
+                        }
+                        j += 1;
                     }
-                    j += 1;
+                    if j == value_start {
+                        break 'try_mask;
+                    }
+                    out.push_str(&s[i..value_start]);
+                    out.push_str("<gizli>");
+                    i = j;
+                    continue 'outer;
                 }
-                if j == value_start {
-                    continue;
-                }
-                out.push_str(&s[i..value_start]);
-                out.push_str("<gizli>");
-                i = j;
-                continue 'outer;
             }
         }
         let ch = s[i..].chars().next().unwrap_or(' ');
@@ -1436,7 +1504,8 @@ pub fn capture_stderr() -> bool {
     };
     // SAFETY: okuma ucu yalnız bu dosya nesnesine aittir.
     let mut reader = unsafe { std::fs::File::from_raw_handle(read) };
-    std::thread::Builder::new()
+    let write_u = write as usize;
+    let spawned = std::thread::Builder::new()
         .name("flowy-stderr".into())
         .spawn(move || {
             let mut console = tee.map(|h| {
@@ -1472,9 +1541,23 @@ pub fn capture_stderr() -> bool {
             }
             STDERR_CAPTURED.store(false, Ordering::Relaxed);
             // SAFETY: eski (ya da geçersiz) tutamak süreç boyunca geçerlidir.
-            unsafe { SetStdHandle(STD_ERROR_HANDLE, restore as HANDLE) };
-        })
-        .is_ok()
+            unsafe {
+                SetStdHandle(STD_ERROR_HANDLE, restore as HANDLE);
+                // Artık kimse stderr olarak kullanmıyor: boru yazma ucu kapatılır.
+                CloseHandle(write_u as HANDLE);
+            }
+        });
+    if spawned.is_err() {
+        // Okuyucu başlamadı: stderr eski hâline döner, boru ucu kapatılır (kırık boru yok).
+        STDERR_CAPTURED.store(false, Ordering::Relaxed);
+        // SAFETY: eski tutamak geçerli; yazma ucunu başka kimse tutmuyor.
+        unsafe {
+            SetStdHandle(STD_ERROR_HANDLE, restore as HANDLE);
+            CloseHandle(write);
+        }
+        return false;
+    }
+    true
 }
 
 #[cfg(not(windows))]
@@ -1667,6 +1750,53 @@ mod tests {
         // İdempotent: ikinci maskeleme değeri değiştirmez.
         let once = redact(r#"{\"access_token\":\"DUMMY\"} C:\Users\ali\a"#, None);
         assert_eq!(redact(&once, None), once);
+    }
+
+    #[test]
+    fn compound_and_camel_case_secret_keys_are_masked() {
+        for text in [
+            "po_token_session=ABCSECRET1",
+            "oauth_token=ABCSECRET1",
+            "session_id=ABCSECRET1",
+            "sessionid=ABCSECRET1",
+            "csrf_token: ABCSECRET1",
+            "secret_key=ABCSECRET1",
+            "private_key=ABCSECRET1",
+            "poToken=ABCSECRET1",
+            r#"{"poToken":"ABCSECRET1"}"#,
+            r#"{\"clientSecret\":\"ABCSECRET1\"}"#,
+            "X-Goog-Visitor-Id=ABCSECRET1 login_info=ABCSECRET1",
+            "dataSyncId: ABCSECRET1",
+            "__Secure-1PSID=ABCSECRET1",
+            "VISITOR_INFO1_LIVE=ABCSECRET1 SAPISIDHASH=ABCSECRET1",
+        ] {
+            let s = redact(text, None);
+            assert!(!s.contains("ABCSECRET1"), "{text} -> {s}");
+        }
+        // Sözcüklerin ortasında geçen sonekler maskelenmez.
+        for text in [
+            "monkey=ok",
+            "keyboard: ok",
+            "hotkey_count=3 tokens: 5",
+            "sessions=4",
+        ] {
+            assert_eq!(redact(text, None), text);
+        }
+    }
+
+    #[test]
+    fn user_names_with_spaces_are_masked_whole() {
+        let s = redact(r"C:\Users\Ali Veli\AppData\x ve D:\Users\Ayse\y", None);
+        assert!(
+            !s.contains("Ali") && !s.contains("Veli") && !s.contains("Ayse"),
+            "{s}"
+        );
+        assert!(s.ends_with("y"), "{s}");
+        // Ayraçla bitmeyen yol eski davranışı korur: ilk boşlukta durulur.
+        assert_eq!(
+            redact("/Users/mehmet açtı", None),
+            "/Users/<kullanıcı> açtı"
+        );
     }
 
     #[test]
