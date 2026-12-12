@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::Sender;
@@ -20,7 +21,7 @@ use crate::{
 };
 
 use super::controller::with_pages;
-use super::profile_sync::{self, Fetched, ListsFetch};
+use super::profile_sync::{self, Fetched, Summary};
 use super::{DISPLAY_MAX_CHARS, safe_text};
 
 /// The library dialog opens only for a signed-in user, once, and never on top of another modal.
@@ -55,6 +56,36 @@ impl Cancel {
     }
 }
 
+/// Beğenilenleri okuyan arka plan işi: liste satırları beklemeden görünür, beğeniler
+/// sonradan gelir. `generation` eski bir işin sonucunu eler.
+#[derive(Default)]
+struct Likes {
+    cancel: Cancel,
+    generation: Arc<AtomicU64>,
+}
+
+impl Likes {
+    /// Çalışan okumayı iptal eder ve sonucunu geçersiz kılar.
+    fn stop(&self) -> u64 {
+        self.cancel.request();
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+}
+
+/// Mağaza işçisinde `f` çalıştırır; iş kuyruğa alınamazsa ya da yanıt gelmezse `None`.
+async fn store_call<T: Send + 'static>(
+    store: &Sender<StoreJob>,
+    f: impl FnOnce(&flowy_store::Store) -> T + Send + 'static,
+) -> Option<T> {
+    let (done, wait) = oneshot::channel();
+    store
+        .send(Box::new(move |st| {
+            let _ = done.send(f(st));
+        }))
+        .ok()?;
+    wait.await.ok()
+}
+
 pub(super) fn set_caps(ui: &AppWindow, caps: AccountCaps) {
     ui.global::<AccountState>()
         .set_signed_in(caps.authenticated_playback || caps.library);
@@ -70,6 +101,8 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     let login_cancel = Rc::new(Cancel::default());
     let library_cancel = Rc::new(Cancel::default());
     let liked_cache = LikedCache::default();
+    let likes = Rc::new(Likes::default());
+    let close_cache = liked_cache.clone();
     let account = ui.global::<AccountState>();
     let library = ui.global::<AccountLibraryState>();
 
@@ -107,6 +140,7 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
     let weak = ui.as_weak();
     let cancel = library_cancel.clone();
     let cache = liked_cache.clone();
+    let likes_job = likes.clone();
     account.on_show_library(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dialog = ui.global::<AccountLibraryState>();
@@ -123,14 +157,15 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
             return;
         }
         dialog.set_open(true);
-        load_library(&ui, &cancel, &cache);
+        load_library(&ui, &cancel, &likes_job, &cache);
     });
     let weak = ui.as_weak();
     let cancel = library_cancel.clone();
     let cache = liked_cache.clone();
+    let likes_job = likes.clone();
     library.on_reload(move || {
         if let Some(ui) = weak.upgrade() {
-            load_library(&ui, &cancel, &cache);
+            load_library(&ui, &cancel, &likes_job, &cache);
         }
     });
     let weak = ui.as_weak();
@@ -168,10 +203,13 @@ pub(super) fn install(ui: &AppWindow, store: Sender<StoreJob>) {
         }
     });
     let weak = ui.as_weak();
+    let likes_job = likes.clone();
     library.on_close(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dialog = ui.global::<AccountLibraryState>();
         if dialog.get_phase() == AccountLibraryPhase::Idle {
+            likes_job.stop();
+            *close_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             clear_dialog(&dialog);
             dialog.set_open(false);
         }
@@ -361,11 +399,12 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
     });
 }
 
-fn load_library(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache) {
+fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCache) {
     let dialog = ui.global::<AccountLibraryState>();
     if !dialog.get_open() || dialog.get_phase() != AccountLibraryPhase::Idle {
         return;
     }
+    let generation = likes.stop();
     clear_dialog(&dialog);
     *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     dialog.set_retry(false);
@@ -383,49 +422,28 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache) {
     dialog.set_message("Kitaplık okunuyor…".into());
     dialog.set_phase(AccountLibraryPhase::Loading);
     let stop = cancel.start();
+    let likes_stop = likes.cancel.start();
+    let live = likes.generation.clone();
     let weak = ui.as_weak();
     let yt = meta.yt.clone();
     let cache = cache.clone();
     meta.spawn(async move {
-        let progress_ui = weak.clone();
         let work = async {
-            let (lists, note) =
-                match profile_sync::with_backoff(profile_sync::RATE_BACKOFF, || async {
-                    if cookie_library {
-                        yt.library_playlists().await.map(|lists| (lists, None))
-                    } else {
-                        yt.tv_account_library_playlists().await
-                    }
-                })
-                .await
-                {
-                    Ok(found) => found,
-                    Err(e) if !cookie_library && e.kind == ErrorKind::NotFound => (
-                        vec![],
-                        Some("YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı."),
-                    ),
-                    Err(e) => return Err(e),
-                };
-            let _ = progress_ui.upgrade_in_event_loop(|ui| {
-                let dialog = ui.global::<AccountLibraryState>();
-                if dialog.get_phase() == AccountLibraryPhase::Loading {
-                    dialog.set_message("Beğenilenler okunuyor…".into());
+            match profile_sync::with_backoff(profile_sync::RATE_BACKOFF, || async {
+                if cookie_library {
+                    yt.library_playlists().await.map(|lists| (lists, None))
+                } else {
+                    yt.tv_account_library_playlists().await
                 }
-            });
-            let count_ui = progress_ui.clone();
-            let liked = profile_sync::fetch_liked(&*yt, profile_sync::RATE_BACKOFF, move |n| {
-                let _ = count_ui.upgrade_in_event_loop(move |ui| {
-                    let dialog = ui.global::<AccountLibraryState>();
-                    if dialog.get_phase() == AccountLibraryPhase::Loading {
-                        dialog.set_message(format!("Beğenilenler okunuyor… {n} şarkı").into());
-                    }
-                });
             })
-            .await;
-            match liked {
-                Ok(liked) => Ok((lists, note, Some(liked))),
-                Err(e) if e.kind == ErrorKind::Auth => Err(e),
-                Err(_) => Ok((lists, note, None)),
+            .await
+            {
+                Ok(found) => Ok(found),
+                Err(e) if !cookie_library && e.kind == ErrorKind::NotFound => Ok((
+                    vec![],
+                    Some("YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı."),
+                )),
+                Err(e) => Err(e),
             }
         };
         let result = tokio::select! {
@@ -434,32 +452,24 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache) {
             result = work => Some(result),
         };
         let caps = yt.capabilities();
-        let _ = weak.upgrade_in_event_loop(move |ui| {
+        let lists_ok = matches!(result, Some(Ok(_)));
+        let note = match &result {
+            Some(Ok((_, note))) => *note,
+            _ => None,
+        };
+        let shown = weak.clone();
+        let _ = shown.upgrade_in_event_loop(move |ui| {
             let dialog = ui.global::<AccountLibraryState>();
             set_caps(&ui, caps);
             let (rows, message, retry) = if dialog.get_phase() == AccountLibraryPhase::Cancelling {
                 (vec![], "Kitaplık okuma iptal edildi.", true)
             } else {
                 match result {
-                    Some(Ok((lists, note, liked))) => {
-                        let rows = library_rows(lists);
-                        let liked_count = liked.as_ref().map(|l| l.tracks.len());
-                        let message = if liked.is_none() {
-                            "Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin."
-                        } else if rows.is_empty() && liked_count == Some(0) {
-                            "Hesabında aktarılabilecek bir şey bulunamadı."
-                        } else {
-                            note.unwrap_or("")
-                        };
-                        if let Some(liked) = liked {
-                            dialog.set_liked_count(
-                                i32::try_from(liked.tracks.len()).unwrap_or(i32::MAX),
-                            );
-                            dialog.set_liked_checked(!liked.tracks.is_empty());
-                            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(liked);
-                        }
-                        (rows, message, liked_count.is_none())
-                    }
+                    Some(Ok((lists, note))) => (
+                        library_rows(lists),
+                        note.unwrap_or("Beğenilenler okunuyor…"),
+                        false,
+                    ),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
                         (vec![], LIBRARY_SESSION_ERROR, false)
                     }
@@ -477,7 +487,82 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache) {
             dialog.set_message(message.into());
             dialog.set_phase(AccountLibraryPhase::Idle);
         });
+        if !lists_ok {
+            return;
+        }
+        // Listeler görünür ve seçilebilir; beğeniler arka planda okunur.
+        let progress_ui = weak.clone();
+        let progress_live = live.clone();
+        let liked = tokio::select! {
+            biased;
+            _ = likes_stop => return,
+            liked = profile_sync::fetch_liked(&*yt, profile_sync::RATE_BACKOFF, move |n| {
+                let live = progress_live.clone();
+                let _ = progress_ui.upgrade_in_event_loop(move |ui| {
+                    let dialog = ui.global::<AccountLibraryState>();
+                    if live.load(Ordering::SeqCst) == generation
+                        && dialog.get_phase() == AccountLibraryPhase::Idle
+                    {
+                        dialog.set_message(format!("Beğenilenler okunuyor… {n} şarkı").into());
+                    }
+                });
+            }) => liked,
+        };
+        let caps = yt.capabilities();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if live.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            set_caps(&ui, caps);
+            apply_liked(&ui, liked, note, &cache);
+        });
     });
+}
+
+/// Arka planda okunan beğenilerin sonucunu penceresine yansıtır.
+fn apply_liked(
+    ui: &AppWindow,
+    liked: Result<Fetched, flowy_plugin_api::ProviderError>,
+    note: Option<&'static str>,
+    cache: &LikedCache,
+) {
+    let dialog = ui.global::<AccountLibraryState>();
+    if !dialog.get_open() {
+        return;
+    }
+    let idle = dialog.get_phase() == AccountLibraryPhase::Idle;
+    let say = |text: &str, retry: bool| {
+        if idle {
+            dialog.set_message(text.into());
+            dialog.set_retry(retry);
+        }
+    };
+    match liked {
+        Ok(liked) => {
+            let empty = liked.tracks.is_empty();
+            dialog.set_liked_count(i32::try_from(liked.tracks.len()).unwrap_or(i32::MAX));
+            dialog.set_liked_checked(!empty);
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(liked);
+            if empty && dialog.get_rows().row_count() == 0 {
+                say("Hesabında aktarılabilecek bir şey bulunamadı.", false);
+            } else {
+                say(note.unwrap_or(""), false);
+            }
+        }
+        Err(e) if e.kind == ErrorKind::Auth => {
+            if idle {
+                clear_dialog(&dialog);
+                say(LIBRARY_SESSION_ERROR, false);
+            }
+        }
+        Err(e) if e.message == profile_sync::LIKED_VIDEOS_ONLY => {
+            say(profile_sync::LIKED_VIDEOS_ONLY, false);
+        }
+        Err(_) => say(
+            "Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin.",
+            true,
+        ),
+    }
 }
 
 fn refresh_selected(dialog: &AccountLibraryState) {
@@ -558,36 +643,76 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 }
             });
         };
-        let fetched = tokio::select! {
-            biased;
-            _ = stop => None,
-            result = profile_sync::fetch_lists(
+        let mut summary = Summary::default();
+        // Listeler okunurken kaydedilir: yarıda kalan aktarım bitirdiğini korur.
+        let run = async {
+            if let Some(liked) = liked {
+                let merged = store_call(&store, move |st| {
+                    let mut s = Summary::default();
+                    profile_sync::merge_liked(st, &liked, &mut s).map(|()| s)
+                })
+                .await;
+                match merged {
+                    Some(Ok(s)) => {
+                        summary.likes_added = s.likes_added;
+                        summary.likes_existing = s.likes_existing;
+                        summary.likes_removed_locally = s.likes_removed_locally;
+                        summary.partial |= s.partial;
+                    }
+                    _ => return Err(None),
+                }
+            }
+            let skip = store_call(&store, |st| {
+                st.yt_import_done(profile_sync::RESUME_MAX_AGE_SECS)
+                    .unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            let saver = store.clone();
+            profile_sync::import_lists(
                 &*yt,
                 &selected,
+                &skip,
                 profile_sync::LIST_PACE,
                 profile_sync::RATE_BACKOFF,
                 step,
-            ) => Some(result),
+                |list| {
+                    let saver = saver.clone();
+                    async move {
+                        store_call(&saver, move |st| profile_sync::save_list(st, &list))
+                            .await
+                            .unwrap_or_else(|| Err(anyhow::anyhow!("kayıt işçisi yanıt vermedi")))
+                    }
+                },
+                &mut summary,
+            )
+            .await
+            .map_err(|e| Some(e.kind))
+        };
+        let result = tokio::select! {
+            biased;
+            _ = stop => None,
+            result = run => Some(result),
         };
         let caps = yt.capabilities();
-        let outcome = match fetched {
-            Some(Ok(lists)) => {
-                let _ = weak.upgrade_in_event_loop(|ui| {
-                    let dialog = ui.global::<AccountLibraryState>();
-                    dialog.set_message("Kaydediliyor…".into());
-                    dialog.set_phase(AccountLibraryPhase::Saving);
-                });
-                Some(save_profile(&store, liked, lists).await)
-            }
-            Some(Err(e)) => Some(Err(Some(e.kind))),
-            None => None,
+        // Temiz biten aktarım ilerleme kaydını siler; yarım kalan bir sonrakine devredilir.
+        if matches!(result, Some(Ok(()))) && summary.clean() {
+            let _ = store_call(&store, |st| st.yt_import_clear_done()).await;
+        }
+        let resume = if summary.changed() || summary.lists_current > 0 || summary.lists_resumed > 0
+        {
+            " Bitenler kaydedildi; Aktar kaldığı yerden devam eder."
+        } else {
+            ""
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             set_caps(&ui, caps);
             let dialog = ui.global::<AccountLibraryState>();
-            match outcome {
-                Some(Ok(summary)) => {
-                    with_pages(|p| p.reload_library_and_sidebar());
+            if summary.changed() {
+                with_pages(|p| p.after_profile_import());
+            }
+            match result {
+                Some(Ok(())) => {
                     let message = summary.message(want_liked, want_lists);
                     with_shell(|sh| sh.show_toast(&message));
                     finish_import(&ui, &message);
@@ -595,13 +720,16 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 Some(Err(Some(ErrorKind::Auth))) => {
                     clear_dialog(&dialog);
                     dialog.set_retry(false);
-                    finish_import(&ui, LIBRARY_SESSION_ERROR);
+                    finish_import(&ui, &format!("{LIBRARY_SESSION_ERROR}{resume}"));
                 }
                 Some(Err(Some(kind))) => {
-                    finish_import(&ui, account_error(kind, "Çalma listeleri alınamadı."));
+                    let text = account_error(kind, "Çalma listeleri alınamadı.");
+                    finish_import(&ui, &format!("{text}{resume}"));
                 }
-                Some(Err(None)) => finish_import(&ui, "Aktarım kaydedilemedi. Tekrar dene."),
-                None => finish_import(&ui, "Aktarım iptal edildi."),
+                Some(Err(None)) => {
+                    finish_import(&ui, "Aktarım kaydedilemedi. Tekrar dene.");
+                }
+                None => finish_import(&ui, &format!("Aktarım iptal edildi.{resume}")),
             }
         });
     });
@@ -611,20 +739,6 @@ fn finish_import(ui: &AppWindow, message: &str) {
     let dialog = ui.global::<AccountLibraryState>();
     dialog.set_message(message.into());
     dialog.set_phase(AccountLibraryPhase::Idle);
-}
-
-async fn save_profile(
-    store: &Sender<StoreJob>,
-    liked: Option<Fetched>,
-    lists: ListsFetch,
-) -> Result<profile_sync::Summary, Option<ErrorKind>> {
-    let (done, wait) = oneshot::channel();
-    store
-        .send(Box::new(move |st| {
-            let _ = done.send(profile_sync::apply(st, liked.as_ref(), &lists).ok());
-        }))
-        .map_err(|_| None)?;
-    wait.await.ok().flatten().ok_or(None)
 }
 
 fn account_error(kind: ErrorKind, fallback: &'static str) -> &'static str {

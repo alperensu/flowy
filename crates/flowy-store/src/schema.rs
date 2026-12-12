@@ -176,6 +176,21 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX yt_playlist_map_playlist ON yt_playlist_map(playlist_id);
     ",
+    // 6: YouTube profile transfer progress. `yt_imported_likes`: likes the transfer has
+    // handled, so one the user removed locally is not brought back. `yt_import_done`:
+    // playlists completed by a transfer that has not finished cleanly yet, so the next run
+    // continues with the rest.
+    "
+    CREATE TABLE yt_imported_likes (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        PRIMARY KEY (provider, id)
+    );
+    CREATE TABLE yt_import_done (
+        yt_id TEXT PRIMARY KEY,
+        done_at INTEGER NOT NULL
+    );
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

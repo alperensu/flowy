@@ -135,12 +135,7 @@ impl Store {
 
     pub fn create_playlist(&self, name: &str, folder: Option<i64>) -> anyhow::Result<i64> {
         let now = self.now();
-        let conn = self.conn();
-        conn.execute(
-            "INSERT INTO playlists (name, folder, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![name, folder, now],
-        )?;
-        Ok(conn.last_insert_rowid())
+        create_playlist_in(&self.conn(), name, folder, now)
     }
 
     pub fn rename_playlist(&self, id: i64, name: &str) -> anyhow::Result<()> {
@@ -178,48 +173,7 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let exists: Option<i64> = tx
-            .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        if exists.is_none() {
-            bail!("liste bulunamadı: {id}");
-        }
-        let min_start: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        let key = playlist_next_position_key(id);
-        let start = tx
-            .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
-                r.get::<_, String>(0)
-            })
-            .optional()?
-            .and_then(|value| value.parse::<i64>().ok())
-            .unwrap_or(0)
-            .max(min_start);
-        let next = start
-            .checked_add(i64::try_from(tracks.len())?)
-            .context("liste konumu sınırı aşıldı")?;
-        for (offset, t) in tracks.iter().enumerate() {
-            let pos = start + offset as i64;
-            tx.execute(
-                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
-            )?;
-        }
-        tx.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, next.to_string()],
-        )?;
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
-            params![now, id],
-        )?;
+        add_to_playlist_in(&tx, id, tracks, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -455,4 +409,70 @@ impl Store {
         }
         Ok(out)
     }
+}
+
+/// Inserts a playlist row on `conn` (a plain connection or an open transaction).
+pub(crate) fn create_playlist_in(
+    conn: &rusqlite::Connection,
+    name: &str,
+    folder: Option<i64>,
+    now: i64,
+) -> anyhow::Result<i64> {
+    conn.execute(
+        "INSERT INTO playlists (name, folder, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+        params![name, folder, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Appends `tracks` to playlist `id` inside the caller's transaction.
+pub(crate) fn add_to_playlist_in(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    tracks: &[Track],
+    now: i64,
+) -> anyhow::Result<()> {
+    let exists: Option<i64> = tx
+        .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if exists.is_none() {
+        bail!("liste bulunamadı: {id}");
+    }
+    let min_start: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let key = playlist_next_position_key(id);
+    let start = tx
+        .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(min_start);
+    let next = start
+        .checked_add(i64::try_from(tracks.len())?)
+        .context("liste konumu sınırı aşıldı")?;
+    for (offset, t) in tracks.iter().enumerate() {
+        let pos = start + offset as i64;
+        tx.execute(
+            "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, next.to_string()],
+    )?;
+    tx.execute(
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+        params![now, id],
+    )?;
+    Ok(())
 }

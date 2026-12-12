@@ -19,6 +19,8 @@ pub enum ErrorKind {
 pub struct ProviderError {
     pub kind: ErrorKind,
     pub message: String,
+    /// How long the server asked to wait (`Retry-After`) when `kind` is `RateLimited`.
+    pub retry_after: Option<std::time::Duration>,
 }
 
 impl ProviderError {
@@ -26,7 +28,14 @@ impl ProviderError {
         Self {
             kind,
             message: message.into(),
+            retry_after: None,
         }
+    }
+
+    /// Adds the server's `Retry-After` wait.
+    pub fn with_retry_after(mut self, after: Option<std::time::Duration>) -> Self {
+        self.retry_after = after;
+        self
     }
 }
 

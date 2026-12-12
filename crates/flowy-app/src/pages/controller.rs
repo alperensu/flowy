@@ -1393,6 +1393,17 @@ impl PagesCtl {
         });
     }
 
+    /// A profile transfer wrote likes and playlists straight into the store: refresh the
+    /// lists, the sidebar and the heart of what is playing (the core re-reads it).
+    pub(super) fn after_profile_import(&mut self) {
+        self.load_liked();
+        self.send(AppCommand::RefreshLiked);
+        if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
+            self.reload_detail();
+        }
+        self.reload_library_and_sidebar();
+    }
+
     pub(super) fn reload_library_and_sidebar(&mut self) {
         if self.route.0 == Page::Library {
             let id = self.route.1.clone();

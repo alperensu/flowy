@@ -45,6 +45,9 @@ pub enum AppCommand {
     SetNormalize(bool),
     StartRadio(Track),
     ToggleLike(Track),
+    /// The likes in the store changed behind the controller's back (a profile transfer):
+    /// re-reads the playing track's like state and announces it.
+    RefreshLiked,
     SetPrivateSession(bool),
     /// Arms (or with `None` cancels) the sleep timer. The last 10–30 s (see
     /// `SetSleepFadeSecs`) fade out before playback pauses; cancelling restores the volume.

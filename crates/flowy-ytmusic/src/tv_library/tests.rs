@@ -747,3 +747,60 @@ fn diagnostic_only_collects_allowlisted_shape_names() {
     );
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["tileRenderer"]);
 }
+
+#[tokio::test]
+async fn rate_limited_continuation_page_is_retried_not_cut() {
+    let calls = Cell::new(0u32);
+    let full = collect_playlist(
+        &first_page(),
+        "LM",
+        100,
+        deadline(),
+        |_| {
+            calls.set(calls.get() + 1);
+            let n = calls.get();
+            async move {
+                if n <= 2 {
+                    Err(ProviderError::new(ErrorKind::RateLimited, "429"))
+                } else {
+                    Ok(last_page())
+                }
+            }
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.get(), 3);
+    assert!(full.complete);
+    assert_eq!(full.playlist.tracks.len(), 3);
+
+    // Rate limits that never end: the partial list is kept and marked incomplete.
+    let calls = Cell::new(0u32);
+    let cut = collect_playlist(
+        &first_page(),
+        "LM",
+        100,
+        deadline(),
+        |_| {
+            calls.set(calls.get() + 1);
+            async { Err(ProviderError::new(ErrorKind::RateLimited, "429")) }
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.get(), PAGE_RATE_RETRIES + 1);
+    assert!(!cut.complete);
+    assert_eq!(cut.playlist.tracks.len(), 1);
+}
+
+#[test]
+fn rate_wait_doubles_and_respects_retry_after() {
+    assert!(rate_wait(1, None) <= rate_wait(3, None));
+    assert_eq!(
+        rate_wait(1, Some(Duration::from_secs(7))),
+        Duration::from_secs(7)
+    );
+    assert!(rate_wait(1, Some(Duration::from_secs(3600))) <= Duration::from_secs(60));
+}
