@@ -129,6 +129,22 @@ impl Store {
         Ok(added)
     }
 
+    /// Removes the given tracks from the liked list in one transaction: all or none.
+    pub fn unlike_many(&self, tracks: &[Track]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for t in tracks {
+            tx.execute(
+                "DELETE FROM liked WHERE provider = ?1 AND id = ?2",
+                params![t.provider, t.id],
+            )?;
+        }
+        tx.commit()?;
+        drop(conn);
+        self.invalidate_taste();
+        Ok(())
+    }
+
     pub fn unlike(&self, provider: &str, id: &str) -> anyhow::Result<()> {
         self.conn().execute(
             "DELETE FROM liked WHERE provider = ?1 AND id = ?2",

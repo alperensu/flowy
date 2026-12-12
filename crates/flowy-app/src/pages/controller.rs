@@ -137,6 +137,11 @@ enum DialogCtx {
     ResetSettings,
     CounterConsent,
     DeleteDownloads,
+    /// Büyük sürükle-bırak eklemesi onayı (`drag_ctl.rs`).
+    BigAdd {
+        add: drag_ctl::Add,
+        tracks: Vec<Track>,
+    },
 }
 
 struct LocalPlaylistView {
@@ -3876,6 +3881,11 @@ impl PagesCtl {
                 self.delete_all_downloads();
                 return;
             }
+            DialogCtx::BigAdd { add, tracks } => {
+                self.dialog_close();
+                self.apply_add_confirmed(add, tracks);
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -3908,6 +3918,7 @@ impl PagesCtl {
                 | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
                 | DialogCtx::DeleteDownloads
+                | DialogCtx::BigAdd { .. }
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {

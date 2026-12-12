@@ -7,7 +7,7 @@ use flowy_core::{AppCommand, CollectionKind, track_key};
 use flowy_plugin_api::{MetadataProvider, Track};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::{PagesCtl, post_pages, toast, toast_owned, with_pages};
+use super::{DialogCtx, PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
 use crate::drag::{added_text, is_noop, moved_order, undo_order};
 use crate::meta::guarded;
@@ -40,7 +40,7 @@ pub(super) enum DragPayload {
 }
 
 /// Bırakmanın ne yapacağı.
-enum Add {
+pub(super) enum Add {
     Playlist(i64, String),
     Liked,
     Queue,
@@ -424,7 +424,34 @@ impl PagesCtl {
         }
     }
 
+    /// Bu sayıdan fazla şarkı tek bırakmayla eklenecekse önce onay istenir (yanlışlıkla
+    /// bırakılan koleksiyon kuyruğu, listeyi ya da arayüzü şişirmesin).
+    pub(super) const BIG_ADD: usize = 500;
+
     fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
+        if tracks.len() > Self::BIG_ADD {
+            let what = match &add {
+                Add::Queue => "sıranın sonuna eklenecek".to_string(),
+                Add::Player => "sıradakiler olarak eklenecek".to_string(),
+                Add::Playlist(_, name) => format!("“{name}” listesine eklenecek"),
+                Add::Liked => "beğenilenlere eklenecek".to_string(),
+            };
+            let body = format!("{} şarkı {what}. Devam edilsin mi?", tracks.len());
+            self.open_dialog(
+                DialogCtx::BigAdd { add, tracks },
+                "Çok sayıda şarkı",
+                &body,
+                false,
+                "",
+                "Ekle",
+                false,
+            );
+            return;
+        }
+        self.apply_add_confirmed(add, tracks);
+    }
+
+    pub(super) fn apply_add_confirmed(&mut self, add: Add, tracks: Vec<Track>) {
         if tracks.is_empty() {
             toast("Eklenecek şarkı yok");
             return;
@@ -432,16 +459,12 @@ impl PagesCtl {
         let n = tracks.len();
         match add {
             Add::Queue => {
-                for t in tracks {
-                    self.send(AppCommand::AddLast(t));
-                }
+                // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
+                self.send(AppCommand::AddLastMany(tracks));
                 toast_owned(format!("{n} şarkı sıraya eklendi"));
             }
             Add::Player => {
-                // Her biri en öne girer: sıra korunsun diye sondan başlanır.
-                for t in tracks.into_iter().rev() {
-                    self.send(AppCommand::AddNext(t));
-                }
+                self.send(AppCommand::AddNextMany(tracks));
                 toast_owned(format!("{n} şarkı sıradaki olarak eklendi"));
             }
             Add::Playlist(id, name) => {
@@ -493,8 +516,9 @@ impl PagesCtl {
                             sh.show_undo_toast(&text, move || {
                                 post_pages(move |p| {
                                     p.store(move |st| {
-                                        for t in &liked {
-                                            let _ = st.unlike(&t.provider, &t.id);
+                                        if let Err(e) = st.unlike_many(&liked) {
+                                            warn(format!("beğeni geri alınamadı: {e:#}"));
+                                            toast("Beğeni geri alınamadı");
                                         }
                                         post_pages(|p| p.likes_changed());
                                     });

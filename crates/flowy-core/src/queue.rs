@@ -230,6 +230,30 @@ impl Queue {
         self.manual.push_back((id, t));
     }
 
+    /// `tracks` go to the front of the manual part, in the given order (one revision bump).
+    pub fn add_next_many(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        for t in tracks.into_iter().rev() {
+            let id = self.fresh_id();
+            self.manual.push_front((id, t));
+        }
+    }
+
+    /// `tracks` go to the end of the manual part, in the given order (one revision bump).
+    pub fn add_last_many(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        for t in tracks {
+            let id = self.fresh_id();
+            self.manual.push_back((id, t));
+        }
+    }
+
     fn pos_of(&self, idx: usize) -> Option<usize> {
         self.order.iter().position(|&i| i == idx)
     }

@@ -68,6 +68,27 @@ fn group_move_gathers_the_block_even_when_the_grabbed_row_keeps_its_index() {
 }
 
 #[test]
+fn batch_adds_keep_order_and_bump_the_revision_once() {
+    let mut q = Queue::new();
+    ctx(&mut q, 3, 0);
+    q.add_last(track("m0"));
+    let rev = q.revision();
+    q.add_last_many(vec![track("l1"), track("l2")]);
+    assert_eq!(q.revision(), rev + 1);
+    let rev = q.revision();
+    q.add_next_many(vec![track("n1"), track("n2")]);
+    assert_eq!(q.revision(), rev + 1);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["n1", "n2", "m0", "l1", "l2", "t1", "t2"]
+    );
+    let rev = q.revision();
+    q.add_last_many(vec![]);
+    q.add_next_many(vec![]);
+    assert_eq!(q.revision(), rev);
+}
+
+#[test]
 fn repeat_one_returns_the_same_track() {
     let mut q = Queue::new();
     ctx(&mut q, 3, 0);

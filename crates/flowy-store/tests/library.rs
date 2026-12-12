@@ -34,6 +34,10 @@ fn like_new_returns_only_what_this_call_added() {
     assert!(s.like_new(&[track("b"), track("c")]).unwrap().is_empty());
     let liked: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
     assert_eq!(liked, ["c", "b", "a"]);
+    // Undo removes exactly what was added, in one go.
+    s.unlike_many(&[track("b"), track("c")]).unwrap();
+    let liked: Vec<_> = s.liked().unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(liked, ["a"]);
 }
 
 #[test]

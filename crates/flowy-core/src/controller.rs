@@ -803,6 +803,18 @@ impl Controller {
                 self.queue.add_last(t);
                 self.queue_mutated();
             }
+            AppCommand::AddNextMany(tracks) => {
+                if !tracks.is_empty() {
+                    self.queue.add_next_many(tracks);
+                    self.queue_mutated();
+                }
+            }
+            AppCommand::AddLastMany(tracks) => {
+                if !tracks.is_empty() {
+                    self.queue.add_last_many(tracks);
+                    self.queue_mutated();
+                }
+            }
             AppCommand::Next => {
                 self.finish_listen(EndedReason::Skipped);
                 self.skips = 0;
