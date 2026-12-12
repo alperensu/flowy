@@ -34,15 +34,15 @@ pub const POLITICAL: &[&str] = &[
     "hizbullah",
     "ulkucu",
     "ulku ocaklari",
-    // Liderler
-    "erdogan",
+    // Liderler. Yaygın soyadları yalnız tam adla: "Ayaz Erdoğan" gibi sanatçılar geçer.
+    "tayyip",
     "kilicdaroglu",
-    "bahceli",
+    "devlet bahceli",
     "ocalan",
     "serok apo",
-    "imamoglu",
-    "demirtas",
-    "aksener",
+    "ekrem imamoglu",
+    "selahattin demirtas",
+    "meral aksener",
     // Slogan, seçim ve propaganda
     "secim sarkisi",
     "secim muzigi",
@@ -67,21 +67,45 @@ pub const SPORTS: &[&str] = &[
     "ultras",
     "ultraslan",
     "kulup marsi",
-    "galatasaray",
-    "fenerbahce",
-    "besiktas",
     "trabzonspor",
     "amedspor",
     "bursaspor",
-    "goztepe",
-    "karsiyaka",
     "ankaragucu",
-    "basaksehir",
     "kocaelispor",
     "samsunspor",
     "sakaryaspor",
     "eskisehirspor",
     "adana demirspor",
+];
+
+/// Aynı zamanda semt ya da mekân adı olan kulüpler ("Canlı Kayıtlar Beşiktaş 2019" bir
+/// konser kaydı): yalnız aynı metinde [`CLUB_CONTEXT`] sözcüklerinden biri de varsa sayılır.
+pub const CLUB_PLACES: &[&str] = &[
+    "galatasaray",
+    "fenerbahce",
+    "besiktas",
+    "goztepe",
+    "karsiyaka",
+    "basaksehir",
+];
+
+/// Semt adını kulüp olarak okutan sözcükler.
+pub const CLUB_CONTEXT: &[&str] = &[
+    "marsi",
+    "marslari",
+    "bestesi",
+    "besteleri",
+    "taraftar",
+    "taraftari",
+    "taraftarlari",
+    "tribun",
+    "sampiyon",
+    "sampiyonluk",
+    "sampiyonluk sarkisi",
+    "sk",
+    "jk",
+    "fk",
+    "forza",
 ];
 
 /// Müzik diye etiketlenmiş dini-siyasi vaaz ve sohbetler.
@@ -175,7 +199,8 @@ pub fn classify_text(s: &str) -> Option<Reason> {
     }
     let any = |list: &[&str]| list.iter().any(|p| has_phrase(&t, p));
     // Kulüp marşı önce: "marşı" siyasi listede de var.
-    if any(SPORTS) || has_club_token(&t) {
+    let club_place = any(CLUB_PLACES) && any(CLUB_CONTEXT);
+    if any(SPORTS) || club_place || has_club_token(&t) {
         Some(Reason::Sports)
     } else if any(POLITICAL) {
         Some(Reason::Political)
@@ -246,6 +271,9 @@ mod tests {
             ("Sivasspor", Reason::Sports),
             ("Fenerbahçe Taraftar Şarkısı", Reason::Sports),
             ("Erdoğan Seçim Şarkısı", Reason::Political),
+            ("Recep Tayyip Erdoğan Şarkısı", Reason::Political),
+            ("Beşiktaş Marşı", Reason::Sports),
+            ("Karşıyaka Şampiyonluk Şarkısı", Reason::Sports),
             ("Bijî Serok Apo", Reason::Political),
             ("Şehîd Namirin", Reason::Political),
             ("Ülkücü Marşı", Reason::Political),
@@ -279,6 +307,10 @@ mod tests {
             "Kapalıçarşı",
             "Sohbet",
             "Blok3 - Kırgınım",
+            // Canlı ana sayfa denemesinde yanlış yakalananlar: soyadı ve konser mekânı.
+            "Ayaz Erdoğan",
+            "Canlı Kayıtlar Beşiktaş 2019",
+            "Galatasaray Lisesi Mezunlar Korosu",
         ] {
             assert_eq!(classify_text(s), None, "{s}");
         }
