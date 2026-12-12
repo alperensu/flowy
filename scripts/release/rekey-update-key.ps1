@@ -5,9 +5,10 @@
   Parola yerel Bitwarden'dan (bw serve, 127.0.0.1:8087) alınır:
   "Beyin · Flowy · Güncelleme imza anahtarı" kaydının parola alanı (en az 20 karakter).
   Parola yalnız flowy-sign alt sürecine FLOWY_UPDATE_KEY_NEW_PASSWORD olarak verilir.
-  flowy-sign rekey anahtar çiftini değiştirmez: yeni dosyayı parolayla geri yükler,
-  depodaki açık anahtarla imza + doğrulama dener, ancak sonra eski dosyayı sıfırlayıp
-  yerine koyar. Şifresiz kopya (.bak) bırakılmaz. Ayrıntı: docs/release.md.
+  flowy-sign rekey anahtar çiftini değiştirmez. Sıra: şifreli kopya yazılıp denenir,
+  eski dosya <ad>.old olur, şifreli dosya yerine konur ve diskten yeniden denenir;
+  ancak sonra .old sıfırlanıp silinir. Bir adım başarısız olursa eski anahtar geri
+  konur. Ayrıntı: docs/release.md.
 #>
 [CmdletBinding()]
 param(
@@ -28,7 +29,7 @@ $exe = Build-FlowySign $repo
 $password = Get-BitwardenPassword $BitwardenUrl
 $code = Invoke-FlowySign $exe @('rekey', '--secret-key', $SecretKeyPath, '--public-key', $PublicKeyPath) $password $script:NewPasswordEnv
 $password = $null
-if ($code -ne 0) { throw "Anahtar şifrelenemedi (flowy-sign çıkış kodu $code); eski anahtar değişmedi." }
+if ($code -ne 0) { throw "Anahtar şifrelenemedi (flowy-sign çıkış kodu $code). Anahtarın durumu ve dosya yolları yukarıdaki iletide." }
 if (Test-UnencryptedSecretKey $SecretKeyPath) { throw "Anahtar hâlâ şifresiz görünüyor: $SecretKeyPath" }
 Write-Host ""
 Write-Host "Tamam. Şimdi şifreli anahtar dosyasını da aynı Bitwarden kaydına ek olarak yükleyin (docs/release.md)."

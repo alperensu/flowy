@@ -79,11 +79,15 @@ Güncellemeler minisign (Ed25519) ile imzalanır. Açık anahtar `crates/flowy-u
   1. Bitwarden'da yukarıdaki kaydı oluşturun; parola alanına en az 20 karakterlik rastgele bir parola koyun.
   2. Kasanın kilidini açın ve `bw serve --hostname 127.0.0.1` çalıştırın.
   3. `powershell -ExecutionPolicy Bypass -File scripts\release\rekey-update-key.ps1` çalıştırın. Betik parolayı Bitwarden'dan alır ve yalnız alt sürece `FLOWY_UPDATE_KEY_NEW_PASSWORD` olarak verir. `flowy-sign rekey` şu sırayla çalışır:
-     - anahtarı şifreleyip aynı klasörde geçici bir dosyaya yazar;
-     - geçici dosyayı parolayla geri yükler ve depodaki **değişmemiş** açık anahtarla imza + doğrulama dener;
-     - ancak bu geçerse eski şifresiz dosyanın içeriğini sıfırlarla ezer ve şifreli dosyayı onun yerine koyar.
+     1. Anahtarı şifreleyip aynı klasörde geçici bir dosyaya yazar. Dosyayı parolayla geri yükler ve depodaki **değişmemiş** açık anahtarla imza + doğrulama dener.
+     2. Eski şifresiz dosyayı `flowy-update.key.old` adına taşır.
+     3. Şifreli dosyayı `flowy-update.key` yerine koyar. Bu başarısız olursa şifreli geçici dosya silinmez (`.rekey-*.tmp`) ve `.old` geri yerine konur.
+     4. Yerine konan dosyayı diskten parolayla yeniden yükler ve imza + doğrulamayı tekrarlar. Başarısız olursa yeni dosya `flowy-update.key.rekey-failed` adına taşınır ve `.old` geri konur.
+     5. Ancak bundan sonra `.old` dosyasını sıfırlarla ezip siler.
 
-     Şifresiz yedek (`.bak`) bırakılmaz. SSD ve günlüklü dosya sistemlerinde sıfırlama en iyi çaba düzeyindedir. Bir adım başarısız olursa eski anahtar değişmeden kalır.
+     Şifresiz yedek (`.bak`) bırakılmaz. SSD ve günlüklü dosya sistemlerinde sıfırlama en iyi çaba düzeyindedir.
+
+     Hata iletisi anahtarın nerede olduğunu açıkça söyler. Önceki bir denemeden kalan `.old` dosyası varsa betik başlamaz. O dosyada şifresiz anahtar olabilir; elle inceleyin.
   4. Şifreli `flowy-update.key` dosyasını aynı Bitwarden kaydına **ek** olarak yükleyin.
   5. Bir sonraki `build-release.ps1` çalıştırmasında imzanın Bitwarden'dan alınan parolayla atıldığını görün.
 - **Yedek:** parola ve şifreli anahtar dosyası aynı Bitwarden kaydında durur. İkisinden biri kaybolursa kurulu sürümler bir daha otomatik güncellenemez. Anahtar dosyasını depoya, sohbete, sorun kaydına ya da bulut klasörüne koymayın.

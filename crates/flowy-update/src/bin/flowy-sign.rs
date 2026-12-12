@@ -21,9 +21,11 @@
 //! `rekey` encrypts an existing *unencrypted* secret key in place with the
 //! password in `FLOWY_UPDATE_KEY_NEW_PASSWORD` (at least 20 characters). The
 //! key pair is unchanged: the result is loaded back with that password and a
-//! sign + verify roundtrip against the public key must pass before the
-//! original is replaced. The unencrypted file is overwritten with zeros, then
-//! replaced (best effort on SSD/journaled file systems); no `.bak` is kept.
+//! sign + verify roundtrip against the public key must pass. The original is
+//! moved to `<name>.old`, the encrypted key is put in place and reloaded from
+//! disk; only then is `.old` overwritten with zeros and deleted (best effort
+//! on SSD/journaled file systems). Any failure restores the original; no
+//! `.bak` is kept. See `rekey_inner` for the exact order.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -251,17 +253,93 @@ fn rekey(a: &Args) -> Res<()> {
     Ok(())
 }
 
+/// Test-only fault injection for [`rekey_inner`].
+#[derive(Default, Clone, Copy)]
+struct RekeyFaults {
+    /// Step 2 fails as if the temp file could not be moved into place.
+    persist: bool,
+    /// Step 3 fails as if the installed file could not be reloaded.
+    reload: bool,
+}
+
 /// Encrypts the unencrypted key at `sk_path` with `password`; see the module
-/// docs. On any error before the final rename the original is untouched.
+/// docs.
 fn rekey_with(sk_path: &Path, pk_path: &Path, password: &str) -> Res<()> {
+    rekey_inner(sk_path, pk_path, password, RekeyFaults::default())
+}
+
+/// `<sk_path>.old`: the original while the encrypted key is put in place.
+fn old_path(sk_path: &Path) -> PathBuf {
+    let mut name = sk_path.as_os_str().to_owned();
+    name.push(".old");
+    PathBuf::from(name)
+}
+
+/// Loads `path` with `password`, signs a probe and verifies it with the
+/// public key in `pk_path`. `sign(Some(&pk), ..)` also checks the key ids.
+fn check_encrypted(path: &Path, pk_path: &Path, password: &str) -> Res<()> {
+    let pk = PublicKeyBox::from_string(&load_public(pk_path)?)
+        .and_then(|b| b.into_public_key())
+        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let sk = SecretKeyBox::from_string(&text)
+        .and_then(|b| SecretKey::from_box(b, Some(password.to_owned())))
+        .map_err(|e| format!("şifreli anahtar geri yüklenemedi: {e}"))?;
+    let probe = b"flowy rekey roundtrip";
+    let sig = minisign::sign(Some(&pk), &sk, &probe[..], Some("rekey"), None)
+        .map_err(|e| format!("deneme imzası atılamadı: {e}"))?;
+    let vpk = minisign_verify::PublicKey::decode(load_public(pk_path)?.trim())
+        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    let vsig = minisign_verify::Signature::decode(&sig.to_string())
+        .map_err(|e| format!("deneme imzası okunamadı: {e}"))?;
+    vpk.verify(probe, &vsig, false)
+        .map_err(|e| format!("deneme imzası doğrulanamadı: {e}"))
+}
+
+/// Overwrites `path` with zeros, then deletes it.
+fn zero_and_remove(path: &Path) -> std::io::Result<()> {
+    let len = fs::metadata(path)?.len() as usize;
+    let mut f = OpenOptions::new().write(true).open(path)?;
+    f.write_all(&vec![0u8; len])?;
+    f.sync_all()?;
+    drop(f);
+    fs::remove_file(path)
+}
+
+/// Puts `.old` back at `sk_path` after a failed step; describes the outcome.
+fn restore_old(old: &Path, sk_path: &Path) -> String {
+    match fs::rename(old, sk_path) {
+        Ok(()) => "eski şifresiz anahtar geri yerine kondu".into(),
+        Err(e) => format!(
+            "eski anahtar geri konamadı ({e}); ŞİFRESİZ anahtar şu dosyada: {}; elle {} adına taşıyın",
+            old.display(),
+            sk_path.display()
+        ),
+    }
+}
+
+/// Order (no step loses the key):
+/// 1. write + check the encrypted key in a temp file next to `sk_path`;
+/// 2. rename the original to `<name>.old`;
+/// 3. move the temp file to `sk_path` (on failure the temp file is kept and
+///    `.old` is restored);
+/// 4. reload `sk_path` from disk with the password + sign/verify (on failure
+///    the new file is moved to `<name>.rekey-failed` and `.old` restored);
+/// 5. only then zero and delete `.old`.
+fn rekey_inner(sk_path: &Path, pk_path: &Path, password: &str, faults: RekeyFaults) -> Res<()> {
     if password.trim().is_empty() || password.chars().count() < MIN_NEW_PASSWORD_CHARS {
         return Err(format!(
             "{NEW_PASSWORD_ENV} en az {MIN_NEW_PASSWORD_CHARS} karakter olmalı"
         ));
     }
-    let pk = PublicKeyBox::from_string(&load_public(pk_path)?)
-        .and_then(|b| b.into_public_key())
-        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
+    load_public(pk_path)?;
+    let old = old_path(sk_path);
+    if fs::symlink_metadata(&old).is_ok() {
+        return Err(format!(
+            "{} zaten var (önceki yarım kalmış rekey?); elle inceleyin, içinde şifresiz anahtar olabilir",
+            old.display()
+        ));
+    }
     let text = fs::read_to_string(sk_path).map_err(|e| format!("{}: {e}", sk_path.display()))?;
     let plain = SecretKeyBox::from_string(&text)
         .and_then(SecretKey::from_unencrypted_box)
@@ -282,6 +360,7 @@ fn rekey_with(sk_path: &Path, pk_path: &Path, password: &str) -> Res<()> {
         .to_box(Some(SECRET_KEY_COMMENT))
         .map_err(|e| e.to_string())?;
 
+    // 1. Encrypted key in a temp file in the same dir (same ACL), checked.
     let dir = sk_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -294,41 +373,65 @@ fn rekey_with(sk_path: &Path, pk_path: &Path, password: &str) -> Res<()> {
     tmp.write_all(&sk_box.to_bytes())
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|e| format!("geçici dosya yazılamadı: {e}"))?;
+    check_encrypted(tmp.path(), pk_path, password)?;
 
-    // Roundtrip: load the new file with the password, sign, verify with the
-    // unchanged public key. `sign(Some(&pk), ..)` also checks the key ids.
-    let written = fs::read_to_string(tmp.path()).map_err(|e| e.to_string())?;
-    let reloaded = SecretKeyBox::from_string(&written)
-        .and_then(|b| SecretKey::from_box(b, Some(password.to_owned())))
-        .map_err(|e| format!("şifreli anahtar geri yüklenemedi: {e}"))?;
-    let probe = b"flowy rekey roundtrip";
-    let sig = minisign::sign(Some(&pk), &reloaded, &probe[..], Some("rekey"), None)
-        .map_err(|e| format!("deneme imzası atılamadı: {e}"))?;
-    let vpk = minisign_verify::PublicKey::decode(load_public(pk_path)?.trim())
-        .map_err(|e| format!("açık anahtar okunamadı: {e}"))?;
-    let vsig = minisign_verify::Signature::decode(&sig.to_string())
-        .map_err(|e| format!("deneme imzası okunamadı: {e}"))?;
-    vpk.verify(probe, &vsig, false)
-        .map_err(|e| format!("deneme imzası doğrulanamadı: {e}"))?;
+    // 2. Original aside. Until here nothing changed (the temp is dropped).
+    fs::rename(sk_path, &old).map_err(|e| format!("eski anahtar taşınamadı: {e}"))?;
 
-    // Zero the unencrypted file, then replace it with the encrypted one.
-    let len = fs::metadata(sk_path).map_err(|e| e.to_string())?.len() as usize;
-    OpenOptions::new()
-        .write(true)
-        .open(sk_path)
-        .and_then(|mut f| {
-            f.write_all(&vec![0u8; len])?;
-            f.sync_all()
+    // 3. Encrypted key into place; never delete the temp on failure.
+    let persisted = if faults.persist {
+        Err((
+            tmp.keep().map(|(_, p)| p).ok(),
+            "deneme hatası (persist)".to_string(),
+        ))
+    } else {
+        tmp.persist(sk_path).map(drop).map_err(|e| {
+            let msg = e.error.to_string();
+            (e.file.keep().map(|(_, p)| p).ok(), msg)
         })
-        .map_err(|e| format!("eski anahtar sıfırlanamadı: {e}"))?;
-    tmp.persist(sk_path).map_err(|e| {
+    };
+    if let Err((kept, msg)) = persisted {
+        let kept = kept.map_or("(geçici dosya tutulamadı)".into(), |p| {
+            p.display().to_string()
+        });
+        return Err(format!(
+            "şifreli anahtar yerine konamadı: {msg}; şifreli kopya: {kept}; {}",
+            restore_old(&old, sk_path)
+        ));
+    }
+
+    // 4. Reload what is now on disk at the real path.
+    let check_pw = if faults.reload {
+        "deneme-hatası-yanlış-parola-xx"
+    } else {
+        password
+    };
+    if let Err(e) = check_encrypted(sk_path, pk_path, check_pw) {
+        let mut failed = sk_path.as_os_str().to_owned();
+        failed.push(".rekey-failed");
+        let failed = PathBuf::from(failed);
+        let moved = match fs::rename(sk_path, &failed) {
+            Ok(()) => format!("şifreli dosya {} adına taşındı", failed.display()),
+            Err(m) => {
+                return Err(format!(
+                    "yeni anahtar doğrulanamadı: {e}; şifreli dosya kenara alınamadı ({m}); ŞİFRESİZ anahtar şu dosyada: {}",
+                    old.display()
+                ));
+            }
+        };
+        return Err(format!(
+            "yeni anahtar doğrulanamadı: {e}; {moved}; {}",
+            restore_old(&old, sk_path)
+        ));
+    }
+
+    // 5. Only now remove the unencrypted original.
+    zero_and_remove(&old).map_err(|e| {
         format!(
-            "şifreli anahtar yerine konamadı ({}): {}",
-            e.file.path().display(),
-            e.error
+            "şifreli anahtar yerinde ve doğrulandı, ama ŞİFRESİZ eski dosya silinemedi ({e}): {}; elle silin",
+            old.display()
         )
-    })?;
-    Ok(())
+    })
 }
 
 /// Encrypts plaintext `SecretKey::to_bytes` with `password` using minisign's
@@ -491,6 +594,60 @@ mod tests {
         assert!(rekey_with(&sk, &pk, PW).is_err());
         assert_eq!(fs::read(&sk).unwrap(), before);
         assert_eq!(names(dir.path()), ["k.key", "k.pub"]);
+    }
+
+    fn unencrypted_loads(path: &Path) -> bool {
+        SecretKeyBox::from_string(&fs::read_to_string(path).unwrap())
+            .and_then(SecretKey::from_unencrypted_box)
+            .is_ok()
+    }
+
+    #[test]
+    fn rekey_persist_failure_restores_original_and_keeps_encrypted_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), false);
+        let before = fs::read(&sk).unwrap();
+        let faults = RekeyFaults {
+            persist: true,
+            ..Default::default()
+        };
+        let err = rekey_inner(&sk, &pk, PW, faults).unwrap_err();
+        assert!(err.contains("geri yerine kondu"), "{err}");
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert!(unencrypted_loads(&sk));
+        let left = names(dir.path());
+        assert!(!left.iter().any(|n| n.ends_with(".old")), "{left:?}");
+        let kept: Vec<_> = left.iter().filter(|n| n.starts_with(".rekey-")).collect();
+        assert_eq!(kept.len(), 1, "{left:?}");
+        let text = fs::read_to_string(dir.path().join(kept[0])).unwrap();
+        SecretKey::from_box(SecretKeyBox::from_string(&text).unwrap(), Some(PW.into())).unwrap();
+    }
+
+    #[test]
+    fn rekey_reload_failure_restores_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), false);
+        let before = fs::read(&sk).unwrap();
+        let faults = RekeyFaults {
+            reload: true,
+            ..Default::default()
+        };
+        let err = rekey_inner(&sk, &pk, PW, faults).unwrap_err();
+        assert!(err.contains("geri yerine kondu"), "{err}");
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert!(unencrypted_loads(&sk));
+        assert_eq!(names(dir.path()), ["k.key", "k.key.rekey-failed", "k.pub"]);
+    }
+
+    #[test]
+    fn rekey_refuses_leftover_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sk, pk) = setup(dir.path(), false);
+        fs::write(dir.path().join("k.key.old"), b"x").unwrap();
+        let before = fs::read(&sk).unwrap();
+        assert!(rekey_with(&sk, &pk, PW).is_err());
+        assert_eq!(fs::read(&sk).unwrap(), before);
+        assert_eq!(fs::read(dir.path().join("k.key.old")).unwrap(), b"x");
     }
 
     #[test]
