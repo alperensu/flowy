@@ -53,6 +53,7 @@ pub(super) fn install(ui: &AppWindow) {
                     p.home_loaded = None;
                     p.invalidate_home_taste();
                     p.statistics.plays.retain(|row| row.0 != id);
+                    toast("Geçmişten kaldırıldı; dinleme istatistikleri değişmez");
                     if p.route.0 != Page::Statistics {
                         return;
                     }

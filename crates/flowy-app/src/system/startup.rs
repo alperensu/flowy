@@ -53,11 +53,23 @@ pub(super) fn enabled() -> bool {
     };
     if let Ok(mut now) = command() {
         now.pop();
-        if now != value {
+        if should_repair(&value, &now) {
             let _ = set(true);
         }
     }
     true
+}
+
+/// Kayıtlı komut yalnız Flowy'nin kendi yürütülebilir adını gösterip başka bir klasöre
+/// işaret ediyorsa yenilenir. Başka bir programı (ya da başka bir adı) gösteren "Flowy" girdisi
+/// sessizce ele geçirilmez.
+fn should_repair(stored: &[u16], now: &[u16]) -> bool {
+    fn file_name(command: &[u16]) -> String {
+        let text = String::from_utf16_lossy(command);
+        let path = text.trim().trim_matches('"');
+        path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+    }
+    stored != now && !file_name(stored).is_empty() && file_name(stored) == file_name(now)
 }
 
 pub(super) fn set(on: bool) -> anyhow::Result<()> {
@@ -83,4 +95,23 @@ pub(super) fn set(on: bool) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_repair;
+
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn only_a_flowy_entry_pointing_elsewhere_is_repaired() {
+        let now = w(r#""C:\Yeni\Flowy.exe""#);
+        assert!(should_repair(&w(r#""C:\Eski\Flowy.exe""#), &now));
+        assert!(should_repair(&w(r#""c:\eski\FLOWY.EXE""#), &now));
+        assert!(!should_repair(&now, &now));
+        assert!(!should_repair(&w(r#""C:\Baska\Program.exe" /x"#), &now));
+        assert!(!should_repair(&w(""), &now));
+    }
 }

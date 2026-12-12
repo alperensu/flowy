@@ -784,8 +784,11 @@ impl Controller {
     }
 
     fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
-        // The clicked row itself is blocked: say so, then continue with the next playable one.
-        if tracks.get(start).is_some_and(|t| self.is_blocked(t)) {
+        // The clicked row itself is blocked: say so, then continue with the next playable one
+        // (not for a radio result: the user clicked nothing).
+        if !matches!(source, QueueSource::Radio)
+            && tracks.get(start).is_some_and(|t| self.is_blocked(t))
+        {
             self.toast("Bu şarkı çalma engeli listesinde; sıradakine geçildi");
         }
         let Some((tracks, start)) = self.playable_context(tracks, start) else {

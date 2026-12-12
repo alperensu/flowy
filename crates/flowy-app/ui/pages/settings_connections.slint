@@ -131,7 +131,7 @@ export component ConnectionsSection inherits VerticalLayout {
     changed on-screen => { ConnectionsState.visibility(self.on-screen); }
 
     // --- Discord ---
-    if !SettingsState.searching: GroupTitle {
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: "Discord";
         min-height: self.preferred-height + 6px;
         vertical-alignment: bottom;
@@ -205,7 +205,7 @@ export component ConnectionsSection inherits VerticalLayout {
     }
 
     // --- ListenBrainz ---
-    if !SettingsState.searching: GroupTitle {
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: "ListenBrainz";
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
@@ -257,7 +257,7 @@ export component ConnectionsSection inherits VerticalLayout {
     }
 
     // --- Last.fm ---
-    if !SettingsState.searching: GroupTitle {
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: "Last.fm";
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
@@ -340,7 +340,7 @@ export component ConnectionsSection inherits VerticalLayout {
     }
 
     // --- Gizli oturum ---
-    if !SettingsState.searching: GroupTitle {
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: "Gizlilik";
         min-height: self.preferred-height + 14px;
         vertical-alignment: bottom;
