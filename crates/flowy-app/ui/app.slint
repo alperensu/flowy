@@ -17,7 +17,7 @@ import { ArtistPage } from "pages/artist.slint";
 import { AlbumPage } from "pages/album.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { NowPlayingPage } from "pages/now_playing.slint";
-import { FullscreenLyrics, LyricsPanel } from "pages/lyrics_panel.slint";
+import { FullscreenLyrics } from "pages/lyrics_panel.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
@@ -564,11 +564,4 @@ export component AppWindow inherits Window {
             }
         }
     }
-}
-
-// Başsız testler ve çevrimdışı çizim için: sözler paneli (başlık, Enstrüman sekmesi) tek başına (üretimde kullanılmaz).
-export component LyricsHarness inherits Window {
-    in property <bool> large;
-    background: Theme.bg;
-    LyricsPanel { large: root.large; }
 }

@@ -300,35 +300,48 @@ export component ChordsView inherits Rectangle {
                 }
             }
 
-            // Çizim satırı: yükseklik çizimin kendi yüksekliğinden gelir. Akor adı solda, sağda aynı
-            // genişlikte boş sütun var; çizim ortada kalır.
-            diagram-row := HorizontalLayout {
+            // Çizim satırı: yükseklik çizimin kendi yüksekliğinden gelir. Geniş panelde akor adı solda,
+            // sağda aynı genişlikte boş sütun var (çizim ortada kalır); dar panelde (en dar söz
+            // sütunu ~239 px) ad çizimin üstüne alınır ve yan sütunlar kalkar.
+            diagram-row := VerticalLayout {
                 alignment: center;
-                spacing: Theme.sp-8;
-                if NowState.chord-has-diagram: VerticalLayout {
-                    width: 48px;
-                    alignment: center;
-                    // Adı perde ızgarasının hizasına oturt (işaret satırı ve alt payı hariç).
-                    padding-top: NowState.chord-instrument == 2 ? 0px : 34px;
-                    padding-bottom: NowState.chord-instrument == 2 ? 0px : 26px;
-                    Text {
-                        text: NowState.chord-name;
-                        font-family: Theme.font-display;
-                        font-size: Theme.fs-20;
-                        font-weight: 700;
-                        color: Theme.text;
-                        horizontal-alignment: right;
-                    }
+                spacing: Theme.sp-4;
+                if NowState.chord-has-diagram && root.width < 340px: Text {
+                    text: NowState.chord-name;
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: center;
                 }
-                if NowState.chord-has-diagram && NowState.chord-instrument != 2: FretDiagram { }
-                if NowState.chord-has-diagram && NowState.chord-instrument == 2: PianoDiagram { }
-                if NowState.chord-has-diagram: Rectangle { width: 48px; }
-                if !NowState.chord-has-diagram: Text {
-                    text: "Bu bölümde akor yok";
-                    font-size: Theme.fs-15;
-                    color: Theme.text-2;
-                    vertical-alignment: center;
-                    min-height: 60px;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: Theme.sp-8;
+                    if NowState.chord-has-diagram && root.width >= 340px: VerticalLayout {
+                        width: 48px;
+                        alignment: center;
+                        // Adı perde ızgarasının hizasına oturt (işaret satırı ve alt payı hariç).
+                        padding-top: NowState.chord-instrument == 2 ? 0px : 34px;
+                        padding-bottom: NowState.chord-instrument == 2 ? 0px : 26px;
+                        Text {
+                            text: NowState.chord-name;
+                            font-family: Theme.font-display;
+                            font-size: Theme.fs-20;
+                            font-weight: 700;
+                            color: Theme.text;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    if NowState.chord-has-diagram && NowState.chord-instrument != 2: FretDiagram { }
+                    if NowState.chord-has-diagram && NowState.chord-instrument == 2: PianoDiagram { }
+                    if NowState.chord-has-diagram && root.width >= 340px: Rectangle { width: 48px; }
+                    if !NowState.chord-has-diagram: Text {
+                        text: "Bu bölümde akor yok";
+                        font-size: Theme.fs-15;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                        min-height: 60px;
+                    }
                 }
             }
 

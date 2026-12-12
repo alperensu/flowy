@@ -4,11 +4,13 @@
 
 use std::rc::Rc;
 
-use flowy_app::{LyricsHarness, NowState};
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
+
+// Test koşumu build.rs'te ayrıca derlenir (üretim ikilisine girmez).
+include!(concat!(env!("OUT_DIR"), "/test_harness.rs"));
 
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 
@@ -100,7 +102,7 @@ fn chord_panel_and_header_do_not_overlap() {
         ("ukulele", 1, &[4, 3, 2, 2], 1),
         ("piyano", 2, &[], 1),
     ];
-    for width in [360u32, 480, 700] {
+    for width in [240u32, 280, 360, 480, 700] {
         window.set_size(PhysicalSize::new(width, 612));
         for (label, inst, frets, base) in diagrams {
             now.set_chord_instrument(inst);
@@ -116,6 +118,7 @@ fn chord_panel_and_header_do_not_overlap() {
                 // Başlık: sekmeler ile tam ekran düğmesi yatayda ayrık, ikisi de pencere içinde.
                 let pills: Vec<_> = find(&ui, "PillButton", true)
                     .into_iter()
+                    .chain(find(&ui, "FullscreenIconButton", true))
                     .filter(|p| {
                         p.accessible_label()
                             .is_some_and(|l| l.starts_with("Tam ekran"))
@@ -183,7 +186,7 @@ fn chord_panel_and_header_do_not_overlap() {
                         "{ctx}: düğme simetrik değil"
                     );
                 }
-                if [360, 700].contains(&width) || inst == 0 {
+                if [240, 280, 360, 700].contains(&width) {
                     render(&window, width, 612, &format!("akor-sonra-{label}-{width}"));
                 }
             }
