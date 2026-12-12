@@ -68,19 +68,39 @@ export component PlayButton inherits Rectangle {
     border-radius: 20px;
     background: !root.enabled ? #f2f1ee40 : (ta.has-hover ? #ffffff : Theme.text);
     animate background { duration: Motion.fast; easing: Motion.ease; }
-    transform-scale: ta.pressed && root.enabled ? 0.92 : (ta.has-hover && root.enabled ? 1.04 : 1.0);
-    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: ta.pressed && root.enabled ? 0.9 : (ta.has-hover && root.enabled ? 1.05 : 1.0);
+    animate transform-scale { duration: Motion.base; easing: Motion.spring; }
     accessible-role: button;
     accessible-label: root.playing ? "Duraklat" : "Oynat";
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
-    Image {
-        source: root.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
-        x: (parent.width - self.width) / 2 + (root.playing ? 0px : 1px);
-        width: 18px;
-        height: 18px;
-        colorize: Theme.bg;
+    // Oynat ↔ duraklat biçim dönüşümü: iki çubuk, üçgenin iki yarısına akar (t: 0 duraklat,
+    // 1 oynat); geçişte hafif dönüş. Hareket kapalıyken anında değişir.
+    property <float> t: root.playing ? 0 : 1;
+    animate t { duration: Motion.base; easing: Motion.spring; }
+    // Basınca yaylanma: bırakınca hafifçe taşar (kısa, sıçramasız).
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        fill: Theme.bg;
+        // Üçgenin görsel merkezi biraz sağda.
+        x: (parent.width - self.width) / 2 + 1.5px * root.t;
+        transform-rotation: (1 - abs(root.t * 2 - 1)) * 30deg;
+        // Sol çubuk → üçgenin sol yarısı.
+        MoveTo { x: 2 + 0.5 * root.t; y: 1; }
+        LineTo { x: 6 + 2 * root.t; y: 1 + 3.2 * root.t; }
+        LineTo { x: 6 + 2 * root.t; y: 15 - 3.2 * root.t; }
+        LineTo { x: 2 + 0.5 * root.t; y: 15; }
+        Close { }
+        // Sağ çubuk → üçgenin sağ yarısı.
+        MoveTo { x: 10 - 2 * root.t; y: 1 + 3.2 * root.t; }
+        LineTo { x: 14 + 0.5 * root.t; y: 1 + 6.9 * root.t; }
+        LineTo { x: 14 + 0.5 * root.t; y: 15 - 6.9 * root.t; }
+        LineTo { x: 10 - 2 * root.t; y: 15 - 3.2 * root.t; }
+        Close { }
     }
 
     ta := TouchArea {

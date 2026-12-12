@@ -152,6 +152,17 @@ export component EmptyState inherits VerticalLayout {
             height: 56px;
             border-radius: 28px;
             background: #ffffff0d;
+            // Hafif nefes: yalnız ortam hareketi açıkken (Dengeli ve üstü) saat okunur.
+            property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
+            transform-scale: 1 + 0.045 * (self.breath - 0.5) * 2;
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                border-radius: parent.border-radius;
+                border-width: 1px;
+                border-color: root.brand ? Theme.accent : Theme.text-3;
+                opacity: Motion.ambient ? 0.08 + 0.18 * parent.breath : 0;
+            }
             Image {
                 source: root.icon;
                 width: root.brand ? 28px : 24px;
@@ -282,7 +293,8 @@ export component DetailSkeleton inherits VerticalLayout {
 
 // Ortak parıltı zamanlaması (tüm iskelet kartlar aynı fazda).
 global Shimmer {
-    out property <float> t: mod(animation-tick() / 1400ms, 1.0);
+    // Hareket kapalıyken animasyon saati okunmaz (sürekli yeniden çizim yok).
+    out property <float> t: Motion.level > 0 ? mod(animation-tick() / 1400ms, 1.0) : 0.3;
 }
 
 // Kapağı tembel yüklenen kart: görünür alana (+ bir ekran tampon) girince küçük resmini ister.
@@ -294,6 +306,7 @@ export component ArtCard inherits Card {
     title: root.item.title;
     subtitle: root.item.subtitle;
     round-cover: root.item.round;
+    play-hint: root.item.kind == "track";
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
     function ask() {
@@ -334,6 +347,7 @@ export component ShelfView inherits VerticalLayout {
                 alignment: start;
                 for it[i] in root.items: ArtCard {
                     item: it;
+                    order: i;
                     near: i * 176px + shelf.content-x < 2 * shelf.width
                         && (i + 1) * 176px + shelf.content-x > 0 - shelf.width;
                 }
@@ -416,6 +430,7 @@ export component CardGrid inherits Flickable {
         x: mod(i, root.cols) * root.cell-w;
         y: floor(i / root.cols) * root.cell-h;
         item: it;
+        order: i;
         near: self.y + root.content-y < 2 * root.height
             && self.y + root.cell-h + root.content-y > 0 - root.height;
     }
@@ -488,6 +503,27 @@ export component TableHeader inherits Rectangle {
     }
 }
 
+// Çalan satırın eşitleyici çubukları: sinüs tabanlı (rastgele değil), duraklatınca yumuşakça
+// iner. Sürekli çizim yalnız çalarken ve hareket Dengeli ya da üstündeyken.
+export component EqBars inherits Rectangle {
+    in property <bool> active;
+    width: 16px;
+    height: 16px;
+    property <float> amp: root.active ? 1 : 0;
+    animate amp { duration: Motion.slow; easing: Motion.ease; }
+    property <bool> live: root.active && Motion.ambient;
+    property <float> ph: root.live ? animation-tick() / 1ms * 0.0065 : 0;
+    for i in 3: Rectangle {
+        property <float> wave: root.live ? 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad) : (i == 1 ? 1 : 0.6);
+        x: i * 6px + 1px;
+        width: 3px;
+        height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
+        y: root.height - self.height;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+}
+
 // Şarkı satırı: no / kapak, başlık + sanatçı, albüm, beğeni, süre, menü.
 // Çift tık çalar, sağ tık veya "…" bağlam menüsünü açar.
 export component TrackTableRow inherits Rectangle {
@@ -512,6 +548,10 @@ export component TrackTableRow inherits Rectangle {
 
     height: Theme.row-h;
     border-radius: Theme.r-cover-s + 2px;
+    // İlk 12 satır kademeli girer.
+    property <bool> entered: root.index >= 12 || Motion.level == 0;
+    opacity: root.entered ? 1 : 0;
+    animate opacity { delay: root.index * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
     background: ta.pressed ? Theme.pressed : (root.hot ? Theme.hover : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
@@ -523,6 +563,7 @@ export component TrackTableRow inherits Rectangle {
             Pages.want-art(root.track.art-url, 72);
         }
         root.take-focus();
+        root.entered = true;
     }
     changed track => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
@@ -554,11 +595,8 @@ export component TrackTableRow inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            if root.playing && !root.hot: Image {
-                source: @image-url("../icons/audio-lines.svg");
-                width: 16px;
-                height: 16px;
-                colorize: Theme.accent;
+            if root.playing && !root.hot: EqBars {
+                active: AppState.now.playing;
             }
             // Çalan satırda oynat simgesi duraklat olur; basınca duraklatır/sürdürür (Rust).
             if root.hot: IconButton {

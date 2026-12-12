@@ -401,10 +401,12 @@ impl Shell {
 
     // --- Yönlendirme ---
 
-    fn apply_route(&self) {
+    fn apply_route(&self, going_back: bool) {
         let (page, id) = self.nav.current();
         let back = self.nav.can_go_back();
         self.state(|s| {
+            // Önce yön: yeni sayfa yuvası buna göre yukarıdan ya da aşağıdan gelir.
+            s.set_nav_back(going_back);
             s.set_page(page);
             s.set_route_id(id.into());
             s.set_can_go_back(back);
@@ -413,19 +415,19 @@ impl Shell {
 
     pub fn navigate(&mut self, page: Page, id: &str) {
         self.nav.push(page, id);
-        self.apply_route();
+        self.apply_route(false);
     }
 
     pub fn go_back(&mut self) {
         if self.nav.back().is_some() {
-            self.apply_route();
+            self.apply_route(true);
         }
     }
 
     /// Geri gider; geri yığını boşsa `page`/`id`'ye geçer (silinen sayfada kalınmaz).
     pub fn go_back_or(&mut self, page: Page, id: &str) {
         if self.nav.back().is_some() {
-            self.apply_route();
+            self.apply_route(true);
         } else {
             self.navigate(page, id);
         }

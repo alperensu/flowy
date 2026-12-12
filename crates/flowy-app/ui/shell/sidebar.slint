@@ -132,19 +132,29 @@ export component Sidebar inherits GlassPanel {
             height: 44px;
             accessible-role: text;
             accessible-label: "Flowy";
-            Rectangle {
+            lockup := Rectangle {
                 x: 12px;
                 y: (parent.height - self.height) / 2;
                 height: 30px;
                 width: self.height * 1661 / 523;
                 opacity: root.compact ? 0 : 1;
                 animate opacity { duration: Motion.fast; easing: Motion.ease; }
-                Image {
-                    source: @image-url("../brand/flowy-lockup-mark.svg");
-                    width: 100%;
-                    height: 100%;
-                    colorize: Theme.accent;
-                    animate colorize { duration: Motion.slow; easing: Motion.ease; }
+                // Açılışta dalga işareti soldan sağa çizilir (bir kez, Motion.slow ≤ 600 ms).
+                property <bool> drawn: Motion.level == 0;
+                init => { self.drawn = true; }
+                Rectangle {
+                    x: 0;
+                    width: parent.drawn ? parent.width : 0px;
+                    animate width { duration: Motion.slow; easing: Motion.enter; }
+                    clip: true;
+                    Image {
+                        x: 0;
+                        source: @image-url("../brand/flowy-lockup-mark.svg");
+                        width: lockup.width;
+                        height: 100%;
+                        colorize: Theme.accent;
+                        animate colorize { duration: Motion.slow; easing: Motion.ease; }
+                    }
                 }
                 Image {
                     source: @image-url("../brand/flowy-lockup-word.svg");

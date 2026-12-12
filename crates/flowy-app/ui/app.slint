@@ -234,7 +234,8 @@ export component AppWindow inherits Window {
             height: root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: self.opacity > 0.001;
-            animate x, opacity { duration: Motion.base; easing: Motion.ease; }
+            animate x { duration: Motion.slow; easing: Motion.spring; }
+            animate opacity { duration: Motion.base; easing: Motion.ease; }
         }
 
         PlayerBar {

@@ -88,8 +88,11 @@ component PaletteRow inherits Rectangle {
 
 // Hızlı arama paleti (Ctrl+K): ortada cam modal; ok tuşları ile seç, Enter ile çal/aç, Esc kapat.
 export component QuickSearch inherits Rectangle {
-    // Arka plan karartma; dışarı tıklayınca kapanır.
-    background: #00000066;
+    // Arka plan karartma solarak gelir; dışarı tıklayınca kapanır.
+    property <bool> shown: false;
+    init => { root.shown = true; }
+    background: root.shown ? #0000007a : #00000000;
+    animate background { duration: Motion.base; easing: Motion.ease; }
     TouchArea {
         clicked => { PaletteState.close(); }
     }
@@ -123,6 +126,10 @@ export component QuickSearch inherits Rectangle {
             height: min(480px, root.height - 120px);
             x: (root.width - self.width) / 2;
             y: max(40px, root.height * 0.14);
+            opacity: root.shown ? 1 : 0;
+            transform-scale: root.shown ? 1 : 0.97;
+            animate opacity { duration: Motion.base; easing: Motion.enter; }
+            animate transform-scale { duration: Motion.base; easing: Motion.spring; }
 
             // Panelin içindeki tıklamalar karartmaya geçmesin.
             TouchArea { }

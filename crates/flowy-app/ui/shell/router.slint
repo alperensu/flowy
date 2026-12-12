@@ -1,13 +1,14 @@
 import { Theme, Motion } from "../theme.slint";
-import { Page } from "../state.slint";
+import { Page, AppState } from "../state.slint";
 
-// Tek sayfa yuvası. Etkinleşince 24 px aşağıdan kayarak ve solarak gelir (Motion.base);
-// devre dışı kalınca yerinde Motion.fast içinde söner, sonra görünmez başlangıç konumuna döner.
+// Tek sayfa yuvası. Etkinleşince 12 px yukarıdan (geri gidişte aşağıdan) kayarak ve solarak
+// gelir (Motion.base); devre dışı kalınca yerinde Motion.fast içinde söner, sonra görünmez
+// başlangıç konumuna döner.
 export component PageSlot inherits Rectangle {
     in property <bool> active;
 
     opacity: 0;
-    y: 24px;
+    y: AppState.nav-back ? 12px : -12px;
     visible: self.opacity > 0.001;
 
     states [

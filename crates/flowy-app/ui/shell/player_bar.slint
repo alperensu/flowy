@@ -49,13 +49,39 @@ export component PlayerBar inherits GlassPanel {
                     colorize: Theme.text-3;
                     visible: !AppState.has-cover;
                 }
+                // Kapak değişimi: eski kapak küçülüp sola kayarak söner, yeni kapak ölçekle gelir.
+                // İki katman sırayla kullanılır.
+                property <image> cur: AppState.cover;
+                property <image> cov-a: AppState.cover;
+                property <image> cov-b;
+                property <bool> on-b: false;
+                changed cur => {
+                    if self.on-b {
+                        self.cov-a = self.cur;
+                    } else {
+                        self.cov-b = self.cur;
+                    }
+                    self.on-b = !self.on-b;
+                }
                 Image {
-                    source: AppState.cover;
+                    source: parent.cov-a;
                     width: 100%;
                     height: 100%;
                     image-fit: ImageFit.cover;
-                    opacity: AppState.has-cover ? 1 : 0;
-                    animate opacity { duration: Motion.slow; easing: Motion.ease; }
+                    x: parent.on-b ? -10px : 0px;
+                    opacity: AppState.has-cover && !parent.on-b ? 1 : 0;
+                    transform-scale: parent.on-b ? 0.82 : 1.0;
+                    animate x, opacity, transform-scale { duration: Motion.slow; easing: Motion.spring; }
+                }
+                Image {
+                    source: parent.cov-b;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    x: parent.on-b ? 0px : -10px;
+                    opacity: AppState.has-cover && parent.on-b ? 1 : 0;
+                    transform-scale: parent.on-b ? 1.0 : 0.82;
+                    animate x, opacity, transform-scale { duration: Motion.slow; easing: Motion.spring; }
                 }
             }
 
@@ -100,12 +126,61 @@ export component PlayerBar inherits GlassPanel {
 
             VerticalLayout {
                 alignment: center;
-                IconButton {
-                icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                active: AppState.now.liked;
-                enabled: root.has;
-                label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
-                clicked => { AppState.toggle-like(); }
+                like := Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
+                    property <bool> bursting: false;
+                    property <float> p: 0;
+                    states [
+                        burst when self.bursting: {
+                            p: 1;
+                            in {
+                                animate p { duration: Motion.slow; easing: Motion.exit; }
+                            }
+                            out {
+                                animate p { duration: 0ms; }
+                            }
+                        }
+                    ]
+                    Timer {
+                        interval: 700ms;
+                        running: like.bursting;
+                        triggered => { like.bursting = false; }
+                    }
+                    Rectangle {
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 15px;
+                        border-width: 2px * (1 - like.p);
+                        border-color: Theme.accent;
+                        opacity: like.p > 0 && like.p < 1 ? 1 - like.p : 0;
+                        transform-scale: 0.4 + like.p * 1.1;
+                    }
+                    for i in 6: Rectangle {
+                        property <angle> a: i * 60deg + 30deg;
+                        property <length> r: 8px + like.p * 14px;
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: mod(i, 2) == 0 ? Theme.accent : Theme.text;
+                        x: (like.width - self.width) / 2 + self.r * cos(self.a);
+                        y: (like.height - self.height) / 2 + self.r * sin(self.a);
+                        opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
+                    }
+                    IconButton {
+                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                        active: AppState.now.liked;
+                        enabled: root.has;
+                        label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
+                        transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
+                        clicked => {
+                            if !AppState.now.liked && Motion.level > 0 {
+                                like.bursting = true;
+                            }
+                            AppState.toggle-like();
+                        }
+                    }
                 }
             }
         }
@@ -169,6 +244,7 @@ export component PlayerBar inherits GlassPanel {
                     value: root.progress;
                     enabled: root.has && AppState.now.duration-ms > 0;
                     label: "Şarkı konumu";
+                    bubble-text: root.drag-text;
                     released(v) => { AppState.seek(v * AppState.now.duration-ms); }
                 }
                 TimeLabel {
@@ -228,10 +304,25 @@ export component PlayerBar inherits GlassPanel {
                 label: "Sıradakiler";
                 clicked => { AppState.queue-open = !AppState.queue-open; }
             }
-            IconButton {
-                icon: AppState.volume <= 0.001 ? @image-url("../icons/volume-x.svg") : (AppState.volume < 0.5 ? @image-url("../icons/volume-1.svg") : @image-url("../icons/volume-2.svg"));
+            // Ses simgesi: dalga sayısı seviyeye göre (0, 1, 2), dalgalar büyüyerek belirir.
+            vol-btn := IconButton {
+                icon: AppState.volume <= 0.001 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume.svg");
                 label: AppState.volume <= 0.001 ? "Sesi aç" : "Sesi kapat";
                 clicked => { AppState.toggle-mute(); }
+                for w in 2: Path {
+                    property <bool> on: AppState.volume > 0.001 && (w == 0 || AppState.volume >= 0.5);
+                    width: 18px;
+                    height: 18px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: w == 0 ? "M16 9a5 5 0 0 1 0 6" : "M19.364 18.364a9 9 0 0 0 0-12.728";
+                    stroke: Theme.text-2;
+                    stroke-width: 1.75px * 0.75;
+                    opacity: self.on ? 1 : 0;
+                    transform-scale: self.on ? 1 : 0.6;
+                    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+                }
             }
             if !root.narrow: VerticalLayout {
                 alignment: center;
