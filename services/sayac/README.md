@@ -47,3 +47,17 @@ node --test services/sayac
 ```
 
 İstemci adresi `crates/flowy-import/src/counter.rs` içindeki tek sabittedir (`flowy-sayac.alperensu.workers.dev`).
+
+## Birlikte dinle ve uygulama köprüsü (dal discord-birlikte)
+
+Kendi başına bir blok: `worker.js` dosya sonundaki "BİRLİKTE DİNLE" bölümü, `migrations/0005_birlikte_dinle.sql`
+(0004 numarası oyun-cokme dalındaki `0004_cokme.sql` içindir) ve `wrangler.jsonc` içindeki `SINIR_OTURUM_*`
+bağlamaları (namespace 1004/1005/1006), `OTURUM_*` değişkenleri ile dakikalık cron.
+
+- `GET /ac?t=sarki|sanatci|album&id=…`: Flowy'yi `flowy://` ile açan köprü sayfası (sıkı CSP, nonce).
+- `POST /v1/oturum/<id>` (ev sahibi, `Authorization: Bearer <anahtar>`), `GET /v1/oturum/<id>` (konuk),
+  `GET /v1/oturum/<id>/dinleyen` (ev sahibi yoklaması). Yetki bütçeden önce denetlenir; bütçe hesabı ve
+  gerekçesi `worker.js` içindeki blok başlığındadır. Yeni oturum kimliği IP başına günde en çok 20 kez açılır;
+  IP yalnız tuzlu özet olarak o günün bütçe satırında durur. Üretimde `wrangler secret put IP_TUZU` verin.
+- Dağıtım sırası: önce `wrangler d1 migrations apply flowy-sayac --remote`, sonra `wrangler deploy`
+  (ratelimits bağlamaları yoksa oturum uçları 503 döner).
