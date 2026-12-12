@@ -11,6 +11,7 @@ pub mod library;
 mod lyrics;
 mod playlist;
 mod prompts;
+mod profile_sync;
 pub mod search;
 pub mod settings;
 

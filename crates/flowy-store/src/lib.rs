@@ -14,6 +14,7 @@ mod smart;
 mod stats;
 mod taste;
 mod worker;
+mod yt_sync;
 
 pub use audio_cache::{
     CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
@@ -37,6 +38,7 @@ pub use stats::{
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use worker::{JobError, JobResult, StoreWorker};
+pub use yt_sync::{LikeMerge, PlaylistMerge};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

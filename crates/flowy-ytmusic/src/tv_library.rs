@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
 use crate::auth::login_err;
+use crate::import_api::{PAGE_RATE_RETRIES, rate_wait};
 use crate::{FullPlaylist, PLAYLIST_DEADLINE, PROVIDER_ID, YtMusic};
 
 const BROWSE_URL: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
@@ -129,10 +130,16 @@ impl<'a> TvBrowse<'a> {
             match response.status() {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(auth_error()),
                 StatusCode::TOO_MANY_REQUESTS => {
-                    return Err(ProviderError::new(
-                        ErrorKind::RateLimited,
-                        "çok fazla istek",
-                    ));
+                    let after = response
+                        .headers()
+                        .get(header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .map(Duration::from_secs);
+                    return Err(
+                        ProviderError::new(ErrorKind::RateLimited, "çok fazla istek")
+                            .with_retry_after(after),
+                    );
                 }
                 StatusCode::NOT_FOUND => return Err(empty_error()),
                 status if !status.is_success() => {
@@ -359,13 +366,26 @@ where
             complete = false;
             break;
         }
-        let value = match timeout_at(deadline, fetch(token)).await {
-            Ok(Ok(value)) => value,
-            Ok(Err(e)) if e.kind == ErrorKind::Auth => return Err(e),
-            _ => {
-                complete = false;
-                break;
+        let mut limited = 0u32;
+        let value = loop {
+            match timeout_at(deadline, fetch(token.clone())).await {
+                Ok(Ok(value)) => break Some(value),
+                Ok(Err(e)) if e.kind == ErrorKind::Auth => return Err(e),
+                Ok(Err(e)) if e.kind == ErrorKind::RateLimited && limited < PAGE_RATE_RETRIES => {
+                    // 429 mid-list: wait it out (Retry-After when given) and retry the page.
+                    limited += 1;
+                    let wait = rate_wait(limited, e.retry_after);
+                    if Instant::now() + wait >= deadline {
+                        break None;
+                    }
+                    tokio::time::sleep(wait).await;
+                }
+                _ => break None,
             }
+        };
+        let Some(value) = value else {
+            complete = false;
+            break;
         };
         page = parser::tracks(&value, id, limit - tracks.len());
         if !page.recognized {
@@ -401,6 +421,7 @@ where
     Ok(FullPlaylist {
         playlist: Playlist { summary, tracks },
         complete,
+        liked_videos_fallback: false,
     })
 }
 
@@ -428,7 +449,9 @@ impl YtMusic {
             let result = tv.playlist(id, max_items, &mut progress).await;
             if id == "LM" && result.as_ref().is_err_and(liked_fallback_error) {
                 tv.check_session()?;
-                tv.playlist("LL", max_items, &mut progress).await
+                let mut videos = tv.playlist("LL", max_items, &mut progress).await?;
+                videos.liked_videos_fallback = true;
+                Ok(videos)
             } else {
                 result
             }

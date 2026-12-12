@@ -14,6 +14,25 @@ use crate::{YtMusic, normalize_query};
 const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Upper bound for paging one playlist.
 pub const PLAYLIST_DEADLINE: Duration = Duration::from_secs(120);
+/// Rate-limit (429) retries of one continuation page before paging gives up.
+pub(crate) const PAGE_RATE_RETRIES: u32 = 4;
+/// First wait after a 429 on a continuation page; it doubles with every retry.
+const PAGE_RATE_BASE: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(2)
+};
+/// Longest wait between two retries of a rate-limited page.
+const PAGE_RATE_CAP: Duration = Duration::from_secs(30);
+
+/// Wait before retry number `retry` (1-based) of a rate-limited page: doubling from
+/// [`PAGE_RATE_BASE`], never shorter than the server's `Retry-After`, capped.
+pub(crate) fn rate_wait(retry: u32, after: Option<Duration>) -> Duration {
+    let own = PAGE_RATE_BASE
+        .saturating_mul(2u32.saturating_pow(retry.saturating_sub(1)))
+        .min(PAGE_RATE_CAP);
+    own.max(after.unwrap_or_default()).min(PAGE_RATE_CAP * 2)
+}
 
 /// A playlist fetched with continuation; `complete` is false when paging stopped early
 /// (item limit reached or a continuation page failed).
@@ -21,6 +40,9 @@ pub const PLAYLIST_DEADLINE: Duration = Duration::from_secs(120);
 pub struct FullPlaylist {
     pub playlist: Playlist,
     pub complete: bool,
+    /// `LM` could not be read on a TV session and `LL` (all liked videos, not only music)
+    /// was read instead: the tracks are not necessarily music.
+    pub liked_videos_fallback: bool,
 }
 
 impl YtMusic {
@@ -105,6 +127,7 @@ impl YtMusic {
         let max_pages = max_items.div_ceil(100) + 5;
         let mut pages = 1;
         let mut complete = p.tracks.items.len() <= max_items;
+        let mut limited = 0u32;
         while !p.tracks.is_exhausted() {
             if p.tracks.items.len() >= max_items
                 || pages >= max_pages
@@ -116,8 +139,19 @@ impl YtMusic {
             let before = p.tracks.items.len();
             let token = p.tracks.ctoken.clone();
             match self.run_mapped_page(p.tracks.extend(&q), map).await {
-                Ok(true) => {}
+                Ok(true) => limited = 0,
                 Ok(false) => break,
+                Err(e) if e.kind == ErrorKind::RateLimited && limited < PAGE_RATE_RETRIES => {
+                    // 429 mid-list: wait it out and ask for the same page again.
+                    limited += 1;
+                    let wait = rate_wait(limited, e.retry_after);
+                    if started.elapsed() + wait >= PLAYLIST_DEADLINE {
+                        complete = false;
+                        break;
+                    }
+                    tokio::time::sleep(wait).await;
+                    continue;
+                }
                 Err(e) => {
                     if account && e.kind == ErrorKind::Auth {
                         return Err(e);
@@ -138,7 +172,11 @@ impl YtMusic {
         complete &= p.tracks.items.len() <= max_items;
         p.tracks.items.truncate(max_items);
         let playlist = map_music_playlist(&p, &p.tracks.items);
-        Ok(FullPlaylist { playlist, complete })
+        Ok(FullPlaylist {
+            playlist,
+            complete,
+            liked_videos_fallback: false,
+        })
     }
 
     /// One "songs" filtered search request (first page only).

@@ -521,6 +521,27 @@ fn toggle_like_updates_store_and_emits() {
 }
 
 #[test]
+fn refresh_liked_picks_up_a_like_written_behind_the_core() {
+    let r = rig();
+    r.play(&["a", "b"]);
+    r.wait_event("playing a", |e| {
+        matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "a") && !n.liked)
+    });
+    // A profile transfer writes the like straight into the store.
+    r.store.like(&track("a")).unwrap();
+    r.handle.send(AppCommand::RefreshLiked);
+    r.wait_event(
+        "heart on",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.liked),
+    );
+    // The next click on the heart now un-likes, as the user sees it.
+    r.handle.send(AppCommand::ToggleLike(track("a")));
+    r.wait_event("unliked", |e| {
+        matches!(e, CoreEvent::LikedChanged { liked: false, .. })
+    });
+}
+
+#[test]
 fn radio_replaces_the_context_starting_with_the_seed() {
     let r = rig();
     r.handle.send(AppCommand::StartRadio(track("seed")));

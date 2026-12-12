@@ -863,6 +863,7 @@ impl Controller {
                 let _ = reply.send(ok);
             }
             AppCommand::ToggleLike(t) => self.toggle_like(t),
+            AppCommand::RefreshLiked => self.refresh_liked(),
             AppCommand::SetPrivateSession(on) => {
                 self.private_session = on;
                 if on && let Some(s) = &mut self.listen {
@@ -1268,6 +1269,23 @@ impl Controller {
                 seed,
                 result,
             });
+        });
+    }
+
+    fn refresh_liked(&mut self) {
+        let Some(t) = self.queue.current().cloned() else {
+            return;
+        };
+        let Ok(now) = self.store.is_liked(&t.provider, &t.id) else {
+            return;
+        };
+        if now != self.liked {
+            self.liked = now;
+            self.emit_now_playing();
+        }
+        self.emit(CoreEvent::LikedChanged {
+            key: track_key(&t),
+            liked: now,
         });
     }
 
