@@ -3,14 +3,15 @@
 //! bitirdiğinde bile istek kaybolmaz) ve çıkar. İlk örnek bir arka plan iş parçacığında
 //! olayı bekler ve pencereyi olay döngüsünde gösterir.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use flowy_app::warn;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject,
+    CreateEventW, CreateMutexW, INFINITE, ResetEvent, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::PCWSTR;
@@ -33,10 +34,30 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn activation_event() -> Option<HANDLE> {
+/// Etkinleştirmeler arasındaki en kısa süre (önceden açılmış işaretli bir olaya karşı).
+const MIN_GAP: Duration = Duration::from_millis(500);
+
+/// Bir önceki etkinleştirmeden bu yana `MIN_GAP` dolana kadar beklenecek süre.
+fn wait_needed(last: Option<Instant>, now: Instant, min: Duration) -> Duration {
+    match last {
+        Some(t) => min.saturating_sub(now.saturating_duration_since(t)),
+        None => Duration::ZERO,
+    }
+}
+
+/// En çok bir bekleyen etkinleştirme: `true` yalnız bekleyen yoksa (ve işaretler).
+fn claim_pending(pending: &AtomicBool) -> bool {
+    !pending.swap(true, Ordering::Relaxed)
+}
+
+/// Olayı oluşturur ya da açar; ikinci değer, olayın zaten var olup olmadığıdır.
+fn activation_event() -> (Option<HANDLE>, bool) {
     let name = wide(EVENT_NAME);
     // SAFETY: NUL sonlu sabit ad; otomatik sıfırlanan, başlangıçta işaretsiz olay.
-    unsafe { CreateEventW(None, false, false, PCWSTR(name.as_ptr())).ok() }
+    unsafe {
+        let h = CreateEventW(None, false, false, PCWSTR(name.as_ptr())).ok();
+        (h, GetLastError() == ERROR_ALREADY_EXISTS)
+    }
 }
 
 fn listen(event: HANDLE) {
@@ -45,10 +66,20 @@ fn listen(event: HANDLE) {
         .name("flowy-activate".into())
         .spawn(move || {
             let event = HANDLE(raw as _);
+            let mut last: Option<Instant> = None;
             // SAFETY: tutamaç süreç boyunca açık kalır.
             while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
-                ACTIVATE_PENDING.store(true, Ordering::Relaxed);
-                let _ = slint::invoke_from_event_loop(apply_pending_activation);
+                // Elle sıfırlamalı işaretli olay önceden açılmış olsa bile döngü dönmesin.
+                let _ = unsafe { ResetEvent(event) };
+                let wait = wait_needed(last, Instant::now(), MIN_GAP);
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                    let _ = unsafe { ResetEvent(event) };
+                }
+                last = Some(Instant::now());
+                if claim_pending(&ACTIVATE_PENDING) {
+                    let _ = slint::invoke_from_event_loop(apply_pending_activation);
+                }
             }
         });
 }
@@ -56,7 +87,7 @@ fn listen(event: HANDLE) {
 /// `true`: bu süreç ilk örnek, devam et. `false`: ilk örnek uyarıldı, çık.
 pub(super) fn acquire() -> bool {
     // Olay mutexten önce oluşur: ikinci örnek mutexi görünce olay kesin vardır.
-    let event = activation_event();
+    let (event, event_existed) = activation_event();
     let name = wide(MUTEX_NAME);
     // SAFETY: NUL sonlu sabit ad; GetLastError hemen ardından okunur.
     let (handle, exists) = unsafe {
@@ -76,6 +107,10 @@ pub(super) fn acquire() -> bool {
         }
         Ok(h) => {
             HELD.store(h.0 as isize, Ordering::Relaxed);
+            if event_existed {
+                // İlk örnekken olay zaten varsa başka biri önceden açmıştır.
+                warn("etkinleştirme olayı önceden açılmış; sınırlamalarla kullanılıyor");
+            }
             if let Some(event) = event {
                 listen(event);
             }
@@ -113,6 +148,33 @@ mod tests {
         assert!(EVENT_NAME.starts_with("Local\\"));
         assert_ne!(MUTEX_NAME, EVENT_NAME);
         assert_eq!(wide(EVENT_NAME).last(), Some(&0));
+    }
+
+    #[test]
+    fn rate_limit_waits_out_the_gap() {
+        let t0 = Instant::now();
+        let min = Duration::from_millis(500);
+        assert_eq!(wait_needed(None, t0, min), Duration::ZERO);
+        assert_eq!(
+            wait_needed(Some(t0), t0 + Duration::from_millis(100), min),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            wait_needed(Some(t0), t0 + Duration::from_millis(900), min),
+            Duration::ZERO
+        );
+        // Saat geriye giderse taşma olmaz.
+        assert!(wait_needed(Some(t0 + min), t0, min) <= min);
+    }
+
+    #[test]
+    fn pending_activations_coalesce() {
+        let pending = AtomicBool::new(false);
+        assert!(claim_pending(&pending));
+        assert!(!claim_pending(&pending));
+        assert!(!claim_pending(&pending));
+        pending.store(false, Ordering::Relaxed);
+        assert!(claim_pending(&pending));
     }
 
     #[test]
