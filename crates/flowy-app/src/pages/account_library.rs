@@ -167,6 +167,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
         return;
     };
     state.set_message("".into());
+    state.set_code_copied(false);
     state.set_signing_in(true);
     let mut stop = cancel.start();
     let weak = ui.as_weak();
@@ -184,6 +185,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let state = ui.global::<AccountState>();
                     if !state.get_cancelling() {
+                        state.set_code_copied(false);
                         state.set_code(safe_text(&code.user_code, 32).into());
                         state.set_verification_url(code.verification_url.into());
                     }
@@ -207,6 +209,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
             let state = ui.global::<AccountState>();
             let cancelled = state.get_cancelling();
             state.set_code("".into());
+            state.set_code_copied(false);
             state.set_verification_url("".into());
             set_caps(&ui, caps);
             state.set_message(if cancelled { "" } else { failed.unwrap_or("") }.into());
