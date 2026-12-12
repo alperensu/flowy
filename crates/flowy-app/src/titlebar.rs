@@ -5,6 +5,8 @@
 //!   kadar içerik aşağı itilir.
 //! - WM_NCHITTEST: barın boş kısmı HTCAPTION (sürükleme, çift tıkla büyütme, sağ tıkla
 //!   sistem menüsü), büyüt düğmesi HTMAXBUTTON (Windows 11 Snap Layouts), üst kenar HTTOP.
+//! - Sol baştaki geri ve ileri düğmeleri (Spotify gibi) istemci bölgesidir: sürükleme
+//!   alanından çıkarılır, böylece tıklamaları pencereyi sürüklemez ya da çift tıkla büyütmez.
 //! - Büyüt düğmesinin tıklaması yerel (NC) iletilerden alınır; küçült ve kapat Slint'te.
 //!
 //! Düzen sabitleri Slint ile ortaktır (`Settings.tb-*`); vuruş bölgesi saf işlevle hesaplanır.
@@ -46,7 +48,21 @@ impl Layout {
         (right - self.btn_w, top, right, top + self.btn_h)
     }
 
+    /// Soldan `i`. gezinme düğmesinin (0 = geri, 1 = ileri) tam dikdörtgeni.
+    fn nav_rect(self, i: u32) -> (f32, f32, f32, f32) {
+        let left = self.margin + i as f32 * (self.btn_w + self.gap);
+        let top = (self.bar_h - self.btn_h) / 2.0;
+        (left, top, left + self.btn_w, top + self.btn_h)
+    }
+
     fn button_zone(self, x: f32, y: f32, width: f32) -> Option<Zone> {
+        let nav = (0..2).any(|i| {
+            let (left, top, right, bottom) = self.nav_rect(i);
+            x >= left && x < right && y >= top && y < bottom
+        });
+        if nav {
+            return Some(Zone::Client);
+        }
         (0..3).find_map(|i| {
             let (left, top, right, bottom) = self.button_rect(width, i);
             (x >= left && x < right && y >= top && y < bottom).then_some(if i == 1 {
@@ -524,6 +540,30 @@ mod tests {
         assert_eq!(LAYOUT.button_rect(W, 0), (W - 48.0, 6.0, W - 8.0, 34.0));
         assert_eq!(LAYOUT.button_rect(W, 1), (W - 92.0, 6.0, W - 52.0, 34.0));
         assert_eq!(LAYOUT.button_rect(W, 2), (W - 136.0, 6.0, W - 96.0, 34.0));
+    }
+
+    #[test]
+    fn nav_buttons_are_left_aligned() {
+        assert_eq!(LAYOUT.nav_rect(0), (8.0, 6.0, 48.0, 34.0));
+        assert_eq!(LAYOUT.nav_rect(1), (52.0, 6.0, 92.0, 34.0));
+    }
+
+    #[test]
+    fn nav_buttons_are_not_draggable() {
+        let hit = |x, y, maximized| LAYOUT.hit_zone(x, y, W, 8.0, maximized);
+        // Her iki düğmenin içi (geri, ileri) istemcidir: sürükleme ve çift tık yok.
+        for x in [8.0, 28.0, 47.9, 52.0, 72.0, 91.9] {
+            assert_eq!(hit(x, 20.0, false), Zone::Client, "x={x}");
+            assert_eq!(hit(x, 20.0, true), Zone::Client, "x={x} büyütülmüş");
+        }
+        // Üst kenar boyutlandırma çizgisinde bile düğme pikselleri istemcidir.
+        assert_eq!(hit(28.0, 6.0, false), Zone::Client);
+        // Düğme aralığı ve çevresi sürükleme alanı olarak kalır.
+        assert_eq!(hit(50.0, 20.0, false), Zone::Caption);
+        assert_eq!(hit(4.0, 20.0, false), Zone::Caption);
+        assert_eq!(hit(92.0, 20.0, false), Zone::Caption);
+        // Düğmenin üstündeki ve altındaki şerit de sürüklemedir.
+        assert_eq!(hit(28.0, 36.0, false), Zone::Caption);
     }
 
     #[test]

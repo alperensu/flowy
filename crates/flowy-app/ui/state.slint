@@ -156,6 +156,7 @@ export global AppState {
     in-out property <Page> page: Page.home;
     in-out property <string> route-id;
     in-out property <bool> can-go-back;
+    in-out property <bool> can-go-forward;
     // Son yönlendirme geri gidiş mi (sayfa geçişinin yönü).
     in-out property <bool> nav-back;
 
@@ -201,6 +202,7 @@ export global AppState {
     callback toggle-like();
     callback navigate(Page, string);
     callback go-back();
+    callback go-forward();
     callback queue-move(int, int);
     callback queue-remove(int);
     callback queue-accept-recommendation(int);

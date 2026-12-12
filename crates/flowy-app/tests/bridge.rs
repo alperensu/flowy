@@ -111,6 +111,67 @@ fn nav_stack_push_and_back() {
 }
 
 #[test]
+fn nav_stack_back_forward_round_trip() {
+    let mut nav = NavStack::new();
+    assert!(!nav.can_go_forward());
+    assert_eq!(nav.forward(), None);
+    nav.push(Page::Search, "");
+    nav.push(Page::Artist, "UC1");
+    assert!(!nav.can_go_forward());
+
+    assert_eq!(nav.back(), Some((Page::Search, String::new())));
+    assert!(nav.can_go_forward());
+    assert!(nav.can_go_back());
+    assert_eq!(nav.back(), Some((Page::Home, String::new())));
+    assert!(!nav.can_go_back());
+
+    assert_eq!(nav.forward(), Some((Page::Search, String::new())));
+    assert_eq!(nav.forward(), Some((Page::Artist, "UC1".to_string())));
+    assert_eq!(nav.current(), (Page::Artist, "UC1".to_string()));
+    assert!(!nav.can_go_forward());
+    assert!(nav.can_go_back());
+    assert_eq!(nav.forward(), None);
+}
+
+#[test]
+fn nav_stack_new_navigation_clears_forward() {
+    let mut nav = NavStack::new();
+    nav.push(Page::Search, "");
+    nav.push(Page::Artist, "UC1");
+    nav.back();
+    assert!(nav.can_go_forward());
+    // Aynı rotaya tekrar gitmek ileri geçmişi korur.
+    nav.push(Page::Search, "");
+    assert!(nav.can_go_forward());
+    // Başka bir rota ileri geçmişi siler.
+    nav.push(Page::Library, "");
+    assert!(!nav.can_go_forward());
+    assert_eq!(nav.forward(), None);
+    assert_eq!(nav.back(), Some((Page::Search, String::new())));
+}
+
+#[test]
+fn nav_stack_caps_both_stacks() {
+    let mut nav = NavStack::new();
+    for i in 0..200 {
+        nav.push(Page::Artist, &format!("a{i}"));
+    }
+    let mut backs = 0;
+    while nav.back().is_some() {
+        backs += 1;
+    }
+    // Geri yığını başlangıç sayfası dahil 50 öğe: 49 geri adım.
+    assert_eq!(backs, 49);
+    assert_eq!(nav.current(), (Page::Home, String::new()));
+    let mut forwards = 0;
+    while nav.forward().is_some() {
+        forwards += 1;
+    }
+    assert_eq!(forwards, 49);
+    assert_eq!(nav.current(), (Page::Artist, "a199".to_string()));
+}
+
+#[test]
 fn sleep_label_rounds_up_minutes() {
     assert_eq!(sleep_label(None), "");
     assert_eq!(sleep_label(Some(0)), "");

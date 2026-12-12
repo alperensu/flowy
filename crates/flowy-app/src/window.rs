@@ -297,6 +297,31 @@ pub fn set_hotkeys_listener(listener: Box<dyn Fn(bool)>) {
 // ---------------------------------------------------------------------------------------------
 // Saf mantık: tepsi ipucu, kısayol tablosu, pencere konumu.
 
+/// Fare yan tuşlarından ve tarayıcı medya tuşlarından gelen gezinme yönü.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavDirection {
+    Back,
+    Forward,
+}
+
+/// `WM_XBUTTON*` `wParam` üst sözcüğü: 1 = XBUTTON1 (geri), 2 = XBUTTON2 (ileri).
+pub fn nav_from_xbutton(wparam: usize) -> Option<NavDirection> {
+    match (wparam >> 16) & 0xffff {
+        1 => Some(NavDirection::Back),
+        2 => Some(NavDirection::Forward),
+        _ => None,
+    }
+}
+
+/// `WM_APPCOMMAND` `lParam`: komut = HIWORD & 0x0fff; 1 = APPCOMMAND_BROWSER_BACKWARD,
+/// 2 = APPCOMMAND_BROWSER_FORWARD (tarayıcı tuşları, bazı fareler ve dokunmatik yüzeyler).
+pub fn nav_from_appcommand(lparam: isize) -> Option<NavDirection> {
+    match (lparam >> 16) & 0x0fff {
+        1 => Some(NavDirection::Back),
+        2 => Some(NavDirection::Forward),
+        _ => None,
+    }
+}
 /// `NOTIFYICONDATAW.szTip` 128 UTF-16 birimdir (sonda NUL).
 pub const TRAY_TIP_MAX_UNITS: usize = 127;
 
@@ -608,6 +633,26 @@ pub fn clamp_window_state(saved: WindowState, areas: &[Rect]) -> Option<WindowSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nav_messages_map_to_directions() {
+        // WM_XBUTTONUP: XBUTTON1 = geri, XBUTTON2 = ileri; düşük sözcük (tuş bayrakları) önemsiz.
+        assert_eq!(nav_from_xbutton(1 << 16), Some(NavDirection::Back));
+        assert_eq!(
+            nav_from_xbutton((2 << 16) | 0x0020),
+            Some(NavDirection::Forward)
+        );
+        assert_eq!(nav_from_xbutton(3 << 16), None);
+        assert_eq!(nav_from_xbutton(0), None);
+        // WM_APPCOMMAND: HIWORD'ün üst 4 biti aygıt bayraklarıdır (fare = 0x8000).
+        assert_eq!(nav_from_appcommand(1 << 16), Some(NavDirection::Back));
+        assert_eq!(
+            nav_from_appcommand((0x8000 | 2) << 16),
+            Some(NavDirection::Forward)
+        );
+        // Ses komutları (APPCOMMAND_VOLUME_UP = 10) gezinme değildir.
+        assert_eq!(nav_from_appcommand(10 << 16), None);
+    }
 
     fn primary() -> Rect {
         Rect::new(0, 0, 1920, 1040)
