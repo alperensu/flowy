@@ -4,7 +4,10 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use flowy_app::window::{HOTKEY_MODIFIERS, HOTKEYS, HotkeyAction, hotkey_for_id};
+use flowy_app::window::{
+    HOTKEY_MODIFIERS, HOTKEYS, HotkeyAction, NavDirection, hotkey_for_id, nav_from_appcommand,
+    nav_from_xbutton,
+};
 use flowy_app::{keys, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,8 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
     SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_NCDESTROY,
-    WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_WINDOWPOSCHANGED,
+    TrackPopupMenu, WM_APPCOMMAND, WM_CLOSE, WM_CONTEXTMENU, WM_ENDSESSION, WM_HOTKEY,
+    WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE,
+    WM_WINDOWPOSCHANGED, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -292,6 +296,21 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             post(first_time_notice);
             Some(LRESULT(0))
         }
+        // Fare yan tuşları (XBUTTON1 geri, XBUTTON2 ileri). winit bu iletiyi tüketir ve
+        // DefWindowProc'a vermez; WM_APPCOMMAND'a dönüşemediği için burada yakalanır.
+        WM_XBUTTONUP | WM_XBUTTONDOWN => {
+            let dir = nav_from_xbutton(wparam.0)?;
+            if msg == WM_XBUTTONUP {
+                post(move || run_nav(dir));
+            }
+            Some(LRESULT(1))
+        }
+        // Klavyedeki tarayıcı geri/ileri tuşları ve yan tuşu APPCOMMAND olarak gönderen aygıtlar.
+        WM_APPCOMMAND => {
+            let dir = nav_from_appcommand(lparam.0)?;
+            post(move || run_nav(dir));
+            Some(LRESULT(1))
+        }
         WM_HOTKEY => {
             let hk = hotkey_for_id(wparam.0 as i32)?;
             post(move || run_hotkey(hk.action));
@@ -385,6 +404,19 @@ fn run_hotkey(action: HotkeyAction) {
         HotkeyAction::Previous => with_integration(|i| i.command(Action::Previous)),
         HotkeyAction::VolumeUp => nudge_volume(VOLUME_STEP),
         HotkeyAction::VolumeDown => nudge_volume(-VOLUME_STEP),
+    }
+}
+
+/// Geri/ileri komutu; Slint'in `go-back`/`go-forward` geri çağrıları yönlendirmeyi yürütür.
+fn run_nav(dir: NavDirection) {
+    use crate::AppState;
+    use slint::ComponentHandle;
+    let Some(ui) = crate::sh_ui() else { return };
+    let state = ui.global::<AppState>();
+    match dir {
+        NavDirection::Back if state.get_can_go_back() => state.invoke_go_back(),
+        NavDirection::Forward if state.get_can_go_forward() => state.invoke_go_forward(),
+        _ => {}
     }
 }
 

@@ -89,11 +89,15 @@ pub fn sleep_label(remaining_ms: Option<u64>) -> String {
     }
 }
 
-const NAV_LIMIT: usize = 64;
+/// Geri yığınının (başlangıç sayfası dahil) ve ileri yığınının üst sınırı.
+const NAV_LIMIT: usize = 50;
 
-/// Geri yığını. Başlangıç sayfası her zaman ana sayfadır.
+/// Gezinme geçmişi: geri yığını (sonuncusu geçerli sayfa) ve ileri yığını. Geri gitmek
+/// geçerli sayfayı ileri yığınına koyar; yeni bir sayfaya gitmek ileri yığınını temizler
+/// (tarayıcıdaki gibi). Başlangıç sayfası her zaman ana sayfadır.
 pub struct NavStack {
     stack: Vec<(Page, String)>,
+    forward: Vec<(Page, String)>,
 }
 
 impl Default for NavStack {
@@ -106,6 +110,7 @@ impl NavStack {
     pub fn new() -> NavStack {
         NavStack {
             stack: vec![(Page::Home, String::new())],
+            forward: Vec::new(),
         }
     }
 
@@ -120,23 +125,43 @@ impl NavStack {
         self.stack.len() > 1
     }
 
-    /// Aynı rotaya tekrar gitmek yığını büyütmez.
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    /// Yeni rotaya gider ve ileri yığınını temizler. Aynı rotaya tekrar gitmek hiçbir şeyi
+    /// değiştirmez (yığın büyümez, ileri geçmiş korunur).
     pub fn push(&mut self, page: Page, id: &str) {
         if self.current() == (page, id.to_string()) {
             return;
         }
+        self.forward.clear();
         self.stack.push((page, id.to_string()));
         if self.stack.len() > NAV_LIMIT {
             self.stack.remove(1);
         }
     }
 
-    /// Bir önceki rotaya döner; yığın tek öğeliyse `None`.
+    /// Bir önceki rotaya döner (geçerli rota ileri yığınına geçer); yığın tek öğeliyse `None`.
     pub fn back(&mut self) -> Option<(Page, String)> {
         if !self.can_go_back() {
             return None;
         }
-        self.stack.pop();
+        let left = self.stack.pop()?;
+        self.forward.push(left);
+        if self.forward.len() > NAV_LIMIT {
+            self.forward.remove(0);
+        }
+        Some(self.current())
+    }
+
+    /// Geri gidilen rotaya yeniden ilerler; ileri yığını boşsa `None`.
+    pub fn forward(&mut self) -> Option<(Page, String)> {
+        let next = self.forward.pop()?;
+        self.stack.push(next);
+        if self.stack.len() > NAV_LIMIT {
+            self.stack.remove(1);
+        }
         Some(self.current())
     }
 }
@@ -655,12 +680,14 @@ impl Shell {
         }
         let (page, id) = self.nav.current();
         let back = self.nav.can_go_back();
+        let forward = self.nav.can_go_forward();
         self.state(|s| {
             // Önce yön: yeni sayfa yuvası buna göre yukarıdan ya da aşağıdan gelir.
             s.set_nav_back(going_back);
             s.set_page(page);
             s.set_route_id(id.into());
             s.set_can_go_back(back);
+            s.set_can_go_forward(forward);
         });
     }
 
@@ -672,6 +699,12 @@ impl Shell {
     pub fn go_back(&mut self) {
         if self.nav.back().is_some() {
             self.apply_route(true);
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if self.nav.forward().is_some() {
+            self.apply_route(false);
         }
     }
 

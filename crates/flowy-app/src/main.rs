@@ -694,6 +694,10 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
         with_shell(|sh| sh.go_back());
         with_pages(|p| p.route_changed());
     });
+    s.on_go_forward(|| {
+        with_shell(|sh| sh.go_forward());
+        with_pages(|p| p.route_changed());
+    });
     s.on_queue_move(|from, to| {
         if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
             with_shell(|sh| sh.move_queue_selection(f, t));

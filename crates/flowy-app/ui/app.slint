@@ -25,7 +25,7 @@ import { ContextMenu, Dialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
-import { TitleBar } from "shell/titlebar.slint";
+import { TitleBar, NavButtons } from "shell/titlebar.slint";
 
 export { Theme, Settings, AppState, Page, NowPlayingView, SidebarItem, QueueItem, TrackRow, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SearchState, PaletteState, LibraryState, DetailState, NowState, MenuState, DialogState, SettingsState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState }
@@ -125,6 +125,18 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if AccountLibraryState.open { return reject; }
+            // Alt+← geri, Alt+→ ileri (tarayıcı gibi). Modal katmanlar açıkken çalışmaz.
+            if e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && !e.modifiers.meta
+                && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                if !PaletteState.open && !DialogState.open && !MenuState.open && !ImportState.open {
+                    if e.text == Key.LeftArrow {
+                        if AppState.can-go-back { AppState.go-back(); }
+                    } else if AppState.can-go-forward {
+                        AppState.go-forward();
+                    }
+                }
+                return accept;
+            }
             if e.text == Key.Escape && MenuState.open {
                 MenuState.close();
                 return accept;
@@ -256,28 +268,20 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Geri düğmesi (geri yığını boş değilse): ok simgesi sayfa içeriğinin sol kenarıyla
-        // (başlık hizası) aynı çizgide, başlığın üstünde; 32 px dokunma alanı.
-        // Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
-        Rectangle {
-            x: back.x;
-            y: back.y;
-            width: back.width;
-            height: back.height;
-            border-radius: back.height / 2;
-            background: #15161bd9;
-            opacity: back.opacity;
-        }
-        back := IconButton {
+        // Özel üst bar kapalıyken (Windows'un kendi başlık çubuğu) geri ve ileri düğmeleri üst
+        // bara konamaz; sayfa içeriğinin sol kenarıyla (başlık hizası) aynı çizgide, başlığın
+        // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
+        // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
+        if !Settings.titlebar && !NowState.fullscreen: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: root.top-y + 6px;
-            icon: @image-url("icons/chevron-left.svg");
-            icon-size: 20px;
-            label: "Geri";
-            opacity: AppState.can-go-back ? 1 : 0;
-            enabled: AppState.can-go-back;
+            width: nav.width;
+            height: nav.height;
+            border-radius: self.height / 2;
+            background: #15161bd9;
+            opacity: AppState.can-go-back || AppState.can-go-forward ? 1 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
-            clicked => { AppState.go-back(); }
+            nav := NavButtons { }
         }
 
         Sidebar {
@@ -416,6 +420,8 @@ export component AppWindow inherits Window {
                         for entry in [
                             { keys: "Ctrl + K", action: "Hızlı aramayı aç veya kapat" },
                             { keys: "F1 / Ctrl + /", action: "Kısayolları aç veya kapat" },
+                            { keys: "Alt + ←", action: "Önceki sayfaya dön (fare geri tuşu da)" },
+                            { keys: "Alt + →", action: "Sonraki sayfaya git (fare ileri tuşu da)" },
                             { keys: "Esc", action: "Açık menüyü veya pencereyi kapat" },
                             { keys: "Enter / Boşluk", action: "Odaktaki düğmeyi çalıştır" },
                             { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },
