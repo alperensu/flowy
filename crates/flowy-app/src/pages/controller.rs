@@ -47,9 +47,9 @@ use super::settings::{
     shell_prefs, sleep_option,
 };
 use super::{
-    FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction, MenuEffect,
-    NOW_ART_PX, PaletteTarget, PlaylistRoute, card_route, lyric_text, menu_effect, menu_entries,
-    move_selection, palette_items, track_row,
+    CARD_ART_PX, FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction,
+    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, card_route, lyric_text, menu_effect,
+    menu_entries, move_selection, palette_items, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -1095,16 +1095,20 @@ impl PagesCtl {
                 }
             }
         };
-        let s = ui.global::<SearchState>();
-        tr(s.get_tracks());
-        cards(s.get_artists());
-        cards(s.get_albums());
-        cards(s.get_playlists());
-        let d = ui.global::<DetailState>();
-        tr(d.get_tracks());
-        shelves(d.get_shelves());
-        shelves(ui.global::<HomeState>().get_shelves());
-        cards(ui.global::<LibraryState>().get_items());
+        // Aynı adres hem satırda (72) hem kartta (160) olabilir; sonuç yalnız kendi boyutunu
+        // isteyen modellere gider (hafif modda satır sonucu kare kırpılmış ve küçüktür).
+        if px == CARD_ART_PX {
+            let s = ui.global::<SearchState>();
+            cards(s.get_artists());
+            cards(s.get_albums());
+            cards(s.get_playlists());
+            shelves(ui.global::<DetailState>().get_shelves());
+            shelves(ui.global::<HomeState>().get_shelves());
+            cards(ui.global::<LibraryState>().get_items());
+            return;
+        }
+        tr(ui.global::<SearchState>().get_tracks());
+        tr(ui.global::<DetailState>().get_tracks());
         dl_ctl::fill_download_art(&ui, url, img);
         fill(
             &ui.global::<PaletteState>().get_items(),

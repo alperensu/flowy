@@ -465,9 +465,18 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
 }
 
 fn section_visible(ui: &AppWindow) -> bool {
-    ui.global::<AppState>().get_page() == Page::Settings
-        && (ui.global::<SettingsState>().get_category() == CATEGORY
-            || ui.global::<SettingsState>().get_searching())
+    section_shown(
+        ui.global::<AppState>().get_page() == Page::Settings,
+        ui.global::<SettingsState>().get_category(),
+        ui.global::<SettingsState>().get_searching(),
+        ui.global::<AppState>().get_window_minimized(),
+    )
+}
+
+/// Bölüm yoklaması yalnız ekrandayken sürer: Ayarlar sayfası, Bağlantılar kategorisi (ya da
+/// arama) ve pencere küçültülmemiş/tepsiye gizlenmemiş.
+fn section_shown(on_settings: bool, category: i32, searching: bool, minimized: bool) -> bool {
+    on_settings && (category == CATEGORY || searching) && !minimized
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
@@ -483,6 +492,16 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_stops_while_minimized_or_in_tray() {
+        assert!(section_shown(true, CATEGORY, false, false));
+        assert!(section_shown(true, 0, true, false), "arama bölümü gösterir");
+        assert!(!section_shown(true, CATEGORY, false, true), "küçültülmüş");
+        assert!(!section_shown(true, 0, true, true));
+        assert!(!section_shown(false, CATEGORY, false, false));
+        assert!(!section_shown(true, CATEGORY + 1, false, false));
+    }
 
     fn ps(state: LinkState, message: &str, pending: usize) -> ProviderStatus {
         ProviderStatus {

@@ -126,7 +126,7 @@ component GroupTitle inherits Text {
 
 export component ConnectionsSection inherits VerticalLayout {
     spacing: 6px;
-    property <bool> on-screen: AppState.page == Page.settings && (SettingsState.category == 9 || SettingsState.searching);
+    property <bool> on-screen: AppState.page == Page.settings && (SettingsState.category == 9 || SettingsState.searching) && !AppState.window-minimized;
     init => { ConnectionsState.visibility(self.on-screen); }
     changed on-screen => { ConnectionsState.visibility(self.on-screen); }
 

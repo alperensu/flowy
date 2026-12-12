@@ -465,19 +465,25 @@ mod tests {
     fn reimport_does_not_restore_tracks_deleted_locally() {
         let st = Store::open_in_memory().unwrap();
         let yt = [track("1"), track("2"), track("3")];
-        let m = st.merge_yt_playlist("PL1", "Konser", 300, &yt, true).unwrap();
+        let m = st
+            .merge_yt_playlist("PL1", "Konser", 300, &yt, true)
+            .unwrap();
         let id = m.playlist_id;
         // Delete "2" through each removal path ("1" by index, "3" by stable position).
         st.remove_from_playlist(id, 1).unwrap();
         let entries = st.playlist_entries(id).unwrap();
         let gone = entries.iter().find(|e| e.track.id == "3").unwrap().position;
         st.remove_playlist_entries(id, &[gone], None).unwrap();
-        let again = st.merge_yt_playlist("PL1", "Konser", 300, &yt, true).unwrap();
+        let again = st
+            .merge_yt_playlist("PL1", "Konser", 300, &yt, true)
+            .unwrap();
         assert_eq!(again.added, 0);
         assert_eq!(ids(st.playlist_tracks(id).unwrap()), ["1"]);
         // A brand-new track still arrives.
         let more = [track("1"), track("4")];
-        let third = st.merge_yt_playlist("PL1", "Konser", 300, &more, true).unwrap();
+        let third = st
+            .merge_yt_playlist("PL1", "Konser", 300, &more, true)
+            .unwrap();
         assert_eq!(third.added, 1);
         // Adding "2" back by hand clears the memory; a later removal is remembered afresh.
         st.add_to_playlist(id, &[track("2")]).unwrap();

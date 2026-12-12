@@ -328,9 +328,7 @@ fn eq_band_rejects_ctrl_keys_before_handling_arrows() {
         .nth(1)
         .expect("EqBand bileşeni");
     let other = band.split("other(e) =>").nth(1).expect("EqBand other()");
-    let guard = other
-        .find("if e.modifiers.control")
-        .expect("Ctrl koruması");
+    let guard = other.find("if e.modifiers.control").expect("Ctrl koruması");
     let first_arrow = other.find("Key.UpArrow").expect("ok tuşu işleme");
     assert!(guard < first_arrow, "Ctrl reddi ok işlemeden önce olmalı");
     assert!(other[guard..first_arrow].contains("return reject"));

@@ -199,6 +199,26 @@ pub fn center_square(img: &RgbaImage) -> RgbaImage {
     image::imageops::crop_imm(img, (w - side) / 2, (h - side) / 2, side, side).to_image()
 }
 
+/// Hafif mod kapağı: önce ortadan kareye kırpar, sonra kareyi `fetch_px` kenara indirir
+/// (kırpılmış kenar hedefin altındaysa büyütmez) ve köşeleri hedef kenarla orantılı
+/// yuvarlar. Küçültüp sonra kırpmak hedefin altında kare ve yanlış köşe oranı verirdi.
+pub fn light_cover(img: &RgbaImage, fetch_px: u32, corner_px: u32) -> RgbaImage {
+    let mut square = center_square(img);
+    let side = square.width();
+    let target = fetch_px.min(side).max(1);
+    if side != target {
+        square = image::imageops::resize(
+            &square,
+            target,
+            target,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let corner = (corner_px as f32 * target as f32 / fetch_px.max(1) as f32).round() as u32;
+    round_corners(&mut square, corner);
+    square
+}
+
 /// Dört köşeyi `radius` pikselle (kenar yumuşatmalı) saydamlaştırır.
 pub fn round_corners(img: &mut RgbaImage, radius: u32) {
     let (w, h) = img.dimensions();
@@ -436,14 +456,18 @@ fn run_thumbs(
         } else {
             let scale = scale_milli.load(Ordering::Relaxed) as f32 / 1000.0;
             let plan = plan_art(job.px, scale, light);
-            match cache.get_or_fetch(&job.url, plan.fetch_px) {
+            // Köşeli planda önbellekten istenen boyutta alınır; kırpma sonrası hedefe iner.
+            let fetch = if plan.corner_px > 0 {
+                job.px
+            } else {
+                plan.fetch_px
+            };
+            match cache.get_or_fetch(&job.url, fetch) {
                 Ok(img) => {
                     let accent = (job.px >= LARGE_PX).then(|| accent_from_rgba(img.as_raw()));
                     let buffer = if plan.corner_px > 0 {
                         // Ortak önbellek görseline dokunmadan kopyada köşeler yuvarlanır.
-                        let mut copy = center_square(&img);
-                        round_corners(&mut copy, plan.corner_px);
-                        to_buffer(&copy)
+                        to_buffer(&light_cover(&img, plan.fetch_px, plan.corner_px))
                     } else {
                         to_buffer(&img)
                     };
@@ -514,6 +538,21 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_cover_crops_before_scaling_to_target() {
+        // 16:9 kapak, 1x satır: önbellek 72x40 verir; hedef 36x36 ve köşe 36'ya orantılı.
+        let wide = RgbaImage::from_pixel(72, 40, image::Rgba([200, 10, 10, 255]));
+        let plan = plan_art(ROW_REQUEST_PX, 1.0, true);
+        let out = light_cover(&wide, plan.fetch_px, plan.corner_px);
+        assert_eq!(out.dimensions(), (plan.fetch_px, plan.fetch_px));
+        assert_eq!(plan.fetch_px, 36);
+        assert_eq!(out.get_pixel(0, 0)[3], 0, "köşe saydam");
+        assert_eq!(out.get_pixel(18, 18)[3], 255);
+        // Kırpılmış kenar hedeften küçükse büyütülmez.
+        let small = RgbaImage::from_pixel(60, 20, image::Rgba([1, 2, 3, 255]));
+        assert_eq!(light_cover(&small, 36, 6).dimensions(), (20, 20));
+    }
 
     #[test]
     fn plan_is_unchanged_outside_light_mode() {

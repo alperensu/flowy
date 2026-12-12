@@ -283,6 +283,14 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             None
         }
         WM_ACTIVATE | WM_SHOWWINDOW => {
+            if msg == WM_SHOWWINDOW {
+                // Tepsiye gizleme de küçültme gibi sayılır (Resized gelmez): arka plan
+                // yoklamaları (Bağlantılar durumu, geçişler) dursun, geri gelince sürsün.
+                // SAFETY: yalnız sorgu; geçerli HWND.
+                let iconic = unsafe { IsIconic(hwnd) }.as_bool();
+                let hidden = wparam.0 == 0 || iconic;
+                flowy_app::bridge::post(move |sh| sh.set_minimized(hidden));
+            }
             post(spotify::refresh_detection);
             None
         }

@@ -643,7 +643,10 @@ mod tests {
         assert_eq!(hit(left, top - 0.1), Zone::Top);
         assert_eq!(hit(left, bottom), Zone::Caption);
         assert_eq!(hit(left, 38.0), Zone::Caption);
-        assert_eq!(hit(W - 20.0, top), Zone::Client);
-        assert_eq!(hit(W - 116.0, top), Zone::Client);
+        // Kapat ve küçült şeritte boyutlandırmaya yol verir; altı düğme olarak kalır.
+        assert_eq!(hit(W - 20.0, top), Zone::Top);
+        assert_eq!(hit(W - 116.0, top), Zone::Top);
+        assert_eq!(hit(W - 20.0, 8.0), Zone::Client);
+        assert_eq!(hit(W - 116.0, 8.0), Zone::Client);
     }
 }
