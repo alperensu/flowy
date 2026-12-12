@@ -404,3 +404,56 @@ fn preview_is_never_recorded_and_restores_the_queue_paused() {
         "{played:?}"
     );
 }
+
+const CHANNEL: &str = "UCabcdefghijklmnopqrstuv";
+
+/// Plays "a" for `ms`, skips to "b" and returns the artists reported to the Flowy-wide counter.
+fn counted_reports(store: Store, channel: Option<&str>, private: bool, ms: u64) -> Vec<String> {
+    let r = rig_with_store(store);
+    r.handle.send(AppCommand::SetPrivateSession(private));
+    let mut a = track("a");
+    a.artists[0].id = channel.map(str::to_owned);
+    r.play_tracks(vec![a, track("b")]);
+    r.state(PlaybackState::Playing);
+    r.advance(ms);
+    r.handle.send(AppCommand::Next);
+    let mut reports = Vec::new();
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match r
+            .events
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            Ok(CoreEvent::ListenCounted { artist_id }) => reports.push(artist_id),
+            Ok(CoreEvent::NowPlaying(n)) if n.track.as_ref().is_some_and(|t| t.id == "b") => break,
+            Ok(_) => {}
+            Err(_) => panic!("timed out"),
+        }
+    }
+    r.settle();
+    reports.extend(r.events.try_iter().filter_map(|e| match e {
+        CoreEvent::ListenCounted { artist_id } => Some(artist_id),
+        _ => None,
+    }));
+    reports
+}
+
+#[test]
+fn counted_listen_is_reported_to_the_flowy_counter_once_and_only_when_allowed() {
+    let fresh = Store::open_in_memory;
+    assert_eq!(
+        counted_reports(fresh().unwrap(), Some(CHANNEL), false, 60_000),
+        [CHANNEL]
+    );
+    // Local history does not count a 12 s skip, so the counter must not either.
+    assert!(counted_reports(fresh().unwrap(), Some(CHANNEL), false, 12_000).is_empty());
+    assert!(counted_reports(fresh().unwrap(), Some(CHANNEL), true, 60_000).is_empty());
+    assert!(counted_reports(fresh().unwrap(), None, false, 60_000).is_empty());
+    let off = fresh().unwrap();
+    off.set(flowy_store::COUNTER_ENABLED_KEY, &false).unwrap();
+    assert!(counted_reports(off, Some(CHANNEL), false, 60_000).is_empty());
+    // Statistics off: nothing is recorded locally, so nothing is reported either.
+    let no_stats = fresh().unwrap();
+    no_stats.set(STATS_ENABLED_KEY, &false).unwrap();
+    assert!(counted_reports(no_stats, Some(CHANNEL), false, 60_000).is_empty());
+}

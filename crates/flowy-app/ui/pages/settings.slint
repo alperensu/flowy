@@ -989,6 +989,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-stats(v); }
                         }
                     }
+                    if SettingsState.shown("counter", 5): Row {
+                        sid: "counter";
+                        eyebrow: root.eyebrow(5);
+                        label: "Flowy dinlenme sayacına katkıda bulun";
+                        hint: "Yalnızca sanatçı kimliği gönderilir; hesabın, IP'n ya da şarkı adı saklanmaz.";
+                        Toggle {
+                            label: "Flowy dinlenme sayacına katkıda bulun";
+                            on: SettingsState.counter;
+                            toggled(v) => { SettingsState.set-counter(v); }
+                        }
+                    }
                     if SettingsState.shown("history", 5): Row {
                         sid: "history";
                         eyebrow: root.eyebrow(5);

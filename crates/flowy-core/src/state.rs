@@ -206,6 +206,11 @@ pub enum CoreEvent {
     /// Equalizer, skip-silence and sleep-fade settings; sent after every change and on
     /// `AppCommand::RequestAudioSettings`.
     AudioSettings(AudioSettings),
+    /// A listen counted in the local history and may be reported to the Flowy-wide listen
+    /// counter (all gates passed); carries only the artist's YouTube channel id.
+    ListenCounted {
+        artist_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

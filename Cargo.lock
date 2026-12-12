@@ -1619,6 +1619,7 @@ dependencies = [
  "flowy-ytmusic",
  "httpdate",
  "keyring",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

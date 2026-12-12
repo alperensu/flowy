@@ -879,6 +879,8 @@ impl Shell {
             CoreEvent::DownloadChanged(_) | CoreEvent::DownloadRemoved { .. } => {}
             // Ses ayarları (ekolayzer vb.) ayarlar sayfasında işlenir.
             CoreEvent::AudioSettings(_) => {}
+            // Flowy dinlenme sayacı: yalnız sanatçı kimliği, arka planda, hata sessizce atılır.
+            CoreEvent::ListenCounted { artist_id } => flowy_import::counter::submit(&artist_id),
         }
     }
 

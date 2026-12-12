@@ -18,7 +18,7 @@ use flowy_plugin_api::{LyricsLine, MetadataProvider, Track};
 use flowy_store::{PinKind, PlaylistEntry, Store};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
-use super::detail::{DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
+use super::detail::{ArtistStatsVm, ChipVm, DetailVm, album_vm, artist_vm, local_vm, playlist_vm};
 use super::home::{ShelfVm, dedup_recent, home_shelves};
 use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
@@ -47,7 +47,7 @@ use crate::selection::Selection;
 use crate::{
     AppState, AppWindow, CardItem, DetailState, DialogState, HomeState, LibraryState, MenuEntry,
     MenuState, NowState, Page, PaletteItem, PaletteState, SearchState, Settings, SettingsState,
-    Shelf, StoreJob, TrackRow, keys, warn,
+    Shelf, StatChip, StoreJob, TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -214,6 +214,8 @@ pub struct PagesCtl {
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
+    /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
+    artist_stats: ArtistStatsVm,
     detail_source: Option<QueueSource>,
     /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
     now_source: Option<QueueSource>,
@@ -281,6 +283,14 @@ fn toast(msg: &'static str) {
 
 fn toast_owned(msg: String) {
     post(move |sh| sh.show_toast(&msg));
+}
+
+fn spotify_cache_key(channel_id: &str) -> String {
+    format!("artist-stats:spotify:{channel_id}")
+}
+
+fn flowy_cache_key(channel_id: &str) -> String {
+    format!("artist-stats:flowy:{channel_id}")
 }
 
 fn vec_model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -448,6 +458,7 @@ impl PagesCtl {
             home_remote: Vec::new(),
             home_recent_keys: Vec::new(),
             detail_cache: VecDeque::new(),
+            artist_stats: ArtistStatsVm::default(),
             detail_art_url: String::new(),
             detail_source: None,
             now_source: None,
@@ -1487,6 +1498,9 @@ impl PagesCtl {
         d.set_title(SharedString::new());
         d.set_tracks(vec_model(Vec::new()));
         d.set_shelves(vec_model(Vec::new()));
+        self.artist_stats = ArtistStatsVm::default();
+        d.set_audience(vec_model(Vec::new()));
+        d.set_personal(vec_model(Vec::new()));
         if page == Page::Playlist {
             match PlaylistRoute::parse(id) {
                 Some(PlaylistRoute::Liked) => {
@@ -1676,6 +1690,7 @@ impl PagesCtl {
         d.set_local(local);
         d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
+        let artist_title = vm.title.clone();
         d.set_eyebrow(vm.eyebrow.into());
         d.set_title(super::ui_text(&vm.title));
         d.set_subtitle(super::ui_text(&vm.subtitle));
@@ -1685,6 +1700,9 @@ impl PagesCtl {
         d.set_tracks(vec_model(rows));
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
+        if page == Page::Artist {
+            self.start_artist_stats(id, artist_title, vm.artist_subscribers);
+        }
         self.lists.insert("detail", vm.tracks);
         self.sync_source_active();
         self.detail_art_url = vm.art_url.clone();
@@ -1697,6 +1715,133 @@ impl PagesCtl {
                 t.request(&k.0, k.1);
             }
         }
+    }
+
+    // --- Sanatçı dinleyici sayıları ---
+
+    fn publish_artist_stats(&self) {
+        let Some(ui) = self.ui() else { return };
+        let model = |chips: Vec<ChipVm>| {
+            vec_model(
+                chips
+                    .into_iter()
+                    .map(|c| StatChip {
+                        label: c.label.into(),
+                        loading: c.value.is_none(),
+                        value: c.value.unwrap_or_default().into(),
+                    })
+                    .collect(),
+            )
+        };
+        let (audience, personal) = self.artist_stats.chips();
+        let d = ui.global::<DetailState>();
+        d.set_audience(model(audience));
+        d.set_personal(model(personal));
+    }
+
+    fn artist_stats_current(&self, seq: u64) -> bool {
+        seq == self.route_gen && self.route.0 == Page::Artist
+    }
+
+    /// Sayfa çizildikten sonra: yerel sayılar ve önbellek Store iş parçacığında, ağ sayıları
+    /// arka planda. Hiçbiri sayfayı beklemez; çevrimdışıyken ağa gidilmez ("—").
+    fn start_artist_stats(&mut self, channel_id: &str, name: String, subscribers: Option<u64>) {
+        let seq = self.route_gen;
+        self.artist_stats = ArtistStatsVm {
+            youtube_subscribers: subscribers,
+            ..Default::default()
+        };
+        self.publish_artist_stats();
+        let offline = self.handle.as_ref().is_some_and(|h| h.known_offline());
+        let id = channel_id.to_string();
+        self.store(move |st| {
+            let personal = st
+                .artist_listening_stats(
+                    flowy_ytmusic::PROVIDER_ID,
+                    &id,
+                    &name,
+                    flowy_store::local_utc_offset_min(),
+                )
+                .unwrap_or_default();
+            let cached = |key: String| st.cache_get(&key).map(|v| v.parse::<u64>().ok());
+            let spotify = cached(spotify_cache_key(&id));
+            let flowy = cached(flowy_cache_key(&id));
+            post_pages(move |p| {
+                p.artist_stats_loaded(seq, id, name, personal, spotify, flowy, offline)
+            });
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn artist_stats_loaded(
+        &mut self,
+        seq: u64,
+        id: String,
+        name: String,
+        personal: flowy_store::ArtistListeningStats,
+        spotify: Option<Option<u64>>,
+        flowy: Option<Option<u64>>,
+        offline: bool,
+    ) {
+        if !self.artist_stats_current(seq) {
+            return;
+        }
+        self.artist_stats.personal = Some(personal);
+        self.artist_stats.spotify = spotify;
+        let valid = flowy_import::counter::is_channel_id(&id);
+        self.artist_stats.flowy_month = if valid { flowy } else { Some(None) };
+        let meta = self.meta.clone().filter(|_| !offline);
+        let Some(meta) = meta else {
+            self.artist_stats.spotify.get_or_insert(None);
+            self.artist_stats.flowy_month.get_or_insert(None);
+            self.publish_artist_stats();
+            return;
+        };
+        self.publish_artist_stats();
+        if self.artist_stats.spotify.is_none() {
+            let id = id.clone();
+            meta.spawn(async move {
+                let res = flowy_import::artist_stats::spotify_monthly_listeners(&name).await;
+                post_pages(move |p| p.artist_stat_fetched(seq, &id, true, res.ok()));
+            });
+        }
+        if self.artist_stats.flowy_month.is_none() {
+            meta.spawn(async move {
+                let res = flowy_import::counter::month_count(&id).await;
+                post_pages(move |p| p.artist_stat_fetched(seq, &id, false, res.ok()));
+            });
+        }
+    }
+
+    /// `result`: `None` = request failed (not cached), `Some(None)` = no trustworthy number.
+    fn artist_stat_fetched(
+        &mut self,
+        seq: u64,
+        id: &str,
+        spotify: bool,
+        result: Option<Option<u64>>,
+    ) {
+        if let Some(count) = result {
+            let (key, ttl) = if spotify {
+                (spotify_cache_key(id), 24 * 3600)
+            } else {
+                (flowy_cache_key(id), 600)
+            };
+            let value = count.map_or_else(|| "-".to_string(), |n| n.to_string());
+            self.store(move |st| {
+                let _ = st.cache_put(&key, &value, ttl);
+            });
+        }
+        if !self.artist_stats_current(seq) {
+            return;
+        }
+        let slot = if spotify {
+            &mut self.artist_stats.spotify
+        } else {
+            &mut self.artist_stats.flowy_month
+        };
+        *slot = Some(result.flatten());
+        self.publish_artist_stats();
     }
 
     /// Detay sayfası şu an çalan kaynağı mı gösteriyor: "Çal" düğmesi duraklat/devam olur.
@@ -2666,6 +2811,7 @@ impl PagesCtl {
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let stats = st.stats_enabled();
+            let counter = st.counter_enabled();
             post_pages(move |p| {
                 let Some(ui) = p.ui() else { return };
                 let s = ui.global::<SettingsState>();
@@ -2676,6 +2822,7 @@ impl PagesCtl {
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
                 s.set_stats(stats);
+                s.set_counter(counter);
                 s.set_version(env!("CARGO_PKG_VERSION").into());
             });
         });
@@ -3359,6 +3506,14 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_stats(on);
             }
             p.persist(flowy_store::STATS_ENABLED_KEY, on);
+        })
+    });
+    st.on_set_counter(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_counter(on);
+            }
+            p.persist(flowy_store::COUNTER_ENABLED_KEY, on);
         })
     });
     st.on_clear_stats(|| {

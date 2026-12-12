@@ -405,6 +405,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Aramayı kişiselleştir",
         "kişiselleştirme öneri",
     ),
+    e(
+        "counter",
+        5,
+        "Flowy dinlenme sayacına katkıda bulun",
+        "sayaç dinlenme sanatçı kimliği gizlilik paylaş katkı",
+    ),
     e("history", 5, "Dinleme geçmişini temizle", "geçmiş sil"),
     e(
         "stats",
@@ -605,6 +611,7 @@ mod tests {
         assert!(ids("SAYDAMLIK").contains(&"transparency"));
         assert!(ids("gecis").contains(&"crossfade"));
         assert!(ids("İstatistik").contains(&"stats"));
+        assert!(ids("SAYAÇ").contains(&"counter"));
         assert!(ids("animasyon").contains(&"motion-level"));
         assert!(ids("  ").is_empty());
         assert!(ids("yokboyleayar").is_empty());

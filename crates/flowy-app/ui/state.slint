@@ -62,6 +62,13 @@ export struct CardItem {
     pinned: bool,
 }
 
+// Sanatçı sayfasındaki dinleyici çipi: `loading` iken değer yerine iskelet gösterilir.
+export struct StatChip {
+    label: string,
+    value: string,
+    loading: bool,
+}
+
 export struct Shelf {
     title: string,
     items: [CardItem],
@@ -298,6 +305,9 @@ export global DetailState {
     // Şarkılardan en az birinin albümü var (yoksa albüm sütunu gizlenir).
     in-out property <bool> has-album;
     in-out property <[Shelf]> shelves;
+    // Sanatçı sayfası: herkesin sayıları (YouTube, Spotify, Flowy) ve kullanıcının kendi sayıları.
+    in-out property <[StatChip]> audience;
+    in-out property <[StatChip]> personal;
     in-out property <bool> can-pin;
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
@@ -414,6 +424,7 @@ export global SettingsState {
     // VOLUME_STEPS dizini (2/5/10)
     in-out property <int> volume-step: 1;
     in-out property <bool> stats: true;
+    in-out property <bool> counter: true;
     in-out property <string> data-dir;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
@@ -441,6 +452,7 @@ export global SettingsState {
     callback set-pause-on-mute(bool);
     callback set-volume-step(int);
     callback set-stats(bool);
+    callback set-counter(bool);
     callback clear-stats();
     callback open-data-folder();
     callback reset-settings();

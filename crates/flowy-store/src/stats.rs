@@ -342,6 +342,15 @@ pub struct TrackStat {
     pub minutes: u64,
 }
 
+/// Personal listening history for an artist page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistListeningStats {
+    pub plays_last_30_days: u64,
+    /// Most played track in retained history.
+    pub top_track: Option<String>,
+    pub first_listen: Option<LocalDate>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ArtistStat {
     /// Stable identity (see module docs).
@@ -1313,6 +1322,67 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
 }
 
 impl Store {
+    /// Uses the same counted-listen and artist identities as the listening
+    /// dashboard. Older name-only credits match by their normalized name.
+    pub fn artist_listening_stats(
+        &self,
+        provider: &str,
+        id: &str,
+        name: &str,
+        utc_offset_min: i32,
+    ) -> anyhow::Result<ArtistListeningStats> {
+        let id_key = artist_key(provider, Some(id), name);
+        let name_key = artist_key(provider, None, name);
+        let is_artist =
+            |key: &str| id_key.as_deref() == Some(key) || name_key.as_deref() == Some(key);
+        let range = StatsRange::last_30_days(self.now_ms(), utc_offset_min);
+        let conn = self.conn();
+        let mut query = conn.prepare(&format!(
+            "SELECT provider, track_id, title, artists_json, started_at FROM listen_events
+             WHERE started_at < ?1 AND {COUNTED_SQL} ORDER BY started_at DESC, id DESC"
+        ))?;
+        let mut rows = query.query([range.end_ms])?;
+        let mut stats = ArtistListeningStats::default();
+        let mut tracks: HashMap<(String, String), (u64, String)> = HashMap::new();
+        let mut earliest = None;
+        while let Some(row) = rows.next()? {
+            let provider = text(row, 0)?;
+            if !credit_keys(provider, text(row, 3)?)
+                .iter()
+                .any(|(key, _, _)| is_artist(key))
+            {
+                continue;
+            }
+            let at: i64 = row.get(4)?;
+            earliest = Some(at);
+            stats.plays_last_30_days += u64::from(at >= range.start_ms);
+            let key = (provider.to_owned(), text(row, 1)?.to_owned());
+            let title = text(row, 2)?;
+            let track = tracks.entry(key).or_default();
+            track.0 += 1;
+            if track.1.is_empty() {
+                title.clone_into(&mut track.1);
+            }
+        }
+        stats.top_track = tracks
+            .into_iter()
+            .filter(|(_, (_, title))| !title.is_empty())
+            .min_by(|(ka, (a, _)), (kb, (b, _))| b.cmp(a).then_with(|| ka.cmp(kb)))
+            .map(|(_, (_, title))| title);
+        let recorded_first: Option<i64> = conn.query_row(
+            "SELECT MIN(first_counted_at) FROM listen_artist_first WHERE key IN (?1, ?2)
+             AND first_counted_at < ?3",
+            params![id_key, name_key, range.end_ms],
+            |row| row.get(0),
+        )?;
+        stats.first_listen = earliest
+            .into_iter()
+            .chain(recorded_first)
+            .min()
+            .map(|at| LocalDate::from_day(local_day(at, utc_offset_min)));
+        Ok(stats)
+    }
+
     fn now_ms(&self) -> i64 {
         self.now().saturating_mul(1000)
     }

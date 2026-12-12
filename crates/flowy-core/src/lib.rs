@@ -22,7 +22,7 @@ pub use flowy_audio::{
     EqPreset, EqSettings, FLAT_PRESET_ID,
 };
 pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
-pub use listen::{LISTEN_COMPLETE_MS, ListenClock, listen_complete};
+pub use listen::{LISTEN_COMPLETE_MS, ListenClock, counter_artist, is_channel_id, listen_complete};
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,

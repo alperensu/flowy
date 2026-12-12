@@ -21,6 +21,104 @@ pub struct DetailVm {
     pub shelves: Vec<ShelfVm>,
     /// Sanatçı sayfasının ilk sanatçı kimliği (albüm başlığındaki sanatçı bağlantısı).
     pub artist_id: String,
+    pub artist_subscribers: Option<u64>,
+}
+
+/// Turkish compact notation for public audience counts.
+pub fn compact_audience(count: u64) -> String {
+    let mut value = u128::from(count);
+    let mut suffix = "";
+    for (scale, unit) in [
+        (1_000_000_000_000u128, "Tr"),
+        (1_000_000_000, "Mr"),
+        (1_000_000, "Mn"),
+        (1_000, "B"),
+    ] {
+        // Values that round to 1,000 at the lower unit start the next unit.
+        if value >= scale - scale / 2_000 {
+            suffix = unit;
+            if value < scale * 10 - scale / 20 {
+                let tenths = (value * 10 + scale / 2) / scale;
+                if tenths % 10 != 0 {
+                    return format!("{},{} {suffix}", tenths / 10, tenths % 10);
+                }
+            }
+            value = (value + scale / 2) / scale;
+            return format!("{value} {suffix}");
+        }
+    }
+    format!("{value}{suffix}")
+}
+
+pub fn audience_text(count: Option<u64>) -> String {
+    count.map_or_else(|| "—".into(), compact_audience)
+}
+
+/// Exact count with Turkish thousands dots: "12.345".
+pub fn grouped_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// One stat chip under the artist header (`None` value = still loading).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChipVm {
+    pub label: String,
+    pub value: Option<String>,
+}
+
+/// What the artist page knows about its listeners. `None` = not loaded yet,
+/// `Some(None)` = loaded but unavailable ("—").
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ArtistStatsVm {
+    pub youtube_subscribers: Option<u64>,
+    pub spotify: Option<Option<u64>>,
+    pub flowy_month: Option<Option<u64>>,
+    pub personal: Option<flowy_store::ArtistListeningStats>,
+}
+
+impl ArtistStatsVm {
+    /// Public audience numbers (everyone), then the user's own numbers.
+    pub fn chips(&self) -> (Vec<ChipVm>, Vec<ChipVm>) {
+        let chip = |label: &str, value: Option<String>| ChipVm {
+            label: label.into(),
+            value,
+        };
+        let audience = vec![
+            chip(
+                "YouTube · abone",
+                Some(audience_text(self.youtube_subscribers)),
+            ),
+            chip("Spotify · aylık dinleyici", self.spotify.map(audience_text)),
+            chip(
+                "Flowy · bu ay (tüm dinleyiciler)",
+                self.flowy_month
+                    .map(|n| n.map_or_else(|| "—".into(), grouped_count)),
+            ),
+        ];
+        let mut personal = vec![chip(
+            "Senin dinlemen · son 30 gün",
+            self.personal
+                .as_ref()
+                .map(|p| grouped_count(p.plays_last_30_days)),
+        )];
+        if let Some(p) = &self.personal {
+            if let Some(t) = &p.top_track {
+                personal.push(chip("Senin en çok dinlediğin şarkı", Some(t.clone())));
+            }
+            if let Some(d) = p.first_listen {
+                personal.push(chip("İlk dinlemen", Some(d.label())));
+            }
+        }
+        (audience, personal)
+    }
 }
 
 /// Toplam süre metni: "42 dk", "1 sa 5 dk".
@@ -77,6 +175,7 @@ pub fn album_vm(a: &Album) -> DetailVm {
             .iter()
             .find_map(|x| x.id.clone())
             .unwrap_or_default(),
+        artist_subscribers: None,
     }
 }
 
@@ -200,6 +299,7 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
         tracks: popular_tracks(&a.top_tracks, &a.summary.name, ARTIST_TOP),
         shelves,
         artist_id: a.summary.id.clone(),
+        artist_subscribers: a.subscriber_count,
     }
 }
 
@@ -214,6 +314,7 @@ pub fn playlist_vm(p: &Playlist) -> DetailVm {
         tracks: p.tracks.clone(),
         shelves: vec![],
         artist_id: String::new(),
+        artist_subscribers: None,
     }
 }
 
@@ -232,5 +333,67 @@ pub fn local_vm(eyebrow: &str, title: &str, tracks: Vec<Track>) -> DetailVm {
         tracks,
         shelves: vec![],
         artist_id: String::new(),
+        artist_subscribers: None,
+    }
+}
+
+#[cfg(test)]
+mod audience_tests {
+    use super::*;
+
+    #[test]
+    fn formats_counts_with_turkish_units_and_decimal_comma() {
+        for (count, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1 B"),
+            (845_123, "845 B"),
+            (999_999, "1 Mn"),
+            (1_234_567, "1,2 Mn"),
+            (1_250_000, "1,3 Mn"),
+            (1_000_000_000, "1 Mr"),
+        ] {
+            assert_eq!(compact_audience(count), text);
+        }
+        assert_eq!(audience_text(None), "—");
+    }
+
+    #[test]
+    fn groups_exact_counts_with_dots() {
+        for (count, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1.000"),
+            (12_345, "12.345"),
+            (1_234_567, "1.234.567"),
+        ] {
+            assert_eq!(grouped_count(count), text);
+        }
+    }
+
+    #[test]
+    fn chips_keep_public_and_personal_numbers_apart() {
+        let (audience, personal) = ArtistStatsVm::default().chips();
+        assert_eq!(audience[0].value.as_deref(), Some("—"));
+        assert!(audience[1].value.is_none() && audience[2].value.is_none());
+        assert_eq!(personal.len(), 1);
+        assert!(personal[0].value.is_none());
+        let vm = ArtistStatsVm {
+            youtube_subscribers: Some(1_234_567),
+            spotify: Some(None),
+            flowy_month: Some(Some(12_345)),
+            personal: Some(flowy_store::ArtistListeningStats {
+                plays_last_30_days: 7,
+                top_track: Some("Şarkı".into()),
+                first_listen: None,
+            }),
+        };
+        let (audience, personal) = vm.chips();
+        let values: Vec<_> = audience.iter().map(|c| c.value.clone().unwrap()).collect();
+        assert_eq!(values, ["1,2 Mn", "—", "12.345"]);
+        assert!(audience[2].label.starts_with("Flowy · bu ay"));
+        assert_eq!(personal.len(), 2);
+        assert!(personal.iter().all(|c| c.label.starts_with("Senin")));
+        assert_eq!(personal[0].value.as_deref(), Some("7"));
     }
 }

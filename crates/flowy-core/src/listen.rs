@@ -27,6 +27,33 @@ pub fn listen_complete(listened_ms: u64, duration_ms: Option<u64>) -> bool {
     listened_ms >= LISTEN_COMPLETE_MS || half
 }
 
+/// A YouTube channel id: `UC` plus 22 URL-safe base64 characters.
+pub fn is_channel_id(id: &str) -> bool {
+    id.len() == 24
+        && id.starts_with("UC")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The artist to report to the Flowy-wide listen counter for a listen that counted in the
+/// local history, or `None` when nothing may be sent: private session, offline, the setting
+/// off, or no artist with a channel id.
+pub fn counter_artist(
+    private: bool,
+    offline: bool,
+    enabled: bool,
+    artists: &[flowy_plugin_api::ArtistRef],
+) -> Option<String> {
+    if private || offline || !enabled {
+        return None;
+    }
+    artists
+        .iter()
+        .find_map(|a| a.id.as_deref().filter(|id| is_channel_id(id)))
+        .map(str::to_owned)
+}
+
 /// Upper bound for a single instance with an unknown duration.
 const MAX_UNKNOWN_MS: u64 = 3 * 3_600_000;
 /// Slack on top of twice the duration (seeking back and listening again is
@@ -150,5 +177,61 @@ mod tests {
         assert_eq!(s.listened_ms(1_000_000, Some(100_000)), 260_000);
         assert_eq!(s.listened_ms(100_000_000, None), MAX_UNKNOWN_MS);
         assert_eq!(s.listened_ms(50_000, Some(100_000)), 50_000);
+    }
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use super::*;
+    use flowy_plugin_api::ArtistRef;
+
+    const ID: &str = "UCabcdefghijklmnopqrstuv";
+
+    fn artists(id: Option<&str>) -> Vec<ArtistRef> {
+        vec![
+            ArtistRef {
+                id: None,
+                name: "Kimliksiz".into(),
+            },
+            ArtistRef {
+                id: id.map(str::to_owned),
+                name: "Örnek".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn channel_ids_are_strict() {
+        assert!(is_channel_id(ID));
+        assert!(is_channel_id("UC-_0123456789ABCDEFGHIJ"));
+        for bad in [
+            "",
+            "UC",
+            "ucabcdefghijklmnopqrstuv",
+            "UCabcdefghijklmnopqrstu",
+            "UCabcdefghijklmnopqrstuvw",
+            "UCabcdefghijklmnopqrstu!",
+            "MPREb_abcdefghijklmnopqr",
+        ] {
+            assert!(!is_channel_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn counter_is_sent_only_when_every_gate_is_open() {
+        let a = artists(Some(ID));
+        assert_eq!(counter_artist(false, false, true, &a).as_deref(), Some(ID));
+        assert_eq!(counter_artist(true, false, true, &a), None, "gizli oturum");
+        assert_eq!(counter_artist(false, true, true, &a), None, "çevrimdışı");
+        assert_eq!(counter_artist(false, false, false, &a), None, "ayar kapalı");
+        assert_eq!(
+            counter_artist(false, false, true, &artists(None)),
+            None,
+            "kimlik yok"
+        );
+        assert_eq!(
+            counter_artist(false, false, true, &artists(Some("rastgele"))),
+            None
+        );
     }
 }

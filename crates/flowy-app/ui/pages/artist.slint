@@ -1,6 +1,6 @@
 import { Theme, Motion } from "../theme.slint";
 import { DetailState } from "../state.slint";
-import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton } from "../components/page_parts.slint";
+import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, DetailSkeleton, StatPill } from "../components/page_parts.slint";
 import { DetailHeader } from "album.slint";
 
 // Sanatçı: kapaktan türetilen renkte başlık, popüler şarkılar, albümler, single'lar, benzer
@@ -45,6 +45,15 @@ export component ArtistPage inherits Rectangle {
 
             DetailHeader {
                 compact: root.compact;
+            }
+
+            if DetailState.audience.length > 0: HorizontalLayout {
+                spacing: Theme.sp-8;
+                for c in DetailState.audience: StatPill { chip: c; }
+            }
+            if DetailState.personal.length > 0: HorizontalLayout {
+                spacing: Theme.sp-8;
+                for c in DetailState.personal: StatPill { chip: c; }
             }
 
             if DetailState.tracks.length > 0: SectionTitle {

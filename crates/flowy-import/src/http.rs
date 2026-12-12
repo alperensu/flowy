@@ -10,6 +10,7 @@ use crate::error::ImportError;
 
 /// The only host contacted for Spotify links.
 pub const SPOTIFY_HOST: &str = "open.spotify.com";
+pub(crate) const MUSICBRAINZ_HOST: &str = "musicbrainz.org";
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const BODY_CAP: usize = 5 * 1024 * 1024;
 /// Generic browser user agent without version or personal data. With this agent
@@ -37,8 +38,12 @@ pub fn default_client() -> reqwest::Result<Client> {
 }
 
 pub fn is_allowed(url: &Url) -> bool {
+    is_allowed_host(url, SPOTIFY_HOST)
+}
+
+fn is_allowed_host(url: &Url, host: &str) -> bool {
     url.scheme() == "https"
-        && url.host_str() == Some(SPOTIFY_HOST)
+        && url.host_str() == Some(host)
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
@@ -85,19 +90,73 @@ pub async fn get_text(client: &Client, url: &str) -> Result<Option<String>, Impo
 /// GET with the allowlist, timeout and body cap; 404 and 429 are reported, not errors.
 pub async fn get_page(client: &Client, url: &str) -> Result<Page, ImportError> {
     let parsed = Url::parse(url).map_err(|_| ImportError::Network("geçersiz adres".into()))?;
-    if !is_allowed(&parsed) {
+    get_allowed_page(client, parsed, SPOTIFY_HOST, USER_AGENT, "text/html", None).await
+}
+
+pub(crate) fn direct_client() -> reqwest::Result<Client> {
+    Client::builder()
+        .https_only(true)
+        .connect_timeout(REQUEST_TIMEOUT)
+        .redirect(redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+}
+
+pub(crate) async fn get_musicbrainz(client: &Client, url: Url) -> Result<Page, ImportError> {
+    static NEXT_REQUEST: tokio::sync::Mutex<Option<tokio::time::Instant>> =
+        tokio::sync::Mutex::const_new(None);
+    get_allowed_page(
+        client,
+        url,
+        MUSICBRAINZ_HOST,
+        concat!(
+            "Flowy/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/alperensu/flowy)"
+        ),
+        "application/json",
+        Some(&NEXT_REQUEST),
+    )
+    .await
+}
+
+async fn get_allowed_page(
+    client: &Client,
+    parsed: Url,
+    host: &str,
+    user_agent: &str,
+    accept: &str,
+    next_request: Option<&tokio::sync::Mutex<Option<tokio::time::Instant>>>,
+) -> Result<Page, ImportError> {
+    if !is_allowed_host(&parsed, host) {
         return Err(ImportError::Network("izin verilmeyen adres".into()));
     }
     let fut = async {
+        // Keep the slot until response headers arrive. Cancellation still leaves a
+        // one-second gap before the next request can start.
+        let mut slot = if let Some(next_request) = next_request {
+            let mut slot = next_request.lock().await;
+            if let Some(next) = *slot {
+                tokio::time::sleep_until(next).await;
+            }
+            *slot = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+            Some(slot)
+        } else {
+            None
+        };
         let mut resp = client
             .get(parsed)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .header(reqwest::header::ACCEPT, "text/html")
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, accept)
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en")
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(net_err)?;
-        if !is_allowed(resp.url()) {
+        if let Some(slot) = slot.take() {
+            drop(slot);
+        }
+        if !is_allowed_host(resp.url(), host) {
             return Err(ImportError::Network(
                 "izin verilmeyen adrese yönlendirildi".into(),
             ));
@@ -113,7 +172,7 @@ pub async fn get_page(client: &Client, url: &str) -> Result<Page, ImportError> {
             }
             s if !s.is_success() => {
                 return Err(ImportError::Network(format!(
-                    "Spotify yanıtı {}",
+                    "{host} yanıtı {}",
                     s.as_u16()
                 )));
             }

@@ -57,6 +57,9 @@ pub struct ArtistSummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Artist {
+    /// Public subscriber count when exposed by the provider.
+    #[serde(default)]
+    pub subscriber_count: Option<u64>,
     pub summary: ArtistSummary,
     pub top_tracks: Vec<Track>,
     pub albums: Vec<AlbumSummary>,

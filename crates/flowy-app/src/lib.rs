@@ -86,6 +86,7 @@ pub mod keys {
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
         flowy_store::STATS_ENABLED_KEY,
+        flowy_store::COUNTER_ENABLED_KEY,
     ];
 }
 

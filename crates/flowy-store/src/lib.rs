@@ -22,14 +22,15 @@ pub use downloads::{CollectionKind, DownloadCollection, DownloadRow, DownloadSta
 pub use images::ImageCache;
 pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind, PlaylistEntry};
 pub use listening::{
-    COUNTED_LISTEN_MS, EndedReason, ImportStats, ListenArtist, ListenEvent, MIN_LISTEN_MS,
-    RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET, local_utc_offset_min, unix_now_ms,
+    COUNTED_LISTEN_MS, COUNTER_ENABLED_KEY, EndedReason, ImportStats, ListenArtist, ListenEvent,
+    MIN_LISTEN_MS, RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET, local_utc_offset_min,
+    unix_now_ms,
 };
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use settings::keys;
 pub use stats::{
-    AlbumStat, ArtistStat, Comparison, DayStat, FirstListen, ListeningStats, LocalDate,
-    MonthSummary, PersonalityKind, PersonalityLabel, RangeAlign, RepeatDay, StatsPreset,
+    AlbumStat, ArtistListeningStats, ArtistStat, Comparison, DayStat, FirstListen, ListeningStats,
+    LocalDate, MonthSummary, PersonalityKind, PersonalityLabel, RangeAlign, RepeatDay, StatsPreset,
     StatsRange, Streak, TrackStat, YearSummary, month_name_tr, weekday_name_tr,
 };
 pub use taste::{TasteProfile, normalize_name};

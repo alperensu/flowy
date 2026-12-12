@@ -20,6 +20,7 @@ use flowy_plugin_api::{
 };
 use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 
 use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
@@ -108,9 +109,17 @@ impl AudioSink for AudioHandle {
 #[derive(Clone)]
 pub struct ControllerHandle {
     tx: UnboundedSender<AppCommand>,
+    offline_since: watch::Receiver<Option<Instant>>,
 }
 
 impl ControllerHandle {
+    /// Whether playback recently detected that the network is unavailable.
+    pub fn known_offline(&self) -> bool {
+        self.offline_since
+            .borrow()
+            .is_some_and(|t| t.elapsed() < OFFLINE_RECHECK)
+    }
+
     pub fn send(&self, cmd: AppCommand) {
         let _ = self.tx.send(cmd);
     }
@@ -245,7 +254,7 @@ pub struct Controller {
     /// The offline skip message was shown (reset by the next successful resolve).
     offline_notified: bool,
     /// Set by a resolve that failed for lack of connection, cleared by one that worked.
-    offline_since: Option<Instant>,
+    offline_since: watch::Sender<Option<Instant>>,
     /// Timeouts and internal errors in a row (two of them count as offline).
     unclear_failures: u32,
     /// When the first of those failures happened, and the tracks that failed (a track that
@@ -450,6 +459,7 @@ impl Controller {
             }
             d
         });
+        let (offline_since, offline_status) = watch::channel(None);
         let core = Controller {
             queue_revision: 0,
             queue_undos: VecDeque::new(),
@@ -508,7 +518,7 @@ impl Controller {
             memo: HashMap::new(),
             prefetched_gen: 0,
             offline_notified: false,
-            offline_since: None,
+            offline_since,
             unclear_failures: 0,
             unclear_since: None,
             unclear_tracks: Vec::new(),
@@ -526,7 +536,10 @@ impl Controller {
                 player_rx,
                 internal_rx,
             },
-            ControllerHandle { tx: cmd_tx },
+            ControllerHandle {
+                tx: cmd_tx,
+                offline_since: offline_status,
+            },
             ev_rx,
         )
     }
@@ -1494,6 +1507,7 @@ impl Controller {
     /// A resolve failed for lack of connection within the last [`OFFLINE_RECHECK`].
     fn known_offline(&self) -> bool {
         self.offline_since
+            .borrow()
             .is_some_and(|t| t.elapsed() < OFFLINE_RECHECK)
     }
 
@@ -1508,7 +1522,7 @@ impl Controller {
     }
 
     fn set_online(&mut self) {
-        self.offline_since = None;
+        self.offline_since.send_replace(None);
         self.offline_notified = false;
         self.reset_unclear();
     }
@@ -1527,7 +1541,9 @@ impl Controller {
     /// error (the provider answered) starts it over.
     fn note_resolve_failure(&mut self, kind: ErrorKind, track: &Track) {
         match kind {
-            ErrorKind::Network => self.offline_since = Some(Instant::now()),
+            ErrorKind::Network => {
+                self.offline_since.send_replace(Some(Instant::now()));
+            }
             ErrorKind::Timeout | ErrorKind::Internal => {
                 if self
                     .unclear_since
@@ -1543,7 +1559,7 @@ impl Controller {
                 self.unclear_since.get_or_insert_with(Instant::now);
                 self.unclear_failures += 1;
                 if self.unclear_failures >= 2 {
-                    self.offline_since = Some(Instant::now());
+                    self.offline_since.send_replace(Some(Instant::now()));
                 }
             }
             _ => self.reset_unclear(),
@@ -2190,8 +2206,23 @@ impl Controller {
             s.utc_offset_min,
         );
         ev.duration_ms = duration;
+        let counted = ev.counts();
+        let artist = counted
+            .then(|| {
+                crate::listen::counter_artist(
+                    self.private_session,
+                    self.known_offline(),
+                    self.store.counter_enabled(),
+                    &s.track.artists,
+                )
+            })
+            .flatten();
         // Synchronous like the other store writes; this runs on the core thread, not the UI's.
-        let _ = self.store.record_listen(ev);
+        if matches!(self.store.record_listen(ev), Ok(true))
+            && let Some(artist_id) = artist
+        {
+            self.emit(CoreEvent::ListenCounted { artist_id });
+        }
     }
 
     fn maybe_record(&mut self) {
