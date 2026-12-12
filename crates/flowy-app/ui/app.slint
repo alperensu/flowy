@@ -242,6 +242,13 @@ export component AppWindow inherits Window {
                         }
                         return accept;
                     }
+                    // Ctrl+S: karıştırma kipini döndür (Kapalı, Karıştır, Akıllı karıştır).
+                    if e.text == "s" || e.text == "S" || e.text == "\u{13}" {
+                        if !e.repeat {
+                            AppState.toggle-shuffle();
+                        }
+                        return accept;
+                    }
                     if e.text == Key.UpArrow || e.text == Key.DownArrow {
                         let v = max(0, min(1, AppState.volume + (e.text == Key.UpArrow ? Settings.volume-step : -Settings.volume-step)));
                         AppState.volume = v;
@@ -560,6 +567,7 @@ export component AppWindow inherits Window {
                             { keys: "Ctrl + ↑ / ↓", action: "Sesi artır / azalt" },
                             { keys: "Shift + → / ←", action: "5 sn ileri / geri sar" },
                             { keys: "M", action: "Sesi kapat / aç" },
+                            { keys: "Ctrl + S", action: "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)" },
                             { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },
                             { keys: "Menü / Shift + F10", action: "Odaktaki öğenin menüsünü aç" },
                             { keys: "Alt + ↑ / ↓", action: "Odaktaki kuyruk öğesini taşı" },

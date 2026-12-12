@@ -81,11 +81,15 @@ pub enum AppCommand {
     SetSkipSilence(bool),
     /// Asks for a `CoreEvent::AudioSettings` with the current values (send once at startup).
     RequestAudioSettings,
-    /// Smart shuffle on or off for a playlist (`playlist` as in `QueueSource::Playlist`, e.g.
-    /// `local:3`). Persisted per playlist; applies at once when that playlist is playing.
-    SetSmartShuffle {
-        playlist: String,
-        on: bool,
+    /// Sets the shuffle mode (off, shuffle, smart shuffle). Smart shuffle works in any queue
+    /// context and stays on across contexts until the user changes it; turning it off removes
+    /// the recommendations that have not played yet. (`SetShuffle` keeps the smart choice.)
+    SetShuffleMode(crate::smart::ShuffleMode),
+    /// The shuffle button / Ctrl+S: steps off -> shuffle -> smart shuffle -> off from the core's
+    /// own current mode (`smart_allowed` false skips the smart step), so rapid clicks cannot
+    /// both read the same stale mode.
+    CycleShuffle {
+        smart_allowed: bool,
     },
     /// Adds a recommendation from the displayed queue revision to its local playlist.
     AcceptRecommendation {
@@ -189,6 +193,10 @@ pub struct NowPlaying {
     pub source: Option<QueueSource>,
     /// The track is a smart-shuffle recommendation ("Öneri").
     pub recommended: bool,
+    /// Smart shuffle is on (shuffle is on too).
+    pub smart: bool,
+    /// What smart shuffle is doing (fetching, unavailable), for an inline hint.
+    pub smart_status: crate::smart::SmartStatus,
 }
 
 // `NowPlaying` is the largest variant; events are moved once per change, boxing it would only

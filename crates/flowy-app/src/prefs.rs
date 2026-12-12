@@ -414,6 +414,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Açılışta son kuyruğu geri yükle",
         "kuyruk başlangıç devam",
     ),
+    e(
+        "smart-shuffle",
+        2,
+        "Akıllı karıştır",
+        "karıştır öneri akıllı shuffle spotify keşfet tavsiye",
+    ),
     e("sleep", 2, "Uyku zamanlayıcısı", "zamanlayıcı dur uyku"),
     e(
         "eq-enabled",

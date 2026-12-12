@@ -996,6 +996,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-restore-queue(v); }
                         }
                     }
+                    if SettingsState.shown("smart-shuffle", 2): Row {
+                        sid: "smart-shuffle";
+                        eyebrow: root.eyebrow(2);
+                        label: "Akıllı karıştır";
+                        hint: "Karıştır düğmesi (Ctrl+S) sırayla Kapalı, Karıştır, Akıllı karıştır olur. Akıllı karıştırma, her 3-4 şarkıda bir dinlediklerine, beğenilerine ve geçmişine uyan bir öneriyi araya koyar. Her listede, albümde ve kuyrukta çalışır; öneriler Öneri etiketiyle işaretlenir.";
+                        Toggle {
+                            label: "Akıllı karıştır";
+                            on: SettingsState.smart-shuffle;
+                            toggled(v) => { SettingsState.set-smart-shuffle(v); }
+                        }
+                    }
                     if SettingsState.shown("preload", 2): Row {
                         sid: "preload";
                         eyebrow: root.eyebrow(2);

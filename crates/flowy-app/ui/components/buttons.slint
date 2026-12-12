@@ -192,6 +192,131 @@ export component ModeButton inherits Rectangle {
     }
 }
 
+// Karıştır düğmesi: tıklayınca Kapalı → Karıştır → Akıllı karıştır → Kapalı. Akıllı karıştırma,
+// karıştır simgesinin köşesinde küçük bir parıltı taşır; durum değişince simge bir tur döner ve
+// parıltı yaylanarak belirir (hareket kapalıyken ya da sistem animasyonları kapalıyken, yani
+// Sakin düzeyde, dönüş ve yaylanma olmaz: anında). `tip` üzerine gelince (ya da klavye
+// odağında) düğmenin üstünde küçük bir balonda görünür.
+export component ShuffleButton inherits Rectangle {
+    // 0 kapalı, 1 karıştır, 2 akıllı karıştır
+    in property <int> mode;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    out property <bool> focused: kf.has-focus;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: ta.pressed && root.enabled ? 0.92 : 1.0;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.tip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    // Her durum değişiminde simge bir tur döner.
+    property <int> turns: 0;
+    changed mode => { root.turns += 1; }
+    // Balon, üzerine gelindikten kısa süre sonra açılır.
+    property <bool> hovered: ta.has-hover && root.enabled;
+    property <bool> tip-ready: false;
+    changed hovered => { if !self.hovered { root.tip-ready = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.hovered && !root.tip-ready;
+        triggered => { root.tip-ready = true; }
+    }
+
+    Image {
+        source: @image-url("../icons/shuffle.svg");
+        width: 16px;
+        height: 16px;
+        colorize: !root.enabled ? Theme.text-3 : (root.mode > 0 ? Theme.accent : (ta.has-hover ? Theme.text : Theme.text-2));
+        animate colorize { duration: Motion.fast; easing: Motion.ease; }
+        transform-rotation: root.turns * 360deg;
+        animate transform-rotation { duration: Motion.ambient ? Motion.slow : 0ms; easing: Motion.spring; }
+    }
+
+    // Akıllı karıştırma parıltısı (dört köşeli yıldız): simgenin sağ üst köşesinde.
+    Path {
+        x: root.width - self.width - 3px;
+        y: 3px;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: Theme.accent;
+        opacity: root.mode == 2 ? (root.enabled ? 1 : 0.4) : 0;
+        animate opacity { duration: Motion.base; easing: Motion.ease; }
+        transform-scale: root.mode == 2 ? 1 : 0;
+        animate transform-scale { duration: Motion.ambient ? Motion.base : 0ms; easing: Motion.spring; }
+        transform-rotation: root.mode == 2 ? 0deg : -90deg;
+        animate transform-rotation { duration: Motion.ambient ? Motion.base : 0ms; easing: Motion.spring; }
+        MoveTo { x: 12; y: 0; }
+        LineTo { x: 15; y: 9; }
+        LineTo { x: 24; y: 12; }
+        LineTo { x: 15; y: 15; }
+        LineTo { x: 12; y: 24; }
+        LineTo { x: 9; y: 15; }
+        LineTo { x: 0; y: 12; }
+        LineTo { x: 9; y: 9; }
+        Close { }
+    }
+
+    // Etkin durum noktası (diğer açılır düğmelerle aynı).
+    Rectangle {
+        y: root.height - 5px;
+        x: (root.width - self.width) / 2;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+        opacity: root.mode > 0 ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+
+    kf := KeyFocus {
+        enabled: root.enabled;
+        radius: root.height / 2;
+        activate => { root.clicked(); }
+    }
+
+    // İpucu balonu
+    Rectangle {
+        property <bool> shown: (root.tip-ready || kf.has-focus) && root.enabled && root.tip != "";
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        width: tip-text.preferred-width + 20px;
+        height: 28px;
+        x: (root.width - self.width) / 2;
+        y: -self.height - 8px;
+        border-radius: 8px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000066;
+        tip-text := Text {
+            text: root.tip;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Ana oynat/duraklat düğmesi: açık dolgu, koyu ikon.
 export component PlayButton inherits Rectangle {
     in property <bool> playing;
@@ -293,3 +418,32 @@ export component PillButton inherits Rectangle {
         activate => { root.clicked(); }
     }
 }
+
+// Akıllı karıştırma etiketi: parıltı simgesi (yazı tipine bağlı bir glif değil) ve metin.
+// Rozet içerik genişliğinde kalır.
+export component SmartBadge inherits HorizontalLayout {
+    in property <string> text: "Öneri";
+    in property <length> font-size: Theme.fs-12;
+    in property <color> color: Theme.accent;
+    in property <int> font-weight: 600;
+    alignment: start;
+    spacing: 4px;
+    horizontal-stretch: 0;
+    Image {
+        source: @image-url("../icons/sparkles.svg");
+        width: root.font-size;
+        height: root.font-size;
+        y: (parent.height - self.height) / 2;
+        colorize: root.color;
+    }
+    Text {
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        vertical-alignment: center;
+        // Kısalmaz: rozet her genişlikte tam görünür, kısalan sanatçı adıdır.
+        min-width: self.preferred-width;
+    }
+}
+

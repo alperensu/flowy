@@ -3,6 +3,7 @@ import { NowState, AppState, Page } from "../state.slint";
 import { EmptyState, SkeletonBar } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { SmartBadge } from "../components/buttons.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
 
 // Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
@@ -66,11 +67,8 @@ export component NowPlayingPage inherits Rectangle {
                     color: Theme.text;
                     overflow: elide;
                 }
-                if AppState.now.recommended: Text {
-                    text: "✦ Öneri";
+                if AppState.now.recommended: SmartBadge {
                     font-size: Theme.fs-13;
-                    font-weight: 600;
-                    color: Theme.accent;
                 }
                 ArtistLinks {
                     artists: AppState.now.artists;

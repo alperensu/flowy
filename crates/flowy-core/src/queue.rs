@@ -171,7 +171,10 @@ impl Queue {
         let n = self.tracks.len();
         if !self.shuffle {
             self.order = (0..n).filter(|i| !self.removed.contains(i)).collect();
-            self.next_ctx = first.and_then(|f| self.pos_of(f)).map_or(0, |p| p + 1);
+            self.next_ctx = first
+                .and_then(|f| self.pos_of(f))
+                .or_else(|| self.last_played_context_pos())
+                .map_or(0, |p| p + 1);
             return;
         }
         let ids: Vec<String> = self.tracks.iter().map(track_key).collect();
@@ -252,6 +255,17 @@ impl Queue {
             let id = self.fresh_id();
             self.manual.push_back((id, t));
         }
+    }
+
+    /// Position in `order` of the most recently played context track that is still in the
+    /// order. A playing recommendation (or manual track) has no place of its own there, so the
+    /// original sequence continues after the track played before it.
+    fn last_played_context_pos(&self) -> Option<usize> {
+        self.history
+            .iter()
+            .rev()
+            .filter_map(|(_, idx)| *idx)
+            .find_map(|i| self.pos_of(i))
     }
 
     fn pos_of(&self, idx: usize) -> Option<usize> {
@@ -680,13 +694,21 @@ impl Queue {
             .count()
     }
 
-    /// `provider:id` keys of the playlist's own tracks (recommendations excluded).
+    /// `provider:id` keys of what is playing or queued, recommendations excluded: the
+    /// playlist's own tracks, the manual queue and the current track.
     pub fn context_keys(&self) -> HashSet<String> {
         self.tracks
             .iter()
             .zip(&self.ids)
             .filter(|(_, id)| !self.rec.contains(id))
             .map(|(t, _)| track_key(t))
+            .chain(
+                self.manual
+                    .iter()
+                    .filter(|(id, _)| !self.rec.contains(id))
+                    .map(|(_, t)| track_key(t)),
+            )
+            .chain(self.cur.iter().map(track_key))
             .collect()
     }
 
@@ -714,55 +736,87 @@ impl Queue {
     /// [`SMART_EVERY`]); a recommendation (or the start of the queue) ends the run.
     fn played_run(&self) -> usize {
         let mut run = 0;
-        let mut it = std::iter::once((self.cur.is_some(), self.cur_rec, self.cur_idx.is_some()))
-            .chain(self.history.iter().rev().map(|(_, idx)| {
-                (
-                    true,
-                    idx.is_some_and(|i| self.rec.contains(&self.ids[i])),
-                    idx.is_some(),
-                )
-            }));
+        // Manual ("Sıradakiler") tracks are listened to like playlist tracks; only a
+        // recommendation (or the start of the queue) ends the run.
+        let mut it = std::iter::once((self.cur.is_some(), self.cur_rec)).chain(
+            self.history
+                .iter()
+                .rev()
+                .map(|(_, idx)| (true, idx.is_some_and(|i| self.rec.contains(&self.ids[i])))),
+        );
         while run < SMART_EVERY {
             match it.next() {
-                Some((true, false, true)) => run += 1,
+                Some((true, false)) => run += 1,
                 _ => break,
             }
         }
         run
     }
 
+    /// Whether the upcoming row `pos` is a recommendation; `None` past the end.
+    fn upcoming_rec_at(&self, pos: usize) -> Option<bool> {
+        let manual = self.manual.len();
+        if pos < manual {
+            return Some(self.rec.contains(&self.manual[pos].0));
+        }
+        let base = self.next_ctx.min(self.order.len());
+        self.order
+            .get(base + pos - manual)
+            .map(|&i| self.rec.contains(&self.ids[i]))
+    }
+
     /// Takes recommendations from `pool` and inserts one after every [`SMART_EVERY`] playlist
-    /// tracks of the upcoming list, a few tracks ahead only. Returns how many were placed.
+    /// tracks of the upcoming list, a few tracks ahead only. The count runs over the real
+    /// playback order: manually added tracks come first and count like playlist tracks.
+    /// Returns how many were placed.
     pub fn place_recommendations(&mut self, pool: &mut VecDeque<Track>) -> usize {
         if !self.smart_active() {
             return 0;
         }
+        // Whatever is already playing or queued is never recommended again.
+        let mut present: HashSet<String> = self.manual.iter().map(|(_, t)| track_key(t)).collect();
+        present.extend(self.cur.iter().map(track_key));
+        present.extend(self.order.iter().map(|&i| track_key(&self.tracks[i])));
         let mut run = self.played_run();
-        let mut pos = self.next_ctx.min(self.order.len());
+        // Virtual position in the upcoming list: manual entries, then `order` from `next_ctx`.
+        let mut pos = 0;
         let (mut scanned, mut placed) = (0, 0);
         loop {
             if run >= SMART_EVERY {
-                let next_is_rec = self
-                    .order
-                    .get(pos)
-                    .is_some_and(|&i| self.rec.contains(&self.ids[i]));
-                if !next_is_rec {
-                    let Some(t) = pool.pop_front() else { break };
+                if self.upcoming_rec_at(pos) != Some(true) {
+                    let t = loop {
+                        let Some(t) = pool.pop_front() else {
+                            break None;
+                        };
+                        if present.insert(track_key(&t)) {
+                            break Some(t);
+                        }
+                    };
+                    let Some(t) = t else { break };
                     let id = self.fresh_id();
-                    self.tracks.push(t);
-                    self.ids.push(id);
                     self.rec.insert(id);
-                    self.order.insert(pos, self.tracks.len() - 1);
+                    let manual = self.manual.len();
+                    if pos < manual {
+                        self.manual.insert(pos, (id, t));
+                    } else {
+                        self.tracks.push(t);
+                        self.ids.push(id);
+                        let at = (self.next_ctx.min(self.order.len()) + pos - manual)
+                            .min(self.order.len());
+                        self.order.insert(at, self.tracks.len() - 1);
+                    }
                     pos += 1;
                     placed += 1;
                 }
                 run = 0;
             }
-            let Some(&i) = self.order.get(pos) else { break };
+            let Some(is_rec) = self.upcoming_rec_at(pos) else {
+                break;
+            };
             if scanned >= SMART_WINDOW {
                 break;
             }
-            if self.rec.contains(&self.ids[i]) {
+            if is_rec {
                 run = 0;
             } else {
                 run += 1;
@@ -862,6 +916,17 @@ impl Queue {
         self.removed
             .extend(self.order.iter().skip(self.next_ctx).copied());
         self.next_ctx = self.order.len();
+    }
+
+    /// Keys of recently played tracks, pushed to the end of the next shuffled order.
+    pub fn set_recent(&mut self, recent: &HashSet<String>) {
+        self.recent = recent.clone();
+    }
+
+    /// Sets the shuffle flag without touching the play order: used when a saved queue (already in
+    /// its saved play order) is restored, so it is not shuffled again.
+    pub fn set_shuffle_flag(&mut self, on: bool) {
+        self.shuffle = on;
     }
 
     pub fn set_repeat(&mut self, r: RepeatMode) {

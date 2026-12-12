@@ -265,6 +265,42 @@ impl MetadataProvider for SlowRadioMeta {
     }
 }
 
+/// Metadata provider whose radio answers after a delay and records every seed it is asked for.
+pub struct RecordingRadioMeta {
+    pub delay: Duration,
+    pub seeds: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl MetadataProvider for RecordingRadioMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        self.seeds.lock().unwrap().push(seed.to_string());
+        tokio::time::sleep(self.delay).await;
+        FakeMeta.radio(seed).await
+    }
+}
+
 /// Lyrics provider that always panics.
 pub struct PanickingLyrics;
 

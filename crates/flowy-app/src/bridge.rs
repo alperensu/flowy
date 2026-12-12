@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use flowy_audio::PlaybackState;
 use flowy_core::{
-    AppCommand, ControllerHandle, CoreEvent, NowPlaying, QueueSource, RepeatMode, track_key,
+    AppCommand, ControllerHandle, CoreEvent, NowPlaying, QueueSource, RepeatMode, ShuffleMode,
+    local_playlist_id, track_key,
 };
 use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -53,6 +54,9 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
     let mut v = NowPlayingView {
         playing: np.state == PlaybackState::Playing,
         shuffle: np.shuffle,
+        shuffle_mode: ShuffleMode::from_flags(np.shuffle, np.smart).index(),
+        smart_status: np.smart_status.index(),
+        can_add_rec: matches!(&np.source, Some(QueueSource::Playlist(k)) if local_playlist_id(k).is_some()),
         repeat: repeat_index(np.repeat),
         volume: np.volume,
         liked: np.liked,
@@ -921,9 +925,13 @@ impl Shell {
         }
     }
 
+    /// Karıştır düğmesi ve Ctrl+S: Kapalı → Karıştır → Akıllı karıştır → Kapalı.
     pub fn toggle_shuffle(&self) {
-        let cur = self.state(|s| s.get_now().shuffle).unwrap_or(false);
-        self.send(AppCommand::SetShuffle(!cur));
+        let smart_allowed = self
+            .ui
+            .upgrade()
+            .is_none_or(|ui| ui.global::<crate::SettingsState>().get_smart_shuffle());
+        self.send(AppCommand::CycleShuffle { smart_allowed });
     }
 
     pub fn seek(&mut self, ms: i32) {

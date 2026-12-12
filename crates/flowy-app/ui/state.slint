@@ -18,6 +18,12 @@ export struct NowPlayingView {
     liked: bool,
     playing: bool,
     shuffle: bool,
+    // Karıştırma kipi: 0 kapalı, 1 karıştır, 2 akıllı karıştır (oynatma çubuğundaki düğme).
+    shuffle-mode: int,
+    // Akıllı karıştırmanın satır içi ipucu: 0 yok, 1 öneriler hazırlanıyor, 2 öneri alınamadı.
+    smart-status: int,
+    // Öneri, çalan listeye kalıcı eklenebilir mi (yalnız yerel çalma listeleri).
+    can-add-rec: bool,
     // Akıllı karıştırmanın önerdiği parça ("✦ Öneri").
     recommended: bool,
     // 0 kapalı, 1 tümü, 2 tek şarkı
@@ -417,10 +423,6 @@ export global DetailState {
     in-out property <int> sort-field;
     in-out property <bool> sort-descending;
     in-out property <bool> can-radio;
-    // Akıllı karıştırma: yerel çalma listelerinde karıştır düğmesinin yanında açılır.
-    in-out property <bool> can-smart;
-    in-out property <bool> smart-shuffle;
-    callback toggle-smart-shuffle();
     // Sayfanın kaynağı şu an kuyrukta (çalıyor ya da duraklatılmış): "Çal" düğmesi
     // duraklat/devam eder.
     in-out property <bool> source-active;
@@ -618,6 +620,8 @@ export global SettingsState {
     in-out property <int> text-scale: 1;
     in-out property <int> cover-round: 1;
     in-out property <bool> restore-queue: true;
+    // Oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içersin mi.
+    in-out property <bool> smart-shuffle: true;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -654,6 +658,7 @@ export global SettingsState {
     callback set-compact(bool);
     callback set-cover-round(int);
     callback set-restore-queue(bool);
+    callback set-smart-shuffle(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);

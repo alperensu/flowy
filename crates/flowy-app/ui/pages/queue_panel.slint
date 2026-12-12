@@ -1,7 +1,7 @@
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
-import { IconButton } from "../components/buttons.slint";
+import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
 import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
@@ -180,14 +180,11 @@ component QueueRow inherits Rectangle {
                         overflow: elide;
                     }
                     HorizontalLayout {
+                        // Rozet içerik genişliğinde kalır; boşluk rozetle sanatçı arasında değil,
+                        // sanatçının sağında oluşur (her satırda aynı aralık).
+                        alignment: start;
                         spacing: Theme.sp-4;
-                        if root.item.recommended: Text {
-                            text: "✦ Öneri";
-                            font-size: Theme.fs-12;
-                            font-weight: 600;
-                            color: Theme.accent;
-                            vertical-alignment: center;
-                        }
+                        if root.item.recommended: SmartBadge { }
                         ArtistLinks {
                             artists: root.item.artists;
                             fallback: root.item.artist;
@@ -197,14 +194,33 @@ component QueueRow inherits Rectangle {
                 }
 
                 if root.item.recommended: Rectangle {
-                    width: 64px;
+                    // "Listeye ekle" yalnız yerel çalma listesinde (öneri kalıcı eklenebilsin diye).
+                    // Düğmeler satırın sağında yer kaplamaz (dar çekmecede başlık kısalmasın): üzerine
+                    // gelince metnin üstünde küçük bir hap olarak açılır.
+                    width: 0px;
                     opacity: row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
+                    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    Rectangle {
+                        x: -self.width - Theme.sp-4;
+                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        height: parent.height;
+                        border-radius: self.height / 2;
+                        background: #1d1e24f2;
+                    }
                     HorizontalLayout {
-                        alignment: end;
+                        x: -self.width - Theme.sp-4;
+                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        height: parent.height;
+                        padding: 2px;
                         spacing: Theme.sp-4;
+                        alignment: end;
                         add := IconButton {
                             icon: @image-url("../icons/plus.svg");
                             icon-size: 16px;
+                            visible: AppState.now.can-add-rec;
+                            enabled: AppState.now.can-add-rec;
+                            tab-stop: AppState.now.can-add-rec;
+                            width: AppState.now.can-add-rec ? 32px : 0px;
                             label: "Listeye ekle";
                             clicked => {
                                 if self.focused { kf.focus(); }
@@ -343,6 +359,21 @@ export component QueuePanel inherits VerticalLayout {
                 activate => { AppState.queue-clear(); }
             }
         }
+    }
+
+    // Akıllı karıştırmanın satır içi ipucu: öneriler arka planda hazırlanır, çevrimdışıyken ya da
+    // öneri gelmezse sessizce normal karıştırmaya düşülür.
+    if AppState.now.smart-status == 1: SmartBadge {
+        text: "Öneriler hazırlanıyor…";
+        font-weight: 400;
+    }
+    if AppState.now.smart-status == 2: Text {
+        text: "Öneri alınamadı, normal karıştırma";
+        font-size: Theme.fs-12;
+        color: Theme.text-3;
+        overflow: elide;
+        accessible-role: text;
+        accessible-label: self.text;
     }
 
     // Sürüklerken kenara yaklaşınca liste kayar (autoscroll.slint `drag-step`).

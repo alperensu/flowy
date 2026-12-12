@@ -1,7 +1,7 @@
 import { Theme, Motion, Settings } from "../theme.slint";
-import { AppState, Page } from "../state.slint";
+import { AppState, Page, SettingsState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
-import { IconButton, PlayButton, ModeButton } from "../components/buttons.slint";
+import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
@@ -187,11 +187,12 @@ export component PlayerBar inherits GlassPanel {
                 alignment: center;
                 spacing: Theme.sp-8;
 
-                ModeButton {
-                    kind: "shuffle";
-                    state: AppState.now.shuffle ? 1 : 0;
+                ShuffleButton {
+                    mode: AppState.now.shuffle-mode;
                     enabled: root.has;
-                    label: AppState.now.shuffle ? "Karıştırmayı kapat" : "Karıştır";
+                    tip: AppState.now.shuffle-mode == 0 ? "Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)"
+                        : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? "Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)" : "Karıştır. Tıkla: Kapat (Ctrl+S)")
+                        : "Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)";
                     clicked => { AppState.toggle-shuffle(); }
                 }
                 // Önceki/sonraki: basınca simge kendi yönüne kısa bir dürtme yapar.

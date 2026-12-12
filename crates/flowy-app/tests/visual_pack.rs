@@ -228,8 +228,8 @@ fn visual_pack_screens() {
     d.set_art(mosaic([0, 1, 2, 3], 480));
     d.set_has_art(true);
     d.set_can_pin(true);
-    // Yerel listede açık olan düğmeler: akıllı karıştırma ve indirme (başlık satırı en geniş hali).
-    d.set_can_smart(true);
+    // Yerel listede açık olan indirme düğmesi (başlık satırı en geniş hali). Akıllı karıştırma
+    // artık oynatma çubuğundaki karıştır düğmesinin üçüncü durumu; sayfada ayrı düğmesi yok.
     d.set_dl_visible(true);
     d.set_dl_label("İndir".into());
     d.set_has_album(true);
@@ -469,6 +469,7 @@ fn visual_pack_screens() {
         liked: true,
         playing: true,
         shuffle: true,
+        shuffle_mode: 1,
         repeat: 2,
         volume: 0.6,
         duration_ms: 127_000,
@@ -485,9 +486,15 @@ fn visual_pack_screens() {
         window.set_size(PhysicalSize::new(width, 120));
         render(&window, width, 120, "");
         render(&window, width, 120, &format!("gorsel-calar-{width}"));
+        // Karıştır üç durumlu ShuffleButton (akilli-karistir-modu), tekrar ModeButton.
         let modes = by_type(&ui, "ModeButton");
-        assert_eq!(modes.len(), 2, "çalar {width}px: karıştır ve tekrar");
+        assert_eq!(modes.len(), 1, "çalar {width}px: tekrar");
         assert!(modes.iter().all(|m| m.accessible_checked() == Some(true)));
+        assert_eq!(
+            by_type(&ui, "ShuffleButton").len(),
+            1,
+            "çalar {width}px: karıştır"
+        );
     }
 
     // --- 4: aktarma, yapıştırılan şarkılar: liste adı eşleştirmeden önce sorulur ---

@@ -2484,8 +2484,6 @@ impl PagesCtl {
         self.clear_dl_target();
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
-        d.set_can_smart(false);
-        d.set_smart_shuffle(false);
         d.set_selectable(false);
         d.set_reorderable(false);
         self.local_view = None;
@@ -2765,25 +2763,6 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
-        // Akıllı karıştırma yalnız yerel çalma listelerinde (öneri kalıcı eklenebilsin diye).
-        let smart_key = match &self.detail_source {
-            Some(QueueSource::Playlist(k)) if local => Some(k.clone()),
-            _ => None,
-        };
-        d.set_can_smart(smart_key.is_some());
-        if let Some(key) = smart_key {
-            let seq = self.route_gen;
-            self.store(move |st| {
-                let on = st.smart_shuffle(&key).unwrap_or(false);
-                post_pages(move |p| {
-                    if seq == p.route_gen
-                        && let Some(ui) = p.ui()
-                    {
-                        ui.global::<DetailState>().set_smart_shuffle(on);
-                    }
-                });
-            });
-        }
         d.set_selectable(page == Page::Playlist);
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         let artist_title = vm.title.clone();
@@ -3000,7 +2979,7 @@ impl PagesCtl {
             self.send(AppCommand::TogglePlay);
             return;
         }
-        self.play_list("detail", 0, Some(false));
+        self.play_list("detail", 0, None);
     }
 
     /// Satırdaki oynat düğmesi: çalan şarkının satırıysa duraklatır/sürdürür.
@@ -3029,31 +3008,8 @@ impl PagesCtl {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
-        if let Some(on) = shuffle {
-            self.send(AppCommand::SetShuffle(on));
-        }
-        self.send(AppCommand::PlayContext {
-            tracks,
-            start: index,
-            source,
-        });
-    }
-
-    /// Yerel listede "Akıllı karıştırma"yı açar/kapatır; çekirdek kaydeder ve çalan listeye uygular.
-    fn toggle_smart_shuffle(&mut self) {
-        let Some(ui) = self.ui() else { return };
-        let d = ui.global::<DetailState>();
-        let Some(QueueSource::Playlist(key)) = self.detail_source.clone() else {
-            return;
-        };
-        if !d.get_can_smart() {
-            return;
-        }
-        let on = !d.get_smart_shuffle();
-        d.set_smart_shuffle(on);
-        self.send(AppCommand::SetSmartShuffle { playlist: key, on });
-        if on && !ui.global::<AppState>().get_now().shuffle {
-            toast("Akıllı karıştırma açık: karıştırma açıkken öneriler eklenir");
+        for cmd in play_context_commands(tracks, index, source, shuffle) {
+            self.send(cmd);
         }
     }
 
@@ -5014,7 +4970,6 @@ fn wire(ui: &AppWindow) {
         })
     });
     d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
-    d.on_toggle_smart_shuffle(|| with_pages(|p| p.toggle_smart_shuffle()));
     d.on_retry(|| {
         with_pages(|p| {
             if !p.retry_core() {
@@ -5302,6 +5257,21 @@ fn wire(ui: &AppWindow) {
             p.persist(keys::COVER_ROUND, r as u8);
         })
     });
+    st.on_set_smart_shuffle(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_smart_shuffle(on);
+            }
+            p.persist(keys::SMART_SHUFFLE, on);
+            // Kapatılırken çalan akıllı karıştırma sade karıştırmaya düşer.
+            if !on
+                && let Some(ui) = p.ui()
+                && ui.global::<AppState>().get_now().shuffle_mode == 2
+            {
+                p.send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Shuffle));
+            }
+        })
+    });
     st.on_set_restore_queue(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -5501,5 +5471,58 @@ mod home_refetch_tests {
         let started = p.home_pref_gen;
         p.home_loaded(vec![], vec![], true, started, false, Ok(HomeRaw::default()));
         assert!(!p.home_refetch);
+    }
+}
+
+/// Komutlar: yalnız "Karıştır" düğmesi karıştırmayı açar (`Some(true)`); satır ve "Çal" (`None`)
+/// kullanıcının seçtiği karıştırma kipine dokunmaz, yalnızca bağlamı başlatır.
+fn play_context_commands(
+    tracks: Vec<Track>,
+    start: usize,
+    source: QueueSource,
+    shuffle: Option<bool>,
+) -> Vec<AppCommand> {
+    let mut cmds = Vec::new();
+    if let Some(on) = shuffle {
+        cmds.push(AppCommand::SetShuffle(on));
+    }
+    cmds.push(AppCommand::PlayContext {
+        tracks,
+        start,
+        source,
+    });
+    cmds
+}
+
+#[cfg(test)]
+mod play_context_tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "t".into(),
+            id: id.into(),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn play_and_row_start_leave_the_shuffle_mode_alone() {
+        let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, None);
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(cmds[0], AppCommand::PlayContext { .. }));
+    }
+
+    #[test]
+    fn the_shuffle_button_turns_shuffle_on_before_playing() {
+        let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, Some(true));
+        assert!(matches!(cmds[0], AppCommand::SetShuffle(true)));
+        assert!(matches!(cmds[1], AppCommand::PlayContext { .. }));
     }
 }

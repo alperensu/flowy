@@ -13,6 +13,11 @@ pub mod keys {
     pub const AUDIO_SKIP_SILENCE: &str = "audio.skip_silence";
     /// `u32` seconds (10..=30): sleep-timer fade-out length (default 20).
     pub const SLEEP_FADE_SECS: &str = "sleep.fade_secs";
+    /// `u8` 0..=2: the shuffle button's mode (off, shuffle, smart shuffle); restored at launch.
+    pub const SHUFFLE_MODE: &str = "player.shuffle_mode";
+    /// `bool`, default on: the shuffle button includes the smart shuffle step. Written by the
+    /// settings page; the core only reads it to fall back from a saved smart mode.
+    pub const SMART_SHUFFLE: &str = "player.smart_shuffle";
 }
 
 impl Store {
