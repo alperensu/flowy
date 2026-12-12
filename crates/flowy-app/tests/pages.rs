@@ -726,6 +726,41 @@ fn mosaic_uses_first_four_distinct_album_covers() {
 }
 
 #[test]
+fn mosaic_rejected_candidates_do_not_block_later_ones() {
+    use flowy_app::images::parse_mosaic;
+    use flowy_app::pages::{CARD_ART_PX, mosaic_art_url};
+    // A/b ve B/c albüm yinelemesiyle reddedilir; kapakları (b, c) sonraki adayları engellememeli.
+    let tracks = vec![
+        album_track("1", "A", "a"),
+        album_track("2", "A", "b"),
+        album_track("3", "B", "b"),
+        album_track("4", "B", "c"),
+        album_track("5", "C", "d"),
+        album_track("6", "D", "e"),
+    ];
+    let key = mosaic_art_url(&tracks, CARD_ART_PX);
+    let (_, urls) = parse_mosaic(&key).expect("mozaik");
+    assert_eq!(urls.len(), 4);
+}
+
+#[test]
+fn mosaic_scans_past_a_long_run_of_one_album() {
+    use flowy_app::images::parse_mosaic;
+    use flowy_app::pages::{CARD_ART_PX, mosaic_art_url};
+    let mut tracks: Vec<Track> = (0..90)
+        .map(|i| album_track(&format!("x{i}"), "A", "a"))
+        .collect();
+    tracks.extend([
+        album_track("b", "B", "b"),
+        album_track("c", "C", "c"),
+        album_track("d", "D", "d"),
+    ]);
+    let key = mosaic_art_url(&tracks, CARD_ART_PX);
+    let (_, urls) = parse_mosaic(&key).expect("mozaik");
+    assert_eq!(urls.len(), 4);
+}
+
+#[test]
 fn mosaic_falls_back_to_one_cover_and_empty() {
     use flowy_app::images::parse_mosaic;
     use flowy_app::pages::{ROW_ART_PX, mosaic_art_url};

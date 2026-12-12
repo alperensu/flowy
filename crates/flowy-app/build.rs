@@ -2,7 +2,10 @@ fn main() {
     // Yalnız testlerin kullandığı başsız görsel koşum (ui/visual_harness.slint). Ayrı dosya olarak
     // derlenir ve yalnız testte `include!` ile alınır; üretim ikilisine girmez. Slint'in
     // `SLINT_INCLUDE_GENERATED` ayarı son derlemeye bakar, bu yüzden uygulama arayüzü SONRA derlenir.
+    println!("cargo:rustc-check-cfg=cfg(visual_harness)");
     if std::env::var("PROFILE").as_deref() != Ok("release") {
+        // Testler yalnız koşum üretildiyse derlenir (`#![cfg(visual_harness)]`).
+        println!("cargo:rustc-cfg=visual_harness");
         slint_build::compile_with_config(
             "ui/visual_harness.slint",
             slint_build::CompilerConfiguration::new()

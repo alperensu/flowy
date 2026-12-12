@@ -2,6 +2,9 @@
 //! okunmaz. Şarkı tablosunda sütunlar indirme simgesinden bağımsız hizalı; sanatçı başlığının
 //! zemini bütün çipleri sarar; kenar çubuğu, çalar çubuğu, aktarma ve menü çizilebilir.
 //! `FLOWY_RENDER_DIR` verilirse her ekranın PNG'si oraya yazılır.
+//! Koşum release profilinde üretilmez; test yalnız `visual_harness` ayarıyla derlenir.
+
+#![cfg(visual_harness)]
 
 use std::rc::Rc;
 
@@ -239,6 +242,15 @@ fn visual_pack_screens() {
         render(&window, width, 900, "");
         render(&window, width, 900, &format!("gorsel-liste-{width}"));
         let ctx = format!("liste {width}px");
+        // Başlık eylem satırı pencereden taşmaz: son düğme ("⋯") tamamen görünür.
+        let more = by_label(&ui, "Diğer seçenekler");
+        assert!(!more.is_empty(), "{ctx}: Diğer seçenekler düğmesi yok");
+        let mr = rect(&more[0]);
+        assert!(
+            mr.2 <= width as f32,
+            "{ctx}: eylem satırı taşıyor (sağ kenar {} px)",
+            mr.2
+        );
         // Tablo başlığı hücreleri: "Başlık" ile aynı satırdakiler (sıralama çipindeki "Albüm" değil).
         let title_head = by_label(&ui, "Başlık");
         assert!(!title_head.is_empty(), "{ctx}: Başlık sütunu");

@@ -474,6 +474,22 @@ fn fill<T: Clone + 'static>(
     }
 }
 
+/// Kenar çubuğunda aynı anda tutulacak en çok yüklü kapak. Sanal liste yalnız görünen satırları
+/// kurar ama model satırlarındaki görüntüler satır ekrandan çıkınca da kalırdı; sınır aşılınca
+/// yeni yüklenen satırdan en uzaktakiler bırakılır (görününce `want-art-sticky` geri ister).
+pub(super) const SIDEBAR_ART_KEEP: usize = 96;
+
+/// `loaded`: kapağı yüklü satır sırası. Bırakılacak sıralar: `center`'a en uzak olanlar
+/// (`keep` kadarı kalır).
+pub(super) fn far_art_rows(loaded: &[usize], center: usize, keep: usize) -> Vec<usize> {
+    if loaded.len() <= keep {
+        return Vec::new();
+    }
+    let mut by_distance: Vec<usize> = loaded.to_vec();
+    by_distance.sort_by_key(|&i| (i.abs_diff(center), i));
+    by_distance.split_off(keep)
+}
+
 /// Modeldeki tüm kapakları bırakır (sayfa kapanınca). Satırlar yeniden kurulunca
 /// `want-art` ile ArtCache'ten ya da diskten geri gelir.
 fn strip<T: Clone + 'static>(m: &ModelRc<T>, has: impl Fn(&T) -> bool, clear: impl Fn(&mut T)) {
@@ -1116,6 +1132,24 @@ impl PagesCtl {
         // Kenar çubuğu kapakları (sabitlenenler ve listeler).
         let side = |m: ModelRc<crate::SidebarItem>| {
             fill(&m, url, img, |r| &r.art_url, |r, i| r.art = i);
+            let mut loaded = Vec::new();
+            let mut center = None;
+            for i in 0..m.row_count() {
+                if let Some(r) = m.row_data(i) {
+                    if r.art.size().width > 0 {
+                        loaded.push(i);
+                    }
+                    if center.is_none() && r.art_url.as_str() == url {
+                        center = Some(i);
+                    }
+                }
+            }
+            for i in far_art_rows(&loaded, center.unwrap_or(0), SIDEBAR_ART_KEEP) {
+                if let Some(mut r) = m.row_data(i) {
+                    r.art = Image::default();
+                    m.set_row_data(i, r);
+                }
+            }
         };
         side(ui.global::<AppState>().get_library());
         fill(
@@ -5344,6 +5378,23 @@ fn wire_game_settings(st: &SettingsState<'_>) {
             })
         })
     });
+}
+
+#[cfg(test)]
+mod sidebar_art_tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_art_beyond_the_keep_window_is_released_farthest_first() {
+        let loaded: Vec<usize> = (0..10).collect();
+        assert!(far_art_rows(&loaded, 5, 10).is_empty());
+        let mut drop = far_art_rows(&loaded, 5, 4);
+        drop.sort_unstable();
+        // 5'e en yakın dört (4, 5, 6, 3 ya da 7) kalır; kalan altısı bırakılır.
+        assert_eq!(drop.len(), 6);
+        assert!(!drop.contains(&5) && !drop.contains(&4) && !drop.contains(&6));
+        assert!(drop.contains(&0) && drop.contains(&9));
+    }
 }
 
 #[cfg(test)]

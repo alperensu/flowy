@@ -47,6 +47,8 @@ export component ActionButton inherits Rectangle {
     in property <bool> active: false;
     // >= 0: simge yerine ilerleme halkası (0 = belirsiz dönüş). İndir düğmesi kullanır.
     in property <float> ring: -1;
+    // Son tetikleme klavyeden (Enter) mi geldi? Açılan menü odağı klavyeyle sürdürsün diye.
+    out property <bool> via-key: false;
     callback clicked;
 
     height: 36px;
@@ -98,13 +100,19 @@ export component ActionButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.clicked(); }
+        clicked => {
+            root.via-key = false;
+            root.clicked();
+        }
     }
 
     KeyFocus {
         enabled: root.enabled;
         radius: root.height / 2;
-        activate => { root.clicked(); }
+        activate => {
+            root.via-key = true;
+            root.clicked();
+        }
     }
 }
 
@@ -162,7 +170,14 @@ export component EmptyState inherits VerticalLayout {
 
     // Girişte simge büyüyerek, metinler sırayla belirir (hareket kapalıyken anında).
     property <bool> shown: Motion.level == 0;
+    // Nefes yalnız girişten sonra kısa süre sürer; bitince saat okunmaz, boşta çizim durur.
+    property <bool> breathing: Motion.ambient;
     init => { root.shown = true; }
+    Timer {
+        interval: 6s;
+        running: root.breathing;
+        triggered => { root.breathing = false; }
+    }
 
     HorizontalLayout {
         alignment: center;
@@ -176,7 +191,7 @@ export component EmptyState inherits VerticalLayout {
             property <float> grow: root.shown ? 1 : 0.8;
             animate grow { duration: Motion.slow; easing: Motion.spring; }
             // Hafif nefes: yalnız ortam hareketi açıkken (Dengeli ve üstü) saat okunur.
-            property <float> breath: Motion.ambient ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
+            property <float> breath: root.breathing ? 0.5 + 0.5 * sin(animation-tick() / 1ms * 0.0021 * 1rad) : 0.5;
             transform-scale: self.grow * (1 + 0.045 * (self.breath - 0.5) * 2);
             Rectangle {
                 width: 100%;

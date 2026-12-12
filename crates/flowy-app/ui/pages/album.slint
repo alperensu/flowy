@@ -8,6 +8,8 @@ import { LikedTile } from "../components/cards.slint";
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
+    // Eylem düğmeleri yalnız simge: kapak yanındaki kalan genişlik tam etiketlere yetmiyorsa.
+    in property <bool> tight: root.compact;
     property <length> art: root.compact ? 140px : 192px;
     height: root.art + 2 * Theme.sp-24;
 
@@ -107,21 +109,21 @@ export component DetailHeader inherits Rectangle {
                     text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
                     primary: true;
                     // Metin değişince yandaki düğmeler kaymasın (dar sayfada yer açmak için daha kısa).
-                    min-width: root.compact ? 96px : 124px;
+                    min-width: root.tight ? 96px : 124px;
                     // Liste boşalsa da çalan kaynak duraklatılıp sürdürülebilir.
                     enabled: DetailState.tracks.length > 0 || DetailState.source-active;
                     clicked => { DetailState.play-all(); }
                 }
                 ActionButton {
                     icon: @image-url("../icons/shuffle.svg");
-                    text: root.compact ? "" : "Karıştır";
+                    text: root.tight ? "" : "Karıştır";
                     accessible-label: "Karıştırarak çal";
                     enabled: DetailState.tracks.length > 1;
                     clicked => { DetailState.shuffle-all(); }
                 }
                 if DetailState.can-smart: ActionButton {
                     icon: @image-url("../icons/sparkles.svg");
-                    text: root.compact ? "" : "Akıllı karıştırma";
+                    text: root.tight ? "" : "Akıllı karıştırma";
                     active: DetailState.smart-shuffle;
                     accessible-label: DetailState.smart-shuffle ? "Akıllı karıştırmayı kapat" : "Akıllı karıştırmayı aç";
                     clicked => { DetailState.toggle-smart-shuffle(); }
@@ -133,16 +135,16 @@ export component DetailHeader inherits Rectangle {
                         : @image-url("../icons/download.svg");
                     // İniyorsa simge yerine ilerleme halkası.
                     ring: DetailState.dl-state == 1 ? DetailState.dl-progress : -1;
-                    text: root.compact && (DetailState.dl-state == 0 || DetailState.dl-state == 2) ? "" : DetailState.dl-label;
+                    text: root.tight && (DetailState.dl-state == 0 || DetailState.dl-state == 2) ? "" : DetailState.dl-label;
                     accessible-label: DetailState.dl-label;
                     active: DetailState.dl-state == 2;
                     // Metin değişince yandaki düğmeler kaymasın.
-                    min-width: root.compact ? 0px : 148px;
+                    min-width: root.tight ? 0px : 148px;
                     clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
                 if DetailState.can-radio: ActionButton {
                     icon: @image-url("../icons/radio.svg");
-                    text: root.compact ? "" : "Sanatçı radyosu";
+                    text: root.tight ? "" : "Sanatçı radyosu";
                     accessible-label: "Sanatçı radyosu";
                     clicked => { DetailState.radio(); }
                 }
@@ -161,7 +163,7 @@ export component DetailHeader inherits Rectangle {
                     text: "";
                     accessible-label: "Diğer seçenekler";
                     clicked => {
-                        MenuState.keyboard = false;
+                        MenuState.keyboard = self.via-key;
                         DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                     }
                 }
@@ -236,6 +238,7 @@ export component TrackListPage inherits Rectangle {
         padding-top: Theme.sp-16;
         DetailHeader {
             compact: root.compact;
+            tight: root.compact || root.width < 1000px;
         }
         if DetailState.local: LocalPlaylistActions {}
         EmptyState {
@@ -260,6 +263,7 @@ export component TrackListPage inherits Rectangle {
             padding-right: Theme.sp-16;
             if i == 0: DetailHeader {
                 compact: root.compact;
+                tight: root.compact || root.width < 1000px;
             }
             if i == 0 && DetailState.local: LocalPlaylistActions {}
             if i == 0: TableHeader {

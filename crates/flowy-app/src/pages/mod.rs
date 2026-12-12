@@ -100,8 +100,9 @@ pub fn large_art_url(thumbs: &[Thumbnail]) -> String {
         .unwrap_or_default()
 }
 
-/// Mozaiğe alınacak en çok şarkı (ilk dört farklı albüm kapağı bunların içinden aranır).
-pub const MOSAIC_SCAN: usize = 60;
+/// Mozaik için tek seferde okunacak ilk şarkı sayısı (veritabanı sorgusu sınırı). Bu aralıkta dört
+/// uygun kapak yoksa yine de eldeki liste sonuna kadar taranır (`mosaic_art_url` sınır koymaz).
+pub const MOSAIC_SCAN: usize = 200;
 
 /// Görsel yüklemeyen liste kapağı: ilk dört farklı albüm kapağından 2x2 mozaik; dörtten azsa
 /// ilk şarkının kapağı (tek parça). `tile_px` parçaların istendiği boyut (`ROW_ART_PX`,
@@ -109,7 +110,7 @@ pub const MOSAIC_SCAN: usize = 60;
 pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: u32) -> String {
     let mut seen: HashSet<String> = HashSet::new();
     let mut urls: Vec<String> = Vec::with_capacity(4);
-    for t in tracks.into_iter().take(MOSAIC_SCAN) {
+    for t in tracks {
         let url = if tile_px == LARGE_ART_PX {
             large_art_url(&t.thumbnails)
         } else {
@@ -125,9 +126,14 @@ pub fn mosaic_art_url<'a>(tracks: impl IntoIterator<Item = &'a Track>, tile_px: 
             .map(|a| a.id.trim())
             .filter(|id| !id.is_empty())
             .map(|id| format!("a:{id}"));
-        let fresh = seen.insert(format!("u:{url}"));
-        let fresh_album = album.is_none_or(|a| seen.insert(a));
-        if fresh && fresh_album {
+        // Kümeler yalnız aday KABUL edilince güncellenir; reddedilen aday sonrakini engellemez.
+        let url_key = format!("u:{url}");
+        let fresh = !seen.contains(&url_key) && album.as_ref().is_none_or(|a| !seen.contains(a));
+        if fresh {
+            seen.insert(url_key);
+            if let Some(a) = album {
+                seen.insert(a);
+            }
             urls.push(url);
             if urls.len() == 4 {
                 break;
