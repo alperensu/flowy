@@ -91,26 +91,35 @@ fn hide_caption_brand(window: &slint::Window) {
         };
         // SAFETY: geçerli pencere tutamacı ve doğru boyutta WTA_OPTIONS.
         unsafe {
-            SetWindowThemeAttribute(
+            let hr = SetWindowThemeAttribute(
                 h.hwnd.get() as _,
                 WTA_NONCLIENT,
                 &opts as *const _ as *const _,
                 std::mem::size_of::<WTA_OPTIONS>() as u32,
             );
+            if hr < 0 {
+                crate::warn(format!("başlık çubuğu metni gizlenemedi (HRESULT {hr:#x})"));
+            }
             // Başlıktaki küçük simge NODRAWICON ile gizlenmiyor: saydam 16x16 küçük simge ata
             // (görev çubuğu ve Alt+Tab büyük simgeyi kullanır, o değişmez).
-            let and_mask = [0xFFu8; 32];
-            let xor_mask = [0u8; 16 * 16 * 4];
-            let icon = CreateIcon(
-                std::ptr::null_mut(),
-                16,
-                16,
-                1,
-                32,
-                and_mask.as_ptr(),
-                xor_mask.as_ptr(),
-            );
-            if !icon.is_null() {
+            // Süreç başına bir kez oluşturulur; WM_SETICON'un döndürdüğü eski simge yok edilmez.
+            static ICON: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            let icon = *ICON.get_or_init(|| {
+                let and_mask = [0xFFu8; 32];
+                let xor_mask = [0u8; 16 * 16 * 4];
+                CreateIcon(
+                    std::ptr::null_mut(),
+                    16,
+                    16,
+                    1,
+                    32,
+                    and_mask.as_ptr(),
+                    xor_mask.as_ptr(),
+                ) as usize
+            });
+            if icon == 0 {
+                crate::warn("saydam başlık simgesi oluşturulamadı");
+            } else {
                 SendMessageW(h.hwnd.get() as _, WM_SETICON, ICON_SMALL as _, icon as _);
             }
         }
