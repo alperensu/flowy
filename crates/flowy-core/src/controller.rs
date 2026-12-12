@@ -100,7 +100,7 @@ enum Internal {
     },
     Preload {
         epoch: u64,
-        key: String,
+        track: Track,
         result: ProviderResult<Vec<AudioStream>>,
     },
     Lyrics {
@@ -157,8 +157,15 @@ pub struct Controller {
     listened_ms: u64,
     recorded: bool,
     near_end_seen: bool,
-    /// Key of the track whose stream sits in the engine's preload slot.
-    preload_key: Option<String>,
+    /// Preloads sent to the engine for the current track, by id: what the engine's echoes
+    /// (`CrossfadeStarted`, `PreloadDropped`, `PreloadFailed`) refer to.
+    preloads: Vec<(u64, Track)>,
+    /// Id of the preload in the engine's next slot (the queue's next track). Only a send or
+    /// an engine event with this id changes it (besides a new current track).
+    preload_slot: Option<u64>,
+    /// Id of the preload the engine is crossfading into: committed, it plays next whatever
+    /// the queue says, and nothing replaces it until its `TrackEnded` or `PreloadDropped`.
+    incoming: Option<u64>,
     skips: u32,
     /// Expiry re-resolves used for the current track.
     expiries: usize,
@@ -166,6 +173,8 @@ pub struct Controller {
     played_since_expiry: u64,
     /// Bumped for every Load, expiry reload and new track (guards in-flight preloads).
     preload_epoch: u64,
+    /// Last preload id sent to the engine (never reused).
+    preload_seq: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
     /// True once the engine confirmed our latest Load (its `LoadStarted`). Until then,
@@ -328,11 +337,14 @@ impl Controller {
             listened_ms: 0,
             recorded: false,
             near_end_seen: false,
-            preload_key: None,
+            preloads: Vec::new(),
+            preload_slot: None,
+            incoming: None,
             skips: 0,
             expiries: 0,
             played_since_expiry: 0,
             preload_epoch: 0,
+            preload_seq: 0,
             radio_epoch: 0,
             engine_ready: false,
             last_active: PlaybackState::Playing,
@@ -648,7 +660,7 @@ impl Controller {
             self.track_gen += 1;
             self.load_gen += 1;
             self.preload_epoch += 1;
-            self.preload_key = None;
+            self.reset_preload();
             self.engine_ready = false;
             self.position_ms = 0;
             self.state = PlaybackState::Stopped;
@@ -834,7 +846,7 @@ impl Controller {
         if was_eot
             && !self.sleep.is_end_of_track()
             && self.near_end_seen
-            && self.preload_key.is_none()
+            && self.engine_next().is_none()
         {
             // The preload dropped for the timer is needed again (a fresh request: results of
             // earlier ones are stale).
@@ -915,8 +927,8 @@ impl Controller {
         let SleepState::EndOfTrack { fade_total_ms } = self.sleep else {
             return;
         };
-        if self.preload_key.is_some() {
-            // The engine still holds a next track: either its `PreloadFailed` answer to the
+        if self.engine_next().is_some() {
+            // The engine still holds a next track: either its `PreloadDropped` answer to the
             // timer is on the way (it re-arms this), or that track is crossfading in and the
             // timer applies to it instead.
             return;
@@ -970,6 +982,7 @@ impl Controller {
             Some(_) => self.enter_current(true),
             None => {
                 self.sink.send(PlayerCommand::Stop);
+                self.reset_preload();
                 self.state = PlaybackState::Stopped;
                 self.emit_now_playing();
             }
@@ -1005,7 +1018,7 @@ impl Controller {
         self.recorded = false;
         self.duration_ms = track.duration_ms;
         self.near_end_seen = false;
-        self.preload_key = None;
+        self.reset_preload();
         self.preload_epoch += 1;
         self.last_active = PlaybackState::Playing;
         self.liked = self
@@ -1060,7 +1073,8 @@ impl Controller {
     /// Resolves the next track for the engine's preload slot. Every request supersedes the
     /// ones still in flight (their results are dropped), so one `NearEnd` preloads once.
     fn request_preload(&mut self) {
-        if self.sleep.is_end_of_track() {
+        // A track crossfading in is never replaced.
+        if self.sleep.is_end_of_track() || self.incoming.is_some() {
             return;
         }
         self.preload_epoch += 1;
@@ -1070,23 +1084,84 @@ impl Controller {
         let src = self.audio_src.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.preload_epoch;
-        let key = track_key(&next);
         tokio::spawn(async move {
-            let result =
-                guarded(
-                    async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await },
-                )
-                .await;
-            let _ = tx.send(Internal::Preload { epoch, key, result });
+            let result = guarded({
+                let next = next.clone();
+                async move { with_timeout(RESOLVE_TIMEOUT, src.resolve_streams(&next)).await }
+            })
+            .await;
+            let _ = tx.send(Internal::Preload {
+                epoch,
+                track: next,
+                result,
+            });
         });
+    }
+
+    /// Forgets every preload (new current track, Load, Stop or expiry reload).
+    fn reset_preload(&mut self) {
+        self.preloads.clear();
+        self.preload_slot = None;
+        self.incoming = None;
+    }
+
+    /// The preload the engine will play after the current track, if any.
+    fn engine_next(&self) -> Option<u64> {
+        self.incoming.or(self.preload_slot)
+    }
+
+    fn preload_track(&self, id: u64) -> Option<&Track> {
+        self.preloads.iter().find(|p| p.0 == id).map(|p| &p.1)
+    }
+
+    /// The engine no longer holds preload `id`; returns whether it was the one in use.
+    fn forget_preload(&mut self, id: u64) -> bool {
+        let mut hit = false;
+        if self.preload_slot == Some(id) {
+            self.preload_slot = None;
+            hit = true;
+        }
+        if self.incoming == Some(id) {
+            self.incoming = None;
+            hit = true;
+        }
+        hit
+    }
+
+    /// Makes `t` (the track the engine moved on to) the queue's current track, even if the
+    /// queue changed while it was crossfading in: it is taken out of the upcoming list.
+    fn advance_to(&mut self, t: Track) {
+        let key = track_key(&t);
+        if self.queue.peek_next().is_some_and(|n| track_key(&n) == key) {
+            self.queue.next();
+            return;
+        }
+        match self
+            .queue
+            .upcoming()
+            .iter()
+            .position(|u| track_key(u) == key)
+        {
+            Some(i) => self.queue.move_upcoming(i, 0),
+            None => self.queue.add_next(t),
+        }
+        self.queue.skip();
     }
 
     /// The upcoming list changed: tell the UI and fix the engine's preload slot if needed.
     fn queue_mutated(&mut self) {
         self.emit_queue();
+        if self.incoming.is_some() {
+            // The crossfade has begun: that track plays next; the new order applies after it.
+            return;
+        }
         let want = self.queue.peek_next().map(|t| track_key(&t));
-        if self.preload_key != want {
-            self.preload_key = None;
+        let have = self
+            .preload_slot
+            .and_then(|id| self.preload_track(id))
+            .map(track_key);
+        if have != want {
+            self.preload_slot = None;
             if self.near_end_seen {
                 self.request_preload();
             }
@@ -1142,7 +1217,7 @@ impl Controller {
             } => self.on_position(ms, duration_ms, seek_gen),
             PlayerEvent::NearEnd { .. } => {
                 self.near_end_seen = true;
-                if self.preload_key.is_none() {
+                if self.engine_next().is_none() {
                     self.request_preload();
                 }
             }
@@ -1154,7 +1229,7 @@ impl Controller {
                 self.load_gen += 1;
                 self.preload_epoch += 1;
                 self.engine_ready = false;
-                self.preload_key = None;
+                self.reset_preload();
                 self.near_end_seen = false;
                 self.last_pos = at_ms;
                 self.position_ms = at_ms;
@@ -1185,11 +1260,31 @@ impl Controller {
                 }
             }
             PlayerEvent::LoadStarted => self.engine_ready = true,
-            PlayerEvent::PreloadFailed(_) => {
-                // The engine's next slot is empty; the current track is fine. TrackEnded loads
-                // the next track normally.
-                self.preload_key = None;
+            PlayerEvent::CrossfadeStarted { id } => {
+                if self.preload_track(id).is_some() {
+                    self.incoming = Some(id);
+                    if self.preload_slot == Some(id) {
+                        self.preload_slot = None;
+                    }
+                }
+            }
+            PlayerEvent::PreloadFailed { id, .. } => {
+                // The current track is fine; TrackEnded loads the next track normally. Echoes
+                // of older preloads are stale and change nothing.
+                self.forget_preload(id);
                 // End-of-track timer: the engine dropped the next track, the fade may start.
+                self.end_of_track_fade(self.position_ms, self.position_ms, false);
+            }
+            PlayerEvent::PreloadDropped { id } => {
+                // Dropped by the engine (timer, seek), not broken: preload it again when it
+                // is still wanted (e.g. the timer was cancelled before this answer came).
+                if self.forget_preload(id)
+                    && !self.sleep.is_end_of_track()
+                    && self.near_end_seen
+                    && self.engine_next().is_none()
+                {
+                    self.request_preload();
+                }
                 self.end_of_track_fade(self.position_ms, self.position_ms, false);
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
@@ -1288,15 +1383,17 @@ impl Controller {
 
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
+        // What the engine moved on to (gapless or crossfade), whatever the queue says now.
+        let moved_on = self
+            .engine_next()
+            .and_then(|id| self.preload_track(id))
+            .cloned();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
-            if next
-                .as_ref()
-                .is_some_and(|t| self.preload_key.as_deref() == Some(track_key(t).as_str()))
-            {
+            if let Some(t) = moved_on {
                 // The timer was set during the crossfade into this track: the engine kept it
                 // playing and the timer applies to its end instead.
-                self.queue.next();
+                self.advance_to(t);
                 self.enter_current(false);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
@@ -1320,16 +1417,20 @@ impl Controller {
             }
             return;
         }
-        let Some(next) = self.queue.peek_next() else {
+        if let Some(t) = moved_on {
+            // A preloaded track is already playing in the engine (gapless or crossfade).
+            self.advance_to(t);
+            self.enter_current(false);
+            return;
+        }
+        if self.queue.peek_next().is_none() {
             // End of the queue: the engine stops by itself.
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
             return;
-        };
-        let preloaded = self.preload_key.as_deref() == Some(track_key(&next).as_str());
+        }
         self.queue.next();
-        // A preloaded track is already playing in the engine (gapless); otherwise load it.
-        self.enter_current(!preloaded);
+        self.enter_current(true);
     }
 
     // ---- async results --------------------------------------------------------------------
@@ -1381,9 +1482,19 @@ impl Controller {
                     }
                 }
             }
-            Internal::Preload { epoch, key, result } => {
+            Internal::Preload {
+                epoch,
+                track,
+                result,
+            } => {
+                let key = track_key(&track);
+                let held = self
+                    .preload_slot
+                    .and_then(|id| self.preload_track(id))
+                    .map(track_key);
                 if epoch != self.preload_epoch
-                    || self.preload_key.as_deref() == Some(key.as_str())
+                    || self.incoming.is_some()
+                    || held.as_deref() == Some(key.as_str())
                     || self.queue.peek_next().map(|t| track_key(&t)).as_deref()
                         != Some(key.as_str())
                 {
@@ -1392,8 +1503,11 @@ impl Controller {
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
-                    self.sink.send(PlayerCommand::Preload { stream });
-                    self.preload_key = Some(key);
+                    self.preload_seq += 1;
+                    let id = self.preload_seq;
+                    self.sink.send(PlayerCommand::Preload { stream, id });
+                    self.preload_slot = Some(id);
+                    self.preloads.push((id, track));
                 }
             }
             Internal::Lyrics { epoch, lyrics } => {

@@ -108,3 +108,29 @@ fn cancel_crossfade_drops_next() {
     m.cancel_crossfade();
     assert!(!m.has_next());
 }
+
+#[test]
+fn crossfade_start_and_cancel_are_reported() {
+    let mut m: Mixer<Const> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_current(Some(Const::new(1.0, 300)));
+    m.set_next(Some(Const::new(5.0, 300)));
+    // Nothing to cancel before the fade.
+    assert!(!m.cancel_crossfade());
+    assert!(m.has_next());
+    let mut out = vec![0.0f32; 2 * 150];
+    m.mix(&mut out);
+    assert!(
+        !m.take_crossfade_started(),
+        "150 of 300 frames: no fade yet"
+    );
+    let mut out = vec![0.0f32; 2 * 100];
+    m.mix(&mut out);
+    assert!(m.is_fading());
+    assert!(m.take_crossfade_started());
+    assert!(!m.take_crossfade_started(), "reported once");
+    // A seek cancels it: the incoming track is dropped and that is reported.
+    assert!(m.cancel_crossfade());
+    assert!(!m.has_next());
+    assert!(!m.cancel_crossfade());
+}

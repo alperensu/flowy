@@ -119,7 +119,7 @@ fn near_end_preloads_the_next_track() {
         .sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     match c {
-        PlayerCommand::Preload { stream } => assert_eq!(stream.url, "https://fake/b.m4a"),
+        PlayerCommand::Preload { stream, .. } => assert_eq!(stream.url, "https://fake/b.m4a"),
         _ => unreachable!(),
     }
 }
@@ -576,7 +576,10 @@ fn preload_failure_does_not_skip_the_current_track() {
     r.sink
         .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     r.player
-        .send(PlayerEvent::PreloadFailed("bad".into()))
+        .send(PlayerEvent::PreloadFailed {
+            id: 1,
+            reason: "bad".into(),
+        })
         .unwrap();
     // The same ordered channel guarantees the failure was handled before TrackEnded.
     r.player.send(PlayerEvent::TrackEnded).unwrap();

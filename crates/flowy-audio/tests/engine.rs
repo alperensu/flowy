@@ -85,7 +85,10 @@ fn crossfades_into_preloaded_track() {
         start_ms: 0,
         autoplay: true,
     });
-    handle.send(PlayerCommand::Preload { stream: st() });
+    handle.send(PlayerCommand::Preload {
+        stream: st(),
+        id: 1,
+    });
 
     let t = Instant::now();
     let mut ended = 0;
@@ -202,7 +205,7 @@ fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
     // Preload once the current track plays (as the core does after NearEnd): a preload that
     // finishes opening first would otherwise be taken as the current track.
     assert!(wait_for(&rx, 10, |e| matches!(e, PlayerEvent::Position { .. })).is_some());
-    handle.send(PlayerCommand::Preload { stream: s() });
+    handle.send(PlayerCommand::Preload { stream: s(), id: 1 });
     // The 5 s tone crossfades over its last 3 s: at 2.6 s heard the next track is mixed in.
     assert!(
         wait_for(
@@ -213,8 +216,14 @@ fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
         .is_some()
     );
     // A second preload never replaces the track that is crossfading in.
-    handle.send(PlayerCommand::Preload { stream: s() });
-    assert!(wait_for(&rx, 2, |e| matches!(e, PlayerEvent::PreloadFailed(_))).is_some());
+    handle.send(PlayerCommand::Preload { stream: s(), id: 2 });
+    assert!(
+        wait_for(&rx, 2, |e| matches!(
+            e,
+            PlayerEvent::PreloadFailed { id: 2, .. }
+        ))
+        .is_some()
+    );
     handle.send(PlayerCommand::SetStopAfterCurrent(true));
     let mut ended = 0;
     let mut incoming_heard = false;
@@ -230,7 +239,7 @@ fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
             Ok(PlayerEvent::Position { .. }) if ended == 1 => {
                 incoming_heard = true;
             }
-            Ok(PlayerEvent::PreloadFailed(m)) => panic!("the incoming track was dropped: {m}"),
+            Ok(PlayerEvent::PreloadDropped { id }) => panic!("the incoming track {id} was dropped"),
             Ok(_) => {}
             Err(_) => break,
         }
@@ -238,4 +247,38 @@ fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
     assert!(incoming_heard, "the incoming track did not keep playing");
     assert_eq!(ended, 2, "both tracks end");
     assert!(stopped, "playback stops after the incoming track");
+}
+
+#[test]
+#[ignore = "needs an audio output device"]
+fn crossfade_start_and_a_seek_drop_echo_the_preload_id() {
+    let body = fixture();
+    let srv = serve(body.clone(), Behavior::Normal);
+    let (handle, rx) = AudioEngine::start(EngineConfig::default()).expect("start engine");
+    handle.send(PlayerCommand::SetVolume(0.1));
+    handle.send(PlayerCommand::SetCrossfadeMs(3000));
+    let s = || stream(srv.url("/tone.m4a"), Some(body.len() as u64));
+    handle.send(PlayerCommand::Load {
+        stream: s(),
+        start_ms: 0,
+        autoplay: true,
+    });
+    assert!(wait_for(&rx, 10, |e| matches!(e, PlayerEvent::Position { .. })).is_some());
+    handle.send(PlayerCommand::Preload { stream: s(), id: 7 });
+    assert!(
+        wait_for(&rx, 10, |e| matches!(
+            e,
+            PlayerEvent::CrossfadeStarted { id: 7 }
+        ))
+        .is_some()
+    );
+    // Seeking inside the outgoing track cancels the crossfade and drops the incoming one.
+    handle.send(PlayerCommand::Seek(500));
+    assert!(
+        wait_for(&rx, 3, |e| matches!(
+            e,
+            PlayerEvent::PreloadDropped { id: 7 }
+        ))
+        .is_some()
+    );
 }

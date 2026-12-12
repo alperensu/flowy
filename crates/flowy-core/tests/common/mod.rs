@@ -46,25 +46,31 @@ pub struct RecordingSink {
     pub cmds: Mutex<Vec<PlayerCommand>>,
     /// Emulates the engine: answers every `Load` with `LoadStarted` (before recording it,
     /// so the ack is already queued when a test sees the Load), and the end-of-track mode
-    /// (`SetStopAfterCurrent(true)`) with `PreloadFailed` unless `crossfading` is set.
+    /// (`SetStopAfterCurrent(true)`) with `PreloadDropped` (echoing the slot's preload id)
+    /// unless `crossfading` is set.
     pub ack: Mutex<Option<crossbeam_channel::Sender<flowy_audio::PlayerEvent>>>,
     /// Emulated engine state: the next track is crossfading in (it is kept).
     pub crossfading: std::sync::atomic::AtomicBool,
+    /// Emulated engine state: id of the last `Preload` (0: slot empty).
+    pub next_id: std::sync::atomic::AtomicU64,
 }
 
 impl AudioSink for RecordingSink {
     fn send(&self, cmd: PlayerCommand) {
+        use std::sync::atomic::Ordering::Relaxed;
+        match &cmd {
+            PlayerCommand::Preload { id, .. } => self.next_id.store(*id, Relaxed),
+            PlayerCommand::Load { .. } | PlayerCommand::Stop => self.next_id.store(0, Relaxed),
+            _ => {}
+        }
         if let Some(tx) = self.ack.lock().unwrap().as_ref() {
             match cmd {
                 PlayerCommand::Load { .. } => {
                     let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
                 }
-                PlayerCommand::SetStopAfterCurrent(true)
-                    if !self.crossfading.load(std::sync::atomic::Ordering::Relaxed) =>
-                {
-                    let _ = tx.send(flowy_audio::PlayerEvent::PreloadFailed(
-                        "stop after the current track".into(),
-                    ));
+                PlayerCommand::SetStopAfterCurrent(true) if !self.crossfading.load(Relaxed) => {
+                    let id = self.next_id.swap(0, Relaxed);
+                    let _ = tx.send(flowy_audio::PlayerEvent::PreloadDropped { id });
                 }
                 _ => {}
             }

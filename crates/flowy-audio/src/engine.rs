@@ -28,8 +28,11 @@ pub enum PlayerCommand {
         start_ms: u64,
         autoplay: bool,
     },
+    /// Puts the next track into the preload slot (replacing what was there). `id` is the
+    /// caller's non-zero tag for this preload; every event about the slot echoes it.
     Preload {
         stream: AudioStream,
+        id: u64,
     },
     Play,
     Pause,
@@ -57,8 +60,8 @@ pub enum PlayerCommand {
     /// End-of-track sleep timer: no next track is mixed in (the preload slot is cleared and
     /// further `Preload`s fail with `PreloadFailed`); playback stops at the end.
     ///
-    /// Turning it on emits `PreloadFailed` when the next slot was emptied (also when it was
-    /// already empty). The one exception is a crossfade already in progress: the incoming
+    /// Turning it on emits `PreloadDropped` when the next slot was emptied (with id 0 when it
+    /// was already empty). The one exception is a crossfade already in progress: the incoming
     /// track is then effectively the current one, it keeps playing, nothing is emitted and
     /// the stop applies at *its* end (the outgoing track is neither flushed nor re-opened).
     SetStopAfterCurrent(bool),
@@ -97,8 +100,24 @@ pub enum PlayerEvent {
     DeviceChanged,
     /// Playback of the current track failed; the engine is stopped.
     Error(String),
-    /// The preloaded (next) stream failed to open or decode; the current track is unaffected.
-    PreloadFailed(String),
+    /// The preload `id` was refused (a crossfade is running, or the end-of-track stop is
+    /// on) or its stream failed to open or decode; the current track is unaffected.
+    PreloadFailed {
+        id: u64,
+        reason: String,
+    },
+    /// The engine discarded the preload `id` itself (end-of-track stop, or a seek or device
+    /// change cancelled the crossfade into it): nothing is wrong with its stream. Id 0: the
+    /// slot was already empty.
+    PreloadDropped {
+        id: u64,
+    },
+    /// The crossfade into the preload `id` began: from now on that track is committed (a
+    /// later `Preload` is refused) until its `TrackEnded`-announced take-over or a
+    /// `PreloadDropped`.
+    CrossfadeStarted {
+        id: u64,
+    },
     /// A `FadeOut` with `pause_when_done` reached silence and the engine paused.
     FadeFinished,
 }
@@ -201,12 +220,16 @@ struct Engine {
     token_counter: u64,
     current_token: u64,
     next_token: u64,
+    /// Caller id of the track in (or opening for) the next slot; 0 when the slot is empty.
+    next_id: u64,
     loading_current: bool,
     load_autoplay: bool,
     load_start_ms: u64,
     /// Frames written to the ring since the last flush; with `ends` it dates TrackEnded events.
     produced: u64,
-    ends: VecDeque<u64>,
+    /// `(boundary, id)`: where a track ended in the ring, and the preload id that took over
+    /// there (0: none).
+    ends: VecDeque<(u64, u64)>,
     last_position: Instant,
     near_end_sent: bool,
     buffering: bool,
@@ -247,6 +270,7 @@ impl Engine {
             token_counter: 0,
             current_token: 0,
             next_token: 0,
+            next_id: 0,
             loading_current: false,
             load_autoplay: false,
             load_start_ms: 0,
@@ -371,6 +395,7 @@ impl Engine {
                 self.mixer.set_current(None);
                 self.mixer.set_next(None);
                 self.next_token = 0;
+                self.next_id = 0;
                 self.flush_output();
                 self.near_end_sent = false;
                 self.loading_current = true;
@@ -379,19 +404,22 @@ impl Engine {
                 self.set_buffering(true);
                 self.current_token = self.spawn_load(stream, start_ms, Slot::Current);
             }
-            PlayerCommand::Preload { .. } if self.stop_after_current => {
-                self.emit(PlayerEvent::PreloadFailed(
-                    "stop after the current track".into(),
-                ));
+            PlayerCommand::Preload { id, .. } if self.stop_after_current => {
+                self.emit(PlayerEvent::PreloadFailed {
+                    id,
+                    reason: "stop after the current track".into(),
+                });
             }
-            PlayerCommand::Preload { .. } if self.mixer.is_fading() => {
+            PlayerCommand::Preload { id, .. } if self.mixer.is_fading() => {
                 // The next track is already crossfading in: never replace it mid-fade.
-                self.emit(PlayerEvent::PreloadFailed(
-                    "a crossfade is in progress".into(),
-                ));
+                self.emit(PlayerEvent::PreloadFailed {
+                    id,
+                    reason: "a crossfade is in progress".into(),
+                });
             }
-            PlayerCommand::Preload { stream } => {
+            PlayerCommand::Preload { stream, id } => {
                 self.mixer.set_next(None);
+                self.next_id = id;
                 self.next_token = self.spawn_load(stream, 0, Slot::Next);
             }
             PlayerCommand::Play => {
@@ -465,6 +493,7 @@ impl Engine {
                 self.mixer.set_next(None);
                 self.current_token = 0;
                 self.next_token = 0;
+                self.next_id = 0;
                 self.loading_current = false;
                 self.flush_output();
                 self.set_state(PlaybackState::Stopped);
@@ -481,9 +510,23 @@ impl Engine {
             return;
         }
         self.next_token = 0;
-        self.emit(PlayerEvent::PreloadFailed(
-            "stop after the current track".into(),
-        ));
+        // The slot's track and any track that already took over in the ring (not heard yet).
+        let mut dropped: Vec<u64> = self
+            .ends
+            .iter()
+            .map(|e| e.1)
+            .filter(|&id| id != 0)
+            .collect();
+        if self.next_id != 0 {
+            dropped.push(self.next_id);
+        }
+        self.next_id = 0;
+        if dropped.is_empty() {
+            dropped.push(0);
+        }
+        for id in dropped {
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
         if !self.ends.is_empty() {
             // The mixer already switched to the next track, the listener has not reached it
             // yet: drop it and end the heard track now (its last ≤0.3 s are skipped).
@@ -510,7 +553,7 @@ impl Engine {
         if self.mixer.current().is_none() {
             return;
         }
-        self.mixer.cancel_crossfade();
+        let dropped = self.mixer.cancel_crossfade();
         if let Some(s) = self.mixer.current_mut() {
             s.seek_ms(ms); // asynchronous: failures arrive through the source's failure path
         }
@@ -518,6 +561,19 @@ impl Engine {
         self.near_end_sent = false;
         self.set_buffering(true);
         self.emit_position();
+        if dropped {
+            // After the new position, so the drop is judged against where playback now is.
+            let id = std::mem::take(&mut self.next_id);
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
+    }
+
+    /// Aborts a running crossfade; the dropped incoming track is reported.
+    fn cancel_crossfade(&mut self) {
+        if self.mixer.cancel_crossfade() {
+            let id = std::mem::take(&mut self.next_id);
+            self.emit(PlayerEvent::PreloadDropped { id });
+        }
     }
 
     fn set_buffering(&mut self, on: bool) {
@@ -570,13 +626,21 @@ impl Engine {
                 self.emit(PlayerEvent::Error(e.to_string()));
                 self.set_state(PlaybackState::Stopped);
             }
-            Err(e) => self.emit(PlayerEvent::PreloadFailed(e.to_string())),
+            Err(e) => {
+                let id = std::mem::take(&mut self.next_id);
+                self.emit(PlayerEvent::PreloadFailed {
+                    id,
+                    reason: e.to_string(),
+                });
+            }
         }
     }
 
     fn expired(&mut self, at_ms: u64) {
         self.mixer.set_current(None);
         self.mixer.set_next(None);
+        self.next_token = 0;
+        self.next_id = 0;
         self.emit(PlayerEvent::StreamExpired { at_ms });
         self.set_state(PlaybackState::Stopped);
     }
@@ -603,7 +667,7 @@ impl Engine {
                 self.device_retry_at = None;
                 self.produced = 0;
                 self.ends.clear();
-                self.mixer.cancel_crossfade();
+                self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
@@ -648,7 +712,18 @@ impl Engine {
             return 0;
         }
         self.buf.resize(frames * ch, 0.0);
+        let had_next = self.mixer.has_next();
         let res = self.mixer.mix(&mut self.buf);
+        if self.mixer.take_crossfade_started() && self.next_id != 0 {
+            let _ = self
+                .ev_tx
+                .send(PlayerEvent::CrossfadeStarted { id: self.next_id });
+        }
+        // The next track took over (crossfade or gapless): tag the end where it happened.
+        let mut took_over = 0;
+        if had_next && !self.mixer.has_next() {
+            took_over = std::mem::take(&mut self.next_id);
+        }
         let written = res.samples / ch;
         self.eq.process(&mut self.buf[..res.samples]);
         out.write(&self.buf[..res.samples]);
@@ -660,7 +735,8 @@ impl Engine {
             self.set_buffering(false);
         }
         for _ in 0..res.ended {
-            self.ends.push_back(self.produced);
+            self.ends
+                .push_back((self.produced, std::mem::take(&mut took_over)));
         }
         match res.failure {
             Some(SourceFailure::Expired { at_ms }) => {
@@ -684,7 +760,7 @@ impl Engine {
     fn emit_ended(&mut self) {
         let Some(out) = &self.out else { return };
         let consumed = self.produced.saturating_sub(out.queued_frames());
-        while let Some(&boundary) = self.ends.front() {
+        while let Some(&(boundary, _)) = self.ends.front() {
             if consumed < boundary || self.state != PlaybackState::Playing {
                 break;
             }

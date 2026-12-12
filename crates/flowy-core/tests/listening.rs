@@ -85,6 +85,10 @@ impl Rig {
             "state",
             |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == s),
         );
+        // NowPlaying is emitted inside the event handler; the listen clock is synced right
+        // after it. A command round trip proves that sync ran before the test moves the clock.
+        self.handle.send(AppCommand::RequestAudioSettings);
+        self.wait_event("sync", |e| matches!(e, CoreEvent::AudioSettings(_)));
     }
 
     /// Sends an engine event without a UI echo, then a position marker to know it was applied.

@@ -664,3 +664,179 @@ async fn a_quick_timer_set_and_cancel_preloads_only_once() {
         sink.snapshot()
     );
 }
+
+fn preloads(sink: &RecordingSink) -> usize {
+    count(sink, |c| matches!(c, PlayerCommand::Preload { .. }))
+}
+
+fn now_playing(evs: &[CoreEvent]) -> Option<(String, PlaybackState)> {
+    evs.iter().rev().find_map(|e| match e {
+        CoreEvent::NowPlaying(n) => Some((n.track.as_ref()?.id.clone(), n.state)),
+        _ => None,
+    })
+}
+
+/// a playing at 185 s of 200 s, b preloaded (id 1) and crossfading in.
+async fn crossfade_rig(
+    ids: &[&str],
+) -> (
+    flowy_core::ControllerHandle,
+    crossbeam_channel::Receiver<CoreEvent>,
+    Arc<RecordingSink>,
+    crossbeam_channel::Sender<PlayerEvent>,
+) {
+    let (h, ev, sink, tx) = core_with_player();
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(ids));
+    settle().await;
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    pos(&tx, 185_000);
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 15_000,
+        },
+    );
+    settle().await;
+    assert_eq!(preloads(&sink), 1);
+    sink.crossfading
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    send(&tx, PlayerEvent::CrossfadeStarted { id: 1 });
+    pos(&tx, 195_000);
+    settle().await;
+    (h, ev, sink, tx)
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_the_timer_before_the_engine_reports_the_drop_preloads_again() {
+    let (h, _ev, sink, tx) = core_with_player();
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    // From here the engine's answers are sent by hand.
+    sink.set_auto_ack(None);
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        },
+    );
+    settle().await;
+    assert_eq!(preloads(&sink), 1);
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(None));
+    settle().await;
+    // The engine's answer to the timer arrives only now: b was dropped and is needed again.
+    send(&tx, PlayerEvent::PreloadDropped { id: 1 });
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(preloads(&sink), 2, "{:?}", sink.snapshot());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queue_change_during_a_crossfade_sends_no_second_preload() {
+    let (h, _ev, sink, _tx) = crossfade_rig(&["a", "b", "c"]).await;
+    h.send(AppCommand::AddNext(track("d")));
+    settle().await;
+    h.send(AppCommand::RemoveUpcoming(1));
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(preloads(&sink), 1, "{:?}", sink.snapshot());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queue_change_during_a_crossfade_keeps_the_timer_on_the_incoming_track() {
+    let (h, ev, sink, tx) = crossfade_rig(&["a", "b", "c"]).await;
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    h.send(AppCommand::AddNext(track("d")));
+    settle().await;
+    // a ends: b (already heard) plays on and carries the timer; d comes after it.
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    sink.crossfading
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 0);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert_eq!(
+        now_playing(&evs),
+        Some(("b".to_string(), PlaybackState::Playing))
+    );
+    // b ends: the timer stops playback there, d is selected next.
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    assert_eq!(count(&sink, |c| matches!(c, PlayerCommand::Pause)), 1);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert_eq!(
+        now_playing(&evs),
+        Some(("d".to_string(), PlaybackState::Stopped))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_seek_that_drops_the_incoming_track_stops_at_the_end_of_the_heard_one() {
+    let (h, ev, sink, tx) = crossfade_rig(&["a", "b", "c"]).await;
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    // Seeking inside a cancels the crossfade: the engine drops b and says so.
+    h.send(AppCommand::Seek(100_000));
+    settle().await;
+    pos_gen(&tx, 100_000, 1);
+    send(&tx, PlayerEvent::PreloadDropped { id: 1 });
+    settle().await;
+    // The timer is a's again: its fade starts in a's last 20 s.
+    pos_gen(&tx, 185_000, 1);
+    settle().await;
+    assert_eq!(fade_outs(&sink), [(15_000, 20_000, false)]);
+    while ev.try_recv().is_ok() {}
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    assert_paused_then_restored(&sink);
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"]);
+    let evs: Vec<CoreEvent> = ev.try_iter().collect();
+    assert!(evs.contains(&CoreEvent::SleepTimerChanged(None)), "{evs:?}");
+    assert_eq!(
+        now_playing(&evs),
+        Some(("b".to_string(), PlaybackState::Stopped))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_drop_answer_keeps_a_newer_preload() {
+    let audio = FakeAudio::new();
+    audio.delay("b", Duration::from_secs(2));
+    let (h, _ev, sink, tx) = spawn_core(audio);
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    sink.set_auto_ack(None);
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    send(
+        &tx,
+        PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        },
+    );
+    settle().await;
+    // b is still resolving when the timer is set (the engine's slot is empty) and cancelled.
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(None));
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    settle().await;
+    assert_eq!(preloads(&sink), 1);
+    // The engine's late answer to the timer (empty slot) must not forget the new preload.
+    send(&tx, PlayerEvent::PreloadDropped { id: 0 });
+    settle().await;
+    send(&tx, PlayerEvent::TrackEnded);
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    settle().await;
+    assert_eq!(sink.loads(), ["https://fake/a.m4a"], "b plays gapless");
+}

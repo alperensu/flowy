@@ -62,6 +62,8 @@ pub struct Mixer<S: FrameSource> {
     cur: Option<S>,
     next: Option<S>,
     fade: Option<Fade>,
+    /// Set when a crossfade begins; read (and cleared) by [`Mixer::take_crossfade_started`].
+    fade_started: bool,
     crossfade_ms: u32,
     rate: u32,
     channels: usize,
@@ -75,6 +77,7 @@ impl<S: FrameSource> Mixer<S> {
             cur: None,
             next: None,
             fade: None,
+            fade_started: false,
             crossfade_ms: 0,
             rate,
             channels: channels.max(1),
@@ -119,11 +122,19 @@ impl<S: FrameSource> Mixer<S> {
         self.next.is_some()
     }
 
-    /// Aborts a running crossfade by dropping the incoming track (used on seek).
-    pub fn cancel_crossfade(&mut self) {
+    /// Aborts a running crossfade by dropping the incoming track (used on seek). Returns
+    /// whether an incoming track was dropped.
+    pub fn cancel_crossfade(&mut self) -> bool {
         if self.fade.take().is_some() {
             self.next = None;
+            return true;
         }
+        false
+    }
+
+    /// True once after a crossfade into the next track began (also if it already finished).
+    pub fn take_crossfade_started(&mut self) -> bool {
+        std::mem::take(&mut self.fade_started)
     }
 
     pub fn is_fading(&self) -> bool {
@@ -159,6 +170,7 @@ impl<S: FrameSource> Mixer<S> {
                     elapsed: 0,
                     total: rem.max(1),
                 });
+                self.fade_started = true;
             }
 
             if let (Some(fade), Some(next)) = (self.fade.as_mut(), self.next.as_mut()) {
