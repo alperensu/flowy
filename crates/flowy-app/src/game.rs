@@ -432,6 +432,18 @@ pub fn classify(
     cfg: &Config,
     has_game_manifest: impl Fn(&Path) -> bool,
 ) -> Option<String> {
+    classify_detail(win, quns, cfg, has_game_manifest).map(|(label, _)| label)
+}
+
+/// `classify` ile aynı; ikinci değer eşleşmenin süreç takibine uygun olup olmadığı (kullanıcı
+/// listesi, yerleşik liste, oyun klasörü ya da motor pencere sınıfı: evet; yalnız QUNS ya da
+/// kenarlıksız tam ekran: hayır).
+pub fn classify_detail(
+    win: Option<&WindowInfo>,
+    quns: Quns,
+    cfg: &Config,
+    has_game_manifest: impl Fn(&Path) -> bool,
+) -> Option<(String, bool)> {
     let w = win?;
     if w.own || w.shell {
         return None;
@@ -443,13 +455,13 @@ pub fn classify(
             return None;
         }
         if list_has(&cfg.games, n) {
-            return Some(n.clone());
+            return Some((n.clone(), true));
         }
         if stem_lower(n).starts_with("flowy") {
             return None;
         }
         if let Some(game) = builtin_game(n, &w.class, w.title.as_deref()) {
-            return Some(game.to_string());
+            return Some((game.to_string(), true));
         }
         if is_launcher(n) {
             return None;
@@ -458,7 +470,7 @@ pub fn classify(
     if let Some(path) = w.path.as_deref()
         && game_path(path, &has_game_manifest)
     {
-        return Some(label());
+        return Some((label(), true));
     }
     let engine_tool = name
         .as_deref()
@@ -469,14 +481,14 @@ pub fn classify(
         && !w.minimized
         && w.large()
     {
-        return Some(label());
+        return Some((label(), true));
     }
     if quns == Quns::D3dFullScreen {
-        return Some(label());
+        return Some((label(), false));
     }
     let known_non_game = name.as_deref().is_some_and(builtin_non_game);
     if w.borderless_fullscreen() && !known_non_game {
-        return Some(label());
+        return Some((label(), false));
     }
     None
 }
@@ -514,12 +526,25 @@ pub struct Tracked {
     pub label: String,
 }
 
-/// Oyun takibi: ön planda bir kez algılanan oyun, süreci kapanana kadar algılanmış kalır
-/// (Alt+Tab ile Flowy'ye ya da başka uygulamaya geçmek modu kaldırmaz). Mod kapatılır ya da
-/// oyunun exe'si hariç tutulursa takip hemen biter.
+/// Ön plandaki oyunun süreci: izlenebilir mi (`latch`). Yalnız adla, yolla ya da motor pencere
+/// sınıfıyla tanınan oyunlar izlenir; yalnız QUNS ya da kenarlıksız tam ekranla tanınanlar
+/// (video, ekran alıntısı, F11) ön plandan çıkınca sayılmaz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreground {
+    pub id: ProcId,
+    pub label: String,
+    pub latch: bool,
+}
+
+/// Oyun takibi: ön planda `DEBOUNCE` boyunca kesintisiz oyun olarak algılanan süreç, kapanana
+/// kadar algılanmış kalır (Alt+Tab ile Flowy'ye ya da başka uygulamaya geçmek modu kaldırmaz).
+/// Daha kısa bir görünme (bir anlık tam ekran) takibe girmez; oyun ön plandayken yine sayılır.
+/// Mod kapatılır ya da oyunun exe'si hariç tutulursa takip hemen biter.
 #[derive(Debug, Clone, Default)]
 pub struct Sticky {
     tracked: Option<Tracked>,
+    /// Takibe aday süreç ve ön planda oyun olarak ilk görüldüğü an.
+    candidate: Option<(u32, Instant)>,
 }
 
 impl Sticky {
@@ -527,34 +552,51 @@ impl Sticky {
         self.tracked.as_ref()
     }
 
-    /// `foreground`: ön plandaki pencere oyunsa süreci ve adı. `alive`: izlenen süreç hâlâ
-    /// çalışıyor ve aynı süreç mi (algılayıcı tutamak ya da anlık görüntüyle denetler).
-    /// Dönen değer: algılanmış sayılan oyunun adı.
+    /// `foreground`: ön plandaki pencere oyunsa. `alive`: izlenen süreç hâlâ çalışıyor ve aynı
+    /// süreç mi (algılayıcı tutamak ya da anlık görüntüyle denetler). Dönen değer: algılanmış
+    /// sayılan oyunun adı (ön plandaki oyun önce gelir, yoksa izlenen).
     pub fn update(
         &mut self,
-        foreground: Option<(ProcId, String)>,
+        foreground: Option<Foreground>,
         cfg: &Config,
+        now: Instant,
         alive: impl FnOnce(&ProcId) -> bool,
     ) -> Option<String> {
         if cfg.mode == Mode::Off {
+            // Mod kapalı: hiçbir şey izlenmez; gösterge yalnız ön plandaki oyunu söyler.
             self.tracked = None;
-            return None;
+            self.candidate = None;
+            return foreground.map(|f| f.label);
         }
         if let Some(t) = &self.tracked
             && (list_has(&cfg.excluded, &t.id.exe) || !alive(&t.id))
         {
             self.tracked = None;
         }
-        if let Some((id, label)) = foreground {
-            let same = self.tracked.as_ref().is_some_and(|t| t.id.pid == id.pid);
-            if !same && !id.exe.is_empty() && !list_has(&cfg.excluded, &id.exe) {
-                self.tracked = Some(Tracked { id, label });
-            } else if !same && self.tracked.is_none() {
-                // Exe adı bilinmeyen tam ekran pencere izlenemez: yalnız ön plandayken sayılır.
-                return Some(label);
+        let Some(fg) = foreground else {
+            self.candidate = None;
+            return self.tracked.as_ref().map(|t| t.label.clone());
+        };
+        let same = self.tracked.as_ref().is_some_and(|t| t.id.pid == fg.id.pid);
+        if same {
+            self.candidate = None;
+        } else if fg.latch && !fg.id.exe.is_empty() && !list_has(&cfg.excluded, &fg.id.exe) {
+            match self.candidate {
+                Some((pid, since)) if pid == fg.id.pid => {
+                    if now.saturating_duration_since(since) >= DEBOUNCE {
+                        self.candidate = None;
+                        self.tracked = Some(Tracked {
+                            id: fg.id,
+                            label: fg.label.clone(),
+                        });
+                    }
+                }
+                _ => self.candidate = Some((fg.id.pid, now)),
             }
+        } else {
+            self.candidate = None;
         }
-        self.tracked.as_ref().map(|t| t.label.clone())
+        Some(fg.label)
     }
 
     pub fn clear(&mut self) {
@@ -1540,52 +1582,118 @@ mod tests {
         }
     }
 
+    fn fg(pid_: u32, exe: &str, label: &str, latch: bool) -> Option<Foreground> {
+        Some(Foreground {
+            id: pid(pid_, exe),
+            label: label.into(),
+            latch,
+        })
+    }
+
+    /// Oyunu `DEBOUNCE` boyunca ön planda tutup takibe aldırır.
+    fn latch(s: &mut Sticky, cfg: &Config, t0: Instant, pid_: u32, exe: &str, label: &str) {
+        s.update(fg(pid_, exe, label, true), cfg, t0, |_| true);
+        s.update(fg(pid_, exe, label, true), cfg, t0 + DEBOUNCE, |_| true);
+        assert_eq!(s.tracked().map(|t| t.id.pid), Some(pid_));
+    }
+
     #[test]
     fn detection_is_sticky_across_foreground_changes_until_exit() {
         let cfg = Config::default();
+        let t0 = Instant::now();
         let mut s = Sticky::default();
-        let game = pid(100, "VALORANT-Win64-Shipping.exe");
-        let fg = Some((game.clone(), "VALORANT".to_string()));
-        assert_eq!(s.update(fg, &cfg, |_| true).as_deref(), Some("VALORANT"));
+        let label = "VALORANT";
+        let exe = "VALORANT-Win64-Shipping.exe";
+        // Ön plandayken hemen sayılır, ama 3 sn dolmadan takibe girmez.
+        assert_eq!(
+            s.update(fg(100, exe, label, true), &cfg, t0, |_| true)
+                .as_deref(),
+            Some(label)
+        );
+        assert!(s.tracked().is_none());
+        latch(&mut s, &cfg, t0, 100, exe, label);
         // Alt+Tab: ön plan Flowy ya da başka uygulama, oyun sürüyor.
-        for _ in 0..3 {
-            assert_eq!(s.update(None, &cfg, |_| true).as_deref(), Some("VALORANT"));
+        for i in 1..4u64 {
+            let t = t0 + Duration::from_secs(10 * i);
+            assert_eq!(s.update(None, &cfg, t, |_| true).as_deref(), Some(label));
         }
         // Süreç kapandı: takip biter.
-        assert_eq!(s.update(None, &cfg, |_| false), None);
+        assert_eq!(s.update(None, &cfg, t0, |_| false), None);
         assert!(s.tracked().is_none());
-        // Ön plana gelen başka bir oyun takibi devralır.
-        let fg = Some((game.clone(), "VALORANT".to_string()));
-        s.update(fg, &cfg, |_| true);
-        let other = Some((pid(200, "cs2.exe"), "Counter-Strike 2".to_string()));
+        // Ön plana gelen ve 3 sn kalan başka bir oyun takibi devralır.
+        latch(&mut s, &cfg, t0, 100, exe, label);
+        let t1 = t0 + Duration::from_secs(60);
         assert_eq!(
-            s.update(other, &cfg, |_| true).as_deref(),
+            s.update(
+                fg(200, "cs2.exe", "Counter-Strike 2", true),
+                &cfg,
+                t1,
+                |_| true
+            )
+            .as_deref(),
             Some("Counter-Strike 2")
         );
-        // Exe adı bilinmeyen tam ekran pencere izlenmez, yalnız ön plandayken sayılır.
+        assert_eq!(s.tracked().map(|t| t.id.pid), Some(100));
+        latch(&mut s, &cfg, t1, 200, "cs2.exe", "Counter-Strike 2");
+    }
+
+    #[test]
+    fn brief_fullscreen_flash_never_latches() {
+        let cfg = Config::default();
+        let t0 = Instant::now();
         let mut s = Sticky::default();
-        let unknown = Some((pid(300, ""), UNKNOWN_APP.to_string()));
-        assert_eq!(
-            s.update(unknown, &cfg, |_| true).as_deref(),
-            Some(UNKNOWN_APP)
-        );
-        assert_eq!(s.update(None, &cfg, |_| true), None);
+        // Bir anlık oyun sayılan pencere (1 sn), sonra Alt+Tab: takip yok.
+        s.update(fg(100, "indie.exe", "indie.exe", true), &cfg, t0, |_| true);
+        let t = t0 + Duration::from_secs(1);
+        s.update(fg(100, "indie.exe", "indie.exe", true), &cfg, t, |_| true);
+        assert_eq!(s.update(None, &cfg, t, |_| true), None);
+        // Geri gelince süre baştan başlar.
+        let t = t0 + Duration::from_secs(5);
+        s.update(fg(100, "indie.exe", "indie.exe", true), &cfg, t, |_| true);
+        assert!(s.tracked().is_none());
+        // Yalnız QUNS/kenarlıksız tam ekranla tanınan (video, F11) hiç takibe girmez.
+        let mut s = Sticky::default();
+        for i in 0..10u64 {
+            let t = t0 + Duration::from_secs(i);
+            let label = s.update(fg(300, "mpvx.exe", "mpvx.exe", false), &cfg, t, |_| true);
+            assert_eq!(label.as_deref(), Some("mpvx.exe"));
+        }
+        assert!(s.tracked().is_none());
+        assert_eq!(s.update(None, &cfg, t0, |_| true), None);
+        // Exe adı bilinmeyen süreç izlenemez.
+        let mut s = Sticky::default();
+        s.update(fg(400, "", UNKNOWN_APP, true), &cfg, t0, |_| true);
+        s.update(fg(400, "", UNKNOWN_APP, true), &cfg, t0 + DEBOUNCE, |_| {
+            true
+        });
+        assert!(s.tracked().is_none());
     }
 
     #[test]
     fn user_override_releases_tracking_immediately() {
         let mut cfg = Config::default();
+        let t0 = Instant::now();
         let mut s = Sticky::default();
-        let fg = Some((pid(100, "cs2.exe"), "Counter-Strike 2".to_string()));
-        s.update(fg, &cfg, |_| true);
+        latch(&mut s, &cfg, t0, 100, "cs2.exe", "Counter-Strike 2");
         cfg.excluded.push("CS2.EXE".into());
-        assert_eq!(s.update(None, &cfg, |_| true), None);
+        assert_eq!(s.update(None, &cfg, t0, |_| true), None);
         assert!(s.tracked().is_none());
         cfg.excluded.clear();
-        let fg = Some((pid(100, "cs2.exe"), "Counter-Strike 2".to_string()));
-        s.update(fg, &cfg, |_| true);
+        latch(&mut s, &cfg, t0, 100, "cs2.exe", "Counter-Strike 2");
         cfg.mode = Mode::Off;
-        assert_eq!(s.update(None, &cfg, |_| true), None);
+        assert_eq!(s.update(None, &cfg, t0, |_| true), None);
+        assert!(s.tracked().is_none());
+        // Mod kapalıyken gösterge ön plandaki oyunu yine söyler, ama takip yok.
+        assert_eq!(
+            s.update(
+                fg(100, "cs2.exe", "Counter-Strike 2", true),
+                &cfg,
+                t0,
+                |_| true
+            )
+            .as_deref(),
+            Some("Counter-Strike 2")
+        );
         assert!(s.tracked().is_none());
     }
 
@@ -1610,16 +1718,37 @@ mod tests {
         assert!(same_process(&t, &later));
         // Sticky, canlılık denetimi pid yeniden kullanımını yakalarsa takibi bırakır.
         let cfg = Config::default();
+        let t0 = Instant::now();
         let mut s = Sticky::default();
-        s.update(Some((pid(100, "cs2.exe"), "CS2".into())), &cfg, |_| true);
+        latch(&mut s, &cfg, t0, 100, "cs2.exe", "CS2");
         s.set_created(100, Some(10));
         assert_eq!(s.tracked().unwrap().id.created, Some(10));
-        let reused = pid(100, "cs2.exe");
         let reused = ProcId {
             created: Some(99),
-            ..reused
+            ..pid(100, "cs2.exe")
         };
-        assert_eq!(s.update(None, &cfg, |id| same_process(id, &reused)), None);
+        assert_eq!(
+            s.update(None, &cfg, t0, |id| same_process(id, &reused)),
+            None
+        );
+    }
+
+    #[test]
+    fn only_name_path_and_engine_matches_latch() {
+        let cfg = Config::default();
+        let d = |w: &WindowInfo, q| classify_detail(Some(w), q, &cfg, no_manifest);
+        assert_eq!(d(&named("cs2.exe"), Quns::Other).map(|x| x.1), Some(true));
+        let steam = win(Some("C:\\S\\steamapps\\common\\G\\g.exe"));
+        assert_eq!(d(&steam, Quns::Other).map(|x| x.1), Some(true));
+        let mut engine = named("indie.exe");
+        engine.class = "UnityWndClass".into();
+        engine.rect = MON;
+        assert_eq!(d(&engine, Quns::Other).map(|x| x.1), Some(true));
+        assert_eq!(
+            d(&fullscreen(Some("C:\\v\\video.exe")), Quns::Other).map(|x| x.1),
+            Some(false)
+        );
+        assert_eq!(d(&win(None), Quns::D3dFullScreen).map(|x| x.1), Some(false));
     }
 
     #[test]

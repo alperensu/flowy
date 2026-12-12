@@ -786,10 +786,10 @@ test('Discord çökme özeti biçimlendirmeden arındırılır', async () => {
   assert.equal(gonderilen[0].embeds[0].description, '\\@everyone \\[x\\]\\(https\\://k.example\\) \\*\\*b\\*\\*');
 });
 
-test('cron 90 günden eski çökme raporlarını budar', async () => {
+test('cron 14 günden eski çökme raporlarını budar', async () => {
   const env = yerelEnv();
   env.DB.sqlite.exec(`INSERT INTO cokme (surum, os, tur, ilk_satir, ileti, tarih) VALUES
-    ('1', 'w', 'cokme', 'a', 'a', '2026-09-01T00:00:00.000Z'), ('1', 'w', 'donma', 'b', 'b', '2026-12-30T00:00:00.000Z')`);
+    ('1', 'w', 'cokme', 'a', 'a', '2026-12-16T00:00:00.000Z'), ('1', 'w', 'donma', 'b', 'b', '2026-12-18T00:00:00.000Z')`);
   await temizle(env, ARALIK);
   assert.deepEqual(cokmeSatirlari(env.DB).map((r) => r.ilk_satir), ['b']);
 });

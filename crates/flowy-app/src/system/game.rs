@@ -44,8 +44,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use flowy_app::bridge::with_shell;
 use flowy_app::game::{
-    self, Action, Applied, Config, Debounce, Handoff, ProcId, Quns, Rect, Slot, Step, Sticky,
-    WindowInfo,
+    self, Action, Applied, Config, Debounce, Foreground, Handoff, ProcId, Quns, Rect, Slot, Step,
+    Sticky, WindowInfo,
 };
 use flowy_app::pages::controller::with_pages;
 use flowy_app::{diag, warn};
@@ -518,25 +518,28 @@ impl DetectorThread {
                 .clone();
         }
         let quns = query_quns();
-        let fg_game = game::classify(info.as_ref(), quns, cfg, has_game_manifest);
-        let foreground = fg_game.clone().and_then(|label| {
+        let detail = game::classify_detail(info.as_ref(), quns, cfg, has_game_manifest);
+        let fg_game = detail.as_ref().map(|(label, _)| label.clone());
+        let foreground = detail.and_then(|(label, latch)| {
             let pid = window_pid(fg)?;
             let (exe, parent) = self.names.get(&pid).cloned().unwrap_or_default();
-            Some((
-                ProcId {
+            Some(Foreground {
+                id: ProcId {
                     pid,
                     exe,
                     parent,
                     created: None,
                 },
                 label,
-            ))
+                latch,
+            })
         });
         let raw = {
             let names = &mut self.names;
             let handle = &self.handle;
-            self.sticky
-                .update(foreground, cfg, |id| process_alive(id, handle, names))
+            self.sticky.update(foreground, cfg, Instant::now(), |id| {
+                process_alive(id, handle, names)
+            })
         };
         let tracked_pid = self.sticky.tracked().map(|t| t.id.pid);
         if self.handle.as_ref().map(|(p, _)| *p) != tracked_pid {

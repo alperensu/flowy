@@ -74,6 +74,25 @@ pub fn decide(pref: CrashPref, pending: usize) -> Decision {
     }
 }
 
+/// Bir açılışta en çok bu kadar rapor gönderilir (sunucu bu uç için IP başına dakikada 3 istek
+/// kabul eder); eskileri gönderilmedi sayılır.
+pub const MAX_SEND_PER_START: usize = 3;
+
+/// Raporları zamana göre sıralar ve (en yeni `MAX_SEND_PER_START`, geri kalanlar) olarak böler.
+pub fn newest(mut paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let stamp = |p: &PathBuf| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.split_once('-'))
+            .map(|(_, rest)| rest.to_string())
+            .unwrap_or_default()
+    };
+    paths.sort_by_key(stamp);
+    let cut = paths.len().saturating_sub(MAX_SEND_PER_START);
+    let keep = paths.split_off(cut);
+    (keep, paths)
+}
+
 /// "Flowy geçen sefer çöktü/dondu" metnindeki fiil.
 pub fn dialog_title(paths: &[PathBuf]) -> &'static str {
     let name = |p: &PathBuf| {
@@ -161,6 +180,29 @@ mod tests {
         assert_eq!(decide(CrashPref::Ask, 2), Decision::Ask);
         assert_eq!(decide(CrashPref::Always, 1), Decision::Send);
         assert_eq!(decide(CrashPref::Never, 1), Decision::Skip);
+    }
+
+    #[test]
+    fn only_the_newest_three_are_kept_for_sending() {
+        let p = |n: &str| PathBuf::from(format!("C:/l/{n}"));
+        let (keep, rest) = newest(vec![
+            p("hang-20261212-000004-000.txt"),
+            p("crash-20261212-000001-000.txt"),
+            p("crash-20261212-000005-000.txt"),
+            p("hang-20261212-000002-000.txt"),
+            p("crash-20261212-000003-000.txt"),
+        ]);
+        assert_eq!(
+            keep,
+            vec![
+                p("crash-20261212-000003-000.txt"),
+                p("hang-20261212-000004-000.txt"),
+                p("crash-20261212-000005-000.txt"),
+            ]
+        );
+        assert_eq!(rest.len(), 2);
+        let (keep, rest) = newest(vec![p("crash-1.txt")]);
+        assert_eq!((keep.len(), rest.len()), (1, 0));
     }
 
     #[test]

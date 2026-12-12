@@ -79,6 +79,13 @@ fn forced_panic_writes_a_crash_report_and_stalled_heartbeat_writes_a_hang_report
     );
     assert!(report.message.contains("kanit-panik"));
     assert!(!report.backtrace.is_empty());
+    // Sembol olmasa da çözülebilir: modül tabanı ve modül+uzaklık çerçeveleri gönderilen alanda.
+    assert!(
+        report.backtrace.contains("modül tabanı: 0x"),
+        "{}",
+        report.backtrace
+    );
+    assert!(report.backtrace.contains(".exe+0x"), "{}", report.backtrace);
     assert!(
         report
             .log_tail

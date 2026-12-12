@@ -432,7 +432,7 @@ export async function handle(request, env, simdi = new Date(), fetcher = globalT
 }
 
 /**
- * Haftalık cron: eski dinleme geçmişini, geri bildirimi, 90 günden eski çökme raporlarını ve
+ * Haftalık cron: eski dinleme geçmişini, geri bildirimi, 14 günden eski çökme raporlarını ve
  * günlük kota/bütçe satırlarını budar.
  * `sarki_dinleme` budanmaz: "tüm zamanlar" toplamı kalıcıdır (büyümesi günlük yeni şarkı
  * kotasıyla sınırlıdır).
@@ -441,7 +441,9 @@ export async function temizle(env, simdi = new Date()) {
   const sinir = new Date(Date.UTC(simdi.getUTCFullYear(), simdi.getUTCMonth() - 13, 1));
   const bugun = gunBul(simdi);
   const geriSiniri = new Date(simdi.getTime() - 180 * 86_400_000).toISOString();
-  const cokmeSiniri = new Date(simdi.getTime() - 90 * 86_400_000).toISOString();
+  // En kötü durumda (günde 300 × ~36 KB) 14 gün ~150 MB: sayaçla aynı D1 veritabanının
+  // sınırı içinde kalır.
+  const cokmeSiniri = new Date(simdi.getTime() - 14 * 86_400_000).toISOString();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM dinleme WHERE ay < ?1').bind(ayBul(sinir)),
     env.DB.prepare('DELETE FROM geri_bildirim WHERE tarih < ?1').bind(geriSiniri),

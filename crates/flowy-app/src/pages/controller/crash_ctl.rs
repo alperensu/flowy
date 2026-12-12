@@ -23,6 +23,9 @@ impl PagesCtl {
 
     /// Açılışta bulunan gönderilmemiş raporlar.
     pub fn crash_reports_found(&mut self, paths: Vec<PathBuf>) {
+        // Sunucu dakikada 3 rapor kabul eder: yalnız en yeni üçü sorulur/gönderilir.
+        let (paths, older) = reports::newest(paths);
+        reports::skip(&older);
         match reports::decide(self.crash_pref, paths.len()) {
             Decision::Nothing => {}
             Decision::Skip => reports::skip(&paths),

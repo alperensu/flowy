@@ -345,11 +345,15 @@ fn mask_secrets(s: &str) -> String {
                     }
                 }
                 let value_start = j;
+                // Çerez ve yetki başlıklarının tamamı (birden çok değer) satır sonuna kadar.
+                let whole_line = matches!(*key, "cookie" | "set-cookie" | "authorization");
                 while j < s.len()
-                    && !matches!(
-                        bytes[j],
-                        b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'\n' | b'\r' | b'}' | b')'
-                    )
+                    && !(whole_line && matches!(bytes[j], b'\n' | b'\r'))
+                    && (whole_line
+                        || !matches!(
+                            bytes[j],
+                            b'"' | b'\'' | b' ' | b'&' | b';' | b',' | b'\n' | b'\r' | b'}' | b')'
+                        ))
                 {
                     j += 1;
                 }
@@ -624,6 +628,11 @@ fn tail_text() -> String {
 // --- Panik kancası ---
 
 static IN_HOOK: AtomicBool = AtomicBool::new(false);
+/// Oturum başına en çok bu kadar çökme ve donma dosyası yazılır (`catch_unwind` ile yutulan
+/// ve tekrar eden bir panik klasörü doldurmasın).
+pub const MAX_REPORTS_PER_SESSION: usize = 3;
+static CRASHES_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static HANGS_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Panik kancası: önce `logs/crash-<zaman>.txt` yazar, sonra önceki kancayı çağırır. Yığın her
 /// zaman yakalanır (`RUST_BACKTRACE` gerekmez). `dir` verilmezse `init` klasörü kullanılır.
@@ -645,9 +654,18 @@ pub fn install_panic_hook(dir: Option<PathBuf>) {
             let thread = std::thread::current().name().unwrap_or("adsız").to_string();
             let message = format!("{payload}\nkonum: {at}\niş parçacığı: {thread}");
             log("panik", format!("beklenmeyen hata ({at}, {thread})"));
-            let bt = std::backtrace::Backtrace::force_capture().to_string();
-            if let Some(dir) = dir.clone().or_else(|| self::dir().map(Path::to_path_buf)) {
-                let _ = write_crash(&dir, &message, &bt);
+            if CRASHES_WRITTEN.fetch_add(1, Ordering::AcqRel) < MAX_REPORTS_PER_SESSION {
+                // Sembol yoksa (dağıtım derlemesi) yığın `<unknown>` olur: ham çerçeveler
+                // modül+uzaklık olarak, modül tabanıyla birlikte gönderilen metne eklenir.
+                let bt = format!(
+                    "modül tabanı: {}\n--- ham çerçeveler (modül+uzaklık) ---\n{}--- yığın ---\n{:#}",
+                    module_base(),
+                    raw_frames(),
+                    std::backtrace::Backtrace::force_capture()
+                );
+                if let Some(dir) = dir.clone().or_else(|| self::dir().map(Path::to_path_buf)) {
+                    let _ = write_crash(&dir, &message, &bt);
+                }
             }
             IN_HOOK.store(false, Ordering::Release);
         }
@@ -835,6 +853,13 @@ pub fn start_watchdog(cfg: WatchdogConfig) -> bool {
 
 /// Donma raporunu (ve izin varsa oturumun tek dökümünü) yazar. Önce metin, sonra döküm.
 pub fn write_hang(dir: &Path, stalled_ms: u64, minidump: bool) -> Option<PathBuf> {
+    if HANGS_WRITTEN.fetch_add(1, Ordering::AcqRel) >= MAX_REPORTS_PER_SESSION {
+        log(
+            "bekçi",
+            format!("arayüz {stalled_ms} ms yanıt vermedi (rapor sınırı doldu)"),
+        );
+        return None;
+    }
     let i = info();
     log("bekçi", format!("arayüz {stalled_ms} ms yanıt vermedi"));
     let report = Report {
@@ -944,6 +969,56 @@ fn module_base() -> String {
 #[cfg(not(windows))]
 fn module_base() -> String {
     "?".into()
+}
+
+/// Çağıranın yığınındaki dönüş adresleri, `modül.exe+0x...` olarak (yalnız dosya adı, yol yok).
+#[cfg(windows)]
+fn raw_frames() -> String {
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+    let mut frames = [std::ptr::null_mut::<std::ffi::c_void>(); 62];
+    // SAFETY: yerel dizi ve boyutu verilir; karma çıktısı istenmez.
+    let n = unsafe {
+        RtlCaptureStackBackTrace(
+            0,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    let mut out = String::new();
+    for (i, &addr) in frames[..usize::from(n)].iter().enumerate() {
+        let mut module: HMODULE = std::ptr::null_mut();
+        // SAFETY: adres bir kod adresidir; başvuru sayısı değişmez, tutamak bırakılmaz.
+        let found = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr as *const u16,
+                &mut module,
+            )
+        } != 0;
+        if found {
+            let mut buf = [0u16; 260];
+            // SAFETY: yerel tampon ve boyutu.
+            let len = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) };
+            let path = String::from_utf16_lossy(&buf[..len as usize]);
+            let name = path.rsplit(['\\', '/']).next().unwrap_or("?");
+            let _ = writeln!(out, "{i:2}: {name}+{:#x}", addr as usize - module as usize);
+        } else {
+            let _ = writeln!(out, "{i:2}: {:#x}", addr as usize);
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn raw_frames() -> String {
+    String::new()
 }
 
 /// "Windows 10.0.26300.1234 (25H2)".
@@ -1105,7 +1180,7 @@ mod tests {
     #[test]
     fn secrets_are_masked_but_words_are_not() {
         let s = redact(
-            "url?token=abc123&x=1 Cookie: SAPISID=zzz; Authorization: Bearer eyJhbGci api_key=\"k1\" keyboard ok key: v",
+            "url?token=abc123&x=1 Cookie: SAPISID=zzz\nAuthorization: Bearer eyJhbGci\napi_key=\"k1\" keyboard ok key: v",
             None,
         );
         assert!(!s.contains("abc123"), "{s}");
@@ -1116,6 +1191,14 @@ mod tests {
         assert!(s.contains("x=1"), "{s}");
         assert!(!s.ends_with(" v"), "{s}");
         assert_eq!(redact("sıradan metin: tamam", None), "sıradan metin: tamam");
+        // Çerezin tüm değerleri ve Bearer dışı yetki değerleri de maskelenir.
+        let s = redact(
+            "Cookie: a=1; HSID=hsid9; SSID=ssid9\nAuthorization: SAPISIDHASH 123_abc\nsonraki satır",
+            None,
+        );
+        assert!(!s.contains("hsid9") && !s.contains("ssid9"), "{s}");
+        assert!(!s.contains("123_abc"), "{s}");
+        assert!(s.ends_with("\nsonraki satır"), "{s}");
     }
 
     #[test]
