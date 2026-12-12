@@ -1866,6 +1866,7 @@ impl Controller {
         self.preloads.clear();
         self.preload_slot = None;
         self.incoming = None;
+        self.heard_successor = None;
     }
 
     /// The preload the engine will play after the current track, if any.
@@ -1978,6 +1979,7 @@ impl Controller {
                     | PlayerEvent::Position { .. }
                     | PlayerEvent::PositionAfterSeek { .. }
                     | PlayerEvent::NearEnd { .. }
+                    | PlayerEvent::TakeOver { .. }
                     | PlayerEvent::TrackEnded
                     | PlayerEvent::StreamExpired { .. }
                     | PlayerEvent::Error(_)

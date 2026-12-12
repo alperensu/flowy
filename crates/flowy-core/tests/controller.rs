@@ -177,6 +177,51 @@ fn queue_change_during_a_pending_handover_keeps_the_heard_successor() {
 }
 
 #[test]
+fn take_over_of_a_replaced_track_is_not_remembered_for_the_next_end() {
+    let r = rig();
+    r.sink.set_auto_ack(None);
+    r.play(&["a", "b", "c", "d"]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    // The user skips ahead; the engine's old hand-over (id 1) is reported while the new load
+    // is still in flight, and must be ignored together with its end.
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.contains("/b.")),
+    );
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload c",
+        |c| matches!(c, PlayerCommand::Preload { id: 2, stream } if stream.url.contains("/c.")),
+    );
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing c",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "c")),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !r.sink.loads().iter().any(|u| u.contains("/c.")),
+        "c was loaded again: {:?}",
+        r.sink.loads()
+    );
+}
+
+#[test]
 fn track_ended_without_preload_loads_the_next_track() {
     let r = rig();
     r.play(&["a", "b"]);
