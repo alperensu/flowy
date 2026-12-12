@@ -13,10 +13,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use slint::winit_030::EventResult;
 use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use slint::winit_030::winit::keyboard::{Key, NamedKey};
-use slint::winit_030::EventResult;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::{AppWindow, AutoScroll};
@@ -58,7 +58,9 @@ pub enum Btn {
 enum Phase {
     Idle,
     /// Orta tuş basılı. `exceeded`: ölü bölgenin dışına çıkıldı (bırakınca durur).
-    Hold { exceeded: bool },
+    Hold {
+        exceeded: bool,
+    },
     /// Tuş ölü bölge aşılmadan bırakıldı: sonraki tıklamaya kadar etkin.
     Toggle,
 }
@@ -120,7 +122,11 @@ impl Machine {
     fn stop(&mut self) -> Reaction {
         let was = self.is_active();
         self.phase = Phase::Idle;
-        Reaction { consume: false, started: false, stopped: was }
+        Reaction {
+            consume: false,
+            started: false,
+            stopped: was,
+        }
     }
 
     /// Düğmeye basıldı (`at`: fare konumu).
@@ -137,7 +143,11 @@ impl Machine {
             self.swallow[idx(btn)] = true;
             self.anchor = at;
             self.phase = Phase::Hold { exceeded: false };
-            return Reaction { consume: true, started: true, stopped: false };
+            return Reaction {
+                consume: true,
+                started: true,
+                stopped: false,
+            };
         }
         Reaction::default()
     }
@@ -145,15 +155,18 @@ impl Machine {
     /// Düğme bırakıldı.
     pub fn release(&mut self, btn: Btn) -> Reaction {
         let consume = std::mem::take(&mut self.swallow[idx(btn)]);
-        let mut r = Reaction { consume, ..Reaction::default() };
-        if btn == Btn::Middle {
-            if let Phase::Hold { exceeded } = self.phase {
-                if exceeded {
-                    r.stopped = true;
-                    self.phase = Phase::Idle;
-                } else {
-                    self.phase = Phase::Toggle;
-                }
+        let mut r = Reaction {
+            consume,
+            ..Reaction::default()
+        };
+        if btn == Btn::Middle
+            && let Phase::Hold { exceeded } = self.phase
+        {
+            if exceeded {
+                r.stopped = true;
+                self.phase = Phase::Idle;
+            } else {
+                self.phase = Phase::Toggle;
             }
         }
         r
@@ -308,7 +321,9 @@ impl Driver {
             if inner.generation != generation || !inner.machine.is_active() {
                 return;
             }
-            let Some(ui) = inner.weak.upgrade() else { return };
+            let Some(ui) = inner.weak.upgrade() else {
+                return;
+            };
             (ui, inner.machine.anchor())
         };
         let g = ui.global::<AutoScroll>();
@@ -325,7 +340,9 @@ impl Driver {
         if inner.generation != generation {
             return;
         }
-        let Some(ui) = inner.weak.upgrade() else { return };
+        let Some(ui) = inner.weak.upgrade() else {
+            return;
+        };
         let g = ui.global::<AutoScroll>();
         if !inner.machine.is_active() {
             drop(inner);
@@ -347,7 +364,9 @@ impl Driver {
         inner.shown_dir = 0;
         inner.last = Instant::now();
         let me = self.clone();
-        inner.timer.start(TimerMode::Repeated, FRAME, move || me.tick());
+        inner
+            .timer
+            .start(TimerMode::Repeated, FRAME, move || me.tick());
     }
 
     fn tick(&self) {
@@ -360,7 +379,9 @@ impl Driver {
             self.sync_stopped();
             return;
         }
-        let Some(ui) = inner.weak.upgrade() else { return };
+        let Some(ui) = inner.weak.upgrade() else {
+            return;
+        };
         let step = inner.machine.step(dt);
         let dir = inner.machine.dir();
         let g = ui.global::<AutoScroll>();

@@ -70,6 +70,7 @@ export component LyricsPanel inherits Rectangle {
         height: root.height - self.y - 44px;
         content-height: col.preferred-height;
         flicked => { root.follow = false; }
+        auto-scrolled => { root.follow = false; }
 
         col := VerticalLayout {
             padding-top: fl.height * 0.3;
