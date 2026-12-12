@@ -199,6 +199,14 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.library, ""); }
         }
 
+        NavItem {
+            icon: @image-url("../icons/history.svg");
+            label: "İstatistikler";
+            compact: root.compact;
+            active: AppState.page == Page.statistics;
+            clicked => { AppState.navigate(Page.statistics, ""); }
+        }
+
         if !root.compact: VerticalLayout {
             spacing: Theme.sp-4;
             vertical-stretch: 1;

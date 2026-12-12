@@ -9,6 +9,7 @@ pub enum SourceKind {
     YouTubePlaylist,
     /// Pasted Spotify track links (Spotify: select all → copy).
     SpotifyTracks,
+    SpotifyExport,
 }
 
 /// Result of [`crate::Importer::inspect`].

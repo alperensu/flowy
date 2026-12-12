@@ -224,6 +224,14 @@ const MIGRATIONS: &[&str] = &[
         hidden_at INTEGER NOT NULL
     );
     ",
+    r#"
+    CREATE TABLE blocked_tracks (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (provider, id)
+    ) WITHOUT ROWID;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {

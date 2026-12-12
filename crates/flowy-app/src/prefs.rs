@@ -310,7 +310,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 13] = [
+pub const CATEGORIES: [&str; 14] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -324,6 +324,7 @@ pub const CATEGORIES: [&str; 13] = [
     "Performans",
     "Sözler",
     "Hakkında",
+    "Sistem",
 ];
 
 /// Aranabilir ayar: kimlik (arayüzdeki satırla aynı), kategori, ad ve ek anahtar sözcükler.
@@ -350,6 +351,55 @@ const fn e(
 
 /// Arayüzdeki her ayar satırı burada bir kez geçer (`settings.slint` aynı kimlikleri kullanır).
 pub const ENTRIES: &[SettingEntry] = &[
+    e(
+        "blocked-tracks",
+        6,
+        "Çalma engeli listesi",
+        "bir daha çalma engellenen şarkılar",
+    ),
+    e(
+        "close-to-tray",
+        13,
+        "Kapatınca tepsiye küçült",
+        "bildirim alanı pencere",
+    ),
+    e(
+        "global-hotkeys",
+        13,
+        "Genel medya kısayolları",
+        "klavye ctrl alt tuş",
+    ),
+    e(
+        "startup",
+        13,
+        "Windows ile başlat",
+        "başlangıç oturum açılış",
+    ),
+    e(
+        "media-controls",
+        13,
+        "Windows medya denetimleri",
+        "sistem oynatıcı",
+    ),
+    e(
+        "auto-radio",
+        2,
+        "Liste bitince benzer şarkılarla devam et",
+        "otomatik radyo",
+    ),
+    e(
+        "audio-prefetch",
+        4,
+        "Sıradaki şarkıyı önceden getir",
+        "ses ön getirme prefetch",
+    ),
+    e("audio-cache-limit", 4, "Ses önbelleği boyutu", "disk sınır"),
+    e(
+        "audio-cache-clear",
+        4,
+        "Ses önbelleğini temizle",
+        "önbellek temizle sil",
+    ),
     e("accent", 0, "Vurgu rengi", "renk tema kapak palet"),
     e("transparency", 0, "Saydamlık efektleri", "cam bulanık blur"),
     e(
@@ -883,7 +933,8 @@ mod tests {
         assert!(ids("  ").is_empty());
         assert!(ids("yokboyleayar").is_empty());
         // Her sözcük eşleşmeli.
-        assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+        let cache = ids("önbellek temizle");
+        assert!(cache.contains(&"cache-clear") && cache.contains(&"audio-cache-clear"));
         assert!(ids("akor").contains(&"chords-panel"));
         assert!(ids("enstrüman").contains(&"chords-panel"));
         assert!(ids("gitar").contains(&"chords-instrument"));
@@ -919,7 +970,10 @@ mod tests {
             assert!(e.category < CATEGORIES.len());
             assert!(!e.id.contains('|'));
         }
-        assert_eq!(hits_string(&search("oturum")), "|private|conn-private|");
+        assert_eq!(
+            hits_string(&search("oturum")),
+            "|startup|private|conn-private|"
+        );
     }
 
     #[test]

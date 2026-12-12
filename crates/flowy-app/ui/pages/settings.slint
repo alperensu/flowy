@@ -429,7 +429,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Sözler", "Hakkında"];
+    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Bağlantılar", "Performans", "Sözler", "Hakkında", "Sistem"];
     property <[string]> cat-desc: [
         "Renk, saydamlık, yazı ve yoğunluk.",
         "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
@@ -444,6 +444,7 @@ export component SettingsPage inherits Rectangle {
         "Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder.",
         "Söz paneli ve akor gösterimi.",
         "Sürüm ve lisans.",
+        "Windows başlangıcı, tepsi davranışı ve medya denetimleri.",
     ];
     // Aramada satırın üstündeki kategori adı.
     function eyebrow(cat: int) -> string {
@@ -937,7 +938,63 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
+                    if SettingsState.shown("close-to-tray", 13): Row {
+                        sid: "close-to-tray";
+                        eyebrow: root.eyebrow(13);
+                        label: "Kapatınca tepsiye küçült";
+                        hint: "Kapatma düğmesi Flowy’yi bildirim alanına gönderir.";
+                        Toggle {
+                            label: "Kapatınca tepsiye küçült";
+                            on: SettingsState.close-to-tray;
+                            toggled(v) => { SettingsState.set-close-to-tray(v); }
+                        }
+                    }
+                    if SettingsState.shown("global-hotkeys", 13): Row {
+                        sid: "global-hotkeys";
+                        eyebrow: root.eyebrow(13);
+                        label: "Genel medya kısayolları";
+                        hint: "Başka bir uygulamadayken Ctrl+Alt+Boşluk ve ok tuşlarını kullan.";
+                        Toggle {
+                            label: "Genel medya kısayolları";
+                            on: SettingsState.global-hotkeys;
+                            toggled(v) => { SettingsState.set-global-hotkeys(v); }
+                        }
+                    }
+                    if SettingsState.shown("startup", 13): Row {
+                        sid: "startup";
+                        eyebrow: root.eyebrow(13);
+                        label: "Windows ile başlat";
+                        hint: SettingsState.startup-supported ? "Oturum açıldığında Flowy’yi çalıştır." : "Yalnız kurulu Windows sürümünde kullanılabilir.";
+                        if SettingsState.startup-supported: Toggle {
+                            label: "Windows ile başlat";
+                            on: SettingsState.startup;
+                            toggled(v) => { SettingsState.set-startup(v); }
+                        }
+                    }
+                    if SettingsState.shown("media-controls", 13): Row {
+                        sid: "media-controls";
+                        eyebrow: root.eyebrow(13);
+                        label: "Windows medya denetimleri";
+                        hint: SettingsState.media-controls-supported ? "Windows’un medya panelinde Flowy’yi göster." : "Bu cihazda kullanılamıyor.";
+                        if SettingsState.media-controls-supported: Toggle {
+                            label: "Windows medya denetimleri";
+                            on: SettingsState.media-controls;
+                            toggled(v) => { SettingsState.set-media-controls(v); }
+                        }
+                    }
                     // --- Oynatma (2) ---
+                    if SettingsState.shown("auto-radio", 2): Row {
+                        sid: "auto-radio";
+                        eyebrow: root.eyebrow(2);
+                        label: "Liste bitince benzer şarkılarla devam et";
+                        hint: "Sıranın sonunda benzer şarkılardan otomatik radyo başlatır.";
+                        Toggle {
+                            label: "Liste bitince benzer şarkılarla devam et";
+                            on: SettingsState.auto-radio;
+                            toggled(v) => { SettingsState.set-auto-radio(v); }
+                        }
+                    }
+
                     if SettingsState.shown("crossfade", 2): Row {
                         sid: "crossfade";
                         eyebrow: root.eyebrow(2);
@@ -1160,6 +1217,52 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Önbellek (4) ---
+                    if SettingsState.shown("audio-cache-limit", 4): Row {
+                        sid: "audio-cache-limit";
+                        eyebrow: root.eyebrow(4);
+                        label: "Ses önbelleği boyutu";
+                        hint: "Kullanılan: " + SettingsState.audio-cache-used
+                            + " · Sınır: " + ["256 MB", "1 GB", "2 GB", "5 GB", "10 GB"][SettingsState.audio-cache-index];
+                        VerticalLayout {
+                            spacing: Theme.sp-8;
+                            width: 200px;
+                            Slider {
+                                label: "Ses önbelleği sınırı";
+                                value: SettingsState.audio-cache-index / 4.0;
+                                always-knob: true;
+                                key-step: 0.25;
+                                moved(v) => { SettingsState.audio-cache-index = round(v * 4); }
+                                released(v) => { SettingsState.set-audio-cache-index(round(v * 4)); }
+                            }
+                            Text {
+                                text: "256 MB · 1 · 2 · 5 · 10 GB";
+                                color: Theme.text-2;
+                                font-size: Theme.fs-13;
+                            }
+                        }
+                    }
+                    if SettingsState.shown("audio-cache-clear", 4): Row {
+                        sid: "audio-cache-clear";
+                        eyebrow: root.eyebrow(4);
+                        label: "Ses önbelleğini temizle";
+                        hint: "Geçici ses dosyalarını kaldırır. İndirilen şarkılar korunur.";
+                        PillButton {
+                            text: "Temizle";
+                            clicked => { SettingsState.clear-audio-cache(); }
+                        }
+                    }
+                    if SettingsState.shown("audio-prefetch", 4): Row {
+                        sid: "audio-prefetch";
+                        eyebrow: root.eyebrow(4);
+                        label: "Sıradaki şarkıyı önceden getir";
+                        hint: "Uygun bağlantıda sıradaki şarkının sesini önbelleğe alır.";
+                        Toggle {
+                            label: "Sıradaki şarkıyı önceden getir";
+                            on: SettingsState.audio-prefetch;
+                            toggled(v) => { SettingsState.set-audio-prefetch(v); }
+                        }
+                    }
+
                     if SettingsState.shown("image-cache", 4): Row {
                         sid: "image-cache";
                         eyebrow: root.eyebrow(4);
@@ -1222,6 +1325,22 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Gizlilik (6) ---
+                    if SettingsState.shown("blocked-tracks", 6): Row {
+                        sid: "blocked-tracks";
+                        eyebrow: root.eyebrow(6);
+                        label: "Çalma engeli listesi";
+                        hint: SettingsState.blocked-tracks.length == 0
+                            ? "Engellenmiş şarkı yok."
+                            : "Kaldırdığın engellerden sonra şarkıyı yeniden çalabilirsin.";
+                    }
+                    for track[i] in (SettingsState.shown("blocked-tracks", 6) ? SettingsState.blocked-tracks : []): Row {
+                        label: track.name;
+                        hint: track.key;
+                        PillButton {
+                            text: "Engeli kaldır";
+                            clicked => { SettingsState.unblock-track(i); }
+                        }
+                    }
                     if SettingsState.shown("private", 6): Row {
                         sid: "private";
                         eyebrow: root.eyebrow(6);

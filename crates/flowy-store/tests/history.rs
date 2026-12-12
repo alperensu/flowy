@@ -48,3 +48,31 @@ fn history_retention_and_clear() {
     s.record_play(&track("x"), 1).unwrap();
     assert_eq!(s.recent_plays(10).unwrap().len(), 1);
 }
+
+#[test]
+fn history_cursor_and_removal_distinguish_plays_in_the_same_second() {
+    let s = Store::open_in_memory().unwrap();
+    s.record_play(&track("a"), 100).unwrap();
+    s.record_play(&track("a"), 100).unwrap();
+    let first = s.play_history(None, 1).unwrap().remove(0);
+    let second = s
+        .play_history(Some((first.2, first.0)), 1)
+        .unwrap()
+        .remove(0);
+    assert!(first.0 > second.0);
+    s.remove_play(first.0).unwrap();
+    assert_eq!(s.play_history(None, 10).unwrap(), vec![second]);
+}
+
+#[test]
+fn track_block_is_scoped_to_provider_and_id() {
+    let s = Store::open_in_memory().unwrap();
+    let a = track("a");
+    let mut other = a.clone();
+    other.provider = "other".into();
+    s.block_track(&a).unwrap();
+    s.block_track(&a).unwrap();
+    s.block_track(&other).unwrap();
+    s.unblock_track(&a.provider, &a.id).unwrap();
+    assert_eq!(s.blocked_tracks().unwrap(), vec![other]);
+}

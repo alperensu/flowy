@@ -351,10 +351,11 @@ pub enum MenuAction {
     /// İndir ya da (indirilmişse / iniyorsa) indirilenlerden kaldır.
     Download,
     RemoveDownload,
+    BlockTrack,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 10] = [
+    pub const ALL: [MenuAction; 11] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -365,6 +366,7 @@ impl MenuAction {
         MenuAction::RemoveFromPlaylist,
         MenuAction::Download,
         MenuAction::RemoveDownload,
+        MenuAction::BlockTrack,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -387,6 +389,7 @@ pub enum MenuEffect {
     PickPlaylist,
     /// Yerel listeden bu konumdaki şarkıyı çıkar.
     RemoveFromPlaylist,
+    BlockTrack,
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -408,7 +411,7 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
         group,
         danger: matches!(
             a,
-            MenuAction::RemoveFromPlaylist | MenuAction::RemoveDownload
+            MenuAction::RemoveFromPlaylist | MenuAction::RemoveDownload | MenuAction::BlockTrack
         ),
     };
     let mut v = vec![
@@ -461,6 +464,13 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
             3,
         ));
     }
+    v.push(entry(
+        MenuAction::BlockTrack,
+        "Bunu bir daha çalma",
+        true,
+        "x",
+        3,
+    ));
     v
 }
 
@@ -477,6 +487,7 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::RemoveFromPlaylist => MenuEffect::RemoveFromPlaylist,
         MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
         MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),
+        MenuAction::BlockTrack => MenuEffect::BlockTrack,
     })
 }
 

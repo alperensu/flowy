@@ -1,0 +1,468 @@
+use std::collections::HashMap;
+
+use flowy_plugin_api::Track;
+use flowy_store::{ListeningStats, StatsPreset, StatsRange, YearSummary, format_local};
+use slint::Model;
+
+use super::*;
+use crate::{HistoryRow, StatisticRow, StatisticsState, StorySlide};
+
+const HISTORY_PAGE: usize = 48;
+
+type Played = (i64, Track, i64);
+
+#[derive(Default)]
+pub(super) struct Statistics {
+    generation: u64,
+    plays: Vec<Played>,
+}
+
+pub(super) fn install(ui: &AppWindow) {
+    let state = ui.global::<StatisticsState>();
+    state.on_range_selected(|range| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<StatisticsState>().set_range(range);
+                p.load_statistics();
+            }
+        })
+    });
+    state.on_tab_selected(|history| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<StatisticsState>().set_history_tab(history);
+                p.load_statistics();
+            }
+        })
+    });
+    state.on_more_history(|| with_pages(|p| p.load_history(true)));
+    state.on_play_history(|id| {
+        with_pages(|p| {
+            if let Ok(id) = id.parse::<i64>()
+                && let Some((_, track, _)) = p.statistics.plays.iter().find(|x| x.0 == id)
+            {
+                p.send(AppCommand::PlayTrack(track.clone()));
+            }
+        })
+    });
+    state.on_remove_history(|id| {
+        with_pages(|p| {
+            let Ok(id) = id.parse::<i64>() else { return };
+            p.store(move |store| match store.remove_play(id) {
+                Ok(()) => post_pages(move |p| {
+                    p.home_loaded = None;
+                    p.invalidate_home_taste();
+                    p.statistics.plays.retain(|row| row.0 != id);
+                    if p.route.0 != Page::Statistics {
+                        return;
+                    }
+                    if let Some(ui) = p.ui() {
+                        p.render_history(&ui);
+                    }
+                }),
+                Err(err) => {
+                    warn(format!("dinleme kaydı kaldırılamadı: {err:#}"));
+                    toast("Dinleme kaydı kaldırılamadı");
+                }
+            });
+        })
+    });
+    state.on_open_story(|| with_pages(|p| p.load_year_story()));
+    let weak = ui.as_weak();
+    state.on_save_story(move |x, y, w, h| {
+        if let Some(ui) = weak.upgrade() {
+            save_story(&ui, x, y, w, h);
+        }
+    });
+}
+
+impl PagesCtl {
+    pub(super) fn load_statistics(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<StatisticsState>();
+        s.set_slide(-1);
+        s.set_message("Yükleniyor…".into());
+        if s.get_history_tab() {
+            self.load_history(false);
+            return;
+        }
+        let range = match s.get_range() {
+            1 => StatsPreset::ThisMonth,
+            2 => StatsPreset::ThisYear,
+            3 => StatsPreset::AllTime,
+            _ => StatsPreset::ThisWeek,
+        };
+        self.statistics.generation += 1;
+        let generation = self.statistics.generation;
+        self.store(move |st| {
+            let range = StatsRange::preset(
+                range,
+                flowy_store::unix_now_ms(),
+                flowy_store::local_utc_offset_min(),
+            );
+            let stats = st.listening_stats(range);
+            let covers = match st.recent_plays(10_000) {
+                Ok(plays) => plays,
+                Err(err) => {
+                    warn(format!("istatistik kapakları okunamadı: {err:#}"));
+                    Vec::new()
+                }
+            };
+            post_pages(move |p| {
+                let Some(ui) = p.statistics_ui(generation) else {
+                    return;
+                };
+                match stats {
+                    Ok(stats) => p.render_statistics(&ui, stats, covers),
+                    Err(err) => {
+                        warn(format!("istatistikler okunamadı: {err:#}"));
+                        ui.global::<StatisticsState>()
+                            .set_message("İstatistikler okunamadı.".into());
+                    }
+                }
+            });
+        });
+    }
+
+    fn statistics_ui(&self, generation: u64) -> Option<AppWindow> {
+        (generation == self.statistics.generation && self.route.0 == Page::Statistics)
+            .then(|| self.ui())
+            .flatten()
+    }
+
+    fn render_statistics(
+        &mut self,
+        ui: &AppWindow,
+        stats: ListeningStats,
+        covers: Vec<(Track, i64)>,
+    ) {
+        let s = ui.global::<StatisticsState>();
+        s.set_minutes(stats.total_minutes.to_string().into());
+        s.set_streak(format!("{} gün", stats.current_streak_days).into());
+        s.set_longest(
+            format!(
+                "{} gün",
+                stats.longest_streak.as_ref().map_or(0, |r| r.days)
+            )
+            .into(),
+        );
+        s.set_message(if stats.total_events == 0 {
+            "Bu aralıkta dinleme kaydı yok.".into()
+        } else {
+            "".into()
+        });
+        let hours: [u64; 24] = std::array::from_fn(|i| {
+            stats
+                .heatmap_minutes
+                .iter()
+                .map(|day| u64::from(day[i]))
+                .sum()
+        });
+        let peak = hours.iter().copied().max().unwrap_or(0);
+        s.set_hours(vec_model(
+            hours
+                .iter()
+                .map(|&n| n as f32 / peak.max(1) as f32)
+                .collect(),
+        ));
+        s.set_peak(
+            hours
+                .iter()
+                .position(|&n| n == peak && n != 0)
+                .map_or_else(SharedString::new, |i| {
+                    format!("En yoğun saat {:02}:00 · {} dk", i, peak).into()
+                }),
+        );
+
+        let mut songs = HashMap::new();
+        let mut albums = HashMap::new();
+        let mut artists = HashMap::new();
+        for (track, _) in &covers {
+            let art = super::super::row_art_url(track);
+            if art.is_empty() {
+                continue;
+            }
+            songs
+                .entry((track.provider.as_str(), track.id.as_str()))
+                .or_insert_with(|| art.clone());
+            if let Some(album) = &track.album {
+                albums
+                    .entry((track.provider.as_str(), album.id.as_str()))
+                    .or_insert_with(|| art.clone());
+            }
+            for artist in &track.artists {
+                let key = artist.id.as_ref().map_or_else(
+                    || format!("name:{}", flowy_store::normalize_name(&artist.name)),
+                    |id| format!("id:{}:{id}", track.provider),
+                );
+                artists.entry(key).or_insert_with(|| art.clone());
+            }
+        }
+        let row = |title: &str, plays, art: Option<&SharedString>| StatisticRow {
+            title: super::super::ui_text(title),
+            subtitle: format!("{plays} dinleme").into(),
+            art_url: art.cloned().unwrap_or_default(),
+            art: Image::default(),
+        };
+        s.set_songs(vec_model(
+            stats
+                .top_tracks
+                .iter()
+                .take(8)
+                .map(|t| {
+                    row(
+                        &t.title,
+                        t.plays,
+                        songs.get(&(t.provider.as_str(), t.track_id.as_str())),
+                    )
+                })
+                .collect(),
+        ));
+        s.set_artists(vec_model(
+            stats
+                .top_artists
+                .iter()
+                .take(8)
+                .map(|t| row(&t.name, t.plays, artists.get(&t.key)))
+                .collect(),
+        ));
+        s.set_albums(vec_model(
+            stats
+                .top_albums
+                .iter()
+                .take(8)
+                .map(|t| {
+                    row(
+                        &t.name,
+                        t.plays,
+                        albums.get(&(t.provider.as_str(), t.album_id.as_str())),
+                    )
+                })
+                .collect(),
+        ));
+        for model in [s.get_songs(), s.get_artists(), s.get_albums()] {
+            for r in model.iter() {
+                self.want_art(r.art_url, 42, false);
+            }
+        }
+    }
+
+    fn load_history(&mut self, append: bool) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<StatisticsState>();
+        if append && s.get_busy() {
+            return;
+        }
+        if !append {
+            self.statistics.plays.clear();
+            s.set_history(vec_model(Vec::new()));
+        }
+        s.set_busy(true);
+        self.statistics.generation += 1;
+        let generation = self.statistics.generation;
+        let before = self.statistics.plays.last().map(|(seq, _, at)| (*at, *seq));
+        self.store(move |st| {
+            let rows = st.play_history(before, HISTORY_PAGE + 1);
+            post_pages(move |p| {
+                let Some(ui) = p.statistics_ui(generation) else {
+                    return;
+                };
+                let s = ui.global::<StatisticsState>();
+                s.set_busy(false);
+                match rows {
+                    Ok(rows) => {
+                        s.set_history_more(rows.len() > HISTORY_PAGE);
+                        p.statistics
+                            .plays
+                            .extend(rows.into_iter().take(HISTORY_PAGE));
+                        p.render_history(&ui);
+                    }
+                    Err(err) => {
+                        warn(format!("dinleme geçmişi okunamadı: {err:#}"));
+                        s.set_message("Dinleme geçmişi okunamadı.".into());
+                    }
+                }
+            });
+        });
+    }
+
+    fn render_history(&mut self, ui: &AppWindow) {
+        let s = ui.global::<StatisticsState>();
+        let offset = flowy_store::local_utc_offset_min();
+        let mut previous = String::new();
+        let rows = self
+            .statistics
+            .plays
+            .iter()
+            .map(|(seq, track, at)| {
+                let stamp = format_local(at.saturating_mul(1000), offset);
+                let (date, time) = stamp.split_once(' ').unwrap_or((&stamp, ""));
+                let day = if previous == date {
+                    SharedString::new()
+                } else {
+                    previous = date.to_owned();
+                    date.split('-').rev().collect::<Vec<_>>().join(".").into()
+                };
+                HistoryRow {
+                    id: seq.to_string().into(),
+                    day,
+                    time: time.into(),
+                    track: StatisticRow {
+                        title: super::super::ui_text(&track.title),
+                        subtitle: super::super::ui_text(
+                            &track
+                                .artists
+                                .iter()
+                                .map(|a| a.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
+                        art_url: super::super::row_art_url(track),
+                        art: Image::default(),
+                    },
+                }
+            })
+            .collect::<Vec<_>>();
+        s.set_message(if rows.is_empty() {
+            "Dinleme geçmişi boş.".into()
+        } else {
+            "".into()
+        });
+        s.set_history(vec_model(rows));
+        for row in s.get_history().iter() {
+            self.want_art(row.track.art_url, 42, false);
+        }
+    }
+
+    fn load_year_story(&self) {
+        let year = format_local(
+            flowy_store::unix_now_ms(),
+            flowy_store::local_utc_offset_min(),
+        )
+        .split('-')
+        .next()
+        .and_then(|s| s.parse::<i32>().ok());
+        let Some(year) = year else { return };
+        let generation = self.statistics.generation;
+        self.store(move |st| {
+            let result = st.year_summary(year, flowy_store::local_utc_offset_min());
+            post_pages(move |p| {
+                let Some(ui) = p.statistics_ui(generation) else {
+                    return;
+                };
+                match result {
+                    Ok(summary) => {
+                        let s = ui.global::<StatisticsState>();
+                        s.set_slides(vec_model(year_slides(summary)));
+                        s.set_paused(false);
+                        s.set_slide(0);
+                    }
+                    Err(err) => {
+                        warn(format!("yılın özeti hazırlanamadı: {err:#}"));
+                        toast("Yılın özeti hazırlanamadı");
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn year_slides(y: YearSummary) -> Vec<StorySlide> {
+    let slide = |kicker: &str, title: String, detail: String| StorySlide {
+        kicker: kicker.into(),
+        title: super::super::ui_text(&title),
+        detail: super::super::ui_text(&detail),
+    };
+    let mut slides = vec![slide(
+        "Yılın özeti",
+        format!("{} senin ritminle", y.year),
+        format!("{} dakika · {} gün", y.stats.total_minutes, y.days_listened),
+    )];
+    if let Some(song) = y.stats.top_tracks.first() {
+        slides.push(slide(
+            "En çok dinlediğin şarkı",
+            song.title.clone(),
+            song.artists.join(", "),
+        ));
+    }
+    if let Some(artist) = y.stats.top_artists.first() {
+        slides.push(slide(
+            "En çok dinlediğin sanatçı",
+            artist.name.clone(),
+            format!("{} dinleme", artist.plays),
+        ));
+    }
+    if let Some(label) = &y.primary_label {
+        slides.push(slide(
+            "Dinleyici profilin",
+            label.title.clone(),
+            label.description.clone(),
+        ));
+    }
+    slides.push(slide(
+        "Flowy · Yılın özeti",
+        format!("{} / {} dakika", y.year, y.stats.total_minutes),
+        match (y.stats.top_artists.first(), y.stats.top_tracks.first()) {
+            (Some(a), Some(t)) => format!(
+                "{} · {}
+{} farklı sanatçı · {} farklı şarkı",
+                a.name, t.title, y.stats.distinct_artists, y.stats.distinct_tracks
+            ),
+            _ => "Bu yıl için henüz yeterli dinleme kaydı yok.".into(),
+        },
+    ));
+    slides
+}
+
+pub(super) fn apply_art(ui: &AppWindow, url: &str, img: &Image) {
+    let s = ui.global::<StatisticsState>();
+    for model in [s.get_songs(), s.get_artists(), s.get_albums()] {
+        fill(&model, url, img, |r| &r.art_url, |r, i| r.art = i);
+    }
+    fill(
+        &s.get_history(),
+        url,
+        img,
+        |r| &r.track.art_url,
+        |r, i| r.track.art = i,
+    );
+}
+
+fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {
+    let window = ui.window();
+    let Ok(pixels) = window.take_snapshot() else {
+        toast("Özet kartı görüntülenemedi");
+        return;
+    };
+    let scale = window.scale_factor();
+    let units = |v: f32| (v * scale).round().max(0.0) as u32;
+    let (x, y, w, h) = (units(x), units(y), units(w), units(h));
+    if w == 0
+        || h == 0
+        || x.saturating_add(w) > pixels.width()
+        || y.saturating_add(h) > pixels.height()
+    {
+        toast("Özet kartı görüntülenemedi");
+        return;
+    }
+    let mut card = image::RgbaImage::new(w, h);
+    for (i, line) in card
+        .as_flat_samples_mut()
+        .samples
+        .chunks_exact_mut((w * 4) as usize)
+        .enumerate()
+    {
+        let start = ((y as usize + i) * pixels.width() as usize + x as usize) * 4;
+        line.copy_from_slice(&pixels.as_bytes()[start..start + line.len()]);
+    }
+    if !crate::window::save_png(window, move |path| {
+        let Some(path) = path else { return };
+        if card.save_with_format(path, image::ImageFormat::Png).is_ok() {
+            toast("Özet kartı kaydedildi");
+        } else {
+            toast("Özet kartı kaydedilemedi");
+        }
+    }) {
+        toast("Kaydetme penceresi açılamadı");
+    }
+}

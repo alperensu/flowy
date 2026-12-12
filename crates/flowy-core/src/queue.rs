@@ -827,6 +827,36 @@ impl Queue {
         gone
     }
 
+    /// Prunes a blocked identity from upcoming, repeat order and back history.
+    /// Returns whether the current engine track also has this identity.
+    pub(crate) fn prune_track(&mut self, key: &str) -> bool {
+        self.manual.retain(|(_, t)| track_key(t) != key);
+        self.history.retain(|(t, _)| track_key(t) != key);
+        let mut position = 0;
+        let mut removed_before = 0;
+        self.order.retain(|&index| {
+            let keep = track_key(&self.tracks[index]) != key;
+            if !keep {
+                self.removed.insert(index);
+                removed_before += usize::from(position < self.next_ctx);
+            }
+            position += 1;
+            keep
+        });
+        self.next_ctx -= removed_before;
+        self.touch();
+        self.cur
+            .as_ref()
+            .is_some_and(|track| track_key(track) == key)
+    }
+
+    pub(crate) fn clear_current(&mut self) {
+        self.cur = None;
+        self.cur_idx = None;
+        self.cur_rec = false;
+        self.touch();
+    }
+
     pub fn clear_upcoming(&mut self) {
         if self.upcoming_len() == 0 {
             return;

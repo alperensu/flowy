@@ -18,6 +18,7 @@ import { AlbumPage } from "pages/album.slint";
 import { PlaylistPage } from "pages/playlist.slint";
 import { NowPlayingPage } from "pages/now_playing.slint";
 import { FullscreenLyrics } from "pages/lyrics_panel.slint";
+import { StatisticsPage, StatisticsState, StatisticRow, HistoryRow, StorySlide } from "pages/statistics.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
@@ -31,6 +32,7 @@ import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
+export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { AutoScroll }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
@@ -347,6 +349,13 @@ export component AppWindow inherits Window {
             slot-now := PageSlot {
                 active: router.page == Page.now-playing;
                 if slot-now.visible: NowPlayingPage {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            slot-statistics := PageSlot {
+                active: router.page == Page.statistics;
+                if slot-statistics.visible: StatisticsPage {
                     width: 100%;
                     height: 100%;
                 }

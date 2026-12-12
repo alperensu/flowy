@@ -390,24 +390,67 @@ pub fn pick_exe(
     title: &str,
     done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
 ) -> bool {
+    pick_file(window, title, "Programlar (*.exe)", "*.exe", done)
+}
+
+pub fn pick_file(
+    window: &slint::Window,
+    title: &str,
+    label: &'static str,
+    pattern: &'static str,
+    done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
+) -> bool {
     #[cfg(target_os = "windows")]
     {
         let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
         let title = title.to_string();
         std::thread::Builder::new()
             .name("flowy-file-dialog".into())
-            .spawn(move || done(pick_exe_blocking(owner, &title)))
+            .spawn(move || done(pick_file_blocking(owner, &title, label, pattern, false)))
             .is_ok()
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (window, title, done);
+        let _ = (window, title, label, pattern, done);
+        false
+    }
+}
+
+pub fn save_png(
+    window: &slint::Window,
+    done: impl FnOnce(Option<std::path::PathBuf>) + Send + 'static,
+) -> bool {
+    #[cfg(windows)]
+    {
+        let owner = win32_hwnd(window).map_or(0, |h| h.0 as isize);
+        std::thread::Builder::new()
+            .name("flowy-png-dialog".into())
+            .spawn(move || {
+                done(pick_file_blocking(
+                    owner,
+                    "Yılın özeti kartını kaydet",
+                    "PNG görüntüsü",
+                    "*.png",
+                    true,
+                ));
+            })
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, done);
         false
     }
 }
 
 #[cfg(target_os = "windows")]
-fn pick_exe_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf> {
+fn pick_file_blocking(
+    owner: isize,
+    title: &str,
+    label: &str,
+    pattern: &str,
+    save: bool,
+) -> Option<std::path::PathBuf> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
@@ -415,10 +458,10 @@ fn pick_exe_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf> {
     };
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
-        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog, IFileOpenDialog,
-        SIGDN_FILESYSPATH,
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog, FileSaveDialog,
+        IFileDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
     };
-    use windows::core::{HSTRING, PCWSTR};
+    use windows::core::{HSTRING, Interface, PCWSTR};
 
     // SAFETY: bu iş parçacığında COM tek iş parçacıklı daire olarak açılır ve aynı iş
     // parçacığında kapatılır; dizgiler (HSTRING) çağrılar boyunca yaşar; dönen yol
@@ -426,17 +469,29 @@ fn pick_exe_blocking(owner: isize, title: &str) -> Option<std::path::PathBuf> {
     unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let result = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
-            let dlg: IFileOpenDialog =
-                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let name = HSTRING::from("Programlar (*.exe)");
-            let spec = HSTRING::from("*.exe");
+            let dlg: IFileDialog = if save {
+                let dlg: IFileSaveDialog =
+                    CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+                dlg.SetDefaultExtension(windows::core::w!("png"))?;
+                dlg.SetFileName(windows::core::w!("Flowy-yilin-ozeti.png"))?;
+                dlg.cast()?
+            } else {
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?
+            };
+            let name = HSTRING::from(label);
+            let spec = HSTRING::from(pattern);
             dlg.SetFileTypes(&[COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()),
                 pszSpec: PCWSTR(spec.as_ptr()),
             }])?;
             dlg.SetTitle(&HSTRING::from(title))?;
             let opts = dlg.GetOptions()?;
-            dlg.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
+            let mode = if save {
+                windows::Win32::UI::Shell::FOS_OVERWRITEPROMPT
+            } else {
+                FOS_FILEMUSTEXIST
+            };
+            dlg.SetOptions(opts | mode | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
             let owner = (owner != 0).then_some(HWND(owner as _));
             if dlg.Show(owner).is_err() {
                 // İptal (ERROR_CANCELLED) ya da açılamadı.

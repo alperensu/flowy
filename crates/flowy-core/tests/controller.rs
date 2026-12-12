@@ -1979,3 +1979,52 @@ fn listening_to_a_recommendation_counts_in_the_history() {
     let played = r.store.played_since(0).unwrap();
     assert!(played.contains(&format!("fake:{}", rec.id)), "{played:?}");
 }
+
+#[test]
+fn blocking_current_track_skips_duplicates_and_back_history() {
+    let r = rig();
+    r.play(&["a", "b", "a", "c"]);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+    r.handle.send(AppCommand::TrackBlockChanged {
+        track: track("a"),
+        blocked: true,
+    });
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/b.m4a")),
+    );
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/c.m4a")),
+    );
+    r.handle.send(AppCommand::Prev);
+    r.wait_event(
+        "b again",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+    r.handle.send(AppCommand::Preview(track("a")));
+    r.wait_event(
+        "blocked preview",
+        |e| matches!(e, CoreEvent::Toast(text) if text.contains("engel")),
+    );
+}
+
+#[test]
+fn auto_radio_starts_after_a_single_track_queue_ends() {
+    let r = rig();
+    r.handle.send(AppCommand::SetAutoRadio(true));
+    r.play(&["a"]);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "automatic radio",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a-r1.m4a")),
+    );
+}

@@ -13,6 +13,54 @@ const MAX_PLAYS: i64 = 10_000;
 const MAX_RECENT_LIMIT: usize = 10_000;
 
 impl Store {
+    pub fn play_history(
+        &self,
+        before: Option<(i64, i64)>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, Track, i64)>> {
+        let conn = self.conn();
+        let (at, seq) = before.unwrap_or((i64::MAX, i64::MAX));
+        let mut stmt = conn.prepare(
+            "SELECT seq, json, at FROM plays WHERE (at, seq) < (?1, ?2)
+             ORDER BY at DESC, seq DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![at, seq, limit.min(MAX_RECENT_LIMIT) as i64], |r| {
+            Ok((r.get(0)?, track_from_json(r.get(1)?)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn remove_play(&self, seq: i64) -> anyhow::Result<()> {
+        self.conn()
+            .execute("DELETE FROM plays WHERE seq = ?1", [seq])?;
+        self.invalidate_taste();
+        Ok(())
+    }
+
+    pub fn block_track(&self, track: &Track) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO blocked_tracks (provider, id, json) VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider, id) DO UPDATE SET json = excluded.json",
+            params![track.provider, track.id, serde_json::to_string(track)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn unblock_track(&self, provider: &str, id: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "DELETE FROM blocked_tracks WHERE provider = ?1 AND id = ?2",
+            params![provider, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn blocked_tracks(&self) -> anyhow::Result<Vec<Track>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT json FROM blocked_tracks ORDER BY provider, id")?;
+        let rows = stmt.query_map([], |r| track_from_json(r.get(0)?))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn record_play(&self, track: &Track, at_unix: i64) -> anyhow::Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

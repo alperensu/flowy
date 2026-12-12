@@ -1,3 +1,4 @@
+import { ComboBox } from "std-widgets.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { Pages } from "../state.slint";
@@ -102,6 +103,10 @@ export global ImportState {
     callback spotify-dialog(bool);
     callback close();
     callback edited(string);
+    in property <[string]> export-lists;
+    in-out property <int> export-pick;
+    callback pick-export();
+    callback select-export(int);
     callback submit();
     callback cancel();
     callback restart();
@@ -793,6 +798,22 @@ export component ImportDialog inherits Rectangle {
                             color: Theme.text-3;
                             wrap: word-wrap;
                         }
+                    }
+
+                    ActionButton {
+                        icon: @image-url("../icons/import.svg");
+                        text: "Spotify veri dosyandan aktar (ZIP/JSON)";
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.pick-export(); }
+                    }
+                    if ImportState.export-lists.length > 0: TextField {
+                        placeholder: "Yeni listenin adı";
+                        text <=> ImportState.name;
+                    }
+                    if ImportState.export-lists.length > 1: ComboBox {
+                        model: ImportState.export-lists;
+                        current-index: ImportState.export-pick;
+                        selected => { ImportState.select-export(self.current-index); }
                     }
 
                     Rectangle { vertical-stretch: 1; }

@@ -33,6 +33,8 @@ pub mod keys {
     pub const GL_FAILED: &str = "ui.gl_failed";
     /// `bool` (varsayılan kapalı): pencereyi kapatınca tepsiye küçült.
     pub const CLOSE_TO_TRAY: &str = "ui.close_to_tray";
+    /// `bool` (varsayılan açık): Windows medya oturumunu göster.
+    pub const MEDIA_CONTROLS: &str = "ui.media_controls";
     /// `bool` (varsayılan kapalı): uygulama odakta değilken de çalışan genel kısayollar.
     pub const GLOBAL_HOTKEYS: &str = "ui.global_hotkeys";
     /// `bool`: "tepsiye küçültüldü" bildirimi bir kez gösterildi.

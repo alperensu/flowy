@@ -1,0 +1,304 @@
+import { Theme, Motion } from "../theme.slint";
+import { PillButton } from "../components/buttons.slint";
+import { AutoScrollView } from "../components/autoscroll.slint";
+
+export struct StatisticRow { title: string, subtitle: string, art-url: string, art: image }
+export struct HistoryRow { id: string, day: string, time: string, track: StatisticRow }
+export struct StorySlide { kicker: string, title: string, detail: string }
+
+export global StatisticsState {
+    in-out property <int> range;
+    in-out property <bool> history-tab;
+    in property <bool> busy;
+    in property <string> message;
+    in property <string> minutes: "—";
+    in property <string> streak: "—";
+    in property <string> longest: "—";
+    in property <[float]> hours;
+    in property <string> peak;
+    in property <[StatisticRow]> songs;
+    in property <[StatisticRow]> artists;
+    in property <[StatisticRow]> albums;
+    in property <[HistoryRow]> history;
+    in property <bool> history-more;
+    in property <[StorySlide]> slides;
+    in-out property <int> slide: -1;
+    in-out property <bool> paused;
+    callback range-selected(int);
+    callback tab-selected(bool);
+    callback more-history();
+    callback play-history(string);
+    callback remove-history(string);
+    callback open-story();
+    callback save-story(length, length, length, length);
+}
+
+component Metric inherits Rectangle {
+    in property <string> label;
+    in property <string> amount;
+    background: Theme.glass-fill;
+    border-color: Theme.glass-border;
+    border-width: 1px;
+    border-radius: Theme.r-card;
+    min-height: 84px;
+    VerticalLayout {
+        padding: Theme.sp-12;
+        spacing: Theme.sp-4;
+        Text { text: root.amount; font-size: Theme.fs-28; font-weight: 700; color: Theme.text; }
+        Text { text: root.label; font-size: Theme.fs-13; color: Theme.text-2; wrap: word-wrap; }
+    }
+}
+
+component CoverLine inherits HorizontalLayout {
+    in property <StatisticRow> entry;
+    spacing: Theme.sp-12;
+    alignment: start;
+    Rectangle {
+        width: 42px;
+        height: 42px;
+        border-radius: Theme.r-cover-s;
+        clip: true;
+        background: Theme.track;
+        Image {
+            source: root.entry.art-url == "" || root.entry.art.width == 0 ? @image-url("../icons/music-2.svg") : root.entry.art;
+            width: root.entry.art.width == 0 ? 20px : parent.width;
+            height: self.width;
+            image-fit: cover;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 3px;
+        Text { text: root.entry.title; color: Theme.text; font-size: Theme.fs-15; overflow: elide; }
+        Text { text: root.entry.subtitle; color: Theme.text-2; font-size: Theme.fs-13; overflow: elide; }
+    }
+}
+
+component Ranking inherits VerticalLayout {
+    in property <string> label;
+    in property <[StatisticRow]> rows;
+    spacing: Theme.sp-12;
+    Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; wrap: word-wrap; }
+    if root.rows.length == 0: Text { text: "Bu aralıkta kayıt yok"; color: Theme.text-2; font-size: Theme.fs-13; }
+    for row in root.rows: CoverLine { entry: row; }
+}
+
+component StoryOverlay inherits Rectangle {
+    background: #171522;
+    clip: true;
+    property <bool> last: StatisticsState.slide + 1 >= StatisticsState.slides.length;
+    property <StorySlide> current: StatisticsState.slides[StatisticsState.slide];
+    property <[color]> slide-colors: [#1d213a, #42253d, #122e33, #34292b, #262244];
+    property <bool> auto-play: !root.last && !StatisticsState.paused && Motion.level > 1;
+    function advance() {
+        if !root.last {
+            StatisticsState.slide += 1;
+            clock.restart();
+        }
+    }
+    clock := Timer {
+        interval: 5500ms;
+        running: root.auto-play;
+        triggered => { root.advance(); }
+    }
+    VerticalLayout {
+        padding: Theme.sp-24;
+        spacing: Theme.sp-16;
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            for slide[i] in StatisticsState.slides: Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: i <= StatisticsState.slide ? #f5c990 : #ffffff3b;
+                animate background { duration: Motion.fast; easing: Motion.ease; }
+            }
+        }
+        card := Rectangle {
+            vertical-stretch: 1;
+            background: root.slide-colors[StatisticsState.slide];
+            animate background { duration: Motion.base; easing: Motion.ease; }
+            VerticalLayout {
+                padding: 28px;
+                spacing: Theme.sp-16;
+                alignment: center;
+                Text {
+                    text: root.current.kicker;
+                    font-size: Theme.fs-15;
+                    color: #f5c990;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.current.title;
+                    font-family: Theme.font-display;
+                    font-size: card.width < 520px ? Theme.fs-28 : Theme.fs-40;
+                    font-weight: 750;
+                    color: #fff6ed;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.current.detail;
+                    font-size: Theme.fs-15;
+                    color: #eee1e6;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            TouchArea {
+                enabled: !root.last;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.advance(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            PillButton { text: "Kapat"; clicked => { StatisticsState.slide = -1; } }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.last && Motion.level > 1: PillButton {
+                text: StatisticsState.paused ? "Sürdür" : "Duraklat";
+                clicked => { StatisticsState.paused = !StatisticsState.paused; }
+            }
+            if !root.last: PillButton { primary: true; text: "İleri"; clicked => { root.advance(); } }
+            if root.last: PillButton {
+                primary: true;
+                text: "PNG olarak kaydet";
+                clicked => {
+                    StatisticsState.save-story(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                }
+            }
+        }
+    }
+}
+
+export component StatisticsPage inherits Rectangle {
+    background: Theme.glass-fill;
+    border-radius: Theme.r-panel;
+    clip: true;
+    VerticalLayout {
+        padding-top: Theme.sp-24;
+        padding-left: Theme.sp-24;
+        padding-right: Theme.sp-24;
+        padding-bottom: Theme.sp-12;
+        spacing: Theme.sp-16;
+        HorizontalLayout {
+            spacing: Theme.sp-12;
+            Text {
+                text: "İstatistikler";
+                color: Theme.text;
+                font-size: Theme.fs-28;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+            PillButton {
+                text: "Yılın özeti (Wrapped)";
+                clicked => { StatisticsState.open-story(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            PillButton {
+                text: "Genel bakış";
+                primary: !StatisticsState.history-tab;
+                clicked => { StatisticsState.tab-selected(false); }
+            }
+            PillButton {
+                text: "Dinleme geçmişi";
+                primary: StatisticsState.history-tab;
+                clicked => { StatisticsState.tab-selected(true); }
+            }
+        }
+        if !StatisticsState.history-tab: HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            for label[i] in ["Bu hafta", "Bu ay", "Bu yıl", "Tüm zamanlar"]: PillButton {
+                text: label;
+                primary: StatisticsState.range == i;
+                clicked => { StatisticsState.range-selected(i); }
+            }
+        }
+        if StatisticsState.message != "": Text {
+            text: StatisticsState.message;
+            color: Theme.text-2;
+            font-size: Theme.fs-13;
+            wrap: word-wrap;
+        }
+        if !StatisticsState.history-tab: AutoScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                spacing: Theme.sp-16;
+                padding-bottom: Theme.sp-24;
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    Metric { label: "Dinlenen dakika"; amount: StatisticsState.minutes; }
+                    Metric { label: "Güncel seri"; amount: StatisticsState.streak; }
+                    Metric { label: "En uzun seri"; amount: StatisticsState.longest; }
+                }
+                VerticalLayout {
+                    spacing: Theme.sp-8;
+                    Text { text: "Dinleme saatleri"; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; }
+                    Text { text: StatisticsState.peak; color: Theme.text-2; font-size: Theme.fs-13; }
+                    HorizontalLayout {
+                        height: 78px;
+                        spacing: 3px;
+                        for amount[i] in StatisticsState.hours: Rectangle {
+                            background: Theme.track;
+                            border-radius: 3px;
+                            Rectangle {
+                                height: parent.height * amount;
+                                y: parent.height - self.height;
+                                width: parent.width;
+                                border-radius: 3px;
+                                background: Theme.accent;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: space-between;
+                        for clock in ["00", "06", "12", "18", "23"]: Text {
+                            text: clock; color: Theme.text-2; font-size: Theme.fs-12;
+                        }
+                    }
+                }
+                Ranking { label: "En çok dinlenen şarkılar"; rows: StatisticsState.songs; }
+                Ranking { label: "En çok dinlenen sanatçılar"; rows: StatisticsState.artists; }
+                Ranking { label: "En çok dinlenen albümler"; rows: StatisticsState.albums; }
+            }
+        }
+        if StatisticsState.history-tab: AutoScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                spacing: Theme.sp-8;
+                padding-bottom: Theme.sp-24;
+                for entry in StatisticsState.history: VerticalLayout {
+                    spacing: Theme.sp-8;
+                    if entry.day != "": Text {
+                        height: 34px;
+                        text: entry.day;
+                        color: Theme.accent;
+                        font-size: Theme.fs-15;
+                        font-weight: 650;
+                        vertical-alignment: bottom;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-8;
+                        Text { text: entry.time; font-size: Theme.fs-12; color: Theme.text-2; vertical-alignment: center; width: 40px; }
+                        CoverLine { entry: entry.track; horizontal-stretch: 1; }
+                        PillButton { text: "Çal"; clicked => { StatisticsState.play-history(entry.id); } }
+                        PillButton { text: "Kaldır"; clicked => { StatisticsState.remove-history(entry.id); } }
+                    }
+                }
+                if StatisticsState.history-more: PillButton {
+                    enabled: !StatisticsState.busy;
+                    text: "Daha fazla göster";
+                    clicked => { StatisticsState.more-history(); }
+                }
+            }
+        }
+    }
+    if StatisticsState.slide >= 0 && StatisticsState.slides.length > 0: StoryOverlay { width: 100%; height: 100%; }
+}

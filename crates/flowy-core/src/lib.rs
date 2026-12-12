@@ -15,7 +15,7 @@ mod smart;
 mod state;
 
 pub use controller::{
-    AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
+    AUTO_RADIO_KEY, AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
     PROVIDER_PANIC_MESSAGE,
 };
 pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};

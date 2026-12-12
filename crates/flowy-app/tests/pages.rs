@@ -201,7 +201,7 @@ fn track_row_maps_fields() {
 // --- Bağlam menüsü ---
 
 #[test]
-fn context_menu_has_eight_actions() {
+fn context_menu_has_nine_actions() {
     let items = menu_entries(&track("a", "Gidiyorum"), false, false, 0);
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
@@ -214,13 +214,14 @@ fn context_menu_has_eight_actions() {
             "Radyo başlat",
             "İndir",
             "Sanatçıya git",
-            "Albüme git"
+            "Albüme git",
+            "Bunu bir daha çalma"
         ]
     );
     assert!(items.iter().all(|e| e.enabled));
     let liked = menu_entries(&track("a", "x"), true, true, 0);
     assert_eq!(liked[3].label, "Beğeniyi kaldır");
-    assert_eq!(liked.len(), 9);
+    assert_eq!(liked.len(), 10);
     assert_eq!(liked[8].label, "Listeden çıkar");
 }
 
@@ -279,7 +280,7 @@ fn context_menu_groups_and_marks_destructive() {
         .filter(|e| e.danger)
         .map(|e| e.label.as_str())
         .collect();
-    assert_eq!(danger, ["Listeden çıkar"]);
+    assert_eq!(danger, ["Listeden çıkar", "Bunu bir daha çalma"]);
     assert_eq!(items.last().map(|e| e.group), Some(3));
     assert!(items.iter().all(|e| !e.icon.is_empty()));
 }

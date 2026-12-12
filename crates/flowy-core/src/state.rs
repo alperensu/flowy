@@ -166,6 +166,15 @@ pub enum AppCommand {
     EnforceCacheLimit,
     /// Deletes every cached (not downloaded) track.
     ClearCache,
+    UpdateCacheAndReport {
+        clear: bool,
+        reply: crossbeam_channel::Sender<u64>,
+    },
+    SetAutoRadio(bool),
+    TrackBlockChanged {
+        track: Track,
+        blocked: bool,
+    },
     /// Flushes the in-progress listen to the statistics and stops the controller loop.
     /// Send on app quit, then drain the `CoreEvent` receiver until it disconnects (with a
     /// short timeout) so the final write completes.

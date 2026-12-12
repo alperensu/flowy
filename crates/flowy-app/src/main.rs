@@ -743,6 +743,7 @@ fn apply_demo_route(ui: &AppWindow) {
         "playlist" => Page::Playlist,
         "now" => Page::NowPlaying,
         "settings" => Page::Settings,
+        "statistics" => Page::Statistics,
         "queue" => {
             ui.global::<AppState>().set_queue_open(true);
             return;
@@ -1143,6 +1144,10 @@ fn main() {
     #[cfg(windows)]
     {
         system::prepare(dirs.images, &store, &store_tx);
+        system::bind_settings(
+            &ui,
+            std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty()),
+        );
         system::restore_window(ui.window(), &store);
     }
     schedule_backdrop(ui.as_weak(), backdrop, move |res| {
