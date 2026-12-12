@@ -1149,7 +1149,12 @@ impl PagesCtl {
         let mut v: Vec<bool> = (0..GENRES.len())
             .map(|k| m.row_data(k).unwrap_or(false))
             .collect();
+        let on = v.iter().filter(|x| **x).count();
         if let Some(x) = usize::try_from(i).ok().and_then(|i| v.get_mut(i)) {
+            if !*x && on >= MAX_GENRE_SEARCHES {
+                toast("En fazla 4 tür seçebilirsin");
+                return;
+            }
             *x = !*x;
         }
         h.set_genre_on(vec_model(v));

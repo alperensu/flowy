@@ -283,6 +283,8 @@ pub struct PersonalFeed {
     pub new_releases: Vec<AlbumSummary>,
     pub related: Vec<ArtistSummary>,
     pub mixes: Vec<PlaylistSummary>,
+    /// Bütün benzer sanatçılar (raf sınırı yok): yakınlık süzgeci bunu kullanır.
+    pub related_all: Vec<ArtistSummary>,
 }
 
 /// Sanatçı sayfalarını (zevk sırasıyla) kişisel raflara çevirir: her sanatçının en yeni
@@ -336,6 +338,13 @@ pub fn personal_feed(taste: &[TasteArtist], pages: &[Artist]) -> PersonalFeed {
                 .collect()
         })
         .collect();
+    let mut seen_rel = HashSet::new();
+    let related_all: Vec<ArtistSummary> = related
+        .iter()
+        .flatten()
+        .filter(|a| !a.id.is_empty() && seen_rel.insert(a.id.clone()))
+        .cloned()
+        .collect();
     let related = round_robin(&mut related, |a| a.id.clone());
 
     let mut mixes: Vec<Vec<PlaylistSummary>> = pages.iter().map(|p| p.playlists.clone()).collect();
@@ -345,6 +354,7 @@ pub fn personal_feed(taste: &[TasteArtist], pages: &[Artist]) -> PersonalFeed {
         new_releases,
         related,
         mixes,
+        related_all,
     }
 }
 
@@ -455,7 +465,7 @@ pub fn allowed_artists(raw: &HomeRaw) -> ArtistSet {
     for a in &raw.taste {
         s.insert(a.id.as_deref(), &a.name);
     }
-    for a in &raw.feed.related {
+    for a in raw.feed.related.iter().chain(&raw.feed.related_all) {
         s.insert(Some(&a.id), &a.name);
     }
     s
@@ -732,6 +742,7 @@ mod tests {
         let rel: Vec<&str> = f.related.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(rel, ["R1", "R2"]);
         assert_eq!(f.mixes.len(), 1);
+        assert_eq!(f.related_all.len(), 2);
     }
 
     #[test]
@@ -803,6 +814,15 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, ["g1", "g3", "g4"]);
+    }
+
+    #[test]
+    fn filter_uses_full_related_set_beyond_shelf_cap() {
+        let mut raw = raw_with_taste();
+        raw.feed.related.clear();
+        raw.feed.related_all = vec![summary("R1", "Rel Bir")];
+        let out = affinity_filter(&raw.generic, &allowed_artists(&raw), &ArtistSet::default());
+        assert_eq!(out[0].items.len(), 3);
     }
 
     #[test]
