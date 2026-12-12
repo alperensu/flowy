@@ -410,7 +410,7 @@ fn now_ms() -> i64 {
 /// Ana sayfanın ham verisini alır: bağlı hesabın rafları ve genel raflar paralel, sonra zevk
 /// profilindeki sanatçıların sayfaları (en çok `FETCH_ARTISTS`, `FETCH_CONCURRENCY`
 /// eşzamanlı). Yalnız hiçbir şey alınamazsa hata döner.
-async fn build_home_raw(
+pub async fn build_home_raw(
     yt: std::sync::Arc<flowy_ytmusic::YtMusic>,
     top: Vec<flowy_store::TopArtist>,
     seeds: Vec<SeedArtist>,

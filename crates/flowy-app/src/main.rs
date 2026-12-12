@@ -796,12 +796,143 @@ fn probe_yt_library() {
     }
 }
 
+/// `--probe-home` (yalnız hata ayıklama derlemesi): ilk açılış ana sayfasını pencere açmadan
+/// kurar ve rafları düz metin olarak yazar. Geçici, boş bir veri klasörü ve sahte anahtar
+/// deposu kullanır: kullanıcının oturumu, geçmişi ve veritabanı okunmaz. Bölge `TR`.
+#[cfg(debug_assertions)]
+fn probe_home() {
+    // Uygulamadaki gibi varsayılan yığınlı ayrı bir iş parçacığında (ana iş parçacığının
+    // Windows yığını daha küçük).
+    let _ = std::thread::Builder::new()
+        .name("flowy-meta".into())
+        .spawn(probe_home_run)
+        .map(|h| h.join());
+}
+
+#[cfg(debug_assertions)]
+fn probe_home_run() {
+    use flowy_app::pages::controller::build_home_raw;
+    use flowy_app::pages::home::{self, ArtistSet};
+    use flowy_app::pages::home_filter::classify;
+    use flowy_plugin_api::{HomeShelf, MediaItem};
+
+    fn line(m: &MediaItem) -> String {
+        let (kind, title) = match m {
+            MediaItem::Track(t) => ("şarkı", t.title.as_str()),
+            MediaItem::Album(a) => ("albüm", a.title.as_str()),
+            MediaItem::Artist(a) => ("sanatçı", a.name.as_str()),
+            MediaItem::Playlist(p) => ("liste", p.title.as_str()),
+        };
+        let by = match m {
+            MediaItem::Playlist(p) => p.owner.clone().unwrap_or_default(),
+            _ => home::item_artists(m)
+                .iter()
+                .map(|(_, n)| *n)
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        format!("  - [{kind}] {title} | {by}")
+    }
+    fn print_shelf(s: &HomeShelf) {
+        println!("== {} ({} öğe)", s.title, s.items.len());
+        for m in &s.items {
+            println!("{}", line(m));
+        }
+    }
+    fn print_dropped(label: &str, items: &[MediaItem]) {
+        let dropped: Vec<_> = items
+            .iter()
+            .filter_map(|m| classify(m).map(|r| (r, m)))
+            .collect();
+        println!("-- {label}: süzgeçte kalan {} öğe", dropped.len());
+        for (r, m) in dropped {
+            println!("{} <{r:?}>", line(m));
+        }
+    }
+
+    // Tanı çıktısı panik içeriği, sağlayıcı iletisi ya da yol yazmaz.
+    std::panic::set_hook(Box::new(|_| {}));
+    let dir = std::env::temp_dir().join(format!("flowy-probe-home-{}", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_err() {
+        eprintln!("setup error=Internal");
+        return;
+    }
+    keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+    let yt = keyring::Entry::new("flowy-probe-home", "anon")
+        .ok()
+        .and_then(|e| YtMusic::with_keyring_entry(&dir, e).ok());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok();
+    let (Some(yt), Some(runtime)) = (yt, runtime) else {
+        eprintln!("setup error=Internal");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    };
+    println!("bölge={}", yt.region_code());
+
+    // 1) Seçici ekranı: altındaki ülke rafı (uygulamadaki `picker_popular` ile aynı süzgeç).
+    let title = flowy_ytmusic::region::popular_title(yt.region_code());
+    match runtime.block_on(Box::pin(yt.popular_tracks())) {
+        Ok(tracks) => {
+            let clean = home::clean_popular(&tracks, &ArtistSet::default());
+            let shelf = HomeShelf {
+                title: format!("{title} [seçici]"),
+                items: clean
+                    .into_iter()
+                    .take(home::SHELF_LIMIT)
+                    .map(MediaItem::Track)
+                    .collect(),
+            };
+            print_shelf(&shelf);
+            let raw: Vec<MediaItem> = tracks.into_iter().map(MediaItem::Track).collect();
+            print_dropped("seçici ham liste", &raw);
+        }
+        Err(e) => println!("seçici ülke rafı error={:?}", e.kind),
+    }
+
+    // 2) Seçici geçildikten sonraki ilk ana sayfa: geçmiş, tohum ve hesap yok.
+    let raw = runtime.block_on(Box::pin(build_home_raw(
+        yt.clone(),
+        Vec::new(),
+        Vec::new(),
+        ArtistSet::default(),
+        false,
+    )));
+    match raw {
+        Ok(raw) => {
+            for s in home::compose_remote(&raw, &ArtistSet::default(), false) {
+                print_shelf(&s);
+            }
+            let popular: Vec<MediaItem> =
+                raw.popular.iter().cloned().map(MediaItem::Track).collect();
+            print_dropped("ülke ham liste", &popular);
+            let albums: Vec<MediaItem> = raw
+                .new_albums
+                .iter()
+                .cloned()
+                .map(MediaItem::Album)
+                .collect();
+            print_dropped("yeni albümler ham liste", &albums);
+        }
+        Err(e) => println!("ana sayfa error={:?}", e.kind),
+    }
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
     if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-yt-library") {
         #[cfg(debug_assertions)]
         probe_yt_library();
+        return;
+    }
+    if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-home") {
+        #[cfg(debug_assertions)]
+        probe_home();
         return;
     }
     #[cfg(not(debug_assertions))]

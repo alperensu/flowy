@@ -26,6 +26,7 @@ flowy-update = { path = "../flowy-update" }
 flowy-ytmusic = { path = "../flowy-ytmusic" }
 image.workspace = true
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+keyring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 slint.workspace = true
