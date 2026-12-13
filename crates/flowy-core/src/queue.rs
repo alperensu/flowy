@@ -83,6 +83,9 @@ pub struct Queue {
     rec: HashSet<u64>,
     /// The current track is a recommended one.
     cur_rec: bool,
+    /// The current track was purged (its artist was blocked): it may finish once, but neither
+    /// Repeat One nor history brings it back.
+    cur_purged: bool,
 }
 
 impl Default for Queue {
@@ -122,6 +125,7 @@ impl Queue {
             smart: false,
             rec: HashSet::new(),
             cur_rec: false,
+            cur_purged: false,
         }
     }
 
@@ -148,6 +152,7 @@ impl Queue {
         self.drop_recommendations();
         self.removed.clear();
         self.cur_rec = false;
+        self.cur_purged = false;
         self.source = Some(source);
         if start >= tracks.len() {
             self.tracks.clear();
@@ -279,7 +284,7 @@ impl Queue {
 
     /// Zero-based lookahead in playback order, including repeat and manual entries.
     pub(crate) fn peek_ahead(&self, offset: usize) -> Option<Track> {
-        if self.repeat == RepeatMode::One && self.cur.is_some() {
+        if self.repeat == RepeatMode::One && self.cur.is_some() && !self.cur_purged {
             return self.cur.clone();
         }
         if let Some((_, t)) = self.manual.get(offset) {
@@ -296,6 +301,7 @@ impl Queue {
     /// Advances to the next track. `None` at the end of the queue (current stays as is).
     pub fn next(&mut self) -> Option<Track> {
         if self.repeat == RepeatMode::One
+            && !self.cur_purged
             && let Some(c) = &self.cur
         {
             return Some(c.clone());
@@ -321,12 +327,15 @@ impl Queue {
             return None;
         };
         self.touch();
-        if let Some(prev) = self.cur.take() {
+        if let Some(prev) = self.cur.take()
+            && !self.cur_purged
+        {
             self.history.push((prev, self.cur_idx));
             if self.history.len() > MAX_HISTORY {
                 self.history.remove(0);
             }
         }
+        self.cur_purged = false;
         self.cur = Some(track.clone());
         self.cur_idx = idx;
         self.cur_rec = rec;
@@ -349,7 +358,10 @@ impl Queue {
     pub fn prev(&mut self) -> Option<Track> {
         let (track, idx) = self.history.pop()?;
         self.touch();
-        if let Some(left) = self.cur.take() {
+        let purged = std::mem::take(&mut self.cur_purged);
+        if let Some(left) = self.cur.take()
+            && !purged
+        {
             match self.cur_idx {
                 // Manual track: it plays again when the user skips forward.
                 None => {
@@ -839,6 +851,44 @@ impl Queue {
     /// track stays. Returns how many rows went.
     pub fn remove_upcoming_where(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
         self.remove_upcoming_matching(false, matches)
+    }
+
+    /// Like [`Queue::remove_upcoming_where`], and the tracks already played (history, the play
+    /// order behind the cursor) and the playing one are dropped too, so Repeat All, Repeat One
+    /// and "previous" never bring them back. The playing track itself keeps playing once.
+    pub fn purge_where(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
+        let mut gone = self.remove_upcoming_matching(false, &matches);
+        let next = self.next_ctx.min(self.order.len());
+        let mut kept_before = 0;
+        let mut dropped = Vec::new();
+        let mut pos = 0;
+        self.order.retain(|&i| {
+            let at = pos;
+            pos += 1;
+            if at < next && matches(&self.tracks[i]) {
+                dropped.push(i);
+                false
+            } else {
+                if at < next {
+                    kept_before += 1;
+                }
+                true
+            }
+        });
+        self.next_ctx = kept_before + (self.next_ctx - next);
+        gone += dropped.len();
+        self.removed.extend(dropped);
+        let h = self.history.len();
+        self.history.retain(|(t, _)| !matches(t));
+        gone += h - self.history.len();
+        if !self.cur_purged && self.cur.as_ref().is_some_and(&matches) {
+            self.cur_purged = true;
+            gone += 1;
+        }
+        if gone > 0 {
+            self.touch();
+        }
+        gone
     }
 
     fn remove_recommended_matching(&mut self, matches: impl Fn(&Track) -> bool) -> usize {

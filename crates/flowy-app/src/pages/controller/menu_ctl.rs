@@ -53,15 +53,19 @@ const CARD_REMOVE_AUTO: i32 = 119;
 const CARD_SHARE: i32 = 120;
 const CARD_COPY_LINK: i32 = 121;
 const CARD_OPEN_WEB: i32 = 122;
-/// Alt menü girişleri: liste ekleme (1198 yeni, 1200 + dizin), klasör (4197 klasör dışı,
-/// 4198 yeni, 4200 + dizin).
-const CARD_LIST_NEW: i32 = 1198;
-const CARD_LIST_BASE: i32 = 1200;
-const CARD_FOLDER_NONE: i32 = 4197;
-const CARD_FOLDER_NEW: i32 = 4198;
-const CARD_FOLDER_BASE: i32 = 4200;
-/// Alt menüde en çok bu kadar liste/klasör (aralıklar çakışmasın diye sabit).
-const SUB_MAX: usize = 1000;
+/// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
+/// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
+const CARD_LIST_NEW: i32 = 999_998;
+const CARD_LIST_BASE: i32 = 1_000_000;
+const CARD_FOLDER_NONE: i32 = 1_999_997;
+const CARD_FOLDER_NEW: i32 = 1_999_998;
+const CARD_FOLDER_BASE: i32 = 2_000_000;
+/// Eylem aralığı genişliği (aralıklar çakışmasın diye sabit); pratikte sınırsız: hiçbir liste
+/// sessizce kesilmez.
+const SUB_MAX: usize = 900_000;
+/// Alt menüde aynı anda çizilen en çok giriş; fazlası "aramayla bul" satırıyla bildirilir ve
+/// arama tüm girişlerde çalışır.
+const SUB_VIEW_MAX: usize = 150;
 /// Alt menüde bu kadardan çok giriş varsa üstünde arama kutusu açılır.
 pub(super) const SUB_SEARCH_MIN: usize = 15;
 
@@ -349,6 +353,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             b.push(
                 if f.followed {
                     it("Takibi bırak", CARD_FOLLOW, "circle-check-fill", 0).active()
+                } else if f.blocked {
+                    // Engelli sanatçı takip edilmez: önce engel kalkmalı.
+                    it("Takip et (engelli)", CARD_FOLLOW, "user-plus", 0).off()
                 } else {
                     it("Takip et", CARD_FOLLOW, "user-plus", 0)
                 }
@@ -409,6 +416,18 @@ fn filter_entries(entries: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
         .filter(|e| fold(&e.label).contains(&q))
         .cloned()
         .collect()
+}
+
+/// Alt menüde görünen girişler: süzülmüş liste, en çok [`SUB_VIEW_MAX`] satır; fazlası için
+/// etkin olmayan bir "aramayla bul" satırı eklenir (sessiz kesilme yok).
+fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
+    let mut v = filter_entries(all, query);
+    if v.len() > SUB_VIEW_MAX {
+        let more = v.len() - SUB_VIEW_MAX;
+        v.truncate(SUB_VIEW_MAX);
+        v.push(it(&format!("… {more} giriş daha: aramayla bul"), 0, "", 9).off());
+    }
+    v
 }
 
 fn fold(s: &str) -> String {
@@ -518,7 +537,7 @@ impl PagesCtl {
             Some(sub) => {
                 m.set_typing(false);
                 m.set_sub_search(sub.len() > SUB_SEARCH_MIN);
-                m.set_sub_entries(vec_model(sub.clone()));
+                m.set_sub_entries(vec_model(view_entries(sub, "")));
                 m.set_sub_open(index);
             }
             None => m.invoke_close_sub(),
@@ -536,7 +555,7 @@ impl PagesCtl {
         else {
             return;
         };
-        m.set_sub_entries(vec_model(filter_entries(all, text)));
+        m.set_sub_entries(vec_model(view_entries(all, text)));
     }
 
     /// Menü açıkken bir tuşa basıldı: kısayolu olan etkin giriş çalışır (alt menülü giriş
@@ -789,6 +808,16 @@ impl PagesCtl {
         let (id, name) = (card.id.to_string(), card.title.to_string());
         self.store(move |st| {
             let was = artists::is_followed(st, &id);
+            if !was && blocked_key(st, &id, &name).is_some() {
+                // Engelli sanatçı kenar çubuğunda görünmez: takibi sessizce yutma.
+                let who = crate::pages::safe_text(&name, 60);
+                post_pages(move |_| {
+                    toast_owned(format!(
+                        "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
+                    ));
+                });
+                return;
+            }
             let res = if was {
                 artists::unfollow(st, &id)
             } else {
@@ -1352,7 +1381,7 @@ mod tests {
             }
         }
         assert!(ranges[0].1 <= ranges[1].0 || ranges[1].1 <= ranges[0].0);
-        // Uzun liste kesilmez (400 sınırı kalktı) ve arama eşiğini aşar.
+        // Uzun liste kesilmez ve arama eşiğini aşar.
         let f = CardFacts {
             kind: "liked".into(),
             lists: (0..600).map(|i| (i, format!("L{i}"))).collect(),
@@ -1360,6 +1389,25 @@ mod tests {
         };
         assert_eq!(add_to_sub(&f).len(), 601);
         assert!(add_to_sub(&f).len() > SUB_SEARCH_MIN);
+    }
+
+    #[test]
+    fn long_sub_menu_shows_a_hint_and_search_covers_every_entry() {
+        let f = CardFacts {
+            kind: "liked".into(),
+            lists: (0..2500).map(|i| (i, format!("L{i}"))).collect(),
+            ..Default::default()
+        };
+        let all = add_to_sub(&f);
+        assert_eq!(all.len(), 2501);
+        let shown = view_entries(&all, "");
+        assert_eq!(shown.len(), SUB_VIEW_MAX + 1);
+        let hint = shown.last().unwrap();
+        assert!(!hint.enabled && hint.label.contains("aramayla bul"));
+        // 2400. listeye yalnız aramayla ulaşılır; eylem numarası değişmez.
+        let found = view_entries(&all, "L2400");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].action, CARD_LIST_BASE + 2400);
     }
 
     /// Menünün sunduğu her eylem `card_action` içinde bir işleyiciye bağlı: modeldeki her

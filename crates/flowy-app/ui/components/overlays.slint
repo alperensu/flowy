@@ -14,6 +14,8 @@ component MenuItemRow inherits Rectangle {
     in property <bool> icons: true;
     // Bu satırın alt menüsü açık.
     in property <bool> sub-shown: false;
+    // Alt menüde üstte arama kutusu var: Tab/ok döngüsüne -1 (kutu) katılır.
+    in property <bool> searchable: false;
     property <bool> enabled: root.entry.enabled;
     property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? #ff8a80 : Theme.text;
     callback clicked;
@@ -46,6 +48,13 @@ component MenuItemRow inherits Rectangle {
             kf.focus();
         }
         root.take-focus();
+    }
+    // Komşu odak hedefi: aramalı alt menüde -1 (arama kutusu) döngüye girer.
+    function neighbour(d: int) -> int {
+        if root.searchable && root.group == "submenu" {
+            return Math.mod(root.index + 1 + d + root.count + 1, root.count + 1) - 1;
+        }
+        return Math.mod(root.index + d + root.count, root.count);
     }
     function take-focus() {
         if Pages.wants-focus(root.group, root.index) {
@@ -139,13 +148,13 @@ component MenuItemRow inherits Rectangle {
             }
         }
         step(d) => {
-            Pages.request-focus(root.group, Math.mod(root.index + d + root.count, root.count));
+            Pages.request-focus(root.group, root.neighbour(d));
         }
         // Odak tuzağı: Tab/Shift+Tab menü içinde döner, arkadaki sayfaya geçmez.
         other(e) => {
             if e.text == Key.Tab || e.text == Key.Backtab {
                 let d = e.text == Key.Backtab || e.modifiers.shift ? -1 : 1;
-                Pages.request-focus(root.group, Math.mod(root.index + d + root.count, root.count));
+                Pages.request-focus(root.group, root.neighbour(d));
                 return accept;
             }
             if e.text == Key.RightArrow && root.entry.submenu && root.enabled {
@@ -175,6 +184,8 @@ component MenuPanel inherits Rectangle {
     in property <length> bound;
     // Uzun alt menü: üstte arama kutusu (giriş süzme Rust tarafında).
     in property <bool> searchable: false;
+    // Alt menü değişince (başka satırın alt menüsü) arama metni sıfırlanır.
+    in property <int> reset-gen: 0;
     property <length> head: root.searchable ? 48px : 0px;
     height: min(list.preferred-height + root.head, root.bound - 16px);
     callback search(string);
@@ -224,11 +235,17 @@ component MenuPanel inherits Rectangle {
             }
         }
         init => { self.take-search-focus(); }
-        // Aşağı/Yukarı/Tab/Enter: odak süzülmüş listenin ilk satırına geçer.
+        property <int> gen: root.reset-gen;
+        changed gen => { tf.text = ""; }
+        // Aşağı/Tab/Enter: odak süzülmüş listenin ilk satırına, Yukarı/Shift+Tab sonuncusuna
+        // geçer (sonuç yoksa kutuda kalır).
         capture-key-pressed(e) => {
-            if e.text == Key.DownArrow || e.text == Key.Tab || e.text == Key.Return {
-                MenuState.keyboard = true;
-                Pages.request-focus(root.group, 0);
+            if e.text == Key.DownArrow || e.text == Key.Tab || e.text == Key.Return
+                || e.text == Key.UpArrow || e.text == Key.Backtab {
+                if root.entries.length > 0 {
+                    MenuState.keyboard = true;
+                    Pages.request-focus(root.group, (e.text == Key.UpArrow || e.text == Key.Backtab) ? root.entries.length - 1 : 0);
+                }
                 return accept;
             }
             reject
@@ -279,6 +296,7 @@ component MenuPanel inherits Rectangle {
                     group: root.group;
                     icons: MenuState.icons;
                     sub-shown: root.group == "menu" && root.sub-open == i;
+                    searchable: root.searchable;
                     clicked => { root.chosen(i, e, self.absolute-position.y); }
                     hovered => { root.hovered(i, e, self.absolute-position.y); }
                     open-sub-key => { root.open-sub-key(i, e, self.absolute-position.y); }
@@ -307,6 +325,25 @@ export component ContextMenu inherits Rectangle {
         }
     }
 
+    // Fareyle (sağ tık) açılan menüde odak arkadaki düğmede kalmasın: menü odağı alır, Enter
+    // ve Boşluk menüye gider (klavye kipine geçip ilk satıra odaklanır).
+    FocusScope {
+        focus-on-click: false;
+        init => {
+            if !MenuState.keyboard {
+                self.focus();
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                MenuState.keyboard = true;
+                Pages.request-focus("menu", 0);
+                return accept;
+            }
+            reject
+        }
+    }
+
     property <length> w: 288px;
     property <length> sub-w: 252px;
     property <length> margin: 8px;
@@ -332,6 +369,10 @@ export component ContextMenu inherits Rectangle {
         chosen(i, e, y) => {
             if e.submenu {
                 root.open-sub(i, y);
+                // Klavyeyle (Enter) açılınca odak alt menünün içine geçer.
+                if MenuState.keyboard {
+                    Pages.request-focus("submenu", MenuState.sub-search ? -1 : 0);
+                }
             } else {
                 MenuState.activate(e.action);
             }
@@ -360,6 +401,7 @@ export component ContextMenu inherits Rectangle {
         entries: MenuState.sub-entries;
         group: "submenu";
         searchable: MenuState.sub-search;
+        reset-gen: MenuState.sub-open;
         search(t) => { MenuState.sub-filter(t); }
         chosen(i, e, y) => { MenuState.activate(e.action); }
         close-sub-key => {

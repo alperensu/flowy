@@ -620,3 +620,43 @@ fn a_restored_shuffled_queue_keeps_its_saved_order() {
     );
     assert!(q.shuffle());
 }
+
+fn by(id: &str, artist: &str) -> flowy_plugin_api::Track {
+    common::track_by(id, artist)
+}
+
+#[test]
+fn purge_drops_played_and_playing_entries_so_repeat_all_skips_them() {
+    let mut q = Queue::new();
+    q.set_context(
+        vec![by("a", "Bad"), by("b", "Ok"), by("c", "Bad"), by("d", "Ok")],
+        0,
+        QueueSource::Album("x".into()),
+    );
+    q.set_repeat(RepeatMode::All);
+    assert_eq!(q.next().unwrap().id, "b");
+    assert_eq!(q.next().unwrap().id, "c");
+    let gone = q.purge_where(|t| t.artists[0].name == "Bad");
+    assert!(gone >= 2);
+    // c is playing and may finish; then d, wrap to b, never a or c again.
+    let seq: Vec<String> = (0..4).filter_map(|_| q.next()).map(|t| t.id).collect();
+    assert_eq!(seq, ["d", "b", "d", "b"]);
+}
+
+#[test]
+fn purge_stops_repeat_one_after_the_playing_track_finishes() {
+    let mut q = Queue::new();
+    q.set_context(
+        vec![by("a", "Bad"), by("b", "Ok")],
+        0,
+        QueueSource::Album("x".into()),
+    );
+    q.set_repeat(RepeatMode::One);
+    q.purge_where(|t| t.artists[0].name == "Bad");
+    assert_eq!(q.current().unwrap().id, "a");
+    assert_eq!(q.peek_next().unwrap().id, "b");
+    assert_eq!(q.next().unwrap().id, "b");
+    assert_eq!(q.next().unwrap().id, "b");
+    // Going back does not return to the purged track.
+    assert!(q.prev().is_none());
+}

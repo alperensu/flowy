@@ -805,9 +805,14 @@ impl Controller {
         if start >= tracks.len() {
             return;
         }
-        // Tracks of artists the user blocked ("Bu sanatçıyı çalma") are skipped; the start
-        // track is the user's own pick and stays.
+        // Tracks of artists the user blocked ("Bu sanatçıyı çalma") are skipped everywhere,
+        // the start track included: a blocked start moves on to the next allowed track. An
+        // explicit single-track pick is `PlayTrack`, not this.
         let (tracks, start) = self.without_hidden_artists(tracks, Some(start));
+        if tracks.is_empty() {
+            self.toast("Çalınacak şarkı yok: sanatçılar engelli");
+            return;
+        }
         // The user chose something new: a running preview is not restored.
         self.restored_awaiting_play = false;
         self.preview = None;
@@ -952,6 +957,9 @@ impl Controller {
             AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
+            AppCommand::StartRadio(seed) if artist_hidden(&seed, &self.hidden_set()) => {
+                self.toast("Bu sanatçı engelli: radyo başlatılmadı");
+            }
             AppCommand::StartRadio(seed) => {
                 self.restored_awaiting_play = false;
                 self.preview = None;
@@ -1531,32 +1539,31 @@ impl Controller {
         hidden_artist_set(&self.store.hidden_artists().unwrap_or_default())
     }
 
-    /// Drops the tracks of hidden artists from a batch. `keep` is the index of a track that
-    /// stays whatever its artist (the user's own pick); the returned index is its new place
-    /// (0 without one). A single-track batch is an explicit pick and is never filtered.
+    /// Drops the tracks of hidden artists from a batch, whatever its length. `start` is the
+    /// index the batch is meant to begin at; the returned index is the first allowed track at
+    /// or after it (wrapping to the front when only earlier ones are left; 0 without one).
     fn without_hidden_artists(
         &self,
         tracks: Vec<Track>,
-        keep: Option<usize>,
+        start: Option<usize>,
     ) -> (Vec<Track>, usize) {
-        if tracks.len() < 2 {
-            return (tracks, keep.unwrap_or(0));
-        }
         let hidden = self.hidden_set();
         if hidden.is_empty() {
-            return (tracks, keep.unwrap_or(0));
+            return (tracks, start.unwrap_or(0));
         }
-        let mut start = 0;
+        let from = start.unwrap_or(0);
+        let mut new_start = None;
         let mut out = Vec::with_capacity(tracks.len());
         for (i, t) in tracks.into_iter().enumerate() {
-            if Some(i) == keep {
-                start = out.len();
-                out.push(t);
-            } else if !artist_hidden(&t, &hidden) {
-                out.push(t);
+            if artist_hidden(&t, &hidden) {
+                continue;
             }
+            if i >= from && new_start.is_none() {
+                new_start = Some(out.len());
+            }
+            out.push(t);
         }
-        (out, start)
+        (out, new_start.unwrap_or(0))
     }
 
     /// "Bu sanatçıyı çalma" took effect: upcoming tracks and pooled recommendations by hidden
@@ -1567,11 +1574,9 @@ impl Controller {
             return;
         }
         self.rec_pool.retain(|t| !artist_hidden(t, &hidden));
-        if self
-            .queue
-            .remove_upcoming_where(|t| artist_hidden(t, &hidden))
-            > 0
-        {
+        // Upcoming, already played and history entries all go: Repeat All / Repeat One must not
+        // bring a blocked artist back. The playing track finishes once.
+        if self.queue.purge_where(|t| artist_hidden(t, &hidden)) > 0 {
             self.queue_mutated();
         }
     }
