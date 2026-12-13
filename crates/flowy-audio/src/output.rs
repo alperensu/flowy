@@ -450,6 +450,9 @@ fn build_config(
         cpal::SampleFormat::U64 => typed!(u64),
         other => return Err(anyhow!("unsupported output sample format: {other:?}")),
     };
+    // Started here so a stream that builds but cannot start falls through to the next
+    // candidate (stereo -> native -> fallback) instead of failing the whole open.
+    stream.play().context("start output stream")?;
     Ok(Built {
         stream,
         producer,
@@ -682,7 +685,6 @@ impl Output {
                 (built, "fallback")
             }
         };
-        built.stream.play().context("start output stream")?;
         let ring_ms = built.capacity as u64 / built.channels as u64 * 1000 / built.rate as u64;
         // `xrun` is deliberately not reported here: cpal's WASAPI backend never reports an
         // output Xrun, so "xrun=0" would prove nothing. `underrun_kare` (counted in our own
