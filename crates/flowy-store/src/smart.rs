@@ -3,6 +3,9 @@
 
 use std::collections::HashSet;
 
+/// Rejected recommendations kept on disk; older ones are pruned.
+pub const MAX_BLOCKED: usize = 5000;
+
 use rusqlite::params;
 
 use crate::Store;
@@ -37,11 +40,29 @@ impl Store {
     }
 
     /// Never offer this track as a recommendation again.
+    /// The newest [`MAX_BLOCKED`] blocks are kept; the oldest are pruned.
     pub fn block_recommendation(&self, provider: &str, track_id: &str) -> anyhow::Result<()> {
+        self.block_recommendation_capped(provider, track_id, MAX_BLOCKED)
+    }
+
+    fn block_recommendation_capped(
+        &self,
+        provider: &str,
+        track_id: &str,
+        cap: usize,
+    ) -> anyhow::Result<()> {
         let now = self.now();
-        self.conn().execute(
+        let conn = self.conn();
+        conn.execute(
             "INSERT OR IGNORE INTO rec_blocked (provider, track_id, blocked_at) VALUES (?1, ?2, ?3)",
             params![provider, track_id, now],
+        )?;
+        conn.execute(
+            "DELETE FROM rec_blocked WHERE (provider, track_id) IN (
+                 SELECT provider, track_id FROM rec_blocked
+                 ORDER BY (provider = ?2 AND track_id = ?3) DESC, blocked_at DESC
+                 LIMIT -1 OFFSET ?1)",
+            params![cap as i64, provider, track_id],
         )?;
         Ok(())
     }
@@ -95,6 +116,18 @@ mod tests {
         s.set_smart_shuffle(&key, true).unwrap();
         s.delete_playlist(id).unwrap();
         assert!(!s.smart_shuffle(&key).unwrap());
+    }
+
+    #[test]
+    fn blocked_recommendations_keep_only_the_newest() {
+        let s = Store::open_in_memory().unwrap();
+        for n in 0..8 {
+            s.block_recommendation_capped("yt", &format!("t{n}"), 3)
+                .unwrap();
+        }
+        let blocked = s.blocked_recommendations().unwrap();
+        assert_eq!(blocked.len(), 3);
+        assert!(blocked.contains("yt:t7"), "the newest block is always kept");
     }
 
     #[test]

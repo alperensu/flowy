@@ -2026,9 +2026,8 @@ fn smart_shuffle_recommends_from_the_radio_without_playlist_tracks_or_duplicates
         .filter(|(_, f)| **f)
         .map(|(t, _)| t.id.as_str())
         .collect();
-    // The seed is the playing track "a": its radio brings "a" (in the playlist, so left out)
-    // and two more.
-    assert_eq!(recs, ["a-r1", "a-r2"]);
+    // The fake radios share one artist, so only the highest-ranked candidate is placed.
+    assert_eq!(recs, ["a-r1"]);
     assert!(flags[2], "{flags:?}");
     assert!(
         !tracks
@@ -2118,9 +2117,8 @@ fn recently_played_tracks_are_not_recommended() {
         .map(|(t, _)| t.id.as_str())
         .collect();
     assert!(!recs.contains(&"a-r1"), "{recs:?}");
-    assert!(recs.contains(&"a-r2"), "{recs:?}");
-    // The listening history is a taste seed too: the played track's own radio is asked.
-    assert!(recs.contains(&"a-r1-r1"), "{recs:?}");
+    assert_eq!(recs, ["b-r1"]);
+    assert!(!recs.contains(&"a-r1-r1"), "{recs:?}");
 }
 
 #[test]
@@ -2187,14 +2185,19 @@ fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
     r.handle.send(cmd.clone());
     r.handle.send(cmd);
     r.wait_event(
+        "playlist toast",
+        |e| matches!(e, CoreEvent::Toast(text) if text == "Liste listesine eklendi"),
+    );
+    r.wait_event(
         "playlist changed",
         |e| matches!(e, CoreEvent::PlaylistChanged { playlist } if *playlist == key),
     );
-    // It stays in the queue but is no longer marked; the other recommendation keeps its mark.
+    // It stays in the queue and only its recommendation mark is removed.
+    let remaining = flags.iter().filter(|&&flag| flag).count() - 1;
     r.wait_event("queue without the mark", |e| {
         matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
             if tracks.iter().zip(recommended).any(|(t, f)| t.id == rec.id && !*f)
-                && recommended.iter().any(|x| *x))
+                && recommended.iter().filter(|&&flag| flag).count() == remaining)
     });
     // Commands are processed in order. The snapshot reply means both accepts have finished.
     let (tx, rx) = crossbeam_channel::bounded(1);
@@ -2204,6 +2207,30 @@ fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
         r.store.playlist_tracks(id).unwrap(),
         std::slice::from_ref(rec)
     );
+}
+
+#[test]
+fn accepting_a_recommendation_outside_a_local_playlist_likes_it() {
+    let r = rig();
+    r.play_smart_in(QueueSource::Search);
+    let (tracks, flags, revision) = r.wait_recs();
+    let index = flags.iter().position(|f| *f).unwrap();
+    let rec = tracks[index].clone();
+    r.handle
+        .send(AppCommand::AcceptRecommendation { revision, index });
+
+    r.wait_event(
+        "liked toast",
+        |e| matches!(e, CoreEvent::Toast(text) if text == "Beğenilen şarkılara eklendi"),
+    );
+    r.wait_event("liked recommendation", |e| {
+        matches!(e, CoreEvent::LikedChanged { key, liked: true } if key == &format!("fake:{}", rec.id))
+    });
+    r.wait_event("recommendation adopted", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
+            if tracks.iter().zip(recommended).any(|(t, f)| t.id == rec.id && !*f))
+    });
+    assert!(r.store.is_liked("fake", &rec.id).unwrap());
 }
 
 #[test]
@@ -2291,6 +2318,118 @@ fn listening_to_a_recommendation_counts_in_the_history() {
     });
     let played = r.store.played_since(0).unwrap();
     assert!(played.contains(&format!("fake:{}", rec.id)), "{played:?}");
+}
+
+#[test]
+fn smart_shuffle_keeps_suggesting_after_a_context_switch_and_back() {
+    let r = rig();
+    let small = || AppCommand::PlayContext {
+        tracks: ["a", "b", "c"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist("local:1".into()),
+    };
+    r.handle.send(small());
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    let (_, flags, _) = r.wait_recs();
+    assert!(flags.iter().any(|f| *f));
+
+    // Another context in between: the queued suggestions go with it.
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Album("other".into()),
+    });
+    r.wait_event(
+        "the other context",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "q")),
+    );
+
+    // Back: suggestions from the small playlist come again, not an empty queue.
+    r.handle.send(small());
+    r.wait_event("suggestions after returning", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
+            if tracks.iter().zip(recommended).any(|(t, f)| *f && matches!(t.id.as_bytes().first(), Some(b'a' | b'b' | b'c'))))
+    });
+}
+
+#[test]
+fn a_played_recommendation_is_not_suggested_again_after_a_context_switch() {
+    let r = rig();
+    r.play_smart("local:1");
+    r.wait_recs();
+    // Skip until a recommendation starts playing. No listen is recorded, so the history
+    // stays empty and only the in-session bookkeeping can keep it out.
+    let mut played = None;
+    let mut last = Some("a".to_string());
+    for _ in 0..4 {
+        r.handle.send(AppCommand::Next);
+        let prev = last.clone();
+        if let CoreEvent::NowPlaying(n) = r.wait_event("now playing", |e| {
+            matches!(e, CoreEvent::NowPlaying(n)
+                if n.track.is_some() && n.track.as_ref().map(|t| t.id.clone()) != prev)
+        }) {
+            last = n.track.as_ref().map(|t| t.id.clone());
+            if n.recommended {
+                played = n.track;
+                break;
+            }
+        }
+    }
+    let played = played.expect("a recommended track played");
+
+    // Another context in between, then back to the small playlist.
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Album("other".into()),
+    });
+    r.wait_event(
+        "the other context",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "q")),
+    );
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b", "c"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist("local:1".into()),
+    });
+    let CoreEvent::QueueChanged {
+        tracks, recommended, ..
+    } = r.wait_event("suggestions after returning", |e| {
+        matches!(e, CoreEvent::QueueChanged { recommended, .. } if recommended.iter().any(|f| *f))
+    })
+    else {
+        unreachable!()
+    };
+    assert!(
+        !tracks
+            .iter()
+            .zip(&recommended)
+            .any(|(t, f)| *f && t.id == played.id),
+        "{} was played and must not come back: {tracks:?}",
+        played.id
+    );
+}
+
+#[test]
+fn a_deleted_local_playlist_stops_being_the_player_source_at_once() {
+    let r = rig();
+    let id = r.store.create_playlist("Gece", None).unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist(format!("local:{id}")),
+    });
+    r.wait_event(
+        "the playlist as source",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.source.is_some()),
+    );
+    r.store.delete_playlist(id).unwrap();
+    r.handle.send(AppCommand::LocalPlaylistChanged);
+    r.wait_event(
+        "the source gone",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.source.is_none()),
+    );
 }
 
 // ---- shuffle mode persistence ----------------------------------------------------------
@@ -2528,34 +2667,40 @@ fn taste_store() -> Store {
     store
         .record_play(&track("history-song"), now - 30 * 86_400)
         .unwrap();
+    store.record_play(&track("a-r1"), now - 60).unwrap();
     store
 }
 
 #[test]
-fn a_private_session_sends_no_taste_seeds_to_the_provider() {
+fn private_smart_shuffle_uses_playlist_seeds_and_ignores_global_history() {
     let (r, seeds) = recording_rig(0, taste_store());
     r.handle.send(AppCommand::SetPrivateSession(true));
     r.play_smart("local:1");
-    r.wait_recs();
-    let asked = seeds.lock().unwrap().clone();
-    assert!(!asked.is_empty());
+    let (tracks, recommended, _) = r.wait_recs();
+    let mut asked = seeds.lock().unwrap().clone();
+    asked.sort_unstable();
+    assert_eq!(asked, ["a", "b", "c", "h"]);
     assert!(
-        asked.iter().all(|s| s.len() == 1),
-        "only the context's tracks are seeds: {asked:?}"
+        tracks
+            .iter()
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "a-r1")
     );
 }
 
 #[test]
-fn outside_a_private_session_the_taste_seeds_are_used() {
+fn public_smart_shuffle_uses_only_playlist_seeds_and_excludes_recent_plays() {
     let (r, seeds) = recording_rig(0, taste_store());
     r.play_smart("local:1");
-    r.wait_recs();
-    let asked = seeds.lock().unwrap().clone();
+    let (tracks, recommended, _) = r.wait_recs();
+    let mut asked = seeds.lock().unwrap().clone();
+    asked.sort_unstable();
+    assert_eq!(asked, ["a", "b", "c", "h"]);
     assert!(
-        asked
+        !tracks
             .iter()
-            .any(|s| s == "liked-song" || s == "history-song"),
-        "{asked:?}"
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "a-r1")
     );
 }
 
@@ -2573,4 +2718,270 @@ fn auto_radio_starts_after_a_single_track_queue_ends() {
         "automatic radio",
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a-r1.m4a")),
     );
+}
+
+#[test]
+fn a_persistently_rejected_candidate_stays_out_of_a_new_session() {
+    let store = Store::open_in_memory().unwrap();
+    store.block_recommendation("fake", "a-r1").unwrap();
+    let (r, _) = recording_rig(0, store);
+    r.play_smart("local:1");
+    let (tracks, recommended, _) = r.wait_recs();
+    assert!(tracks.iter().all(|t| t.id != "a-r1"));
+    assert!(
+        tracks
+            .iter()
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "b-r1")
+    );
+}
+
+/// What the core reported once it went quiet after a command.
+struct Settled {
+    revision: u64,
+    upcoming: Vec<flowy_plugin_api::Track>,
+    now: Option<flowy_core::NowPlaying>,
+    /// Keys of the tracks that started playing meanwhile, consecutive repeats merged.
+    started: Vec<String>,
+    toasts: Vec<String>,
+}
+
+impl Rig {
+    /// Drains events until the core is quiet for a moment.
+    fn settle(&self) -> Settled {
+        let mut out = Settled {
+            revision: 0,
+            upcoming: vec![],
+            now: None,
+            started: vec![],
+            toasts: vec![],
+        };
+        while let Ok(e) = self.events.recv_timeout(Duration::from_millis(300)) {
+            match e {
+                CoreEvent::QueueChanged {
+                    revision, tracks, ..
+                } => {
+                    out.revision = revision;
+                    out.upcoming = tracks;
+                }
+                CoreEvent::NowPlaying(now) => {
+                    if let Some(t) = &now.track {
+                        let key = flowy_core::track_key(t);
+                        if out.started.last() != Some(&key) {
+                            out.started.push(key);
+                        }
+                    }
+                    out.now = Some(now);
+                }
+                CoreEvent::Toast(text) => out.toasts.push(text),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Plays on until a recommendation is the current track. Returns it, the key of the track
+    /// before it, and the settled state.
+    fn play_to_recommendation(&self) -> (flowy_plugin_api::Track, String, Settled) {
+        let (tracks, flags, _) = self.wait_recs();
+        let index = flags.iter().position(|f| *f).unwrap();
+        let rec = tracks[index].clone();
+        let mut before = String::new();
+        for next in tracks.iter().take(index + 1) {
+            let expected = flowy_core::track_key(next);
+            self.handle.send(AppCommand::Next);
+            let event = self.wait_event("queue advanced", |event| {
+                matches!(event, CoreEvent::NowPlaying(now)
+                    if now.track.as_ref().is_some_and(|t| flowy_core::track_key(t) == expected))
+            });
+            if let CoreEvent::NowPlaying(now) = event
+                && now.track.as_ref().is_some_and(|t| t.id == rec.id)
+            {
+                assert!(now.recommended);
+            } else {
+                before = expected;
+            }
+        }
+        (rec, before, self.settle())
+    }
+}
+
+#[test]
+fn accepting_the_current_recommendation_adds_it_once_to_the_local_playlist() {
+    let r = rig();
+    let id = r.store.create_playlist("Liste", None).unwrap();
+    r.play_smart(&format!("local:{id}"));
+    let (rec, _, st) = r.play_to_recommendation();
+    let cmd = AppCommand::AcceptCurrentRecommendation {
+        revision: st.revision,
+        track: rec.clone(),
+    };
+    r.handle.send(cmd.clone());
+    r.handle.send(cmd); // double click
+    let after = r.settle();
+    assert!(after.toasts.iter().any(|t| t == "Liste listesine eklendi"));
+    assert_eq!(
+        after
+            .toasts
+            .iter()
+            .filter(|t| t.contains("eklendi"))
+            .count(),
+        1,
+        "the second click does nothing"
+    );
+    assert_eq!(
+        r.store.playlist_tracks(id).unwrap(),
+        std::slice::from_ref(&rec)
+    );
+    assert!(!after.now.unwrap().recommended);
+}
+
+#[test]
+fn accepting_the_current_recommendation_outside_a_local_playlist_likes_it() {
+    let r = rig();
+    r.play_smart_in(QueueSource::Search);
+    let (rec, _, st) = r.play_to_recommendation();
+    r.handle.send(AppCommand::AcceptCurrentRecommendation {
+        revision: st.revision,
+        track: rec.clone(),
+    });
+    let after = r.settle();
+    assert!(
+        after
+            .toasts
+            .iter()
+            .any(|t| t == "Beğenilen şarkılara eklendi")
+    );
+    assert!(r.store.is_liked("fake", &rec.id).unwrap());
+    let now = after.now.unwrap();
+    assert!(now.liked && !now.recommended);
+}
+
+#[test]
+fn a_stale_current_recommendation_command_is_ignored() {
+    let r = rig();
+    let id = r.store.create_playlist("Liste", None).unwrap();
+    r.play_smart(&format!("local:{id}"));
+    let (rec, _, st) = r.play_to_recommendation();
+    let stale = st.revision.wrapping_sub(1);
+    r.handle.send(AppCommand::AcceptCurrentRecommendation {
+        revision: stale,
+        track: rec.clone(),
+    });
+    r.handle.send(AppCommand::RejectCurrentRecommendation {
+        revision: stale,
+        track: rec.clone(),
+    });
+    let after = r.settle();
+    assert!(r.store.playlist_tracks(id).unwrap().is_empty());
+    assert!(r.store.blocked_recommendations().unwrap().is_empty());
+    assert!(after.started.is_empty(), "nothing advanced");
+    assert!(after.now.is_none_or(|n| n.recommended));
+}
+
+#[test]
+fn rejecting_the_current_recommendation_skips_it_once_and_never_returns() {
+    let r = rig();
+    r.play_smart("local:1");
+    let (rec, before, st) = r.play_to_recommendation();
+    let next = flowy_core::track_key(&st.upcoming[0]);
+    r.handle.send(AppCommand::RejectCurrentRecommendation {
+        revision: st.revision,
+        track: rec.clone(),
+    });
+    let after = r.settle();
+    assert_eq!(after.started, vec![next.clone()], "exactly one advance");
+    assert!(after.upcoming.iter().all(|t| t.id != rec.id));
+    assert!(
+        r.store
+            .blocked_recommendations()
+            .unwrap()
+            .contains(&format!("fake:{}", rec.id))
+    );
+    // Prev goes to the track before it, not back to the rejected one.
+    r.handle.send(AppCommand::Prev);
+    let back = r.settle();
+    assert_eq!(back.started, vec![before]);
+    assert!(
+        back.started
+            .iter()
+            .all(|k| *k != flowy_core::track_key(&rec))
+    );
+}
+
+#[test]
+fn rejecting_a_recommendation_does_not_replay_it_under_repeat_one() {
+    let r = rig();
+    r.play_smart("local:1");
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::One));
+    let (rec, _, st) = r.play_to_recommendation();
+    let next = flowy_core::track_key(&st.upcoming[0]);
+    r.handle.send(AppCommand::RejectCurrentRecommendation {
+        revision: st.revision,
+        track: rec,
+    });
+    let after = r.settle();
+    assert_eq!(after.started, vec![next]);
+}
+
+#[test]
+fn rejecting_the_last_track_stops_cleanly() {
+    let r = rig();
+    r.play_smart("local:1");
+    let (rec, _, st) = r.play_to_recommendation();
+    r.handle.send(AppCommand::ClearUpcoming);
+    let cleared = r.settle();
+    r.handle.send(AppCommand::RejectCurrentRecommendation {
+        revision: cleared.revision.max(st.revision),
+        track: rec.clone(),
+    });
+    let after = r.settle();
+    let now = after.now.unwrap();
+    assert_eq!(now.state, PlaybackState::Stopped);
+    assert!(!now.recommended);
+    assert!(
+        r.store
+            .blocked_recommendations()
+            .unwrap()
+            .contains(&format!("fake:{}", rec.id))
+    );
+}
+
+#[test]
+fn rejecting_the_playing_recommendation_from_the_queue_panel_skips_it_too() {
+    let r = rig();
+    r.play_smart("local:1");
+    let (rec, _, st) = r.play_to_recommendation();
+    let next = flowy_core::track_key(&st.upcoming[0]);
+    r.handle.send(AppCommand::RejectRecommendation(rec));
+    let after = r.settle();
+    assert_eq!(after.started, vec![next]);
+    assert!(!after.now.unwrap().recommended);
+}
+
+#[test]
+fn a_private_session_keeps_rejections_in_memory_only() {
+    let r = rig();
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    r.play_smart("local:1");
+    let (rec, _, st) = r.play_to_recommendation();
+    let next = flowy_core::track_key(&st.upcoming[0]);
+    r.handle.send(AppCommand::RejectCurrentRecommendation {
+        revision: st.revision,
+        track: rec.clone(),
+    });
+    let after = r.settle();
+    assert_eq!(after.started, vec![next]);
+    assert!(
+        r.store.blocked_recommendations().unwrap().is_empty(),
+        "nothing is written to disk"
+    );
+    assert!(after.toasts.iter().any(|t| t.contains("gizli oturumda")));
+    // It stays out of the queue for the rest of the session.
+    for _ in 0..3 {
+        r.handle.send(AppCommand::Next);
+    }
+    let later = r.settle();
+    assert!(later.upcoming.iter().all(|t| t.id != rec.id));
 }

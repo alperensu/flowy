@@ -133,16 +133,32 @@ fn render(window: &MinimalSoftwareWindow, w: u32, h: u32, name: &str) {
     let Some(dir) = std::env::var("FLOWY_RENDER_DIR")
         .ok()
         .filter(|_| !name.is_empty())
+        .map(std::path::PathBuf::from)
     else {
         return;
     };
+    std::fs::create_dir_all(&dir).expect("görüntü klasörü oluşturulamadı");
     let mut raw = Vec::with_capacity(buf.len() * 3);
     for p in &buf {
         raw.extend_from_slice(&[p.r, p.g, p.b]);
     }
     let img = image::RgbImage::from_raw(w, h, raw).expect("görüntü");
-    img.save(format!("{dir}/{name}.png"))
+    img.save(dir.join(format!("{name}.png")))
         .expect("png yazılamadı");
+}
+
+/// Animasyonlar ve gecikmeli ipuçları bitsin diye gerçek saati kısa süre ilerletip yeniden çizer.
+fn settle(window: &MinimalSoftwareWindow, ms: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        window.draw_if_needed(|r| {
+            let mut buf = vec![Rgb8Pixel::default(); 2048 * 200];
+            r.render(&mut buf, 2048);
+        });
+    }
 }
 
 fn link(name: &str) -> ArtistLink {
@@ -488,6 +504,22 @@ fn visual_pack_screens() {
         window.set_size(PhysicalSize::new(width, 120));
         render(&window, width, 120, "");
         render(&window, width, 120, &format!("gorsel-calar-{width}"));
+        // Öneri değilken öneri düğmeleri ve rozeti ne tıklamayı yakalar ne erişilebilirlikte görünür.
+        for label in [
+            "Bu öneriyi kaldır",
+            "Listeye ekle",
+            "Beğenilenlere ekle",
+            "Akıllı karıştırma önerisi",
+        ] {
+            assert!(
+                by_label(&ui, label).is_empty(),
+                "çalar {width}px: öneri değilken '{label}' görünmemeli"
+            );
+        }
+        assert!(
+            !by_label(&ui, "Beğeniyi kaldır").is_empty(),
+            "çalar {width}px: öneri değilken beğeni düğmesi"
+        );
         // Karıştır üç durumlu ShuffleButton (akilli-karistir-modu), tekrar ModeButton.
         let modes = by_type(&ui, "ModeButton");
         assert_eq!(modes.len(), 1, "çalar {width}px: tekrar");
@@ -505,6 +537,47 @@ fn visual_pack_screens() {
             "çalar {width}px: karıştır erişilebilirlik"
         );
     }
+    let mut recommended_now = app.get_now();
+    recommended_now.recommended = true;
+    for (can_add, add_label) in [(true, "Listeye ekle"), (false, "Beğenilenlere ekle")] {
+        recommended_now.can_add_rec = can_add;
+        app.set_now(recommended_now.clone());
+        for width in [640u32, 1280] {
+            window.set_size(PhysicalSize::new(width, 120));
+            settle(&window, 400);
+            if can_add {
+                render(&window, width, 120, &format!("akilli-calar-{width}"));
+            }
+            assert!(
+                !by_label(&ui, "Bu öneriyi kaldır").is_empty(),
+                "öneri çalar {width}px: kaldır düğmesi"
+            );
+            assert!(
+                !by_label(&ui, add_label).is_empty(),
+                "öneri çalar {width}px: ekle düğmesi ({add_label})"
+            );
+            assert!(
+                by_label(&ui, "Beğeniyi kaldır").is_empty() && by_label(&ui, "Beğen").is_empty(),
+                "öneri çalar {width}px: beğeni gizli"
+            );
+        }
+    }
+    // Üstüne gelince ipucu görünür (kırpma yok).
+    recommended_now.can_add_rec = true;
+    app.set_now(recommended_now.clone());
+    window.set_size(PhysicalSize::new(1280, 120));
+    settle(&window, 400);
+    let reject = by_label(&ui, "Bu öneriyi kaldır");
+    let r = rect(&reject[0]);
+    window.dispatch_event(slint::platform::WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0),
+    });
+    settle(&window, 800);
+    render(&window, 1280, 120, "akilli-calar-ipucu-1280");
+    window.dispatch_event(slint::platform::WindowEvent::PointerExited);
+    recommended_now.recommended = false;
+    app.set_now(recommended_now);
+    settle(&window, 400);
 
     // --- 4: aktarma, yapıştırılan şarkılar: liste adı eşleştirmeden önce sorulur ---
     let im = ui.global::<ImportState>();

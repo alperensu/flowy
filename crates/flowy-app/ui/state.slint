@@ -246,6 +246,8 @@ export global AppState {
     callback queue-remove(int);
     callback queue-accept-recommendation(int);
     callback queue-reject-recommendation(int);
+    callback accept-current-recommendation();
+    callback reject-current-recommendation();
     callback queue-clear();
     callback queue-select(int, bool, bool);
     callback queue-select-all();

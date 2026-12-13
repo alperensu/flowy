@@ -4021,6 +4021,8 @@ impl PagesCtl {
         let name = name.unwrap_or_default();
         let deleted_current =
             matches!(ctx, DialogCtx::Delete(n) if self.local_playlist_id() == Some(n));
+        // Core's cached playlist source must be re-read after a delete or rename.
+        let changed = matches!(ctx, DialogCtx::Delete(_) | DialogCtx::Rename(_));
         self.store(move |st| {
             let res = match ctx {
                 DialogCtx::NewPlaylist { add } => st.create_playlist(&name, None).and_then(|id| {
@@ -4047,6 +4049,9 @@ impl PagesCtl {
             };
             match res {
                 Ok(()) => post_pages(move |p| {
+                    if changed {
+                        p.send(AppCommand::LocalPlaylistChanged);
+                    }
                     p.reload_library_and_sidebar();
                     if deleted_current {
                         with_shell(|sh| sh.go_back_or(Page::Library, ""));

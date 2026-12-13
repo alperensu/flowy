@@ -4,22 +4,25 @@ import { KeyFocus } from "focus.slint";
 // Yuvarlak ikon düğmesi. `active` açık durumu (karıştır, tekrar, beğen) vurgu rengiyle gösterir.
 export component IconButton inherits Rectangle {
     in property <image> icon;
+    in property <length> size: 32px;
     in property <length> icon-size: 18px;
     in property <bool> active: false;
     in property <bool> enabled: true;
     in property <bool> show-dot: false;
     in property <string> label;
+    in property <string> tip;
+    in property <bool> hover-scale: false;
     // Tab sırasına girsin mi (satır kendi tuşlarını sunuyorsa kapatılır).
     in property <bool> tab-stop: true;
     out property <bool> focused: kf.has-focus;
     callback clicked;
 
-    width: 32px;
-    height: 32px;
+    width: root.size;
+    height: root.size;
     border-radius: self.height / 2;
     background: ta.pressed && root.enabled ? Theme.pressed : (ta.has-hover && root.enabled ? Theme.hover : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
-    transform-scale: ta.pressed && root.enabled ? 0.92 : 1.0;
+    transform-scale: ta.pressed && root.enabled ? 0.92 : (ta.has-hover && root.enabled && root.hover-scale ? 1.06 : 1.0);
     animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
@@ -59,6 +62,39 @@ export component IconButton inherits Rectangle {
         focus-on-tab-navigation: root.tab-stop;
         radius: root.height / 2;
         activate => { root.clicked(); }
+    }
+
+    property <bool> tip-hovered: ta.has-hover && root.enabled;
+    property <bool> tip-ready: false;
+    changed tip-hovered => { if !self.tip-hovered { root.tip-ready = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.tip-hovered && !root.tip-ready && root.tip != "";
+        triggered => { root.tip-ready = true; }
+    }
+    Rectangle {
+        property <bool> shown: (root.tip-ready || kf.has-focus) && root.tip != "";
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        width: tip-text.preferred-width + 20px;
+        height: 28px;
+        x: (root.width - self.width) / 2;
+        y: -self.height - 8px;
+        border-radius: 8px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000066;
+        tip-text := Text {
+            text: root.tip;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -185,7 +221,7 @@ export component ModeButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    KeyFocus {
+    kf := KeyFocus {
         enabled: root.enabled;
         radius: root.height / 2;
         activate => { root.clicked(); }
@@ -423,29 +459,74 @@ export component PillButton inherits Rectangle {
 
 // Akıllı karıştırma etiketi: parıltı simgesi (yazı tipine bağlı bir glif değil) ve metin.
 // Rozet içerik genişliğinde kalır.
-export component SmartBadge inherits HorizontalLayout {
+export component SmartBadge inherits Rectangle {
     in property <string> text: "Öneri";
     in property <length> font-size: Theme.fs-12;
-    in property <color> color: Theme.accent;
+    in property <color> tint: Theme.accent;
     in property <int> font-weight: 600;
-    alignment: start;
-    spacing: 4px;
-    horizontal-stretch: 0;
+    in property <bool> icon-only: false;
+    in property <string> tip;
+    width: root.font-size + (root.icon-only ? 0px : 4px + badge-text.preferred-width);
+    height: root.font-size;
+    background: transparent;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.tip != "" ? root.tip : root.text;
+    property <bool> tip-hovered: badge-hover.has-hover;
+    property <bool> tip-ready: false;
+    changed tip-hovered => { if !self.tip-hovered { root.tip-ready = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.tip-hovered && !root.tip-ready && root.tip != "";
+        triggered => { root.tip-ready = true; }
+    }
     Image {
         source: @image-url("../icons/sparkles.svg");
         width: root.font-size;
         height: root.font-size;
-        y: (parent.height - self.height) / 2;
-        colorize: root.color;
+        colorize: root.tint;
     }
-    Text {
+    badge-text := Text {
+        x: root.font-size + 4px;
+        width: self.preferred-width;
+        height: root.height;
+        visible: !root.icon-only;
         text: root.text;
         font-size: root.font-size;
         font-weight: root.font-weight;
-        color: root.color;
+        color: root.tint;
         vertical-alignment: center;
         // Kısalmaz: rozet her genişlikte tam görünür, kısalan sanatçı adıdır.
         min-width: self.preferred-width;
+    }
+    badge-hover := TouchArea {
+        enabled: root.width > 0;
+        width: root.font-size;
+        height: root.height;
+        accessible-role: AccessibleRole.none;
+    }
+    Rectangle {
+        property <bool> shown: (root.tip-ready || badge-hover.has-hover) && root.tip != "";
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        width: tip-text.preferred-width + 20px;
+        height: 28px;
+        x: -3px;
+        y: -self.height - 8px;
+        border-radius: 8px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000066;
+        tip-text := Text {
+            text: root.tip;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 

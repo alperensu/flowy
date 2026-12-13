@@ -7,6 +7,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::shuffle::shuffle_spread;
+use crate::smart::{ARTIST_SPACING, artist_keys};
 
 const MAX_HISTORY: usize = 200;
 /// Smart shuffle: one recommended track after this many playlist tracks.
@@ -71,7 +72,8 @@ pub struct Queue {
     removed: HashSet<usize>,
     /// Structural revision: bumped by every mutation (including track changes).
     rev: u64,
-    history: Vec<(Track, Option<usize>)>,
+    /// Played track, original index (if any), and whether it played as a suggestion.
+    history: Vec<(Track, Option<usize>, bool)>,
     repeat: RepeatMode,
     shuffle: bool,
     recent: HashSet<String>,
@@ -269,7 +271,7 @@ impl Queue {
         self.history
             .iter()
             .rev()
-            .filter_map(|(_, idx)| *idx)
+            .filter_map(|(_, idx, _)| *idx)
             .find_map(|i| self.pos_of(i))
     }
 
@@ -330,7 +332,7 @@ impl Queue {
         if let Some(prev) = self.cur.take()
             && !self.cur_purged
         {
-            self.history.push((prev, self.cur_idx));
+            self.history.push((prev, self.cur_idx, self.cur_rec));
             if self.history.len() > MAX_HISTORY {
                 self.history.remove(0);
             }
@@ -356,7 +358,7 @@ impl Queue {
     /// Goes back to the previously played track. Whether to restart the current track instead
     /// (position > 3 s) is the controller's decision.
     pub fn prev(&mut self) -> Option<Track> {
-        let (track, idx) = self.history.pop()?;
+        let (track, idx, _) = self.history.pop()?;
         self.touch();
         let purged = std::mem::take(&mut self.cur_purged);
         if let Some(left) = self.cur.take()
@@ -698,6 +700,100 @@ impl Queue {
         self.rec.contains(&id).then_some(track)
     }
 
+    /// `provider:id` keys of the recommendations in the queue (upcoming or in play order).
+    pub fn recommendation_keys(&self) -> HashSet<String> {
+        self.manual
+            .iter()
+            .filter(|(id, _)| self.rec.contains(id))
+            .map(|(_, t)| track_key(t))
+            .chain(
+                self.order
+                    .iter()
+                    .filter(|&&i| self.rec.contains(&self.ids[i]))
+                    .map(|&i| track_key(&self.tracks[i])),
+            )
+            .collect()
+    }
+
+    /// Whether the track `key` is still in the queue (playing, manual or in the play order).
+    pub fn holds_track(&self, key: &str) -> bool {
+        self.cur.iter().any(|t| track_key(t) == key)
+            || self.manual.iter().any(|(_, t)| track_key(t) == key)
+            || self
+                .order
+                .iter()
+                .any(|&i| track_key(&self.tracks[i]) == key)
+    }
+
+    /// Artists that a new recommendation may not share with the tracks just played or queued
+    /// within the artist spacing.
+    fn blocked_artists(&self) -> HashSet<String> {
+        let just_played: HashSet<String> = self
+            .cur
+            .iter()
+            .map(|track| (track, self.cur_rec))
+            .chain(
+                self.history
+                    .iter()
+                    .rev()
+                    .map(|(track, _, rec)| (track, *rec)),
+            )
+            .take(ARTIST_SPACING - 1)
+            .filter(|(_, rec)| *rec)
+            .flat_map(|(track, _)| artist_keys(track))
+            .collect();
+        let queued: HashSet<String> = (0..ARTIST_SPACING - 1)
+            .map_while(|i| self.upcoming_entry_at(i))
+            .filter(|(_, rec)| *rec)
+            .flat_map(|(track, _)| artist_keys(track))
+            .collect();
+        just_played.union(&queued).cloned().collect()
+    }
+
+    /// How many pool tracks could be placed now. Each artist counts once: two pooled tracks by
+    /// the same artist can still only be placed one after the other.
+    pub fn placeable_count(&self, pool: &VecDeque<Track>) -> usize {
+        if !self.smart_active() {
+            return 0;
+        }
+        let blocked = self.blocked_artists();
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut count = 0;
+        for track in pool {
+            let artists: Vec<String> = artist_keys(track).collect();
+            if artists
+                .iter()
+                .all(|a| !blocked.contains(a) && !taken.contains(a))
+            {
+                taken.extend(artists);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Keeps only the pool tracks that can be placed now, at most one per artist (the first
+    /// one wins). The others do not use up the pool's room; dropped ones are fetched again
+    /// later if they are still wanted.
+    pub fn retain_placeable(&self, pool: &mut VecDeque<Track>) {
+        if !self.smart_active() {
+            return;
+        }
+        let blocked = self.blocked_artists();
+        let mut taken: HashSet<String> = HashSet::new();
+        pool.retain(|track| {
+            let artists: Vec<String> = artist_keys(track).collect();
+            if artists
+                .iter()
+                .any(|a| blocked.contains(a) || taken.contains(a))
+            {
+                return false;
+            }
+            taken.extend(artists);
+            true
+        });
+    }
+
     /// Recommendations still waiting in the upcoming list.
     pub fn pending_recommendations(&self) -> usize {
         self.upcoming_recommended()
@@ -724,6 +820,37 @@ impl Queue {
             .collect()
     }
 
+    /// The playing context in playlist order, with the nearest played context track
+    /// as anchor while a manual track or a recommendation plays.
+    pub(crate) fn smart_context(&self) -> (Vec<&Track>, usize) {
+        let is_context = |i: usize| !self.removed.contains(&i) && !self.rec.contains(&self.ids[i]);
+        let anchor = self
+            .cur_idx
+            .filter(|&i| is_context(i))
+            .or_else(|| {
+                self.history
+                    .iter()
+                    .rev()
+                    .filter_map(|(_, idx, _)| *idx)
+                    .find(|&i| is_context(i))
+            })
+            .unwrap_or(0);
+        let mut current = 0;
+        let mut playlist = Vec::new();
+        for (i, track) in self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| is_context(*i))
+        {
+            if i <= anchor {
+                current = playlist.len();
+            }
+            playlist.push(track);
+        }
+        (playlist, current)
+    }
+
     /// Up to `n` playlist tracks played most recently (the playing one first), as seeds.
     pub fn recent_seeds(&self, n: usize) -> Vec<Track> {
         let mut out = Vec::new();
@@ -732,7 +859,7 @@ impl Queue {
         {
             out.push(c.clone());
         }
-        for (t, idx) in self.history.iter().rev() {
+        for (t, idx, _) in self.history.iter().rev() {
             if out.len() >= n {
                 break;
             }
@@ -754,7 +881,7 @@ impl Queue {
             self.history
                 .iter()
                 .rev()
-                .map(|(_, idx)| (true, idx.is_some_and(|i| self.rec.contains(&self.ids[i])))),
+                .map(|(_, _, recommended)| (true, *recommended)),
         );
         while run < SMART_EVERY {
             match it.next() {
@@ -765,16 +892,14 @@ impl Queue {
         run
     }
 
-    /// Whether the upcoming row `pos` is a recommendation; `None` past the end.
-    fn upcoming_rec_at(&self, pos: usize) -> Option<bool> {
-        let manual = self.manual.len();
-        if pos < manual {
-            return Some(self.rec.contains(&self.manual[pos].0));
+    fn upcoming_entry_at(&self, pos: usize) -> Option<(&Track, bool)> {
+        if let Some((id, track)) = self.manual.get(pos) {
+            return Some((track, self.rec.contains(id)));
         }
         let base = self.next_ctx.min(self.order.len());
         self.order
-            .get(base + pos - manual)
-            .map(|&i| self.rec.contains(&self.ids[i]))
+            .get(base + pos - self.manual.len())
+            .map(|&i| (&self.tracks[i], self.rec.contains(&self.ids[i])))
     }
 
     /// Takes recommendations from `pool` and inserts one after every [`SMART_EVERY`] playlist
@@ -782,52 +907,89 @@ impl Queue {
     /// playback order: manually added tracks come first and count like playlist tracks.
     /// Returns how many were placed.
     pub fn place_recommendations(&mut self, pool: &mut VecDeque<Track>) -> usize {
-        if !self.smart_active() {
+        if !self.smart_active() || pool.is_empty() {
             return 0;
         }
         // Whatever is already playing or queued is never recommended again.
         let mut present: HashSet<String> = self.manual.iter().map(|(_, t)| track_key(t)).collect();
         present.extend(self.cur.iter().map(track_key));
         present.extend(self.order.iter().map(|&i| track_key(&self.tracks[i])));
+        pool.retain(|track| present.insert(track_key(track)));
+
+        let mut previous: VecDeque<Vec<String>> = self
+            .cur
+            .iter()
+            .map(|track| (track, self.cur_rec))
+            .chain(
+                self.history
+                    .iter()
+                    .rev()
+                    .map(|(track, _, rec)| (track, *rec)),
+            )
+            .take(ARTIST_SPACING - 1)
+            .map(|(track, rec)| {
+                if rec {
+                    artist_keys(track).collect()
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
         let mut run = self.played_run();
         // Virtual position in the upcoming list: manual entries, then `order` from `next_ctx`.
         let mut pos = 0;
         let (mut scanned, mut placed) = (0, 0);
-        loop {
+        while !pool.is_empty() {
             if run >= SMART_EVERY {
-                if self.upcoming_rec_at(pos) != Some(true) {
-                    let t = loop {
-                        let Some(t) = pool.pop_front() else {
-                            break None;
-                        };
-                        if present.insert(track_key(&t)) {
-                            break Some(t);
+                if !self.upcoming_entry_at(pos).is_some_and(|(_, rec)| rec) {
+                    let nearby: HashSet<_> = previous
+                        .iter()
+                        .flatten()
+                        .cloned()
+                        .chain(
+                            (pos..pos + ARTIST_SPACING - 1)
+                                .map_while(|i| self.upcoming_entry_at(i))
+                                .filter(|(_, rec)| *rec)
+                                .flat_map(|(track, _)| artist_keys(track)),
+                        )
+                        .collect();
+                    if let Some(i) = pool
+                        .iter()
+                        .position(|t| artist_keys(t).all(|a| !nearby.contains(&a)))
+                        && let Some(t) = pool.remove(i)
+                    {
+                        previous.push_front(artist_keys(&t).collect());
+                        previous.truncate(ARTIST_SPACING - 1);
+                        let id = self.fresh_id();
+                        self.rec.insert(id);
+                        let manual = self.manual.len();
+                        if pos < manual {
+                            self.manual.insert(pos, (id, t));
+                        } else {
+                            self.tracks.push(t);
+                            self.ids.push(id);
+                            let at = (self.next_ctx.min(self.order.len()) + pos - manual)
+                                .min(self.order.len());
+                            self.order.insert(at, self.tracks.len() - 1);
                         }
-                    };
-                    let Some(t) = t else { break };
-                    let id = self.fresh_id();
-                    self.rec.insert(id);
-                    let manual = self.manual.len();
-                    if pos < manual {
-                        self.manual.insert(pos, (id, t));
-                    } else {
-                        self.tracks.push(t);
-                        self.ids.push(id);
-                        let at = (self.next_ctx.min(self.order.len()) + pos - manual)
-                            .min(self.order.len());
-                        self.order.insert(at, self.tracks.len() - 1);
+                        pos += 1;
+                        placed += 1;
                     }
-                    pos += 1;
-                    placed += 1;
                 }
                 run = 0;
             }
-            let Some(is_rec) = self.upcoming_rec_at(pos) else {
+            let Some((track, is_rec)) = self.upcoming_entry_at(pos) else {
                 break;
             };
             if scanned >= SMART_WINDOW {
                 break;
             }
+            previous.push_front(if is_rec {
+                artist_keys(track).collect()
+            } else {
+                Vec::new()
+            });
+            previous.truncate(ARTIST_SPACING - 1);
             if is_rec {
                 run = 0;
             } else {
@@ -879,7 +1041,7 @@ impl Queue {
         gone += dropped.len();
         self.removed.extend(dropped);
         let h = self.history.len();
-        self.history.retain(|(t, _)| !matches(t));
+        self.history.retain(|(t, _, _)| !matches(t));
         gone += h - self.history.len();
         if !self.cur_purged && self.cur.as_ref().is_some_and(&matches) {
             self.cur_purged = true;
@@ -975,7 +1137,7 @@ impl Queue {
     /// Returns whether the current engine track also has this identity.
     pub(crate) fn prune_track(&mut self, key: &str) -> bool {
         self.manual.retain(|(_, t)| track_key(t) != key);
-        self.history.retain(|(t, _)| track_key(t) != key);
+        self.history.retain(|(t, _, _)| track_key(t) != key);
         let mut position = 0;
         let mut removed_before = 0;
         self.order.retain(|&index| {
@@ -994,7 +1156,37 @@ impl Queue {
             .is_some_and(|track| track_key(track) == key)
     }
 
-    pub(crate) fn clear_current(&mut self) {
+    /// A rejected recommendation leaves no trace: not in the played history (Prev), not in
+    /// the play order (a wrapped Repeat All), and the playing copy loses its mark.
+    pub fn forget_rejected(&mut self, key: &str) {
+        self.history.retain(|(t, _, _)| track_key(t) != key);
+        let mut pos = 0;
+        let mut before_next = 0;
+        let next = self.next_ctx;
+        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
+        self.order.retain(|&i| {
+            let at = pos;
+            pos += 1;
+            if rec.contains(&ids[i]) && track_key(&tracks[i]) == key {
+                removed.insert(i);
+                if at < next {
+                    before_next += 1;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        self.next_ctx -= before_next;
+        if self.cur.as_ref().is_some_and(|c| track_key(c) == key) {
+            self.cur_rec = false;
+        }
+        self.touch();
+    }
+
+    /// The playing track is dropped (the queue ran out at a rejected recommendation), so Play
+    /// has nothing to replay.
+    pub fn clear_current(&mut self) {
         self.cur = None;
         self.cur_idx = None;
         self.cur_rec = false;
