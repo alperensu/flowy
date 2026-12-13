@@ -4,7 +4,7 @@
 //! Çalıştırma (ağır, `--ignored`):
 //! `cargo test --release -p flowy-chords --test heldout -- --ignored --nocapture`
 
-use flowy_chords::{Analysis, Chord, PitchClass, Quality, analyze};
+use flowy_chords::{Analysis, Chord, analyze};
 use std::f64::consts::TAU;
 
 const SR: u32 = 44_100;
@@ -54,6 +54,22 @@ impl Rng {
 }
 
 // ---------------------------------------------------------------- akor ve etiket
+
+/// Üretici akor niteliği. Tanıyıcı sürümlerinden bağımsızdır; tanıyıcı çıktısı JSON'dan okunur.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Quality {
+    Maj,
+    Min,
+    Dom7,
+    Maj7,
+    Min7,
+    Dim,
+    Aug,
+    Sus2,
+    Sus4,
+    HalfDim7,
+    None,
+}
 
 /// Akor niteliğine göre yarım ton aralıkları (kökten).
 fn intervals(q: Quality) -> &'static [i64] {
@@ -122,11 +138,26 @@ impl Label {
     }
 }
 
+/// Tanıyıcı çıktısı. Sürümler arası API farkı nedeniyle kayıt biçiminden (JSON) okunur.
 fn from_chord(c: &Chord) -> Label {
+    let v = serde_json::to_value(c).expect("akor serileştirilemedi");
+    let quality = match v["quality"].as_str().unwrap_or("None") {
+        "Maj" => Quality::Maj,
+        "Min" => Quality::Min,
+        "Dom7" => Quality::Dom7,
+        "Maj7" => Quality::Maj7,
+        "Min7" => Quality::Min7,
+        "Dim" => Quality::Dim,
+        "Aug" => Quality::Aug,
+        "Sus2" => Quality::Sus2,
+        "Sus4" => Quality::Sus4,
+        "HalfDim7" => Quality::HalfDim7,
+        _ => Quality::None,
+    };
     Label {
-        root: c.root.index(),
-        quality: c.quality,
-        bass: c.bass.map(|b| b.index()),
+        root: v["root"].as_u64().unwrap_or(0) as usize,
+        quality,
+        bass: v["bass"].as_u64().map(|b| b as usize),
     }
 }
 
@@ -788,7 +819,7 @@ fn pct(num: u64, den: u64) -> String {
 #[test]
 fn uretici_sanity() {
     assert!((midi_hz(28) - 41.2).abs() < 0.05, "E1 41.2 Hz olmalı");
-    assert_eq!(PitchClass::new(7).index(), 7);
+    assert!((midi_hz(69) - 440.0).abs() < 1e-9);
     for i in 0..SONGS {
         let (p, _) = make_plan(i);
         assert!(p.dur_s >= 20.0 && p.dur_s <= 40.0);
