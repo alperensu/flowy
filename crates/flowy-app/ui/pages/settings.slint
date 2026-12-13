@@ -764,6 +764,22 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Görünüm (0) ---
+                    if SettingsState.shown("language", 0): Row {
+                        sid: "language";
+                        label: @tr("Dil");
+                        hint: SettingsState.language-restart ? @tr("Yeniden başlatınca uygulanır.") : @tr("Flowy arayüzünün dili.");
+                        ComboBox {
+                            min-width: 232px;
+                            accessible-label: @tr("Dil");
+                            model: [@tr("Sistem dili (otomatik)"), "Türkçe", "English", "Español", "Deutsch", "Português (Brasil)", "Français", "Русский", "日本語"];
+                            current-index <=> SettingsState.language;
+                            selected => { SettingsState.set-language(self.current-index); }
+                        }
+                        if SettingsState.language-restart: Chip {
+                            text: @tr("Yeniden başlat");
+                            clicked => { SettingsState.restart(); }
+                        }
+                    }
                     if SettingsState.shown("seasonal-effects", 0): Row {
                         sid: "seasonal-effects";
                         eyebrow: root.eyebrow(0);

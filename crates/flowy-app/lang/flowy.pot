@@ -905,7 +905,7 @@ msgstr ""
 msgid "Devam et"
 msgstr ""
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr ""
 
@@ -1191,6 +1191,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
 msgstr ""
 
 #: crates/flowy-app/src/system/shell.rs
@@ -2819,6 +2823,10 @@ msgstr ""
 msgid "Sistem"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr ""
@@ -3347,6 +3355,10 @@ msgstr ""
 msgid "Yeniden bağlan"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr ""
@@ -3361,6 +3373,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint

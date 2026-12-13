@@ -907,7 +907,7 @@ msgstr "Equilibrado"
 msgid "Devam et"
 msgstr "Continuar"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Idioma"
 
@@ -1194,6 +1194,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "Idioma de la interfaz de Flowy."
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2821,6 +2825,10 @@ msgstr "Sencillos"
 msgid "Sistem"
 msgstr "Sistema"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "Idioma del sistema (automático)"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "Fin"
@@ -3349,6 +3357,10 @@ msgstr "Renombrar"
 msgid "Yeniden bağlan"
 msgstr "Reconectar"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "Reiniciar"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "No se pudo reiniciar"
@@ -3364,6 +3376,10 @@ msgstr "No se pudo reiniciar porque no se guardó la cola."
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "Reiniciando…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "Se aplica al reiniciar."
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"

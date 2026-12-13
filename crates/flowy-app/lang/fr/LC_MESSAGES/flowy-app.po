@@ -907,7 +907,7 @@ msgstr "Équilibré"
 msgid "Devam et"
 msgstr "Continuer"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Langue"
 
@@ -1194,6 +1194,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "Langue de l'interface Flowy."
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2821,6 +2825,10 @@ msgstr "Singles"
 msgid "Sistem"
 msgstr "Système"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "Langue du système (automatique)"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "Fin"
@@ -3349,6 +3357,10 @@ msgstr "Renommer"
 msgid "Yeniden bağlan"
 msgstr "Reconnecter"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "Redémarrer"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "Impossible de redémarrer"
@@ -3364,6 +3376,10 @@ msgstr "Impossible de redémarrer, la file d’attente n’a pas pu être enregi
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "Redémarrage…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "Appliqué après redémarrage."
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"

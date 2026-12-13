@@ -907,7 +907,7 @@ msgstr "Balanced"
 msgid "Devam et"
 msgstr "Continue"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Language"
 
@@ -1194,6 +1194,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "The language of the Flowy interface."
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2821,6 +2825,10 @@ msgstr "Singles"
 msgid "Sistem"
 msgstr "System"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "System language (automatic)"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "End"
@@ -3349,6 +3357,10 @@ msgstr "Rename"
 msgid "Yeniden bağlan"
 msgstr "Reconnect"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "Restart"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "Couldn’t restart"
@@ -3364,6 +3376,10 @@ msgstr "Couldn’t restart because the queue wasn’t saved."
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "Restarting…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "Applies after restart."
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"

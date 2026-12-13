@@ -914,7 +914,7 @@ msgstr "Сбалансированный"
 msgid "Devam et"
 msgstr "Продолжить"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Язык"
 
@@ -1201,6 +1201,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "Язык интерфейса Flowy."
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2831,6 +2835,10 @@ msgstr "Синглы"
 msgid "Sistem"
 msgstr "Система"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "Системный язык (автоматически)"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "Недавние"
@@ -3359,6 +3367,10 @@ msgstr "Переименовать"
 msgid "Yeniden bağlan"
 msgstr "Переподключить"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "Перезапустить"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "Не удалось перезапустить"
@@ -3374,6 +3386,10 @@ msgstr "Не удалось перезапустить: очередь не со
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "Перезапуск…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "Применится после перезапуска."
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"

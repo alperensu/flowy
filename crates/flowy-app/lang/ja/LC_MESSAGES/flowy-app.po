@@ -900,7 +900,7 @@ msgstr "バランス"
 msgid "Devam et"
 msgstr "再開"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "言語"
 
@@ -1187,6 +1187,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "Flowyの画面の言語。"
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2811,6 +2815,10 @@ msgstr "シングル"
 msgid "Sistem"
 msgstr "システム"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "システムの言語（自動）"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "最後"
@@ -3339,6 +3347,10 @@ msgstr "名前を変更"
 msgid "Yeniden bağlan"
 msgstr "再接続"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "再起動"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "再起動できませんでした"
@@ -3354,6 +3366,10 @@ msgstr "キューを保存できなかったため再起動できませんでし
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "再起動中…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "再起動後に適用されます。"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"

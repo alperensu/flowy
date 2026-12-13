@@ -907,7 +907,7 @@ msgstr "Ausgewogen"
 msgid "Devam et"
 msgstr "Fortsetzen"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Sprache"
 
@@ -1194,6 +1194,10 @@ msgstr "Flowy"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Flowy "
 msgstr "Flowy "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy arayüzünün dili."
+msgstr "Sprache der Flowy-Oberfläche."
 
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
@@ -2821,6 +2825,10 @@ msgstr "Singles"
 msgid "Sistem"
 msgstr "System"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem dili (otomatik)"
+msgstr "Systemsprache (automatisch)"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
 msgstr "Ende"
@@ -3349,6 +3357,10 @@ msgstr "Umbenennen"
 msgid "Yeniden bağlan"
 msgstr "Erneut verbinden"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlat"
+msgstr "Neu starten"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
 msgstr "Neustart fehlgeschlagen"
@@ -3364,6 +3376,10 @@ msgstr "Neustart fehlgeschlagen, Warteschlange konnte nicht gespeichert werden"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılıyor…"
 msgstr "Wird neu gestartet…"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden başlatınca uygulanır."
+msgstr "Wird nach dem Neustart angewendet."
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"
