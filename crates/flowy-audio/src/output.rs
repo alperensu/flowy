@@ -19,7 +19,11 @@ const RING_MARGIN_MS: u64 = 100;
 /// Device formats outside these bounds are treated as unusable (broken or hostile drivers).
 pub const MIN_RATE: u32 = 8_000;
 pub const MAX_RATE: u32 = 384_000;
-pub const MAX_CHANNELS: usize = 8;
+/// Widest device accepted. Up to `STANDARD_CHANNELS` the usual mapping applies; wider devices
+/// (pro interfaces, virtual devices) get stereo on the first two channels and silence elsewhere.
+pub const MAX_CHANNELS: usize = 32;
+/// Channel count up to which the regular layouts are used (and preferred by the fallback).
+pub const STANDARD_CHANNELS: usize = 8;
 /// Hard cap of the ring in samples (32 MiB of `f32`), whatever the device reports.
 const MAX_RING_SAMPLES: u64 = 8 * 1024 * 1024;
 /// `Output::flush` waits this long for the callback to acknowledge.
@@ -393,7 +397,10 @@ fn open_fallback(
             continue;
         };
         let channel_rank = if channels == 2 { 0 } else { 1 };
+        // Configs with at most STANDARD_CHANNELS channels always come before wider ones.
+        let wide = channels as usize > STANDARD_CHANNELS;
         candidates.push((
+            wide,
             format_rank,
             channel_rank,
             rate.abs_diff(48_000),
@@ -401,14 +408,14 @@ fn open_fallback(
             range.with_sample_rate(rate),
         ));
     }
-    candidates.sort_by_key(|(format, stereo, distance, channels, _)| {
-        (*format, *stereo, *distance, *channels)
+    candidates.sort_by_key(|(wide, format, stereo, distance, channels, _)| {
+        (*wide, *format, *stereo, *distance, *channels)
     });
     if candidates.is_empty() {
         return Err(anyhow!("no usable fallback output config"));
     }
     let mut last_error = None;
-    for (_, _, _, _, candidate) in candidates.into_iter().take(MAX_FALLBACK_CANDIDATES) {
+    for (_, _, _, _, _, candidate) in candidates.into_iter().take(MAX_FALLBACK_CANDIDATES) {
         match build_config(device, candidate, playing, volume_linear) {
             Ok(built) => return Ok(built),
             Err(error) => last_error = Some(error),
@@ -632,7 +639,10 @@ mod tests {
         assert!(validate_config(384_001, 2).is_err());
         assert!(validate_config(u32::MAX, 2).is_err());
         assert!(validate_config(48_000, 0).is_err());
-        assert!(validate_config(48_000, 9).is_err());
+        assert!(validate_config(48_000, 9).is_ok());
+        assert_eq!(validate_config(48_000, 10).unwrap(), (48_000, 10));
+        assert_eq!(validate_config(48_000, 32).unwrap(), (48_000, 32));
+        assert!(validate_config(48_000, 33).is_err());
         assert!(validate_config(48_000, u16::MAX).is_err());
     }
 
