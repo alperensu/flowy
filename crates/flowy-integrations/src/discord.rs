@@ -159,7 +159,11 @@ pub fn activity_json(a: &Activity) -> Value {
     {
         buttons.push(json!({ "label": "Şarkıyı dinle", "url": u }));
     }
-    act["buttons"] = json!(buttons);
+    // Discord, düğmelerle `secrets` alanını birlikte kabul etmez ve etkinliğin tamamını reddeder;
+    // birlikte dinleme açıkken düğmeler yerine Discord'un kendi "Katıl" düğmesi görünür.
+    if a.party.is_none() {
+        act["buttons"] = json!(buttons);
+    }
     if !a.artists.trim().is_empty() {
         act["state"] = json!(clip(&a.artists));
         if let Some(url) = &a.state_url {
@@ -908,6 +912,8 @@ mod tests {
         assert_eq!(v["assets"]["large_url"].as_str(), a.album_url.as_deref());
         assert_eq!(v["party"], json!({ "id": id, "size": [1, 8] }));
         assert_eq!(v["secrets"], json!({ "join": secret }));
+        // Discord düğme + secrets birlikteliğini reddeder: parti varken düğme gönderilmez.
+        assert!(v.get("buttons").is_none());
         assert!(!a.approx_eq(&act()));
 
         a.cover_url = None;
