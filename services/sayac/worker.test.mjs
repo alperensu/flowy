@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, discordGovdesi, geriBildirimAciklamasi, geriBildirimDogrula, geriBildirimEmbed,
+  GUNLUK_COKME, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, discordGovdesi, geriBildirimAciklamasi, geriBildirimDogrula, geriBildirimEmbed,
   handle, oturumZamanlandi, temizle,
 } from './worker.js';
 import {
