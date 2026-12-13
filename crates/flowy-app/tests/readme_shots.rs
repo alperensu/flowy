@@ -5,6 +5,7 @@
 //! 1440x900 PNG'si oraya yazılır (`assets/readme/` için `scripts/readme-shots.py` WebP'ye çevirir).
 //! Mica/Acrylic işletim sistemi katmanıdır, yazılım çizicide yoktur; kapaktan türeyen zemin çizilir.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use flowy_app::audio_ui::{band_label, curve_path, format_db, preset_names};
@@ -596,18 +597,18 @@ fn draw_sized(window: &MinimalSoftwareWindow, w: u32, h: u32) -> Vec<Rgb8Pixel> 
     buf
 }
 
-fn save(buf: &[Rgb8Pixel], w: u32, h: u32, dir: &str, name: &str) {
+fn save(buf: &[Rgb8Pixel], w: u32, h: u32, dir: &Path, name: &str) {
     let mut raw = Vec::with_capacity(buf.len() * 3);
     for p in buf {
         raw.extend_from_slice(&[p.r, p.g, p.b]);
     }
     image::RgbImage::from_raw(w, h, raw)
         .expect("görüntü")
-        .save(format!("{dir}/{name}.png"))
+        .save(dir.join(format!("{name}.png")))
         .expect("png yazılamadı");
 }
 
-fn shoot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
+fn shoot(window: &MinimalSoftwareWindow, dir: &Path, name: &str) {
     settle(window);
     let buf = draw(window);
     save(&buf, W, H, dir, name);
@@ -615,7 +616,7 @@ fn shoot(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
 
 /// Ayarlar sayfası tek kaydırmalı: pencere uzatılır, çizim `settings-*-tall` olarak yazılır
 /// (kırpma `scripts/readme-shots.py`'de).
-fn shoot_tall(window: &MinimalSoftwareWindow, dir: &str, name: &str) {
+fn shoot_tall(window: &MinimalSoftwareWindow, dir: &Path, name: &str) {
     let th = 1900;
     window.set_size(PhysicalSize::new(W, th));
     for _ in 0..5 {
@@ -669,9 +670,12 @@ fn page(ui: &AppWindow, p: Page, route: &str) {
 
 #[test]
 fn readme_shots() {
-    let Ok(dir) = std::env::var("FLOWY_README_DIR") else {
-        return;
+    // Boş ya da yalnız boşluktan oluşan değer de "verilmedi" sayılır: test sessizce geçer.
+    let dir = match std::env::var("FLOWY_README_DIR") {
+        Ok(d) if !d.trim().is_empty() => PathBuf::from(d),
+        _ => return,
     };
+    std::fs::create_dir_all(&dir).expect("FLOWY_README_DIR oluşturulamadı");
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(W, H));
@@ -679,6 +683,8 @@ fn readme_shots() {
     let st = ui.global::<Settings>();
     st.set_motion_level(0);
     st.set_titlebar(true);
+    // Güncelleme bildirimi ekran görüntülerine girmesin diye ilk çekimden önce kapatılır.
+    ui.global::<UpdateState>().set_banner(false);
     ui.show().expect("göster");
     let app = ui.global::<AppState>();
     app.set_library(model(sidebar_items()));
@@ -897,7 +903,4 @@ fn readme_shots() {
     home.set_status(4);
     page(&ui, Page::Home, "");
     shoot(&window, &dir, "onboarding");
-
-    // Güncelleme bildirimi yalnız bir kez, çıktıyı kirletmesin diye kapalı kalır.
-    ui.global::<UpdateState>().set_banner(false);
 }

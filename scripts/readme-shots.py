@@ -31,7 +31,8 @@ SHOTS = {
 def main(src: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, (file, box) in SHOTS.items():
-        img = Image.open(Path(src) / f"{file}.png").convert("RGB")
+        with Image.open(Path(src) / f"{file}.png") as im:
+            img = im.convert("RGB")
         if box:
             img = img.crop(box)
         dst = OUT / f"{name}.webp"
@@ -40,4 +41,7 @@ def main(src: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        print(f"Kullanım: python {Path(sys.argv[0]).name} <ekran görüntüsü klasörü>", file=sys.stderr)
+        sys.exit(2)
     main(sys.argv[1])
