@@ -688,6 +688,61 @@ impl Queue {
         self.rec.contains(&id).then_some(track)
     }
 
+    /// `provider:id` keys of the recommendations in the queue (upcoming or in play order).
+    pub fn recommendation_keys(&self) -> HashSet<String> {
+        self.manual
+            .iter()
+            .filter(|(id, _)| self.rec.contains(id))
+            .map(|(_, t)| track_key(t))
+            .chain(
+                self.order
+                    .iter()
+                    .filter(|&&i| self.rec.contains(&self.ids[i]))
+                    .map(|&i| track_key(&self.tracks[i])),
+            )
+            .collect()
+    }
+
+    /// Whether the track `key` is still in the queue (playing, manual or in the play order).
+    pub fn holds_track(&self, key: &str) -> bool {
+        self.cur.iter().any(|t| track_key(t) == key)
+            || self.manual.iter().any(|(_, t)| track_key(t) == key)
+            || self
+                .order
+                .iter()
+                .any(|&i| track_key(&self.tracks[i]) == key)
+    }
+
+    /// How many pool tracks could be placed now: their artists are not among the
+    /// recommendations just played or queued within the artist spacing.
+    pub fn placeable_count(&self, pool: &VecDeque<Track>) -> usize {
+        if !self.smart_active() {
+            return 0;
+        }
+        let just_played: HashSet<String> = self
+            .cur
+            .iter()
+            .map(|track| (track, self.cur_rec))
+            .chain(
+                self.history
+                    .iter()
+                    .rev()
+                    .map(|(track, _, rec)| (track, *rec)),
+            )
+            .take(ARTIST_SPACING - 1)
+            .filter(|(_, rec)| *rec)
+            .flat_map(|(track, _)| artist_keys(track))
+            .collect();
+        let queued: HashSet<String> = (0..ARTIST_SPACING - 1)
+            .map_while(|i| self.upcoming_entry_at(i))
+            .filter(|(_, rec)| *rec)
+            .flat_map(|(track, _)| artist_keys(track))
+            .collect();
+        pool.iter()
+            .filter(|t| artist_keys(t).all(|a| !just_played.contains(&a) && !queued.contains(&a)))
+            .count()
+    }
+
     /// Recommendations still waiting in the upcoming list.
     pub fn pending_recommendations(&self) -> usize {
         self.upcoming_recommended()
@@ -1000,6 +1055,15 @@ impl Queue {
         if self.cur.as_ref().is_some_and(|c| track_key(c) == key) {
             self.cur_rec = false;
         }
+        self.touch();
+    }
+
+    /// The playing track is dropped (the queue ran out at a rejected recommendation), so Play
+    /// has nothing to replay.
+    pub fn clear_current(&mut self) {
+        self.cur = None;
+        self.cur_idx = None;
+        self.cur_rec = false;
         self.touch();
     }
 

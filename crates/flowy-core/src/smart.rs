@@ -194,9 +194,11 @@ pub(crate) fn artist_keys(track: &Track) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Mean pairwise Jaccard overlap among the artist sets in the radio heads. Ignore
-/// empty sets since a missing radio result is not evidence of an eclectic playlist.
-fn outside_artist_penalty(radios: &[Vec<Track>]) -> i32 {
+/// Mean pairwise Jaccard overlap among the artist sets in the radio heads of the radios that
+/// answered. Empty sets are ignored since a missing radio result is not evidence of an
+/// eclectic playlist. With fewer than two answering radios out of several asked there is no
+/// pair to compare, so the playlist counts as mixed instead of as a clean match.
+fn outside_artist_penalty(radios: &[Vec<Track>], asked: usize) -> i32 {
     let heads: Vec<HashSet<String>> = radios
         .iter()
         .map(|radio| {
@@ -208,6 +210,9 @@ fn outside_artist_penalty(radios: &[Vec<Track>]) -> i32 {
         })
         .filter(|artists: &HashSet<_>| !artists.is_empty())
         .collect();
+    if heads.len() < 2 {
+        return if asked >= 2 { MIXED_ARTIST_PENALTY } else { 0 };
+    }
     let mut sum = 0.0;
     let mut pairs = 0;
     for (i, head) in heads.iter().enumerate() {
@@ -227,22 +232,55 @@ fn outside_artist_penalty(radios: &[Vec<Track>]) -> i32 {
     }
 }
 
+/// Title and first artist, normalized: letters and digits only, lowercase, with bracketed
+/// parts such as "(Official Video)" dropped. The clip and the audio version of one song share
+/// this key although their video ids differ.
+pub(crate) fn title_key(track: &Track) -> Option<String> {
+    let artist = track.artists.first()?.name.as_str();
+    let normalize = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let title = normalize(&without_brackets(&track.title));
+    (!title.is_empty()).then(|| format!("{title}\u{1f}{}", normalize(artist)))
+}
+
+fn without_brackets(s: &str) -> String {
+    let mut depth = 0u32;
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Rank and filter a full batch without IO or changes to the caller's exclusion sets.
+/// `asked` is how many radios were asked (answers that failed included).
 pub(crate) fn select_recommendations(
     playlist: &[&Track],
     radios: &[Vec<Track>],
+    asked: usize,
     excluded: &[&HashSet<String>],
     hidden: &HashSet<String>,
     limit: usize,
 ) -> Vec<Track> {
     let playlist_artists: HashSet<String> = playlist.iter().flat_map(|t| artist_keys(t)).collect();
-    let outside_penalty = outside_artist_penalty(radios);
+    let playlist_titles: HashSet<String> = playlist.iter().filter_map(|t| title_key(t)).collect();
+    let outside_penalty = outside_artist_penalty(radios, asked);
     let mut by_key = HashMap::new();
     for radio in radios {
         let mut radio_keys = HashSet::new();
         for (position, track) in radio.iter().take(RADIO_LIMIT).enumerate() {
             let key = track_key(track);
             if excluded.iter().any(|set| set.contains(&key))
+                || title_key(track).is_some_and(|t| playlist_titles.contains(&t))
                 || artist_hidden(track, hidden)
                 || !radio_keys.insert(key.clone())
             {
@@ -481,7 +519,7 @@ mod tests {
             vec![t("a3"), tk("b3", None, "B"), tk("c3", None, "C")],
         ];
         let refs: Vec<_> = playlist.iter().collect();
-        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["a2", "b2", "c2"]);
     }
@@ -499,10 +537,17 @@ mod tests {
         let playlist = [t("playlist")];
         let refs: Vec<_> = playlist.iter().collect();
         let pick = |radios: &[Vec<Track>]| {
-            select_recommendations(&refs, radios, &[&excluded], &HashSet::new(), 10)
-                .into_iter()
-                .map(|t| t.id)
-                .collect::<Vec<_>>()
+            select_recommendations(
+                &refs,
+                radios,
+                radios.len(),
+                &[&excluded],
+                &HashSet::new(),
+                10,
+            )
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
         };
         assert_eq!(pick(&[first.clone()]), ["head"]);
         assert_eq!(pick(&[first, second]), ["shared"]);
@@ -520,7 +565,7 @@ mod tests {
         ]];
         let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
         let refs: Vec<_> = playlist.iter().collect();
-        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["duet", "other"]);
     }
@@ -533,7 +578,7 @@ mod tests {
         first.push(t("last-allowed"));
         first.push(tk("past-limit", None, "B"));
         let radios = [first, vec![tk("y", None, "Y")], vec![tk("z", None, "Z")]];
-        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["x", "y", "z", "last-allowed"]);
     }
@@ -554,8 +599,14 @@ mod tests {
             tk("good", None, "B"),
         ];
         for radios in [vec![radio.clone()], vec![radio.clone(), radio]] {
-            let chosen =
-                select_recommendations(&refs, &radios, &[&blocked, &excluded], &hidden, 10);
+            let chosen = select_recommendations(
+                &refs,
+                &radios,
+                radios.len(),
+                &[&blocked, &excluded],
+                &hidden,
+                10,
+            );
             let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(ids, ["good"]);
         }
@@ -585,6 +636,36 @@ mod tests {
         );
         let ids: Vec<&str> = out.iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, ["ok"]);
+    }
+
+    #[test]
+    fn a_partial_radio_failure_keeps_the_outside_artist_penalty() {
+        let playlist = [t("a"), tk("b", None, "B")];
+        let refs: Vec<_> = playlist.iter().collect();
+        let radios = [vec![tk("x", None, "X"), tk("y", None, "B")]];
+        // One radio answered out of four asked: no pair to compare, so the outside track is
+        // judged as mixed (score 1 < 3) instead of free of charge.
+        let chosen = select_recommendations(&refs, &radios, 4, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["y"]);
+        // A single-seed playlist has nothing to compare with either: no penalty there.
+        let chosen = select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["y", "x"]);
+    }
+
+    #[test]
+    fn another_video_of_a_playlist_song_is_not_recommended() {
+        let mut listed = tk("listed", None, "B");
+        listed.title = "Song".into();
+        let playlist = [t("a"), listed];
+        let refs: Vec<_> = playlist.iter().collect();
+        let mut clip = tk("clip", None, "B");
+        clip.title = "Song (Official Video)".into();
+        let radios = [vec![clip, tk("other", None, "C")]];
+        let chosen = select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["other"]);
     }
 
     #[test]

@@ -2096,6 +2096,39 @@ fn listening_to_a_recommendation_counts_in_the_history() {
     assert!(played.contains(&format!("fake:{}", rec.id)), "{played:?}");
 }
 
+#[test]
+fn smart_shuffle_keeps_suggesting_after_a_context_switch_and_back() {
+    let r = rig();
+    let small = || AppCommand::PlayContext {
+        tracks: ["a", "b", "c"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist("local:1".into()),
+    };
+    r.handle.send(small());
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    let (_, flags, _) = r.wait_recs();
+    assert!(flags.iter().any(|f| *f));
+
+    // Another context in between: the queued suggestions go with it.
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Album("other".into()),
+    });
+    r.wait_event(
+        "the other context",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "q")),
+    );
+
+    // Back: suggestions from the small playlist come again, not an empty queue.
+    r.handle.send(small());
+    r.wait_event("suggestions after returning", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
+            if tracks.iter().zip(recommended).any(|(t, f)| *f && matches!(t.id.as_bytes().first(), Some(b'a' | b'b' | b'c'))))
+    });
+}
+
 // ---- shuffle mode persistence ----------------------------------------------------------
 
 fn saved_mode_store(mode: u8) -> Store {
