@@ -28,8 +28,8 @@ use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 use crate::smart::{
-    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, filter_recommendations,
-    local_playlist_id, pick_seeds, smart_status,
+    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, local_playlist_id, pick_seeds,
+    select_recommendations, smart_status,
 };
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
 
@@ -253,6 +253,8 @@ pub struct Controller {
     rec_pool: VecDeque<Track>,
     /// Every recommendation offered this session (never offered twice).
     rec_seen: HashSet<String>,
+    /// Private plays used only to prevent repeats during the current private session.
+    rec_private_recent: HashMap<String, i64>,
     /// Bumped when the smart-shuffle context changes (guards late batches).
     rec_epoch: u64,
     rec_inflight: bool,
@@ -264,7 +266,7 @@ pub struct Controller {
     rec_not_before: Option<Instant>,
     /// When the select loop should try the next fetch (it was held back by a pause).
     rec_wake_at: Option<Instant>,
-    /// Batches asked so far; rotates the taste seeds.
+    /// Batches asked so far; rotates the playlist samples.
     rec_round: usize,
     /// Smart shuffle is chosen (survives context changes; implies shuffle).
     smart_pref: bool,
@@ -566,6 +568,7 @@ impl Controller {
             radio_epoch: 0,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
+            rec_private_recent: HashMap::new(),
             rec_epoch: 0,
             rec_inflight: false,
             rec_failed: false,
@@ -999,7 +1002,24 @@ impl Controller {
             AppCommand::ToggleLike(t) => self.toggle_like(t),
             AppCommand::RefreshLiked => self.refresh_liked(),
             AppCommand::SetPrivateSession(on) => {
-                self.private_session = on;
+                if self.private_session != on {
+                    self.private_session = on;
+                    self.rec_private_recent.clear();
+                    if on {
+                        if self.preview.is_none()
+                            && let Some(track) = self.queue.current()
+                        {
+                            self.rec_private_recent.insert(track_key(track), now_unix());
+                        }
+                        if self.queue.smart_active() {
+                            self.smart_reset();
+                            if self.queue.remove_recommended() > 0 {
+                                self.queue_mutated();
+                            }
+                            self.smart_refill();
+                        }
+                    }
+                }
                 if on && let Some(s) = &mut self.listen {
                     s.private = true;
                 }
@@ -1328,6 +1348,9 @@ impl Controller {
     }
 
     fn recent_keys(&self) -> HashSet<String> {
+        if self.private_session {
+            return HashSet::new();
+        }
         self.store
             .played_since(now_unix() - RECENT_WINDOW_SECS)
             .unwrap_or_default()
@@ -1366,8 +1389,7 @@ impl Controller {
     }
 
     /// Places pooled recommendations into the queue and, when the pool runs low, asks the
-    /// radio (off-thread, never blocking) for a new batch seeded by the context and the
-    /// user's taste.
+    /// radio (off-thread, never blocking) for a new batch seeded by the playing context.
     fn smart_refill(&mut self) {
         if !self.queue.smart_active() || self.preview.is_some() {
             return;
@@ -1394,45 +1416,27 @@ impl Controller {
             self.rec_wake_at = Some(t);
             return;
         }
+        let (context, current) = self.queue.smart_context();
+        let seeds: Vec<_> = pick_seeds(&context, current, self.rec_round, SEEDS_PER_BATCH)
+            .into_iter()
+            .map(|track| track.id.clone())
+            .collect();
+        if seeds.is_empty() {
+            return;
+        }
         self.rec_not_before = Some(now + SMART_MIN_INTERVAL);
-        let context = self.queue.recent_seeds(SEEDS_PER_BATCH);
-        let round = self.rec_round;
         self.rec_round += 1;
         self.rec_inflight = true;
         let epoch = self.rec_epoch;
         let meta = self.meta.clone();
-        let store = self.store.clone();
-        // A private session sends nothing of the user's taste to the provider: only the
-        // tracks of the current context are seeds.
-        let private = self.private_session;
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
-            // The taste (likes, history) is read off the controller thread.
-            let seeds = tokio::task::spawn_blocking(move || {
-                let (liked, history) = if private {
-                    (Vec::new(), Vec::new())
-                } else {
-                    (
-                        store.liked().unwrap_or_default(),
-                        store
-                            .recent_plays(200)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|(t, _)| t)
-                            .collect::<Vec<Track>>(),
-                    )
-                };
-                pick_seeds(&context, &liked, &history, round, SEEDS_PER_BATCH)
-            })
-            .await
-            .unwrap_or_default();
             // All seeds are asked at once: a slow or silent one costs one timeout, not one
             // per seed, and the answers keep the seed order.
             let handles: Vec<_> = seeds
                 .into_iter()
-                .map(|seed| {
+                .map(|id| {
                     let meta = meta.clone();
-                    let id = seed.id;
                     tokio::spawn(guarded(async move {
                         with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await
                     }))
@@ -1464,10 +1468,13 @@ impl Controller {
         let batches: Vec<Vec<Track>> = answers.into_iter().filter_map(Result::ok).collect();
         let context = self.queue.context_keys();
         let blocked = self.store.blocked_recommendations().unwrap_or_default();
-        let recent = self
-            .store
-            .played_since(now_unix() - RECENT_WINDOW_SECS)
-            .unwrap_or_default();
+        let since = now_unix() - RECENT_WINDOW_SECS;
+        let recent = if self.private_session {
+            self.rec_private_recent.retain(|_, played| *played >= since);
+            self.rec_private_recent.keys().cloned().collect()
+        } else {
+            self.store.played_since(since).unwrap_or_default()
+        };
         let hidden: HashSet<String> = self
             .store
             .hidden_artists()
@@ -1478,15 +1485,17 @@ impl Controller {
         if self.rec_seen.len() > REC_SEEN_MAX {
             self.rec_seen.clear();
         }
-        let mut fresh = filter_recommendations(
-            batches,
-            &[&context, &blocked, &recent],
-            &hidden,
-            &mut self.rec_seen,
-        );
+        let (playlist, _) = self.queue.smart_context();
         let room = POOL_MAX.saturating_sub(self.rec_pool.len());
-        fresh.truncate(room);
+        let fresh = select_recommendations(
+            &playlist,
+            &batches,
+            &[&context, &blocked, &recent, &self.rec_seen],
+            &hidden,
+            room,
+        );
         let got = !fresh.is_empty();
+        self.rec_seen.extend(fresh.iter().map(track_key));
         self.rec_pool.extend(fresh);
         if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
             self.queue_mutated();
@@ -1949,6 +1958,10 @@ impl Controller {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
+        if self.private_session && self.preview.is_none() {
+            self.rec_private_recent
+                .insert(track_key(&track), now_unix());
+        }
         self.paused_resolve = false;
         self.pending_play = false;
         // Normally already flushed with a precise reason by the caller.

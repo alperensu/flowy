@@ -1,21 +1,31 @@
 //! Smart shuffle ("Akıllı karıştırma"), a shuffle mode: which recommended tracks may enter the
 //! queue, which seeds ask for them and what the player bar cycle looks like.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use flowy_plugin_api::Track;
 use flowy_store::hidden_artist_key;
 
 use crate::queue::track_key;
 
-/// Seeds asked per batch (context tracks plus taste seeds).
+/// Seeds asked per batch from the playing context.
 pub const SEEDS_PER_BATCH: usize = 4;
-/// At most this many seeds come from the playing context; the rest are taste seeds.
-const CONTEXT_SEEDS: usize = 2;
 /// A new batch is fetched when fewer recommendations than this wait unplaced.
 pub const POOL_LOW: usize = 3;
 /// The pool never grows beyond this (older leftovers stay out).
 pub const POOL_MAX: usize = 30;
+
+const RADIO_HEAD: usize = 10;
+const RADIO_LIMIT: usize = 25;
+const CONSENSUS_WEIGHT: i32 = 3;
+const PLAYLIST_ARTIST_WEIGHT: i32 = 2;
+const HEAD_WEIGHT: i32 = 3;
+const TAIL_WEIGHT: i32 = 1;
+const CLUSTERED_ARTIST_PENALTY: i32 = 5;
+const MIXED_ARTIST_PENALTY: i32 = 2;
+const MIN_SCORE: i32 = 3;
+/// Two suggestions sharing an artist must be at least this far apart in play order.
+pub(crate) const ARTIST_SPACING: usize = 10;
 
 /// The player bar shuffle button: off, plain shuffle, smart shuffle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -113,70 +123,171 @@ pub fn smart_status(
     }
 }
 
-/// Seeds for one recommendation batch: the most recent context tracks first (at most
-/// [`CONTEXT_SEEDS`]), then the user's taste: a liked track and a frequently played one, both
-/// rotating with `round` so successive batches ask about different tracks. Distinct keys only,
-/// at most `n`.
-pub fn pick_seeds(
-    context: &[Track],
-    liked: &[Track],
-    history: &[Track],
+/// Anchor the batch near the current track, then take one rotating sample per equal
+/// section of the original playlist order. Each distinct track can seed a radio once.
+pub(crate) fn pick_seeds<'a>(
+    context: &[&'a Track],
+    current: usize,
     round: usize,
     n: usize,
-) -> Vec<Track> {
-    let mut out: Vec<Track> = Vec::new();
-    let mut keys: HashSet<String> = HashSet::new();
-    let mut push = |t: &Track, out: &mut Vec<Track>| {
-        if out.len() < n && keys.insert(track_key(t)) {
-            out.push(t.clone());
-        }
-    };
-    for t in context.iter().take(CONTEXT_SEEDS) {
-        push(t, &mut out);
+) -> Vec<&'a Track> {
+    let len = context.len();
+    let n = n.min(len);
+    if n == 0 {
+        return Vec::new();
     }
-    if !liked.is_empty() {
-        // Walk from the rotating start until one new seed is taken.
-        for k in 0..liked.len() {
-            let before = out.len();
-            push(&liked[(round + k) % liked.len()], &mut out);
-            if out.len() > before {
-                break;
+    let current = current.min(len - 1);
+    let mut seeds = Vec::with_capacity(n);
+    let mut keys = HashSet::new();
+    let mut take = |index, seeds: &mut Vec<&'a Track>| {
+        let track = context[index];
+        keys.insert(track_key(track)).then(|| seeds.push(track))
+    };
+    take(current, &mut seeds);
+    if n >= 3 {
+        // Alternate sides and rotate between nearby offsets 1 and 2.
+        let distance = 1 + round / 2 % 2;
+        let left = current.checked_sub(distance);
+        let right = Some(current + distance).filter(|&i| i < len);
+        let nearby = if round.is_multiple_of(2) {
+            [right, left]
+        } else {
+            [left, right]
+        };
+        nearby
+            .into_iter()
+            .flatten()
+            .find_map(|i| take(i, &mut seeds));
+    }
+    let sections = n - seeds.len();
+    for section in 0..sections {
+        let start = len * section / sections;
+        let end = len * (section + 1) / sections;
+        let width = end - start;
+        let offset = start + (width / 2 + round % width) % width;
+        (offset..end)
+            .chain(start..offset)
+            .find_map(|i| take(i, &mut seeds));
+    }
+    // Fill gaps when duplicates made a section unable to contribute.
+    for i in 0..len {
+        if seeds.len() == n {
+            break;
+        }
+        take(i, &mut seeds);
+    }
+    seeds
+}
+
+/// Both forms allow matching an artist when only some tracks carry the provider ID.
+pub(crate) fn artist_keys(track: &Track) -> impl Iterator<Item = String> + '_ {
+    track.artists.iter().flat_map(|artist| {
+        [
+            artist
+                .id
+                .as_deref()
+                .and_then(|id| hidden_artist_key(Some(id), "")),
+            hidden_artist_key(None, &artist.name),
+        ]
+        .into_iter()
+        .flatten()
+    })
+}
+
+/// Mean pairwise Jaccard overlap among the artist sets in the radio heads. Ignore
+/// empty sets since a missing radio result is not evidence of an eclectic playlist.
+fn outside_artist_penalty(radios: &[Vec<Track>]) -> i32 {
+    let heads: Vec<HashSet<String>> = radios
+        .iter()
+        .map(|radio| {
+            radio
+                .iter()
+                .take(RADIO_HEAD)
+                .flat_map(artist_keys)
+                .collect()
+        })
+        .filter(|artists: &HashSet<_>| !artists.is_empty())
+        .collect();
+    let mut sum = 0.0;
+    let mut pairs = 0;
+    for (i, head) in heads.iter().enumerate() {
+        for other in &heads[..i] {
+            let shared = head.intersection(other).count();
+            sum += shared as f64 / (head.len() + other.len() - shared) as f64;
+            pairs += 1;
+        }
+    }
+    let overlap = sum / f64::from(pairs.max(1));
+    if overlap >= 0.4 {
+        CLUSTERED_ARTIST_PENALTY
+    } else if overlap >= 0.2 {
+        MIXED_ARTIST_PENALTY
+    } else {
+        0
+    }
+}
+
+/// Rank and filter a full batch without IO or changes to the caller's exclusion sets.
+pub(crate) fn select_recommendations(
+    playlist: &[&Track],
+    radios: &[Vec<Track>],
+    excluded: &[&HashSet<String>],
+    hidden: &HashSet<String>,
+    limit: usize,
+) -> Vec<Track> {
+    let playlist_artists: HashSet<String> = playlist.iter().flat_map(|t| artist_keys(t)).collect();
+    let outside_penalty = outside_artist_penalty(radios);
+    let mut by_key = HashMap::new();
+    for radio in radios {
+        let mut radio_keys = HashSet::new();
+        for (position, track) in radio.iter().take(RADIO_LIMIT).enumerate() {
+            let key = track_key(track);
+            if excluded.iter().any(|set| set.contains(&key))
+                || artist_hidden(track, hidden)
+                || !radio_keys.insert(key.clone())
+            {
+                continue;
+            }
+            let candidate = by_key.entry(key).or_insert((track, position, 0));
+            candidate.2 += 1;
+            if position < candidate.1 {
+                candidate.0 = track;
+                candidate.1 = position;
             }
         }
     }
-    for t in frequent_tracks(history, 5)
-        .iter()
-        .cycle()
-        .skip(round)
-        .take(5)
-    {
-        let before = out.len();
-        push(t, &mut out);
-        if out.len() > before {
-            break;
+    let mut ranked = Vec::new();
+    for (key, (track, position, count)) in by_key {
+        let artists: HashSet<String> = artist_keys(track).collect();
+        let artist_weight = if artists.is_disjoint(&playlist_artists) {
+            -outside_penalty
+        } else {
+            PLAYLIST_ARTIST_WEIGHT
+        };
+        let position_weight = if position < RADIO_HEAD {
+            HEAD_WEIGHT
+        } else {
+            TAIL_WEIGHT
+        };
+        let score = (count - 1) * CONSENSUS_WEIGHT + artist_weight + position_weight;
+        if score >= MIN_SCORE && !artists.is_empty() {
+            ranked.push((score, position, key, track, artists));
         }
     }
-    // A thin taste profile leaves room: more context seeds fill it.
-    for t in context.iter().skip(CONTEXT_SEEDS) {
-        push(t, &mut out);
-    }
-    out
-}
-
-/// The `limit` most played tracks of a play history (ties keep the more recent first; the
-/// history is newest first).
-pub fn frequent_tracks(history: &[Track], limit: usize) -> Vec<Track> {
-    let mut counts: Vec<(String, usize, Track)> = Vec::new();
-    for t in history {
-        let key = track_key(t);
-        match counts.iter_mut().find(|(k, _, _)| *k == key) {
-            Some(e) => e.1 += 1,
-            None => counts.push((key, 1, t.clone())),
-        }
-    }
-    // Stable sort: equal counts keep their first-seen (most recent) order.
-    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
-    counts.into_iter().take(limit).map(|(_, _, t)| t).collect()
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut selected_artists = HashSet::new();
+    ranked
+        .into_iter()
+        .filter_map(|(_, _, _, track, artists)| {
+            if artists.is_disjoint(&selected_artists) {
+                selected_artists.extend(artists);
+                Some(track.clone())
+            } else {
+                None
+            }
+        })
+        .take(limit)
+        .collect()
 }
 
 /// Whether one of the track's artists is hidden by the user ("Bunu önerme" for artists on the
@@ -340,31 +451,114 @@ mod tests {
     }
 
     #[test]
-    fn seeds_mix_context_and_taste_and_rotate() {
-        let ctx = [t("c1"), t("c2"), t("c3")];
-        let liked = [t("l1"), t("l2")];
-        let hist = [t("h1"), t("h2"), t("h1"), t("h3")];
-        let ids = |v: Vec<Track>| v.into_iter().map(|x| x.id).collect::<Vec<_>>();
-        let first = ids(pick_seeds(&ctx, &liked, &hist, 0, 4));
-        assert_eq!(first, ["c1", "c2", "l1", "h1"]);
-        let second = ids(pick_seeds(&ctx, &liked, &hist, 1, 4));
-        assert_eq!(second, ["c1", "c2", "l2", "h2"]);
-        // No taste data: the context fills the room; with nothing at all there is no seed.
-        assert_eq!(ids(pick_seeds(&ctx, &[], &[], 0, 4)), ["c1", "c2", "c3"]);
-        assert!(pick_seeds(&[], &[], &[], 0, 4).is_empty());
-        // A liked track already in the context is not asked twice.
-        let dup = ids(pick_seeds(&[t("l1")], &[t("l1")], &[], 0, 4));
-        assert_eq!(dup, ["l1"]);
+    fn seeds_anchor_locally_and_rotate_across_the_playlist() {
+        let tracks: Vec<_> = (0..20).map(|i| t(&i.to_string())).collect();
+        let context: Vec<_> = tracks.iter().collect();
+        let ids = |round| {
+            pick_seeds(&context, 8, round, 4)
+                .into_iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(0), ["8", "9", "5", "15"]);
+        assert_eq!(ids(1), ["8", "7", "6", "16"]);
+        assert_eq!((0..10).flat_map(ids).collect::<HashSet<_>>().len(), 20);
+        assert!(pick_seeds(&[], 0, 0, 4).is_empty());
+        assert_eq!(pick_seeds(&[&tracks[0]; 4], 0, 0, 4), [&tracks[0]]);
     }
 
     #[test]
-    fn frequent_tracks_orders_by_count_then_recency() {
-        let hist = [t("a"), t("b"), t("b"), t("c"), t("a"), t("b")];
-        let ids: Vec<String> = frequent_tracks(&hist, 2)
-            .into_iter()
-            .map(|x| x.id)
-            .collect();
-        assert_eq!(ids, ["b", "a"]);
+    fn clustered_radios_reject_an_unrelated_head_item() {
+        let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
+        let radios = [
+            vec![
+                tk("outlier", None, "X"),
+                t("a1"),
+                tk("b1", None, "B"),
+                tk("c1", None, "C"),
+            ],
+            vec![t("a2"), tk("b2", None, "B"), tk("c2", None, "C")],
+            vec![t("a3"), tk("b3", None, "B"), tk("c3", None, "C")],
+        ];
+        let refs: Vec<_> = playlist.iter().collect();
+        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["a2", "b2", "c2"]);
+    }
+
+    #[test]
+    fn consensus_counts_each_radio_once_and_beats_a_head_item() {
+        let head = t("head");
+        let filler = vec![head.clone(); RADIO_HEAD];
+        let mut first = filler.clone();
+        first.extend([t("shared"), t("shared")]);
+        let mut second = filler;
+        second.fill(t("filler"));
+        second.push(t("shared"));
+        let excluded = set(&["filler"]);
+        let playlist = [t("playlist")];
+        let refs: Vec<_> = playlist.iter().collect();
+        let pick = |radios: &[Vec<Track>]| {
+            select_recommendations(&refs, radios, &[&excluded], &HashSet::new(), 10)
+                .into_iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pick(&[first.clone()]), ["head"]);
+        assert_eq!(pick(&[first, second]), ["shared"]);
+    }
+
+    #[test]
+    fn diversity_uses_all_credited_artists_and_normalizes_names() {
+        let mut duet = tk("duet", Some("UC-A"), "A");
+        duet.artists.extend(tk("b", None, "B").artists);
+        let radios = [vec![
+            duet,
+            tk("same-id", Some("UC-A"), "Alias"),
+            tk("same-name", None, " b "),
+            tk("other", None, "C"),
+        ]];
+        let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
+        let refs: Vec<_> = playlist.iter().collect();
+        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["duet", "other"]);
+    }
+
+    #[test]
+    fn eclectic_radios_keep_novel_head_items_and_drop_items_beyond_25() {
+        let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
+        let refs: Vec<_> = playlist.iter().collect();
+        let mut first = vec![tk("x", None, "X"); RADIO_LIMIT - 1];
+        first.push(t("last-allowed"));
+        first.push(tk("past-limit", None, "B"));
+        let radios = [first, vec![tk("y", None, "Y")], vec![tk("z", None, "Z")]];
+        let chosen = select_recommendations(&refs, &radios, &[], &HashSet::new(), 10);
+        let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["x", "y", "z", "last-allowed"]);
+    }
+
+    #[test]
+    fn rejected_tracks_stay_out_even_with_consensus_in_later_batches() {
+        let playlist = [t("a"), tk("b", None, "B")];
+        let refs: Vec<_> = playlist.iter().collect();
+        let blocked = set(&["rejected"]);
+        let excluded = set(&["a", "recent", "seen"]);
+        let hidden = HashSet::from([hidden_artist_key(None, "Hidden").unwrap()]);
+        let radio = vec![
+            t("rejected"),
+            t("a"),
+            t("recent"),
+            t("seen"),
+            tk("hidden", None, "Hidden"),
+            tk("good", None, "B"),
+        ];
+        for radios in [vec![radio.clone()], vec![radio.clone(), radio]] {
+            let chosen =
+                select_recommendations(&refs, &radios, &[&blocked, &excluded], &hidden, 10);
+            let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
+            assert_eq!(ids, ["good"]);
+        }
     }
 
     #[test]

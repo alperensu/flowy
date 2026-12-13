@@ -1802,9 +1802,8 @@ fn smart_shuffle_recommends_from_the_radio_without_playlist_tracks_or_duplicates
         .filter(|(_, f)| **f)
         .map(|(t, _)| t.id.as_str())
         .collect();
-    // The seed is the playing track "a": its radio brings "a" (in the playlist, so left out)
-    // and two more.
-    assert_eq!(recs, ["a-r1", "a-r2"]);
+    // The fake radios share one artist, so only the highest-ranked candidate is placed.
+    assert_eq!(recs, ["a-r1"]);
     assert!(flags[2], "{flags:?}");
     assert!(
         !tracks
@@ -1894,9 +1893,8 @@ fn recently_played_tracks_are_not_recommended() {
         .map(|(t, _)| t.id.as_str())
         .collect();
     assert!(!recs.contains(&"a-r1"), "{recs:?}");
-    assert!(recs.contains(&"a-r2"), "{recs:?}");
-    // The listening history is a taste seed too: the played track's own radio is asked.
-    assert!(recs.contains(&"a-r1-r1"), "{recs:?}");
+    assert_eq!(recs, ["b-r1"]);
+    assert!(!recs.contains(&"a-r1-r1"), "{recs:?}");
 }
 
 #[test]
@@ -1970,11 +1968,12 @@ fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
         "playlist changed",
         |e| matches!(e, CoreEvent::PlaylistChanged { playlist } if *playlist == key),
     );
-    // It stays in the queue but is no longer marked; the other recommendation keeps its mark.
+    // It stays in the queue and only its recommendation mark is removed.
+    let remaining = flags.iter().filter(|&&flag| flag).count() - 1;
     r.wait_event("queue without the mark", |e| {
         matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
             if tracks.iter().zip(recommended).any(|(t, f)| t.id == rec.id && !*f)
-                && recommended.iter().any(|x| *x))
+                && recommended.iter().filter(|&&flag| flag).count() == remaining)
     });
     // Commands are processed in order. The snapshot reply means both accepts have finished.
     let (tx, rx) = crossbeam_channel::bounded(1);
@@ -2337,33 +2336,55 @@ fn taste_store() -> Store {
     store
         .record_play(&track("history-song"), now - 30 * 86_400)
         .unwrap();
+    store.record_play(&track("a-r1"), now - 60).unwrap();
     store
 }
 
 #[test]
-fn a_private_session_sends_no_taste_seeds_to_the_provider() {
+fn private_smart_shuffle_uses_playlist_seeds_and_ignores_global_history() {
     let (r, seeds) = recording_rig(0, taste_store());
     r.handle.send(AppCommand::SetPrivateSession(true));
     r.play_smart("local:1");
-    r.wait_recs();
-    let asked = seeds.lock().unwrap().clone();
-    assert!(!asked.is_empty());
+    let (tracks, recommended, _) = r.wait_recs();
+    let mut asked = seeds.lock().unwrap().clone();
+    asked.sort_unstable();
+    assert_eq!(asked, ["a", "b", "c", "h"]);
     assert!(
-        asked.iter().all(|s| s.len() == 1),
-        "only the context's tracks are seeds: {asked:?}"
+        tracks
+            .iter()
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "a-r1")
     );
 }
 
 #[test]
-fn outside_a_private_session_the_taste_seeds_are_used() {
+fn public_smart_shuffle_uses_only_playlist_seeds_and_excludes_recent_plays() {
     let (r, seeds) = recording_rig(0, taste_store());
     r.play_smart("local:1");
-    r.wait_recs();
-    let asked = seeds.lock().unwrap().clone();
+    let (tracks, recommended, _) = r.wait_recs();
+    let mut asked = seeds.lock().unwrap().clone();
+    asked.sort_unstable();
+    assert_eq!(asked, ["a", "b", "c", "h"]);
     assert!(
-        asked
+        !tracks
             .iter()
-            .any(|s| s == "liked-song" || s == "history-song"),
-        "{asked:?}"
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "a-r1")
+    );
+}
+
+#[test]
+fn a_persistently_rejected_candidate_stays_out_of_a_new_session() {
+    let store = Store::open_in_memory().unwrap();
+    store.block_recommendation("fake", "a-r1").unwrap();
+    let (r, _) = recording_rig(0, store);
+    r.play_smart("local:1");
+    let (tracks, recommended, _) = r.wait_recs();
+    assert!(tracks.iter().all(|t| t.id != "a-r1"));
+    assert!(
+        tracks
+            .iter()
+            .zip(recommended)
+            .any(|(t, rec)| rec && t.id == "b-r1")
     );
 }

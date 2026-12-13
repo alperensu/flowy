@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::track;
+use common::{track, track_by};
 use flowy_core::{Queue, QueueSource, RepeatMode};
 
 fn ids(ts: &[flowy_plugin_api::Track]) -> Vec<String> {
@@ -359,7 +359,9 @@ fn undo_cannot_be_replayed_or_applied_while_the_row_plays() {
 use std::collections::VecDeque;
 
 fn pool(n: usize) -> VecDeque<flowy_plugin_api::Track> {
-    (0..n).map(|i| track(&format!("rec{i}"))).collect()
+    (0..n)
+        .map(|i| track_by(&format!("rec{i}"), &format!("Artist {i}")))
+        .collect()
 }
 
 fn smart_queue(n: usize) -> Queue {
@@ -392,6 +394,26 @@ fn smart_shuffle_inserts_one_recommendation_after_every_three_playlist_tracks() 
     assert_eq!(p.len(), 3);
     // Placing again changes nothing: the slots are taken.
     assert_eq!(q.place_recommendations(&mut p), 0);
+}
+
+#[test]
+fn same_artist_suggestions_stay_ten_tracks_apart_across_batches() {
+    let mut q = smart_queue(25);
+    let mut first = VecDeque::from([track_by("a1", "A")]);
+    assert_eq!(q.place_recommendations(&mut first), 1);
+    for _ in 0..3 {
+        q.next();
+    }
+    assert_eq!(q.current().unwrap().id, "a1");
+    let mut later = VecDeque::from([track_by("a2", "a"), track_by("b1", "B")]);
+    let mut played = vec![q.current().unwrap().id.clone()];
+    for _ in 0..15 {
+        q.place_recommendations(&mut later);
+        played.push(q.next().unwrap().id);
+    }
+    let a2 = played.iter().position(|id| id == "a2").unwrap();
+    assert!(a2 >= 10, "{played:?}");
+    assert_eq!(played[4], "b1");
 }
 
 #[test]
