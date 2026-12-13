@@ -11,7 +11,7 @@ const SR: u32 = 44_100;
 const SONGS: u64 = 48;
 const FRAME_MS: u64 = 50;
 const BOUNDARY_TOL_MS: u64 = 150;
-const SEED: u64 = 0x5EED_0FA4_C020_26;
+const SEED: u64 = 0x5E_ED_0F_A4_C0_20_26;
 const OFFS: [i64; 7] = [-2, 2, -1, 1, -4, 5, -5];
 
 // ---------------------------------------------------------------- rastgele sayı (splitmix64)
@@ -423,7 +423,7 @@ fn add_tone(
     let sr = SR as f64;
     let i0 = (start_s * sr) as usize;
     let end = (((start_s + len_s + 0.25) * sr) as usize).min(buf.len());
-    for idx in i0..end {
+    for (idx, sample) in buf.iter_mut().enumerate().skip(i0).take(end.saturating_sub(i0)) {
         let t = (idx - i0) as f64 / sr;
         let mut env = (t / attack).min(1.0) * (-decay * t).exp();
         if t > len_s {
@@ -439,7 +439,7 @@ fn add_tone(
         if sat > 0.0 {
             y = (sat * y).tanh() / sat.tanh();
         }
-        buf[idx] += (amp * env * y) as f32;
+        *sample += (amp * env * y) as f32;
     }
 }
 

@@ -163,11 +163,11 @@ export component ConnectionsSection inherits VerticalLayout {
     }
     if SettingsState.shown("conn-discord-together", 10) && ConnectionsState.discord-available && ConnectionsState.discord-on: listen_together_setting := Row {
         sid: "conn-discord-together";
-        eyebrow: SettingsState.searching ? "Bağlantılar" : "";
-        label: "Discord'da birlikte dinlemeye izin ver";
-        hint: "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır.";
+        eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
+        label: @tr("Discord'da birlikte dinlemeye izin ver");
+        hint: @tr("Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır.");
         Toggle {
-            label: "Discord'da birlikte dinlemeye izin ver";
+            label: @tr("Discord'da birlikte dinlemeye izin ver");
             on: ConnectionsState.discord-listen-together;
             toggled(v) => { ConnectionsState.set-discord-listen-together(v); }
         }

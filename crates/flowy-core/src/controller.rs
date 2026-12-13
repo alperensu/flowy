@@ -966,7 +966,7 @@ impl Controller {
             | AppCommand::Preview(t)
                 if self.is_blocked(&t) =>
             {
-                self.toast(t("Bu şarkı çalma engeli listesinde"))
+                self.toast("Bu şarkı çalma engeli listesinde")
             }
             AppCommand::PlayTrack(t) => self.play_single(t, 0, true),
             AppCommand::PlayTrackAt { track, ms, playing } => self.play_single(track, ms, playing),

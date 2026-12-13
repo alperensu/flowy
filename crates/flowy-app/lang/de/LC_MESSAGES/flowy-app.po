@@ -29,9 +29,9 @@ msgstr " · Fehler"
 msgid " · iniyor"
 msgstr " · wird heruntergeladen"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "+0,5 sn"
-msgstr "+0,5 Sek."
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "%75 ile %150 arasında ayarlanır."
+msgstr "Zwischen 75 % und 150 % einstellbar."
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid ", indirildi"
@@ -197,6 +197,10 @@ msgstr "Smart Shuffle"
 msgid "Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)"
 msgstr "Smart Shuffle: fügt Empfehlungen ein. Zum Ausschalten klicken (Strg+S)"
 
+#: crates/flowy-app/ui/components/song_motion.slint
+msgid "Akıllı karıştırma önerisi"
+msgstr "Vorschlag der intelligenten Zufallswiedergabe"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "Der Stream wird automatisch gewählt: bevorzugt AAC (ca. 128 kbit/s), sonst der Stream mit der höchsten Bitrate."
@@ -209,7 +213,7 @@ msgstr "Album"
 msgid "Albüm • {artist}"
 msgstr "Album • {artist}"
 
-#: crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
 msgid "Albüme git"
 msgstr "Zum Album"
 
@@ -253,9 +257,29 @@ msgstr "Anatolischer Rock"
 msgid "Anahtar deposuna erişilemedi; yeniden bağlan"
 msgstr "Zugriff auf den Schlüsselspeicher fehlgeschlagen; bitte erneut verbinden"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Anahtar ve kaydırıcı tutamaklarının hareketi."
+msgstr "Bewegung der Schalter- und Schiebereglergriffe."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Anahtarlar ve kaydırıcılar"
+msgstr "Schalter und Schieberegler"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Anahtarı değiştir"
 msgstr "Schlüssel ändern"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Animasyon hızı"
+msgstr "Animationsgeschwindigkeit"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Animasyon stili"
+msgstr "Animationsstil"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Animasyonlar"
+msgstr "Animationen"
 
 #: crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ara"
@@ -301,6 +325,18 @@ msgstr "Suche läuft…"
 msgid "Arayüzdeki geçişlerin ne kadar canlı olacağı."
 msgstr "Bestimmt, wie stark die Übergänge animiert sind."
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Arka plan canlılığı"
+msgstr "Lebendigkeit des Hintergrunds"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Arka plan renk akışı"
+msgstr "Farbverlauf im Hintergrund"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Arkadaşınla birlikte dinliyorsun"
+msgstr "Du hörst gemeinsam mit einem Freund zu"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Asla"
 msgstr "Nie"
@@ -332,6 +368,14 @@ msgstr "Einstellungen auf Standard zurücksetzen?"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ayarları sıfırla"
 msgstr "Einstellungen zurücksetzen"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Ayarları taşı"
+msgstr "Einstellungen verschieben"
+
+#: crates/flowy-app/ui/app.slint
+msgid "Ayrıl"
+msgstr "Verlassen"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ayrıntılı ayarlar"
@@ -393,6 +437,10 @@ msgstr "Senke hier die Vorverstärkung, um Verzerrungen beim Anheben von Bänder
 msgid "Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır."
 msgstr "Regelt das Gleichgewicht von Bässen, Mitten und Höhen. Im ausgeschalteten Zustand bleibt deine Kurve gespeichert."
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Bayram parıltısı"
+msgstr "Feiertagsglanz"
+
 #: crates/flowy-app/src/system/shell.rs
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Einige globale Tastenkürzel werden bereits von einer anderen App verwendet und konnten nicht registriert werden: {keys}"
@@ -418,6 +466,14 @@ msgstr "Verbunden; laufende Titel werden in Discord angezeigt"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Bağlantı"
 msgstr "Link"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Bağlantı kopyalanamadı"
+msgstr "Link konnte nicht kopiert werden"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Bağlantı kopyalandı"
+msgstr "Link kopiert"
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Bağlantı kurulamadı. Tekrar dene."
@@ -459,6 +515,10 @@ msgstr "Fehlgeschlagene wiederholen"
 msgid "Başka bir sözcük dene: örneğin “saydam”, “önbellek” ya da “geçiş”."
 msgstr "Versuche ein anderes Wort, z. B. „Transparenz“, „Cache“ oder „Übergang“."
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Başka bir çalma listesine ekle"
+msgstr "Zu einer anderen Playlist hinzufügen"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Başlat"
 msgstr "Starten"
@@ -499,6 +559,10 @@ msgstr "Aus deinen Lieblingssongs"
 msgid "Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür."
 msgstr "Künstler und Alben aus deinen Lieblingssongs erscheinen hier zusammen mit deinen angehefteten Einträgen."
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Beğeni"
+msgstr "Gefällt mir"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Beğeni durumu okunamadı"
 msgstr "Like-Status konnte nicht geladen werden"
@@ -514,6 +578,10 @@ msgstr "Like konnte nicht gespeichert werden"
 #: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Beğenilen şarkılar"
 msgstr "Lieblingssongs"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Beğenilen şarkılara eklendi"
+msgstr "Zu Lieblingssongs hinzugefügt"
 
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/src/pages/downloads.rs
 msgid "Beğenilenler"
@@ -571,6 +639,10 @@ msgstr "Aus Lieblingssongs entfernen"
 msgid "Bildirimi kapat"
 msgstr "Benachrichtigung schließen"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Bildirimler"
+msgstr "Benachrichtigungen"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin."
 msgstr "Klicke bei einem Album oder einer Playlist auf „Herunterladen“ oder mache einen Rechtsklick auf einen Titel und wähle „Herunterladen“, um Musik offline zu speichern."
@@ -599,7 +671,7 @@ msgstr "Es können höchstens {limit} Titel auf einmal importiert werden; die er
 msgid "Bir tür ya da sanatçı seç; istersen “Geç” de diyebilirsin"
 msgstr "Wähle ein Genre oder einen Künstler – oder klicke auf „Überspringen“"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/song_motion.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
 msgstr "Wähle einen Titel aus, damit er hier erscheint"
 
@@ -610,6 +682,10 @@ msgstr "Mache einen Rechtsklick auf einen Titel und wähle „Zur Playlist hinzu
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Dinledikçe kendi geçmişin devralır."
 msgstr "Wähle Genres oder Künstler für deine Startseite. Sobald du Musik hörst, übernimmt dein Hörverlauf."
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin."
+msgstr "Gemeinsames Hören ist aus. Du kannst es unter Einstellungen > Verbindungen einschalten."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Bitti"
@@ -651,10 +727,6 @@ msgstr "Dieser Ordner ist leer"
 msgid "Bu listede şarkı yok"
 msgstr "Keine Titel in dieser Playlist"
 
-#: crates/flowy-core/src/controller.rs
-msgid "Bu listeye şarkı eklenemiyor"
-msgstr "Zu dieser Playlist können keine Titel hinzugefügt werden"
-
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Bu listeyi aktar"
 msgstr "Diese Playlist importieren"
@@ -671,6 +743,14 @@ msgstr "Diese Programme zählen immer als Spiele."
 msgid "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir."
 msgstr "Diese Programme zählen selbst im Vollbildmodus nicht als Spiele. Diese Liste hat Vorrang vor allen anderen Regeln."
 
+#: crates/flowy-core/src/controller.rs
+msgid "Bu sanatçı engelli, sıradakine geçildi"
+msgstr "Dieser Künstler ist blockiert, zum nächsten Titel gewechselt"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu sanatçı engelli: radyo başlatılmadı"
+msgstr "Dieser Künstler ist blockiert: Radio nicht gestartet"
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Bu sanatçı için gösterilecek içerik yok."
 msgstr "Für diesen Künstler gibt es keine Inhalte."
@@ -678,6 +758,14 @@ msgstr "Für diesen Künstler gibt es keine Inhalte."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu sanatçılar ana sayfada gösterilmez. Kaldırınca yeniden önerilebilirler."
 msgstr "Diese Künstler werden auf der Startseite ausgeblendet. Wenn du sie entfernst, können sie wieder empfohlen werden."
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Bu sanatçıyı yeniden çal"
+msgstr "Diesen Künstler wieder abspielen"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Bu sanatçıyı çalma"
+msgstr "Diesen Künstler nicht abspielen"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Bu sayfa yüklenemedi. Bağlantını kontrol edip yeniden dene."
@@ -694,6 +782,22 @@ msgstr "Diese Version von Flowy enthält keine eigene Discord-Anwendung. Gib unt
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene."
 msgstr "Daher wird Software-Rendering verwendet. Wenn du den Grafiktreiber aktualisiert hast, versuche es erneut."
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu öneri bir daha gösterilmeyecek"
+msgstr "Dieser Vorschlag wird nicht mehr angezeigt"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu öneri bu gizli oturumda gösterilmeyecek"
+msgstr "Dieser Vorschlag wird in dieser privaten Sitzung nicht angezeigt"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkı çalma engeli listesinde"
+msgstr "Dieser Titel steht auf der Wiedergabe-Sperrliste"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Bu şarkı çalma engeli listesinde; sıradakine geçildi"
+msgstr "Dieser Titel steht auf der Wiedergabe-Sperrliste; zum nächsten Titel gewechselt"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı çalınamadı, sıradakine geçiliyor"
@@ -714,14 +818,6 @@ msgstr "Nicht gefunden"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr "Nicht gefunden: auf YouTube Music nicht verfügbar"
-
-#: crates/flowy-core/src/controller.rs
-msgid "Bunu bir daha önermeyeceğiz"
-msgstr "Das wird nicht mehr empfohlen"
-
-#: crates/flowy-app/ui/pages/queue_panel.slint
-msgid "Bunu önerme"
-msgstr "Nicht empfehlen"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -746,6 +842,10 @@ msgstr "Groß · 1 GB"
 #: crates/flowy-app/ui/shell/titlebar.slint
 msgid "Büyüt"
 msgstr "Maximieren"
+
+#: crates/flowy-app/src/listen_together/live.rs
+msgid "Canlı eşitleme"
+msgstr "Live-Synchronisierung"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
@@ -807,7 +907,7 @@ msgstr "Ausgewogen"
 msgid "Devam et"
 msgstr "Fortsetzen"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/src/prefs.rs
 msgid "Dil"
 msgstr "Sprache"
 
@@ -875,9 +975,17 @@ msgstr "Discord-Status"
 msgid "Discord etkinliği, ListenBrainz ve Last.fm."
 msgstr "Discord-Aktivität, ListenBrainz und Last.fm."
 
+#: crates/flowy-app/src/listen_together/live.rs
+msgid "Discord ile eşitlendi — duraklatma ve atlama karşıya gitmez"
+msgstr "Mit Discord synchronisiert — Pausieren und Überspringen wirken nicht auf die andere Seite"
+
 #: crates/flowy-app/src/connections.rs
 msgid "Discord uygulama kimliği kaydedildi"
 msgstr "Discord-Anwendungs-ID gespeichert"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Discord'da birlikte dinlemeye izin ver"
+msgstr "Gemeinsames Hören auf Discord erlauben"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Discord'da dinlediğimi göster"
@@ -930,6 +1038,10 @@ msgstr "Pausiert"
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Duraklatınca da göster"
 msgstr "Auch bei Pause anzeigen"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Düğmeler"
+msgstr "Schaltflächen"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "EP"
@@ -1083,10 +1195,6 @@ msgstr "Flowy"
 msgid "Flowy "
 msgstr "Flowy "
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Flowy arayüzünün dili."
-msgstr "Die Anzeigesprache von Flowy."
-
 #: crates/flowy-app/src/system/shell.rs
 msgid "Flowy arka planda çalışıyor"
 msgstr "Flowy läuft im Hintergrund"
@@ -1155,6 +1263,10 @@ msgstr "Erweitert"
 msgid "Gelişmiş: kendi Discord uygulama kimliğin"
 msgstr "Erweitert: eigene Discord-Anwendungs-ID"
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Genel medya kısayolları"
+msgstr "Globale Medien-Tastenkürzel"
+
 #: crates/flowy-app/ui/shell/titlebar.slint
 msgid "Geri"
 msgstr "Zurück"
@@ -1166,6 +1278,10 @@ msgstr "Zurück (Alt+←)"
 #: crates/flowy-app/ui/components/toast.slint
 msgid "Geri al"
 msgstr "Rückgängig"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Geri alınamadı"
+msgstr "Konnte nicht rückgängig gemacht werden"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Geri bildirim"
@@ -1274,6 +1390,10 @@ msgstr "Private Sitzung (keine Übertragung)"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Gizli oturum açık: dinlediklerin geçmişe yazılmaz"
 msgstr "Private Sitzung an: Wiedergaben werden nicht im Verlauf gespeichert"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Gizli oturum açıkken birlikte dinleme kullanılamaz."
+msgstr "Gemeinsames Hören ist in einer privaten Sitzung nicht verfügbar."
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Gizli oturum kapandı"
@@ -1404,8 +1524,8 @@ msgid "Hafif mod"
 msgstr "Sparmodus"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Hafif modda görsel efektler kapalıdır."
-msgstr "Im Sparmodus sind visuelle Effekte aus."
+msgid "Hafif modda geçişler Sade düzeyi aşmaz."
+msgstr "Im leichten Modus überschreiten Übergänge nicht die Stufe Schlicht."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hafif modda kullanılmaz."
@@ -1556,12 +1676,28 @@ msgid "Hızlı aramayı aç veya kapat"
 msgstr "Schnellsuche öffnen oder schließen"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Jöle (varsayılan)"
+msgstr "Gelee (Standard)"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir."
+msgstr "Gelee, schlicht oder aus. Windows- und Leistungseinstellungen können die Bewegung einschränken."
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Kademeli liste girişi"
+msgstr "Gestaffeltes Einblenden der Liste"
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Kalan: "
 msgstr "Verbleibend: "
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Kalanları Spotify’dan kopyala"
 msgstr "Rest aus Spotify kopieren"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kalbin büyümesi ve yalpalaması."
+msgstr "Das Wachsen und Wackeln des Herzens."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kaldır"
@@ -1586,6 +1722,18 @@ msgstr "Datenträger- und Arbeitsspeicher für Coverbilder."
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kapak köşeleri"
 msgstr "Cover-Ecken"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapak ve arka plan müziğin şiddetiyle atar."
+msgstr "Cover und Hintergrund pulsieren mit der Stärke der Musik."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapak, şarkı adı ve sanatçı değişirken."
+msgstr "Wenn sich Cover, Titel und Künstler ändern."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapaklar arasında arka plan ışığı ve renkleri yumuşakça değişir."
+msgstr "Hintergrundlicht und Farben wechseln sanft zwischen den Covern."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar."
@@ -1623,6 +1771,10 @@ msgstr "Schließen"
 msgid "Kapatınca kur"
 msgstr "Beim Beenden installieren"
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Kapatınca tepsiye küçült"
+msgstr "Beim Schließen in den Infobereich minimieren"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Beim Neustart werden der zuletzt gespielte Titel und die Warteschlange pausiert wiederhergestellt."
@@ -1646,6 +1798,18 @@ msgstr "Kapodaster einen Bund tiefer"
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Kapoyu bir perde yukarı"
 msgstr "Kapodaster einen Bund höher"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kar"
+msgstr "Schnee"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kart, hedef vurgusu ve açılan bırakma aralığı."
+msgstr "Karte, Zielhervorhebung und die sich öffnende Ablagezone."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kartlar"
+msgstr "Karten"
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Karıştır"
@@ -1683,7 +1847,7 @@ msgstr "Shuffle-Modus umschalten (Aus, Shuffle, Smart)"
 msgid "Kaydediliyor…"
 msgstr "Wird gespeichert…"
 
-#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kaydet"
 msgstr "Speichern"
 
@@ -1699,13 +1863,21 @@ msgstr "Quelltitel"
 msgid "Kayıtlı Discord uygulama kimliği geçersiz. Aşağıdaki Gelişmiş bölümünden düzelt ya da boşalt."
 msgstr "Die gespeicherte Discord-Anwendungs-ID ist ungültig. Korrigiere oder lösche sie unten unter „Erweitert“."
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kenar çubuğu"
+msgstr "Seitenleiste"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kenar çubuğu ve çalar çubuğunda buzlu cam."
 msgstr "Milchglaseffekt für Seitenleiste und Playerleiste."
 
-#: crates/flowy-app/ui/pages/album.slint
-msgid "Kenar çubuğuna sabitle"
-msgstr "An Seitenleiste anheften"
+#: crates/flowy-app/src/prefs.rs
+msgid "Kenar çubuğunda son ve sık dinlenen sanatçıları göster"
+msgstr "Zuletzt und häufig gehörte Künstler in der Seitenleiste anzeigen"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kenar çubuğunun açılıp daralması."
+msgstr "Das Öffnen und Einklappen der Seitenleiste."
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kendi Discord uygulama kimliğin"
@@ -1743,6 +1915,10 @@ msgstr "Mediathek wird geladen…"
 msgid "Kitaplıktan aktar"
 msgstr "Aus Mediathek importieren"
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Kitaplıktan kaldır"
+msgstr "Aus der Bibliothek entfernen"
+
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığın"
 msgstr "Deine Mediathek"
@@ -1755,7 +1931,7 @@ msgstr "Klassik"
 msgid "Klasör"
 msgstr "Ordner"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasör dışına"
 msgstr "Aus Ordner heraus"
 
@@ -1765,7 +1941,7 @@ msgid_plural "Klasör · {n} liste"
 msgstr[0] "Ordner · {n} Playlist"
 msgstr[1] "Ordner · {n} Playlists"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "In Ordner verschieben"
 
@@ -1829,6 +2005,10 @@ msgstr "Warteschlange"
 msgid "Kuyruk değişti, tekrar dene"
 msgstr "Warteschlange hat sich geändert, bitte erneut versuchen"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kuyruk ve sözler panellerinin açılması."
+msgstr "Das Öffnen der Warteschlangen- und Liedtext-Panels."
+
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Kuyruktan kaldır"
 msgstr "Aus Warteschlange entfernen"
@@ -1856,6 +2036,10 @@ msgstr "Minimieren"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
 msgstr "Füge stattdessen den vollständigen open.spotify.com-Link ein"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kısa bildirimlerin ekrana gelişi."
+msgstr "Wie kurze Benachrichtigungen auf dem Bildschirm erscheinen."
 
 #: crates/flowy-app/ui/app.slint
 msgid "Kısayolları aç veya kapat"
@@ -1909,6 +2093,14 @@ msgstr "Playlist-Name"
 msgid "Liste aktar"
 msgstr "Playlist importieren"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Liste bilgisi okunamadı"
+msgstr "Playlist-Informationen konnten nicht gelesen werden"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Liste bitince benzer şarkılarla devam et"
+msgstr "Nach dem Listenende mit ähnlichen Titeln weitermachen"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Liste bulunamadı ya da herkese açık değil. Bağlantıyı ve listenin gizlilik ayarını kontrol et."
 msgstr "Playlist nicht gefunden oder nicht öffentlich. Prüfe den Link und die Datenschutzeinstellungen der Playlist."
@@ -1916,6 +2108,10 @@ msgstr "Playlist nicht gefunden oder nicht öffentlich. Prüfe den Link und die 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste değişti, yeniden sürükle"
 msgstr "Playlist hat sich geändert, bitte erneut ziehen"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Liste girişleri"
+msgstr "Listeneinblendungen"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Liste kendine eklenemez"
@@ -1941,7 +2137,7 @@ msgstr "Playlist konnte nicht erstellt werden"
 msgid "Liste oluşturulamadı; tekrar dene."
 msgstr "Playlist konnte nicht erstellt werden; versuche es erneut."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Liste silinsin mi?"
 msgstr "Playlist löschen?"
 
@@ -1965,7 +2161,7 @@ msgstr "Playlist-Reihenfolge konnte nicht rückgängig gemacht werden"
 msgid "Liste sırası kaydedilemedi"
 msgstr "Playlist-Reihenfolge konnte nicht gespeichert werden"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "Playlist konnte nicht verschoben werden"
 
@@ -2039,10 +2235,6 @@ msgstr "Zur Playlist hinzufügen"
 msgid "Listeye ekle: "
 msgstr "Zur Playlist hinzufügen: "
 
-#: crates/flowy-core/src/controller.rs
-msgid "Listeye eklendi"
-msgstr "Zur Playlist hinzugefügt"
-
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-core/src/controller.rs
 msgid "Listeye eklenemedi"
 msgstr "Konnte nicht zur Playlist hinzugefügt werden"
@@ -2059,13 +2251,21 @@ msgstr "Playlist erstellen"
 msgid "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin."
 msgstr "Du kannst ihn vor oder nach dem Erstellen der Playlist ändern."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Listeyi yeniden adlandır"
 msgstr "Playlist umbenennen"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Lo-fi"
 msgstr "Lo-fi"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Menüler ve pencereler"
+msgstr "Menüs und Fenster"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Menülerin ve iletişim kutularının açılışı ve kapanışı."
+msgstr "Das Öffnen und Schließen von Menüs und Dialogen."
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Metal"
@@ -2075,6 +2275,14 @@ msgstr "Metal"
 msgid "Mica"
 msgstr "Mica"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Millî bayramlarda kenar çubuğu logosunda parıltı."
+msgstr "Ein Glanz auf dem Seitenleisten-Logo an Nationalfeiertagen."
+
+#: crates/flowy-app/src/system/shell.rs
+msgid "Mini oynatıcı"
+msgstr "Mini-Player"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "Musikdienst konnte nicht gestartet werden. Prüfe deine Internetverbindung und versuche es erneut."
@@ -2083,7 +2291,7 @@ msgstr "Musikdienst konnte nicht gestartet werden. Prüfe deine Internetverbindu
 msgid "Müzik servisi henüz hazır değil"
 msgstr "Musikdienst ist noch nicht bereit"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Müzik servisine bağlanılamadı"
 msgstr "Verbindung zum Musikdienst fehlgeschlagen"
 
@@ -2115,9 +2323,13 @@ msgstr "Fokussierten Eintrag in der Warteschlange verschieben"
 msgid "Odaktaki öğenin menüsünü aç"
 msgstr "Menü für das fokussierte Element öffnen"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Oluştur"
 msgstr "Erstellen"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Oluştur ve taşı"
+msgstr "Erstellen und verschieben"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Oluşturulma"
@@ -2136,8 +2348,8 @@ msgid "OpenGL bu bilgisayarda açılamamıştı"
 msgstr "OpenGL konnte auf diesem Computer nicht gestartet werden"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda görsel efektler kapalıdır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur."
-msgstr "OpenGL nutzt die Grafikkarte. Der Sparmodus verzichtet auf die GPU, verbraucht weniger Speicher und deaktiviert visuelle Effekte. Flowy startet sofort neu; der aktuelle Titel und die Warteschlange bleiben erhalten."
+msgid "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda geçişler Sade düzeyi aşmaz. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur."
+msgstr "Verwendet die Grafikkarte über OpenGL. Der leichte Modus verwendet die Grafikkarte nicht und benötigt weniger Speicher. Im leichten Modus überschreiten Übergänge nicht die Stufe Schlicht. Bei einer Änderung startet Flowy sofort neu; der laufende Titel und die Warteschlange bleiben erhalten."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur."
@@ -2223,10 +2435,6 @@ msgstr "Spielmodus: Während ein Spiel läuft, verbraucht Flowy minimale Ressour
 msgid "Oyun modunda akor analizi yapılmaz"
 msgstr "Im Spielmodus ist die Akkordanalyse pausiert"
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n"
-msgstr "Während eines Spiels pausieren Downloads und Hintergrundaufgaben, Speicher wird freigegeben und Flowy läuft mit niedriger Priorität; im Hintergrund stoppen auch Animationen. Musik, Medientasten und das Infobereich-Symbol funktionieren weiterhin.\n"
-
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oyun sırasında indirmeleri duraklat"
 msgstr "Downloads während Spielen pausieren"
@@ -2238,6 +2446,10 @@ msgstr "Akkorde werden analysiert, sobald du das Spiel beendest oder zu Flowy zu
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Oyunu seç"
 msgstr "Spiel auswählen"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Paneller"
+msgstr "Panels"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pano dinleniyor. Spotify’da aynı listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas."
@@ -2254,6 +2466,14 @@ msgstr "Zwischenablage wird überwacht. Du kannst jetzt Spotify-Titellinks kopie
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pano’dan yapıştır"
 msgstr "Aus Zwischenablage einfügen"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Paylaş"
+msgstr "Teilen"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
+msgstr "Bei aktiver Freigabe werden nur der laufende Titel und die Wiedergabeposition geteilt."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır."
@@ -2355,11 +2575,15 @@ msgstr "Farbe "
 msgid "Renk, saydamlık, yazı ve yoğunluk."
 msgstr "Farbe, Transparenz, Schriftgröße und Anzeigedichte."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Ritim nabzı"
+msgstr "Rhythmus-Puls"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Sabitle"
 msgstr "Anheften"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sabitleme kaldırıldı"
 msgstr "Anheftung entfernt"
 
@@ -2367,11 +2591,11 @@ msgstr "Anheftung entfernt"
 msgid "Sabitleme kaydedilemedi"
 msgstr "Anheftung konnte nicht gespeichert werden"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Sabitlemeyi kaldır"
 msgstr "Loslösen"
 
-#: crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Sabitlendi"
 msgstr "Angeheftet"
 
@@ -2405,6 +2629,10 @@ msgstr "Künstler"
 msgid "Sanatçı ara"
 msgstr "Künstler suchen"
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Sanatçı engellenemedi"
+msgstr "Künstler konnte nicht blockiert werden"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Sanatçı gizlenemedi"
 msgstr "Künstler konnte nicht ausgeblendet werden"
@@ -2413,7 +2641,11 @@ msgstr "Künstler konnte nicht ausgeblendet werden"
 msgid "Sanatçı radyosu"
 msgstr "Künstler-Radio"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Sanatçı radyosu başlatılamadı"
+msgstr "Künstlerradio konnte nicht gestartet werden"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sanatçı radyosu hazırlanıyor"
 msgstr "Künstler-Radio wird vorbereitet"
 
@@ -2437,13 +2669,37 @@ msgstr "Zum Künstler"
 msgid "Sanatçıya git: "
 msgstr "Zum Künstler: "
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Sanatçıyı sabitle"
+msgstr "Künstler anheften"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Satırlar ve kartlar kısa aralıklarla yükselerek belirir."
+msgstr "Zeilen und Karten erscheinen in kurzen Abständen mit einer Aufwärtsbewegung."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Saydamlık efektleri"
 msgstr "Transparenzeffekte"
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Sayfa geçişi stili"
+msgstr "Seitenübergangsstil"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sayfa geçişleri"
+msgstr "Seitenübergänge"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sayfalar ve sekmeler arasındaki geçiş."
+msgstr "Übergänge zwischen Seiten und Reitern."
+
 #: crates/flowy-app/src/pages/detail.rs
 msgid "Senin dinlemen · son 30 gün"
 msgstr "Deine Wiedergaben · letzte 30 Tage"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Senkron vurgu animasyonu"
+msgstr "Synchronisierte Hervorhebungsanimation"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
@@ -2476,6 +2732,14 @@ msgstr "Audioqualität"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar."
 msgstr "Um wie viel die Pfeiltasten die Lautstärke ändern, wenn der Regler fokussiert ist."
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Ses önbelleği boyutu"
+msgstr "Audio-Cache-Größe"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Ses önbelleğini temizle"
+msgstr "Audio-Cache leeren"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Sesi artır / azalt"
@@ -2513,6 +2777,10 @@ msgstr "Ausgewählt"
 msgid "Seçilenleri Flowy'e aktar"
 msgstr "Auswahl in Flowy importieren"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçili ses aygıtı açılamadı; Windows varsayılan çıkışı kullanılıyor"
+msgstr "Das gewählte Audiogerät konnte nicht geöffnet werden; die Windows-Standardausgabe wird verwendet"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçilmedi"
 msgstr "Nicht ausgewählt"
@@ -2529,7 +2797,7 @@ msgstr "Keine Künstler für deine Auswahl gefunden. Prüfe deine Internetverbin
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 msgstr "Deine Auswahl wird zur Playlist „{0}“ hinzugefügt; bereits vorhandene Titel werden übersprungen."
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sil"
 msgstr "Löschen"
 
@@ -2549,9 +2817,9 @@ msgstr "Single"
 msgid "Single'lar"
 msgstr "Singles"
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Sistem dili (otomatik)"
-msgstr "Systemsprache (automatisch)"
+#: crates/flowy-app/src/prefs.rs
+msgid "Sistem"
+msgstr "System"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Son"
@@ -2625,9 +2893,9 @@ msgstr "Spotify-Playlist konnte nicht geladen werden; versuche es gleich noch ei
 msgid "Spotify sınırı"
 msgstr "Spotify-Limit"
 
-#: crates/flowy-app/ui/pages/import.slint
-msgid "Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları"
-msgstr "Spotify- oder YouTube-Playlist-Link oder Spotify-Titellinks"
+#: crates/flowy-app/src/pages/import.rs
+msgid "Spotify veri dosyası"
+msgstr "Spotify-Datendatei"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı."
@@ -2669,6 +2937,10 @@ msgstr "Aus Spotify importiert — {date}"
 msgid "Söz paneli ve akor gösterimi."
 msgstr "Liedtext-Anzeige und Akkorde."
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Söz vurgusu"
+msgstr "Liedtext-Hervorhebung"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Söz zamanlaması kaydedilemedi"
 msgstr "Liedtext-Timing konnte nicht gespeichert werden"
@@ -2685,6 +2957,10 @@ msgstr "Liedtexte werden über LRCLIB gesucht; für diesen Titel gibt es keinen 
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."
 msgstr "Fügt im Liedtext-Panel den Tab „Instrument“ hinzu: Akkorde werden aus dem Audio erkannt und laufen synchron zur Wiedergabe mit. Nur Titel im Cache oder Downloads werden analysiert; automatische Ergebnisse können Fehler enthalten."
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Sözler varsayılan açık"
+msgstr "Liedtexte standardmäßig an"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Sözler yükleniyor…"
 msgstr "Liedtexte werden geladen…"
@@ -2693,13 +2969,9 @@ msgstr "Liedtexte werden geladen…"
 msgid "Sözler: LRCLib"
 msgstr "Liedtexte: LRCLIB"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözleri yarım saniye geciktir"
-msgstr "Liedtext um eine halbe Sekunde verzögern"
-
-#: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözleri yarım saniye öne al"
-msgstr "Liedtext um eine halbe Sekunde vorziehen"
+#: crates/flowy-app/src/prefs.rs
+msgid "Sözlerin yazı boyutu"
+msgstr "Schriftgröße der Liedtexte"
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Süre"
@@ -2712,6 +2984,10 @@ msgstr "Die Wiedergabe pausiert, sobald die Zeit abgelaufen ist."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır."
 msgstr "Laufende Downloads kehren in die Warteschlange zurück und laufen nach dem Spiel weiter. Von dir pausierte Downloads bleiben pausiert."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Sürükleme kartı"
+msgstr "Ziehkarte"
 
 #: crates/flowy-app/src/update.rs
 msgid "Sürüm bilgisi okunamadı; daha sonra yeniden denenecek."
@@ -2749,6 +3025,10 @@ msgstr "Im kompakten Modus sind die Zeilen niedriger, sodass mehr Titel auf den 
 msgid "Sıra geri alınamadı"
 msgstr "Änderung der Warteschlange konnte nicht rückgängig gemacht werden"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Sırada çalınabilir şarkı yok"
+msgstr "Kein abspielbarer Titel in der Warteschlange"
+
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Sırada şarkı yok"
 msgstr "Die Warteschlange ist leer"
@@ -2760,6 +3040,10 @@ msgstr "Als Nächstes abspielen"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Sıradaki şarkı olarak eklendi"
 msgstr "Als Nächstes eingereiht"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Sıradaki şarkıyı önceden getir"
+msgstr "Nächsten Titel vorladen"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sıradaki şarkıyı önceden hazırla"
@@ -2785,10 +3069,6 @@ msgstr "Zur Warteschlange hinzufügen"
 msgid "Sıraya eklendi"
 msgstr "Zur Warteschlange hinzugefügt"
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. "
-msgstr "Aktiviert sich automatisch bei Vollbildspielen, bekannten Spielen oder Spielen aus deiner Liste. Bei bekannten und gelisteten Spielen bleibt er auch nach Alt+Tab aktiv, bis das Spiel geschlossen wird. "
-
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
 msgid "Tam ekran sözler"
 msgstr "Vollbild-Liedtext"
@@ -2800,6 +3080,10 @@ msgstr "Vollbild beenden"
 #: crates/flowy-app/ui/state.slint
 msgid "Tamam"
 msgstr "OK"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Tarayıcı açılamadı"
+msgstr "Browser konnte nicht geöffnet werden"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Tarayıcı açılamadı; Last.fm izin sayfasını elle aç."
@@ -2836,6 +3120,10 @@ msgstr "Wiederholen"
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarı kapat"
 msgstr "Wiederholen aus"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Tema"
+msgstr "Design"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Temizle"
@@ -2888,6 +3176,10 @@ msgstr "Anwendungs-ID"
 #: crates/flowy-app/src/connections.rs
 msgid "Uygulama kimliği eksik ya da geçersiz"
 msgstr "Anwendungs-ID fehlt oder ist ungültig"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Uygulamadaki hareket efektlerini aç veya kapat."
+msgstr "Bewegungseffekte in der App ein- oder ausschalten."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Uyku zamanlayıcısı"
@@ -2953,6 +3245,14 @@ msgstr "Windows-Animationseinstellung folgen"
 msgid "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor."
 msgstr "Da Windows-Animationen deaktiviert sind, ist derzeit „Reduziert“ aktiv."
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Windows ile başlat"
+msgstr "Mit Windows starten"
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Windows medya denetimleri"
+msgstr "Windows-Mediensteuerung"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır."
 msgstr "Windows-Animationen sind derzeit aus. Wenn du diese Option deaktivierst, wird trotzdem deine gewählte Stufe verwendet."
@@ -3005,7 +3305,7 @@ msgstr "Tippe los für Vorschläge. Drücke Enter für alle Ergebnisse. Mit Strg
 msgid "Yazı boyutu"
 msgstr "Schriftgröße"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeni klasör"
 msgstr "Neuer Ordner"
 
@@ -3041,17 +3341,13 @@ msgstr "Neue Playlist…"
 msgid "Yeni çıkanlar"
 msgstr "Neuerscheinungen"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Yeniden adlandır"
 msgstr "Umbenennen"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Yeniden bağlan"
 msgstr "Erneut verbinden"
-
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Yeniden başlat"
-msgstr "Neu starten"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yeniden başlatılamadı"
@@ -3069,13 +3365,13 @@ msgstr "Neustart fehlgeschlagen, Warteschlange konnte nicht gespeichert werden"
 msgid "Yeniden başlatılıyor…"
 msgstr "Wird neu gestartet…"
 
-#: crates/flowy-app/ui/pages/settings.slint
-msgid "Yeniden başlatınca uygulanır."
-msgstr "Wird nach dem Neustart angewendet."
-
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/artist.slint crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint
 msgid "Yeniden dene"
 msgstr "Erneut versuchen"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Yeniden eşitlemek için Discord'dan tekrar katıl"
+msgstr "Zum erneuten Synchronisieren über Discord erneut beitreten"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Yinelenen şarkı bulunamadı"
@@ -3173,6 +3469,10 @@ msgstr "Installierte Version"
 msgid "Yüklü sürüm: "
 msgstr "Installierte Version: "
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yılbaşında çalar çubuğunda kar."
+msgstr "Schnee an der Player-Leiste zu Silvester."
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
 msgstr "dieser Titel wird nicht hinzugefügt"
@@ -3222,6 +3522,10 @@ msgstr "{added} Likes hinzugefügt, {existing} bereits vorhanden"
 #: crates/flowy-app/src/pages/import.rs
 msgid "{added} şarkı eklendi, {skipped} şarkı zaten listede olduğu için atlandı."
 msgstr "{added} Titel hinzugefügt, {skipped} bereits vorhandene Titel übersprungen."
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "{ad} ile birlikte dinliyorsun"
+msgstr "Du hörst gemeinsam mit {ad} zu"
 
 #: crates/flowy-app/src/pages/profile_sync.rs
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
@@ -3337,7 +3641,7 @@ msgid_plural "{n} şarkı listeden çıkarıldı"
 msgstr[0] "{n} Titel aus der Playlist entfernt"
 msgstr[1] "{n} Titel aus der Playlist entfernt"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/queue_panel.slint
+#: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "{n} şarkı seçili"
 msgid_plural "{n} şarkı seçili"
 msgstr[0] "{n} Titel ausgewählt"
@@ -3431,7 +3735,7 @@ msgstr "Abspielen oder pausieren"
 msgid "Çalan satıra dön"
 msgstr "Zur aktuellen Zeile springen"
 
-#: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Çalan şarkı yok"
 msgstr "Kein Titel wird abgespielt"
 
@@ -3442,6 +3746,10 @@ msgstr "Zeigt das aktuelle Cover unscharf im Fensterhintergrund."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çalan şarkının kapağından alınır."
 msgstr "Verwendet die Farbe aus dem aktuellen Cover."
+
+#: crates/flowy-app/src/prefs.rs
+msgid "Çalma engeli listesi"
+msgstr "Wiedergabe-Sperrliste"
 
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Çalma listeleri ({0}/{1} seçili)"
@@ -3477,6 +3785,10 @@ msgstr[1] "Playlist • {n} Titel"
 msgid "Çalınabilir şarkı bulunamadı"
 msgstr "Keine abspielbaren Titel gefunden"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Çalınacak şarkı yok: sanatçılar engelli"
+msgstr "Kein Titel zum Abspielen: Künstler sind blockiert"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Für die Offline-Wiedergabe gespeicherte Titel."
@@ -3496,6 +3808,10 @@ msgstr "Du bist offline: Nicht heruntergeladene Titel werden übersprungen"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin."
 msgstr "Du bist offline; sobald du wieder verbunden bist, kannst du Feedback senden."
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çevrimdışıyken birlikte dinleme kullanılamaz."
+msgstr "Gemeinsames Hören ist offline nicht verfügbar."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Çizim"
@@ -3525,6 +3841,10 @@ msgstr "Absturzberichte senden"
 msgid "Çıkış"
 msgstr "Beenden"
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Çıkış aygıtı"
+msgstr "Ausgabegerät"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çıkış yap"
 msgstr "Abmelden"
@@ -3544,10 +3864,6 @@ msgstr "Cache"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önbellek temizlendi ({size})"
 msgstr "Cache geleert ({size})"
-
-#: crates/flowy-app/src/pages/controller.rs
-msgid "Önce Kütüphane'den bir klasör oluştur"
-msgstr "Erstelle zuerst einen Ordner in der Mediathek"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Önce belirteci yapıştır."
@@ -3569,6 +3885,10 @@ msgstr "Wiederherstellen"
 msgid "Önceki sayfaya dön (fare geri tuşu da)"
 msgstr "Zur vorherigen Seite (auch Zurück-Maustaste)"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Öne çıkan söz satırı yumuşakça büyür."
+msgstr "Die hervorgehobene Liedtextzeile wächst sanft."
+
 #: crates/flowy-app/ui/components/buttons.slint
 msgid "Öneri"
 msgstr "Empfehlung"
@@ -3576,6 +3896,10 @@ msgstr "Empfehlung"
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneri alınamadı, normal karıştırma"
 msgstr "Empfehlungen nicht verfügbar, normales Shuffle"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Öneri engeli kaydedilemedi"
+msgstr "Vorschlagssperre konnte nicht gespeichert werden"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneriler hazırlanıyor…"
@@ -3597,6 +3921,10 @@ msgstr "Vorhören stoppen: "
 msgid "Özel"
 msgstr "Benutzerdefiniert"
 
+#: crates/flowy-app/src/prefs.rs
+msgid "Özel gün efektleri"
+msgstr "Effekte für besondere Tage"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"
 msgstr "Titelleiste"
@@ -3609,13 +3937,17 @@ msgstr "Vorwärts"
 msgid "İleri (Alt+→)"
 msgstr "Vorwärts (Alt+→)"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "İlgilenmiyorum"
 msgstr "Kein Interesse"
 
 #: crates/flowy-app/src/pages/detail.rs
 msgid "İlk dinlemen"
 msgstr "Erste Wiedergabe"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "İmleç üstündeyken yükselme ve eğilme."
+msgstr "Anheben und Neigen, wenn der Mauszeiger darüber schwebt."
 
 #: crates/flowy-app/src/update.rs
 msgid "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
@@ -3628,6 +3960,10 @@ msgstr "Herunterladen"
 #: crates/flowy-app/src/pages/downloads.rs
 msgid "İndirildi"
 msgstr "Heruntergeladen"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "İndirildi: kaldır"
+msgstr "Heruntergeladen: entfernen"
 
 #: crates/flowy-app/src/update.rs
 msgid "İndirilen dosyanın boyutu beklenenle uyuşmuyor"
@@ -3660,6 +3996,10 @@ msgstr "Speicherplatz für Downloads"
 #: crates/flowy-app/src/pages/downloads.rs
 msgid "İndiriliyor {done}/{total}"
 msgstr "Wird heruntergeladen {done}/{total}"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "İndiriliyor… %{pct}"
+msgstr "Wird heruntergeladen… %{pct}"
 
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
@@ -3717,7 +4057,7 @@ msgstr "Zugriff erlaubt"
 msgid "İşlem başlatılamadı"
 msgstr "Aktion konnte nicht gestartet werden"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İşlem tamamlanamadı"
 msgstr "Aktion konnte nicht abgeschlossen werden"
 
@@ -3740,6 +4080,10 @@ msgstr "Stoppt nach diesem Titel."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Şarkı bitmeye yakın sıradaki hazırlanır, geçiş boşluksuz olur; ne kadarının hazırlanacağını hazır ayar belirler. Kapalıyken daha az ağ ve pil kullanılır."
 msgstr "Lädt den nächsten Titel kurz vor Ende vor, damit der Übergang nahtlos ist. Deine Voreinstellung bestimmt, wie viel vorgeladen wird. Aus spart Daten und Akku."
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Şarkı değişimi"
+msgstr "Titelwechsel"
 
 #: crates/flowy-app/ui/visual_harness.slint
 msgid "Şarkı eklemek için bir şarkıya sağ tıkla."
@@ -3865,9 +4209,17 @@ msgstr "Wenn du auf „Zuordnung starten“ klickst, wird jeder Titel aus Spotif
 msgid "“{name}” ana sayfada gösterilmeyecek"
 msgstr "„{name}“ wird nicht auf der Startseite angezeigt"
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{name}” artık çalınmayacak"
+msgstr "„{name}“ wird nicht mehr abgespielt"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "“{name}” kalıcı olarak silinecek."
 msgstr "„{name}“ wird dauerhaft gelöscht."
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{name}” kenar çubuğundan kaldırıldı"
+msgstr "„{name}“ aus der Seitenleiste entfernt"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"
@@ -3885,6 +4237,26 @@ msgstr "Zu „{name}“ hinzugefügt"
 msgid "“{name}” oluşturuldu"
 msgstr "„{name}“ erstellt"
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{name}” yeniden çalınacak"
+msgstr "„{name}“ wird wieder abgespielt"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
+msgstr "„{who}“ ist blockiert: Zum Folgen zuerst „Diesen Künstler wieder abspielen“ wählen"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{who}” takip ediliyor, kenar çubuğunda görünür"
+msgstr "„{who}“ wird gefolgt; er erscheint in der Seitenleiste"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "“{who}” takipten çıkarıldı"
+msgstr "„{who}“ nicht mehr gefolgt"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "… {more} giriş daha: aramayla bul"
+msgstr "… {more} weitere Einträge: über die Suche finden"
+
 #: crates/flowy-app/ui/pages/album.slint
 msgid "↑ Artan"
 msgstr "↑ Aufsteigend"
@@ -3892,7 +4264,3 @@ msgstr "↑ Aufsteigend"
 #: crates/flowy-app/ui/pages/album.slint
 msgid "↓ Azalan"
 msgstr "↓ Absteigend"
-
-#: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "−0,5 sn"
-msgstr "−0,5 Sek."

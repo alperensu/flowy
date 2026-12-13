@@ -16,6 +16,7 @@ use super::{
     DialogCtx, MenuCtx, PagesCtl, local_route, pin_error_text, post_pages, toast, toast_owned,
     vec_model,
 };
+use crate::i18n::{t, tf};
 use crate::bridge::with_shell;
 use crate::meta::guarded;
 use crate::pages::downloads::ButtonState;

@@ -14,6 +14,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::bridge::{self, with_shell};
 use crate::connections::integrations;
+use crate::i18n::{mark, t, tf};
 use crate::meta::Meta;
 use crate::pages::controller::with_pages;
 use crate::{AppState, AppWindow, ConnectionsState, SettingsState};
@@ -27,7 +28,7 @@ const INVITE_HOLD: Duration = Duration::from_secs(10);
 const MAX_POSITION: u64 = 86_400_000;
 const DRIFT_MS: u64 = 1_500;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-const REJOIN_HINT: &str = "Yeniden eşitlemek için Discord'dan tekrar katıl";
+const REJOIN_HINT: &str = mark("Yeniden eşitlemek için Discord'dan tekrar katıl");
 /// Konuğun şarkıyı yüklemesi için her denemeden sonra beklenen süreler; en çok 3 deneme.
 const LOAD_WAITS: [Duration; 3] = [
     Duration::from_secs(8),
@@ -109,9 +110,9 @@ impl Invite {
 
     fn label(&self) -> String {
         if self.0.ad.is_empty() {
-            "Arkadaşınla birlikte dinliyorsun".into()
+            t("Arkadaşınla birlikte dinliyorsun").into()
         } else {
-            format!("{} ile birlikte dinliyorsun", self.0.ad)
+            tf("{ad} ile birlikte dinliyorsun", &[("ad", &self.0.ad)])
         }
     }
 
@@ -377,7 +378,7 @@ impl Guest {
             app.set_listen_together_status(status.into());
         }
         let hint = if self.connection.kip() == Kip::Yedek {
-            REJOIN_HINT
+            t(REJOIN_HINT)
         } else {
             ""
         };
@@ -596,11 +597,11 @@ impl Together {
     fn refusal(&self, ui: &AppWindow) -> &'static str {
         let c = ui.global::<ConnectionsState>();
         if !c.get_discord_on() || !c.get_discord_listen_together() {
-            "Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin."
+            t("Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin.")
         } else if self.local.private || ui.global::<SettingsState>().get_private_session() {
-            "Gizli oturum açıkken birlikte dinleme kullanılamaz."
+            t("Gizli oturum açıkken birlikte dinleme kullanılamaz.")
         } else {
-            "Çevrimdışıyken birlikte dinleme kullanılamaz."
+            t("Çevrimdışıyken birlikte dinleme kullanılamaz.")
         }
     }
 
@@ -1095,6 +1096,8 @@ mod tests {
             private_session: false,
             source: None,
             recommended: false,
+            smart: false,
+            smart_status: Default::default(),
         })
     }
 

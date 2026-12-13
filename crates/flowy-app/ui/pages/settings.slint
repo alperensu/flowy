@@ -954,7 +954,7 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     if !root.searching && SettingsState.category == 0: Text {
-                        text: "Animasyonlar";
+                        text: @tr("Animasyonlar");
                         font-family: Theme.font-display;
                         font-size: Theme.fs-20;
                         font-weight: 600;
@@ -963,10 +963,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-master", 0): Row {
                         sid: "animations-master";
                         eyebrow: root.eyebrow(0);
-                        label: "Animasyonlar";
-                        hint: "Uygulamadaki hareket efektlerini aç veya kapat.";
+                        label: @tr("Animasyonlar");
+                        hint: @tr("Uygulamadaki hareket efektlerini aç veya kapat.");
                         Toggle {
-                            label: "Animasyonlar";
+                            label: @tr("Animasyonlar");
                             on: Animations.enabled;
                             toggled(v) => { Animations.enabled = v; SettingsState.display-changed(); }
                         }
@@ -974,9 +974,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-style", 0): Row {
                         sid: "animations-style";
                         eyebrow: root.eyebrow(0);
-                        label: "Animasyon stili";
-                        hint: "Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir.";
-                        for item[i] in ["Jöle (varsayılan)", @tr("Sade"), @tr("Kapalı")]: Chip {
+                        label: @tr("Animasyon stili");
+                        hint: @tr("Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir.");
+                        for item[i] in [@tr("Jöle (varsayılan)"), @tr("Sade"), @tr("Kapalı")]: Chip {
                             text: item;
                             selected: Animations.style == i;
                             clicked => { Animations.style = i; SettingsState.display-changed(); }
@@ -985,8 +985,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-speed", 0): Row {
                         sid: "animations-speed";
                         eyebrow: root.eyebrow(0);
-                        label: "Animasyon hızı";
-                        hint: "%75 ile %150 arasında ayarlanır.";
+                        label: @tr("Animasyon hızı");
+                        hint: @tr("%75 ile %150 arasında ayarlanır.");
                         Text {
                             text: "%" + Animations.speed;
                             color: Theme.text-2;
@@ -996,7 +996,7 @@ export component SettingsPage inherits Rectangle {
                         Slider {
                             width: 112px;
                             value: (Animations.speed - 75) / 75.0;
-                            label: "Animasyon hızı";
+                            label: @tr("Animasyon hızı");
                             always-knob: true;
                             key-step: 5 / 75.0;
                             moved(v) => { Animations.speed = 75 + round(v * 75); }
@@ -1006,10 +1006,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-drag", 0): Row {
                         sid: "animations-drag";
                         eyebrow: root.eyebrow(0);
-                        label: "Sürükleme kartı";
-                        hint: "Kart, hedef vurgusu ve açılan bırakma aralığı.";
+                        label: @tr("Sürükleme kartı");
+                        hint: @tr("Kart, hedef vurgusu ve açılan bırakma aralığı.");
                         Toggle {
-                            label: "Sürükleme kartı";
+                            label: @tr("Sürükleme kartı");
                             on: Animations.drag;
                             toggled(v) => { Animations.drag = v; SettingsState.display-changed(); }
                         }
@@ -1017,10 +1017,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-song", 0): Row {
                         sid: "animations-song";
                         eyebrow: root.eyebrow(0);
-                        label: "Şarkı değişimi";
-                        hint: "Kapak, şarkı adı ve sanatçı değişirken.";
+                        label: @tr("Şarkı değişimi");
+                        hint: @tr("Kapak, şarkı adı ve sanatçı değişirken.");
                         Toggle {
-                            label: "Şarkı değişimi";
+                            label: @tr("Şarkı değişimi");
                             on: Animations.song;
                             toggled(v) => { Animations.song = v; SettingsState.display-changed(); }
                         }
@@ -1028,10 +1028,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-buttons", 0): Row {
                         sid: "animations-buttons";
                         eyebrow: root.eyebrow(0);
-                        label: "Düğmeler";
+                        label: @tr("Düğmeler");
                         hint: "Basış ve oynat/duraklat geçişi.";
                         Toggle {
-                            label: "Düğmeler";
+                            label: @tr("Düğmeler");
                             on: Animations.buttons;
                             toggled(v) => { Animations.buttons = v; SettingsState.display-changed(); }
                         }
@@ -1039,10 +1039,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-likes", 0): Row {
                         sid: "animations-likes";
                         eyebrow: root.eyebrow(0);
-                        label: "Beğeni";
-                        hint: "Kalbin büyümesi ve yalpalaması.";
+                        label: @tr("Beğeni");
+                        hint: @tr("Kalbin büyümesi ve yalpalaması.");
                         Toggle {
-                            label: "Beğeni";
+                            label: @tr("Beğeni");
                             on: Animations.likes;
                             toggled(v) => { Animations.likes = v; SettingsState.display-changed(); }
                         }
@@ -1050,10 +1050,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-controls", 0): Row {
                         sid: "animations-controls";
                         eyebrow: root.eyebrow(0);
-                        label: "Anahtarlar ve kaydırıcılar";
-                        hint: "Anahtar ve kaydırıcı tutamaklarının hareketi.";
+                        label: @tr("Anahtarlar ve kaydırıcılar");
+                        hint: @tr("Anahtar ve kaydırıcı tutamaklarının hareketi.");
                         Toggle {
-                            label: "Anahtarlar ve kaydırıcılar";
+                            label: @tr("Anahtarlar ve kaydırıcılar");
                             on: Animations.controls;
                             toggled(v) => { Animations.controls = v; SettingsState.display-changed(); }
                         }
@@ -1061,10 +1061,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-cards", 0): Row {
                         sid: "animations-cards";
                         eyebrow: root.eyebrow(0);
-                        label: "Kartlar";
-                        hint: "İmleç üstündeyken yükselme ve eğilme.";
+                        label: @tr("Kartlar");
+                        hint: @tr("İmleç üstündeyken yükselme ve eğilme.");
                         Toggle {
-                            label: "Kartlar";
+                            label: @tr("Kartlar");
                             on: Animations.cards;
                             toggled(v) => { Animations.cards = v; SettingsState.display-changed(); }
                         }
@@ -1072,10 +1072,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-menus", 0): Row {
                         sid: "animations-menus";
                         eyebrow: root.eyebrow(0);
-                        label: "Menüler ve pencereler";
-                        hint: "Menülerin ve iletişim kutularının açılışı ve kapanışı.";
+                        label: @tr("Menüler ve pencereler");
+                        hint: @tr("Menülerin ve iletişim kutularının açılışı ve kapanışı.");
                         Toggle {
-                            label: "Menüler ve pencereler";
+                            label: @tr("Menüler ve pencereler");
                             on: Animations.menus;
                             toggled(v) => { Animations.menus = v; SettingsState.display-changed(); }
                         }
@@ -1083,10 +1083,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-toasts", 0): Row {
                         sid: "animations-toasts";
                         eyebrow: root.eyebrow(0);
-                        label: "Bildirimler";
-                        hint: "Kısa bildirimlerin ekrana gelişi.";
+                        label: @tr("Bildirimler");
+                        hint: @tr("Kısa bildirimlerin ekrana gelişi.");
                         Toggle {
-                            label: "Bildirimler";
+                            label: @tr("Bildirimler");
                             on: Animations.toasts;
                             toggled(v) => { Animations.toasts = v; SettingsState.display-changed(); }
                         }
@@ -1094,10 +1094,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-panels", 0): Row {
                         sid: "animations-panels";
                         eyebrow: root.eyebrow(0);
-                        label: "Paneller";
-                        hint: "Kuyruk ve sözler panellerinin açılması.";
+                        label: @tr("Paneller");
+                        hint: @tr("Kuyruk ve sözler panellerinin açılması.");
                         Toggle {
-                            label: "Paneller";
+                            label: @tr("Paneller");
                             on: Animations.panels;
                             toggled(v) => { Animations.panels = v; SettingsState.display-changed(); }
                         }
@@ -1105,10 +1105,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-pages", 0): Row {
                         sid: "animations-pages";
                         eyebrow: root.eyebrow(0);
-                        label: "Sayfa geçişleri";
-                        hint: "Sayfalar ve sekmeler arasındaki geçiş.";
+                        label: @tr("Sayfa geçişleri");
+                        hint: @tr("Sayfalar ve sekmeler arasındaki geçiş.");
                         Toggle {
-                            label: "Sayfa geçişleri";
+                            label: @tr("Sayfa geçişleri");
                             on: Animations.pages;
                             toggled(v) => { Animations.pages = v; SettingsState.display-changed(); }
                         }
@@ -1116,10 +1116,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-sidebar", 0): Row {
                         sid: "animations-sidebar";
                         eyebrow: root.eyebrow(0);
-                        label: "Kenar çubuğu";
-                        hint: "Kenar çubuğunun açılıp daralması.";
+                        label: @tr("Kenar çubuğu");
+                        hint: @tr("Kenar çubuğunun açılıp daralması.");
                         Toggle {
-                            label: "Kenar çubuğu";
+                            label: @tr("Kenar çubuğu");
                             on: Animations.sidebar;
                             toggled(v) => { Animations.sidebar = v; SettingsState.display-changed(); }
                         }
@@ -1127,10 +1127,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-snow", 0): Row {
                         sid: "animations-snow";
                         eyebrow: root.eyebrow(0);
-                        label: "Kar";
-                        hint: "Yılbaşında çalar çubuğunda kar.";
+                        label: @tr("Kar");
+                        hint: @tr("Yılbaşında çalar çubuğunda kar.");
                         Toggle {
-                            label: "Kar";
+                            label: @tr("Kar");
                             on: Animations.snow;
                             toggled(v) => { Animations.snow = v; SettingsState.display-changed(); }
                         }
@@ -1138,10 +1138,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-holiday", 0): Row {
                         sid: "animations-holiday";
                         eyebrow: root.eyebrow(0);
-                        label: "Bayram parıltısı";
-                        hint: "Millî bayramlarda kenar çubuğu logosunda parıltı.";
+                        label: @tr("Bayram parıltısı");
+                        hint: @tr("Millî bayramlarda kenar çubuğu logosunda parıltı.");
                         Toggle {
-                            label: "Bayram parıltısı";
+                            label: @tr("Bayram parıltısı");
                             on: Animations.holiday;
                             toggled(v) => { Animations.holiday = v; SettingsState.display-changed(); }
                         }
@@ -1149,10 +1149,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-list", 0): Row {
                         sid: "animations-list";
                         eyebrow: root.eyebrow(0);
-                        label: "Liste girişleri";
-                        hint: "Satırlar ve kartlar kısa aralıklarla yükselerek belirir.";
+                        label: @tr("Liste girişleri");
+                        hint: @tr("Satırlar ve kartlar kısa aralıklarla yükselerek belirir.");
                         Toggle {
-                            label: "Liste girişleri";
+                            label: @tr("Liste girişleri");
                             on: SettingsState.stagger-rows;
                             toggled(v) => { SettingsState.stagger-rows = v; SettingsState.display-changed(); }
                         }
@@ -1160,10 +1160,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-background", 0): Row {
                         sid: "animations-background";
                         eyebrow: root.eyebrow(0);
-                        label: "Arka plan renk akışı";
-                        hint: "Kapaklar arasında arka plan ışığı ve renkleri yumuşakça değişir.";
+                        label: @tr("Arka plan renk akışı");
+                        hint: @tr("Kapaklar arasında arka plan ışığı ve renkleri yumuşakça değişir.");
                         Toggle {
-                            label: "Arka plan renk akışı";
+                            label: @tr("Arka plan renk akışı");
                             on: SettingsState.ambient-background;
                             toggled(v) => { SettingsState.ambient-background = v; SettingsState.display-changed(); }
                         }
@@ -1171,10 +1171,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-pulse", 0): Row {
                         sid: "animations-pulse";
                         eyebrow: root.eyebrow(0);
-                        label: "Ritim nabzı";
-                        hint: "Kapak ve arka plan müziğin şiddetiyle atar.";
+                        label: @tr("Ritim nabzı");
+                        hint: @tr("Kapak ve arka plan müziğin şiddetiyle atar.");
                         Toggle {
-                            label: "Ritim nabzı";
+                            label: @tr("Ritim nabzı");
                             on: SettingsState.rhythm-pulse;
                             toggled(v) => { SettingsState.rhythm-pulse = v; SettingsState.display-changed(); }
                         }
@@ -1182,10 +1182,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("animations-lyrics", 0): Row {
                         sid: "animations-lyrics";
                         eyebrow: root.eyebrow(0);
-                        label: "Söz vurgusu";
-                        hint: "Öne çıkan söz satırı yumuşakça büyür.";
+                        label: @tr("Söz vurgusu");
+                        hint: @tr("Öne çıkan söz satırı yumuşakça büyür.");
                         Toggle {
-                            label: "Söz vurgusu";
+                            label: @tr("Söz vurgusu");
                             on: SettingsState.lyric-highlight;
                             toggled(v) => { SettingsState.lyric-highlight = v; SettingsState.display-changed(); }
                         }
@@ -1206,10 +1206,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("rhythm-pulse", 1): Row {
                         sid: "rhythm-pulse";
                         eyebrow: root.eyebrow(1);
-                        label: "Ritim nabzı";
+                        label: @tr("Ritim nabzı");
                         hint: "Kapak ve arka plan ışıması ile ses dalgaları müziğin gerçek şiddetiyle hafifçe atar.";
                         Toggle {
-                            label: "Ritim nabzı";
+                            label: @tr("Ritim nabzı");
                             on: SettingsState.rhythm-pulse;
                             toggled(v) => { SettingsState.rhythm-pulse = v; SettingsState.display-changed(); }
                         }
@@ -1240,7 +1240,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
                         label: @tr("Hareket düzeyi");
-                        hint: Settings.light-mode ? "Hafif modda geçişler Sade düzeyi aşmaz." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
+                        hint: Settings.light-mode ? @tr("Hafif modda geçişler Sade düzeyi aşmaz.") : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
                         for p[i] in [@tr("Kapalı"), @tr("Sade"), @tr("Dengeli"), @tr("Gösterişli")]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
@@ -1904,7 +1904,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "render";
                         eyebrow: root.eyebrow(8);
                         label: @tr("Çizim");
-                        hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda geçişler Sade düzeyi aşmaz. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur." : @tr("OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.");
+                        hint: Settings.light-mode ? @tr("OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda geçişler Sade düzeyi aşmaz. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.") : @tr("OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.");
                         Chip {
                             text: @tr("OpenGL");
                             selected: !SettingsState.light-mode;

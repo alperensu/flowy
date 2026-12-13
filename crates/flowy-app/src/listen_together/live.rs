@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounded};
 use flowy_integrations::deep_link::RELAY_ORIGIN;
+
+use crate::i18n::t;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use tungstenite::{
@@ -284,8 +286,8 @@ impl Baglanti {
 
     pub(super) fn durum_metni(&self) -> &'static str {
         match self.kip {
-            Kip::Canli => "Canlı eşitleme",
-            Kip::Yedek => "Discord ile eşitlendi — duraklatma ve atlama karşıya gitmez",
+            Kip::Canli => t("Canlı eşitleme"),
+            Kip::Yedek => t("Discord ile eşitlendi — duraklatma ve atlama karşıya gitmez"),
         }
     }
 }

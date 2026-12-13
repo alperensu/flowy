@@ -719,7 +719,7 @@ fn coklu_dil_bas_siz() {
         home.set_shelves(model(shelves));
         page(&ui, Page::Home, "");
         if let Some(dir) = &output {
-            shoot(&window, dir, &format!("{tag}-home"));
+            shoot(&window, std::path::Path::new(dir), &format!("{tag}-home"));
         }
         page(&ui, Page::Settings, "");
         assert!(
@@ -731,7 +731,7 @@ fn coklu_dil_bas_siz() {
             "{tag}: {label}"
         );
         if let Some(dir) = &output {
-            shoot_tall(&window, dir, &format!("{tag}-settings"));
+            shoot_tall(&window, std::path::Path::new(dir), &format!("{tag}-settings"));
         }
     }
     i18n::select("tr").expect("kaynak dili");

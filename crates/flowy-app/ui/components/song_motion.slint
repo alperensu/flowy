@@ -86,7 +86,7 @@ export component SongIdentity inherits Rectangle {
     }
 
     accessible-role: text;
-    accessible-label: AppState.now.has-track ? AppState.now.title : "Çalan şarkı yok";
+    accessible-label: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
     height: root.large ? 65px : 42px;
     clip: true;
     for i in 2: layer := Rectangle {
@@ -102,7 +102,7 @@ export component SongIdentity inherits Rectangle {
             alignment: center;
             spacing: 2px;
             Text {
-                text: layer.data.has-track ? layer.data.title : "Çalan şarkı yok";
+                text: layer.data.has-track ? layer.data.title : @tr("Çalan şarkı yok");
                 font-family: root.large ? Theme.font-display : Theme.font-text;
                 font-size: root.large ? Theme.fs-28 : Theme.fs-15;
                 font-weight: 600;
@@ -118,11 +118,11 @@ export component SongIdentity inherits Rectangle {
                     height: 14px;
                     font-size: 14px;
                     icon-only: true;
-                    tip: "Akıllı karıştırma önerisi";
+                    tip: @tr("Akıllı karıştırma önerisi");
                 }
                 if layer.current: ArtistLinks {
                     artists: AppState.now.artists;
-                    fallback: AppState.now.has-track ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
+                    fallback: AppState.now.has-track ? AppState.now.artist : @tr("Bir şarkı seçtiğinde burada görünür");
                     font-family: Theme.font-text;
                     font-size: root.large ? Theme.fs-15 : Theme.fs-13;
                 }
