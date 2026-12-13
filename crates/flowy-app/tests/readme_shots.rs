@@ -731,7 +731,11 @@ fn coklu_dil_bas_siz() {
             "{tag}: {label}"
         );
         if let Some(dir) = &output {
-            shoot_tall(&window, std::path::Path::new(dir), &format!("{tag}-settings"));
+            shoot_tall(
+                &window,
+                std::path::Path::new(dir),
+                &format!("{tag}-settings"),
+            );
         }
     }
     i18n::select("tr").expect("kaynak dili");

@@ -16,8 +16,8 @@ use super::{
     DialogCtx, MenuCtx, PagesCtl, local_route, pin_error_text, post_pages, toast, toast_owned,
     vec_model,
 };
-use crate::i18n::{t, tf};
 use crate::bridge::with_shell;
+use crate::i18n::{t, tf};
 use crate::meta::guarded;
 use crate::pages::downloads::ButtonState;
 use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
@@ -302,7 +302,12 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                     add_to_sub(f),
                 );
             }
-            b.push(pin_entry(f.pinned, t("Sabitle"), t("Sabitlemeyi kaldır"), 4));
+            b.push(pin_entry(
+                f.pinned,
+                t("Sabitle"),
+                t("Sabitlemeyi kaldır"),
+                4,
+            ));
             b.push_sub(
                 it(t("Paylaş"), CARD_SHARE, "share-2", 5).key("S"),
                 share_sub(f),
@@ -344,7 +349,12 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 .key("P"),
                 add_to_sub(f),
             );
-            b.push(pin_entry(f.pinned, t("Sabitle"), t("Sabitlemeyi kaldır"), 3));
+            b.push(pin_entry(
+                f.pinned,
+                t("Sabitle"),
+                t("Sabitlemeyi kaldır"),
+                3,
+            ));
             b.push_sub(
                 it(t("Paylaş"), CARD_SHARE, "share-2", 4).key("S"),
                 share_sub(f),
@@ -426,7 +436,15 @@ fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
     if v.len() > SUB_VIEW_MAX {
         let more = v.len() - SUB_VIEW_MAX;
         v.truncate(SUB_VIEW_MAX);
-        v.push(it(&tf("… {more} giriş daha: aramayla bul", &[("more", &more)]), 0, "", 9).off());
+        v.push(
+            it(
+                &tf("… {more} giriş daha: aramayla bul", &[("more", &more)]),
+                0,
+                "",
+                9,
+            )
+            .off(),
+        );
     }
     v
 }
@@ -688,7 +706,10 @@ impl PagesCtl {
             }
             CARD_DELETE => {
                 if let Some(n) = local_id {
-                    let body = tf("“{name}” kalıcı olarak silinecek.", &[("name", &crate::pages::safe_text(&card.title, 60))]);
+                    let body = tf(
+                        "“{name}” kalıcı olarak silinecek.",
+                        &[("name", &crate::pages::safe_text(&card.title, 60))],
+                    );
                     self.open_dialog(
                         DialogCtx::Delete(n),
                         t("Liste silinsin mi?"),
@@ -810,7 +831,10 @@ impl PagesCtl {
                 // Engelli sanatçı kenar çubuğunda görünmez: takibi sessizce yutma.
                 let who = crate::pages::safe_text(&name, 60);
                 post_pages(move |_| {
-                    toast_owned(tf("“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin", &[("who", &who)]));
+                    toast_owned(tf(
+                        "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin",
+                        &[("who", &who)],
+                    ));
                 });
                 return;
             }
@@ -826,7 +850,10 @@ impl PagesCtl {
                     toast_owned(if was {
                         tf("“{who}” takipten çıkarıldı", &[("who", &who)])
                     } else {
-                        tf("“{who}” takip ediliyor, kenar çubuğunda görünür", &[("who", &who)])
+                        tf(
+                            "“{who}” takip ediliyor, kenar çubuğunda görünür",
+                            &[("who", &who)],
+                        )
                     });
                 }),
                 Err(e) => {
@@ -846,7 +873,10 @@ impl PagesCtl {
             if let Some(key) = blocked_key(st, &id, &name) {
                 post_pages(move |p| {
                     p.unhide_artist(key);
-                    toast_owned(tf("“{name}” yeniden çalınacak", &[("name", &crate::pages::safe_text(&name, 60))]));
+                    toast_owned(tf(
+                        "“{name}” yeniden çalınacak",
+                        &[("name", &crate::pages::safe_text(&name, 60))],
+                    ));
                 });
                 return;
             }
@@ -859,7 +889,10 @@ impl PagesCtl {
                     post_pages(move |p| {
                         // Kuyrukta sırada bekleyen şarkıları da düşer (çalan şarkı kalır).
                         p.send_quiet(AppCommand::DropHiddenArtistTracks);
-                        let text = tf("“{name}” artık çalınmayacak", &[("name", &crate::pages::safe_text(&row.name, 60))]);
+                        let text = tf(
+                            "“{name}” artık çalınmayacak",
+                            &[("name", &crate::pages::safe_text(&row.name, 60))],
+                        );
                         p.artist_hidden_with(row, &text);
                         p.reload_library_and_sidebar();
                     });
@@ -879,7 +912,10 @@ impl PagesCtl {
         self.store(move |st| match artists::remove_auto(st, &id) {
             Ok(()) => post_pages(move |p| {
                 p.reload_library_and_sidebar();
-                let text = tf("“{name}” kenar çubuğundan kaldırıldı", &[("name", &crate::pages::safe_text(&name, 60))]);
+                let text = tf(
+                    "“{name}” kenar çubuğundan kaldırıldı",
+                    &[("name", &crate::pages::safe_text(&name, 60))],
+                );
                 with_shell(|sh| {
                     sh.show_undo_toast(&text, move || {
                         post_pages(move |p| {

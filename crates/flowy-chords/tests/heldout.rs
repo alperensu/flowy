@@ -423,7 +423,12 @@ fn add_tone(
     let sr = SR as f64;
     let i0 = (start_s * sr) as usize;
     let end = (((start_s + len_s + 0.25) * sr) as usize).min(buf.len());
-    for (idx, sample) in buf.iter_mut().enumerate().skip(i0).take(end.saturating_sub(i0)) {
+    for (idx, sample) in buf
+        .iter_mut()
+        .enumerate()
+        .skip(i0)
+        .take(end.saturating_sub(i0))
+    {
         let t = (idx - i0) as f64 / sr;
         let mut env = (t / attack).min(1.0) * (-decay * t).exp();
         if t > len_s {
