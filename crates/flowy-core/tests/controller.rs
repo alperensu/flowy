@@ -2838,6 +2838,49 @@ fn auto_radio_starts_after_a_single_track_queue_ends() {
 }
 
 #[test]
+fn shared_single_track_clears_local_queue_and_waits_at_the_end() {
+    let r = rig();
+    r.handle.send(AppCommand::SetAutoRadio(true));
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::One));
+    r.handle.send(AppCommand::SetShuffle(true));
+    r.handle.send(AppCommand::AddLast(track("manual")));
+    r.wait_event("manual queue", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, .. }
+        if tracks.iter().any(|t| t.id == "manual"))
+    });
+    r.handle.send(AppCommand::PlayTrackAt {
+        track: track("a"),
+        ms: 0,
+        playing: true,
+    });
+    r.wait_event("empty shared queue", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, .. }
+        if tracks.is_empty())
+    });
+    r.sink.wait_for("shared track", |c| {
+        matches!(c, PlayerCommand::Load { stream, .. }
+        if stream.url.ends_with("/a.m4a"))
+    });
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event("wait for the host's next track", |e| {
+        matches!(e, CoreEvent::NowPlaying(np)
+        if np.state == PlaybackState::Stopped)
+    });
+    r.handle.send(AppCommand::EndSharedPlayback);
+    r.play(&["b"]);
+    r.sink.wait_for("ordinary track", |c| {
+        matches!(c, PlayerCommand::Load { stream, .. }
+        if stream.url.ends_with("/b.m4a"))
+    });
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for("ordinary auto radio", |c| {
+        matches!(c, PlayerCommand::Load { stream, .. }
+        if stream.url.ends_with("/b-r1.m4a"))
+    });
+}
+
+#[test]
 fn a_persistently_rejected_candidate_stays_out_of_a_new_session() {
     let store = Store::open_in_memory().unwrap();
     store.block_recommendation("fake", "a-r1").unwrap();

@@ -7,7 +7,7 @@
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, TrySendError, bounded};
 use flowy_integrations::deep_link::RELAY_ORIGIN;
 
 use crate::i18n::t;
@@ -311,9 +311,11 @@ impl Baglanti {
 
 /// Sunucudan gelen çerçeveler (`tip` alanıyla ayrılır). Bilinmeyen tür ayrıştırma hatasıdır.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "tip", rename_all = "snake_case")]
+#[serde(tag = "tip", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Cerceve {
     HosGeldin {
+        #[serde(rename = "rol")]
+        _rol: Rol,
         durum: Option<Durum>,
         simdi: u64,
         /// Yalnız ortak kuyruğu bilen sunucu gönderir; yokken (eski sunucu) misafir öneri göndermez.
@@ -341,9 +343,19 @@ pub(super) enum Cerceve {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Rol {
+    Host,
+    Misafir,
+}
+
 /// Canlı durum: sunucu `simdi` ile birlikte gönderir (istemci saatiyle karşılaştırmak için).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Durum {
+    #[serde(default, rename = "kayit")]
+    _kayit: Option<u64>,
     pub sarki: String,
     pub konum: u64,
     pub caliyor: bool,
@@ -412,6 +424,8 @@ pub(super) enum Olay {
     /// Oturum kalıcı olarak bitti (süre doldu, bütçe bitti, oturum yok ya da yetki reddedildi):
     /// iş parçacığı yeniden bağlanmayı bırakır.
     Bitti,
+    /// Oturum oluşturma reddedildi; aynı isteği bu süreden önce tekrarlama.
+    Kurulamadi(Duration),
 }
 
 /// Sunucu kapanış kodu oturumun kalıcı olarak bittiğini mi söylüyor? (4003 süre, 4029 bütçe).
@@ -498,11 +512,20 @@ fn baglan_durumlu(adres: &str, anahtar: &str) -> Result<Soket, BaglanHata> {
     Ok(soket)
 }
 
-/// Kalıcı bitişi UI'ya iletir (kuyruk doluysa bekler; durdurma hemen çıkar).
-fn bitti_bildir(olaylar: &Sender<Olay>, dur: &Receiver<()>) {
-    crossbeam_channel::select! {
-        send(olaylar, Olay::Bitti) -> _ => {},
-        recv(dur) -> _ => {},
+/// Çalma ve bağlantı olayları sırayla teslim edilir. Öneriler kontrol olaylarının yerini dolduramaz.
+fn olay_bildir(olaylar: &Sender<Olay>, dur: &Receiver<()>, olay: Olay) -> bool {
+    let oneri = matches!(olay, Olay::Cerceve(Cerceve::Ekle { .. }));
+    if oneri && olaylar.len() >= 96 {
+        return true;
+    }
+    match olaylar.try_send(olay) {
+        Ok(()) => true,
+        Err(TrySendError::Disconnected(_)) => false,
+        Err(TrySendError::Full(_)) if oneri => true,
+        Err(TrySendError::Full(olay)) => crossbeam_channel::select! {
+            send(olaylar, olay) -> sonuc => sonuc.is_ok(),
+            recv(dur) -> _ => false,
+        },
     }
 }
 
@@ -519,7 +542,7 @@ pub(super) struct Kanal {
 impl Kanal {
     pub(super) fn baslat(oturum: String, anahtar: String, konuk: Option<String>) -> Option<Self> {
         let (dur, durdu) = bounded(1);
-        let (olay, olaylar) = bounded(32);
+        let (olay, olaylar) = bounded(128);
         let (yayin, yayinlar) = bounded(1);
         std::thread::Builder::new()
             .name("flowy-birlikte-dinle".into())
@@ -533,13 +556,35 @@ impl Kanal {
     }
 }
 
-fn oturum_ac(client: &Client, oturum: &str, anahtar: &str, konuk: &str) -> bool {
-    client
+fn kurulum_bekle(durum: u16, retry_after: Option<u64>) -> Option<Duration> {
+    if http_kalici(durum, retry_after) || (durum == 503 && retry_after.is_some_and(|sn| sn >= 600))
+    {
+        Some(Duration::from_secs(
+            retry_after.unwrap_or(3600).clamp(600, 86_400),
+        ))
+    } else {
+        None
+    }
+}
+
+fn oturum_ac(client: &Client, oturum: &str, anahtar: &str, konuk: &str) -> Result<bool, Duration> {
+    let Ok(yanit) = client
         .post(format!("{RELAY_ORIGIN}/v1/oturum/{oturum}"))
         .bearer_auth(anahtar)
         .json(&serde_json::json!({ "konuk": konuk }))
         .send()
-        .is_ok_and(|r| r.status() == reqwest::StatusCode::NO_CONTENT)
+    else {
+        return Ok(false);
+    };
+    let retry_after = yanit
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok());
+    if let Some(bekle) = kurulum_bekle(yanit.status().as_u16(), retry_after) {
+        return Err(bekle);
+    }
+    Ok(yanit.status() == reqwest::StatusCode::NO_CONTENT)
 }
 
 /// Canlı istemci iş parçacığı. Kanal düştüğünde soketi kapatır.
@@ -568,11 +613,16 @@ fn istemci(
             return;
         }
         if let Some(anahtar_konuk) = &konuk
-            && client
-                .as_ref()
-                .is_some_and(|c| oturum_ac(c, &oturum, &anahtar, anahtar_konuk))
+            && let Some(client) = &client
         {
-            konuk = None;
+            match oturum_ac(client, &oturum, &anahtar, anahtar_konuk) {
+                Ok(true) => konuk = None,
+                Ok(false) => {}
+                Err(bekle) => {
+                    olay_bildir(&olaylar, &dur, Olay::Kurulamadi(bekle));
+                    return;
+                }
+            }
         }
         let sonuc = if konuk.is_none() && !durduruldu(&dur) {
             baglan_durumlu(&adres, &anahtar)
@@ -582,7 +632,7 @@ fn istemci(
         let mut soket = match sonuc {
             Ok(soket) => soket,
             Err(BaglanHata::Kalici) => {
-                bitti_bildir(&olaylar, &dur);
+                olay_bildir(&olaylar, &dur, Olay::Bitti);
                 return;
             }
             Err(BaglanHata::Gecici) => {
@@ -630,11 +680,11 @@ fn istemci(
                             hazir = true;
                             baglanti.basarili();
                             yayin.try_iter().for_each(drop);
-                            if olaylar.try_send(Olay::Bagli).is_err() {
+                            if !olay_bildir(&olaylar, &dur, Olay::Bagli) {
                                 break;
                             }
                         }
-                        if olaylar.try_send(Olay::Cerceve(cerceve)).is_err() {
+                        if !olay_bildir(&olaylar, &dur, Olay::Cerceve(cerceve)) {
                             break;
                         }
                     }
@@ -656,15 +706,11 @@ fn istemci(
             }
         }
         if kalici {
-            bitti_bildir(&olaylar, &dur);
+            olay_bildir(&olaylar, &dur, Olay::Bitti);
             return;
         }
-        if hazir {
-            // UI kuyruğu doluysa da kopma sırasını koru; durdurma hemen çıkabilsin.
-            crossbeam_channel::select! {
-                send(olaylar, Olay::Koptu) -> sonuc => if sonuc.is_err() { return; },
-                recv(dur) -> _ => return,
-            }
+        if hazir && !olay_bildir(&olaylar, &dur, Olay::Koptu) {
+            return;
         }
         let bekleme = baglanti.koptu();
         if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
@@ -886,6 +932,7 @@ mod tests {
                 durum: None,
                 simdi: 5,
                 ortak: None,
+                ..
             })
         ));
         let d = cerceve_oku(&format!(
@@ -958,6 +1005,8 @@ mod tests {
             })
         );
         assert!(cerceve_oku(r#"{"tip":"ekle","sarki":"kisa"}"#).is_none());
+        assert!(cerceve_oku(r#"{"tip":"ekle","sarki":"dQw4w9WgXcQ","fazla":true}"#).is_none());
+        assert!(cerceve_oku(r#"{"tip":"kip","ortak":true,"fazla":true}"#).is_none());
         assert_eq!(
             cerceve_oku(r#"{"tip":"kip","ortak":true}"#),
             Some(Cerceve::Kip { ortak: true })
@@ -971,6 +1020,47 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn suggestion_bursts_leave_room_for_control_events() {
+        let (tx, rx) = bounded(128);
+        let (_stop, stop_rx) = bounded(1);
+        for _ in 0..200 {
+            assert!(olay_bildir(
+                &tx,
+                &stop_rx,
+                Olay::Cerceve(Cerceve::Ekle {
+                    sarki: VIDEO.into()
+                })
+            ));
+        }
+        assert!(olay_bildir(
+            &tx,
+            &stop_rx,
+            Olay::Cerceve(Cerceve::Misafir { adet: 20 })
+        ));
+        assert!(olay_bildir(&tx, &stop_rx, Olay::Bitti));
+        let events = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(events.len(), 98);
+        assert_eq!(
+            &events[96..],
+            &[Olay::Cerceve(Cerceve::Misafir { adet: 20 }), Olay::Bitti]
+        );
+    }
+
+    #[test]
+    fn permanent_creation_rejections_respect_retry_after() {
+        assert_eq!(
+            kurulum_bekle(429, Some(3600)),
+            Some(Duration::from_secs(3600))
+        );
+        assert_eq!(
+            kurulum_bekle(503, Some(3600)),
+            Some(Duration::from_secs(3600))
+        );
+        assert!(kurulum_bekle(403, None).is_some());
+        assert_eq!(kurulum_bekle(429, Some(60)), None);
     }
 
     #[test]

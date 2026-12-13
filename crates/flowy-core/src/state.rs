@@ -51,6 +51,13 @@ pub enum AppCommand {
         ms: u64,
         playing: bool,
     },
+    /// Ends shared playback behavior while keeping the current track and queue.
+    EndSharedPlayback,
+    /// Adds an allowed, unique guest suggestion to the host's queue.
+    AddGuestSuggestion {
+        session: String,
+        track: Box<Track>,
+    },
     /// Only corrects playback if the specified track is still current.
     SyncTrack {
         key: String,
@@ -255,6 +262,12 @@ pub struct NowPlaying {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
+    /// Result arrives before QueueChanged, so the new queue row can display its guest badge.
+    GuestSuggestionResult {
+        session: String,
+        id: String,
+        added: bool,
+    },
     NowPlaying(NowPlaying),
     Position {
         ms: u64,

@@ -27,31 +27,31 @@ export const CANLI_BAGLANTI_IP_HIZ = 6;
 // Ortak kuyruk: misafir başına dakikada en çok bu kadar "ekle" önerisi; aşan soket 1008 ile kapanır.
 export const EKLE_HIZ = 10;
 export const KONUM_KAYIT_ARALIK = 60_000;
-// Oturum ömrü (6 sa) başına rol bazlı DO istek üst sınırları (UTC gece yarısında sıfırlanmaz).
+// Oturum ömrü boyunca ev sahibi DO istek ve konuk bağlantı denemesi üst sınırları.
 export const OTURUM_GUNLUK_ISTEK = 400;
 export const OTURUM_MISAFIR_GUNLUK_ISTEK = 100;
+// IP başına oturum ömrü kotaları; bağlantı denemesi ve öneri birbirinden bağımsızdır.
+export const MISAFIR_IP_BAGLANTI_BUTCESI = 20;
+export const MISAFIR_IP_ONERI_BUTCESI = 20;
 export const ISTEK_KAYIT_ADIMI = 50;
 // Küresel DO ücretsiz plan bütçeleri (100 bin/gün sınırının altında %20 güvenlik payı).
 export const DO_GUNLUK_ISTEK_BUTCESI = 80_000;
 export const DO_GUNLUK_YAZIM_BUTCESI = 80_000;
 // En kötü durum DO depolama temizliği: bitis + durum + istek + misafir_istek + sinir + ortak + alarm (7 yazım).
 export const OTURUM_DO_TEMIZLIK_YAZIM = 7;
-// Oturum başına en kötü durum DO isteği: ev sahibi + konuk + alarm + en çok 2 kesme 429 + önceki gün devri alarm/kapanış.
-export const OTURUM_DO_ISTEK_PAYI = OTURUM_GUNLUK_ISTEK + OTURUM_MISAFIR_GUNLUK_ISTEK + 3 + (2 + MISAFIR_SINIRI);
-// Oturum başına en kötü durum DO SQLite satır yazımı:
-//  - bitis + setAlarm (2)
-//  - istek + misafir_istek dilim yazımları
-//  - durum + birleşik sinir (hiz+baglanti): fetch'te KV yazımı yok; her mesaj en çok 1 durum, her kapanış en çok 1 sinir -> <= H + G
-//  - kendi alarm deleteAll + önceki günden devreden oturumun alarm deleteAll'ı (2 * 6)
+// Ayrı günlük sayaç her konuk yükseltmesinden önce kotada yer ayırır. Her bağlantı için
+// yükseltme, konuk IP'sinin tüm önerileri, kota reddi, hata ve kapanış tam istek olarak bütçelenir.
+export const DO_GUNLUK_MISAFIR_BAGLANTI = 600;
+export const MISAFIR_DO_ISTEK_PAYI = MISAFIR_IP_ONERI_BUTCESI + 4;
+export const MISAFIR_DO_YAZIM_PAYI = MISAFIR_IP_ONERI_BUTCESI + 1;
+// Eski günden kalan soketler yeni kota ayırmadan yazamaz; kapanışları istek payına dahildir.
+export const OTURUM_DO_ISTEK_PAYI = OTURUM_GUNLUK_ISTEK + 3 + (2 + MISAFIR_SINIRI);
 export const OTURUM_DO_YAZIM_PAYI = 2 +
   Math.ceil(OTURUM_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI) +
-  Math.ceil(OTURUM_MISAFIR_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI) +
-  OTURUM_GUNLUK_ISTEK +
-  OTURUM_MISAFIR_GUNLUK_ISTEK +
-  2 * OTURUM_DO_TEMIZLIK_YAZIM;
+  OTURUM_GUNLUK_ISTEK + 2 * OTURUM_DO_TEMIZLIK_YAZIM;
 export const OTURUM_GUNLUK_OTURUM = Math.min(
-  Math.floor(DO_GUNLUK_ISTEK_BUTCESI / OTURUM_DO_ISTEK_PAYI),
-  Math.floor(DO_GUNLUK_YAZIM_BUTCESI / OTURUM_DO_YAZIM_PAYI),
+  Math.floor((DO_GUNLUK_ISTEK_BUTCESI - DO_GUNLUK_MISAFIR_BAGLANTI * MISAFIR_DO_ISTEK_PAYI) / OTURUM_DO_ISTEK_PAYI),
+  Math.floor((DO_GUNLUK_YAZIM_BUTCESI - DO_GUNLUK_MISAFIR_BAGLANTI * MISAFIR_DO_YAZIM_PAYI) / OTURUM_DO_YAZIM_PAYI),
 );
 
 export const seam = {
