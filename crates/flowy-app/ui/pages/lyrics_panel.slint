@@ -101,7 +101,7 @@ export component LyricsPanel inherits Rectangle {
             wrap: word-wrap;
         }
         if NowState.lyrics-kind == 3 && AppState.now.has-track: Text {
-            text: @tr("Sözler LRCLib'den aranır; bu şarkı için kayıt yok.");
+            text: @tr("Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok.");
             font-size: Theme.fs-13;
             color: Theme.text-2;
             horizontal-alignment: center;
@@ -245,7 +245,7 @@ export component LyricsPanel inherits Rectangle {
         height: 36px;
         spacing: Theme.sp-4;
         Text {
-            text: root.width < 260px ? "LRCLib" : @tr("Sözler: LRCLib");
+            text: root.width < 260px ? "LRCLib" : @tr("Sözler: LRCLib · YouTube Music");
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;

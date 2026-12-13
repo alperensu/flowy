@@ -3334,8 +3334,8 @@ msgid "Sözler"
 msgstr "Paroles"
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözler LRCLib'den aranır; bu şarkı için kayıt yok."
-msgstr "Les paroles proviennent de LRCLIB ; aucune entrée pour ce titre."
+msgid "Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok."
+msgstr "Paroles recherchées sur LRCLIB et YouTube Music ; aucune entrée pour ce titre."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir."
@@ -3350,8 +3350,8 @@ msgid "Sözler yükleniyor…"
 msgstr "Chargement des paroles…"
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözler: LRCLib"
-msgstr "Paroles : LRCLIB"
+msgid "Sözler: LRCLib · YouTube Music"
+msgstr "Paroles : LRCLIB · YouTube Music"
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
 msgid "Sözleri 0,1 saniye geciktir"

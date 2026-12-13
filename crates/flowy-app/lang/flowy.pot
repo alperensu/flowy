@@ -3332,7 +3332,7 @@ msgid "Sözler"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözler LRCLib'den aranır; bu şarkı için kayıt yok."
+msgid "Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -3348,7 +3348,7 @@ msgid "Sözler yükleniyor…"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
-msgid "Sözler: LRCLib"
+msgid "Sözler: LRCLib · YouTube Music"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/lyrics_panel.slint
