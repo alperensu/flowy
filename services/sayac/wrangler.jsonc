@@ -21,6 +21,9 @@
     { "name": "SINIR_OTURUM_YAZ", "namespace_id": "1005", "simple": { "limit": 30, "period": 60 } },
     { "name": "SINIR_OTURUM_KIMLIK", "namespace_id": "1006", "simple": { "limit": 12, "period": 60 } }
   ],
+  // Birlikte dinle canlı katmanı: oturum başına bir Durable Object (WebSocket Hibernation, SQLite sınıfı).
+  "durable_objects": { "bindings": [{ "name": "OTURUM", "class_name": "OturumDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OturumDO"] }],
   "triggers": { "crons": ["0 3 * * 1", "* * * * *"] },
   "observability": { "enabled": false },
   // Gizli değer yok; DISCORD_WEBHOOK `wrangler secret put` ile verilir. YEREL_GELISTIRME burada tanımlanmaz.

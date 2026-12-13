@@ -55,9 +55,12 @@ Kendi başına bir blok: `worker.js` dosya sonundaki "BİRLİKTE DİNLE" bölüm
 bağlamaları (namespace 1004/1005/1006), `OTURUM_*` değişkenleri ile dakikalık cron.
 
 - `GET /ac?t=sarki|sanatci|album&id=…`: Flowy'yi `flowy://` ile açan köprü sayfası (sıkı CSP, nonce).
-- `POST /v1/oturum/<id>` (ev sahibi, `Authorization: Bearer <anahtar>`), `GET /v1/oturum/<id>` (konuk),
-  `GET /v1/oturum/<id>/dinleyen` (ev sahibi yoklaması). Yetki bütçeden önce denetlenir; bütçe hesabı ve
-  gerekçesi `worker.js` içindeki blok başlığındadır. Yeni oturum kimliği IP başına günde en çok 20 kez açılır;
-  IP yalnız tuzlu özet olarak o günün bütçe satırında durur. Üretimde `wrangler secret put IP_TUZU` verin.
-- Dağıtım sırası: önce `wrangler d1 migrations apply flowy-sayac --remote`, sonra `wrangler deploy`
-  (ratelimits bağlamaları yoksa oturum uçları 503 döner).
+- `POST /v1/oturum/<id>` (ev sahibi, `Authorization: Bearer <anahtar>`, gövde `{"konuk":"<32 hex>"}`): oturumu kaydeder
+  (D1 `dinleme_oturumu`: yalnız anahtar ve konuk özetleri, bitiş). Yeni kimlik IP başına günde en çok 20 kez açılır.
+  Aynı anahtarla tekrar 204; farklı anahtar 403.
+- `GET /v1/oturum/<id>/canli` (WebSocket yükseltmesi, `Authorization: Bearer <anahtar>`): Worker önce D1'de
+  yetkiyi denetler (anahtarsız/yanlış istek Durable Object'e ulaşmaz), rolü (ev sahibi ya da konuk) `X-Rol` ile
+  `OturumDO`'ya verir. Canlı durum protokolü ve sınırları `worker.js` içindeki blok başlığında.
+  Eski HTTP yoklama uçları (GET durum, GET dinleyen) kaldırıldı.
+- Wrangler: `durable_objects` bağlaması `OTURUM` (sınıf `OturumDO`), `migrations` v1 `new_sqlite_classes`.
+  Durable Object'in D1 migration dosyası yoktur; D1 migration'ları değişmedi.
