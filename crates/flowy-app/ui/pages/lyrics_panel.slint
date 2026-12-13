@@ -1,4 +1,4 @@
-import { Theme, Motion, Settings } from "../theme.slint";
+import { Theme, Motion, Settings, Animations } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { NowState, AppState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -183,11 +183,17 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if !root.chords-tab && !root.follow && NowState.lyrics-kind == 1: PillButton {
+    PillButton {
+        property <bool> show-back: !root.chords-tab && !root.follow && NowState.lyrics-kind == 1;
         // Kendi metin genişliğinde kalsın (yoksa üst öğe genişliğine yayılır).
         width: self.min-width;
         x: (root.width - self.width) / 2;
-        y: fl.y + fl.height - self.height - Theme.sp-8;
+        y: fl.y + fl.height - self.height - Theme.sp-8 + (self.show-back ? 0px : 12px);
+        opacity: self.show-back ? 1 : 0;
+        visible: self.opacity > 0.01;
+        enabled: self.show-back;
+        animate y { duration: Motion.panels; easing: Motion.spring; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
         text: @tr("Çalan satıra dön");
         primary: true;
         clicked => {
@@ -269,6 +275,12 @@ export component LyricsPanel inherits Rectangle {
 }
 
 export component FullscreenLyrics inherits Rectangle {
+    property <bool> entered: Animations.panels-ms == 0;
+    init => { self.entered = true; }
+    opacity: self.entered ? 1 : 0;
+    transform-scale: !Theme.lite && Animations.jelly && !self.entered ? 0.97 : 1.0;
+    animate opacity { duration: Motion.panels; easing: Motion.enter; }
+    animate transform-scale { duration: Motion.panels; easing: Motion.spring; }
     background: Theme.bg;
     if !Theme.light: Image {
         source: NowState.fullscreen-background;
@@ -284,12 +296,20 @@ export component FullscreenLyrics inherits Rectangle {
         VerticalLayout {
             padding: Theme.sp-32;
             spacing: Theme.sp-8;
-            Text {
-                text: AppState.now.title + " · " + AppState.now.artist;
-                font-size: Theme.fs-20;
-                color: Theme.text;
-                horizontal-alignment: center;
-                overflow: elide;
+            Rectangle {
+                height: title-text.preferred-height;
+                title-text := Text {
+                    width: 100%;
+                    y: root.entered ? 0px : -10px;
+                    opacity: root.entered ? 1 : 0;
+                    animate y { duration: Motion.panels; easing: Motion.enter; }
+                    animate opacity { duration: Motion.panels; easing: Motion.enter; }
+                    text: AppState.now.title + " · " + AppState.now.artist;
+                    font-size: Theme.fs-20;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
             }
             HorizontalLayout {
                 alignment: center;

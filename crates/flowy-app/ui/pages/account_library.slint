@@ -1,6 +1,6 @@
 import { JellyPopup } from "../components/jelly_popup.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { SectionTitle } from "../components/page_parts.slint";
 
@@ -128,12 +128,17 @@ export component AccountCheck inherits Rectangle {
             border-width: 1px;
             border-color: root.checked ? Theme.text : Theme.glass-border;
             background: root.checked ? Theme.text : transparent;
+            animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
             Text {
-                visible: root.checked;
                 text: "✓";
                 color: Theme.bg;
                 font-size: Theme.fs-12;
                 font-weight: 700;
+                opacity: root.checked ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.checked ? 1.0 : 0.5) : 1.0;
+                animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
             }
         }
         VerticalLayout {
@@ -179,7 +184,10 @@ export component AccountLibraryDialog inherits Rectangle {
     property <int> liked-index: root.action-count;
     property <int> rows-base: root.action-count + (root.liked-visible ? 1 : 0);
     property <length> row-height: 56px;
-    background: #00000080;
+    property <bool> shown: Animations.menus-ms == 0;
+    init => { root.shown = true; }
+    background: root.shown ? #00000080 : #00000000;
+    animate background { duration: Motion.menus; easing: Motion.ease; }
 
     changed phase => {
         root.focus-index = 0;

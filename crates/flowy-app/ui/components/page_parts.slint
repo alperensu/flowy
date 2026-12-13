@@ -1,5 +1,5 @@
 import { AutoFlickable } from "autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
@@ -88,7 +88,7 @@ export component ActionButton inherits Rectangle {
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.96 : 1.0;
     animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
@@ -101,21 +101,26 @@ export component ActionButton inherits Rectangle {
         padding-right: root.text == "" ? 9px : Theme.sp-16;
         spacing: Theme.sp-8;
         alignment: center;
-        if root.ring < 0: Image {
-            source: root.icon;
+        Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
-            colorize: root.primary ? Theme.bg : (root.active ? Theme.accent : Theme.text);
-        }
-        if root.ring >= 0: Rectangle {
-            width: 18px;
-            height: 18px;
-            y: (parent.height - self.height) / 2;
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.primary ? Theme.bg : (root.active ? Theme.accent : Theme.text);
+                opacity: root.ring < 0 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate colorize, opacity { duration: Motion.fast; easing: Motion.ease; }
+            }
             ProgressRing {
-                progress: root.ring;
-                indeterminate: root.ring <= 0.001;
+                progress: max(0, root.ring);
+                indeterminate: root.ring >= 0 && root.ring <= 0.001;
                 tint: root.primary ? Theme.bg : Theme.accent;
+                opacity: root.ring >= 0 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
         }
         if root.text != "": Text {
@@ -123,6 +128,7 @@ export component ActionButton inherits Rectangle {
             font-size: Theme.fs-13;
             font-weight: 600;
             color: root.primary ? Theme.bg : Theme.text;
+            animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
             overflow: elide;
         }
@@ -352,16 +358,30 @@ export component StatPill inherits Rectangle {
             color: Theme.text-2;
             overflow: elide;
         }
-        if root.chip.loading: SkeletonBar {
-            width: 64px;
-            height: 14px;
-        }
-        if !root.chip.loading: Text {
-            text: root.chip.value;
-            font-size: Theme.fs-15;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
+        Rectangle {
+            height: max(14px, stat-val.preferred-height);
+            SkeletonBar {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 64px;
+                height: 14px;
+                opacity: root.chip.loading ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
+            }
+            stat-val := Text {
+                width: 100%;
+                height: 100%;
+                text: root.chip.value;
+                font-size: Theme.fs-15;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                opacity: !root.chip.loading ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
+            }
         }
     }
 }
@@ -501,21 +521,27 @@ export component ShelfView inherits VerticalLayout {
         }
 
         // Kenar solmaları: rafın devam ettiğini gösterir.
-        if frame.more-right: Rectangle {
+        Rectangle {
             x: parent.width - self.width;
             width: 56px;
             height: 100%;
             background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
+            opacity: frame.more-right ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
         }
-        if frame.more-left: Rectangle {
+        Rectangle {
             x: 0;
             width: 32px;
             height: 100%;
             background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
+            opacity: frame.more-left ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
-        if frame.more-left: Rectangle {
+        Rectangle {
             x: 4px;
             y: 76px;
             width: 32px;
@@ -524,9 +550,16 @@ export component ShelfView inherits VerticalLayout {
             background: Theme.popup;
             border-width: 1px;
             border-color: Theme.glass-border;
+            opacity: frame.more-left ? 1 : 0;
+            visible: self.opacity > 0.01;
+            transform-scale: Animations.jelly ? (frame.more-left ? 1.0 : 0.85) : 1.0;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-size: 18px;
+                enabled: frame.more-left;
+                tab-stop: frame.more-left;
                 label: @tr("Rafı sola kaydır");
                 clicked => {
                     let to = max(0px, -shelf.content-x - frame.page);
@@ -538,7 +571,7 @@ export component ShelfView inherits VerticalLayout {
                 }
             }
         }
-        if frame.more-right: Rectangle {
+        Rectangle {
             x: parent.width - self.width - 4px;
             y: 76px;
             width: 32px;
@@ -547,9 +580,16 @@ export component ShelfView inherits VerticalLayout {
             background: Theme.popup;
             border-width: 1px;
             border-color: Theme.glass-border;
+            opacity: frame.more-right ? 1 : 0;
+            visible: self.opacity > 0.01;
+            transform-scale: Animations.jelly ? (frame.more-right ? 1.0 : 0.85) : 1.0;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-size: 18px;
+                enabled: frame.more-right;
+                tab-stop: frame.more-right;
                 transform-rotation: 180deg;
                 label: @tr("Rafı sağa kaydır");
                 clicked => {
@@ -805,23 +845,34 @@ component TrackRowBody inherits Rectangle {
         // Numara; üzerine gelince oynat düğmesi; çalan satırda ses dalgası.
         Rectangle {
             width: 28px;
-            if !root.hot && !root.playing: Text {
+            Text {
                 text: root.track.number;
                 font-size: Theme.fs-13;
                 color: Theme.text-2;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                opacity: !root.hot && !root.playing ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
-            if root.playing && !root.hot: EqBars {
-                active: AppState.now.playing;
+            EqBars {
+                active: root.playing && AppState.now.playing;
+                opacity: root.playing && !root.hot ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
             // Çalan satırda oynat simgesi duraklat olur; basınca duraklatır/sürdürür (Rust).
-            if root.hot: IconButton {
+            IconButton {
                 width: 28px;
                 height: 28px;
                 icon: root.playing && AppState.now.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
                 icon-size: 14px;
                 label: root.playing && AppState.now.playing ? @tr("Duraklat") : root.playing ? @tr("Devam et") : @tr("Çal");
+                opacity: root.hot ? 1 : 0;
+                visible: self.opacity > 0.01;
+                enabled: root.hot;
+                tab-stop: false;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
                 clicked => { Pages.play-row(root.list, root.index); }
             }
         }
@@ -859,6 +910,7 @@ component TrackRowBody inherits Rectangle {
                     font-size: Theme.fs-13;
                     font-weight: root.playing ? 600 : 400;
                     color: root.playing ? Theme.accent : Theme.text;
+                    animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
                 }
                 if root.track.explicit: Rectangle {
@@ -921,47 +973,95 @@ component TrackRowBody inherits Rectangle {
         Rectangle {
             width: 16px;
             accessible-role: none;
-            if root.track.dl == 1: ProgressRing {
+            ProgressRing {
                 width: 14px;
                 height: 14px;
                 y: (parent.height - self.height) / 2;
                 thickness: 1.5px;
-                progress: root.track.dl-progress;
-                indeterminate: root.track.dl-progress <= 0.001;
+                progress: root.track.dl == 1 ? root.track.dl-progress : 0;
+                indeterminate: root.track.dl == 1 && root.track.dl-progress <= 0.001;
                 tint: Theme.accent;
+                opacity: root.track.dl == 1 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.track.dl == 1 ? 1.0 : 0.4) : 1.0;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
             }
-            if root.track.dl == 2: Image {
+            Image {
                 source: @image-url("../icons/circle-check.svg");
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.accent;
+                opacity: root.track.dl == 2 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.track.dl == 2 ? 1.0 : 0.4) : 1.0;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
-            if root.track.dl == 3: Image {
+            Image {
                 source: @image-url("../icons/pause.svg");
                 width: 14px;
                 height: 14px;
                 x: 1px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.text-2;
+                opacity: root.track.dl == 3 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
-            if root.track.dl == 4: Image {
+            Image {
                 source: @image-url("../icons/circle-alert.svg");
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.danger;
+                opacity: root.track.dl == 4 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
         }
 
-        Rectangle {
+        heart-slot := Rectangle {
             width: 32px;
-            if root.track.liked || root.hot: IconButton {
-                icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                icon-size: 16px;
-                active: root.track.liked;
-                label: root.track.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
-                clicked => { Pages.row-like(root.list, root.index); }
+            property <bool> popping: false;
+            property <float> p: 0;
+            transform-scale: Animations.jelly ? 1 + 0.30 * sin(self.p * 180deg) : 1.0;
+            states [
+                pop when self.popping: {
+                    p: 1;
+                    in { animate p { duration: Motion.likes; easing: Motion.ease; } }
+                    out { animate p { duration: 0ms; } }
+                }
+            ]
+            Timer {
+                interval: max(1ms, Motion.likes);
+                running: heart-slot.popping && Animations.likes-ms > 0;
+                triggered => { heart-slot.popping = false; }
+            }
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                y: (parent.height - self.height) / 2;
+                opacity: root.track.liked || root.hot ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
+                animate opacity { duration: Motion.likes; easing: Motion.ease; }
+                animate transform-scale { duration: Motion.likes; easing: Motion.spring; }
+                IconButton {
+                    icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                    icon-size: 16px;
+                    active: root.track.liked;
+                    enabled: root.track.liked || root.hot;
+                    tab-stop: root.track.liked || root.hot;
+                    label: root.track.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
+                    clicked => {
+                        if !root.track.liked && Animations.likes-ms > 0 && Animations.jelly && !AppState.window-minimized {
+                            heart-slot.popping = true;
+                        }
+                        Pages.row-like(root.list, root.index);
+                    }
+                }
             }
         }
 
@@ -981,6 +1081,9 @@ component TrackRowBody inherits Rectangle {
                 icon-size: 16px;
                 label: @tr("Diğer seçenekler");
                 opacity: root.hot ? 1 : 0;
+                visible: self.opacity > 0.01;
+                enabled: root.hot;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
                 tab-stop: false;
                 clicked => {
                     MenuState.keyboard = false;
@@ -998,7 +1101,7 @@ component TrackRowBody inherits Rectangle {
         running: root.tip-cond;
         triggered => { root.tip-on = true; }
     }
-    if root.tip-on && root.dimmed: Rectangle {
+    Rectangle {
         x: max(8px, min(ta.mouse-x + 14px, root.width - self.width - 8px));
         y: (root.height - self.height) / 2;
         width: tip-text.preferred-width + 20px;
@@ -1007,6 +1110,9 @@ component TrackRowBody inherits Rectangle {
         background: Theme.bg;
         border-width: 1px;
         border-color: Theme.glass-border;
+        opacity: root.tip-on && root.dimmed ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         accessible-role: none;
         tip-text := Text {
             text: @tr("Çevrimdışı — indirilmedi");
@@ -1044,6 +1150,9 @@ component TrackRowBody inherits Rectangle {
                 }
             }
             if !e.modifiers.control && !e.modifiers.alt && (e.text == "l" || e.text == "L") {
+                if !root.track.liked && Animations.likes-ms > 0 && Animations.jelly && !AppState.window-minimized {
+                    heart-slot.popping = true;
+                }
                 Pages.row-like(root.list, root.index);
                 return accept;
             }

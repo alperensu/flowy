@@ -1,4 +1,4 @@
-import { Theme, Animations } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 
@@ -30,24 +30,94 @@ export component MiniPlayer inherits Window {
         spacing: 8px;
         HorizontalLayout {
             spacing: 12px;
-            Rectangle {
+            cov-box := Rectangle {
                 width: 48px;
                 height: 48px;
                 border-radius: Theme.r-cover-s;
                 clip: true;
                 background: Theme.hover;
+                property <image> cov-a;
+                property <image> cov-b;
+                property <bool> show-b;
+                property <image> cur-cover: root.cover;
+                init => { self.cov-a = root.cover; }
+                changed cur-cover => {
+                    if self.cur-cover.width == 0 { return; }
+                    if self.show-b { self.cov-a = self.cur-cover; } else { self.cov-b = self.cur-cover; }
+                    self.show-b = !self.show-b;
+                }
                 Image {
                     source: @image-url("../icons/music.svg");
                     width: 20px;
                     height: 20px;
                     colorize: Theme.text-2;
+                    opacity: root.cover.width == 0 ? 1 : 0;
+                    animate opacity { duration: Motion.song; easing: Motion.ease; }
                 }
-                Image { source: root.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+                for i in 2: Image {
+                    property <bool> current: (i == 1) == cov-box.show-b && root.cover.width > 0;
+                    property <bool> elastic: !Theme.lite && Animations.jelly && Animations.song-ms > 0;
+                    source: i == 0 ? cov-box.cov-a : cov-box.cov-b;
+                    width: cov-box.width * (self.current || !self.elastic ? 1 : 0.78);
+                    height: cov-box.height * (self.current || !self.elastic ? 1 : 0.50);
+                    property <length> drift: self.current || !self.elastic ? 0px : (i == 0 ? -6px : 6px);
+                    x: (cov-box.width - self.width) / 2 + self.drift;
+                    y: (cov-box.height - self.height) / 2;
+                    opacity: self.current && self.source.width > 0 ? 1 : 0;
+                    image-fit: ImageFit.cover;
+                    animate width, height, drift { duration: Motion.song; easing: self.current ? Motion.spring : Motion.squash; }
+                    animate opacity { duration: Motion.song; easing: Motion.ease; }
+                }
             }
-            VerticalLayout {
-                alignment: center;
-                Text { text: root.track-title; font-size: Theme.fs-15; color: Theme.text; overflow: elide; }
-                Text { text: root.artist; font-size: Theme.fs-12; color: Theme.text-2; overflow: elide; }
+            meta := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: 48px;
+                clip: true;
+                property <string> key: root.track-title + "\n" + root.artist;
+                property <string> title-a;
+                property <string> title-b;
+                property <string> artist-a;
+                property <string> artist-b;
+                property <bool> show-b;
+                init => {
+                    self.title-a = root.track-title;
+                    self.artist-a = root.artist;
+                }
+                changed key => {
+                    if self.show-b {
+                        self.title-a = root.track-title;
+                        self.artist-a = root.artist;
+                    } else {
+                        self.title-b = root.track-title;
+                        self.artist-b = root.artist;
+                    }
+                    self.show-b = !self.show-b;
+                }
+                for i in 2: layer := Rectangle {
+                    property <bool> current: (i == 1) == meta.show-b;
+                    width: meta.width;
+                    height: meta.height;
+                    y: self.current || Animations.song-ms == 0 ? 0px : (i == 0 ? -15px : 15px);
+                    opacity: self.current ? 1 : 0;
+                    animate y { duration: Motion.song; easing: Motion.spring; }
+                    animate opacity { duration: self.current ? Motion.song : Motion.quick(Motion.song); easing: Motion.ease; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: layer.current ? root.track-title : (i == 0 ? meta.title-a : meta.title-b);
+                            font-size: Theme.fs-15;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: layer.current ? root.artist : (i == 0 ? meta.artist-a : meta.artist-b);
+                            font-size: Theme.fs-12;
+                            color: Theme.text-2;
+                            overflow: elide;
+                        }
+                    }
+                }
             }
         }
         HorizontalLayout {

@@ -113,7 +113,8 @@ component QueueRow inherits Rectangle {
         opacity: root.dragging ? 0.4 : 1;
         background: root.dragging ? Theme.popup
             : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover && !Drag.active ? Theme.hover : transparent;
-        drop-shadow-blur: root.dragging ? 16px : 0px;
+        animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
+        drop-shadow-blur: !Theme.lite && root.dragging ? 16px : 0px;
         drop-shadow-color: #00000080;
 
         row-ta := TouchArea {
@@ -145,6 +146,7 @@ component QueueRow inherits Rectangle {
                         width: 16px;
                         height: 16px;
                         colorize: grip.has-hover || root.dragging ? Theme.text : Theme.text-3;
+                        animate colorize { duration: Motion.fast; easing: Motion.ease; }
                     }
                     grip := TouchArea {
                         mouse-cursor: MouseCursor.grab;
@@ -170,6 +172,8 @@ component QueueRow inherits Rectangle {
                         width: 100%;
                         height: 100%;
                         image-fit: ImageFit.cover;
+                        opacity: self.source.width > 0 ? 1 : 0;
+                        animate opacity { duration: Motion.base; easing: Motion.ease; }
                     }
                 }
 
@@ -251,6 +255,9 @@ component QueueRow inherits Rectangle {
                         icon-size: 16px;
                         label: @tr("Kuyruktan kaldır");
                         opacity: row-ta.has-hover ? 1 : 0;
+                        visible: self.opacity > 0.01;
+                        enabled: row-ta.has-hover;
+                        animate opacity { duration: Motion.fast; easing: Motion.ease; }
                         tab-stop: false;
                         clicked => { AppState.queue-remove(root.index); }
                     }
@@ -309,6 +316,7 @@ export component QueuePanel inherits VerticalLayout {
                     height: 100%;
                     image-fit: ImageFit.cover;
                     opacity: AppState.has-cover ? 1 : 0;
+                    animate opacity { duration: Motion.base; easing: Motion.ease; }
                 }
             }
             VerticalLayout {
@@ -346,6 +354,7 @@ export component QueuePanel inherits VerticalLayout {
             height: 28px;
             y: 2px;
             background: clear-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: Motion.fast; easing: Motion.ease; }
             clear-label := Text {
                 text: @tr("Temizle");
                 font-size: Theme.fs-12;

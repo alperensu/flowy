@@ -36,6 +36,8 @@ export component ListRow inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 image-fit: ImageFit.cover;
+                opacity: self.source.width > 0 ? 1 : 0;
+                animate opacity { duration: Motion.base; easing: Motion.ease; }
             }
         }
 
@@ -48,6 +50,7 @@ export component ListRow inherits Rectangle {
                 font-size: Theme.fs-13;
                 font-weight: root.active ? 600 : 400;
                 color: root.active ? Theme.accent : Theme.text;
+                animate color { duration: Motion.fast; easing: Motion.ease; }
                 overflow: elide;
             }
             if root.subtitle != "": Text {

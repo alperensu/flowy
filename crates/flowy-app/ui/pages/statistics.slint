@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { PillButton } from "../components/buttons.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
 
@@ -91,6 +91,11 @@ component Ranking inherits VerticalLayout {
 component StoryOverlay inherits Rectangle {
     background: #171522;
     clip: true;
+    property <bool> overlay-entered: Animations.panels-ms == 0;
+    opacity: root.overlay-entered ? 1 : 0;
+    transform-scale: !Theme.lite && Animations.jelly && !root.overlay-entered ? 0.96 : 1.0;
+    animate opacity { duration: Motion.panels; easing: Motion.enter; }
+    animate transform-scale { duration: Motion.panels; easing: Motion.spring; }
     property <bool> last: StatisticsState.slide + 1 >= StatisticsState.slides.length;
     property <StorySlide> current: StatisticsState.slides[StatisticsState.slide];
     property <[color]> slide-colors: [#1d213a, #42253d, #122e33, #34292b, #262244];
@@ -127,7 +132,10 @@ component StoryOverlay inherits Rectangle {
         root.progress = 0;
         root.enter = Motion.level > 0 ? 0 : 1;
     }
-    init => { root.reset(); }
+    init => {
+        root.overlay-entered = true;
+        root.reset();
+    }
     changed slide-id => { root.reset(); }
     function advance() {
         if !root.last {
@@ -327,18 +335,24 @@ export component StatisticsPage inherits Rectangle {
                     spacing: Theme.sp-8;
                     Text { text: @tr("Dinleme saatleri"); color: Theme.text; font-size: Theme.fs-20; font-weight: 650; }
                     Text { text: StatisticsState.peak; color: Theme.text-2; font-size: Theme.fs-13; }
-                    HorizontalLayout {
+                    bars-row := HorizontalLayout {
                         height: 78px;
                         spacing: 3px;
+                        property <bool> bars-ready: Motion.level == 0;
+                        init => { self.bars-ready = true; }
                         for amount[i] in StatisticsState.hours: Rectangle {
-                            background: Theme.track;
+                            background: bar-ta.has-hover ? Theme.text.with-alpha(0.14) : Theme.track;
+                            animate background { duration: Motion.fast; easing: Motion.ease; }
                             border-radius: 3px;
+                            bar-ta := TouchArea { }
                             Rectangle {
-                                height: parent.height * amount;
+                                height: bars-row.bars-ready ? parent.height * amount : 0px;
                                 y: parent.height - self.height;
                                 width: parent.width;
                                 border-radius: 3px;
-                                background: Theme.accent;
+                                background: bar-ta.has-hover ? Theme.accent.mix(Theme.light ? #000000 : #ffffff, 0.2) : Theme.accent;
+                                animate height { delay: i * Motion.stagger; duration: Motion.base; easing: Motion.spring; }
+                                animate background { duration: Motion.fast; easing: Motion.ease; }
                             }
                         }
                     }

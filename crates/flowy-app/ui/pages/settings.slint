@@ -313,6 +313,7 @@ component EqBand inherits Rectangle {
     property <float> shown: ta.pressed ? root.drag-value : root.value;
     // 0..1 (alt = en düşük)
     property <float> frac: max(0, min(1, (root.shown - root.lo) / (root.hi - root.lo)));
+    animate frac { delay: ta.pressed ? 0ms : root.index * Motion.stagger; duration: ta.pressed ? 0ms : Motion.controls; easing: Motion.spring; }
     property <float> zero-frac: (0 - root.lo) / (root.hi - root.lo);
     property <bool> hot: ta.has-hover || ta.pressed || kf.has-focus;
     // Parmak/fare konumundan dB (0,5 adıma Rust yuvarlar).
@@ -322,6 +323,7 @@ component EqBand inherits Rectangle {
     min-width: 40px;
     height: 150px;
     opacity: root.enabled ? 1 : 0.5;
+    animate opacity { duration: Motion.base; easing: Motion.ease; }
     accessible-role: slider;
     accessible-label: root.label;
     accessible-value: root.value-text;
@@ -813,19 +815,32 @@ export component SettingsPage inherits Rectangle {
                             width: 28px;
                             height: 28px;
                             border-radius: 14px;
-                            border-width: SettingsState.accent == 0 ? 2px : 0px;
-                            border-color: Theme.text;
+                            transform-scale: Animations.jelly ? (sw0-ta.pressed ? 0.92 : (sw0-ta.has-hover ? 1.08 : 1.0)) : 1.0;
+                            animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Kapaktan al");
                             accessible-checked: SettingsState.accent == 0;
                             accessible-action-default => { SettingsState.set-accent(0); }
                             Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                border-width: 2px;
+                                border-color: Theme.text;
+                                opacity: SettingsState.accent == 0 ? 1 : 0;
+                                transform-scale: Animations.jelly ? (SettingsState.accent == 0 ? 1.0 : 0.7) : 1.0;
+                                animate opacity { duration: Motion.controls; easing: Motion.ease; }
+                                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+                            }
+                            Rectangle {
                                 width: 20px;
                                 height: 20px;
                                 border-radius: 10px;
                                 background: @linear-gradient(135deg, #e6b980 0%, #d79cc4 50%, #86bfe0 100%);
+                                transform-scale: Animations.jelly ? (sw0-ta.pressed ? 0.84 : 1.0) : 1.0;
+                                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
-                            TouchArea {
+                            sw0-ta := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => { SettingsState.set-accent(0); }
                             }
@@ -838,19 +853,32 @@ export component SettingsPage inherits Rectangle {
                             width: 28px;
                             height: 28px;
                             border-radius: 14px;
-                            border-width: SettingsState.accent == i + 1 ? 2px : 0px;
-                            border-color: Theme.text;
+                            transform-scale: Animations.jelly ? (sw-ta.pressed ? 0.92 : (sw-ta.has-hover ? 1.08 : 1.0)) : 1.0;
+                            animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
                             accessible-checked: SettingsState.accent == i + 1;
                             accessible-action-default => { SettingsState.set-accent(i + 1); }
                             Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                border-width: 2px;
+                                border-color: Theme.text;
+                                opacity: SettingsState.accent == i + 1 ? 1 : 0;
+                                transform-scale: Animations.jelly ? (SettingsState.accent == i + 1 ? 1.0 : 0.7) : 1.0;
+                                animate opacity { duration: Motion.controls; easing: Motion.ease; }
+                                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+                            }
+                            Rectangle {
                                 width: 20px;
                                 height: 20px;
                                 border-radius: 10px;
                                 background: c;
+                                transform-scale: Animations.jelly ? (sw-ta.pressed ? 0.84 : 1.0) : 1.0;
+                                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
-                            TouchArea {
+                            sw-ta := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => { SettingsState.set-accent(i + 1); }
                             }
