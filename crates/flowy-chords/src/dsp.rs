@@ -9,7 +9,8 @@ use rustfft::{Fft, FftPlanner};
 /// Analiz örnekleme hızı.
 pub const ANALYSIS_RATE: u32 = 11_025;
 pub const FFT_SIZE: usize = 4096;
-pub const HOP: usize = 2048;
+/// 139.3 ms adım (%62.5 örtüşme): zamanlama çözünürlüğü ile çalışma süresi dengesi.
+pub const HOP: usize = 1536;
 
 pub(crate) const MIN_SAMPLE_RATE: u32 = 4_000;
 pub(crate) const MAX_SAMPLE_RATE: u32 = 384_000;
@@ -113,15 +114,22 @@ impl Resampler {
             let phase = ((frac * PHASES as f64) as usize).min(PHASES - 1);
             let row = &self.table[phase * self.taps..(phase + 1) * self.taps];
             let mut acc = 0.0f32;
-            for (t, w) in row.iter().enumerate() {
-                // İndis c - half + 1 + t; başlangıçtan önceki örnekler sıfır sayılır.
-                if let Some(sample) = c
-                    .checked_add(t)
-                    .and_then(|v| v.checked_add(1))
-                    .and_then(|v| v.checked_sub(self.half))
-                    .and_then(|idx| self.buf.get(idx).copied())
-                {
+            if let Some(start) = c.checked_add(1).and_then(|v| v.checked_sub(self.half)) {
+                let slice = &self.buf[start..start + self.taps];
+                for (&w, &sample) in row.iter().zip(slice) {
                     acc += w * sample;
+                }
+            } else {
+                for (t, w) in row.iter().enumerate() {
+                    // İndis c - half + 1 + t; başlangıçtan önceki örnekler sıfır sayılır.
+                    if let Some(sample) = c
+                        .checked_add(t)
+                        .and_then(|v| v.checked_add(1))
+                        .and_then(|v| v.checked_sub(self.half))
+                        .and_then(|idx| self.buf.get(idx).copied())
+                    {
+                        acc += w * sample;
+                    }
                 }
             }
             out.push(if acc.is_finite() { acc } else { 0.0 });
@@ -190,11 +198,15 @@ impl Spectrum {
             }
             Self::is_sustained_low(p, prev, next, is_onset, next_is_onset)
         };
-        let lowest = self
-            .0
-            .iter()
-            .find(|p| p.pitch < 58.0 && p.fundamental >= 0.13 * strongest && is_valid_bass_peak(p));
-        self.fold(tuning, lowest.map(|p| p.pitch), is_valid_bass_peak)
+        let lowest = self.0.iter().find(|p| {
+            p.pitch < 58.0 && p.fundamental >= 0.18 * strongest && is_valid_bass_peak(p)
+        });
+        self.fold(
+            tuning,
+            strongest,
+            lowest.map(|p| p.pitch),
+            is_valid_bass_peak,
+        )
     }
 
     fn is_sustained_low(
@@ -233,12 +245,24 @@ impl Spectrum {
         }
     }
 
-    fn fold<F>(&self, tuning: f32, low_pitch: Option<f32>, is_valid_bass_peak: F) -> Frame
+    fn fold<F>(
+        &self,
+        tuning: f32,
+        strongest: f32,
+        low_pitch: Option<f32>,
+        is_valid_bass_peak: F,
+    ) -> Frame
     where
         F: Fn(&Peak) -> bool,
     {
         let tuning = if tuning.is_finite() { tuning } else { 0.0 };
+        let inv_strongest = if strongest.is_finite() && strongest > 1e-9 {
+            1.0 / strongest
+        } else {
+            0.0
+        };
         let mut frame = Frame::SILENT;
+        let mut bass_peak_amp = 0.0f32;
         for peak in self.0.iter() {
             if !peak.pitch.is_finite() || !peak.fundamental.is_finite() || peak.fundamental <= 0.0 {
                 continue;
@@ -249,16 +273,13 @@ impl Spectrum {
             }
             let nearest = tuned.round();
             let pc = (nearest as i32).rem_euclid(12) as usize;
-            // Yumuşak genlik sıkıştırması ve perde sınıfı başına baskın kanıt.
-            // Bas güçlendiricileri ve aynı notanın oktavları kromayı tek başına belirlemesin.
+            // Ses düzeyinden bağımsız logaritmik sıkıştırma (Müller & Ewert 2010):
+            // 7'li ve üst akor sesleri güçlü kök/beşli altında ezilmesin.
             let low = if peak.pitch < 45.0 { 0.78 } else { 1.0 };
             let high = if peak.pitch > 83.0 { 0.80 } else { 1.0 };
             let amp = peak.fundamental;
-            let denom = 1.0 + 4.0 * amp;
-            if !denom.is_finite() || denom <= 0.0 {
-                continue;
-            }
-            let weight = amp / denom * low * high;
+            let rel = (amp * inv_strongest).clamp(0.0, 1.0);
+            let weight = (1.0 + 6.0 * rel).ln() * low * high;
             let distance = (tuned - nearest).abs();
             let contrib = weight * (1.0 - distance);
             if contrib.is_finite() && contrib > 0.0 {
@@ -268,10 +289,11 @@ impl Spectrum {
                 let relative = peak.pitch - lowest;
                 if (0.0..12.0).contains(&relative) && peak.pitch < 58.0 && is_valid_bass_peak(peak)
                 {
-                    let bass_denom = 1.0 + relative * 0.42;
+                    let bass_denom = 1.0 + relative * 0.65;
                     let bass_weight = amp / bass_denom;
                     if bass_weight.is_finite() && bass_weight > 0.0 {
                         frame.bass[pc] = frame.bass[pc].max(bass_weight);
+                        bass_peak_amp = bass_peak_amp.max(amp);
                     }
                 }
             }
@@ -288,8 +310,20 @@ impl Spectrum {
         }
         let bass_sum = frame.bass.iter().sum::<f32>();
         if bass_sum.is_finite() && bass_sum > 1e-6 {
+            // Zayıf veya orta frekanslı (vokal/üst tel) bas tepeleri 1.0'a şişirilmez.
+            let bass_conf = if inv_strongest > 0.0 {
+                (bass_peak_amp * inv_strongest / 0.30).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let register_weight = match low_pitch {
+                Some(p) if p > 53.0 => (1.0 - (p - 53.0) * 0.07).clamp(0.65, 1.0),
+                Some(_) => 1.0,
+                None => 0.0,
+            };
+            let scale = (bass_conf * register_weight) / bass_sum;
             for v in &mut frame.bass {
-                let scaled = *v / bass_sum;
+                let scaled = *v * scale;
                 *v = if scaled.is_finite() { scaled } else { 0.0 };
             }
         } else {
@@ -337,75 +371,140 @@ impl Tuning {
     }
 }
 
-/// Atak ve bırakış adayları. 10 ms enerji blokları genlik zarfını izler.
+/// Üç bantlı log-enerji yeniliği ile atak ve bırakış adayları (10 ms bloklar, yerel tepe seçimi).
+/// Her olay `(örnek_konumu, güç)` çiftidir ve zamana göre sıralıdır.
 #[derive(Default)]
 pub struct Onsets {
-    pub samples: Vec<u64>,
-    history: [f32; 4],
-    levels: [f32; 4],
-    sum: f32,
+    pub events: Vec<(u64, f32)>,
+    lp_lo: f32,
+    lp_mid: f32,
+    sum_lo: f32,
+    sum_mid: f32,
+    sum_hi: f32,
     level_sum: f32,
-    previous: f32,
+    prev_log: [f32; 3],
+    prev_level: f32,
+    prev_nov: f32,
+    prev_prev_nov: f32,
+    baseline: f32,
     samples_read: u64,
     in_block: usize,
-    block: usize,
+    blocks_read: u64,
 }
 
 impl Onsets {
+    fn record(&mut self, at: u64, strength: f32, refractory: u64) {
+        if let Some(last) = self.events.last_mut() {
+            if at.saturating_sub(last.0) < refractory {
+                if strength > last.1 {
+                    *last = (at, strength);
+                }
+                return;
+            }
+        }
+        if self.events.len() < MAX_ONSETS {
+            self.events.push((at, strength));
+        }
+    }
+
     pub fn push(&mut self, samples: &[f32]) {
         const BLOCK: usize = ANALYSIS_RATE as usize / 100;
-        const REFRACTORY: u64 = ANALYSIS_RATE as u64 * 55 / 1000;
+        const REFRACTORY: u64 = ANALYSIS_RATE as u64 * 65 / 1000;
+        // 11 025 Hz'de tek kutuplu alçak geçiren katsayıları: ~250 Hz ve ~1800 Hz.
+        const ALPHA_LO: f32 = 0.133;
+        const ALPHA_MID: f32 = 0.641;
         for &raw in samples {
             let x = sanitize_sample(raw);
-            // Birinci fark düşük bas döngülerini bastırır, geniş bantlı atağı öne çıkarır.
-            let diff = x - self.previous;
-            self.previous = x;
-            self.sum += diff * diff;
+            self.lp_lo += ALPHA_LO * (x - self.lp_lo);
+            self.lp_mid += ALPHA_MID * (x - self.lp_mid);
+            if !self.lp_lo.is_finite() {
+                self.lp_lo = 0.0;
+            }
+            if !self.lp_mid.is_finite() {
+                self.lp_mid = 0.0;
+            }
+            let lo = self.lp_lo;
+            let mid = self.lp_mid - self.lp_lo;
+            let hi = x - self.lp_mid;
+            self.sum_lo += lo * lo;
+            self.sum_mid += mid * mid;
+            self.sum_hi += hi * hi;
             self.level_sum += x * x;
             self.in_block += 1;
             if self.in_block != BLOCK {
                 continue;
             }
             self.samples_read = self.samples_read.saturating_add(BLOCK as u64);
-            let raw_power = self.sum / BLOCK as f32;
-            let raw_level = self.level_sum / BLOCK as f32;
-            let power = if raw_power.is_finite() {
-                raw_power
+            self.blocks_read = self.blocks_read.saturating_add(1);
+            let inv = 1.0 / BLOCK as f32;
+            let p_lo = if self.sum_lo.is_finite() {
+                (self.sum_lo * inv).max(0.0)
             } else {
                 0.0
             };
-            let level = if raw_level.is_finite() {
-                raw_level
+            let p_mid = if self.sum_mid.is_finite() {
+                (self.sum_mid * inv).max(0.0)
             } else {
                 0.0
             };
-            self.history[self.block] = power;
-            self.levels[self.block] = level;
-            let before =
-                (self.history[(self.block + 1) % 4] + self.history[(self.block + 2) % 4]) * 0.5;
-            let after = (power + self.history[(self.block + 3) % 4]) * 0.5;
-            let level_before =
-                (self.levels[(self.block + 1) % 4] + self.levels[(self.block + 2) % 4]) * 0.5;
-            let level_after = (self.levels[self.block] + self.levels[(self.block + 3) % 4]) * 0.5;
-            let at = self.samples_read.saturating_sub(2 * BLOCK as u64);
-            let rise = after > 2.0 * before && after - before > 0.00006
-                || level_after > 2.05 * level_before && level_after - level_before > 0.001;
-            let release = level_after < 0.25 * level_before
-                && level_before > 0.00006
-                && level_after < 0.00006;
-            if self.samples.len() < MAX_ONSETS
-                && self.samples_read >= 4 * BLOCK as u64
-                && (rise || release)
-                && self
-                    .samples
-                    .last()
-                    .is_none_or(|&last| at.saturating_sub(last) >= REFRACTORY)
-            {
-                self.samples.push(at);
+            let p_hi = if self.sum_hi.is_finite() {
+                (self.sum_hi * inv).max(0.0)
+            } else {
+                0.0
+            };
+            let level = if self.level_sum.is_finite() {
+                (self.level_sum * inv).max(0.0)
+            } else {
+                0.0
+            };
+            let cur_log = [
+                (1.0 + 1000.0 * p_lo).ln(),
+                (1.0 + 1000.0 * p_mid).ln(),
+                (1.0 + 1000.0 * p_hi).ln(),
+            ];
+            let novelty = if self.blocks_read >= 2 {
+                // Orta (armoni) ve bas bantları ağır basar; tiz zil vuruşları baskın olmaz.
+                let raw_nov = 0.35 * (cur_log[0] - self.prev_log[0]).max(0.0)
+                    + 0.45 * (cur_log[1] - self.prev_log[1]).max(0.0)
+                    + 0.20 * (cur_log[2] - self.prev_log[2]).max(0.0);
+                if raw_nov.is_finite() { raw_nov } else { 0.0 }
+            } else {
+                0.0
+            };
+            // Bir blok gecikmeli yerel tepe seçimi: `prev_nov` önceki bloğun başlangıcına (samples_read - 2*BLOCK) aittir.
+            if self.blocks_read >= 3 {
+                let threshold = 2.0 * self.baseline + 0.18;
+                if self.prev_nov >= self.prev_prev_nov
+                    && self.prev_nov > novelty
+                    && self.prev_nov > threshold
+                {
+                    let at = self.samples_read.saturating_sub(2 * BLOCK as u64);
+                    self.record(at, self.prev_nov, REFRACTORY);
+                }
+                let next_base = 0.90 * self.baseline + 0.10 * self.prev_nov;
+                self.baseline = if next_base.is_finite() {
+                    next_base
+                } else {
+                    0.0
+                };
             }
-            self.block = (self.block + 1) % 4;
+            // Sessizliğe bırakış: `at = samples_read - BLOCK`, bir önceki yükselişten >= olduğu için sıralı kalır.
+            if self.blocks_read >= 2
+                && self.prev_level > 0.00008
+                && level < 0.00005
+                && level < 0.25 * self.prev_level
+            {
+                let at = self.samples_read.saturating_sub(BLOCK as u64);
+                self.record(at, 0.35, REFRACTORY);
+            }
+            self.prev_log = cur_log;
+            self.prev_level = level;
+            self.prev_prev_nov = self.prev_nov;
+            self.prev_nov = novelty;
             self.in_block = 0;
-            self.sum = 0.0;
+            self.sum_lo = 0.0;
+            self.sum_mid = 0.0;
+            self.sum_hi = 0.0;
             self.level_sum = 0.0;
         }
     }
