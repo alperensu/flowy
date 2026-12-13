@@ -817,7 +817,7 @@ pub const ENTRIES: &[SettingEntry] = &[
     ),
     e(
         "conn-discord-together",
-        9,
+        10,
         "Discord'da birlikte dinlemeye izin ver",
         "discord arkadaş katıl dinleme oturumu paylaşım gizlilik",
     ),
@@ -1218,7 +1218,7 @@ mod tests {
         assert!(checked > 60, "{checked}");
         // Kategori adları arayüzdeki `cats` listesiyle aynı sırada.
         let slint = include_str!("../ui/pages/settings.slint");
-        let list = CATEGORIES.map(|c| format!("\"{c}\"")).join(", ");
+        let list = CATEGORIES.map(|c| format!("@tr(\"{c}\")")).join(", ");
         assert!(slint.contains(&format!("property <[string]> cats: [{list}];")));
     }
 

@@ -2817,7 +2817,7 @@ msgstr "Single"
 msgid "Single'lar"
 msgstr "Singles"
 
-#: crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sistem"
 msgstr "Sistema"
 
