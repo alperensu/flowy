@@ -1,12 +1,111 @@
-# Flowy
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg">
+  <img alt="Flowy: ad-free music for Windows. No account, no telemetry." src="assets/readme/banner-light.svg" width="100%">
+</picture>
 
 **English** · [Türkçe](README.tr.md) · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [Português (BR)](docs/i18n/README.pt-BR.md) · [Français](docs/i18n/README.fr.md) · [Русский](docs/i18n/README.ru.md) · [日本語](docs/i18n/README.ja.md)
 
-Flowy is an ad-free, lightweight, open-source desktop music player for Windows, written in Rust and Slint. It uses YouTube Music as its music source and needs no account.
+A music player for Windows that plays YouTube Music without the ads, the browser tab or the account.<br>
+Open source, written in Rust, and it keeps everything on your own computer.
 
-> The app interface is currently in Turkish only. Translations of the UI are welcome, see [Contributing](#contributing).
+[![Release](https://img.shields.io/github/v/release/alperensu/flowy?style=flat-square&color=e6b980&label=release)](https://github.com/alperensu/flowy/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/alperensu/flowy/total?style=flat-square&color=e6b980&label=downloads)](https://github.com/alperensu/flowy/releases)
+[![Stars](https://img.shields.io/github/stars/alperensu/flowy?style=flat-square&color=e6b980)](https://github.com/alperensu/flowy/stargazers)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-e6b980?style=flat-square)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-e6b980?style=flat-square)
+![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-e6b980?style=flat-square)
+![Interface](https://img.shields.io/badge/interface-T%C3%BCrk%C3%A7e-e6b980?style=flat-square)
+
+<a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Download for Windows" height="56" src="https://img.shields.io/badge/Download%20for%20Windows-installer%20or%20portable-e6b980?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
+
+[Why Flowy](#why-flowy) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
+
+<br>
+
+<img alt="Flowy home page with demo data" src="assets/readme/home.webp" width="100%">
+
+<sub>Every screenshot in this README is rendered by Flowy's own offscreen test harness with made-up demo data: invented artists, songs and generated cover art. The interface is currently Turkish only; see <a href="#faq">FAQ</a>.</sub>
+
+</div>
+
+## Why Flowy
+
+- **No ads, no account.** Flowy takes its catalogue from YouTube Music and plays it in a native window. There is nothing to sign up for and nothing to pay for. Signing in is optional, for example to bring your YouTube Music liked songs and playlists across.
+- **Your data stays with you.** Your history, library and settings live in a local database. There is no analytics and no telemetry, and the one opt-in play counter is described in [Privacy](#privacy).
+- **A real desktop app.** Rust and [Slint](https://slint.dev), with no browser engine inside. It has a game mode that keeps the music playing while a game runs, performance presets, and a software-rendering fallback for machines where OpenGL cannot start.
+- **Made for listening.** A 10-band equalizer, crossfade, synced lyrics, local chord detection, a smart shuffle, offline downloads and a quick search palette are built in.
 
 ## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Home page" src="assets/readme/home.webp"><br>
+      <b>Personalised home</b><br>
+      Shelves follow your listening history, which never leaves your computer. Switch to generic lists or hide artists you do not want to see.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="First-run picker" src="assets/readme/onboarding.webp"><br>
+      <b>Pick a starting point</b><br>
+      On a fresh install you choose a few genres and artists, or skip. Your own history takes over as you listen.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="A local playlist" src="assets/readme/playlist.webp"><br>
+      <b>Local playlists and drag-and-drop</b><br>
+      Drag tracks onto a playlist in the sidebar, into the queue or onto the player bar. Filter, sort and reorder by dragging.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="Now playing with synced lyrics" src="assets/readme/now-playing.webp"><br>
+      <b>Synced lyrics</b><br>
+      Time-synced lyrics from LRCLIB, a full-screen mode and a timing offset you can nudge by half a second.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Chord and instrument panel" src="assets/readme/chords.webp"><br>
+      <b>Chords and instrument panel</b><br>
+      Chords and key are detected locally from the audio, with no network involved. Guitar, ukulele and piano diagrams, transposing and capo.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="Queue with a smart shuffle suggestion" src="assets/readme/queue.webp"><br>
+      <b>Queue and smart shuffle</b><br>
+      The shuffle button cycles Off, Shuffle and Smart shuffle. Smart shuffle mixes recommended tracks into the queue and marks them as suggestions.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Quick search palette" src="assets/readme/palette.webp"><br>
+      <b>Quick search</b><br>
+      Press Ctrl+K anywhere to jump to a song, artist, album or playlist.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="Artist page with statistics" src="assets/readme/artist.webp"><br>
+      <b>Artist pages with statistics</b><br>
+      Public audience numbers, the opt-in Flowy play count and your own listening stats, which are computed on your computer.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Equalizer settings" src="assets/readme/settings-audio.webp"><br>
+      <b>10-band equalizer</b><br>
+      Presets, a preamp and a live frequency-response curve. Also crossfade, loudness normalisation, skip silence and a sleep timer.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="Appearance settings" src="assets/readme/settings-appearance.webp"><br>
+      <b>Looks you can tune</b><br>
+      Accent colour from the cover art or a fixed palette, Mica or Acrylic window background on Windows 11, text size, density and cover corners.
+    </td>
+  </tr>
+</table>
+
+Also in the box: search and browse for songs, videos, artists, albums and playlists; liked songs; downloads and offline playback with a quality choice; playlist import from Spotify and YouTube by pasting a link; Discord Rich Presence, ListenBrainz and Last.fm scrobbling (you bring your own Last.fm API key); Windows media controls and taskbar buttons; a private session; and signed automatic updates for the installer version.
+
+<details>
+<summary><b>The full feature list</b></summary>
 
 - **Search and browse:** songs and videos on YouTube Music, plus artist, album and playlist pages.
 - **Personalised home:** the home page can follow your listening history. The history never leaves your computer. You can switch to generic lists or hide artists you do not want to see.
@@ -25,7 +124,20 @@ Flowy is an ad-free, lightweight, open-source desktop music player for Windows, 
 - **Keyboard shortcuts:** press F1 or Ctrl+/ inside the app for the full list.
 - **Private session** and **automatic updates** with a signature check (installer version only).
 
-## Download
+</details>
+
+## How it compares
+
+| | **Flowy** | YouTube Music (web, free tier) | Spotify (free tier) |
+|---|---|---|---|
+| Ads | None | Yes | Yes |
+| Offline downloads | Yes, free | Premium only | Premium only |
+| Needs an account to listen | No | | Yes |
+| Source code | Open, GPL-3.0-or-later | Closed | Closed |
+
+The other columns describe the providers' public free tiers; blank means this README makes no claim. Flowy is an independent project and is not affiliated with or endorsed by Google, YouTube or Spotify. It reads from YouTube Music and follows its availability.
+
+## Install
 
 Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). There are two files:
 
@@ -34,7 +146,10 @@ Get the latest version from the [GitHub Releases page](https://github.com/alpere
 
 Windows 10 or 11 (64-bit) is required.
 
-### The "Windows protected your PC" warning
+<details>
+<summary><b>The "Windows protected your PC" warning</b></summary>
+
+<br>
 
 Flowy's installer is signed with Flowy's own update key (minisign / Ed25519), not with a paid Windows code-signing certificate. The app checks that signature before it installs an update, but Windows does not know that key, so SmartScreen may show a warning the first time you open the installer. To continue, click **More info, then Run anyway**.
 
@@ -44,18 +159,146 @@ To check that your file is the one on the release page, compare its SHA-256 hash
 Get-FileHash .\Flowy_<version>_x64-setup.exe -Algorithm SHA256
 ```
 
+</details>
+
+## Keyboard shortcuts
+
+Press **F1** or **Ctrl+/** inside the app to see this list.
+
+<details>
+<summary><b>All shortcuts</b></summary>
+
+<br>
+
+| Keys | Action |
+|---|---|
+| `Ctrl` + `K` | Open or close quick search |
+| `F1` / `Ctrl` + `/` | Open or close the shortcut list |
+| `Alt` + `Left` / `Right` | Go back / forward (the mouse back and forward buttons work too) |
+| `Esc` | Close the open menu or window |
+| `Space` | Play / pause |
+| `Enter` | Activate the focused button, play the focused row |
+| `Ctrl` + `Right` / `Left` | Next / previous song |
+| `Ctrl` + `Up` / `Down` | Volume up / down |
+| `Shift` + `Right` / `Left` | Seek 5 seconds forward / back |
+| `M` | Mute / unmute |
+| `Ctrl` + `S` | Cycle the shuffle mode (Off, Shuffle, Smart) |
+| `Up` / `Down` | Move through quick search results |
+| `Menu` / `Shift` + `F10` | Open the menu of the focused item |
+| `Alt` + `Up` / `Down` | Move the focused queue item |
+| `Delete` / `Backspace` | Remove the focused queue item |
+| `Ctrl` + `A` | Select all in the queue or in a playlist |
+
+</details>
+
 ## Privacy
 
 - Flowy has no server of its own for your data: no account, no analytics, no telemetry.
 - Your listening history, library and settings stay on your computer: the database in `%APPDATA%\Flowy`, caches in `%LOCALAPPDATA%\Flowy`.
+- You can delete your listening history in Settings > Privacy, and uninstalling does not touch your data folders.
+
+<details>
+<summary><b>The full privacy notes: what talks to what</b></summary>
+
+<br>
+
 - For searching and playback the app talks to YouTube Music, and to LRCLIB for lyrics. Those services have their own privacy terms. Artist pages may also contact MusicBrainz and Spotify's public pages to show artist statistics.
 - Flowy sets the country and language of YouTube Music requests from your Windows region. If the region cannot be read, it falls back to Turkey.
 - It contacts GitHub (api.github.com and the release files) to look for new versions. Automatic updates can be turned off in Settings > Updates. A Spotify or YouTube link you give to the playlist import is sent to that service.
 - **Opt-in play counter:** Flowy can count listens per artist. It is off by default and you are asked once. If you agree, only the YouTube channel id of the artist and, optionally, the YouTube video id of the song are sent to a small Cloudflare Worker (source in [`services/sayac`](services/sayac)). No IP address, user agent or account is stored. Nothing is sent in a private session. You can turn it off any time in Settings.
+- **Crash and freeze reports:** Settings > Privacy has an option with three states: Ask (the default), Always and Never. A report holds the app version, the Windows version, the error message and the last log lines. Your folders and account details are not included, and memory dumps stay on your computer.
 - Discord, ListenBrainz and Last.fm only receive data if you connect them. Secrets such as tokens are kept in the Windows credential store, not in plain files. A private session sends nothing to them.
 - If you send feedback from Settings, the rating, the text you wrote and the app version are sent to the same Worker.
 - You can delete your listening history in Settings > Privacy.
 - Uninstalling does not delete the data folders. To remove everything, delete the two folders by hand.
+
+</details>
+
+## FAQ
+
+<details>
+<summary><b>Is it really free?</b></summary>
+
+<br>
+
+Yes. Flowy has no ads, no subscription and no paid tier. It is free software under the GPL-3.0-or-later license.
+
+</details>
+
+<details>
+<summary><b>Do I need a Google or YouTube account?</b></summary>
+
+<br>
+
+No. Search, browsing and playback work without one. Signing in is optional, for example to transfer your YouTube Music profile (liked songs and playlists). Playlists from Spotify or YouTube can also be imported by pasting a link.
+
+</details>
+
+<details>
+<summary><b>Why is the interface in Turkish?</b></summary>
+
+<br>
+
+Flowy started as a Turkish project and its texts are written directly into the interface files. There is no translation system yet. Adding one is on the [roadmap](#roadmap), and [CONTRIBUTING.md](CONTRIBUTING.md) explains the first step for anyone who wants to help with a language.
+
+</details>
+
+<details>
+<summary><b>Does it run on macOS or Linux?</b></summary>
+
+<br>
+
+No. Flowy targets Windows 10 and 11 (64-bit) only.
+
+</details>
+
+<details>
+<summary><b>Can I listen offline?</b></summary>
+
+<br>
+
+Yes. Download tracks, albums or playlists yourself, pick the quality in Settings > Downloads, and they play without a connection. Nothing is downloaded unless you ask for it.
+
+</details>
+
+<details>
+<summary><b>How do updates work?</b></summary>
+
+<br>
+
+The installer version checks GitHub for new releases and verifies a signature before it installs anything. You can turn this off in Settings > Updates. The portable version never updates itself.
+
+</details>
+
+<details>
+<summary><b>Where is my data, and how do I remove it?</b></summary>
+
+<br>
+
+The database is in `%APPDATA%\Flowy` and the caches are in `%LOCALAPPDATA%\Flowy`. Uninstalling leaves them in place, so delete those two folders to remove everything. You can also clear your listening history in Settings > Privacy.
+
+</details>
+
+<details>
+<summary><b>Windows says it protected my PC. Is the file safe?</b></summary>
+
+<br>
+
+The installer is signed with Flowy's own key rather than a paid Windows certificate, so SmartScreen does not recognise it. See [the warning explained](#install) above, including how to compare the SHA-256 hash with the one in the release notes.
+
+</details>
+
+## Roadmap
+
+These are planned or in progress. None of them has shipped yet, and the order is not a promise.
+
+- [ ] **Shuffle mode per playlist:** each playlist, album, artist page and search remembers its own Off, Shuffle or Smart setting.
+- [ ] **Listen together on Discord:** join a friend's listening session from Discord.
+- [ ] **Jelly motion:** a softer, springier animation style for drag cards and track changes, each animation with its own switch.
+- [ ] **Settings redesign:** reorganised categories and more ways to customise.
+- [ ] **In-app translations:** move the interface texts into translation catalogues so the app can be offered in more languages. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Ideas and votes are welcome in the [issues](https://github.com/alperensu/flowy/issues).
 
 ## Build from source
 
@@ -69,17 +312,46 @@ cargo run -p flowy-app --release
 
 For the release files (installer, portable zip, signature) see [docs/release.md](docs/release.md) (in Turkish).
 
-### Development
+<details>
+<summary><b>Development flags and how the screenshots are made</b></summary>
+
+<br>
 
 - `FLOWY_DATA_DIR=<folder>`: keeps the database (`flowy.db`) and caches (`images/`, `ytmusic/`) in this folder. Without it, the database lives in `%APPDATA%\Flowy` and the caches in `%LOCALAPPDATA%\Flowy`. Use a temporary folder for manual and demo runs so that real user data is not touched.
 - `--demo-play "query"`: searches and plays the first results at low volume (at most 15%), for measurements and screenshots. Debug builds only.
 - `--demo-route <page>`: opens a page at startup (`home`, `search:<query>`, `library`, `artist:<id>`, `album:<id>`, `playlist:<id|liked|local:N>`, `now`, `settings`, `queue`, `palette[:<query>]`), for the screenshots in `docs/design/shots/`. Debug builds only.
 - `--software-fallback`: the flag the app uses to restart itself when OpenGL cannot start. It opens with software rendering and shows the fallback notice. The persistent `ui.gl_failed` flag is written only by a real OpenGL start-up failure, not by this flag; the "Retry OpenGL" option in Settings > Appearance clears it.
+- **Screenshots:** `crates/flowy-app/tests/readme_shots.rs` renders the real interface with the offscreen software renderer and invented demo data, so no window opens and no user data is read. Run it with `FLOWY_README_DIR=<folder> cargo test -p flowy-app --test readme_shots`, then `python scripts/readme-shots.py <folder>` crops and compresses the images into `assets/readme/`. Mica and Acrylic are operating-system effects that this renderer cannot draw, and glass blur is switched off for the queue and quick search shots for the same reason.
+
+</details>
 
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. **Translations are welcome too**, both for these README files and for the app interface. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and send a change. CI runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
 
+## Star history
+
+<a href="https://star-history.com/#alperensu/flowy&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=alperensu/flowy&type=Date&theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=alperensu/flowy&type=Date">
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=alperensu/flowy&type=Date" width="600">
+  </picture>
+</a>
+
 ## License
 
 GPL-3.0-or-later. See the [LICENSE](LICENSE) file for details.
+
+## Acknowledgements
+
+Flowy stands on a lot of open-source work:
+
+- [RustyPipe](https://crates.io/crates/rustypipe) for talking to YouTube Music.
+- [Slint](https://slint.dev) for the user interface, and [window-vibrancy](https://crates.io/crates/window-vibrancy) for the Mica and Acrylic window backgrounds.
+- [Symphonia](https://crates.io/crates/symphonia) for decoding, [cpal](https://crates.io/crates/cpal) for audio output and [rubato](https://crates.io/crates/rubato) for resampling.
+- [RustFFT](https://crates.io/crates/rustfft) for the chord analysis.
+- [SQLite](https://www.sqlite.org) through [rusqlite](https://crates.io/crates/rusqlite) for your library.
+- [minisign-verify](https://crates.io/crates/minisign-verify) for checking update signatures.
+- [LRCLIB](https://lrclib.net) for synced lyrics, [MusicBrainz](https://musicbrainz.org) for artist matching, and [ListenBrainz](https://listenbrainz.org) and [Last.fm](https://www.last.fm) for scrobbling.
+- [Lucide](https://lucide.dev) for the icons (ISC license).
