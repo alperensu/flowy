@@ -562,6 +562,31 @@ fn radio_replaces_the_context_starting_with_the_seed() {
 }
 
 #[test]
+fn radio_leaves_out_artists_the_user_blocked() {
+    let r = rig();
+    // "Bu sanatçıyı çalma": the radio's tracks are all by "Artist", the seed is by someone else.
+    r.store.hide_artist(None, "Artist").unwrap();
+    r.handle
+        .send(AppCommand::StartRadio(common::track_by("seed", "Other")));
+    r.sink.wait_for(
+        "load seed",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("seed.m4a")),
+    );
+    // The queue lists what follows the playing track: every radio track is by the blocked
+    // artist, so nothing follows the seed.
+    let end = Instant::now() + Duration::from_millis(800);
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        if let Ok(CoreEvent::QueueChanged { tracks, .. }) = r.events.recv_timeout(left) {
+            assert!(
+                tracks.is_empty(),
+                "blocked artist's radio tracks are dropped: {:?}",
+                tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
 fn state_events_reach_now_playing() {
     let r = rig();
     r.play(&["a"]);

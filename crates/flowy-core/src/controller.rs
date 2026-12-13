@@ -28,8 +28,8 @@ use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 use crate::smart::{
-    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, filter_recommendations,
-    local_playlist_id, pick_seeds, smart_status,
+    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, artist_hidden,
+    filter_recommendations, local_playlist_id, pick_seeds, smart_status,
 };
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
 
@@ -2996,7 +2996,16 @@ impl Controller {
                 _ if epoch != self.radio_epoch => {}
                 Ok(mut tracks) if !tracks.is_empty() => {
                     let seed_key = track_key(&seed);
-                    tracks.retain(|t| track_key(t) != seed_key);
+                    // Artists the user blocked ("Bu sanatçıyı çalma") never come out of a radio;
+                    // the seed itself is the user's own choice and stays.
+                    let hidden: HashSet<String> = self
+                        .store
+                        .hidden_artists()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| h.key)
+                        .collect();
+                    tracks.retain(|t| track_key(t) != seed_key && !artist_hidden(t, &hidden));
                     tracks.insert(0, seed);
                     // A late result is not a user action: the sleep-timer stop stays in force for
                     // the whole call (the latch is never lifted, even for a fully cached seed).

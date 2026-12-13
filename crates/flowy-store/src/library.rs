@@ -451,6 +451,16 @@ impl Store {
         Ok(())
     }
 
+    /// Puts the playlists in `section` (unpinned ones, top to bottom) into the new order while
+    /// every other playlist (pinned ones) keeps its place in the saved sidebar order, so
+    /// unpinning later returns it to where it was. Returns the full order before the change
+    /// (for undo with [`Store::set_sidebar_order`]). Ids that are not playlists are ignored.
+    pub fn reorder_sidebar_section(&self, section: &[i64]) -> anyhow::Result<Vec<i64>> {
+        let before: Vec<i64> = self.sidebar_playlists()?.iter().map(|p| p.id).collect();
+        self.set_sidebar_order(&merge_sidebar_section(&before, section))?;
+        Ok(before)
+    }
+
     pub fn playlists_sorted(&self, sort: LibrarySort) -> anyhow::Result<Vec<LocalPlaylist>> {
         let order = match sort {
             LibrarySort::Recent => "p.updated_at DESC, p.id DESC",
@@ -567,6 +577,24 @@ impl Store {
         }
         Ok(out)
     }
+}
+
+/// `full` with the slots of the ids in `section` refilled in `section` order; ids of `section`
+/// missing from `full` are dropped and every id of `full` outside `section` stays in its slot.
+fn merge_sidebar_section(full: &[i64], section: &[i64]) -> Vec<i64> {
+    let mut refill = section
+        .iter()
+        .copied()
+        .filter(|id| full.contains(id))
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut out = full.to_vec();
+    for slot in out.iter_mut().filter(|id| section.contains(id)) {
+        if let Some(id) = refill.next() {
+            *slot = id;
+        }
+    }
+    out
 }
 
 /// Inserts a playlist row on `conn` (a plain connection or an open transaction).
