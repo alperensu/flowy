@@ -470,7 +470,8 @@ mod tests {
         let d = p.diagram(0, Instrument::Guitar);
         assert!(d.has);
         assert_eq!(d.name, "C/E");
-        p.step_transpose(2);
+        p.step_transpose(1);
+        p.step_transpose(1);
         assert_eq!(p.strip(Instrument::Guitar, 0), ["D/F#"]);
         p.set_capo(2);
         assert_eq!(p.strip(Instrument::Guitar, 0), ["C/E"]);

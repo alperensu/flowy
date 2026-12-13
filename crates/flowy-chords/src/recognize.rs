@@ -291,7 +291,7 @@ mod tests {
         let sec_dom = key_prior(Chord::new(PitchClass::new(2), Quality::Dom7), c_major);
         let borrowed = key_prior(Chord::new(PitchClass::new(5), Quality::Min), c_major);
         let passing_dim = key_prior(Chord::new(PitchClass::new(1), Quality::Dim), c_major);
-        let distant = key_prior(Chord::new(PitchClass::new(6), Quality::Maj), c_major);
+        let distant = key_prior(Chord::new(PitchClass::new(8), Quality::Maj), c_major);
         assert!(diatonic > sec_dom);
         assert!(sec_dom > distant);
         assert_eq!(sec_dom, borrowed);
