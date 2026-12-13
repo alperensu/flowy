@@ -42,7 +42,7 @@ fn row_and_card_covers_skip_rounded_clip_in_light_mode() {
     // Kartta yalnız yuvarlak (sanatçı) kapak kırpılır; ölçek ve gölge kapanır.
     assert!(CARDS.contains("clip: !Theme.lite || root.round-cover;"));
     assert!(CARDS.contains("transform-scale: Theme.lite ? 1.0 :"));
-    assert!(CARDS.contains("ta.has-hover && !Theme.lite ? 20px : 0px"));
+    assert!(CARDS.contains("drop-shadow-blur: self.lift && !Theme.lite ? 20px : 0px"));
 }
 
 #[test]

@@ -5,7 +5,7 @@ import { KeyFocus } from "../components/focus.slint";
 // Ayarlar sayfasının ortak parçaları (aç/kapa anahtarı ve ayar satırı); sayfa ve bölüm
 // dosyaları (settings_connections.slint) bunları paylaşır.
 
-// Aç/kapa anahtarı. Top yaya benzer ama taşmayan eğriyle oturur.
+// Aç/kapa anahtarı. Top yaylanarak yerine oturur.
 export component Toggle inherits Rectangle {
     in property <bool> on;
     in property <string> label;
@@ -14,7 +14,7 @@ export component Toggle inherits Rectangle {
     height: 22px;
     border-radius: 11px;
     background: root.on ? Theme.accent : Theme.text.with-alpha(0.141);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
     accessible-label: root.label;
     accessible-checkable: true;
@@ -22,12 +22,12 @@ export component Toggle inherits Rectangle {
     accessible-action-default => { root.toggled(!root.on); }
     Rectangle {
         x: root.on ? root.width - self.width - 3px : 3px;
-        animate x { duration: Motion.base; easing: Motion.spring; }
+        animate x { duration: Motion.controls; easing: Motion.spring; }
         width: 16px;
         height: 16px;
         border-radius: 8px;
         background: root.on ? Theme.bg : Theme.text;
-        animate background { duration: Motion.fast; easing: Motion.ease; }
+        animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -58,12 +58,12 @@ export component Row inherits Rectangle {
     property <bool> hit: SettingsState.searching && SettingsState.first-hit == root.sid;
     // Kategori değişince satırlar yeniden kurulur: sağdan kısa bir kayma ve belirme ile gelir
     // (Hareket kapalıyken anında).
-    property <bool> entered: Motion.level == 0;
+    property <bool> entered: Motion.list == 0ms;
     property <length> slide: root.entered ? 0px : 14px;
     init => { root.entered = true; }
     opacity: root.entered ? 1 : 0;
-    animate opacity { duration: Motion.base; easing: Motion.enter; }
-    animate slide { duration: Motion.base; easing: Motion.spring; }
+    animate opacity { duration: Motion.list; easing: Motion.enter; }
+    animate slide { duration: Motion.list; easing: Motion.spring; }
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
     border-radius: 10px;

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::time::Duration;
 
-use crate::{AppWindow, NowState, Settings, SettingsState};
+use crate::{Animations, AppWindow, NowState, Settings, SettingsState};
 use flowy_store::Store;
 
 pub(crate) const KEY: &str = "ui.display_prefs";
@@ -37,6 +37,128 @@ pub(crate) enum LyricSize {
 
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
+pub(crate) struct AnimationPrefs {
+    enabled: bool,
+    style: u8,
+    speed: u8,
+    drag: bool,
+    song: bool,
+    buttons: bool,
+    likes: bool,
+    controls: bool,
+    cards: bool,
+    menus: bool,
+    toasts: bool,
+    panels: bool,
+    pages: bool,
+    sidebar: bool,
+    snow: bool,
+    holiday: bool,
+}
+
+impl Default for AnimationPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            style: 0,
+            speed: 100,
+            drag: true,
+            song: true,
+            buttons: true,
+            likes: true,
+            controls: true,
+            cards: true,
+            menus: true,
+            toasts: true,
+            panels: true,
+            pages: true,
+            sidebar: true,
+            snow: true,
+            holiday: true,
+        }
+    }
+}
+
+impl AnimationPrefs {
+    fn normalized(mut self) -> Self {
+        self.style = self.style.min(2);
+        self.speed = self.speed.clamp(75, 150);
+        self
+    }
+
+    fn lenient(v: &serde_json::Value) -> Self {
+        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
+            v.get(key)
+                .and_then(|x| serde_json::from_value(x.clone()).ok())
+                .unwrap_or(d)
+        }
+        let d = Self::default();
+        Self {
+            enabled: field(v, "enabled", d.enabled),
+            style: field(v, "style", d.style),
+            speed: field(v, "speed", d.speed),
+            drag: field(v, "drag", d.drag),
+            song: field(v, "song", d.song),
+            buttons: field(v, "buttons", d.buttons),
+            likes: field(v, "likes", d.likes),
+            controls: field(v, "controls", d.controls),
+            cards: field(v, "cards", d.cards),
+            menus: field(v, "menus", d.menus),
+            toasts: field(v, "toasts", d.toasts),
+            panels: field(v, "panels", d.panels),
+            pages: field(v, "pages", d.pages),
+            sidebar: field(v, "sidebar", d.sidebar),
+            snow: field(v, "snow", d.snow),
+            holiday: field(v, "holiday", d.holiday),
+        }
+        .normalized()
+    }
+
+    fn from_ui(ui: &AppWindow) -> Self {
+        let a = ui.global::<Animations>();
+        Self {
+            enabled: a.get_enabled(),
+            style: a.get_style().clamp(0, 2) as u8,
+            speed: a.get_speed().clamp(75, 150) as u8,
+            drag: a.get_drag(),
+            song: a.get_song(),
+            buttons: a.get_buttons(),
+            likes: a.get_likes(),
+            controls: a.get_controls(),
+            cards: a.get_cards(),
+            menus: a.get_menus(),
+            toasts: a.get_toasts(),
+            panels: a.get_panels(),
+            pages: a.get_pages(),
+            sidebar: a.get_sidebar(),
+            snow: a.get_snow(),
+            holiday: a.get_holiday(),
+        }
+    }
+
+    fn apply(self, ui: &AppWindow) {
+        let a = ui.global::<Animations>();
+        a.set_enabled(self.enabled);
+        a.set_style(i32::from(self.style.min(2)));
+        a.set_speed(i32::from(self.speed.clamp(75, 150)));
+        a.set_drag(self.drag);
+        a.set_song(self.song);
+        a.set_buttons(self.buttons);
+        a.set_likes(self.likes);
+        a.set_controls(self.controls);
+        a.set_cards(self.cards);
+        a.set_menus(self.menus);
+        a.set_toasts(self.toasts);
+        a.set_panels(self.panels);
+        a.set_pages(self.pages);
+        a.set_sidebar(self.sidebar);
+        a.set_snow(self.snow);
+        a.set_holiday(self.holiday);
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
+#[serde(default)]
 pub(crate) struct DisplayPrefs {
     pub theme: ThemeMode,
     pub transition: Transition,
@@ -48,6 +170,7 @@ pub(crate) struct DisplayPrefs {
     pub seasonal: bool,
     /// Kapak ve zemin ışıması ile ses dalgaları gerçek ses düzeyiyle atar.
     pub pulse: bool,
+    pub(crate) animations: AnimationPrefs,
 }
 
 impl Default for DisplayPrefs {
@@ -62,6 +185,7 @@ impl Default for DisplayPrefs {
             lyric_highlight: true,
             seasonal: true,
             pulse: true,
+            animations: AnimationPrefs::default(),
         }
     }
 }
@@ -93,6 +217,10 @@ impl DisplayPrefs {
             lyric_highlight: field(v, "lyric_highlight", d.lyric_highlight),
             seasonal: field(v, "seasonal", d.seasonal),
             pulse: field(v, "pulse", d.pulse),
+            animations: v
+                .get("animations")
+                .map(AnimationPrefs::lenient)
+                .unwrap_or_default(),
         }
     }
 
@@ -102,8 +230,22 @@ impl DisplayPrefs {
             return false;
         };
         let known = serde_json::to_value(Self::default()).unwrap_or_default();
-        map.keys().all(|k| known.get(k).is_some())
-            && serde_json::from_value::<Self>(v.clone()).is_ok()
+        if !map.keys().all(|k| known.get(k).is_some()) {
+            return false;
+        }
+        if let Some(anim) = map.get("animations") {
+            let Some(anim_map) = anim.as_object() else {
+                return false;
+            };
+            if !anim_map
+                .keys()
+                .all(|k| known.get("animations").and_then(|a| a.get(k)).is_some())
+            {
+                return false;
+            }
+        }
+        serde_json::from_value::<Self>(v.clone())
+            .is_ok_and(|d| d.animations.normalized() == d.animations)
     }
 
     pub fn from_ui(ui: &AppWindow) -> Self {
@@ -130,12 +272,14 @@ impl DisplayPrefs {
             lyric_highlight: s.get_lyric_highlight(),
             seasonal: s.get_seasonal_effects(),
             pulse: s.get_rhythm_pulse(),
+            animations: AnimationPrefs::from_ui(ui),
         }
     }
 
     pub fn apply(self, ui: &AppWindow) {
         let s = ui.global::<SettingsState>();
         let g = ui.global::<Settings>();
+        self.animations.apply(ui);
         s.set_theme_mode(self.theme as i32);
         s.set_transition_style(self.transition as i32);
         s.set_stagger_rows(self.stagger);
@@ -249,7 +393,75 @@ fn windows_light_theme() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::seasonal_effect;
+    use super::{AnimationPrefs, DisplayPrefs, KEY, seasonal_effect};
+
+    #[test]
+    fn animation_options_survive_existing_settings_storage() {
+        let db = tempfile::tempdir().unwrap();
+        let store = flowy_store::Store::open(&db.path().join("library.sqlite")).unwrap();
+        store
+            .set(KEY, &serde_json::json!({ "stagger": false }))
+            .unwrap();
+        let mut legacy = DisplayPrefs::load(&store);
+        assert_eq!(legacy.animations, AnimationPrefs::default());
+        assert!(!legacy.stagger);
+        legacy.animations.drag = false;
+        legacy.animations.enabled = false;
+        legacy.animations.speed = 140;
+        legacy.animations.style = 1;
+        store.set(KEY, &legacy).unwrap();
+        assert_eq!(DisplayPrefs::load(&store), legacy);
+    }
+
+    #[test]
+    fn animation_prefs_load_ignores_unknown_fields_and_clamps_ranges() {
+        let db = tempfile::tempdir().unwrap();
+        let store = flowy_store::Store::open(&db.path().join("library.sqlite")).unwrap();
+        store
+            .set(
+                KEY,
+                &serde_json::json!({
+                    "animations": {
+                        "drag": false,
+                        "speed": 255,
+                        "style": 255,
+                        "future_field": true
+                    }
+                }),
+            )
+            .unwrap();
+        let loaded = DisplayPrefs::load(&store);
+        assert!(!loaded.animations.drag);
+        assert_eq!(loaded.animations.speed, 150);
+        assert_eq!(loaded.animations.style, 2);
+
+        store
+            .set(
+                KEY,
+                &serde_json::json!({
+                    "animations": {
+                        "song": false,
+                        "speed": 0,
+                        "style": "bad"
+                    }
+                }),
+            )
+            .unwrap();
+        let loaded = DisplayPrefs::load(&store);
+        assert!(!loaded.animations.song);
+        assert_eq!(loaded.animations.speed, 75);
+        assert_eq!(loaded.animations.style, 0);
+
+        assert!(!DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "future_field": true }
+        })));
+        assert!(!DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "speed": 0 }
+        })));
+        assert!(DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "drag": false, "speed": 125, "style": 1 }
+        })));
+    }
 
     #[test]
     fn local_dates_include_both_snow_boundaries_and_national_days() {

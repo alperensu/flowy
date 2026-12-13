@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { Pages } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -605,6 +605,12 @@ export component ImportDialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : Theme.surface;
+            property <bool> entered: Animations.menus-ms == 0;
+            init => { self.entered = true; }
+            opacity: self.entered ? 1 : 0;
+            transform-scale: self.entered || !Animations.jelly ? 1 : 0.86;
+            animate opacity { duration: Motion.menus; easing: Motion.enter; }
+            animate transform-scale { duration: Motion.menus; easing: Motion.spring; }
             accessible-role: AccessibleRole.groupbox;
             accessible-label: "Çalma listesi aktar";
 

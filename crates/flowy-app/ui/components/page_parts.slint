@@ -713,10 +713,12 @@ component TrackRowBody inherits Rectangle {
 
     height: Theme.row-h;
     border-radius: Theme.r-cover-s + 2px;
-    // İlk 12 satır kademeli girer.
-    property <bool> entered: root.index >= 12 || Motion.level == 0;
+    // İlk 8 satır kademeli girer.
+    property <bool> entered: root.index >= 8 || Motion.list == 0ms;
     opacity: root.entered ? 1 : 0;
-    animate opacity { delay: root.index * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
+    property <length> entry-offset: root.entered ? 0px : 8px;
+    animate entry-offset { delay: clamp(root.index, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.spring; }
+    animate opacity { delay: clamp(root.index, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.enter; }
     // Çevrimdışı ve indirilmemiş: içerik soluk (tıklanabilir kalır: çalma denemesi bağlantıyı yoklar).
     property <bool> dimmed: root.track.dimmed;
     property <bool> tip-cond: root.dimmed && ta.has-hover;
@@ -744,7 +746,11 @@ component TrackRowBody inherits Rectangle {
             Pages.want-art(root.track.art-url, 72);
         }
         root.take-focus();
-        root.entered = true;
+    }
+    Timer {
+        interval: 16ms;
+        running: !root.entered && Motion.list > 0ms;
+        triggered => { root.entered = true; }
     }
     changed track => {
         if root.show-art && root.track.art-url != "" && root.track.art.width == 0 {
@@ -791,6 +797,7 @@ component TrackRowBody inherits Rectangle {
     opacity: root.dimmed ? 0.4 : 1;
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
+        y: root.entry-offset;
         padding-left: Theme.sp-8;
         padding-right: Theme.sp-12;
         spacing: Theme.sp-12;
@@ -1078,7 +1085,7 @@ export component TrackTableRow inherits Rectangle {
 
     Rectangle {
         y: Drag.shifted(root.list, root.index) ? DragGap.size : 0px;
-        animate y { duration: Motion.fast; easing: Motion.ease; }
+        animate y { duration: Motion.drag; easing: Motion.spring; }
         height: root.height;
         opacity: root.moving ? 0.4 : 1;
         TrackRowBody {

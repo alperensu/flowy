@@ -1,5 +1,6 @@
+import { PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
-import { Theme, Motion, Settings } from "theme.slint";
+import { Theme, Motion, Settings, Animations } from "theme.slint";
 import { AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -32,10 +33,10 @@ import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
-import { Drag, DragGhost, DropZone } from "components/drag.slint";
+import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
-export { AutoScroll, Drag }
+export { AutoScroll, Drag, Animations }
 export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
@@ -63,7 +64,7 @@ export component AppWindow inherits Window {
     property <bool> narrow: root.width < 1000px;
     property <length> bar-h: 80px;
     property <length> side-w: root.compact ? 68px : 232px;
-    animate side-w { duration: Motion.base; easing: Motion.ease; }
+    animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
     property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> top-h: root.height - root.bar-h - 2 * root.inset - root.top-y;
@@ -121,7 +122,7 @@ export component AppWindow inherits Window {
     // Ortam hareketi saati ve gerçek ses düzeyi. Zamanlayıcı yalnız pencere görünürken,
     // müzik çalarken ve hareket Dengeli ya da üstündeyken çalışır; durunca düzey 0'a iner.
     // Kapalıyken ne yeniden çizim ne de uyanma olur. Özellikler yalnız değer değişince çizdirir.
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Motion.ambient && !Theme.lite;
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0 && !Theme.light));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     pulse-timer := Timer {
         interval: 33ms;
@@ -169,6 +170,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         capture-key-pressed(e) => {
+            Animations.pointer-origin = false;
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
             // klavyede "/" Shift+7 olduğundan Ctrl+Shift+7 de ("7" veya "&" metniyle) kabul edilir.
             if (e.text == Key.F1 && !e.modifiers.control && !e.modifiers.alt)
@@ -460,8 +462,8 @@ export component AppWindow inherits Window {
             height: root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: !NowState.fullscreen && self.opacity > 0.001;
-            animate x { duration: Motion.slow; easing: Motion.spring; }
-            animate opacity { duration: Motion.base; easing: Motion.ease; }
+            animate x { duration: Motion.panels; easing: Motion.spring; }
+            animate opacity { duration: Motion.panels; easing: Motion.ease; }
         }
 
         PlayerBar {
@@ -501,7 +503,19 @@ export component AppWindow inherits Window {
             undo => { AppState.toast-undo(); }
         }
 
-        if MenuState.open: ContextMenu {
+        menu-exit := PopupExit { open: MenuState.open; }
+        if MenuState.open: menu-layer := ContextMenu {
+            init => { self.snapshot(); }
+            changed panel-x => { self.snapshot(); }
+            changed panel-y => { self.snapshot(); }
+            changed panel-width => { self.snapshot(); }
+            changed panel-height => { self.snapshot(); }
+            function snapshot() {
+                menu-exit.panel-x = self.panel-x;
+                menu-exit.panel-y = self.panel-y;
+                menu-exit.panel-width = self.panel-width;
+                menu-exit.panel-height = self.panel-height;
+            }
             x: 0;
             y: 0;
             width: root.width;
@@ -515,7 +529,19 @@ export component AppWindow inherits Window {
             height: root.height;
         }
 
-        if DialogState.open: Dialog {
+        dialog-exit := PopupExit { open: DialogState.open; }
+        if DialogState.open: dialog-layer := Dialog {
+            init => { self.snapshot(); }
+            changed panel-x => { self.snapshot(); }
+            changed panel-y => { self.snapshot(); }
+            changed panel-width => { self.snapshot(); }
+            changed panel-height => { self.snapshot(); }
+            function snapshot() {
+                dialog-exit.panel-x = self.panel-x;
+                dialog-exit.panel-y = self.panel-y;
+                dialog-exit.panel-width = self.panel-width;
+                dialog-exit.panel-height = self.panel-height;
+            }
             x: 0;
             y: 0;
             width: root.width;
@@ -572,9 +598,12 @@ export component AppWindow inherits Window {
         }
 
         // Sürüklenen öğenin hayaleti: imlecin sağ altında, pencere içinde kalır.
-        if Drag.active: DragGhost {
-            x: Math.max(4px, Math.min(Drag.x + 14px, root.width - self.width - 4px));
-            y: Math.max(4px, Math.min(Drag.y + 14px, root.height - self.height - 4px));
+        if Drag.visible: Rectangle {
+            DragGhost { viewport-width: root.width; viewport-height: root.height; }
+            DropSplash {
+                x: Drag.destination-x - self.width / 2;
+                y: Drag.destination-y - self.height / 2;
+            }
         }
 
         if root.shortcuts-help-open: Rectangle {

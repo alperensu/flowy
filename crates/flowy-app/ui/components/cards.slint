@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
 import { Drag } from "drag.slint";
@@ -28,10 +28,14 @@ export component Card inherits Rectangle {
     in property <bool> liked-tile: false;
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
-    // Listedeki sıra: ilk 12 kart kademeli girer (<0 ya da ≥12: girişsiz).
+    // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
     in property <int> order: -1;
-    property <bool> entered: root.order < 0 || root.order >= 12 || Motion.level == 0;
-    init => { root.entered = true; }
+    property <bool> entered: root.order < 0 || root.order >= 8 || Animations.list-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.entered && Animations.list-ms > 0;
+        triggered => { root.entered = true; }
+    }
     callback clicked;
     // Sağ tık: pencere koordinatları.
     callback context(length, length);
@@ -42,9 +46,9 @@ export component Card inherits Rectangle {
     height: self.width + 52px;
     border-radius: Theme.r-card;
     background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
     opacity: root.entered ? 1 : 0;
-    animate opacity { delay: max(0, root.order) * Motion.stagger; duration: Motion.base; easing: Motion.enter; }
+    animate opacity { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.enter; }
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => { root.clicked(); }
@@ -52,20 +56,26 @@ export component Card inherits Rectangle {
     art := Rectangle {
         x: 8px;
         // Üzerine gelince 2 px kalkar; girişte hafif büyüyerek yerine oturur.
-        y: ta.has-hover ? 6px : 8px;
-        animate y { duration: Motion.fast; easing: Motion.ease; }
+        property <bool> lift: ta.has-hover && Animations.cards-ms > 0;
+        property <length> entry-offset: root.entered ? 0px : 8px;
+        animate entry-offset { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.spring; }
+        property <length> hover-offset: self.lift ? 4px : 8px;
+        animate hover-offset { duration: Motion.cards; easing: Motion.spring; }
+        y: self.hover-offset + self.entry-offset;
+        transform-rotation: self.lift && Animations.jelly ? (ta.mouse-x < root.width / 2 ? -2deg : 2deg) : 0deg;
+        animate transform-rotation { duration: Motion.cards; easing: Motion.spring; }
         width: root.width - 16px;
         height: self.width;
         border-radius: root.round-cover ? self.width / 2 : Theme.r-cover-s;
         // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
         clip: !Theme.lite || root.round-cover;
         background: Theme.text.with-alpha(0.051);
-        transform-scale: Theme.lite ? 1.0 : (!root.entered ? 0.94 : (ta.has-hover ? 1.03 : 1.0));
-        drop-shadow-blur: ta.has-hover && !Theme.lite ? 20px : 0px;
-        drop-shadow-offset-y: ta.has-hover && !Theme.lite ? 8px : 0px;
+        transform-scale: Theme.lite ? 1.0 : self.lift && Animations.jelly ? 1.035 : 1.0;
+        drop-shadow-blur: self.lift && !Theme.lite ? 20px : 0px;
+        drop-shadow-offset-y: self.lift && !Theme.lite ? 8px : 0px;
         drop-shadow-color: #00000070;
-        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
-        animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.fast; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.cards; easing: Motion.spring; }
+        animate drop-shadow-blur, drop-shadow-offset-y { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
 
         if root.liked-tile && root.cover.width == 0: LikedTile {
             width: 100%;
@@ -85,7 +95,7 @@ export component Card inherits Rectangle {
             height: 100%;
             image-fit: ImageFit.cover;
             opacity: self.source.width > 0 ? 1 : 0;
-            animate opacity { duration: Motion.base; easing: Motion.ease; }
+            animate opacity { duration: Motion.cards; easing: Motion.ease; }
         }
 
         if root.play-hint: Rectangle {
@@ -94,8 +104,8 @@ export component Card inherits Rectangle {
             x: parent.width - self.width - 8px;
             y: ta.has-hover ? parent.height - self.height - 8px : parent.height - self.height + 4px;
             opacity: ta.has-hover ? 1 : 0;
-            animate y { duration: Motion.base; easing: Motion.spring; }
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            animate y { duration: Motion.cards; easing: Motion.spring; }
+            animate opacity { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
             border-radius: 18px;
             background: Theme.accent;
             drop-shadow-blur: Theme.lite ? 0px : 12px;

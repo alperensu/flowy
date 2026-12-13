@@ -107,7 +107,7 @@ component QueueRow inherits Rectangle {
 
     body := Rectangle {
         y: root.shifted ? DragGap.size : 0px;
-        animate y { duration: Motion.fast; easing: Motion.ease; }
+        animate y { duration: Motion.drag; easing: Motion.spring; }
         height: root.height;
         border-radius: 10px;
         opacity: root.dragging ? 0.4 : 1;

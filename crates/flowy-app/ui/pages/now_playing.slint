@@ -1,14 +1,14 @@
 import { PillButton } from "../components/buttons.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { NowState, AppState, Page } from "../state.slint";
 import { EmptyState, SkeletonBar } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
-import { SmartBadge } from "../components/buttons.slint";
-import { ArtistLinks } from "../components/artist_links.slint";
+import { SongCover, SongIdentity } from "../components/song_motion.slint";
 
 // Şimdi Çalıyor: büyük kapak (pencere zemini zaten kapaktan bulanık; ek blur yok) ve sözler.
 export component NowPlayingPage inherits Rectangle {
+    property <image> empty-cover;
     property <length> cover: min(400px, min(root.height - 200px, (root.width - 3 * Theme.sp-32) * 0.42));
 
     if !AppState.now.has-track: EmptyState {
@@ -35,7 +35,7 @@ export component NowPlayingPage inherits Rectangle {
                 clicked => { NowState.lyrics-visible = !NowState.lyrics-visible; }
             }
 
-            Rectangle {
+            SongCover {
                 width: root.cover;
                 height: root.cover;
                 border-radius: Theme.r-cover-l;
@@ -45,43 +45,13 @@ export component NowPlayingPage inherits Rectangle {
                 drop-shadow-blur: Theme.lite ? 0px : 40px;
                 drop-shadow-offset-y: Theme.lite ? 0px : 16px;
                 drop-shadow-color: #00000080;
-                // Büyük kapak gelene kadar çalar çubuğundaki küçük kapak gösterilir.
-                Image {
-                    source: AppState.cover;
-                    width: 100%;
-                    height: 100%;
-                    image-fit: ImageFit.cover;
-                    opacity: AppState.has-cover && !NowState.has-art ? 1 : 0;
-                }
-                Image {
-                    source: NowState.art;
-                    width: 100%;
-                    height: 100%;
-                    image-fit: ImageFit.cover;
-                    opacity: NowState.has-art ? 1 : 0;
-                    animate opacity { duration: Motion.slow; easing: Motion.ease; }
-                }
+                art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
+                track-key: AppState.now.track-key;
             }
 
             VerticalLayout {
                 spacing: 2px;
-                Text {
-                    text: AppState.now.title;
-                    font-family: Theme.font-display;
-                    font-size: Theme.fs-28;
-                    font-weight: 600;
-                    letter-spacing: -0.3px;
-                    color: Theme.text;
-                    overflow: elide;
-                }
-                if AppState.now.recommended: SmartBadge {
-                    font-size: Theme.fs-13;
-                }
-                ArtistLinks {
-                    artists: AppState.now.artists;
-                    fallback: AppState.now.artist;
-                    font-size: Theme.fs-15;
-                }
+                SongIdentity { large: true; }
                 // Sabit yükseklikli satır: sayılar sonradan gelse de yerleşim kaymaz.
                 Rectangle {
                     height: 20px;
@@ -120,11 +90,20 @@ export component NowPlayingPage inherits Rectangle {
             }
         }
 
-        if NowState.lyrics-visible: LyricsPanel {
+        if NowState.lyrics-visible: Rectangle {
             horizontal-stretch: 1;
-            // Ortalı yerleşimde tercih edilen genişlik verilmezse sütun daralıp kaybolur.
             preferred-width: 600px;
             max-width: 600px;
+            property <bool> entered: Animations.panels-ms == 0;
+            init => { self.entered = true; }
+            LyricsPanel {
+                x: parent.entered ? 0px : 38px;
+                width: parent.width;
+                height: parent.height;
+                opacity: parent.entered ? 1 : 0;
+                animate x { duration: Motion.panels; easing: Motion.spring; }
+                animate opacity { duration: Motion.panels; easing: Motion.enter; }
+            }
         }
     }
 }

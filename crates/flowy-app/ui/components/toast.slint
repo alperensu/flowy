@@ -1,7 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { PillButton } from "buttons.slint";
 
-// Alttan 16 px kayarak gelen kısa bildirim. Görünürlüğü Rust 3 sn sonra kapatır.
+// Üstten kısa bir yayla inen kısa bildirim. Görünürlüğü Rust 3 sn sonra kapatır.
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <bool> shown;
@@ -19,14 +19,14 @@ export component Toast inherits Rectangle {
     width: min(label.preferred-width + 40px + root.action-width, 520px);
 
     pill := Rectangle {
-        y: root.shown ? 0px : 16px;
+        y: root.shown ? 0px : -24px;
         width: root.width;
         height: 40px;
         opacity: root.shown ? 1 : 0;
-        animate y { duration: Motion.slow; easing: Motion.spring; }
-        animate opacity { duration: Motion.base; easing: Motion.enter; }
-        transform-scale: root.shown ? 1 : 0.96;
-        animate transform-scale { duration: Motion.slow; easing: Motion.spring; }
+        animate y { duration: Motion.toasts; easing: Motion.spring; }
+        animate opacity { duration: Motion.toasts; easing: Motion.enter; }
+        transform-scale: root.shown ? 1 : 0.91;
+        animate transform-scale { duration: Motion.toasts; easing: Motion.spring; }
         visible: self.opacity > 0.001;
         border-radius: 20px;
         background: Theme.popup;
@@ -60,7 +60,7 @@ export component Toast inherits Rectangle {
         // Kalan süre şeridi: bildirim kapanana dek (Rust 3 sn sonra gizler) daralır. Süre son
         // bildirimin geldiği andan ölçülür; yerine yeni bildirim gelince şerit yeniden dolar.
         // "Geri al" bildiriminde şerit yok.
-        if Motion.level > 0 && root.shown && !root.can-undo: Rectangle {
+        if Motion.toasts > 0ms && root.shown && !root.can-undo: Rectangle {
             x: 20px;
             y: parent.height - 3px;
             height: 2px;

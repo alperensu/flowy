@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 
 // Sürüklenebilir yatay kaydırıcı (0..1). Sürükleme sırasında dış `value` yok sayılır;
@@ -19,6 +19,10 @@ export component Slider inherits Rectangle {
     in property <float> key-step: 0.05;
     // Tutamak hep görünsün (ayar kaydırıcıları: 0'da düz çizgi gibi okunmasın).
     in property <bool> always-knob: false;
+    in property <bool> wobble: false;
+    // İmleç ilerlerken tutamağın görseli arkadan yaylanır; değer ve işaretçi gecikmez.
+    property <float> elastic-value: root.shown;
+    animate elastic-value { duration: ta.pressed && root.wobble && Animations.jelly ? Motion.quick(Motion.controls) : 0ms; easing: Motion.spring; }
     // Sürüklerken tutamağın üstünde gösterilen balon metni (ör. zaman); boşsa balon yok.
     in property <string> bubble-text;
     // Basınca tutamaktan yayılan halka (0..1).
@@ -38,7 +42,7 @@ export component Slider inherits Rectangle {
 
     rail := Rectangle {
         height: root.hot ? root.thickness + 2px : root.thickness;
-        animate height { duration: Motion.fast; easing: Motion.ease; }
+        animate height { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
         border-radius: self.height / 2;
         background: Theme.track;
         clip: true;
@@ -61,8 +65,10 @@ export component Slider inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: root.hot || root.always-knob ? 1 : 0;
         transform-scale: ta.pressed ? 1.25 : (root.hot || root.always-knob ? 1.0 : 0.5);
-        animate opacity { duration: Motion.fast; easing: Motion.ease; }
-        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+        animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+        animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+        transform-rotation: clamp(root.shown - root.elastic-value, -0.2, 0.2) * 125deg;
+        y: (root.height - self.height) / 2 + min(3px, abs(root.shown - root.elastic-value) * 14px);
     }
 
     // Halka: tutamağın arkasından büyüyüp söner (yalnız basılınca, hareket açıkken).
@@ -91,8 +97,8 @@ export component Slider inherits Rectangle {
         drop-shadow-color: #00000080;
         opacity: ta.pressed ? 1 : 0;
         transform-scale: ta.pressed ? 1 : 0.85;
-        animate opacity { duration: Motion.fast; easing: Motion.ease; }
-        animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+        animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+        animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
         bubble := Text {
             text: root.bubble-text;
             font-size: Theme.fs-12;
@@ -102,10 +108,10 @@ export component Slider inherits Rectangle {
     }
 
     states [
-        rippling when ta.pressed && Motion.level > 0: {
+        rippling when ta.pressed && Animations.controls-ms > 0: {
             ripple: 1;
             in {
-                animate ripple { duration: Motion.slow; easing: Motion.exit; }
+                animate ripple { duration: Motion.controls; easing: Motion.exit; }
             }
             out {
                 animate ripple { duration: 0ms; }

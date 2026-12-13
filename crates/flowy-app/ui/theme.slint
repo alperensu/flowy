@@ -42,6 +42,60 @@ export global Settings {
     out property <length> tb-margin: 8px;
 }
 
+// Tercihler kayıtta korunur; etkin süreler pencerenin hareket ve çizim düzeyine göre hesaplanır.
+export global Animations {
+    in-out property <bool> enabled: true;
+    // 0 Jöle, 1 Sade, 2 Kapalı.
+    in-out property <int> style;
+    in-out property <int> speed: 100;
+    // İşaretçiyle açılan iletişim kutusunun çıkış noktası. Klavyede panel merkezidir.
+    in-out property <bool> pointer-origin;
+    in-out property <length> pointer-x;
+    in-out property <length> pointer-y;
+    in-out property <bool> drag: true;
+    in-out property <bool> song: true;
+    in-out property <bool> buttons: true;
+    in-out property <bool> likes: true;
+    in-out property <bool> controls: true;
+    in-out property <bool> cards: true;
+    in-out property <bool> menus: true;
+    in-out property <bool> toasts: true;
+    in-out property <bool> panels: true;
+    in-out property <bool> pages: true;
+    in-out property <bool> sidebar: true;
+    in-out property <bool> snow: true;
+    in-out property <bool> holiday: true;
+
+    out property <int> level: !self.enabled || self.style == 2 ? 0
+        : self.style == 1 || Settings.light-mode ? min(1, max(0, Settings.motion-level)) : max(0, Settings.motion-level);
+    out property <bool> jelly: self.level >= 2;
+    out property <int> fast-ms: self.scaled(self.level == 1 ? 90 : 120);
+    out property <int> base-ms: self.scaled(self.level == 1 ? 160 : self.level == 2 ? 300 : 350);
+    out property <int> slow-ms: self.scaled(self.level == 1 ? 210 : self.level == 2 ? 340 : 380);
+
+    out property <int> drag-ms: self.drag ? self.base-ms : 0;
+    out property <int> song-ms: self.song ? self.slow-ms : 0;
+    out property <int> buttons-ms: self.buttons ? self.base-ms : 0;
+    out property <int> likes-ms: self.likes ? self.base-ms : 0;
+    out property <int> controls-ms: self.controls ? self.base-ms : 0;
+    out property <int> cards-ms: self.cards ? self.base-ms : 0;
+    out property <int> menus-ms: self.menus ? self.base-ms : 0;
+    out property <int> toasts-ms: self.toasts ? self.base-ms : 0;
+    out property <int> panels-ms: self.panels ? self.base-ms : 0;
+    out property <int> pages-ms: self.pages && Settings.transition-style != 2 ? self.base-ms : 0;
+    out property <int> list-ms: Settings.stagger-rows ? self.base-ms : 0;
+    out property <int> sidebar-ms: self.sidebar ? self.base-ms : 0;
+    out property <int> background-ms: Settings.ambient-background ? self.slow-ms : 0;
+    out property <int> lyric-ms: Settings.lyric-highlight ? self.slow-ms : 0;
+    out property <bool> pulse: Settings.rhythm-pulse && self.jelly;
+    out property <bool> snowfall: self.snow && self.jelly && Settings.seasonal-effect == 1;
+    out property <bool> holiday-glow: self.holiday && self.jelly && Settings.seasonal-effect == 2;
+
+    pure function scaled(ms: int) -> int {
+        return self.level <= 0 || ms <= 0 ? 0 : min(450, round(ms * 100.0 / max(75, min(150, self.speed))));
+    }
+}
+
 export global Theme {
     // Etkin saydamlık: ayar açık ve hafif mod kapalı.
     out property <bool> transparency: Settings.transparency && !Settings.light-mode && !Settings.light-theme;
@@ -52,7 +106,7 @@ export global Theme {
     out property <bool> light: Settings.light-theme;
     // Özel gün efektleri: hafif modda ve Dengeli altındaki hareket seviyelerinde kapalı; açık
     // temada da görünür (kar ve parıltı temaya uygun renkte çizilir).
-    out property <bool> seasonal: !lite && Settings.motion-level >= 2;
+    out property <bool> seasonal: Animations.snowfall || Animations.holiday-glow;
     out property <color> popup: light ? #fffdf9 : #202127;
     out property <color> surface: light ? #fdfbf7 : #1c1d23;
     out property <color> inverse-hover: light ? #353845 : #ffffff;
@@ -108,25 +162,22 @@ export global Theme {
 }
 
 // Hareket katmanı: bütün `animate` süreleri ve eğrileri buradan okunur (sabit süre yasak).
-// Seviye 0'da süreler 0: animasyon çalışmaz, yeniden çizim olmaz. Süre tablosu Rust'taki
-// `motion.rs` ile aynıdır (zemin geçişi ve sayfa kapağı bırakma zamanlayıcıları onu kullanır).
-// `easing` türü Rust API'sine açılamadığından bu global app.slint'ten dışa aktarılmaz; seviyeyi
-// Rust `Settings.motion-level` ile yazar.
+// Seviye 0'da bütün süreler sıfır. Rust zamanlayıcıları da Animations sürelerini okur.
 export global Motion {
-    out property <int> level: Settings.motion-level;
+    out property <int> level: Animations.level;
     // Üzerine gelme, basma, renk.
-    out property <duration> fast: Motion.fast-at(Settings.motion-level);
+    out property <duration> fast: Animations.fast-ms * 1ms;
     // Sayfa, panel, bildirim.
-    out property <duration> base: Motion.base-at(Settings.motion-level);
+    out property <duration> base: Animations.base-ms * 1ms;
     // Zemin, kapak geçişi.
-    out property <duration> slow: Motion.slow-at(Settings.motion-level);
+    out property <duration> slow: Animations.slow-ms * 1ms;
     // Liste kademesi (öğe başına gecikme).
-    out property <duration> stagger: !Settings.stagger-rows || Settings.motion-level <= 1 ? 0ms : Settings.motion-level == 2 ? 18ms : 28ms;
+    out property <duration> stagger: Animations.list-ms == 0 || !Animations.jelly ? 0ms : Animations.list-ms * 0.045ms;
     // Süreklilik isteyen süsler (zemin kayması, nabız) yalnız Dengeli ve üstünde.
-    out property <bool> ambient: Settings.motion-level >= 2;
+    out property <bool> ambient: Animations.jelly;
     // Ritim nabzı: ayar açık, hareket Dengeli ya da üstü, hafif mod kapalı. Kapalıyken
     // `AppState.audio-level` hiç yazılmaz (0 kalır).
-    out property <bool> pulse: Settings.rhythm-pulse && Settings.motion-level >= 2 && !Settings.light-mode;
+    out property <bool> pulse: Animations.pulse;
 
     // Standart: hızlı başlar, yumuşak oturur.
     out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -134,16 +185,28 @@ export global Motion {
     out property <easing> enter: cubic-bezier(0.05, 0.7, 0.1, 1);
     // Çıkış: sakin başlar, hızla çekilir.
     out property <easing> exit: cubic-bezier(0.3, 0, 0.8, 0.15);
-    // Yaya benzer ama taşmayan oturuş (anahtar topu, basma geri dönüşü). Metinde kullanılmaz.
-    out property <easing> spring: cubic-bezier(0.2, 0.9, 0.2, 1);
+    // Geometri hedefi kısa süre aşar ve oturur. Alfa ve renk için taşmayan eğri kullanılır.
+    out property <easing> spring: Animations.jelly ? cubic-bezier(0.24, 1.46, 0.42, 1) : Motion.ease;
+    out property <easing> squash: Animations.jelly ? cubic-bezier(0.36, -0.25, 0.48, 1) : Motion.ease;
 
-    public pure function fast-at(l: int) -> duration {
-        return l <= 0 ? 0ms : l == 1 ? 90ms : l == 2 ? 120ms : 140ms;
+    out property <duration> drag: Animations.drag-ms * 1ms;
+    out property <duration> song: Animations.song-ms * 1ms;
+    out property <duration> buttons: Animations.buttons-ms * 1ms;
+    out property <duration> likes: Animations.likes-ms * 1ms;
+    out property <duration> controls: Animations.controls-ms * 1ms;
+    out property <duration> cards: Animations.cards-ms * 1ms;
+    out property <duration> menus: Animations.menus-ms * 1ms;
+    out property <duration> toasts: Animations.toasts-ms * 1ms;
+    out property <duration> panels: Animations.panels-ms * 1ms;
+    out property <duration> pages: Animations.pages-ms * 1ms;
+    out property <duration> lyric: Animations.lyric-ms * 1ms;
+    out property <duration> list: Animations.list-ms * 1ms;
+    out property <duration> sidebar: Animations.sidebar-ms * 1ms;
+    out property <duration> background: Animations.background-ms * 1ms;
+
+    public pure function quick(span: duration) -> duration {
+        return span * 0.38;
     }
-    public pure function base-at(l: int) -> duration {
-        return l <= 0 ? 0ms : l == 1 ? 160ms : l == 2 ? 220ms : 280ms;
-    }
-    public pure function slow-at(l: int) -> duration {
-        return l <= 0 ? 0ms : l == 1 ? 240ms : l == 2 ? 420ms : 600ms;
-    }
+
+
 }

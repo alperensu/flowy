@@ -1,7 +1,7 @@
+import { JellyPopup } from "../components/jelly_popup.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
 import { Theme } from "../theme.slint";
 import { KeyFocus } from "../components/focus.slint";
-import { GlassPanel } from "../components/glass.slint";
 import { SectionTitle } from "../components/page_parts.slint";
 
 export global AccountState {
@@ -218,13 +218,18 @@ export component AccountLibraryDialog inherits Rectangle {
             reject
         }
 
-        GlassPanel {
-            elevated: true;
+        JellyPopup {
+            border-radius: Theme.r-panel;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: Theme.lite ? 0px : 32px;
+            drop-shadow-offset-y: Theme.lite ? 0px : 12px;
+            drop-shadow-color: #00000099;
             width: min(620px, root.width - 48px);
             height: min(560px, root.height - 48px);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Theme.surface;
 
             TouchArea { }
 
