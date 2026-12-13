@@ -3,10 +3,11 @@
 //!
 //! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından çağrılır.
 
-use flowy_core::{AppCommand, CollectionKind, track_key};
+use flowy_core::{AppCommand, CollectionKind, QueueSource, track_key};
 use flowy_plugin_api::{MetadataProvider, Track};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use super::dl_ctl::DlTarget;
 use super::{DialogCtx, PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
 use crate::drag::{added_text, is_noop, moved_order, undo_order};
@@ -45,6 +46,27 @@ pub(super) enum Add {
     Liked,
     Queue,
     Player,
+    /// Bağlam menüsü: koleksiyonu çal (`shuffle`: karıştırarak, rastgele şarkıdan başla).
+    Play {
+        shuffle: bool,
+        source: QueueSource,
+    },
+    /// Bağlam menüsü: koleksiyonu indir / indirmeyi kaldır / sürdür.
+    Download(DlTarget),
+    DlRemove(DlTarget),
+    DlResume,
+    /// Bağlam menüsü: şarkılarla yeni çalma listesi (ad sorulur).
+    NewList,
+}
+
+impl Add {
+    /// Çok şarkı eklenirken önce onay istenen (kuyruğa/listeye yazan) eylemler.
+    fn confirms_big(&self) -> bool {
+        matches!(
+            self,
+            Add::Queue | Add::Player | Add::Playlist(..) | Add::Liked
+        )
+    }
 }
 
 impl PagesCtl {
@@ -294,20 +316,18 @@ impl PagesCtl {
         let Some(plan) = sidebar_reorder_plan(&rows, pinned, moved, gap) else {
             return;
         };
-        let SidebarPlan {
-            rows: new,
-            next,
-            ids,
-        } = plan;
+        let SidebarPlan { rows: new, next } = plan;
         reorder_rows(&model, &new, false);
-        self.store(move |st| match st.set_sidebar_order(&next) {
-            Ok(()) => post_pages(move |p| {
+        // Sabitlenmiş listeler kayıtlı sıradaki yerinde kalır (sabitleme kalkınca oraya döner);
+        // geri alma önceki tam sırayı yazar.
+        self.store(move |st| match st.reorder_sidebar_section(&next) {
+            Ok(before) => post_pages(move |p| {
                 p.reload_library_and_sidebar();
                 with_shell(|sh| {
                     sh.show_undo_toast("Liste sırası değişti", move || {
                         post_pages(move |p| {
                             p.store(move |st| {
-                                if let Err(e) = st.set_sidebar_order(&ids) {
+                                if let Err(e) = st.set_sidebar_order(&before) {
                                     warn(format!("liste sırası geri alınamadı: {e:#}"));
                                     toast("Liste sırası geri alınamadı");
                                 }
@@ -326,7 +346,7 @@ impl PagesCtl {
     }
 
     /// Kartın şarkıları (yerel kayıt ya da ağ), sonra eklenir.
-    fn resolve_card(&mut self, card: CardItem, add: Add) {
+    pub(super) fn resolve_card(&mut self, card: CardItem, add: Add) {
         let id = card.id.to_string();
         match card.kind.as_str() {
             "track" => {
@@ -430,12 +450,13 @@ impl PagesCtl {
     pub(super) const BIG_ADD: usize = 500;
 
     fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
-        if tracks.len() > Self::BIG_ADD {
+        if tracks.len() > Self::BIG_ADD && add.confirms_big() {
             let what = match &add {
                 Add::Queue => "sıranın sonuna eklenecek".to_string(),
                 Add::Player => "sıradakiler olarak eklenecek".to_string(),
                 Add::Playlist(_, name) => format!("“{name}” listesine eklenecek"),
                 Add::Liked => "beğenilenlere eklenecek".to_string(),
+                _ => unreachable!("yalnız ekleme eylemleri onay ister"),
             };
             let body = format!("{} şarkı {what}. Devam edilsin mi?", tracks.len());
             self.open_dialog(
@@ -459,6 +480,36 @@ impl PagesCtl {
         }
         let n = tracks.len();
         match add {
+            Add::Play { shuffle, source } => {
+                // "Karıştır" karıştırmayı açar ve rastgele şarkıdan başlar; "Oynat" kuyruk
+                // karıştırma kipine dokunmaz.
+                let start = if shuffle {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_nanos() as usize)
+                        .unwrap_or(0);
+                    nanos % n
+                } else {
+                    0
+                };
+                for cmd in
+                    super::play_context_commands(tracks, start, source, shuffle.then_some(true))
+                {
+                    self.send(cmd);
+                }
+            }
+            Add::Download(t) => {
+                self.send(AppCommand::DownloadCollection {
+                    kind: t.kind,
+                    id: t.id,
+                    title: t.title,
+                    tracks,
+                });
+                toast("İndirme başladı");
+            }
+            Add::DlRemove(t) => self.remove_download_of(t, tracks),
+            Add::DlResume => self.resume_downloads_of(&tracks),
+            Add::NewList => self.new_playlist_dialog(tracks),
             Add::Queue => {
                 // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
                 self.send(AppCommand::AddLastMany(tracks));
@@ -568,10 +619,8 @@ fn sidebar_local_id(it: &crate::SidebarItem) -> Option<i64> {
 struct SidebarPlan {
     /// Bütün modelin yeni sırası (eski dizinler; sabitlenenler yerinde kalır).
     rows: Vec<usize>,
-    /// Kaydedilecek `sidebar_order` (sabitlenmemiş listeler, yukarıdan aşağı).
+    /// Sıralanan bölümün (sabitlenmemiş listeler) yeni sırası, yukarıdan aşağı.
     next: Vec<i64>,
-    /// Geri alma için önceki sıra.
-    ids: Vec<i64>,
 }
 
 /// `rows`: kenar çubuğu modelindeki satırların yerel liste kimliği (sabitlenenler dahil, baştaki
@@ -594,7 +643,7 @@ fn sidebar_reorder_plan(
     let new = moved_order(ids.len(), &[index], gap);
     let next: Vec<i64> = new.iter().map(|&i| ids[i]).collect();
     let rows = (0..pinned).chain(new.iter().map(|&i| i + pinned)).collect();
-    Some(SidebarPlan { rows, next, ids })
+    Some(SidebarPlan { rows, next })
 }
 
 /// Modeli `order` sırasına dizer (eski dizinler). Şarkı satırlarında sıra numarası yenilenir.
@@ -668,7 +717,6 @@ mod sidebar_order_tests {
         let model = [None, Some(9), Some(1), Some(2), Some(3)];
         let plan = sidebar_reorder_plan(&model, 2, 3, 0).unwrap();
         assert_eq!(plan.next, [3, 1, 2]);
-        assert_eq!(plan.ids, [1, 2, 3]);
         assert_eq!(plan.rows, [0, 1, 4, 2, 3]);
         // Yerinde bırakma, bilinmeyen liste, bölümde liste olmayan satır: değişiklik yok.
         assert!(sidebar_reorder_plan(&model, 2, 1, 0).is_none());
@@ -709,7 +757,7 @@ mod sidebar_order_tests {
             let plan = sidebar_reorder_plan(&model, pinned.len(), moved, 0).unwrap();
             assert_eq!(plan.rows[..2], [0, 1]);
             assert_eq!(plan.next[0], moved);
-            s.set_sidebar_order(&plan.next).unwrap();
+            s.reorder_sidebar_section(&plan.next).unwrap();
             expected = plan.rows.iter().map(|&i| model[i]).collect::<Vec<_>>();
             pinned_before = titles(&pinned);
             let (p2, l2) = load_sidebar(&s);

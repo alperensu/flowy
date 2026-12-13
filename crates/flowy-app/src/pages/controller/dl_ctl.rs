@@ -34,7 +34,7 @@ pub(super) struct DlTarget {
 /// Menü eylemleri (kart 100.., liste seçici 200.., klasör 300..).
 const DL_PAUSE: i32 = 400;
 const DL_CANCEL: i32 = 401;
-const DL_REMOVE: i32 = 402;
+pub(super) const DL_REMOVE: i32 = 402;
 
 /// İndirme klasörü (ses önbelleği; indirilenler orada sabitlenir).
 const AUDIO_CACHE_DIR: &str = "audio-cache";
@@ -279,6 +279,7 @@ impl PagesCtl {
                         icon: icon.into(),
                         group,
                         danger,
+                        ..Default::default()
                     };
                 let mut entries = Vec::new();
                 if vm.state == downloads::ButtonState::Active {

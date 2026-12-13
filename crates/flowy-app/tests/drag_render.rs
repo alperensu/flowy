@@ -154,6 +154,7 @@ fn drag_states_render_cleanly() {
             title: (*n).into(),
             subtitle: "12 şarkı".into(),
             menu_id: (i + 1).to_string().into(),
+            section: 2,
             ..Default::default()
         })
         .collect();

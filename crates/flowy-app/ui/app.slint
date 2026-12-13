@@ -189,7 +189,15 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if e.text == Key.Escape && MenuState.open {
-                MenuState.close();
+                // Alt menü açıksa yalnız o kapanır ve odak ana menüdeki satırına döner.
+                if MenuState.sub-open >= 0 {
+                    let p = MenuState.sub-open;
+                    MenuState.sub-open = -1;
+                    MenuState.sub-entries = [];
+                    Pages.request-focus("menu", p);
+                } else {
+                    MenuState.close();
+                }
                 return accept;
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {

@@ -214,6 +214,8 @@ export component ShuffleButton inherits Rectangle {
     animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.tip;
+    accessible-checkable: true;
+    accessible-checked: root.mode > 0;
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 

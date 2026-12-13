@@ -878,6 +878,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-cover-bg(v); }
                         }
                     }
+                    if SettingsState.shown("sidebar-artists", 0): Row {
+                        sid: "sidebar-artists";
+                        eyebrow: root.eyebrow(0);
+                        label: "Kenar çubuğunda son ve sık dinlenen sanatçıları göster";
+                        hint: "Yakın zamanda açtığın ya da çok dinlediğin sanatçılar en çok 5 satır olarak sabitlenenlerin altında görünür. Bir sanatçıyı sağ tık, Kitaplıktan kaldır ile kalıcı gizleyebilirsin.";
+                        Toggle {
+                            label: "Kenar çubuğunda son ve sık dinlenen sanatçıları göster";
+                            on: SettingsState.sidebar-artists;
+                            toggled(v) => { SettingsState.set-sidebar-artists(v); }
+                        }
+                    }
                     if SettingsState.shown("text-scale", 0): Row {
                         sid: "text-scale";
                         eyebrow: root.eyebrow(0);

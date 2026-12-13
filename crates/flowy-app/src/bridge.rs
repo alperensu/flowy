@@ -1365,6 +1365,10 @@ pub struct SidebarEntry {
     pub art_url: String,
     pub pinned: bool,
     pub menu_id: String,
+    /// 0 beğenilenler ve sabitlenenler, 1 sanatçılar (takip edilen, otomatik), 2 listeler.
+    pub section: i32,
+    /// Otomatik sanatçı (son ve sık dinlenen): "Kitaplıktan kaldır" yalnız burada.
+    pub auto: bool,
 }
 
 impl From<SidebarEntry> for SidebarItem {
@@ -1378,6 +1382,8 @@ impl From<SidebarEntry> for SidebarItem {
             art_url: e.art_url.into(),
             pinned: e.pinned,
             menu_id: e.menu_id.into(),
+            section: e.section,
+            auto: e.auto,
         }
     }
 }
@@ -1416,52 +1422,93 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     let item = |p: &flowy_store::LocalPlaylist| {
         playlist_item(p, covers.get(&p.id).map_or("", String::as_str))
     };
-    let pinned = store
-        .pinned()
-        .unwrap_or_else(|e| {
-            crate::warn(format!("sabitlenenler okunamadı: {e:#}"));
-            Vec::new()
-        })
-        .into_iter()
-        .filter_map(|(kind, key)| match kind {
-            PinKind::Liked => Some(SidebarEntry {
-                kind: "liked".into(),
-                id: crate::pages::LIKED_ROUTE.into(),
-                title: "Beğenilen şarkılar".into(),
-                subtitle: liked_subtitle(store.liked_count().ok()),
-                pinned: true,
-                ..Default::default()
-            }),
-            PinKind::Playlist => playlists.iter().find(|p| p.id.to_string() == key).map(item),
-            // Ad, sabitlerken önbelleğe yazılan bilgiden gelir.
-            PinKind::Album | PinKind::Artist => {
-                let meta: Option<PinMeta> = store
-                    .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
-                    .and_then(|j| serde_json::from_str(&j).ok());
-                let album = kind == PinKind::Album;
-                let art = meta
-                    .as_ref()
-                    .map(|m| side_art(&m.art_url))
-                    .unwrap_or_default();
-                let subtitle = match (&meta, album) {
-                    (Some(m), true) if !m.subtitle.trim().is_empty() => {
-                        format!("Albüm • {}", m.subtitle.trim())
-                    }
-                    (_, true) => "Albüm".to_string(),
-                    (_, false) => "Sanatçı".to_string(),
-                };
-                Some(SidebarEntry {
-                    kind: if album { "album" } else { "artist" }.into(),
-                    title: meta.map(|m| m.title).unwrap_or_else(|| key.clone()),
-                    subtitle,
-                    art_url: art,
-                    pinned: true,
-                    menu_id: key.clone(),
-                    id: key,
+    // Eski sürümlerde Beğenilenler sabitlenebilirdi: o kayıt yerini ve sabitleme hakkını
+    // boşuna tutmasın (Beğenilenler her zaman en üsttedir).
+    let _ = store.set_pinned(PinKind::Liked, "", false);
+    // Beğenilen şarkılar kitaplığın hep ilk satırıdır; sabitlenmez, kaldırılamaz, sıralanamaz.
+    let liked = SidebarEntry {
+        kind: "liked".into(),
+        id: crate::pages::LIKED_ROUTE.into(),
+        title: "Beğenilen şarkılar".into(),
+        subtitle: liked_subtitle(store.liked_count().ok()),
+        pinned: true,
+        ..Default::default()
+    };
+    let mut pinned: Vec<SidebarEntry> = std::iter::once(liked)
+        .chain(
+            store
+                .pinned()
+                .unwrap_or_else(|e| {
+                    crate::warn(format!("sabitlenenler okunamadı: {e:#}"));
+                    Vec::new()
                 })
-            }
-        })
+                .into_iter()
+                .filter_map(|(kind, key)| match kind {
+                    PinKind::Liked => None,
+                    PinKind::Playlist => {
+                        playlists.iter().find(|p| p.id.to_string() == key).map(item)
+                    }
+                    // Ad, sabitlerken önbelleğe yazılan bilgiden gelir.
+                    PinKind::Album | PinKind::Artist => {
+                        let meta: Option<PinMeta> = store
+                            .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
+                            .and_then(|j| serde_json::from_str(&j).ok());
+                        let album = kind == PinKind::Album;
+                        let art = meta
+                            .as_ref()
+                            .map(|m| side_art(&m.art_url))
+                            .unwrap_or_default();
+                        let subtitle = match (&meta, album) {
+                            (Some(m), true) if !m.subtitle.trim().is_empty() => {
+                                format!("Albüm • {}", m.subtitle.trim())
+                            }
+                            (_, true) => "Albüm".to_string(),
+                            (_, false) => "Sanatçı".to_string(),
+                        };
+                        Some(SidebarEntry {
+                            kind: if album { "album" } else { "artist" }.into(),
+                            title: meta.map(|m| m.title).unwrap_or_else(|| key.clone()),
+                            subtitle,
+                            art_url: art,
+                            pinned: true,
+                            menu_id: key.clone(),
+                            id: key,
+                            ..Default::default()
+                        })
+                    }
+                }),
+        )
         .collect();
+    for e in &mut pinned {
+        e.section = 0;
+    }
+    // Sanatçılar sabitlenenlerin altında: takip edilenler, sonra son ve sık dinlenenler.
+    let pinned_artists: std::collections::HashSet<String> = pinned
+        .iter()
+        .filter(|e| e.kind == "artist")
+        .map(|e| e.id.clone())
+        .collect();
+    let (followed, auto) = crate::pages::sidebar_artists::sidebar_artists(store, &pinned_artists);
+    let artist_row = |id: String, name: String, art: &str, auto: bool| SidebarEntry {
+        kind: "artist".into(),
+        title: name,
+        subtitle: "Sanatçı".into(),
+        art_url: side_art(art),
+        menu_id: id.clone(),
+        id,
+        section: 1,
+        auto,
+        ..Default::default()
+    };
+    pinned.extend(
+        followed
+            .into_iter()
+            .map(|f| artist_row(f.id, f.name, &f.art_url, false)),
+    );
+    pinned.extend(
+        auto.into_iter()
+            .map(|a| artist_row(a.id, a.name, &a.art_url, true)),
+    );
     // Sabitlenmiş listeler yalnız üstte (iki kez görünmez).
     let lists = playlists.iter().filter(|p| !p.pinned).map(item).collect();
     (pinned, lists)
@@ -1484,5 +1531,7 @@ fn playlist_item(p: &flowy_store::LocalPlaylist, cover: &str) -> SidebarEntry {
         art_url: cover.into(),
         pinned: p.pinned,
         menu_id: p.id.to_string(),
+        section: 2,
+        auto: false,
     }
 }

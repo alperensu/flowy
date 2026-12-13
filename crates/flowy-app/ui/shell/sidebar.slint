@@ -6,7 +6,7 @@ import { LikedTile } from "../components/cards.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
-import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
+import { Drag, DropZone, DropLine } from "../components/drag.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -212,15 +212,13 @@ component LibraryRowBody inherits Rectangle {
         }
     }
 
-    // Sağ tık: kütüphane kartıyla aynı menü (sabitle, yeniden adlandır, klasöre taşı, sil).
+    // Sağ tık / Menü tuşu: kütüphane kartıyla aynı menü (çal, sıraya ekle, sabitle, takip et,
+    // yeniden adlandır, klasöre taşı, sil...). Beğenilenler dahil her satırın menüsü vardır.
     function open-menu(x: length, y: length, kbd: bool) {
-        if root.item.kind == "liked" {
-            return;
-        }
         MenuState.keyboard = kbd;
         Pages.card-menu({
             kind: root.item.kind == "playlist" ? "local" : root.item.kind,
-            id: root.item.menu-id,
+            id: root.item.kind == "liked" ? root.item.id : root.item.menu-id,
             title: root.item.title,
             subtitle: root.item.subtitle,
             round: root.item.kind == "artist",
@@ -262,7 +260,7 @@ component LibraryRow inherits Rectangle {
 
     if root.shifted && Drag.gap == root.index: DropLine {
         x: 8px;
-        y: root.gap-h + DragGap.size / 2 - 1px;
+        y: root.gap-h + body.height / 2 - 1px;
         width: root.width - 16px;
     }
 
@@ -274,7 +272,7 @@ component LibraryRow inherits Rectangle {
     }
 
     body := LibraryRowBody {
-        y: root.gap-h + (root.shifted ? DragGap.size : 0px);
+        y: root.gap-h + (root.shifted ? body.height : 0px);
         animate y { duration: Motion.fast; easing: Motion.ease; }
         width: root.width;
         opacity: root.moving ? 0.4 : 1;
@@ -429,7 +427,7 @@ export component Sidebar inherits GlassPanel {
                 count: AppState.library.length - AppState.library-pinned;
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
-                gap: i > 0 && !item.pinned && AppState.library[i - 1].pinned;
+                gap: i > 0 && item.section != AppState.library[i - 1].section;
                 active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
@@ -442,7 +440,7 @@ export component Sidebar inherits GlassPanel {
                 }
             }
         }
-        if !root.compact && AppState.library.length == 0: Text {
+        if !root.compact && AppState.library.length <= 1: Text {
             text: "Henüz çalma listen yok";
             font-family: Theme.font-text;
             font-size: Theme.fs-12;
