@@ -593,7 +593,10 @@ fn library_filters() {
     let lists = library_cards(&input(LibraryFilter::Lists, None));
     let kinds: Vec<_> = lists.iter().map(|c| c.kind.to_string()).collect();
     // Akıllı listeler beğenilenlerin hemen ardından gelir.
-    assert_eq!(kinds, ["liked", "smart", "smart", "smart", "folder", "local"]);
+    assert_eq!(
+        kinds,
+        ["liked", "smart", "smart", "smart", "folder", "local"]
+    );
     assert_eq!(lists[0].subtitle, "2 şarkı");
     let artists = library_cards(&input(LibraryFilter::Artists, None));
     assert_eq!(artists[0].title, "Barış Manço");
