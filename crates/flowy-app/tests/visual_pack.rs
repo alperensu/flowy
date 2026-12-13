@@ -11,10 +11,10 @@ use std::rc::Rc;
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use image::RgbaImage;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
-    SharedString, VecModel,
+    Color, ComponentHandle, Image, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel,
+    SharedPixelBuffer, SharedString, VecModel,
 };
 
 // Koşum build.rs'te ayrıca derlenir (üretim ikilisine girmez).
@@ -722,4 +722,181 @@ fn visual_pack_screens() {
         panel.1 >= 0.0 && panel.3 <= 420.0,
         "menü alçak pencerede taşıyor: {panel:?}"
     );
+
+    // --- 7: geri bildirim penceresi, 600 karakterlik uzun metin: sarmalı, sonu görünür ---
+    // Metnin sonunda işaret cümlesi var. Kutu 6 satır olduğundan sonu görmek için kutuya tıklanıp
+    // aşağı ok ile imleç sona taşınır (kullanıcı yazarken de aynı kaydırma olur).
+    const TAIL: &str = " Son: bu cümle görünmeli.";
+    let body: String = "Uygulamayı kullanırken çalma listelerimde bazı şarkılar görünmüyor, \
+        arama sonuçlarında da aynı sanatçı iki kez çıkıyor ve ses kısılınca ekolayzer ayarları \
+        sıfırlanıyor. "
+        .repeat(8);
+    let message: String = body
+        .chars()
+        .take(600 - TAIL.chars().count())
+        .chain(TAIL.chars())
+        .collect();
+    assert_eq!(
+        message.chars().count(),
+        600,
+        "test metni 600 karakter olmalı"
+    );
+    let f = ui.global::<FeedbackState>();
+    wire_feedback_limit(&f);
+    f.set_open(true);
+    f.set_prompt(false);
+    f.set_rating(4);
+    f.set_offline(false);
+    f.set_sending(false);
+    f.set_text_max(2000);
+    f.set_text(message.as_str().into());
+    assert_eq!(f.get_text_points(), 600, "sayaç kod noktası saymalı");
+    ui.set_scene(7);
+    window.set_size(PhysicalSize::new(1012, 720));
+    render(&window, 1012, 720, "");
+    // Kutuya tıkla (odak ve imleç), sonra aşağı ok: imleç son satıra iner ve kutu kayar.
+    let field = by_type(&ui, "TextInput");
+    assert_eq!(field.len(), 1, "geri bildirim: tek metin alanı");
+    let (x0, y0, x1, y1) = rect(&field[0]);
+    let at = LogicalPosition::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button,
+    });
+    for _ in 0..40 {
+        let text: SharedString = Key::DownArrow.into();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    render(&window, 1012, 720, "gorsel-geri-bildirim");
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text().chars().count(),
+        600,
+        "geri bildirim metni 600 karakter kalmalı (sınır 2000)"
+    );
+
+    // Yapıştırma taşması: 1500 kod noktalık yazım, caret sonda. Mevcut 600 karakter korunur,
+    // yalnız fazlalık atılır: sonuç tam 2000 kod noktası ve eski metinle başlar.
+    let press = |window: &MinimalSoftwareWindow, text: SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(&window, SharedString::from("y".repeat(1500).as_str()));
+    let after = ui.global::<FeedbackState>().get_text();
+    assert_eq!(after.chars().count(), 2000, "taşan yazım 2000'e kırpılmalı");
+    assert!(
+        after.starts_with(message.as_str()),
+        "mevcut metin korunmalı"
+    );
+    assert_eq!(ui.global::<FeedbackState>().get_text_points(), 2000);
+
+    // Boş kutuya alt bölgeden tıklamak yazıyı o alana yazar (odak TextInput'a gider).
+    ui.global::<FeedbackState>().set_text("".into());
+    render(&window, 1012, 720, "");
+    let field = by_type(&ui, "TextInput");
+    let (x0, y0, x1, y1) = rect(&field[0]);
+    // Metin alanı kutunun görünür alanını (~132 px) kaplamalı; yalnız tek satır değil.
+    assert!(
+        y1 - y0 >= 100.0,
+        "boş metin alanı görünür alanı kaplamalı: {}",
+        y1 - y0
+    );
+    let low = LogicalPosition::new((x0 + x1) / 2.0, y1 - 8.0);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: low,
+        button,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: low,
+        button,
+    });
+    press(&window, SharedString::from("a"));
+    press(&window, Key::Return.into());
+    press(&window, SharedString::from("b"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nb"),
+        "boş kutuda yazı tutulmalı; Enter yeni satır üretmeli"
+    );
+
+    // Odak: Shift+Tab metin alanından son yıldıza gider (yazı almaz), Tab metin alanına döner.
+    let back: SharedString = Key::Backtab.into();
+    press(&window, back.clone());
+    press(&window, SharedString::from("z"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nb"),
+        "Shift+Tab yazı alanından çıkmalı; metin değişmemeli"
+    );
+    press(&window, Key::Tab.into());
+    press(&window, SharedString::from("t"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nbt"),
+        "Tab metin alanına dönmeli"
+    );
+
+    // Klavye gönderimi: Ctrl+Enter gönderir, Ctrl+Shift+Enter göndermez, Esc vazgeçer.
+    let submitted = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let cancelled = std::rc::Rc::new(std::cell::Cell::new(false));
+    {
+        let s = submitted.clone();
+        ui.global::<FeedbackState>()
+            .on_submit(move || s.set(s.get() + 1));
+        let c = cancelled.clone();
+        ui.global::<FeedbackState>().on_cancel(move || c.set(true));
+    }
+    let control: SharedString = Key::Control.into();
+    let shift: SharedString = Key::Shift.into();
+    let ret: SharedString = Key::Return.into();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    press(&window, ret.clone());
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: control.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: shift.clone(),
+    });
+    assert_eq!(submitted.get(), 0, "Ctrl+Shift+Enter göndermemeli");
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    press(&window, ret.clone());
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: control.clone(),
+    });
+    assert_eq!(submitted.get(), 1, "Ctrl+Enter göndermeli");
+    press(&window, Key::Escape.into());
+    assert!(cancelled.get(), "Esc geri bildirimi kapatmalı");
+}
+
+// Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir
+// (controller.rs ile aynı kurulum).
+fn wire_feedback_limit(f: &FeedbackState) {
+    f.on_count_points(|t| flowy_app::pages::feedback_points(&t) as i32);
+    f.on_fit_points(|t, caret, max| {
+        let (caret, max) = (caret.max(0) as usize, max.max(0) as usize);
+        match flowy_app::pages::feedback_fit(&t, caret, max) {
+            Some((text, caret)) => FeedbackFit {
+                text: text.into(),
+                caret: caret as i32,
+                changed: true,
+            },
+            None => FeedbackFit {
+                text: t,
+                caret: caret as i32,
+                changed: false,
+            },
+        }
+    });
 }

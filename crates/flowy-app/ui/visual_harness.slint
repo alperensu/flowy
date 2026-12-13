@@ -4,15 +4,16 @@ import { ArtistPage } from "pages/artist.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { ImportDialog } from "pages/import.slint";
-import { ContextMenu } from "components/overlays.slint";
+import { ContextMenu, FeedbackDialog } from "components/overlays.slint";
 import { EmptyState } from "components/page_parts.slint";
-export { AppState, Page, DetailState, Pages, MenuState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry } from "state.slint";
+export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry } from "state.slint";
 export { ImportState } from "pages/import.slint";
 export { Settings }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
 // (şarkı tablosu, sanatçı başlığı, kenar çubuğu, çalar çubuğu, aktarma, menü) başsız çizim için.
 // `scene`: 6 kenar çubuğu + açık bağlam menüsü. 0 liste sayfası, 1 sanatçı, 2 kenar çubuğu, 3 çalar çubuğu, 4 aktarma, 5 menü + boş durum.
+// 7 geri bildirim penceresi (uzun metin).
 export component VisualHarness inherits Window {
     in property <int> scene;
     in property <length> side-w: 232px;
@@ -53,4 +54,5 @@ export component VisualHarness inherits Window {
         }
         ContextMenu { }
     }
+    if root.scene == 7: FeedbackDialog { }
 }

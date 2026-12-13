@@ -111,10 +111,10 @@ use crate::prefs::{ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::window::{Backdrop, BackdropResult};
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackState, HiddenArtistRow,
-    HomeState, LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem, PaletteState,
-    SearchState, SeedChip, Settings, SettingsState, Shelf, StatChip, StoreJob, TrackRow, keys,
-    warn,
+    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackFit, FeedbackState,
+    HiddenArtistRow, HomeState, LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem,
+    PaletteState, SearchState, SeedChip, Settings, SettingsState, Shelf, StatChip, StoreJob,
+    TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -3877,6 +3877,7 @@ impl PagesCtl {
         let f = ui.global::<FeedbackState>();
         f.set_rating(0);
         f.set_text(SharedString::new());
+        f.set_text_max(flowy_import::counter::FEEDBACK_TEXT_MAX as i32);
         f.set_sending(false);
         f.set_prompt(prompt);
         self.feedback_form.open(prompt);
@@ -3911,7 +3912,8 @@ impl PagesCtl {
         if !super::prompts::can_submit(rating, f.get_offline(), f.get_sending()) {
             return;
         }
-        let text = super::safe_text(&f.get_text(), flowy_import::counter::FEEDBACK_TEXT_MAX);
+        let text =
+            super::feedback_safe_text(&f.get_text(), flowy_import::counter::FEEDBACK_TEXT_MAX);
         f.set_sending(true);
         // Kullanıcının açık eylemi: gizli oturum ve sayaç ayarından bağımsız. Tek seferlik,
         // kuyruğa alınmaz ve yeniden denenmez.
@@ -5276,6 +5278,22 @@ fn wire(ui: &AppWindow) {
                 ui.global::<FeedbackState>().set_rating(n.clamp(0, 5));
             }
         })
+    });
+    fb.on_count_points(|t| i32::try_from(super::feedback_points(&t)).unwrap_or(i32::MAX));
+    fb.on_fit_points(|t, caret, max| {
+        let (caret, max) = (caret.max(0) as usize, max.max(0) as usize);
+        match super::feedback_fit(&t, caret, max) {
+            Some((text, caret)) => FeedbackFit {
+                text: text.into(),
+                caret: caret as i32,
+                changed: true,
+            },
+            None => FeedbackFit {
+                text: t,
+                caret: caret as i32,
+                changed: false,
+            },
+        }
     });
     fb.on_submit(|| with_pages(|p| p.feedback_submit()));
     fb.on_cancel(|| with_pages(|p| p.feedback_dismiss(super::prompts::Outcome::Later)));

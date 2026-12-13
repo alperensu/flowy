@@ -166,6 +166,86 @@ pub fn safe_text(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// Geri bildirim gönderim satır sonu üst sınırı (sunucu embed'iyle aynı: 30).
+pub const FEEDBACK_SATIR_SINIRI: usize = 30;
+
+/// Geri bildirim metni (gönderim): `\r\n` ve `\r` satır sonuna çevrilir, boşluklu boş satırlar
+/// boşalır, art arda boş satırlar tek boş satıra iner, satır sonu en fazla
+/// `FEEDBACK_SATIR_SINIRI` (fazlası boşluk olur) ve sonuç en fazla `max` kod noktasıdır.
+/// Tehlikeli karakterler atılır; `\n` korunur. (`safe_text` satır sonlarını da atar.)
+pub fn feedback_safe_text(s: &str, max: usize) -> String {
+    let normal = s.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::new();
+    let mut any = false;
+    let mut prev_blank = false;
+    let mut newlines = 0usize;
+    for line in normal.split('\n') {
+        let temiz: String = line.chars().filter(|c| !is_unsafe_char(*c)).collect();
+        let bos = temiz.chars().all(|c| c == ' ' || c == '\t');
+        if bos && (prev_blank || !any) {
+            continue;
+        }
+        if any {
+            if newlines < FEEDBACK_SATIR_SINIRI {
+                out.push('\n');
+                newlines += 1;
+            } else {
+                out.push(' ');
+            }
+        }
+        if !bos {
+            out.push_str(&temiz);
+        }
+        any = true;
+        prev_blank = bos;
+    }
+    out.chars().take(max).collect()
+}
+
+/// Geri bildirim sınırının birimi: kod noktası (sunucu `[...metin].length` ile aynısını sayar).
+pub fn feedback_points(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Metin `max` kod noktasını aşıyorsa, fazlalığı yazımın olduğu yerden (caret öncesinden) atar.
+/// Döner: `(yeni metin, yeni caret bayt konumu)`; sınır içindeyse `None`.
+/// Caret sonrasındaki mevcut metne dokunulmaz; caret öncesi yetmezse sondan kırpılır.
+pub fn feedback_fit(text: &str, caret: usize, max: usize) -> Option<(String, usize)> {
+    // Büyük yapıştırmada önce sayım (bellek ayırmadan) yapılır; çıktı tavanı `max` kod noktasıdır.
+    let total = feedback_points(text);
+    if total <= max {
+        return None;
+    }
+    let mut excess = total - max;
+    let mut at = caret.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let (head, tail) = text.split_at(at);
+    // Caret öncesinden sondan kes: `cut`'ıncı son karakterin başlangıcı yeni sonu verir.
+    let cut_head = excess.min(feedback_points(head));
+    let head_end = if cut_head == 0 {
+        head.len()
+    } else {
+        head.char_indices()
+            .rev()
+            .nth(cut_head - 1)
+            .map_or(0, |(i, _)| i)
+    };
+    excess -= cut_head;
+    let tail_keep = feedback_points(tail).saturating_sub(excess);
+    let tail_end = tail
+        .char_indices()
+        .map(|(i, _)| i)
+        .nth(tail_keep)
+        .unwrap_or(tail.len());
+    let mut out = String::with_capacity(max.saturating_mul(4).min(head_end + tail_end));
+    out.push_str(&head[..head_end]);
+    let caret_new = out.len();
+    out.push_str(&tail[..tail_end]);
+    Some((out, caret_new))
+}
+
 /// Sunucu metnini Slint'e vermeden önce temizler ve 300 karakterle sınırlar.
 pub fn ui_text(s: &str) -> SharedString {
     if s.len() <= DISPLAY_MAX_CHARS && !s.chars().any(is_unsafe_char) {
@@ -770,4 +850,110 @@ pub fn move_selection(cur: i32, delta: i32, len: usize) -> i32 {
         return if delta >= 0 { 0 } else { len - 1 };
     }
     (cur + delta).rem_euclid(len)
+}
+
+#[cfg(test)]
+mod feedback_limit_tests {
+    use super::*;
+
+    #[test]
+    fn sayim_kod_noktasi_sayar() {
+        assert_eq!(feedback_points("abc"), 3);
+        // Birleştirici işaret ayrı kod noktasıdır (grapheme olarak tek karakter).
+        assert_eq!(feedback_points("e\u{301}"), 2);
+        assert_eq!(feedback_points(""), 0);
+    }
+
+    #[test]
+    fn sinir_icindeyse_degismez() {
+        assert_eq!(feedback_fit("kısa", 4, 2000), None);
+        assert_eq!(feedback_fit("tam", 3, 3), None);
+    }
+
+    #[test]
+    fn caret_oncesindeki_fazla_atilir() {
+        let mevcut = "a".repeat(10);
+        let yapistirma = "b".repeat(5);
+        let metin = format!("{mevcut}{yapistirma}");
+        // Caret yapıştırmanın sonunda; max 12: 3 fazla kod noktası atılır.
+        let (yeni, caret) = feedback_fit(&metin, 15, 12).expect("sınır aşıldı");
+        assert_eq!(yeni, format!("{}bb", "a".repeat(10)));
+        assert_eq!(caret, 12);
+        assert_eq!(feedback_points(&yeni), 12);
+    }
+
+    #[test]
+    fn ortadaki_yapistirma_mevcut_sonu_korur() {
+        // Mevcut "abcdefgh" (8, sınırda); caret 2'de "X" yapıştırıldı: "abX|cdefgh" (9, aşım).
+        // Fazlalık yapıştırılan "X"ten alınır; mevcut metin aynen kalır.
+        let metin = "abXcdefgh";
+        let (yeni, caret) = feedback_fit(metin, 3, 8).expect("sınır aşıldı");
+        assert_eq!(yeni, "abcdefgh");
+        assert_eq!(caret, 2);
+    }
+
+    #[test]
+    fn caret_oncesi_yetmezse_sondan_kirpar() {
+        // Caret başta: öncesinde 1 kod noktası var; kalan fazlalık sondan atılır.
+        let metin = "xyzabcdef";
+        let (yeni, caret) = feedback_fit(metin, 1, 4).expect("sınır aşıldı");
+        assert_eq!(yeni, "yzab");
+        assert_eq!(caret, 0);
+    }
+
+    #[test]
+    fn cok_baytli_karakterlerde_sinir_kod_noktasiyla() {
+        // Türkçe harf ve emoji: bayt sayısı değil kod noktası sayılır.
+        let metin = "ğüşıöç🙂🙂🙂";
+        let (yeni, caret) = feedback_fit(metin, metin.len(), 6).expect("sınır aşıldı");
+        assert_eq!(yeni, "ğüşıöç");
+        assert_eq!(caret, yeni.len());
+    }
+
+    #[test]
+    fn caret_karakter_ortasinda_degilse_sinir_duzeltilir() {
+        // 'ğ' 2 bayt; caret 1 (ortasında) verilirse bir önceki sınıra (0) iner, sondan kırpılır.
+        let (yeni, caret) = feedback_fit("ğab", 1, 2).expect("sınır aşıldı");
+        assert_eq!(yeni, "ğa");
+        assert_eq!(caret, 0);
+    }
+
+    #[test]
+    fn dev_yapistirma_sinirli_bellekle_kirpilir() {
+        // 3 MB yapıştırma, caret sonda: çıktı en fazla `max` kod noktası (8 KB) olur.
+        let buyuk = "ç".repeat(1_500_000) + &"x".repeat(1_500_000);
+        let (yeni, caret) = feedback_fit(&buyuk, buyuk.len(), 2000).expect("sınır aşıldı");
+        assert_eq!(feedback_points(&yeni), 2000);
+        assert_eq!(caret, yeni.len());
+        assert!(yeni.starts_with("ççç"));
+    }
+
+    #[test]
+    fn gecersiz_caret_asmaz() {
+        let (yeni, caret) = feedback_fit("abcdef", 999, 4).expect("sınır aşıldı");
+        assert_eq!(yeni, "abcd");
+        assert_eq!(caret, 4);
+    }
+
+    #[test]
+    fn gonderim_satir_sonu_sinirli_ve_normallesir() {
+        // Boşluklu boş satırlar ve CRLF tümüyle boşalır.
+        assert_eq!(feedback_safe_text(&" \n".repeat(500), 2000), "");
+        assert_eq!(feedback_safe_text(&"\r\n".repeat(1000), 2000), "");
+        // Art arda boş satırlar tek boş satıra iner.
+        assert_eq!(feedback_safe_text("a\n\n\n\nb", 2000), "a\n\nb");
+        // CR tek başına da satır sonudur.
+        assert_eq!(feedback_safe_text("a\rb", 2000), "a\nb");
+        // Satır sonu tam 30 ile sınırlı; fazlası boşluk olur, metin kesilmez.
+        let uzun = feedback_safe_text(&"a\n".repeat(500), 2000);
+        assert_eq!(uzun.matches('\n').count(), FEEDBACK_SATIR_SINIRI);
+        // 500 harf + 500 ayraç (30 satır sonu, 470 boşluk).
+        assert_eq!(feedback_points(&uzun), 1000);
+    }
+
+    #[test]
+    fn geri_bildirim_satir_sonunu_korur() {
+        assert_eq!(feedback_safe_text("a\nb\u{202E}c", 10), "a\nbc");
+        assert_eq!(feedback_safe_text("abcdef\n", 3), "abc");
+    }
 }
