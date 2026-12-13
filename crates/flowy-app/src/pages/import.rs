@@ -375,7 +375,7 @@ pub fn source_meta(s: &ImportSource) -> String {
             "{n} şarkı · ilk {limit} şarkı aktarılabilir",
             &[("n", &n), ("limit", &SPOTIFY_NO_ACCOUNT_LIMIT)],
         ),
-        Some(n) => tn("{n} şarkı", n),
+        Some(n) => tn("{n} şarkı", n as usize),
         None => t("Şarkı sayısı bilinmiyor").into(),
     };
     match s.owner.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
