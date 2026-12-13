@@ -198,6 +198,8 @@ pub struct TrackDecoder {
     time_base: Option<TimeBase>,
     pub sample_rate: u32,
     pub channels: usize,
+    /// Short codec name, for the diagnostics line.
+    codec: &'static str,
     pub duration_ms: Option<u64>,
     skip_frames: usize,
     expired: Arc<AtomicBool>,
@@ -277,6 +279,7 @@ impl TrackDecoder {
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
+        let codec = decoder.codec_info().short_name;
         Ok(TrackDecoder {
             format,
             decoder,
@@ -284,6 +287,7 @@ impl TrackDecoder {
             time_base,
             sample_rate,
             channels,
+            codec,
             duration_ms,
             skip_frames: 0,
             expired,
@@ -863,6 +867,18 @@ impl TrackSource {
             estimate_ms,
         };
         let dec = TrackDecoder::open(reader, hints)?;
+        eprintln!(
+            "[uyarı] flowy-audio: parça kaynağı codec={}, kaynak_hız={}, kaynak_kanal={}, çıkış_hız={dev_rate}, çıkış_kanal={}, yeniden_örnekleme={}",
+            dec.codec,
+            dec.sample_rate,
+            dec.channels,
+            dev_ch.max(1),
+            if dec.sample_rate == dev_rate {
+                "hayır"
+            } else {
+                "evet"
+            },
+        );
         let reopen = Box::new(move || {
             let r = RangeReader::with_cache(
                 client.clone(),

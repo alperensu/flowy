@@ -8,19 +8,60 @@ use anyhow::{Context, anyhow};
 use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-/// Ring buffer length in seconds of audio. Pause and volume act in the callback and a seek
-/// flushes the ring, so the length only decides how long a stalled mixer thread (UI CPU
-/// spikes) can go without an underrun.
-const RING_SECONDS: f32 = 0.4;
-/// The ring never holds less than this, whatever the sample rate or channel count.
+/// The ring holds 400 ms (`rate * 4 / 10` frames). Pause and volume act in the callback and a
+/// seek flushes the ring, so the length only decides how long a stalled mixer thread (UI CPU
+/// spikes) can go without an underrun. It never holds less than `MIN_RING_MS`, whatever the
+/// sample rate or channel count.
 const MIN_RING_MS: u32 = 200;
 const PREFILL_MS: u32 = 120;
+/// Margin added on top of two device periods when the ring is sized from the device buffer.
+const RING_MARGIN_MS: u64 = 100;
+/// Device formats outside these bounds are treated as unusable (broken or hostile drivers).
+pub const MIN_RATE: u32 = 8_000;
+pub const MAX_RATE: u32 = 384_000;
+pub const MAX_CHANNELS: usize = 8;
+/// Hard cap of the ring in samples (32 MiB of `f32`), whatever the device reports.
+const MAX_RING_SAMPLES: u64 = 8 * 1024 * 1024;
+/// `Output::flush` waits this long for the callback to acknowledge.
+const FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
+/// At most this many fallback configs are tried per open.
+const MAX_FALLBACK_CANDIDATES: usize = 6;
+
+/// Checks a device config; returns `(rate, channels)` or an error for an unusable one
+/// (0 or out-of-range rate, 0 or more than `MAX_CHANNELS` channels).
+pub fn validate_config(rate: u32, channels: u16) -> anyhow::Result<(u32, usize)> {
+    if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+        return Err(anyhow!(
+            "unsupported output sample rate: {rate} Hz (accepted {MIN_RATE}..={MAX_RATE})"
+        ));
+    }
+    if channels == 0 || channels as usize > MAX_CHANNELS {
+        return Err(anyhow!(
+            "unsupported output channel count: {channels} (accepted 1..={MAX_CHANNELS})"
+        ));
+    }
+    Ok((rate, channels as usize))
+}
 
 /// Ring length in samples (all channels): `RING_SECONDS`, at least `MIN_RING_MS`.
 pub fn ring_capacity(rate: u32, channels: usize) -> usize {
-    let frames = (rate as f32 * RING_SECONDS) as usize;
-    let floor = rate as usize * MIN_RING_MS as usize / 1000;
-    frames.max(floor).max(256) * channels.max(1)
+    ring_capacity_with(rate, channels, None)
+}
+
+/// Like [`ring_capacity`], but when the device buffer period (frames) is known the ring holds
+/// at least two periods plus `RING_MARGIN_MS` (period capped at one second). Arguments are
+/// clamped and the arithmetic is 64-bit, so no input can overflow or exceed the hard cap.
+pub fn ring_capacity_with(rate: u32, channels: usize, device_period_frames: Option<u32>) -> usize {
+    let rate = rate.clamp(MIN_RATE, MAX_RATE) as u64;
+    let channels = channels.clamp(1, MAX_CHANNELS) as u64;
+    let mut frames = (rate * 4 / 10)
+        .max(rate * MIN_RING_MS as u64 / 1000)
+        .max(256);
+    if let Some(period) = device_period_frames {
+        let period = (period as u64).min(rate);
+        frames = frames.max(period * 2 + rate * RING_MARGIN_MS / 1000);
+    }
+    (frames.min(MAX_RING_SAMPLES / channels) * channels) as usize
 }
 
 pub struct OutputShared {
@@ -34,6 +75,33 @@ pub struct OutputShared {
     pub underrun_frames: AtomicU64,
     pub xrun_count: AtomicU64,
     pub(crate) track_ended: AtomicBool,
+}
+
+impl OutputShared {
+    fn new(playing: bool, volume_linear: f32) -> Self {
+        OutputShared {
+            playing: AtomicBool::new(playing),
+            volume: AtomicU32::new(volume_linear.to_bits()),
+            flush_gen: AtomicU32::new(0),
+            flush_ack: AtomicU32::new(0),
+            failed: AtomicBool::new(false),
+            underrun_frames: AtomicU64::new(0),
+            xrun_count: AtomicU64::new(0),
+            track_ended: AtomicBool::new(false),
+        }
+    }
+
+    /// Underrun frames since the last call (the log window). Frames missing at a normal
+    /// track end are never counted.
+    pub fn take_underruns(&self) -> u64 {
+        self.underrun_frames.swap(0, Ordering::Relaxed)
+    }
+
+    /// Xrun events since the last call. cpal's WASAPI backend never reports an output xrun,
+    /// so 0 here proves nothing about glitches.
+    pub fn take_xruns(&self) -> u64 {
+        self.xrun_count.swap(0, Ordering::Relaxed)
+    }
 }
 
 pub struct Output {
@@ -89,6 +157,7 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
     consumer: &mut rtrb::Consumer<f32>,
     shared: &OutputShared,
     volume: &mut f32,
+    track_ended: bool,
 ) {
     let channels = channels.max(1);
     let total_frames = data.len() / channels;
@@ -118,7 +187,8 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
         chunk.commit_all();
         read_frames = available_frames;
     }
-    if read_frames < total_frames {
+    // Running dry after the last track ended is normal, not an underrun.
+    if read_frames < total_frames && !track_ended {
         shared
             .underrun_frames
             .fetch_add((total_frames - read_frames) as u64, Ordering::Relaxed);
@@ -135,6 +205,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     shared: Arc<OutputShared>,
     volume_linear: f32,
 ) -> anyhow::Result<cpal::Stream> {
+    // Never divide by zero inside the real-time callback.
+    let channels = channels.max(1);
+    let required_frames = (rate as u64 * PREFILL_MS as u64 / 1000) as usize;
     let mut consumer = consumer;
     let cb_shared = shared.clone();
     let err_shared = shared;
@@ -146,10 +219,6 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
-                if !boosted {
-                    boosted = true;
-                    crate::realtime::boost_current_thread();
-                }
                 let gen_now = cb_shared.flush_gen.load(Ordering::Acquire);
                 if gen_now != last_gen {
                     if let Ok(chunk) = consumer.read_chunk(consumer.slots()) {
@@ -159,23 +228,33 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     prefill.reset();
                     cb_shared.flush_ack.store(gen_now, Ordering::Release);
                 }
-                if !cb_shared.playing.load(Ordering::Relaxed) {
+                // `track_ended` is read (Acquire) before the ring fill level: seeing `true`
+                // guarantees the ring commit that preceded the store is visible too.
+                let track_ended = cb_shared.track_ended.load(Ordering::Acquire);
+                let ready = cb_shared.playing.load(Ordering::Relaxed) && {
+                    let queued_frames = consumer.slots() / channels;
+                    prefill.allows_playback(queued_frames, required_frames, track_ended)
+                };
+                if !ready {
                     data.fill(convert_sample(0.0));
+                    // The MMCSS registration is a one-off blocking system call. It is made
+                    // only from a callback that outputs silence anyway (after open or a
+                    // flush the first callbacks always wait for the prefill), never from one
+                    // that is playing audio.
+                    if !boosted {
+                        boosted = true;
+                        crate::realtime::boost_current_thread();
+                    }
                     return;
                 }
-                let queued_frames = consumer.slots() / channels;
-                let required_frames = rate as usize * PREFILL_MS as usize / 1000;
-                let track_ended = cb_shared.track_ended.load(Ordering::Relaxed);
-                if !prefill.allows_playback(queued_frames, required_frames, track_ended) {
-                    data.fill(convert_sample(0.0));
-                    return;
-                }
-                render_frames(data, channels, &mut consumer, &cb_shared, &mut volume);
-                let frame_remainder = data.len() % channels;
-                if frame_remainder > 0 {
-                    let len = data.len();
-                    data[len - frame_remainder..].fill(convert_sample(0.0));
-                }
+                render_frames(
+                    data,
+                    channels,
+                    &mut consumer,
+                    &cb_shared,
+                    &mut volume,
+                    track_ended,
+                );
             },
             move |error: cpal::Error| match error.kind() {
                 ErrorKind::Xrun => {
@@ -189,24 +268,49 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
         .context("build typed output stream")
 }
 
+/// An opened output stream with everything the engine and the diagnostics line need.
+struct Built {
+    stream: cpal::Stream,
+    producer: rtrb::Producer<f32>,
+    shared: Arc<OutputShared>,
+    capacity: usize,
+    rate: u32,
+    channels: usize,
+    sample_format: cpal::SampleFormat,
+    /// Device buffer size range as reported by cpal, for the log line.
+    buffer: String,
+}
+
+fn describe_buffer(size: &cpal::SupportedBufferSize) -> String {
+    match size {
+        cpal::SupportedBufferSize::Range { min, max } => format!("{min}..{max} kare"),
+        cpal::SupportedBufferSize::Unknown => "bilinmiyor".to_string(),
+    }
+}
+
+/// Device buffer period in frames when cpal reports one (its lower bound: the size used for
+/// the default buffer); `None` when unknown or zero.
+fn device_period(size: &cpal::SupportedBufferSize) -> Option<u32> {
+    match size {
+        cpal::SupportedBufferSize::Range { min, .. } if *min > 0 => Some(*min),
+        _ => None,
+    }
+}
+
+/// Opens a stream for one candidate config with its own fresh shared state, so a failed
+/// attempt can never leak a `failed` flag or counters into the one that succeeds.
 fn build_config(
     device: &cpal::Device,
     supported: cpal::SupportedStreamConfig,
-    shared: Arc<OutputShared>,
+    playing: bool,
     volume_linear: f32,
-) -> anyhow::Result<(
-    cpal::Stream,
-    rtrb::Producer<f32>,
-    usize,
-    u32,
-    usize,
-    cpal::SampleFormat,
-)> {
+) -> anyhow::Result<Built> {
     let sample_format = supported.sample_format();
+    let buffer_size = *supported.buffer_size();
     let config = supported.config();
-    let channels = (config.channels as usize).max(1);
-    let rate = config.sample_rate;
-    let capacity = ring_capacity(rate, channels);
+    let (rate, channels) = validate_config(config.sample_rate, config.channels)?;
+    let capacity = ring_capacity_with(rate, channels, device_period(&buffer_size));
+    let shared = Arc::new(OutputShared::new(playing, volume_linear));
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new(capacity);
     macro_rules! typed {
         ($sample:ty) => {
@@ -216,7 +320,7 @@ fn build_config(
                 channels,
                 rate,
                 consumer,
-                shared,
+                shared.clone(),
                 volume_linear,
             )?
         };
@@ -236,7 +340,94 @@ fn build_config(
         cpal::SampleFormat::U64 => typed!(u64),
         other => return Err(anyhow!("unsupported output sample format: {other:?}")),
     };
-    Ok((stream, producer, capacity, rate, channels, sample_format))
+    Ok(Built {
+        stream,
+        producer,
+        shared,
+        capacity,
+        rate,
+        channels,
+        sample_format,
+        buffer: describe_buffer(&buffer_size),
+    })
+}
+
+/// A rate inside `[min, max]` (and the accepted range), preferring 48 kHz then 44.1 kHz.
+/// `None` for an empty, inverted or unusable range; never panics.
+fn pick_fallback_rate(min: u32, max: u32) -> Option<u32> {
+    let lo = min.max(MIN_RATE);
+    let hi = max.min(MAX_RATE);
+    if min > max || lo > hi {
+        return None;
+    }
+    Some(
+        [48_000u32, 44_100]
+            .into_iter()
+            .find(|rate| (lo..=hi).contains(rate))
+            .unwrap_or_else(|| 48_000u32.clamp(lo, hi)),
+    )
+}
+
+/// Tries the supported PCM configs (F32 before I16, stereo and 48 kHz first) until one opens.
+fn open_fallback(
+    device: &cpal::Device,
+    playing: bool,
+    volume_linear: f32,
+) -> anyhow::Result<Built> {
+    let supported = device
+        .supported_output_configs()
+        .context("query supported output configs")?;
+    let mut candidates = Vec::new();
+    for range in supported {
+        let format_rank = match range.sample_format() {
+            cpal::SampleFormat::F32 => 0u8,
+            cpal::SampleFormat::I16 => 1u8,
+            _ => continue,
+        };
+        let channels = range.channels();
+        if channels == 0 || channels as usize > MAX_CHANNELS {
+            continue;
+        }
+        let Some(rate) = pick_fallback_rate(range.min_sample_rate(), range.max_sample_rate())
+        else {
+            continue;
+        };
+        let channel_rank = if channels == 2 { 0 } else { 1 };
+        candidates.push((
+            format_rank,
+            channel_rank,
+            rate.abs_diff(48_000),
+            channels,
+            range.with_sample_rate(rate),
+        ));
+    }
+    candidates.sort_by_key(|(format, stereo, distance, channels, _)| {
+        (*format, *stereo, *distance, *channels)
+    });
+    if candidates.is_empty() {
+        return Err(anyhow!("no usable fallback output config"));
+    }
+    let mut last_error = None;
+    for (_, _, _, _, candidate) in candidates.into_iter().take(MAX_FALLBACK_CANDIDATES) {
+        match build_config(device, candidate, playing, volume_linear) {
+            Ok(built) => return Ok(built),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error
+        .map(|error| error.context("no fallback stream succeeded"))
+        .unwrap_or_else(|| anyhow!("no fallback stream succeeded")))
+}
+
+/// Device name made safe for the log: control characters (line breaks, escape sequences)
+/// become `?`, the length is capped, and it is quoted.
+pub fn sanitize_device_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .take(64)
+        .map(|c| if c.is_control() || c == '"' { '?' } else { c })
+        .collect();
+    format!("\"{cleaned}\"")
 }
 
 impl Output {
@@ -246,119 +437,49 @@ impl Output {
         let device = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?;
-        let shared = Arc::new(OutputShared {
-            playing: AtomicBool::new(playing),
-            volume: AtomicU32::new(volume_linear.to_bits()),
-            flush_gen: AtomicU32::new(0),
-            flush_ack: AtomicU32::new(0),
-            failed: AtomicBool::new(false),
-            underrun_frames: AtomicU64::new(0),
-            xrun_count: AtomicU64::new(0),
-            track_ended: AtomicBool::new(false),
-        });
-
-        let device_name = device
-            .description()
-            .map(|d| d.name().to_string())
-            .unwrap_or_else(|_| "bilinmiyor".to_string());
+        let device_name = sanitize_device_name(
+            &device
+                .description()
+                .map(|d| d.name().to_string())
+                .unwrap_or_else(|_| "bilinmiyor".to_string()),
+        );
         let native_result = device
             .default_output_config()
             .context("default output config")
             .and_then(|native| {
-                build_config(&device, native, shared.clone(), volume_linear)
+                build_config(&device, native, playing, volume_linear)
                     .context("build native output config")
             });
-        let (stream, producer, capacity, rate, channels, sample_format, selected) =
-            match native_result {
-                Ok((stream, producer, capacity, rate, channels, sample_format)) => (
-                    stream,
-                    producer,
-                    capacity,
-                    rate,
-                    channels,
-                    sample_format,
-                    "native",
-                ),
-                Err(native_error) => {
-                    let mut candidates = Vec::new();
-                    let supported = device
-                        .supported_output_configs()
-                        .context("query supported output configs after native config failed")?;
-                    for range in supported {
-                        let format_rank = match range.sample_format() {
-                            cpal::SampleFormat::F32 => 0u8,
-                            cpal::SampleFormat::I16 => 1u8,
-                            _ => continue,
-                        };
-                        let min_rate = range.min_sample_rate();
-                        let max_rate = range.max_sample_rate();
-                        let rate = [48_000u32, 44_100]
-                            .into_iter()
-                            .find(|rate| (*rate >= min_rate) && (*rate <= max_rate))
-                            .unwrap_or(48_000u32.clamp(min_rate, max_rate));
-                        let supported = range.with_sample_rate(rate);
-                        let rate_distance = rate.abs_diff(48_000);
-                        let channel_rank = if supported.channels() == 2 { 0 } else { 1 };
-                        candidates.push((
-                            format_rank,
-                            channel_rank,
-                            rate_distance,
-                            supported.channels(),
-                            supported,
-                        ));
-                    }
-                    candidates.sort_by_key(|(format, stereo, distance, channels, _)| {
-                        (*format, *stereo, *distance, *channels)
-                    });
-                    let mut fallback_error = None;
-                    let mut success = None;
-                    for (_, _, _, _, candidate) in candidates {
-                        match build_config(&device, candidate, shared.clone(), volume_linear) {
-                            Ok((stream, producer, capacity, rate, channels, sample_format)) => {
-                                success = Some((
-                                    stream,
-                                    producer,
-                                    capacity,
-                                    rate,
-                                    channels,
-                                    sample_format,
-                                ));
-                                break;
-                            }
-                            Err(error) => fallback_error = Some(error),
-                        }
-                    }
-                    let (stream, producer, capacity, rate, channels, sample_format) =
-                        success.ok_or_else(|| {
-                            anyhow!(
-                                "native output config failed ({native_error:#}); no fallback stream succeeded{}",
-                                fallback_error
-                                    .map(|error| format!(": {error:#}"))
-                                    .unwrap_or_default()
-                            )
-                        })?;
-                    (
-                        stream,
-                        producer,
-                        capacity,
-                        rate,
-                        channels,
-                        sample_format,
-                        "fallback",
-                    )
-                }
-            };
-        stream.play().context("start output stream")?;
+        let (built, selected) = match native_result {
+            Ok(built) => (built, "native"),
+            Err(native_error) => {
+                // The first error's detail stays in the message even when the fallback
+                // cannot even enumerate configs (an unmappable device format fails both).
+                let built =
+                    open_fallback(&device, playing, volume_linear).map_err(|fallback_error| {
+                        anyhow!(
+                            "native output config failed ({native_error:#}); fallback failed ({fallback_error:#})"
+                        )
+                    })?;
+                (built, "fallback")
+            }
+        };
+        built.stream.play().context("start output stream")?;
+        let ring_ms = built.capacity as u64 / built.channels as u64 * 1000 / built.rate as u64;
+        // `xrun` is deliberately not reported here: cpal's WASAPI backend never reports an
+        // output Xrun, so "xrun=0" would prove nothing. `underrun_kare` (counted in our own
+        // callback) is the usable signal.
         eprintln!(
-            "[uyarı] flowy-audio: çıkış aygıtı={device_name}, biçim={sample_format:?}, hız={rate}, kanal={channels}, yapılandırma={selected}"
+            "[uyarı] flowy-audio: çıkış aygıtı={device_name}, biçim={:?}, hız={}, kanal={}, aygıt_arabellek={}, halka={ring_ms} ms, yapılandırma={selected}",
+            built.sample_format, built.rate, built.channels, built.buffer
         );
         Ok(Output {
-            _stream: stream,
-            producer,
-            shared,
-            rate,
-            channels,
-            capacity,
+            _stream: built.stream,
+            producer: built.producer,
+            shared: built.shared,
+            rate: built.rate,
+            channels: built.channels,
+            capacity: built.capacity,
             gen_sent: 0,
         })
     }
@@ -390,13 +511,13 @@ impl Output {
     /// Discards everything queued; returns once the audio callback has acknowledged (or after 250 ms).
     pub fn flush(&mut self) {
         self.gen_sent = self.gen_sent.wrapping_add(1);
-        self.shared.track_ended.store(false, Ordering::Relaxed);
+        self.shared.track_ended.store(false, Ordering::Release);
         self.shared
             .flush_gen
             .store(self.gen_sent, Ordering::Release);
         let t = Instant::now();
         while self.shared.flush_ack.load(Ordering::Acquire) != self.gen_sent
-            && t.elapsed() < Duration::from_millis(100)
+            && t.elapsed() < FLUSH_TIMEOUT
         {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -492,21 +613,109 @@ mod tests {
     fn partial_frame_is_left_in_the_ring_and_output_is_silent() {
         let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(4);
         producer.push(0.75).unwrap();
-        let shared = OutputShared {
-            playing: AtomicBool::new(true),
-            volume: AtomicU32::new(1.0f32.to_bits()),
-            flush_gen: AtomicU32::new(0),
-            flush_ack: AtomicU32::new(0),
-            failed: AtomicBool::new(false),
-            underrun_frames: AtomicU64::new(0),
-            xrun_count: AtomicU64::new(0),
-            track_ended: AtomicBool::new(false),
-        };
+        let shared = OutputShared::new(true, 1.0);
         let mut output = [1.0f32; 2];
         let mut volume = 1.0;
-        render_frames(&mut output, 2, &mut consumer, &shared, &mut volume);
+        render_frames(&mut output, 2, &mut consumer, &shared, &mut volume, false);
         assert_eq!(output, [0.0, 0.0]);
         assert_eq!(consumer.slots(), 1);
         assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn config_validation_rejects_unusable_devices() {
+        assert_eq!(validate_config(48_000, 2).unwrap(), (48_000, 2));
+        assert_eq!(validate_config(MIN_RATE, 1).unwrap(), (MIN_RATE, 1));
+        assert_eq!(validate_config(MAX_RATE, 8).unwrap(), (MAX_RATE, 8));
+        assert!(validate_config(0, 2).is_err());
+        assert!(validate_config(7_999, 2).is_err());
+        assert!(validate_config(384_001, 2).is_err());
+        assert!(validate_config(u32::MAX, 2).is_err());
+        assert!(validate_config(48_000, 0).is_err());
+        assert!(validate_config(48_000, 9).is_err());
+        assert!(validate_config(48_000, u16::MAX).is_err());
+    }
+
+    #[test]
+    fn fallback_rate_survives_inverted_and_odd_ranges() {
+        assert_eq!(pick_fallback_rate(8_000, 192_000), Some(48_000));
+        assert_eq!(pick_fallback_rate(44_100, 44_100), Some(44_100));
+        assert_eq!(pick_fallback_rate(96_000, 192_000), Some(96_000));
+        assert_eq!(pick_fallback_rate(8_000, 16_000), Some(16_000));
+        // Inverted, zero and out-of-range ranges never panic and are skipped.
+        assert_eq!(pick_fallback_rate(192_000, 8_000), None);
+        assert_eq!(pick_fallback_rate(u32::MAX, 0), None);
+        assert_eq!(pick_fallback_rate(0, 0), None);
+        assert_eq!(pick_fallback_rate(1_000, 4_000), None);
+        assert_eq!(pick_fallback_rate(500_000, u32::MAX), None);
+        // A range reaching 0 is clamped up to the accepted minimum.
+        assert_eq!(pick_fallback_rate(0, 10_000), Some(10_000));
+    }
+
+    #[test]
+    fn ring_capacity_never_overflows_or_exceeds_the_cap() {
+        for rate in [0u32, 1, 8_000, 48_000, 384_000, u32::MAX] {
+            for ch in [0usize, 1, 2, 8, 65_535, usize::MAX] {
+                for period in [None, Some(0), Some(480), Some(u32::MAX)] {
+                    let cap = ring_capacity_with(rate, ch, period);
+                    assert!(cap >= 256, "{rate}/{ch}/{period:?}: {cap}");
+                    assert!(cap as u64 <= MAX_RING_SAMPLES, "{rate}/{ch}/{period:?}");
+                    assert_eq!(cap % ch.clamp(1, MAX_CHANNELS), 0);
+                }
+            }
+        }
+        assert_eq!(ring_capacity(0, 0), 8_000 * 4 / 10);
+    }
+
+    #[test]
+    fn ring_follows_the_device_period_when_known() {
+        // 10 ms period: the default 400 ms stays.
+        assert_eq!(
+            ring_capacity_with(48_000, 2, Some(480)),
+            ring_capacity(48_000, 2)
+        );
+        // 500 ms period (Bluetooth-like): two periods plus 100 ms margin = 1.1 s.
+        let frames = ring_capacity_with(48_000, 2, Some(24_000)) / 2;
+        assert_eq!(frames, 24_000 * 2 + 4_800);
+        // An absurd period is capped at one second per period.
+        let frames = ring_capacity_with(48_000, 2, Some(u32::MAX)) / 2;
+        assert_eq!(frames, 48_000 * 2 + 4_800);
+    }
+
+    #[test]
+    fn underruns_count_only_real_starvation_and_reset_per_window() {
+        let shared = OutputShared::new(true, 1.0);
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(16);
+        let mut volume = 1.0;
+        // Starving mid-track: counted.
+        let mut out = [0.0f32; 8];
+        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, false);
+        assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 4);
+        // The same shortage after the last track ended: not counted.
+        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, true);
+        assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 4);
+        // A partly filled callback counts only its missing frames.
+        for _ in 0..4 {
+            producer.push(0.5).unwrap();
+        }
+        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, false);
+        assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 6);
+        // The window read resets the counter, so the warning cannot repeat unchanged.
+        assert_eq!(shared.take_underruns(), 6);
+        assert_eq!(shared.take_underruns(), 0);
+    }
+
+    #[test]
+    fn device_name_is_sanitized_for_the_log() {
+        assert_eq!(
+            sanitize_device_name("Hoparlör (Realtek)"),
+            "\"Hoparlör (Realtek)\""
+        );
+        let s = sanitize_device_name("a\r\nFAKE\x1b[31m\"b");
+        assert!(
+            !s.contains('\n') && !s.contains('\r') && !s.contains('\x1b'),
+            "{s:?}"
+        );
+        assert!(sanitize_device_name(&"x".repeat(500)).chars().count() <= 66);
     }
 }
