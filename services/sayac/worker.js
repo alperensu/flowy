@@ -379,10 +379,12 @@ export default {
 //  - Ücretsiz DO istek kotası (100.000/gün) bu çalışmada belgeden doğrulanamadı; brief değeri olarak alınmıştır.
 //  - D1 satır yazımı ücretsiz plan: 100.000/gün (belge doğrulandı). Oluşturma başına en çok ~3 satır.
 //  - DO depolama yazımı (SQLite satırı): oturum başına durum değişimi anında, konum yalnız en çok 60 sn'de bir.
-// Oturum başına bir bağlantı üst sınırı (kimlik başına 12/dk, SINIR_OTURUM_KIMLIK) ve 6 saatlik ömür:
-//   en kötü günlük DO isteği ~ 12 * 60 * 24 = 17.280 bağlantı + ~2.160 mesaj isteği (30/dk, 20:1) = ~19.440/gün/oturum.
-//   Yani tek bir oturumu sürekli taşımak bile ~5 oturum kotasını tüketir; bu yüzden kimlik ve IP sınırları şarttır.
-//   Normal kullanım: 1 ev sahibi (1 dk'da bir nabız = 72 istek/gün) + birkaç konuk (her Katıl = 1 istek).
+// OTURUM BAŞINA GÜNLÜK BÜTÇE: OTURUM_GUNLUK_ISTEK = 2000 DO isteği/gün (bağlantı + her gelen mesaj; 20:1
+// indirimi sayılmaz, üst sınır). Dolunca 429 ve açık soketler 4029 ile kapanır. Kotanın %2'si (100.000):
+// kotayı doldurmak için 50 tam kötüye kullanılan oturum gerekir. Her artış D1 değil DO depolamasına yazılır
+// (oturum başına en çok 2000 satır/gün): hibernasyonla seyrek yazım kotayı kaçırırdı.
+// Normal kullanım: 1 ev sahibi nabız 1/dk = 72 istek/gün + konuk katılımları (her katılım 1 istek).
+// Oturumun ömrü 6 sa; kimlik başına bağlantı hız sınırı SINIR_OTURUM_KIMLIK (12/dk) ayrıca sınırlar.
 //
 // YETKİ: Ev sahibi anahtarı yalnızca oluşturma POST'unda, konuk anahtarı davet sırrında gelir. Worker,
 // WebSocket yükseltmesini D1'deki özet karşılaştırmasıyla doğrular; yetkisiz istek DO'ya hiç ulaşmaz.
