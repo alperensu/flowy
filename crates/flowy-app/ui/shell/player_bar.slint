@@ -72,7 +72,7 @@ export component PlayerBar inherits GlassPanel {
             identity-action := VerticalLayout {
                 alignment: center;
                 width: AppState.now.recommended ? 56px : 32px;
-                animate width { duration: Motion.base; easing: Motion.ease; }
+                animate width { duration: Motion.song; easing: Motion.ease; }
                 Rectangle {
                     width: parent.width;
                     height: 32px;
@@ -84,7 +84,7 @@ export component PlayerBar inherits GlassPanel {
                         opacity: AppState.now.recommended ? 0 : 1;
                         // Gizliyken tıklamayı yakalamaz, erişilebilirlik ağacında görünmez.
                         visible: self.opacity > 0.01;
-                        animate opacity { duration: Motion.base; easing: Motion.ease; }
+                        animate opacity { duration: Motion.song; easing: Motion.ease; }
                         // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
                         property <bool> bursting: false;
                         property <float> p: 0;
@@ -154,7 +154,7 @@ export component PlayerBar inherits GlassPanel {
                         y: 2px;
                         opacity: AppState.now.recommended ? 1 : 0;
                         visible: self.opacity > 0.01;
-                        animate x, opacity { duration: Motion.base; easing: Motion.ease; }
+                        animate x, opacity { duration: Motion.song; easing: Motion.ease; }
                         spacing: 0px;
                         rec-reject := IconButton {
                             size: 28px;

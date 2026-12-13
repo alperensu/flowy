@@ -355,7 +355,7 @@ export component Sidebar inherits GlassPanel {
                         width: lockup.width;
                         height: 100%;
                         colorize: logo.holiday-ink;
-                        animate colorize { duration: Settings.seasonal-effect == 2 ? 0ms : Motion.sidebar; easing: Motion.ease; }
+                        animate colorize { duration: Animations.holiday-glow ? 0ms : Motion.sidebar; easing: Motion.ease; }
                     }
                 }
                 Image {

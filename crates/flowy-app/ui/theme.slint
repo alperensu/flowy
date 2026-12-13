@@ -67,7 +67,7 @@ export global Animations {
     in-out property <bool> holiday: true;
 
     out property <int> level: !self.enabled || self.style == 2 ? 0
-        : self.style == 1 || Settings.light-mode ? min(1, Settings.motion-level) : Settings.motion-level;
+        : self.style == 1 || Settings.light-mode ? min(1, max(0, Settings.motion-level)) : max(0, Settings.motion-level);
     out property <bool> jelly: self.level >= 2;
     out property <int> fast-ms: self.scaled(self.level == 1 ? 90 : 120);
     out property <int> base-ms: self.scaled(self.level == 1 ? 160 : self.level == 2 ? 300 : 350);
@@ -92,7 +92,7 @@ export global Animations {
     out property <bool> holiday-glow: self.holiday && self.jelly && Settings.seasonal-effect == 2;
 
     pure function scaled(ms: int) -> int {
-        return self.level == 0 ? 0 : min(450, round(ms * 100.0 / max(75, min(150, self.speed))));
+        return self.level <= 0 || ms <= 0 ? 0 : min(450, round(ms * 100.0 / max(75, min(150, self.speed))));
     }
 }
 

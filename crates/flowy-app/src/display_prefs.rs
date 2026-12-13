@@ -36,7 +36,7 @@ pub(crate) enum LyricSize {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(crate) struct AnimationPrefs {
     enabled: bool,
     style: u8,
@@ -80,6 +80,40 @@ impl Default for AnimationPrefs {
 }
 
 impl AnimationPrefs {
+    fn normalized(mut self) -> Self {
+        self.style = self.style.min(2);
+        self.speed = self.speed.clamp(75, 150);
+        self
+    }
+
+    fn lenient(v: &serde_json::Value) -> Self {
+        fn field<T: serde::de::DeserializeOwned>(v: &serde_json::Value, key: &str, d: T) -> T {
+            v.get(key)
+                .and_then(|x| serde_json::from_value(x.clone()).ok())
+                .unwrap_or(d)
+        }
+        let d = Self::default();
+        Self {
+            enabled: field(v, "enabled", d.enabled),
+            style: field(v, "style", d.style),
+            speed: field(v, "speed", d.speed),
+            drag: field(v, "drag", d.drag),
+            song: field(v, "song", d.song),
+            buttons: field(v, "buttons", d.buttons),
+            likes: field(v, "likes", d.likes),
+            controls: field(v, "controls", d.controls),
+            cards: field(v, "cards", d.cards),
+            menus: field(v, "menus", d.menus),
+            toasts: field(v, "toasts", d.toasts),
+            panels: field(v, "panels", d.panels),
+            pages: field(v, "pages", d.pages),
+            sidebar: field(v, "sidebar", d.sidebar),
+            snow: field(v, "snow", d.snow),
+            holiday: field(v, "holiday", d.holiday),
+        }
+        .normalized()
+    }
+
     fn from_ui(ui: &AppWindow) -> Self {
         let a = ui.global::<Animations>();
         Self {
@@ -183,7 +217,10 @@ impl DisplayPrefs {
             lyric_highlight: field(v, "lyric_highlight", d.lyric_highlight),
             seasonal: field(v, "seasonal", d.seasonal),
             pulse: field(v, "pulse", d.pulse),
-            animations: field(v, "animations", d.animations),
+            animations: v
+                .get("animations")
+                .map(AnimationPrefs::lenient)
+                .unwrap_or_default(),
         }
     }
 
@@ -193,8 +230,22 @@ impl DisplayPrefs {
             return false;
         };
         let known = serde_json::to_value(Self::default()).unwrap_or_default();
-        map.keys().all(|k| known.get(k).is_some())
-            && serde_json::from_value::<Self>(v.clone()).is_ok()
+        if !map.keys().all(|k| known.get(k).is_some()) {
+            return false;
+        }
+        if let Some(anim) = map.get("animations") {
+            let Some(anim_map) = anim.as_object() else {
+                return false;
+            };
+            if !anim_map
+                .keys()
+                .all(|k| known.get("animations").and_then(|a| a.get(k)).is_some())
+            {
+                return false;
+            }
+        }
+        serde_json::from_value::<Self>(v.clone())
+            .is_ok_and(|d| d.animations.normalized() == d.animations)
     }
 
     pub fn from_ui(ui: &AppWindow) -> Self {
@@ -360,6 +411,56 @@ mod tests {
         legacy.animations.style = 1;
         store.set(KEY, &legacy).unwrap();
         assert_eq!(DisplayPrefs::load(&store), legacy);
+    }
+
+    #[test]
+    fn animation_prefs_load_ignores_unknown_fields_and_clamps_ranges() {
+        let db = tempfile::tempdir().unwrap();
+        let store = flowy_store::Store::open(&db.path().join("library.sqlite")).unwrap();
+        store
+            .set(
+                KEY,
+                &serde_json::json!({
+                    "animations": {
+                        "drag": false,
+                        "speed": 255,
+                        "style": 255,
+                        "future_field": true
+                    }
+                }),
+            )
+            .unwrap();
+        let loaded = DisplayPrefs::load(&store);
+        assert!(!loaded.animations.drag);
+        assert_eq!(loaded.animations.speed, 150);
+        assert_eq!(loaded.animations.style, 2);
+
+        store
+            .set(
+                KEY,
+                &serde_json::json!({
+                    "animations": {
+                        "song": false,
+                        "speed": 0,
+                        "style": "bad"
+                    }
+                }),
+            )
+            .unwrap();
+        let loaded = DisplayPrefs::load(&store);
+        assert!(!loaded.animations.song);
+        assert_eq!(loaded.animations.speed, 75);
+        assert_eq!(loaded.animations.style, 0);
+
+        assert!(!DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "future_field": true }
+        })));
+        assert!(!DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "speed": 0 }
+        })));
+        assert!(DisplayPrefs::is_valid_export(&serde_json::json!({
+            "animations": { "drag": false, "speed": 125, "style": 1 }
+        })));
     }
 
     #[test]

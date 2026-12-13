@@ -8,14 +8,34 @@ import { SmartBadge } from "buttons.slint";
 export component SongCover inherits Rectangle {
     in property <image> art;
     in property <bool> placeholder: false;
+    in property <string> track-key: AppState.now.track-key;
     property <image> a;
     property <image> b;
     property <bool> show-b;
-    init => { root.a = root.art; }
+    property <string> shown-key;
+    init => {
+        root.a = root.art;
+        if root.art.width > 0 {
+            root.shown-key = root.track-key;
+        }
+    }
     changed art => {
         if root.art.width == 0 {
+            if root.track-key == "" {
+                root.shown-key = "";
+            }
             return;
         }
+        // Aynı şarkının daha yüksek çözünürlüklü kapağı gelince katman çevirmeden yerinde güncellenir.
+        if root.track-key != "" && root.track-key == root.shown-key {
+            if root.show-b {
+                root.b = root.art;
+            } else {
+                root.a = root.art;
+            }
+            return;
+        }
+        root.shown-key = root.track-key;
         if root.show-b {
             root.a = root.art;
         } else {

@@ -46,6 +46,7 @@ export component NowPlayingPage inherits Rectangle {
                 drop-shadow-offset-y: Theme.lite ? 0px : 16px;
                 drop-shadow-color: #00000080;
                 art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
+                track-key: AppState.now.track-key;
             }
 
             VerticalLayout {

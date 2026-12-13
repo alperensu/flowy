@@ -64,7 +64,7 @@ export component AppWindow inherits Window {
     property <bool> narrow: root.width < 1000px;
     property <length> bar-h: 80px;
     property <length> side-w: root.compact ? 68px : 232px;
-    animate side-w { duration: Motion.sidebar; easing: Motion.spring; }
+    animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
     property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> top-h: root.height - root.bar-h - 2 * root.inset - root.top-y;
@@ -122,7 +122,7 @@ export component AppWindow inherits Window {
     // Ortam hareketi saati ve gerçek ses düzeyi. Zamanlayıcı yalnız pencere görünürken,
     // müzik çalarken ve hareket Dengeli ya da üstündeyken çalışır; durunca düzey 0'a iner.
     // Kapalıyken ne yeniden çizim ne de uyanma olur. Özellikler yalnız değer değişince çizdirir.
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0));
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0 && !Theme.light));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     pulse-timer := Timer {
         interval: 33ms;
@@ -170,6 +170,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         capture-key-pressed(e) => {
+            Animations.pointer-origin = false;
             // Yardım: F1 ya da Ctrl+/. Windows Ctrl+/ tuşunu U+001F olarak da iletebilir; Türkçe Q
             // klavyede "/" Shift+7 olduğundan Ctrl+Shift+7 de ("7" veya "&" metniyle) kabul edilir.
             if (e.text == Key.F1 && !e.modifiers.control && !e.modifiers.alt)

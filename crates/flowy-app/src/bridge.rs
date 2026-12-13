@@ -1262,7 +1262,7 @@ impl Shell {
             return;
         }
         let fade = self.ui.upgrade().map_or(Duration::ZERO, |ui| {
-            Duration::from_millis(ui.global::<crate::Animations>().get_song_ms() as u64)
+            Duration::from_millis(ui.global::<crate::Animations>().get_song_ms().max(0) as u64)
         });
         if let Some(at) = self.cover_flip_at {
             let elapsed = at.elapsed();
@@ -1303,9 +1303,12 @@ impl Shell {
             self.bg_pending = Some((key, img));
             return;
         }
-        let fade = self.ui.upgrade().map_or(Duration::ZERO, |ui| {
-            Duration::from_millis(ui.global::<crate::Animations>().get_background_ms() as u64)
-        });
+        let fade =
+            self.ui.upgrade().map_or(Duration::ZERO, |ui| {
+                Duration::from_millis(
+                    ui.global::<crate::Animations>().get_background_ms().max(0) as u64
+                )
+            });
         if let Some(at) = self.bg_flip_at {
             let elapsed = at.elapsed();
             if elapsed < fade {

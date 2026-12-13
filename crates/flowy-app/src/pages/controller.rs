@@ -1292,9 +1292,9 @@ impl PagesCtl {
             self.strip_page_art(prev);
             return;
         }
-        let fade = self
-            .ui()
-            .map_or(0, |ui| ui.global::<crate::Animations>().get_pages_ms());
+        let fade = self.ui().map_or(0, |ui| {
+            ui.global::<crate::Animations>().get_pages_ms().max(0)
+        });
         let wait = Duration::from_millis((f64::from(fade) * 0.38).ceil() as u64) + PAGE_FADE_MARGIN;
         slint::Timer::single_shot(wait, move || {
             with_pages(|p| {

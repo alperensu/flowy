@@ -344,19 +344,7 @@ impl Driver {
             }
             _ => None,
         };
-        if let Some(origin) = origin {
-            let weak = inner.weak.clone();
-            Timer::single_shot(Duration::ZERO, move || {
-                if let Some(ui) = weak.upgrade() {
-                    let a = ui.global::<Animations>();
-                    if let Some((x, y)) = origin {
-                        a.set_pointer_x(x as f32);
-                        a.set_pointer_y(y as f32);
-                    }
-                    a.set_pointer_origin(origin.is_some());
-                }
-            });
-        }
+        let weak = origin.map(|_| inner.weak.clone());
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let PhysicalPosition { x, y } = *position;
@@ -394,6 +382,9 @@ impl Driver {
                     && key.logical_key == Key::Named(NamedKey::Escape) =>
             {
                 drop(inner);
+                if let Some(ui) = weak.and_then(|w| w.upgrade()) {
+                    ui.global::<Animations>().set_pointer_origin(false);
+                }
                 return self.escape();
             }
             WindowEvent::Focused(false) => {
@@ -403,6 +394,16 @@ impl Driver {
             _ => {}
         }
         drop(inner);
+        if let (Some(weak), Some(origin)) = (weak, origin)
+            && let Some(ui) = weak.upgrade()
+        {
+            let a = ui.global::<Animations>();
+            if let Some((x, y)) = origin {
+                a.set_pointer_x(x as f32);
+                a.set_pointer_y(y as f32);
+            }
+            a.set_pointer_origin(origin.is_some());
+        }
         if let Some(f) = later {
             let me = self.clone();
             Timer::single_shot(Duration::ZERO, move || f(&me));
@@ -495,20 +496,26 @@ impl Driver {
     fn steer(&self, ui: &AppWindow, x: f32, y: f32) {
         let a = ui.global::<Animations>();
         let d = ui.global::<Drag>();
-        let mut inner = self.0.borrow_mut();
-        let dx = x - inner.last_point.0;
-        let dy = y - inner.last_point.1;
-        inner.last_point = (x, y);
-        if !a.get_jelly() || a.get_drag_ms() == 0 {
-            inner.lean = Spring::default();
-            inner.stretch = Spring::default();
-            d.set_lean(0.0);
-            d.set_stretch(0.0);
-            return;
-        }
-        let dt = FRAME.mul_f32(a.get_speed() as f32 / 100.0);
-        let lean = inner.lean.advance((dx / 24.0).clamp(-1.0, 1.0), dt);
-        let stretch = inner.stretch.advance((dy / 24.0).clamp(-1.0, 1.0), dt);
+        let jelly = a.get_jelly();
+        let drag_ms = a.get_drag_ms();
+        let speed = a.get_speed().clamp(75, 150);
+        let (lean, stretch) = {
+            let mut inner = self.0.borrow_mut();
+            let dx = x - inner.last_point.0;
+            let dy = y - inner.last_point.1;
+            inner.last_point = (x, y);
+            if !jelly || drag_ms <= 0 {
+                inner.lean = Spring::default();
+                inner.stretch = Spring::default();
+                (0.0, 0.0)
+            } else {
+                let dt = FRAME.mul_f32(speed as f32 / 100.0);
+                (
+                    inner.lean.advance((dx / 24.0).clamp(-1.0, 1.0), dt),
+                    inner.stretch.advance((dy / 24.0).clamp(-1.0, 1.0), dt),
+                )
+            }
+        };
         if d.get_lean() != lean {
             d.set_lean(lean);
         }
@@ -520,7 +527,7 @@ impl Driver {
     fn departure(&self, ui: &AppWindow, dropped: bool) {
         let d = ui.global::<Drag>();
         let ms = ui.global::<Animations>().get_drag_ms();
-        if ms == 0 || !d.get_active() || d.get_departure() != 0 {
+        if ms <= 0 || !d.get_active() || d.get_departure() != 0 {
             return;
         }
         let (x, y) = if dropped {
@@ -539,7 +546,7 @@ impl Driver {
         let weak = ui.as_weak();
         self.0.borrow().visual_timer.start(
             TimerMode::SingleShot,
-            Duration::from_millis(ms as u64),
+            Duration::from_millis(ms.max(0) as u64),
             move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.global::<Drag>().set_departure(0);
