@@ -332,7 +332,7 @@ fn build_events(rng: &mut Rng, minor: bool, key: usize, style: Style, total: f64
 
 /// Şarkı i için plan ve aynı tohumdan devam eden rastgele sayı üreteci.
 fn make_plan(i: u64) -> (Plan, Rng) {
-    let mut rng = Rng::new(SEED ^ (i + 1).wrapping_mul(0xA24B_AED4_963E_E407));
+    let mut rng = Rng::new(master_seed() ^ (i + 1).wrapping_mul(0xA24B_AED4_963E_E407));
     let style = [
         Style::Pop,
         Style::Rock,
@@ -882,4 +882,12 @@ fn heldout_olcum() {
         bnd.pr_b,
         pct(bnd.pr_hit, bnd.pr_b),
     );
+}
+
+/// Ana tohum: `HELDOUT_SEED` ortam değişkeni (ondalık) verilmezse varsayılan `SEED`.
+fn master_seed() -> u64 {
+    std::env::var("HELDOUT_SEED")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(SEED)
 }
