@@ -163,7 +163,7 @@ pub fn viterbi(frames: &[Frame], onset: &[f32], key: Option<Key>) -> Vec<u8> {
         } else {
             0.0
         };
-        let penalty = 5.6 - 2.0 * onset_factor;
+        let penalty = 7.4 - 3.4 * onset_factor;
         let mut next = [0.0; STATES];
         for s in 0..STATES {
             let mut source = best;

@@ -291,7 +291,7 @@ fn segments(
             if n >= 2 && out[n - 2].chord == chord {
                 let bass_only_split = out[n - 1].chord.root == chord.root
                     && out[n - 1].chord.quality == chord.quality;
-                let limit_ms = if out_strong[n - 1] { 180 } else { 300 };
+                let limit_ms = if out_strong[n - 1] { 240 } else { 420 };
                 if !bass_only_split && out[n - 1].end_ms - out[n - 1].start_ms < limit_ms {
                     out.pop();
                     out_strong.pop();
@@ -370,7 +370,7 @@ fn segment_bass(frames: &[Frame], root: usize) -> Vec<u8> {
     let mut state = delta
         .iter()
         .enumerate()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .max_by(|a, b| a.1.total_cmp(b.1))
         .map_or(root, |(s, _)| s);
     let mut path = vec![0u8; n];
     for t in (0..n).rev() {
