@@ -28,7 +28,7 @@ use flowy_plugin_api::{
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::bridge::format_ms;
-use crate::i18n::{t, tf, tn};
+use crate::i18n::{mark, t, tf, tn};
 use crate::{ArtistLink, CardItem, MenuEntry, Page, PaletteItem, TrackRow};
 
 /// Liste satırı küçük resmi (36 px satır, yüksek DPI için iki katı).
@@ -565,7 +565,7 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
 
 // --- Sözler ---
 
-pub const LYRICS_NOT_FOUND: &str = "Bu şarkının sözleri bulunamadı";
+pub const LYRICS_NOT_FOUND: &str = mark("Bu şarkının sözleri bulunamadı");
 
 /// Şimdi Çalıyor sözleri.
 #[derive(Debug, Clone, PartialEq)]

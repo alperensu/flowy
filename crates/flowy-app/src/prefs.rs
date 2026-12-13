@@ -3,7 +3,7 @@
 //! Hazır ayar ayrıca saklanmaz: kayıtlı alt ayarlardan türetilir. Bir alt ayar hazır ayarın
 //! değerinden ayrılınca seçim kendiliğinden "Özel"e geçer, geri dönünce yine eşleşir.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{mark, t, tf};
 
 /// Görsel önbellek boyutu: disk sınırı (açılışta uygulanır) ve arayüzün çözülmüş kapak
 /// önbelleği (hemen uygulanır).
@@ -316,19 +316,19 @@ pub fn volume_step_pct(i: i32) -> u32 {
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
 pub const CATEGORIES: [&str; 13] = [
-    "Görünüm",
-    "Hareket",
-    "Oynatma",
-    "Ses",
-    "Önbellek",
-    "İndirmeler",
-    "Gizlilik",
-    "Güncellemeler",
-    "Gelişmiş",
-    "Bağlantılar",
-    "Performans",
-    "Sözler",
-    "Hakkında",
+    mark("Görünüm"),
+    mark("Hareket"),
+    mark("Oynatma"),
+    mark("Ses"),
+    mark("Önbellek"),
+    mark("İndirmeler"),
+    mark("Gizlilik"),
+    mark("Güncellemeler"),
+    mark("Gelişmiş"),
+    mark("Bağlantılar"),
+    mark("Performans"),
+    mark("Sözler"),
+    mark("Hakkında"),
 ];
 
 /// Aranabilir ayar: kimlik (arayüzdeki satırla aynı), kategori, ad ve ek anahtar sözcükler.

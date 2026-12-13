@@ -1,6 +1,6 @@
 //! Sanatçı, albüm ve çalma listesi sayfalarının görünüm modelleri.
 
-use crate::i18n::{t, tf, tn};
+use crate::i18n::{mark, t, tf, tn};
 use flowy_plugin_api::{Album, Artist, Playlist, Track};
 
 use super::home::ShelfVm;
@@ -311,10 +311,10 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
             });
         }
     };
-    push("Albümler", a.albums.iter().map(album_card).collect());
-    push("Single'lar", a.singles.iter().map(album_card).collect());
+    push(mark("Albümler"), a.albums.iter().map(album_card).collect());
+    push(mark("Single'lar"), a.singles.iter().map(album_card).collect());
     push(
-        "Benzer sanatçılar",
+        mark("Benzer sanatçılar"),
         a.related.iter().map(artist_card).collect(),
     );
     DetailVm {

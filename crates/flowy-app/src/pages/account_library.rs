@@ -1,6 +1,6 @@
 //! Ayarlardaki YouTube oturumu ve hesaptan yerel listeye aktarma.
 
-use crate::i18n::{t, tf, tn};
+use crate::i18n::{mark, t, tf, tn};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -33,7 +33,7 @@ fn may_open_library(signed_in: bool, already_open: bool, other_modal: bool) -> b
 const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekrar dene.";
 const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
 const LIBRARY_SESSION_ERROR: &str =
-    "YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.";
+    mark("YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.");
 /// Beğenilen şarkılar YouTube'da `LM` (TV oturumunda `LL`) kimliğiyle gelir; Flowy'da ayrı
 /// liste değil, yerel Beğenilenler'e eklenir.
 const LIKED_IDS: [&str; 2] = ["LM", "LL"];

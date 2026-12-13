@@ -123,6 +123,13 @@ pub fn active() -> &'static str {
     CATALOGS[ACTIVE.load(Ordering::Acquire)].0
 }
 
+/// Metni çeviri kataloğu çıkarıcısına (`scripts/i18n-extract.py`) işaretler, çevirmez.
+/// Dinamik olarak `t(&değişken)` ile çevrilen sabit metinler için kullanılır; çeviri
+/// çalışma zamanında yine `t` ile yapılır, bu yüzden burada iki kez çevrilmez.
+pub const fn mark(s: &'static str) -> &'static str {
+    s
+}
+
 pub fn t(source: &str) -> &str {
     let index = ACTIVE.load(Ordering::Acquire);
     if index == TR_INDEX {

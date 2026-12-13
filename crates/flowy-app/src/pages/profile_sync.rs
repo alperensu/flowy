@@ -16,7 +16,7 @@ use flowy_store::{PlaylistMerge, Store};
 use flowy_ytmusic::{FullPlaylist, YtMusic};
 
 use super::DISPLAY_MAX_CHARS;
-use crate::i18n::{t, tf, tn};
+use crate::i18n::{mark, t, tf, tn};
 
 /// Rate-limit retries of one request; the wait doubles from the base each time (never
 /// shorter than the server's `Retry-After`).
@@ -24,7 +24,7 @@ const RATE_RETRIES: u32 = 4;
 /// How long the progress of an unfinished transfer is honoured by the next run.
 pub(super) const RESUME_MAX_AGE_SECS: i64 = 24 * 3600;
 /// Shown when only liked videos (not music) could be read on a TV session.
-pub(super) const LIKED_VIDEOS_ONLY: &str = "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı.";
+pub(super) const LIKED_VIDEOS_ONLY: &str = mark("Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı.");
 /// Longest wait between two rate-limit retries.
 const RATE_RETRY_CAP: Duration = Duration::from_secs(30);
 /// Waits between two playlist fetches so a long transfer does not trip YouTube's limit.

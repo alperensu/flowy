@@ -213,7 +213,7 @@ msgstr "Álbum • {artist}"
 msgid "Albüme git"
 msgstr "Ir al álbum"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
 msgid "Albümler"
 msgstr "Álbumes"
 
@@ -419,7 +419,7 @@ msgstr "Conexión"
 msgid "Bağlantı kurulamadı. Tekrar dene."
 msgstr "No se pudo conectar. Inténtalo de nuevo."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Bağlantılar"
 msgstr "Conexiones"
 
@@ -479,7 +479,7 @@ msgstr "Tu token se guarda en el almacenamiento seguro de este equipo."
 msgid "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"
 msgstr "Memoria: ~{idle} MB en reposo, ~{playing} MB en reproducción"
 
-#: crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/home.rs
 msgid "Benzer sanatçılar"
 msgstr "Artistas similares"
 
@@ -655,6 +655,10 @@ msgstr "No se pueden añadir canciones a esta playlist"
 msgid "Bu listeyi aktar"
 msgstr "Importar esta playlist"
 
+#: crates/flowy-app/src/pages/profile_sync.rs
+msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
+msgstr "En esta sesión solo se pudieron leer los videos que te gustan; los que no son música no se importaron para que no se mezclen en Me gusta."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr "Estos programas siempre se consideran juegos."
@@ -694,6 +698,10 @@ msgstr "No se pudo reproducir esta canción. Pasando a la siguiente."
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "No se pudieron obtener los acordes de esta canción"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Bu şarkının sözleri bulunamadı"
+msgstr "No se encontró la letra de esta canción"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
@@ -1103,7 +1111,7 @@ msgstr "Se reproducirá en Flowy"
 msgid "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 msgstr "Software libre con licencia GPL-3.0-or-later. Los datos musicales provienen de YouTube Music y las letras sincronizadas de LRCLIB. Iconos de Lucide (ISC). Interfaz creada con Slint."
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gelişmiş"
 msgstr "Avanzado"
 
@@ -1239,7 +1247,7 @@ msgstr "Sesión privada finalizada"
 msgid "Gizli oturumda gönderilmiyor"
 msgstr "Actividad en pausa durante la sesión privada"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "Privacidad"
 
@@ -1267,7 +1275,7 @@ msgstr "Tamaño de la caché de imágenes"
 msgid "Görsel önbelleğini temizle"
 msgstr "Borrar caché de imágenes"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görünüm"
 msgstr "Apariencia"
 
@@ -1315,7 +1323,7 @@ msgstr "Flowy rechazó la actualización porque provenía de una dirección no a
 msgid "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek."
 msgstr "No se pudo contactar con el servidor de actualizaciones. Comprueba tu conexión a internet; se volverá a intentar más tarde."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Güncellemeler"
 msgstr "Actualizaciones"
 
@@ -1347,11 +1355,11 @@ msgstr "Los efectos visuales están desactivados en el modo ligero."
 msgid "Hafif modda kullanılmaz."
 msgstr "No disponible en el modo ligero."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hakkında"
 msgstr "Acerca de"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hareket"
 msgstr "Animaciones"
 
@@ -2111,7 +2119,7 @@ msgstr "No hay sesión o fue rechazada. Vuelve a conectar; las reproducciones pe
 msgid "Oynat"
 msgstr "Reproducir"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oynatma"
 msgstr "Reproducción"
 
@@ -2187,7 +2195,7 @@ msgstr "Flowy se minimizó a la bandeja. Haz clic en el icono para abrirlo, o ha
 msgid "Pencere zemini"
 msgstr "Fondo de la ventana"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Performans"
 msgstr "Rendimiento"
 
@@ -2365,7 +2373,7 @@ msgstr "Efectos de transparencia"
 msgid "Senin dinlemen · son 30 gün"
 msgstr "Tus reproducciones · últimos 30 días"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
 msgstr "Audio"
 
@@ -2464,6 +2472,10 @@ msgstr "No hay descargas para eliminar"
 #: crates/flowy-app/src/pages/detail.rs
 msgid "Single"
 msgstr "Single"
+
+#: crates/flowy-app/src/pages/detail.rs
+msgid "Single'lar"
+msgstr "Sencillos"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sistem dili (otomatik)"
@@ -2585,7 +2597,7 @@ msgstr "Panel de letras y visualización de acordes."
 msgid "Söz zamanlaması kaydedilemedi"
 msgstr "No se pudo guardar la sincronización de la letra"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Sözler"
 msgstr "Letras"
 
@@ -3045,6 +3057,10 @@ msgstr "Conecta tu cuenta de YouTube a Flowy."
 msgid "YouTube ile giriş yap"
 msgstr "Iniciar sesión con YouTube"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene."
+msgstr "No se pudo verificar la sesión de YouTube. Vuelve a iniciar sesión e inténtalo de nuevo."
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al."
 msgstr "En YouTube o YouTube Music, abre la playlist y elige Compartir → Copiar, o copia el enlace de la barra de direcciones."
@@ -3445,7 +3461,7 @@ msgstr "Las transiciones suaves están desactivadas cuando la precarga está des
 msgid "Ön yükseltme"
 msgstr "Preamplificador"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Önbellek"
 msgstr "Caché"
 
@@ -3585,7 +3601,7 @@ msgstr "No se pudo añadir la descarga a la cola"
 msgid "İndirme şu an kullanılamıyor"
 msgstr "Las descargas no están disponibles ahora mismo"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "İndirmeler"
 msgstr "Descargas"
 

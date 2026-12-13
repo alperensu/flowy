@@ -209,7 +209,7 @@ msgstr "アルバム • {artist}"
 msgid "Albüme git"
 msgstr "アルバムへ移動"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
 msgid "Albümler"
 msgstr "アルバム"
 
@@ -414,7 +414,7 @@ msgstr "リンク"
 msgid "Bağlantı kurulamadı. Tekrar dene."
 msgstr "接続できませんでした。もう一度お試しください。"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Bağlantılar"
 msgstr "外部サービス"
 
@@ -474,7 +474,7 @@ msgstr "トークンはこの PC の安全なストレージに保存されま�
 msgid "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"
 msgstr "メモリ：待機時 約{idle} MB、再生時 約{playing} MB"
 
-#: crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/home.rs
 msgid "Benzer sanatçılar"
 msgstr "似ているアーティスト"
 
@@ -648,6 +648,10 @@ msgstr "このプレイリストには曲を追加できません"
 msgid "Bu listeyi aktar"
 msgstr "このプレイリストをインポート"
 
+#: crates/flowy-app/src/pages/profile_sync.rs
+msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
+msgstr "このセッションでは高評価の動画のみ読み取れました。音楽以外の動画は「高評価」に混ざらないよう取り込んでいません。"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr "これらのプログラムは常にゲームとして扱われます。"
@@ -687,6 +691,10 @@ msgstr "この曲を再生できませんでした。次の曲に進みます"
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu şarkının akorları çıkarılamadı"
 msgstr "この曲のコードを解析できませんでした"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Bu şarkının sözleri bulunamadı"
+msgstr "この曲の歌詞は見つかりませんでした"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
@@ -1096,7 +1104,7 @@ msgstr "Flowy で再生される曲"
 msgid "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 msgstr "GPL-3.0-or-later ライセンスのフリーソフトウェアです。音楽データは YouTube Music、同期歌詞は LRCLIB から取得しています。アイコン：Lucide (ISC)。UI：Slint。"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gelişmiş"
 msgstr "詳細"
 
@@ -1232,7 +1240,7 @@ msgstr "プライベートセッションを終了しました"
 msgid "Gizli oturumda gönderilmiyor"
 msgstr "プライベートセッション中のため送信停止中"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gizlilik"
 msgstr "プライバシー"
 
@@ -1260,7 +1268,7 @@ msgstr "画像キャッシュの容量"
 msgid "Görsel önbelleğini temizle"
 msgstr "画像キャッシュを削除"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görünüm"
 msgstr "外観"
 
@@ -1308,7 +1316,7 @@ msgstr "許可されていないアドレスからのアップデートのため
 msgid "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek."
 msgstr "アップデートサーバーに接続できませんでした。インターネット接続を確認してください。後で再試行します。"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Güncellemeler"
 msgstr "アップデート"
 
@@ -1340,11 +1348,11 @@ msgstr "軽量モードでは視覚効果がオフになります。"
 msgid "Hafif modda kullanılmaz."
 msgstr "軽量モードでは使用できません。"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hakkında"
 msgstr "このアプリについて"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hareket"
 msgstr "アニメーション"
 
@@ -2102,7 +2110,7 @@ msgstr "セッションがないか拒否されました。再接続してくだ
 msgid "Oynat"
 msgstr "再生"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Oynatma"
 msgstr "再生"
 
@@ -2178,7 +2186,7 @@ msgstr "トレイに最小化しました。アイコンをクリックして再
 msgid "Pencere zemini"
 msgstr "ウィンドウの背景"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Performans"
 msgstr "パフォーマンス"
 
@@ -2355,7 +2363,7 @@ msgstr "透明効果"
 msgid "Senin dinlemen · son 30 gün"
 msgstr "あなたの再生 · 過去30日間"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Ses"
 msgstr "音声"
 
@@ -2453,6 +2461,10 @@ msgstr "削除するダウンロードがありません"
 
 #: crates/flowy-app/src/pages/detail.rs
 msgid "Single"
+msgstr "シングル"
+
+#: crates/flowy-app/src/pages/detail.rs
+msgid "Single'lar"
 msgstr "シングル"
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -2575,7 +2587,7 @@ msgstr "歌詞パネルとコード表示。"
 msgid "Söz zamanlaması kaydedilemedi"
 msgstr "歌詞のタイミングを保存できませんでした"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Sözler"
 msgstr "歌詞"
 
@@ -3035,6 +3047,10 @@ msgstr "YouTube アカウントを Flowy に接続します。"
 msgid "YouTube ile giriş yap"
 msgstr "YouTube でログイン"
 
+#: crates/flowy-app/src/pages/account_library.rs
+msgid "YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene."
+msgstr "YouTubeのセッションを確認できませんでした。もう一度サインインして、やり直してください。"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al."
 msgstr "YouTube または YouTube Music：プレイリストを開き、「共有 → コピー」またはアドレスバーのリンクをコピー。"
@@ -3411,7 +3427,7 @@ msgstr "先読みがオフのとき、スムーズな切り替えは無効にな
 msgid "Ön yükseltme"
 msgstr "プリアンプ"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Önbellek"
 msgstr "キャッシュ"
 
@@ -3551,7 +3567,7 @@ msgstr "ダウンロードをキューに追加できませんでした"
 msgid "İndirme şu an kullanılamıyor"
 msgstr "現在ダウンロードは利用できません"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "İndirmeler"
 msgstr "ダウンロード"
 

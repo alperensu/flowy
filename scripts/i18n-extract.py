@@ -40,6 +40,8 @@ SLINT = re.compile(
 )
 RUST = re.compile(rf'\b(?:t|tf)\s*\(\s*(?P<singular>{STRING})')
 RUST_PLURAL = re.compile(rf'\btn\s*\(\s*(?P<singular>{STRING})')
+# `i18n::mark("...")`: dinamik çevrilen sabitler için yalnız işaret; `t` gibi çıkarılır.
+RUST_MARK = re.compile(rf'(?<![\w.])(?:\w+::)*mark\s*\(\s*(?P<singular>{STRING})')
 CORE_TOAST = re.compile(rf'\.toast\(\s*(?P<singular>{STRING})')
 UI_CONSTANT = re.compile(
     rf'\bconst (?:SHELF_\w+|PORTABLE_TEXT|READY_ERROR|LIBRARY_REQUIRED|'
@@ -85,6 +87,7 @@ def extract():
         ((APP / "ui").rglob("*.slint"), SLINT),
         ((APP / "src").rglob("*.rs"), RUST),
         ((APP / "src").rglob("*.rs"), RUST_PLURAL),
+        ((APP / "src").rglob("*.rs"), RUST_MARK),
         ((APP / "src").rglob("*.rs"), UI_CONSTANT),
         ((ROOT / "crates/flowy-core/src").rglob("*.rs"), CORE_TOAST),
         ((ROOT / "crates/flowy-core/src").rglob("*.rs"), UI_CONSTANT),
