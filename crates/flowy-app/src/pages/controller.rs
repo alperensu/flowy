@@ -5047,7 +5047,7 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
-    fb.on_count_points(|t| super::feedback_points(&t) as i32);
+    fb.on_count_points(|t| i32::try_from(super::feedback_points(&t)).unwrap_or(i32::MAX));
     fb.on_fit_points(|t, caret, max| {
         let (caret, max) = (caret.max(0) as usize, max.max(0) as usize);
         match super::feedback_fit(&t, caret, max) {

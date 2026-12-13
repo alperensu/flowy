@@ -327,8 +327,17 @@ component FeedbackTextArea inherits FocusScope {
     in-out property <string> text;
     in property <int> max-chars;
     callback submit();
-    height: 156px;
+    // Tab tek durakta metin alanına gelir; Shift+Tab geri gider. Bu kapsayıcı Tab sırasında yer
+    // almaz, yoksa Shift+Tab kapsayıcıya düşüp odağı geri metin alanına iterdi (odak tuzağı).
+    focus-on-tab-navigation: false;
     forward-focus: input;
+    // Bir satırın yüksekliği: yazı tipinin ascent - descent değeri (sabit piksel yok).
+    property <length> line-h: max(1px, input.font-metrics.ascent - input.font-metrics.descent);
+    // Kaydırma konumunu [görünür - içerik, 0] aralığına sıkıştırır; bayat content-y kalmaz.
+    public function clamp-scroll() {
+        scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y));
+    }
+    height: 156px;
     capture-key-pressed(e) => {
         if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && !e.modifiers.shift {
             root.submit();
@@ -337,7 +346,7 @@ component FeedbackTextArea inherits FocusScope {
         reject
     }
     changed text => {
-        scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y));
+        root.clamp-scroll();
     }
 
     Rectangle {
@@ -367,6 +376,9 @@ component FeedbackTextArea inherits FocusScope {
         horizontal-scrollbar-policy: always-off;
         content-width: self.visible-width;
         content-height: input.preferred-height;
+        changed content-height => {
+            root.clamp-scroll();
+        }
 
         input := TextInput {
             x: 4px;
@@ -391,13 +403,14 @@ component FeedbackTextArea inherits FocusScope {
                 }
             }
             cursor-position-changed(cpos) => {
-                // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler (satır 22px).
+                // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler; satır yüksekliği yazı
+                // tipinden gelir.
                 if cpos.y + scroll.content-y < 0px {
                     scroll.content-y = -cpos.y;
-                } else if cpos.y + scroll.content-y > scroll.visible-height - 22px {
-                    scroll.content-y = scroll.visible-height - cpos.y - 22px;
+                } else if cpos.y + scroll.content-y > scroll.visible-height - root.line-h {
+                    scroll.content-y = scroll.visible-height - cpos.y - root.line-h;
                 }
-                scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y));
+                root.clamp-scroll();
             }
         }
     }

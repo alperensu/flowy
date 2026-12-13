@@ -624,7 +624,13 @@ fn visual_pack_screens() {
     ui.global::<FeedbackState>().set_text("".into());
     render(&window, 1012, 720, "");
     let field = by_type(&ui, "TextInput");
-    let (x0, _, x1, y1) = rect(&field[0]);
+    let (x0, y0, x1, y1) = rect(&field[0]);
+    // Metin alanı kutunun görünür alanını (~132 px) kaplamalı; yalnız tek satır değil.
+    assert!(
+        y1 - y0 >= 100.0,
+        "boş metin alanı görünür alanı kaplamalı: {}",
+        y1 - y0
+    );
     let low = LogicalPosition::new((x0 + x1) / 2.0, y1 - 8.0);
     window.dispatch_event(WindowEvent::PointerPressed {
         position: low,
@@ -642,6 +648,61 @@ fn visual_pack_screens() {
         SharedString::from("a\nb"),
         "boş kutuda yazı tutulmalı; Enter yeni satır üretmeli"
     );
+
+    // Odak: Shift+Tab metin alanından son yıldıza gider (yazı almaz), Tab metin alanına döner.
+    let back: SharedString = Key::Backtab.into();
+    press(&window, back.clone());
+    press(&window, SharedString::from("z"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nb"),
+        "Shift+Tab yazı alanından çıkmalı; metin değişmemeli"
+    );
+    press(&window, Key::Tab.into());
+    press(&window, SharedString::from("t"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nbt"),
+        "Tab metin alanına dönmeli"
+    );
+
+    // Klavye gönderimi: Ctrl+Enter gönderir, Ctrl+Shift+Enter göndermez, Esc vazgeçer.
+    let submitted = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let cancelled = std::rc::Rc::new(std::cell::Cell::new(false));
+    {
+        let s = submitted.clone();
+        ui.global::<FeedbackState>()
+            .on_submit(move || s.set(s.get() + 1));
+        let c = cancelled.clone();
+        ui.global::<FeedbackState>().on_cancel(move || c.set(true));
+    }
+    let control: SharedString = Key::Control.into();
+    let shift: SharedString = Key::Shift.into();
+    let ret: SharedString = Key::Return.into();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    press(&window, ret.clone());
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: control.clone(),
+    });
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: shift.clone(),
+    });
+    assert_eq!(submitted.get(), 0, "Ctrl+Shift+Enter göndermemeli");
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    press(&window, ret.clone());
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: control.clone(),
+    });
+    assert_eq!(submitted.get(), 1, "Ctrl+Enter göndermeli");
+    press(&window, Key::Escape.into());
+    assert!(cancelled.get(), "Esc geri bildirimi kapatmalı");
 }
 
 // Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir

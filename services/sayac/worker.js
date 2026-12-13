@@ -207,9 +207,12 @@ export function discordKacir(metin) {
   return metin.replace(/[\\*_~`|>[\]()#<@:]/g, '\\$&');
 }
 
-/** Geri bildirimin Discord embed'i. */
-function geriBildirimEmbed(kayit) {
-  const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('');
+/**
+ * Geri bildirimin Discord embed'i. Satır sonları okunur kalır, ama art arda boş satır en fazla
+ * bir boş satıra indirilir (taşkın embed'i ve log satırı üretmesin).
+ */
+export function geriBildirimEmbed(kayit) {
+  const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('').replace(/\n{3,}/g, '\n\n');
   return {
     title: 'Flowy geri bildirimi',
     description: metin ? discordKacir(metin) : '(metin yok)',

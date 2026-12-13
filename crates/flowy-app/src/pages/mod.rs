@@ -182,6 +182,7 @@ pub fn feedback_points(s: &str) -> usize {
 /// Döner: `(yeni metin, yeni caret bayt konumu)`; sınır içindeyse `None`.
 /// Caret sonrasındaki mevcut metne dokunulmaz; caret öncesi yetmezse sondan kırpılır.
 pub fn feedback_fit(text: &str, caret: usize, max: usize) -> Option<(String, usize)> {
+    // Büyük yapıştırmada önce sayım (bellek ayırmadan) yapılır; çıktı tavanı `max` kod noktasıdır.
     let total = feedback_points(text);
     if total <= max {
         return None;
@@ -192,23 +193,26 @@ pub fn feedback_fit(text: &str, caret: usize, max: usize) -> Option<(String, usi
         at -= 1;
     }
     let (head, tail) = text.split_at(at);
-    let head_chars: Vec<usize> = head.char_indices().map(|(i, _)| i).collect();
-    let cut_head = excess.min(head_chars.len());
-    let head_end = head_chars
-        .get(head_chars.len() - cut_head)
-        .copied()
-        .unwrap_or(head.len());
+    // Caret öncesinden sondan kes: `cut`'ıncı son karakterin başlangıcı yeni sonu verir.
+    let cut_head = excess.min(feedback_points(head));
+    let head_end = if cut_head == 0 {
+        head.len()
+    } else {
+        head.char_indices()
+            .rev()
+            .nth(cut_head - 1)
+            .map_or(0, |(i, _)| i)
+    };
     excess -= cut_head;
-    let mut out = String::with_capacity(text.len());
-    out.push_str(&head[..head_end]);
-    let caret_new = out.len();
-    let tail_chars = feedback_points(tail);
-    let keep = tail_chars.saturating_sub(excess);
+    let tail_keep = feedback_points(tail).saturating_sub(excess);
     let tail_end = tail
         .char_indices()
         .map(|(i, _)| i)
-        .nth(keep)
+        .nth(tail_keep)
         .unwrap_or(tail.len());
+    let mut out = String::with_capacity(max.saturating_mul(4).min(head_end + tail_end));
+    out.push_str(&head[..head_end]);
+    let caret_new = out.len();
     out.push_str(&tail[..tail_end]);
     Some((out, caret_new))
 }
@@ -871,6 +875,16 @@ mod feedback_limit_tests {
         let (yeni, caret) = feedback_fit("ğab", 1, 2).expect("sınır aşıldı");
         assert_eq!(yeni, "ğa");
         assert_eq!(caret, 0);
+    }
+
+    #[test]
+    fn dev_yapistirma_sinirli_bellekle_kirpilir() {
+        // 3 MB yapıştırma, caret sonda: çıktı en fazla `max` kod noktası (8 KB) olur.
+        let buyuk = "ç".repeat(1_500_000) + &"x".repeat(1_500_000);
+        let (yeni, caret) = feedback_fit(&buyuk, buyuk.len(), 2000).expect("sınır aşıldı");
+        assert_eq!(feedback_points(&yeni), 2000);
+        assert_eq!(caret, yeni.len());
+        assert!(yeni.starts_with("ççç"));
     }
 
     #[test]

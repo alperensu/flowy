@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, geriBildirimDogrula,
+  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, geriBildirimDogrula, geriBildirimEmbed,
   handle, temizle,
 } from './worker.js';
 
@@ -644,6 +644,18 @@ test('Discord metni biçimlendirmeden arındırılır, maskeli bağlantı ve pin
   await handle(geri({ puan: 1, metin: 'ş'.repeat(1900), surum: '1' }), env, ARALIK, gonder);
   assert.equal([...gonderilen[1].embeds[0].description].length, 1000);
   assert.equal(discordKacir('a_b\\c'), 'a\\_b\\\\c');
+});
+
+test('geri bildirim embed: mention, markdown ve blok sözdizimi etkisizleşir; satır sonu okunur kalır', () => {
+  const e = geriBildirimEmbed({ puan: 3, metin: '@everyone <@&1> <@2>\n> alıntı\n# başlık\n\n\n\n\nson', surum: '1.0' });
+  const d = e.description;
+  assert.ok(!/(^|[^\\])@everyone/.test(d), 'everyone etkisiz');
+  assert.ok(!/(^|[^\\])<@/.test(d), 'kullanıcı/rol mention etkisiz');
+  assert.ok(!/(^|\n)>/.test(d), 'blok alıntı kaçırılmış');
+  assert.ok(!/(^|\n)#/.test(d), 'başlık kaçırılmış');
+  assert.ok(d.includes('\n'), 'satır sonları korunur');
+  assert.ok(!d.includes('\n\n\n'), 'art arda boş satır sınırlı');
+  assert.ok(d.endsWith('son'));
 });
 
 test('cron geri bildirimi 180 günden sonra budar; şarkı toplamları ve güncel bütçe satırları kalır', async () => {
