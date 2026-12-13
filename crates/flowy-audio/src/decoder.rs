@@ -198,6 +198,8 @@ pub struct TrackDecoder {
     time_base: Option<TimeBase>,
     pub sample_rate: u32,
     pub channels: usize,
+    /// Short codec name, for the diagnostics line.
+    codec: &'static str,
     pub duration_ms: Option<u64>,
     skip_frames: usize,
     expired: Arc<AtomicBool>,
@@ -277,6 +279,7 @@ impl TrackDecoder {
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
+        let codec = decoder.codec_info().short_name;
         Ok(TrackDecoder {
             format,
             decoder,
@@ -284,6 +287,7 @@ impl TrackDecoder {
             time_base,
             sample_rate,
             channels,
+            codec,
             duration_ms,
             skip_frames: 0,
             expired,
@@ -483,6 +487,9 @@ impl StreamResampler {
     }
 }
 
+/// Converts interleaved frames from `sc` to `dc` channels. Devices up to 8 channels keep the
+/// regular mapping (mono fills every channel); wider devices get mono on front L/R, stereo
+/// (or any source) on the first channels, and silence on the rest.
 fn map_channels(src: &[f32], sc: usize, dc: usize, dst: &mut Vec<f32>) {
     if sc == dc {
         dst.extend_from_slice(src);
@@ -490,6 +497,10 @@ fn map_channels(src: &[f32], sc: usize, dc: usize, dst: &mut Vec<f32>) {
     }
     for frame in src.chunks_exact(sc) {
         match (sc, dc) {
+            (1, 9..) => {
+                dst.extend([frame[0], frame[0]]);
+                dst.extend(std::iter::repeat_n(0.0, dc - 2));
+            }
             (1, _) => dst.extend(std::iter::repeat_n(frame[0], dc)),
             (_, 1) => dst.push(frame.iter().sum::<f32>() / sc as f32),
             _ => {
@@ -863,6 +874,18 @@ impl TrackSource {
             estimate_ms,
         };
         let dec = TrackDecoder::open(reader, hints)?;
+        eprintln!(
+            "[uyarı] flowy-audio: parça kaynağı codec={}, kaynak_hız={}, kaynak_kanal={}, çıkış_hız={dev_rate}, çıkış_kanal={}, yeniden_örnekleme={}",
+            dec.codec,
+            dec.sample_rate,
+            dec.channels,
+            dev_ch.max(1),
+            if dec.sample_rate == dev_rate {
+                "hayır"
+            } else {
+                "evet"
+            },
+        );
         let reopen = Box::new(move || {
             let r = RangeReader::with_cache(
                 client.clone(),
@@ -980,6 +1003,7 @@ impl TrackSource {
         g.failure = None;
         g.skipped_frames = 0;
         g.trim.restart(ms);
+        let fmt = fmt.or_else(|| g.seek.as_ref().and_then(|seek| seek.fmt));
         g.seek = Some(SeekReq { ms, fmt });
         self.pipe.cv.notify_all();
     }
@@ -1043,6 +1067,40 @@ impl FrameSource for TrackSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_devices_get_stereo_on_front_and_silence_elsewhere() {
+        for dc in [10usize, 16, 32] {
+            let mut out = Vec::new();
+            map_channels(&[0.5, -0.5, 0.25, 0.75], 2, dc, &mut out);
+            assert_eq!(out.len(), 2 * dc);
+            for (frame, (l, r)) in out.chunks_exact(dc).zip([(0.5, -0.5), (0.25, 0.75)]) {
+                assert_eq!((frame[0], frame[1]), (l, r));
+                assert!(frame[2..].iter().all(|s| *s == 0.0), "{dc}: {frame:?}");
+            }
+            // Mono goes to both front channels, nothing else.
+            let mut out = Vec::new();
+            map_channels(&[0.5], 1, dc, &mut out);
+            assert_eq!(out.len(), dc);
+            assert_eq!((out[0], out[1]), (0.5, 0.5));
+            assert!(out[2..].iter().all(|s| *s == 0.0));
+            // A 6-channel source keeps its channels in place.
+            let mut out = Vec::new();
+            map_channels(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 6, dc, &mut out);
+            assert_eq!(&out[..6], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+            assert!(out[6..].iter().all(|s| *s == 0.0));
+        }
+    }
+
+    #[test]
+    fn standard_layouts_keep_their_mapping() {
+        let mut out = Vec::new();
+        map_channels(&[0.5], 1, 8, &mut out);
+        assert_eq!(out, vec![0.5; 8]);
+        let mut out = Vec::new();
+        map_channels(&[0.5, 0.25], 2, 6, &mut out);
+        assert_eq!(out, vec![0.5, 0.25, 0.0, 0.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn format_bounds() {

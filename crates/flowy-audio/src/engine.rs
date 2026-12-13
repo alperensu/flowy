@@ -307,6 +307,7 @@ struct Engine {
     /// there (0: none).
     ends: VecDeque<(u64, u64)>,
     last_position: Instant,
+    last_audio_stats_log: Instant,
     near_end_sent: bool,
     buffering: bool,
 }
@@ -372,6 +373,7 @@ impl Engine {
             produced: 0,
             ends: VecDeque::new(),
             last_position: Instant::now(),
+            last_audio_stats_log: Instant::now(),
             near_end_sent: false,
             buffering: false,
         }
@@ -961,7 +963,7 @@ impl Engine {
     fn heard_position(&self) -> Option<(u64, Option<u64>)> {
         let cur = self.mixer.current()?;
         let queued_ms = match &self.out {
-            Some(out) => out.queued_frames() * 1000 / out.rate as u64,
+            Some(out) => out.queued_frames() * 1000 / out.rate.max(1) as u64,
             None if self.headless => 0,
             None => return None,
         };
@@ -1009,8 +1011,14 @@ impl Engine {
         let written = res.samples / ch;
         self.eq.process(&mut self.buf[..res.samples]);
         out.write(&self.buf[..res.samples]);
+        out.shared.track_ended.store(
+            self.mixer.current().is_none() && !self.mixer.has_next(),
+            // Release pairs with the callback's Acquire load: the ring commit above is
+            // visible to a callback that sees the flag.
+            Ordering::Release,
+        );
         self.produced += written as u64;
-        let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
+        let queued_ms = out.queued_frames() * 1000 / out.rate.max(1) as u64;
         if res.starved && self.state == PlaybackState::Playing && queued_ms < 100 {
             self.set_buffering(true);
         } else if self.buffering && written > 0 && !res.starved {
@@ -1129,6 +1137,29 @@ impl Engine {
     }
 
     fn emit_periodic(&mut self) {
+        if self.state == PlaybackState::Playing
+            && self.last_audio_stats_log.elapsed() >= Duration::from_secs(60)
+        {
+            if let Some(out) = &self.out {
+                // Per-window deltas: a single early glitch is reported once, not every
+                // minute, and the normal end of the last track is not counted. `xrun` is
+                // printed only when non-zero: cpal's WASAPI backend never reports an
+                // output xrun, so its absence says nothing.
+                let underruns = out.shared.take_underruns();
+                let xruns = out.shared.take_xruns();
+                if underruns != 0 || xruns != 0 {
+                    let xrun = if xruns != 0 {
+                        format!(", xrun={xruns}")
+                    } else {
+                        String::new()
+                    };
+                    eprintln!(
+                        "[uyarı] flowy-audio: son pencere ses sayaçları underrun_kare={underruns}{xrun}"
+                    );
+                }
+            }
+            self.last_audio_stats_log = Instant::now();
+        }
         if self.state == PlaybackState::Playing
             && self.last_position.elapsed()
                 >= Duration::from_millis(self.cfg.position_interval_ms as u64)

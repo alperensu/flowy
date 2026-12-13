@@ -330,7 +330,30 @@ pub fn redact(text: &str, profile: Option<&str>) -> String {
         }
     }
     s = mask_users(&s);
+    s = mask_audio_device(&s);
     mask_secrets(&s)
+}
+
+/// Ses aygıtı adı sahibinin adını içerebilir ("Ali'nin AirPods'u"): günlükteki
+/// `çıkış aygıtı="..."` değeri `<aygıt>` olur. Ad çıkışta `"` içermez (temizlenir).
+fn mask_audio_device(s: &str) -> String {
+    const KEY: &str = "çıkış aygıtı=\"";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find(KEY) {
+        let value = pos + KEY.len();
+        out.push_str(&rest[..value]);
+        out.push_str("<aygıt>");
+        rest = &rest[value..];
+        // Değer, kapanış tırnağına ya da (kapanmamışsa) satır sonuna kadardır.
+        let end = rest
+            .find(['"', '\n'])
+            .filter(|&i| rest.as_bytes()[i] == b'"')
+            .unwrap_or_else(|| rest.find('\n').unwrap_or(rest.len()));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn replace_ci(s: &str, needle: &str, with: &str) -> String {
@@ -1586,6 +1609,18 @@ mod tests {
         assert_eq!(s, "D:\\Users\\<kullanıcı>\\a.txt C:\\Users\\Public\\b");
         let s = redact("/home/x /Users/mehmet/Music", None);
         assert_eq!(s, "/home/x /Users/<kullanıcı>/Music");
+    }
+
+    #[test]
+    fn audio_device_name_is_masked_in_reports() {
+        let line = "[uyarı] flowy-audio: çıkış aygıtı=\"Ali'nin AirPods'u\", biçim=F32, hız=48000";
+        let s = redact(line, None);
+        assert!(!s.contains("Ali") && !s.contains("AirPods"), "{s}");
+        assert!(s.contains("çıkış aygıtı=\"<aygıt>\", biçim=F32"), "{s}");
+        // İdempotent; iki satır; kapanmamış değer satır sonunda biter.
+        assert_eq!(redact(&s, None), s);
+        let s = redact("çıkış aygıtı=\"Ayşe\nbaşka satır", None);
+        assert_eq!(s, "çıkış aygıtı=\"<aygıt>\nbaşka satır");
     }
 
     #[test]
