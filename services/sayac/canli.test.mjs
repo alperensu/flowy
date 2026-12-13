@@ -3,8 +3,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  CANLI_BAGLANTI_IP_HIZ, CANLI_HIZ, CANLI_MESAJ_AZAMI, ISTEK_KAYIT_ADIMI,
-  MISAFIR_IP_SINIRI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_MISAFIR_GUNLUK_ISTEK, OTURUM_OMUR, seam,
+  CANLI_BAGLANTI_IP_HIZ, CANLI_HIZ, CANLI_MESAJ_AZAMI, DO_GUNLUK_YAZIM_BUTCESI, ISTEK_KAYIT_ADIMI,
+  MISAFIR_IP_SINIRI, MISAFIR_SINIRI, OTURUM_DO_TEMIZLIK_YAZIM, OTURUM_DO_YAZIM_PAYI,
+  OTURUM_GUNLUK_ISTEK, OTURUM_GUNLUK_OTURUM, OTURUM_MISAFIR_GUNLUK_ISTEK, OTURUM_OMUR,
+  OTURUM_SAAT_SAPMA, seam,
 } from './sabitler.js';
 import {
   OturumDO, canliDurumGecerli, gunBul, handle,
@@ -372,25 +374,28 @@ test('bütçe dolu bir oturumda ev sahibi mesajı soketi 4029 ile kapatır', asy
   assert.deepEqual(ev.kapanis, { code: 4029, reason: 'günlük kota' });
 });
 
-test('istek sayacı gün değişiminde sıfırlanır ve her olayda yeniden uyanan örnekte tam sayıyı korur', async () => {
+test('istek sayacı oturum ömrü boyunca kalır (gece yarısında sıfırlanmaz) ve her uyanmada tam sayıyı korur', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
   await baglan(env, GUEST);
   const [ev, misafir] = soketler(env);
-  oturum(env).depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
-  await mesajGonder(env, ev, durumMesaji());
   const c = oturum(env);
-  assert.deepEqual(c.depo.get('istek'), { gun: gunBul(new Date()), ust: ISTEK_KAYIT_ADIMI });
+  assert.deepEqual(c.depo.get('istek'), { ust: ISTEK_KAYIT_ADIMI });
   assert.equal(ev.deserializeAttachment().istek.adet, 1);
-  for (let adet = 1; adet < OTURUM_GUNLUK_ISTEK; ++adet) {
+  await mesajGonder(env, ev, durumMesaji());
+  assert.equal(ev.deserializeAttachment().istek.adet, 2);
+  for (let adet = 2; adet < OTURUM_GUNLUK_ISTEK; ++adet) {
     assert.equal(new OturumDO(c.ctx, env).istekHarca('host'), true);
   }
   assert.equal(ev.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
   assert.equal(misafir.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
   assert.equal((await baglan(env, HOST)).status, 429);
   assert.equal(c.durum.yazimlar.filter((key) => key === 'istek').length,
-    1 + OTURUM_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI);
+    OTURUM_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI);
+  // Eski günlü kayıt olsa bile oturum-ömrü sayacı sıfırlanmaz.
+  c.depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
+  assert.equal(new OturumDO(c.ctx, env).istekHarca('host'), false);
 });
 
 test('açık soket kalmadan örnek kaybolursa ayrılan istekler yeniden harcanamaz', async () => {
@@ -541,7 +546,7 @@ test('LOW 8: Origin başlığı 403 ile DO\'ya gitmeden reddedilir; fazla X-Biti
   assert.equal(originli.status, 403);
   assert.equal(env.OTURUM.cagri, 0);
   const asiriBitis = await new OturumDO(oturum(env).ctx, env).fetch(new Request('https://oturum.iç/canli', {
-    headers: { 'X-Rol': 'host', 'X-Bitis': String(Date.now() + OTURUM_OMUR + 60_000) },
+    headers: { 'X-Rol': 'host', 'X-Bitis': String(Date.now() + OTURUM_OMUR + OTURUM_SAAT_SAPMA + 1_000) },
   }));
   assert.equal(asiriBitis.status, 400);
   await baglan(env, HOST);
@@ -549,4 +554,157 @@ test('LOW 8: Origin başlığı 403 ile DO\'ya gitmeden reddedilir; fazla X-Biti
   // 200 adet 'ş' = 200 UTF-16 birimi ama 400 UTF-8 baytı (> 384).
   await mesajGonder(env, ev, 'ş'.repeat(200));
   assert.deepEqual(ev.kapanis, { code: 1009, reason: 'boyut' });
+});
+
+test('HIGH 1: fetch KV yazımı yapmaz; 1 mesaj + 5 bağlan/kapat saldırısı istek başına en çok 1 SQLite yazımı yapar ve yeniden bağlanma sınırı hibernasyonda korunur', async () => {
+  const env = kur();
+  const oncekiSimdi = seam.simdi;
+  let saat = Date.parse('2026-12-31T12:00:00Z');
+  seam.simdi = () => saat;
+  try {
+    await oturumAc(env, HOST, { konuk: GUEST }, OTURUM, new Date(saat));
+    const ip = { 'CF-Connecting-IP': '203.0.113.42' };
+    // İlk bağlantıda fetch() 'baglanti' veya 'sinir' KV yazımı yapmaz (yalnız istek + bitis).
+    assert.equal((await baglan(env, HOST, ip, new Date(saat))).status, 101);
+    const c = oturum(env);
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'baglanti' || k === 'sinir' || k === 'hiz').length, 0);
+    // 1 durum mesajı -> 1 'durum' yazımı; ev sahibi kapanınca son soket olduğu için 1 birleşik 'sinir' yazımı.
+    const ev1 = soketler(env).at(-1);
+    await mesajGonder(env, ev1, durumMesaji(VIDEO, 1000, true));
+    await new OturumDO(c.ctx, env).webSocketClose(ev1, 1000, '');
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'durum').length, 1);
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'sinir').length, 1);
+    // Aynı dakika içinde 5 bağlan+kapat (toplam 6 bağlantı = CANLI_BAGLANTI_IP_HIZ): her döngü en çok 1 'sinir' yazımı.
+    for (let i = 1; i < CANLI_BAGLANTI_IP_HIZ; i++) {
+      saat += 1000;
+      assert.equal((await baglan(env, HOST, ip, new Date(saat))).status, 101);
+      const ev = soketler(env).at(-1);
+      await new OturumDO(c.ctx, env).webSocketClose(ev, 1000, '');
+    }
+    // 7 istek (6 fetch + 1 mesaj) karşılığı durum+sinir toplamı 7 (eski 13 yerine); 'baglanti'/'hiz' anahtarı hiç yazılmaz.
+    const durumVeSinir = c.durum.yazimlar.filter((k) => k === 'durum' || k === 'sinir').length;
+    assert.equal(durumVeSinir, CANLI_BAGLANTI_IP_HIZ + 1);
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'baglanti' || k === 'hiz').length, 0);
+    // Tüm soketler kapalı (tam hibernasyon) ve Worker haritası temiz olsa bile 7. bağlantı DO'da 429 alır ve 'sinir' yazmaz.
+    const sinirOnce429 = c.durum.yazimlar.filter((k) => k === 'sinir').length;
+    seam.baglantiHiz.clear();
+    assert.equal((await baglan(env, HOST, ip, new Date(saat + 1000))).status, 429);
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'sinir').length, sinirOnce429);
+    // Yeni dakikada bir misafir açıkken ev sahibi bağlanıp kapatırsa 'sinir' KV'ye hiç yazılmaz (açık soket ekine aktarılır).
+    saat += 65_000;
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.55' }, new Date(saat))).status, 101);
+    const sinirOnce = c.durum.yazimlar.filter((k) => k === 'sinir').length;
+    assert.equal((await baglan(env, HOST, ip, new Date(saat + 1000))).status, 101);
+    const evSon = soketler(env).at(-1);
+    await new OturumDO(c.ctx, env).webSocketClose(evSon, 1000, '');
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'sinir').length, sinirOnce);
+    // Değişmeyen hız/bağlantı penceresiyle tekrar kapanış fazladan 'sinir' yazımı yapmaz.
+    const misafir = soketler(env).find((s) => s.__tags.includes('misafir') && s.readyState === 1);
+    await new OturumDO(c.ctx, env).webSocketClose(misafir, 1000, '');
+    const sonSinir = c.durum.yazimlar.filter((k) => k === 'sinir').length;
+    await new OturumDO(c.ctx, env).webSocketClose(misafir, 1000, '');
+    assert.equal(c.durum.yazimlar.filter((k) => k === 'sinir').length, sonSinir);
+    // Tüm yazılan KV anahtarları bütçelenen 5 anahtar (+ 1 alarm = OTURUM_DO_TEMIZLIK_YAZIM) içinde kalır.
+    const bilinenAnahtarlar = new Set(['bitis', 'durum', 'istek', 'misafir_istek', 'sinir']);
+    assert.ok(c.durum.yazimlar.every((k) => bilinenAnahtarlar.has(k)));
+    assert.equal(bilinenAnahtarlar.size + 1, OTURUM_DO_TEMIZLIK_YAZIM);
+    assert.ok(OTURUM_GUNLUK_OTURUM * OTURUM_DO_YAZIM_PAYI <= DO_GUNLUK_YAZIM_BUTCESI);
+  } finally {
+    seam.simdi = oncekiSimdi;
+  }
+});
+
+test('HIGH 1: UTC gece yarısı devrinde açık soketler yeni gün kotası olmadan yazamaz (1000 gün devri, 0 KV yazımı) ve sayaç sıfırlanmaz', async () => {
+  const env = { ...kur(), OTURUM_GUNLUK_OTURUM: '1' };
+  const oncekiSimdi = seam.simdi;
+  let saat = Date.parse('2026-12-31T23:55:00Z');
+  seam.simdi = () => saat;
+  try {
+    const id1 = '1'.repeat(32);
+    const id2 = '2'.repeat(32);
+    assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, id1, new Date(saat))).status, 204);
+    assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' }, new Date(saat), id1)).status, 101);
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.1' }, new Date(saat), id1)).status, 101);
+    const c1 = env.OTURUM.calisma(id1);
+    const [ev, misafir] = c1.soketler;
+    await new OturumDO(c1.ctx, env).webSocketMessage(ev, durumMesaji(VIDEO, 1000, true));
+    assert.equal(ev.deserializeAttachment().istek.adet, 2);
+
+    // 2. güne geç ve 2. günün küresel do_oturum kotasını (1) yeni bir oturumla doldur.
+    saat = Date.parse('2027-01-01T00:05:00Z');
+    assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, id2, new Date(saat))).status, 204);
+    const yazimOnce = c1.durum.yazimlar.length;
+
+    // 1. günden açık kalan ev sahibi mesaj gönderince 1000 gün devri ile kapanır ve 0 SQLite yazımı yapar.
+    await new OturumDO(c1.ctx, env).webSocketMessage(ev, durumMesaji(VIDEO, 2000, true));
+    assert.deepEqual(ev.kapanis, { code: 1000, reason: 'gün devri' });
+    // Açık kalan 1. gün soketlerinin kapanışı da 2. günde 0 SQLite yazımı yapar.
+    await new OturumDO(c1.ctx, env).webSocketClose(ev, 1000, 'gün devri');
+    await new OturumDO(c1.ctx, env).webSocketClose(misafir, 1000, '');
+    assert.equal(c1.durum.yazimlar.length, yazimOnce);
+
+    // 2. gün do_oturum dolu olduğundan yeniden bağlanma DO'ya gitmeden 503 alır.
+    const cagriOnce = env.OTURUM.cagri;
+    assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' }, new Date(saat), id1)).status, 503);
+    assert.equal(env.OTURUM.cagri, cagriOnce);
+
+    // Eski X-Gun doğrudan DO'ya gelirse 503 (0 yazım), gelecekteki X-Gun 400 (0 yazım) döner.
+    const eskiGun = await new OturumDO(c1.ctx, env).fetch(new Request('https://oturum.iç/canli', {
+      headers: { 'X-Rol': 'host', 'X-Bitis': String(saat + 60_000), 'X-Gun': '2026-12-31' },
+    }));
+    assert.equal(eskiGun.status, 503);
+    const ileriGun = await new OturumDO(c1.ctx, env).fetch(new Request('https://oturum.iç/canli', {
+      headers: { 'X-Rol': 'host', 'X-Bitis': String(saat + 60_000), 'X-Gun': '2027-01-05' },
+    }));
+    assert.equal(ileriGun.status, 400);
+    assert.equal(c1.durum.yazimlar.length, yazimOnce);
+
+    // 2. gün kapasitesi artırıldığında yeniden bağlanma 2. gün kotasını harcar ama oturum istek sayacını sıfırlamaz.
+    env.OTURUM_GUNLUK_OTURUM = '2';
+    const yeniBag = await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' }, new Date(saat), id1);
+    assert.equal(yeniBag.status, 101);
+    const yeniEv = c1.soketler.at(-1);
+    assert.equal(yeniEv.deserializeAttachment().gun, '2027-01-01');
+    assert.equal(yeniEv.deserializeAttachment().istek.adet, ISTEK_KAYIT_ADIMI + 1);
+    assert.equal(
+      env.DB.sqlite.prepare("SELECT adet FROM butce WHERE anahtar = 'do_oturum:2027-01-01'").get().adet,
+      2,
+    );
+  } finally {
+    seam.simdi = oncekiSimdi;
+  }
+});
+
+test('LOW 3: X-Bitis küçük saat sapmasını (OTURUM_SAAT_SAPMA) kabul eder, üstünü ve geçersiz değerleri 400 ile reddeder', async () => {
+  const env = kur();
+  const oncekiSimdi = seam.simdi;
+  const saat = Date.parse('2026-12-31T12:00:00Z');
+  seam.simdi = () => saat;
+  try {
+    const c = oturum(env);
+    for (const headers of [
+      { 'X-Rol': 'host', 'X-Bitis': String(saat + OTURUM_OMUR + OTURUM_SAAT_SAPMA + 1) },
+      { 'X-Rol': 'host', 'X-Bitis': '0' },
+      { 'X-Rol': 'host' },
+    ]) {
+      const r = await new OturumDO(c.ctx, env).fetch(new Request('https://oturum.iç/canli', { headers }));
+      assert.equal(r.status, 400);
+    }
+    assert.equal(c.durum.yazimlar.length, 0);
+    // Worker saati DO'dan 30 sn ileride olsa bile (<= OTURUM_SAAT_SAPMA) ilk bağlantı 101 ile kabul edilir.
+    const sapmaliBitis = saat + OTURUM_OMUR + 30_000;
+    const kabul = await new OturumDO(c.ctx, env).fetch(new Request('https://oturum.iç/canli', {
+      headers: { 'X-Rol': 'host', 'X-Bitis': String(sapmaliBitis) },
+    }));
+    assert.equal(kabul.status, 101);
+    assert.equal(c.depo.get('bitis'), sapmaliBitis);
+    // Tam OTURUM_SAAT_SAPMA sınırında yeni oturum da kabul edilir.
+    const c2 = env.OTURUM.calisma('d'.repeat(32));
+    const sinirda = await new OturumDO(c2.ctx, env).fetch(new Request('https://oturum.iç/canli', {
+      headers: { 'X-Rol': 'host', 'X-Bitis': String(saat + OTURUM_OMUR + OTURUM_SAAT_SAPMA) },
+    }));
+    assert.equal(sinirda.status, 101);
+  } finally {
+    seam.simdi = oncekiSimdi;
+  }
 });

@@ -810,6 +810,27 @@ test('MEDIUM 4 & HIGH 1: oturum D1 yazım maliyeti ve küresel DO istek/yazım �
   assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), 1);
 });
 
+test('MEDIUM 2: IP başına günlük yeni oturum sınırı düşük (3-5), küresel DO oturum kotası ~150-200; az sayıda IP kotayı tüketemez', async () => {
+  assert.ok(OTURUM_YENI_IP_GUNLUK >= 3 && OTURUM_YENI_IP_GUNLUK <= 5);
+  assert.ok(OTURUM_GUNLUK_OTURUM >= 150 && OTURUM_GUNLUK_OTURUM <= 200);
+  assert.ok(Math.ceil(OTURUM_GUNLUK_OTURUM / OTURUM_YENI_IP_GUNLUK) >= 30);
+  const env = yerelEnv();
+  const ac = (n, ip) => handle(new Request(`${URL_BASE}/v1/oturum/${String(n).padStart(32, 'a')}`, {
+    method: 'POST',
+    headers: { ...JSON_BASLIK, Authorization: 'Bearer ' + OTURUM_ANAHTAR, 'CF-Connecting-IP': ip },
+    body: JSON.stringify({ konuk: KONUK }),
+  }), env, ARALIK);
+  for (let i = 1; i <= OTURUM_YENI_IP_GUNLUK; i++) {
+    assert.equal((await ac(i, '203.0.113.10')).status, 204);
+  }
+  const asim = await ac(OTURUM_YENI_IP_GUNLUK + 1, '203.0.113.10');
+  assert.equal(asim.status, 429);
+  assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), OTURUM_YENI_IP_GUNLUK);
+  // Başka bir IP küresel kotadan oturum açmaya devam edebilir.
+  assert.equal((await ac(99, '203.0.113.11')).status, 204);
+  assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), OTURUM_YENI_IP_GUNLUK + 1);
+});
+
 
 
 

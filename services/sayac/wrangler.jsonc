@@ -31,7 +31,7 @@
   // Gizli değerler `wrangler secret put` ile verilir: DISCORD_WEBHOOK (isteğe bağlı), IP_TUZU (zorunlu). YEREL_GELISTIRME burada tanımlanmaz.
   "vars": {
     "OTURUM_YAZIM_BUTCESI": "30000",
-    "OTURUM_YENI_IP_GUNLUK": "20",
+    "OTURUM_YENI_IP_GUNLUK": "4",
     "GUNLUK_YAZIM_BUTCESI": "60000",
     "GUNLUK_SINIR": "2000",
     "GUNLUK_YENI_SARKI": "2000",
