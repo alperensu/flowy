@@ -112,7 +112,7 @@ pub(super) fn single_instance(
 }
 
 pub(super) use shell::show_main_window;
-pub(super) use single::{register_discord_launch, register_portable_protocol};
+pub(super) use single::{register_portable_protocol, sync_discord_launch};
 /// `--yeniden-baslat <pid>` ile açılan süreç: eski sürecin bitmesini bekler, sonra tek örnek
 /// kilidini yeniden deneyerek alır. Devir başarısızsa çağıran açılışı durdurur.
 pub(super) fn handover_after_restart(

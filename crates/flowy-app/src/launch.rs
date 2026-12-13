@@ -2,15 +2,13 @@
 //!
 //! Protokol çağrısı (`Flowy.exe "flowy://sarki/ID"`) başka bir komut satırı işlemiyle
 //! karıştırılamaz. Bağlantı varsa yanına yalnızca izin listesindeki bayraklar gelebilir
-//! (yeniden başlatma devri ve yazılım çizimi yedeği); tanınmayan her şey reddedilir. Böylece
-//! bir bağlantıya enjekte edilen `--apply-update` gibi bayraklar işlem görmez.
+//! (yeniden başlatma devri ve yazılım çizimi yedeği) yalnız bağlantısız açılışta geçerlidir; bağlantıyla
+//! birlikte gelen her ek argüman reddedilir. Böylece bir bağlantıya enjekte edilen `--apply-update`
+//! ya da `--yeniden-baslat` gibi bayraklar işlem görmez.
 
 use std::ffi::OsString;
 
 use flowy_integrations::deep_link::DeepLink;
-
-use crate::backend::SOFTWARE_FALLBACK_FLAG;
-use crate::restart::{RESTART_FLAG, RESUME_FLAG};
 
 /// Bağlantı aramasında kullanılan ön ek (büyük/küçük harf ayırt etmez).
 const SCHEME: &str = "flowy:";
@@ -41,42 +39,27 @@ where
         1 => {}
         _ => return Launch::Reject,
     }
-    let mut link = None;
-    let mut it = args.into_iter();
-    while let Some(arg) = it.next() {
-        if is_link(&arg) {
-            match arg.to_str().and_then(DeepLink::parse) {
-                Some(parsed) => link = Some(parsed),
-                None => return Launch::Reject,
-            }
-        } else if arg == RESTART_FLAG {
-            let pid_ok = it
-                .next()
-                .and_then(|v| v.into_string().ok())
-                .is_some_and(|v| v.parse::<u32>().is_ok());
-            if !pid_ok {
-                return Launch::Reject;
-            }
-        } else if arg != RESUME_FLAG && arg != SOFTWARE_FALLBACK_FLAG {
-            return Launch::Reject;
-        }
+    // Bağlantı varsa komut satırında başka hiçbir argüman olamaz (bayrak enjeksiyonu kapalı).
+    // Yeniden başlatma bağlantıyı taşımaz (restart::relaunch_args), bu yüzden bayrak gerekmez.
+    if args.len() != 1 {
+        return Launch::Reject;
     }
-    Launch::Run(link)
+    match args[0].to_str().and_then(DeepLink::parse) {
+        Some(parsed) => Launch::Run(Some(parsed)),
+        None => Launch::Reject,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::restart::RESUME_FLAG;
     use flowy_integrations::deep_link::Kind;
 
     const SONG: &str = "flowy://sarki/dQw4w9WgXcQ";
 
     fn parse(args: &[&str]) -> Launch {
         parse_args(args.iter().map(OsString::from))
-    }
-
-    fn song() -> Launch {
-        Launch::Run(DeepLink::parse(SONG))
     }
 
     #[test]
@@ -101,18 +84,21 @@ mod tests {
     }
 
     #[test]
-    fn restart_handover_may_carry_a_link_in_any_order() {
-        // Protokol bağlantısıyla açılan Flowy yeniden başlatılabilmeli (I1).
-        assert_eq!(parse(&[SONG, "--yeniden-baslat", "4242"]), song());
-        assert_eq!(parse(&["--yeniden-baslat", "4242", SONG]), song());
+    fn a_link_allows_no_other_argument_even_restart_or_fallback_flags() {
+        // Yeniden başlatma bağlantıyı taşımaz (relaunch_args), bu yüzden bağlantı + bayrak reddedilir.
+        assert_eq!(parse(&[SONG, "--yeniden-baslat", "4242"]), Launch::Reject);
+        assert_eq!(parse(&["--yeniden-baslat", "4242", SONG]), Launch::Reject);
         assert_eq!(
             parse(&[SONG, "--yeniden-baslat", "7", "--devam-et"]),
-            song()
+            Launch::Reject
         );
-        assert_eq!(parse(&["--software-fallback", SONG]), song());
+        assert_eq!(parse(&["--software-fallback", SONG]), Launch::Reject);
+        assert_eq!(parse(&[SONG, "--software-fallback"]), Launch::Reject);
+        assert_eq!(parse(&[SONG, "--devam-et"]), Launch::Reject);
+        // Bağlantısız yeniden başlatma ve yazılım yedeği hâlâ çalışır.
         assert_eq!(
-            parse(&["--software-fallback", "--yeniden-baslat", "9", SONG]),
-            song()
+            parse(&["--software-fallback", "--yeniden-baslat", "9"]),
+            Launch::Run(None)
         );
     }
 
@@ -141,6 +127,8 @@ mod tests {
             &[SONG, "--yeniden-baslat", "abc"],
             &[SONG, "--yeniden-baslat", "--apply-update"],
             &[SONG, "--yeniden-baslat", "-1"],
+            &[SONG, "--software-fallback"],
+            &[SONG, RESUME_FLAG],
         ] {
             assert_eq!(parse(args), Launch::Reject, "{args:?}");
         }

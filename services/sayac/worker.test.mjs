@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, MALIYET_OKUMA, MALIYET_YAYIN, MALIYET_YENI, OTURUM_YENI_IP_GUNLUK,
+  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, MALIYET_OKUMA, MALIYET_YAYIN, MALIYET_YENI, OTURUM_OMUR, OTURUM_YENI_IP_GUNLUK,
   UPSERT as UPSERT_SQL, ayBul, discordKacir, geriBildirimDogrula, handle, temizle,
 } from './worker.js';
 
@@ -108,10 +108,13 @@ test('uygulama bağlantısı üç hedefi açar, CSP nonce ve indirme yedeği iç
 const OTURUM = 'a'.repeat(32);
 const OTURUM_ANAHTAR = 'c'.repeat(32);
 const OTURUM_DURUM = { track: 'dQw4w9WgXcQ', position: 4200, playing: true, timestamp: ARALIK.getTime() };
+const KONUK = 'e'.repeat(32);
+// Oturum oluşturan istek konuk anahtarını taşır (yalnız ilk yazımda saklanır; sonraki yayınlarda yok sayılır).
+const konukli = (body) => (body && typeof body === 'object' && !('end' in body) && !('konuk' in body) ? { konuk: KONUK, ...body } : body);
 const oturumIstek = (id = OTURUM, body, token = OTURUM_ANAHTAR) => new Request(
   URL_BASE + '/v1/oturum/' + id, body === undefined ? {} : {
     method: 'POST',
-    body: typeof body === 'string' ? body : JSON.stringify(body),
+    body: typeof body === 'string' ? body : JSON.stringify(konukli(body)),
     headers: { ...JSON_BASLIK, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
   },
 );
@@ -145,6 +148,7 @@ test('oturum TTL sınırında okunmaz ve dakika cron işi veriyi siler', async (
   assert.equal(env.DB.sqlite.prepare('SELECT count(*) AS n FROM dinleme_oturumu').get().n, 0);
 });
 
+const konukIstek = (id = OTURUM) => new Request(URL_BASE + '/v1/oturum/' + id, { headers: { Authorization: 'Bearer ' + KONUK } });
 const OTURUM_BUTCE = 'oturum:2026-12-31';
 const ozetIstek = (id, body, token, ip) => {
   const r = oturumIstek(id, body, token);
@@ -246,11 +250,11 @@ test('dinleyen işareti: konuk okuyunca ev sahibi bunu öğrenir; okuma işareti
   assert.deepEqual(await (await yoklama(1000)).json(), { dinleyen: false });
   const butce0 = butceSatiri(env.DB, OTURUM_BUTCE);
   // Konuk okur: işaret yazılır (bütçeden MALIYET_OKUMA düşer), yoklama true döner.
-  assert.equal((await handle(oturumIstek(), env, new Date(T0.getTime() + 2000))).status, 200);
+  assert.equal((await handle(konukIstek(), env, new Date(T0.getTime() + 2000))).status, 200);
   assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce0 + MALIYET_OKUMA);
   assert.deepEqual(await (await yoklama(3000)).json(), { dinleyen: true });
   // 10 sn içinde tekrar okumalar yazma ve bütçe harcamaz (2 sn'de bir okuyan konuk).
-  for (const t of [4000, 6000, 8000, 10_000]) await handle(oturumIstek(), env, new Date(T0.getTime() + t));
+  for (const t of [4000, 6000, 8000, 10_000]) await handle(konukIstek(), env, new Date(T0.getTime() + t));
   assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce0 + MALIYET_OKUMA);
   // Yoklama bütçe harcamaz.
   await yoklama(5000);
@@ -888,4 +892,118 @@ test('cron geri bildirimi 180 günden sonra budar; şarkı toplamları ve günce
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM yeni_sanatci_gunluk').get().n, 0);
   const plan = env.DB.sqlite.prepare("EXPLAIN QUERY PLAN DELETE FROM dinleme WHERE ay < '2025-11'").all();
   assert.ok(plan.some((r) => String(r.detail).includes('dinleme_ay')), JSON.stringify(plan));
+});
+
+const OTURUM_IP = (ip) => ozetIstek(OTURUM, OTURUM_DURUM, OTURUM_ANAHTAR, ip);
+const sayaclar = (db, onek) => db.sqlite.prepare("SELECT COUNT(*) AS n FROM butce WHERE anahtar LIKE ?").get(onek + '%').n;
+
+test('S2: yetkisiz GET dinleyen işaretini yazmaz; yanlış konuk anahtarı 403, bozuk biçim 401', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  const butce0 = butceSatiri(env.DB, OTURUM_BUTCE);
+  for (const t of [2000, 4000, 6000]) {
+    const r = await handle(new Request(URL_BASE + '/v1/oturum/' + OTURUM), env, new Date(ARALIK.getTime() + t));
+    assert.equal(r.status, 200);
+  }
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce0);
+  assert.deepEqual(await (await handle(new Request(URL_BASE + '/v1/oturum/' + OTURUM + '/dinleyen'), env, new Date(ARALIK.getTime() + 7000))).json(), { dinleyen: false });
+  const yanlis = new Request(URL_BASE + '/v1/oturum/' + OTURUM, { headers: { Authorization: 'Bearer ' + 'd'.repeat(32) } });
+  assert.equal((await handle(yanlis, env, ARALIK)).status, 403);
+  const bozuk = new Request(URL_BASE + '/v1/oturum/' + OTURUM, { headers: { Authorization: 'Basic x' } });
+  assert.equal((await handle(bozuk, env, ARALIK)).status, 401);
+});
+
+test('S2: konuk anahtarı yalnız ilk oluşturmada saklanır; eksikse yeni oturum 400', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek(OTURUM, JSON.stringify(OTURUM_DURUM)), env, ARALIK)).status, 400);
+  assert.equal((await handle(oturumIstek(OTURUM, { ...OTURUM_DURUM, konuk: 'xyz' }), env, ARALIK)).status, 400);
+  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM dinleme_oturumu').get().n, 0);
+  assert.equal((await handle(oturumIstek(OTURUM, { ...OTURUM_DURUM, konuk: 'f'.repeat(32) }), env, ARALIK)).status, 204);
+  // Sonraki yayında konuk değiştirilemez: saklanan özet aynı kalır.
+  const once = env.DB.sqlite.prepare('SELECT konuk FROM dinleme_oturumu').get().konuk;
+  assert.equal((await handle(oturumIstek(OTURUM, { ...OTURUM_DURUM, konuk: 'a'.repeat(32) }), env, ARALIK)).status, 204);
+  assert.equal(env.DB.sqlite.prepare('SELECT konuk FROM dinleme_oturumu').get().konuk, once);
+  assert.match(once, /^[0-9a-f]{64}$/);
+});
+
+test('S3: eşzamanlı konuk okumaları işareti tek kez yazar ve bütçeden tek kez düşer', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  const butce0 = butceSatiri(env.DB, OTURUM_BUTCE);
+  const t = new Date(ARALIK.getTime() - 1000); // aynı UTC günü
+  const konukGet = () => new Request(URL_BASE + '/v1/oturum/' + OTURUM, { headers: { Authorization: 'Bearer ' + KONUK } });
+  const sonuclar = await Promise.all(Array.from({ length: 15 }, () => handle(konukGet(), env, t)));
+  assert.ok(sonuclar.every((r) => r.status === 200));
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce0 + MALIYET_OKUMA);
+});
+
+test('S6: IP_TUZU yoksa üretimde oturum uçları 503 döner; hiçbir şey yazılmaz', async () => {
+  const db = sahteDb();
+  const r = await handle(oturumIstek(OTURUM, OTURUM_DURUM), { DB: db }, ARALIK);
+  assert.equal(r.status, 503);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM dinleme_oturumu').get().n, 0);
+  const okuma = await handle(new Request(URL_BASE + '/v1/oturum/' + OTURUM), { DB: db }, ARALIK);
+  assert.equal(okuma.status, 503);
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), yerelEnv(), ARALIK)).status, 204);
+});
+
+test('S1: oturum en çok 6 saat yaşar; sürekli yayın TTL’yi uzatsa bile bitiş acilis + ömür', async () => {
+  const env = { ...yerelEnv(), IP_TUZU: 'tuz' };
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  for (let dk = 1; dk < 360; dk++) {
+    const at = new Date(ARALIK.getTime() + dk * 60_000);
+    assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, at)).status, 204, 'dk ' + dk);
+  }
+  const satir = env.DB.sqlite.prepare('SELECT bitis, acilis FROM dinleme_oturumu').get();
+  assert.equal(satir.bitis, satir.acilis + OTURUM_OMUR);
+  const omurSonu = new Date(satir.acilis + OTURUM_OMUR);
+  assert.equal((await handle(oturumIstek(), env, new Date(omurSonu.getTime() - 1))).status, 200);
+  assert.equal((await handle(oturumIstek(), env, omurSonu)).status, 404);
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, omurSonu)).status, 403);
+});
+
+test('S1: IP kotası oturumlar arasında paylaşılır; aşılınca küresel bütçe harcanmaz', async () => {
+  const env = { ...yerelEnv(), IP_TUZU: 'tuz', OTURUM_IP_GUNLUK_YAZIM: '10' };
+  assert.equal((await handle(OTURUM_IP('3.3.3.3'), env, ARALIK)).status, 204); // yeni: 4
+  assert.equal((await handle(OTURUM_IP('3.3.3.3'), env, ARALIK)).status, 204); // 7
+  assert.equal((await handle(OTURUM_IP('3.3.3.3'), env, ARALIK)).status, 204); // 10
+  const fazla = await handle(OTURUM_IP('3.3.3.3'), env, ARALIK); // 13 > 10
+  assert.equal(fazla.status, 429);
+  assert.equal(fazla.headers.get('Retry-After'), '3600');
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), 10);
+  // Başka IP aynı oturuma yazamaz (anahtar); ama kendi yeni oturumunu açabilir.
+  const baskaOturum = ozetIstek('b'.repeat(32), OTURUM_DURUM, OTURUM_ANAHTAR, '4.4.4.4');
+  assert.equal((await handle(baskaOturum, env, ARALIK)).status, 204);
+  assert.equal(sayaclar(env.DB, 'ipyaz:') , 2);
+});
+
+test('S1: küresel bütçe doluyken yeni oturum 503 alır ve IP yeni-oturum kotası harcanmaz (B8)', async () => {
+  const env = { ...yerelEnv(), IP_TUZU: 'tuz', OTURUM_YAZIM_BUTCESI: '3' };
+  const r = await handle(OTURUM_IP('5.5.5.5'), env, ARALIK);
+  assert.equal(r.status, 503);
+  assert.equal(sayaclar(env.DB, 'yeniip:'), 0);
+  assert.equal(sayaclar(env.DB, 'ipyaz:'), 0);
+});
+
+test('S7: {end:true} idempotenttir: ikinci bitirme yazmaz ve bütçe harcamaz', async () => {
+  const env = yerelEnv();
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  assert.equal((await handle(oturumIstek(OTURUM, { end: true }), env, ARALIK)).status, 204);
+  const butce = butceSatiri(env.DB, OTURUM_BUTCE);
+  assert.equal((await handle(oturumIstek(OTURUM, { end: true }), env, ARALIK)).status, 204);
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce);
+  assert.equal((await handle(oturumIstek(), env, ARALIK)).status, 404);
+});
+
+test('S1: oturum başına günlük yazma kotası (oturum satırında) aşılınca 429, küresel bütçe harcanmaz', async () => {
+  // Yeni oturum 4 birim, her yayın 3 birim: 4 + 3 = 7 > 6 => ikinci yayın 429.
+  const env = { ...yerelEnv(), IP_TUZU: 'tuz', OTURUM_GUNLUK_YAZMA: '6' };
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK)).status, 204);
+  const butce = butceSatiri(env.DB, OTURUM_BUTCE);
+  const fazla = await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, ARALIK);
+  assert.equal(fazla.status, 429);
+  assert.equal(fazla.headers.get('Retry-After'), '3600');
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), butce);
+  // Ertesi UTC gününde kota yenilenir.
+  assert.equal((await handle(oturumIstek(OTURUM, OTURUM_DURUM), env, OCAK)).status, 204);
 });

@@ -375,34 +375,53 @@ export default {
 // bloğun dışında yalnızca üç kanca vardır: handle() başındaki `oturumYonlendir`, `scheduled` içindeki
 // `oturumZamanlandi` ve wrangler.jsonc'taki ratelimits/cron/vars satırları. KOVA_BAGLAMA'ya dokunulmaz.
 //
-// GİZLİLİK İSTİSNASI: dosya başındaki "kimlik saklanmaz" kuralının tek istisnası aşağıdaki günlük "yeni oturum"
-// sayacıdır (ayrıntı aşağıda: yalnız tuzlu IP özeti, o günün bütçe satırında, ertesi gün silinir).
+// GİZLİLİK İSTİSNASI: dosya başındaki "kimlik saklanmaz" kuralının tek istisnası bu bloktaki IP özetleridir:
+// IP yalnız SHA-256(IP_TUZU|gün|IP)'nin ilk 16 hex'i olarak, o günün bütçe satırında tutulur; dakikalık cron
+// ile ertesi gün silinir. Ham IP hiçbir yerde saklanmaz.
 // Bağlamalar: SINIR_OTURUM_OKU (IP başına okuma), SINIR_OTURUM_YAZ (IP başına yazma),
 // SINIR_OTURUM_KIMLIK (oturum başına yazma; anahtar oturum kimliği). Hız sınırı periyotları 60 sn'dir.
 //
-// Yazım bütçesi (D1 "satır yazımı" birimi; ücretsiz plan günde 100 bin satır, sayaç bütçesi 60 bin,
-// oturum bütçesi 30 bin => en kötü toplam 90 bin). Bir birim = bir yazılan satır:
-//   * yetkili yayın: oturum satırı (indeks dahil 2) + bütçe satırı (1)   = MALIYET_YAYIN 3
-//   * konuk okumasının "dinleyen" işareti (en çok 10 sn'de bir): okuma + bütçe satırı = MALIYET_OKUMA 2
-//   * yeni oturum: yayın maliyeti + IP/gün sayacı satırı (1)             = MALIYET_YENI 4
-// İstemci (Flowy) dinleyen yokken en çok dakikada bir nabız yollar (180 birim/ev sahibi-saat); dinleyen
-// varken değişiklikte ve en çok 15 sn'de bir (720 birim/saat) + konuğun işareti (720 birim/saat):
-//   günlük bütçe 30000 ~= 100 ev sahibi-saati nabızla (18000) + ~8 saat birlikte dinleme (11500).
-// Bütçe dolarsa yeni oturum ve yayınlar 503 alır (istemci party'yi kaldırır); okumalar sürer.
-// Sıra: IP sınırı -> doğrulama -> yetki (kayıtlı anahtar SHA-256 özeti) -> oturum sınırı -> bütçe.
+// YETKİ MODELİ: Oturum kimliği (party.id) Discord Zengin Varlık'ta herkese açıktır; tek başına hiçbir şey
+// yetkilendirmez. Yazma (POST) ev sahibinin yazma anahtarını (SHA-256 özeti saklanır) ister. Dinleyen
+// işareti yalnız KONUK ANAHTARI (`konuk`, yalnız Discord davet gizli sırrında taşınır; saklanan değer özeti)
+// ile okuyan istek tarafından yazılır. Anahtarsız GET yalnız durumu döner, hiçbir şey yazmaz.
+//
+// YAŞAM SÜRESİ: Bir oturum en çok OTURUM_OMUR (6 sa) yaşar; TTL'si her yayında uzar ama `bitis` oluşturulma
+// anındaki `acilis + OTURUM_OMUR` değerini geçemez. Ev sahibi süre dolunca yeni kimlikle yeniden kurar.
+//
+// YAZIM BÜTÇESİ (D1 "satır yazımı" birimi; ücretsiz plan günde 100 bin satır; sayaç bütçesi 60 bin, oturum
+// bütçesi 30 bin => en kötü toplam 90 bin). Birim = bir yazılan satır (indeks ve bütçe satırı dahil):
+//   * yetkili yayın: oturum satırı (indeks dahil 2) + küresel bütçe satırı (1)  = MALIYET_YAYIN 3
+//   * konuk işareti (en çok 10 sn'de bir): okuma + küresel bütçe satırı          = MALIYET_OKUMA 2
+//   * yeni oturum: yayın maliyeti (4) + IP/gün oturum sayacı (1)                 = MALIYET_YENI 4
+// Bağlama başına günlük kotalar (aşılırsa 429, küresel bütçeye dokunulmaz):
+//   * OTURUM_GUNLUK_YAZMA = 18000 birim / oturum / gün (oturum satırındaki gun + gun_yazim sütunları).
+//     Bir oturum 6 saat yaşar ve yazma hızı SINIR_OTURUM_KIMLIK ile 12/dk'dır: ömrü boyunca en çok
+//     12 * 360 * 3 = 12960 birim yazar; kota bir oturumu ancak olağan dışı bir taşmada keser (yedek sınır).
+//   * OTURUM_IP_GUNLUK_YAZIM = 3000 birim / IP / gün (ipyaz:<özet> bütçe satırı). Okuma ve yazma buna
+//     dahildir. Bu kota tek IP'nin küresel bütçenin %10'undan fazlasını harcamasını engeller: küresel
+//     30000 bütçeyi tüketmek için en az 10 IP'nin her birinin kotasını doldurması gerekir. Meşru
+//     kullanım: 3000 birim ~ 4 saat etkin dinleme (720/sa) ya da ~16 saat boşta nabız (180/sa). Paylaşılan
+//     IP'lerde (CGNAT) bu sınır ilk önce dolabilir; `OTURUM_IP_GUNLUK_YAZIM` ile ayarlanır.
+//   * OTURUM_YENI_IP_GUNLUK = 20 yeni oturum / IP / gün (yeniip:<özet>).
+// Küresel bütçe harcamadan önce salt okunur kontrol edilir (dolu ise 503, kota harcanmaz); ardından
+// bağlama kotaları, en sonda küresel bütçe koşullu artışla alınır. Biri dolarsa önceki harcamalar geri
+// alınır. Okuma işareti: koşullu UPDATE ... WHERE okuma <= ? yalnız 1 satır etkilediğinde harcar.
+// Sıra: IP sınırı -> doğrulama -> yetki (kayıtlı anahtar SHA-256 özeti) -> oturum sınırı -> kota -> bütçe.
 // Yanlış anahtar bütçe harcamaz (403); anahtarsız istek (401) D1'e hiç dokunmaz.
-// Yeni oturum kimliği IP başına günde en çok OTURUM_YENI_IP_GUNLUK kez açılabilir. IP yalnızca
-// SHA-256(IP_TUZU|gün|IP) özetinin ilk 16 hex'i olarak, o günün bütçe satırında tutulur ve dakikalık
-// cron ile ertesi gün silinir. Üretimde `wrangler secret put IP_TUZU` ile rastgele bir tuz verin;
-// tuzsuz özet kaba kuvvetle çözülebilir.
+// IP_TUZU yoksa ve YEREL_GELISTIRME '1' değilse oturum uçları 503 döner (kapalı başarısızlık).
 const OTURUM_KOVA_BAGLAMA = {
   oturumOku: 'SINIR_OTURUM_OKU', oturumYaz: 'SINIR_OTURUM_YAZ', oturumKimlik: 'SINIR_OTURUM_KIMLIK',
 };
 const OTURUM_ID = /^[a-f0-9]{32}$/;
 const OTURUM_TTL = 120_000;
+/** Oluşturulmasından itibaren bir oturumun en uzun ömrü (TTL'den bağımsız). */
+export const OTURUM_OMUR = 6 * 3_600_000;
 const OTURUM_GOVDE = 384;
 export const OTURUM_YAZIM_BUTCESI = 30000;
 export const OTURUM_YENI_IP_GUNLUK = 20;
+export const OTURUM_IP_GUNLUK_YAZIM = 3000;
+export const OTURUM_GUNLUK_YAZMA = 18000;
 export const MALIYET_YAYIN = 3;
 export const MALIYET_OKUMA = 2;
 export const MALIYET_YENI = 4;
@@ -468,11 +487,47 @@ const sinirYaniti = (sinir) => sinir === 'asildi'
   ? yanit(429, { hata: 'Çok fazla istek' }, { 'Retry-After': '60', ...OTURUM_BASLIK })
   : yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60', ...OTURUM_BASLIK });
 
-/** Oturum bütçesinden (ya da `kova` anahtarlı sayaçtan) `maliyet` birim harcar; dolduysa false. */
-async function oturumButcesi(env, simdi, maliyet, kova = 'oturum', limit = sayi(env.OTURUM_YAZIM_BUTCESI, OTURUM_YAZIM_BUTCESI)) {
+const gunAnahtari = (kova, gun) => `${kova}:${gun}`;
+
+/** Bağlama başına IP özeti (tuzlu, kısaltılmış). Ham IP döndürülmez. */
+async function ipOzeti(env, simdi, request) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'bilinmiyor';
+  return (await ozet(`${env.IP_TUZU ?? ''}|${gunBul(new Date(simdi))}|${ip}`)).slice(0, 16);
+}
+
+/**
+ * Kalemleri sırayla harcar: önce bağlama kotaları (IP, yeni IP), en sonda küresel bütçe. Küresel bütçe
+ * başta salt okunur denetlenir (doluysa hiçbir kota harcanmaz). Biri dolarsa önceki harcamalar geri
+ * alınır. Dönüş: null (tamam), 'oturum' (küresel bütçe dolu) ya da dolan kotanın kova adı.
+ */
+async function harcaSirali(env, simdi, kalemler) {
   const gun = gunBul(new Date(simdi));
-  const { meta } = await env.DB.prepare(HARCA).bind(`${kova}:${gun}`, maliyet, limit, gun).run();
-  return meta.changes > 0;
+  const kuresel = kalemler[kalemler.length - 1];
+  const dolu = await env.DB.prepare('SELECT adet FROM butce WHERE anahtar = ?1')
+    .bind(gunAnahtari(kuresel.kova, gun)).first();
+  if (Number(dolu?.adet ?? 0) + kuresel.maliyet > kuresel.limit) return kuresel.kova;
+  const alinan = [];
+  for (const k of kalemler) {
+    const { meta } = await env.DB.prepare(HARCA)
+      .bind(gunAnahtari(k.kova, gun), k.maliyet, k.limit, gun).run();
+    if (meta.changes === 0) {
+      for (const a of alinan) {
+        await env.DB.prepare('UPDATE butce SET adet = adet - ?2 WHERE anahtar = ?1')
+          .bind(gunAnahtari(a.kova, gun), a.maliyet).run();
+      }
+      return k.kova;
+    }
+    alinan.push(k);
+  }
+  return null;
+}
+
+/** Dolan kovaya göre yanıt: küresel bütçe kapasite (503), bağlama kotası 429. */
+function kotaYaniti(dolan) {
+  if (dolan === 'oturum') return yanit(503, { hata: 'kapasite' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
+  const yeni = dolan.startsWith('yeniip:');
+  return yanit(429, { hata: yeni ? 'Bugünlük yeni oturum sınırına ulaşıldı' : 'Bugünlük yazma sınırına ulaşıldı' },
+    { 'Retry-After': '3600', ...OTURUM_BASLIK });
 }
 
 /** /ac ve /v1/oturum isteklerini işler; başka bir yol için null döner (handle devam eder). */
@@ -486,6 +541,10 @@ export async function oturumYonlendir(request, env, url, simdi) {
   if (!eslesme) return null;
   const [, id, dinleyen] = eslesme;
   if (!OTURUM_ID.test(id)) return yanit(400, { hata: 'Geçersiz oturum kimliği' }, OTURUM_BASLIK);
+  // Kapalı başarısızlık: IP özeti için tuz gerekir; tuzsuz üretimde oturum uçları hiç çalışmaz.
+  if (!env.IP_TUZU && env.YEREL_GELISTIRME !== '1') {
+    return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, { 'Retry-After': '60', ...OTURUM_BASLIK });
+  }
   const yazma = !dinleyen && request.method === 'POST';
   if (request.method !== 'GET' && !yazma) {
     return yanit(405, { hata: 'Yöntem desteklenmiyor' }, { Allow: dinleyen ? 'GET' : 'GET, POST', ...OTURUM_BASLIK });
@@ -497,26 +556,50 @@ export async function oturumYonlendir(request, env, url, simdi) {
   const zaman = simdi.getTime();
   try {
     if (yazma) return await oturumYaz(request, id, env, zaman);
-    return dinleyen ? await oturumDinleyen(id, env, zaman) : await oturumOku(id, env, zaman);
+    return dinleyen ? await oturumDinleyen(id, env, zaman) : await oturumOku(request, id, env, zaman);
   } catch {
     return yanit(500, { hata: 'Sunucu hatası' }, OTURUM_BASLIK);
   }
 }
 
-async function oturumOku(id, env, simdi) {
+/**
+ * Durum okuma. Yetkisiz GET yalnız durumu döner (yazmaz). `Authorization: Bearer <konuk anahtarı>` ile
+ * gelen istek konuk sayılır: ev sahibine "dinleyen var" işareti en çok 10 sn'de bir yazılır ve kotadan düşer.
+ */
+async function oturumOku(request, id, env, simdi) {
   const satir = await env.DB.prepare(
-    'SELECT sarki AS track, konum AS position, caliyor AS playing, zaman AS timestamp, okuma ' +
+    'SELECT sarki AS track, konum AS position, caliyor AS playing, zaman AS timestamp, okuma, konuk ' +
     'FROM dinleme_oturumu WHERE id = ?1 AND bitis > ?2 AND sarki IS NOT NULL',
   ).bind(id, simdi).first();
   if (!satir) return yanit(404, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
-  // Ev sahibi "dinleyen var" bilgisini bu işaretten öğrenir. Yazma seyrektir (en çok 10 sn'de bir) ve
-  // bütçeden düşer; bütçe doluysa işaret atlanır, konuk yine de okur.
-  if (simdi - satir.okuma >= OKUMA_ARALIK && await oturumButcesi(env, simdi, MALIYET_OKUMA)) {
-    await env.DB.prepare('UPDATE dinleme_oturumu SET okuma = ?2 WHERE id = ?1 AND bitis > ?2')
-      .bind(id, simdi).run();
+  const { okuma, konuk, ...govde } = satir;
+  if (request.headers.has('Authorization')) {
+    const yetki = /^Bearer ([a-f0-9]{32})$/.exec(request.headers.get('Authorization') ?? '');
+    if (!yetki) return yanit(401, { hata: 'Konuk anahtarı geçersiz' }, OTURUM_BASLIK);
+    if ((await ozet(yetki[1])) !== konuk) return yanit(403, { hata: 'Oturum okunamadı' }, OTURUM_BASLIK);
+    await konukIsaretle(request, id, env, simdi, okuma);
   }
-  const { okuma: _okuma, ...govde } = satir;
   return yanit(200, { ...govde, playing: Boolean(govde.playing), now: simdi }, OTURUM_BASLIK);
+}
+
+/**
+ * Konuk işaretinin koşullu yazımı: yalnız 1 satır etkilenirse (eşzamanlı okumalar tek yazar) IP ve küresel
+ * bütçeden harcanır; bütçe doluysa eski değer geri yazılır.
+ */
+async function konukIsaretle(request, id, env, simdi, eskiOkuma) {
+  const { meta } = await env.DB.prepare(
+    'UPDATE dinleme_oturumu SET okuma = ?2 WHERE id = ?1 AND bitis > ?2 AND okuma <= ?3',
+  ).bind(id, simdi, simdi - OKUMA_ARALIK).run();
+  if (meta.changes !== 1) return;
+  const ip = await ipOzeti(env, simdi, request);
+  const dolan = await harcaSirali(env, simdi, [
+    { kova: `ipyaz:${ip}`, maliyet: MALIYET_OKUMA, limit: sayi(env.OTURUM_IP_GUNLUK_YAZIM, OTURUM_IP_GUNLUK_YAZIM) },
+    { kova: 'oturum', maliyet: MALIYET_OKUMA, limit: sayi(env.OTURUM_YAZIM_BUTCESI, OTURUM_YAZIM_BUTCESI) },
+  ]);
+  if (dolan) {
+    await env.DB.prepare('UPDATE dinleme_oturumu SET okuma = ?2 WHERE id = ?1 AND okuma = ?3')
+      .bind(id, eskiOkuma, simdi).run();
+  }
 }
 
 /** Ev sahibinin yoklaması: yalnız okuma, bütçe harcamaz. */
@@ -539,62 +622,87 @@ async function oturumYaz(request, id, env, simdi) {
   } catch {
     return yanit(400, { hata: 'Geçersiz JSON' }, OTURUM_BASLIK);
   }
-  const bitir = veri?.end === true && Object.keys(veri).length === 1;
+  const anahtarlar = veri && typeof veri === 'object' ? Object.keys(veri) : [];
+  const bitir = veri?.end === true && anahtarlar.length === 1;
+  // `konuk` yalnız yeni oturum oluştururken zorunludur; sonraki yayınlarda yok sayılır.
+  const konukGecerli = veri?.konuk === undefined || (typeof veri.konuk === 'string' && OTURUM_ID.test(veri.konuk));
+  const durumAlanlari = anahtarlar.filter((k) => k !== 'konuk').length;
   if (!bitir && (!sarkiKimligi(veri?.track) || !Number.isSafeInteger(veri.position) ||
     veri.position < 0 || veri.position > AZAMI_KONUM || typeof veri.playing !== 'boolean' ||
-    !Number.isSafeInteger(veri.timestamp) || veri.timestamp <= 0 || Object.keys(veri).length !== 4)) {
+    !Number.isSafeInteger(veri.timestamp) || veri.timestamp <= 0 || durumAlanlari !== 4 || !konukGecerli)) {
     return yanit(400, { hata: 'Geçersiz oturum durumu' }, OTURUM_BASLIK);
   }
   // Kalıcı oturum anahtarı olarak yalnızca özeti saklanır.
   const anahtar = await ozet(yetki[1]);
   const satir = await env.DB.prepare(
-    'SELECT anahtar, bitis, okuma, sarki FROM dinleme_oturumu WHERE id = ?1',
+    'SELECT anahtar, bitis, okuma, sarki, gun, gun_yazim FROM dinleme_oturumu WHERE id = ?1',
   ).bind(id).first();
   // 1) Yetki: yanlış anahtar ya da süresi dolmuş satır 403 alır, bütçe ve oturum sınırı harcanmaz.
   if (satir && (satir.anahtar !== anahtar || satir.bitis <= simdi || (satir.sarki === null && !bitir))) {
     return yanit(403, { hata: 'Oturum yazılamadı' }, OTURUM_BASLIK);
   }
-  if (!satir && bitir) return yanit(403, { hata: 'Oturum yazılamadı' }, OTURUM_BASLIK);
+  if (!satir && (bitir || !konukGecerli || veri.konuk === undefined)) {
+    return yanit(bitir ? 403 : 400, { hata: bitir ? 'Oturum yazılamadı' : 'Konuk anahtarı gerekli' }, OTURUM_BASLIK);
+  }
   // 2) Oturum başına hız sınırı (yetkili isteklere; kimlik herkese açık olduğundan yetkisizler sayılmaz).
   const kimlikSiniri = await oturumSiniri(env, request, 'oturumKimlik', id);
   if (kimlikSiniri !== 'tamam') return sinirYaniti(kimlikSiniri);
+  // 3) Bitirme: idempotent. Zaten bitmişse yazmaz; ilk bitirme yazımı kotadan ve bütçeden düşer.
   if (bitir) {
+    if (satir.sarki === null) return yanit(204, null, OTURUM_BASLIK);
+    const dolan = await harcaSirali(env, simdi, [
+      { kova: `ipyaz:${await ipOzeti(env, simdi, request)}`, maliyet: MALIYET_YAYIN, limit: sayi(env.OTURUM_IP_GUNLUK_YAZIM, OTURUM_IP_GUNLUK_YAZIM) },
+      { kova: 'oturum', maliyet: MALIYET_YAYIN, limit: sayi(env.OTURUM_YAZIM_BUTCESI, OTURUM_YAZIM_BUTCESI) },
+    ]);
+    if (dolan) return kotaYaniti(dolan);
     const { meta } = await env.DB.prepare(
       'UPDATE dinleme_oturumu SET sarki = NULL, konum = 0, caliyor = 0 ' +
-      'WHERE id = ?1 AND anahtar = ?2 AND bitis > ?3',
+      'WHERE id = ?1 AND anahtar = ?2 AND bitis > ?3 AND sarki IS NOT NULL',
     ).bind(id, anahtar, simdi).run();
     return meta.changes > 0 ? yanit(204, null, OTURUM_BASLIK)
       : yanit(403, { hata: 'Oturum yazılamadı' }, OTURUM_BASLIK);
   }
-  // 3) Bütçe. Yeni oturum önce IP başına günlük sınırdan geçer.
-  if (!satir) {
-    const gun = gunBul(new Date(simdi));
-    const ip = request.headers.get('CF-Connecting-IP') || 'bilinmiyor';
-    const ipOzeti = (await ozet(`${env.IP_TUZU ?? ''}|${gun}|${ip}`)).slice(0, 16);
-    if (!(await oturumButcesi(env, simdi, 1, `yeniip:${ipOzeti}`, sayi(env.OTURUM_YENI_IP_GUNLUK, OTURUM_YENI_IP_GUNLUK)))) {
-      return yanit(429, { hata: 'Bugünlük yeni oturum sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
-    }
+  // 4) Kotalar ve bütçe. Yeni oturum önce IP başına günlük sınırdan geçer.
+  const gun = gunBul(new Date(simdi));
+  const yeni = !satir;
+  const maliyet = yeni ? MALIYET_YENI : MALIYET_YAYIN;
+  const oturumGunu = satir && satir.gun === gun ? Number(satir.gun_yazim) : 0;
+  if (oturumGunu + maliyet > sayi(env.OTURUM_GUNLUK_YAZMA, OTURUM_GUNLUK_YAZMA)) {
+    return yanit(429, { hata: 'Oturum günlük yazma sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
   }
-  if (!(await oturumButcesi(env, simdi, satir ? MALIYET_YAYIN : MALIYET_YENI))) return kapasite();
+  const ip = await ipOzeti(env, simdi, request);
+  const kalemler = [];
+  if (yeni) {
+    kalemler.push({ kova: `yeniip:${ip}`, maliyet: 1, limit: sayi(env.OTURUM_YENI_IP_GUNLUK, OTURUM_YENI_IP_GUNLUK) });
+  }
+  kalemler.push({ kova: `ipyaz:${ip}`, maliyet, limit: sayi(env.OTURUM_IP_GUNLUK_YAZIM, OTURUM_IP_GUNLUK_YAZIM) });
+  kalemler.push({ kova: 'oturum', maliyet, limit: sayi(env.OTURUM_YAZIM_BUTCESI, OTURUM_YAZIM_BUTCESI) });
+  const dolan = await harcaSirali(env, simdi, kalemler);
+  if (dolan) return kotaYaniti(dolan);
+  const konuk = yeni ? await ozet(veri.konuk) : '';
   const { meta } = await env.DB.prepare(
-    'INSERT INTO dinleme_oturumu (id, anahtar, sarki, konum, caliyor, zaman, bitis, okuma) ' +
-    'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0) ON CONFLICT(id) DO UPDATE SET ' +
+    'INSERT INTO dinleme_oturumu (id, anahtar, sarki, konum, caliyor, zaman, bitis, okuma, konuk, acilis, gun, gun_yazim) ' +
+    'VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?6, ?9, ?10) ON CONFLICT(id) DO UPDATE SET ' +
     'sarki = excluded.sarki, konum = excluded.konum, caliyor = excluded.caliyor, ' +
-    'zaman = excluded.zaman, bitis = excluded.bitis ' +
+    'zaman = excluded.zaman, bitis = MIN(excluded.bitis, dinleme_oturumu.acilis + ?11), ' +
+    'gun_yazim = CASE WHEN dinleme_oturumu.gun = excluded.gun THEN dinleme_oturumu.gun_yazim + ?10 ELSE ?10 END, ' +
+    'gun = excluded.gun ' +
     'WHERE anahtar = excluded.anahtar AND sarki IS NOT NULL AND bitis > excluded.zaman',
-  ).bind(id, anahtar, veri.track, veri.position, Number(veri.playing), simdi, simdi + OTURUM_TTL).run();
+  ).bind(id, anahtar, veri.track, veri.position, Number(veri.playing), simdi, simdi + OTURUM_TTL, konuk, gun, maliyet, OTURUM_OMUR).run();
   if (meta.changes === 0) return yanit(403, { hata: 'Oturum yazılamadı' }, OTURUM_BASLIK);
   const dinleyen = satir ? simdi - satir.okuma < DINLEYEN_PENCERE : false;
   return yanit(204, null, { ...OTURUM_BASLIK, 'X-Dinleyen': dinleyen ? '1' : '0' });
 }
 
-/** Dakikalık cron: biten oturumları ve dünün IP sayaçlarını siler. Dakikalık cron ise true döner. */
+/** Dakikalık cron: biten oturumları ve dünün IP/kota sayaçlarını siler. Dakikalık cron ise true döner. */
 export async function oturumZamanlandi(olay, env) {
   if (olay.cron !== '* * * * *') return false;
+  const gun = gunBul(new Date(olay.scheduledTime));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM dinleme_oturumu WHERE bitis <= ?1').bind(olay.scheduledTime),
-    env.DB.prepare("DELETE FROM butce WHERE anahtar LIKE 'yeniip:%' AND gun < ?1")
-      .bind(gunBul(new Date(olay.scheduledTime))),
+    env.DB.prepare(
+      "DELETE FROM butce WHERE (anahtar LIKE 'yeniip:%' OR anahtar LIKE 'ipyaz:%') AND gun < ?1",
+    ).bind(gun),
   ]);
   return true;
 }

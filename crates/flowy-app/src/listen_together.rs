@@ -41,6 +41,12 @@ const ACTIVE_SAMPLE_AGE: Duration = Duration::from_secs(40);
 const FRESH_SAMPLE_AGE: Duration = Duration::from_secs(20);
 /// Katılma daveti, ayarlar henüz yüklenmediği için izinsiz görünüyorsa bu kadar beklenir.
 const INVITE_HOLD: Duration = Duration::from_secs(10);
+/// Yayın hatasından (ağ, 5xx) sonra ev sahibinin en erken yeniden deneyeceği an (sıkı döngü olmasın).
+const PUBLISH_RETRY: Duration = Duration::from_secs(5);
+/// Hız sınırında (429) bekleme: Retry-After bu aralığa sıkıştırılır; oturum TTL'si 120 sn.
+const PUBLISH_RETRY_MAX: Duration = Duration::from_secs(60);
+/// Discord gizli sırrı (join secret) en çok bu kadar karakter olabilir.
+const SECRET_MAX: usize = 128;
 const MAX_POSITION: u64 = 86_400_000;
 const DRIFT_MS: u64 = 2_000;
 /// Konuğun şarkıyı yüklemesi için her denemeden sonra beklenen süreler; en çok 3 deneme.
@@ -118,20 +124,39 @@ fn display_name(name: &str) -> String {
         .to_owned()
 }
 
+/// Discord davet sırrı: `<oturum>.<konuk anahtarı>.<ad>`. Oturum kimliği herkese açıktır (Zengin
+/// Varlık); konuk anahtarı yalnız davet sırrında taşındığı için dinleyen işaretini ancak Katıl'a basan
+/// konuk yazabilir. Ad son alandır ve boş olabilir.
+fn join_secret(id: &str, guest: &str, name: &str) -> String {
+    let head = format!("{id}.{guest}.");
+    let room = SECRET_MAX - head.len();
+    let mut nick = display_name(name);
+    while nick.len() > room {
+        nick.pop();
+    }
+    format!("{head}{nick}")
+}
+
 #[derive(Clone)]
 struct Invite {
     id: String,
+    guest: String,
     friend: String,
 }
 
 impl Invite {
     fn parse(secret: &str) -> Option<Self> {
-        let (id, friend) = secret.split_once('.')?;
-        if secret.len() > 128 || !valid_session(id) {
+        if secret.len() > SECRET_MAX {
+            return None;
+        }
+        let (id, rest) = secret.split_once('.')?;
+        let (guest, friend) = rest.split_once('.')?;
+        if !valid_session(id) || !valid_session(guest) {
             return None;
         }
         Some(Self {
             id: id.into(),
+            guest: guest.into(),
             friend: display_name(friend),
         })
     }
@@ -148,7 +173,14 @@ impl Invite {
 struct Host {
     id: String,
     token: String,
+    /// Konuğun "dinleyen" işaretini yazmak için davet sırrında taşınan anahtar.
+    guest: String,
+    /// Son BAŞARILI yayın (sunucu kabul etti). Başarısız ya da uçuştaki yayın burada yer almaz.
     last: Option<(Snapshot, Instant)>,
+    /// Uçuştaki yayının durumu ve anı; yanıt 204 ise `last` olur.
+    sent: Option<(Snapshot, Instant)>,
+    /// Bu ana kadar yeniden yayın yok (hata ya da 429 geri çekilmesi).
+    retry_at: Option<Instant>,
     in_flight: bool,
     party: Option<Party>,
     /// Sunucu, son yazmada son ~30 sn içinde bir konuğun okuduğunu bildirdi.
@@ -164,7 +196,10 @@ impl Host {
         Some(Self {
             id: random_id()?,
             token: random_id()?,
+            guest: random_id()?,
             last: None,
+            sent: None,
+            retry_at: None,
             in_flight: false,
             party: None,
             listeners: false,
@@ -177,7 +212,7 @@ impl Host {
     /// Yayın zamanı mı? Dinleyen yokken yalnız ilk yayın (oturumu ve "Katıl"ı kurar) ve en çok
     /// dakikada bir nabız; dinleyen varken değişiklikte ya da `LISTENER_PUBLISH` aralığında.
     fn publish_due(&self, state: &Snapshot, now: Instant) -> bool {
-        if self.in_flight {
+        if self.in_flight || self.retry_at.is_some_and(|at| now < at) {
             return false;
         }
         let Some((old, at)) = &self.last else {
@@ -236,18 +271,31 @@ impl LoadRetry {
                 ..Self::default()
             };
         }
-        if let Some(last) = self.last {
-            let wait = LOAD_WAITS[self.attempts - 1];
-            if now.saturating_duration_since(last) < wait {
-                return LoadStep::Wait;
+        match self.last {
+            // Çözümleme sürüyor ya da PlayTrackAt henüz gönderilmedi: bekle.
+            None if self.attempts > 0 => LoadStep::Wait,
+            None => {
+                self.attempts += 1;
+                LoadStep::Load
             }
-            if self.attempts >= LOAD_WAITS.len() {
-                return LoadStep::GiveUp;
+            Some(last) => {
+                let wait = LOAD_WAITS[self.attempts.saturating_sub(1).min(LOAD_WAITS.len() - 1)];
+                if now.saturating_duration_since(last) < wait {
+                    return LoadStep::Wait;
+                }
+                if self.attempts >= LOAD_WAITS.len() {
+                    return LoadStep::GiveUp;
+                }
+                self.attempts += 1;
+                self.last = None;
+                LoadStep::Load
             }
         }
-        self.attempts += 1;
+    }
+
+    /// Bekleme, PlayTrackAt gönderildiği anda başlar (çözümleme süresi beklemeden yemez).
+    fn dispatched(&mut self, now: Instant) {
         self.last = Some(now);
-        LoadStep::Load
     }
 
     fn reset(&mut self) {
@@ -316,10 +364,18 @@ impl Guest {
     }
 }
 
+#[derive(Serialize)]
+struct PublishBody<'a> {
+    #[serde(flatten)]
+    playback: &'a Snapshot,
+    konuk: &'a str,
+}
+
 enum Request {
     Publish {
         id: String,
         token: String,
+        guest: String,
         playback: Snapshot,
     },
     End {
@@ -328,6 +384,7 @@ enum Request {
     },
     Read {
         id: String,
+        guest: String,
         revision: u64,
     },
     /// Ev sahibinin "dinleyen var mı" yoklaması (yalnız okuma).
@@ -342,6 +399,7 @@ enum Reply {
         id: String,
         status: Option<u16>,
         listeners: bool,
+        retry_after: Option<u64>,
     },
     Probed {
         id: String,
@@ -371,23 +429,34 @@ fn relay(requests: Receiver<Request>, replies: Sender<Reply>) {
             Request::Publish {
                 id,
                 token,
+                guest,
                 playback,
             } => {
                 let response = client.as_ref().and_then(|c| {
                     c.post(format!("{RELAY_ORIGIN}/v1/oturum/{id}"))
                         .bearer_auth(token)
-                        .json(&playback)
+                        .json(&PublishBody {
+                            playback: &playback,
+                            konuk: &guest,
+                        })
                         .send()
                         .ok()
                 });
                 let listeners = response
                     .as_ref()
                     .is_some_and(|r| r.headers().get("x-dinleyen").is_some_and(|v| v == "1"));
+                let retry_after = response.as_ref().and_then(|r| {
+                    r.headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                });
                 let status = response.map(|r| r.status().as_u16());
                 Reply::Published {
                     id,
                     status,
                     listeners,
+                    retry_after,
                 }
             }
             Request::Probe { id } => {
@@ -418,11 +487,19 @@ fn relay(requests: Receiver<Request>, replies: Sender<Reply>) {
                 }
                 continue;
             }
-            Request::Read { id, revision } => {
+            Request::Read {
+                id,
+                guest,
+                revision,
+            } => {
                 let start = Instant::now();
-                let response = client
-                    .as_ref()
-                    .and_then(|c| c.get(format!("{RELAY_ORIGIN}/v1/oturum/{id}")).send().ok());
+                // Konuk anahtarıyla okuma: sunucu bunu dinleyen işareti olarak sayar.
+                let response = client.as_ref().and_then(|c| {
+                    c.get(format!("{RELAY_ORIGIN}/v1/oturum/{id}"))
+                        .bearer_auth(guest)
+                        .send()
+                        .ok()
+                });
                 let result = match response {
                     Some(r) if r.status().as_u16() == 404 => ReadResult::Missing,
                     Some(r) if r.status().is_success() => {
@@ -496,25 +573,84 @@ struct Together {
     activate: fn(),
     /// Alınmış ama ayarlar yüklenmediği için henüz işlenmemiş davet ve alınma anı.
     pending_invite: Option<(Invite, Instant)>,
+    /// Ayarlar arayüze en az bir kez yüklendi (ayar okunamadan davet reddedilmez).
+    settings_loaded: bool,
+}
+
+/// Yayın yanıtının ev sahibi durumuna etkisi (saf: UI ve Discord'a dokunmaz).
+#[derive(Debug, PartialEq, Eq)]
+enum Published {
+    /// Sunucu kabul etti: oturum hazır.
+    Accepted,
+    /// Geçici hata ya da hız sınırı: `retry_at` ile yeniden denenir.
+    Retry,
+    /// Oturum yazılamaz (403): ev sahibi kapanır, yeniden kurulur.
+    Refused,
+}
+
+fn publish_retry_delay(retry_after: Option<u64>) -> Duration {
+    retry_after.map_or(PUBLISH_RETRY, |s| {
+        Duration::from_secs(s).clamp(PUBLISH_RETRY, PUBLISH_RETRY_MAX)
+    })
+}
+
+fn record_publish(
+    host: &mut Host,
+    status: Option<u16>,
+    listeners: bool,
+    retry_after: Option<u64>,
+    now: Instant,
+) -> Published {
+    host.in_flight = false;
+    let sent = host.sent.take();
+    match status {
+        Some(204) => {
+            // Son yayın yalnız sunucu kabul ettikten sonra sayılır; başarısız yazım ev sahibini
+            // "yayınlandı" saymaz, böylece TTL'nin dolmadan yeniden denemesi yapılır.
+            if let Some(at) = sent {
+                host.last = Some(at);
+            }
+            host.listeners = listeners;
+            host.retry_at = None;
+            Published::Accepted
+        }
+        Some(403) => Published::Refused,
+        Some(429) => {
+            host.retry_at = Some(now + publish_retry_delay(retry_after));
+            Published::Retry
+        }
+        _ => {
+            host.retry_at = Some(now + PUBLISH_RETRY);
+            Published::Retry
+        }
+    }
 }
 
 /// Bir davetin ne olacağı.
 #[derive(Debug, PartialEq, Eq)]
 enum InviteStep {
+    /// Birlikte dinleme kullanılabilir: davete katıl.
     Join,
-    /// Ayarlar henüz yüklenmemiş olabilir: bekle.
+    /// Ayarlar henüz yüklenmemiş olabilir: en çok `INVITE_HOLD` kadar bekle.
     Hold,
-    /// Ayarlar yüklü ve birlikte dinleme kapalı.
+    /// Ayarlar yüklü ve birlikte dinleme kullanılamıyor: hemen reddet, nedenini söyle.
     Refuse,
+    /// Davet bekleme süresini aştı: artık katılmaz (sonradan açılınca kendiliğinden katılmaz).
+    Stale,
 }
 
-fn invite_step(permitted: bool, waited: Duration) -> InviteStep {
+fn invite_step(loaded: bool, permitted: bool, waited: Duration) -> InviteStep {
     if permitted {
-        InviteStep::Join
-    } else if waited < INVITE_HOLD {
-        InviteStep::Hold
-    } else {
+        return if waited < INVITE_HOLD {
+            InviteStep::Join
+        } else {
+            InviteStep::Stale
+        };
+    }
+    if loaded || waited >= INVITE_HOLD {
         InviteStep::Refuse
+    } else {
+        InviteStep::Hold
     }
 }
 
@@ -524,7 +660,7 @@ impl Together {
             if let Some(i) = integrations {
                 i.set_discord_party(None);
             }
-            if host.last.is_some() {
+            if host.last.is_some() || host.in_flight {
                 let _ = self.requests.send(Request::End {
                     id: host.id,
                     token: host.token,
@@ -537,6 +673,18 @@ impl Together {
         self.guest = None;
         ui.global::<AppState>().set_listen_together("".into());
         self.next_host = Some(Instant::now() + RETRY_DELAY);
+    }
+
+    /// Davet reddedilirken gösterilen neden (birincil neden önce).
+    fn refusal(&self, ui: &AppWindow) -> &'static str {
+        let c = ui.global::<ConnectionsState>();
+        if !c.get_discord_on() || !c.get_discord_listen_together() {
+            "Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin."
+        } else if self.local.private || ui.global::<SettingsState>().get_private_session() {
+            "Gizli oturum açıkken birlikte dinleme kullanılamaz."
+        } else {
+            "Çevrimdışıyken birlikte dinleme kullanılamaz."
+        }
     }
 
     fn permitted(&self, ui: &AppWindow) -> bool {
@@ -555,18 +703,25 @@ impl Together {
             .and_then(|i| i.take_discord_join())
             .and_then(|s| Invite::parse(&s))
         {
-            // Katıl'a basan kullanıcı Flowy'nin açılmasını bekliyor: pencere (tepsideyse de) öne gelir.
-            (self.activate)();
             self.pending_invite = Some((invite, now));
         }
         let permitted = self.permitted(ui);
         let mut invite = None;
         if let Some((pending, since)) = self.pending_invite.take() {
-            match invite_step(permitted, now.saturating_duration_since(since)) {
-                InviteStep::Join => invite = Some(pending),
+            match invite_step(
+                self.settings_loaded,
+                permitted,
+                now.saturating_duration_since(since),
+            ) {
+                InviteStep::Join => {
+                    // Pencere yalnız davet kabul edilecekken öne gelir (birlikte dinleme kapalıyken değil).
+                    (self.activate)();
+                    invite = Some(pending);
+                }
                 InviteStep::Hold => self.pending_invite = Some((pending, since)),
-                InviteStep::Refuse => {
-                    toast("Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin.");
+                InviteStep::Refuse => toast(self.refusal(ui)),
+                InviteStep::Stale => {
+                    toast("Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas.");
                 }
             }
         }
@@ -601,6 +756,7 @@ impl Together {
                     .requests
                     .send(Request::Read {
                         id: guest.invite.id.clone(),
+                        guest: guest.invite.guest.clone(),
                         revision: guest.revision,
                     })
                     .is_ok();
@@ -633,10 +789,12 @@ impl Together {
                 .send(Request::Publish {
                     id: host.id.clone(),
                     token: host.token.clone(),
+                    guest: host.guest.clone(),
                     playback: state.clone(),
                 })
                 .is_ok();
-            host.last = Some((state, now));
+            // `last` yalnız başarılı yanıtta güncellenir (bkz. record_publish).
+            host.sent = Some((state, now));
             host.force = false;
         } else if host.probe_due(now) {
             host.probe_in_flight = self
@@ -671,35 +829,38 @@ impl Together {
                 id,
                 status,
                 listeners,
+                retry_after,
             } => {
                 let Some(host) = self.host.as_mut().filter(|h| h.id == id) else {
                     return;
                 };
-                host.in_flight = false;
-                if status == Some(204) {
-                    host.listeners = listeners;
-                }
-                if status == Some(403) {
-                    self.stop_host(integration);
-                    self.next_host = Some(now + RETRY_DELAY);
-                } else if status == Some(429) {
-                    // Geçici hız sınırı: oturum ve "Katıl" kalır, sonraki yayında yeniden denenir.
-                } else if status == Some(204)
-                    && host.party.is_none()
-                    && let Some(i) = integration
-                    && let Some(name) = i.discord_user()
-                {
-                    let party = Party {
-                        id: id.clone(),
-                        join: format!("{id}.{}", display_name(&name)),
-                    };
-                    host.party = Some(party.clone());
-                    i.set_discord_party(Some(party));
-                } else if status != Some(204)
-                    && host.party.take().is_some()
-                    && let Some(i) = integration
-                {
-                    i.set_discord_party(None);
+                match record_publish(host, status, listeners, retry_after, now) {
+                    Published::Accepted => {
+                        if host.party.is_none()
+                            && let Some(i) = integration
+                            && let Some(name) = i.discord_user()
+                        {
+                            let party = Party {
+                                id: id.clone(),
+                                join: join_secret(&id, &host.guest, &name),
+                            };
+                            host.party = Some(party.clone());
+                            i.set_discord_party(Some(party));
+                        }
+                    }
+                    Published::Refused => {
+                        self.stop_host(integration);
+                        self.next_host = Some(now + RETRY_DELAY);
+                    }
+                    Published::Retry => {
+                        // Hız sınırında (429) "Katıl" kalır; diğer hatalarda davet geri çekilir.
+                        if status != Some(429)
+                            && host.party.take().is_some()
+                            && let Some(i) = integration
+                        {
+                            i.set_discord_party(None);
+                        }
+                    }
                 }
             }
             Reply::State { revision, result } => {
@@ -818,7 +979,8 @@ fn resolve(revision: u64, id: &str, track: Option<Track>) {
         };
         guest.resolving = None;
         if !guest.current(revision, id) {
-            // Ev sahibi bu arada başka şarkıya geçti; sonuç bayat.
+            // Ev sahibi bu arada başka şarkıya geçti; sonuç bayat (yeniden denemenin sayacı sıfırlanır).
+            guest.retry.reset();
             return;
         }
         let Some(track) = track else {
@@ -835,6 +997,7 @@ fn resolve(revision: u64, id: &str, track: Option<Track>) {
         );
         guest.applied_sample = Some(*at);
         let playing = remote.playback.playing;
+        guest.retry.dispatched(Instant::now());
         with_shell(|sh| sh.send(AppCommand::PlayTrackAt { track, ms, playing }));
     });
 }
@@ -869,10 +1032,16 @@ pub fn install(ui: &AppWindow, activate: fn()) {
                 next_host: None,
                 activate,
                 pending_invite: None,
+                settings_loaded: false,
             },
         ));
     });
     ui.global::<AppState>().on_leave_listen_together(leave);
+}
+
+/// Ayarlar arayüze yüklendi (bkz. connections::reload): artık "ayar henüz yok" beklemesi gerekmez.
+pub(crate) fn settings_loaded() {
+    with_together(|_, state| state.settings_loaded = true);
 }
 
 pub fn leave() {
@@ -973,7 +1142,7 @@ mod tests {
         assert!(!host.publish_due(&playback(false), now + LISTENER_PUBLISH));
         host.in_flight = false;
 
-        let invite = Invite::parse(&format!("{}.Deniz", host.id)).unwrap();
+        let invite = Invite::parse(&format!("{}.{}.Deniz", host.id, host.guest)).unwrap();
         let mut guest = Guest::new(invite, 1, now);
         assert!(guest.poll_due(now));
         guest.in_flight = true;
@@ -1079,7 +1248,8 @@ mod tests {
     #[test]
     fn guest_accepts_a_heartbeat_old_sample_only_while_joining() {
         let now = Instant::now();
-        let invite = Invite::parse(&format!("{}.Deniz", "a".repeat(32))).unwrap();
+        let invite =
+            Invite::parse(&format!("{}.{}.Deniz", "a".repeat(32), "b".repeat(32))).unwrap();
         let mut guest = Guest::new(invite, 1, now);
         let sec = |s: u64| s * 1000;
         // Katılırken bir nabız (60 sn) eski örnek kabul edilir; 90 sn ve üstü edilmez.
@@ -1093,39 +1263,178 @@ mod tests {
         assert!(LISTENER_PUBLISH < ACTIVE_SAMPLE_AGE);
     }
 
+    /// Yükleme denemesi: `step` Load döndüğünde yerel çağrı gerçekleşir; `dispatched` PlayTrackAt anı.
+    fn load(retry: &mut LoadRetry, track: &str, at: Instant) -> LoadStep {
+        let step = retry.step(track, at);
+        if step == LoadStep::Load {
+            retry.dispatched(at);
+        }
+        step
+    }
+
     #[test]
     fn load_retries_wait_back_off_and_stop_after_three() {
         let t0 = Instant::now();
         let mut retry = LoadRetry::default();
         let at = |s: u64| t0 + Duration::from_secs(s);
-        assert_eq!(retry.step("aaaaaaaaaaa", at(0)), LoadStep::Load);
+        assert_eq!(load(&mut retry, "aaaaaaaaaaa", at(0)), LoadStep::Load);
         // Yükleme sürerken tekrar yüklenmez (eski hata: her 4 sn'de yeniden başlatıyordu).
         for s in [1, 4, 7] {
-            assert_eq!(retry.step("aaaaaaaaaaa", at(s)), LoadStep::Wait, "{s}");
+            assert_eq!(
+                load(&mut retry, "aaaaaaaaaaa", at(s)),
+                LoadStep::Wait,
+                "{s}"
+            );
         }
-        assert_eq!(retry.step("aaaaaaaaaaa", at(8)), LoadStep::Load);
-        assert_eq!(retry.step("aaaaaaaaaaa", at(8 + 14)), LoadStep::Wait);
-        assert_eq!(retry.step("aaaaaaaaaaa", at(8 + 15)), LoadStep::Load);
-        assert_eq!(retry.step("aaaaaaaaaaa", at(23 + 24)), LoadStep::Wait);
+        assert_eq!(load(&mut retry, "aaaaaaaaaaa", at(8)), LoadStep::Load);
+        assert_eq!(load(&mut retry, "aaaaaaaaaaa", at(8 + 14)), LoadStep::Wait);
+        assert_eq!(load(&mut retry, "aaaaaaaaaaa", at(8 + 15)), LoadStep::Load);
+        assert_eq!(load(&mut retry, "aaaaaaaaaaa", at(23 + 24)), LoadStep::Wait);
         // Üçüncü denemeden sonra son bekleme dolunca vazgeçilir; dördüncü deneme yok.
-        assert_eq!(retry.step("aaaaaaaaaaa", at(23 + 25)), LoadStep::GiveUp);
+        assert_eq!(
+            load(&mut retry, "aaaaaaaaaaa", at(23 + 25)),
+            LoadStep::GiveUp
+        );
         assert_eq!(retry.attempts, 3);
         // Ev sahibi başka şarkıya geçerse sayaç yeniden başlar; yüklenince sıfırlanır.
-        assert_eq!(retry.step("bbbbbbbbbbb", at(80)), LoadStep::Load);
+        assert_eq!(load(&mut retry, "bbbbbbbbbbb", at(80)), LoadStep::Load);
         assert_eq!(retry.attempts, 1);
         retry.reset();
-        assert_eq!(retry.step("bbbbbbbbbbb", at(81)), LoadStep::Load);
+        assert_eq!(load(&mut retry, "bbbbbbbbbbb", at(81)), LoadStep::Load);
+    }
+
+    #[test]
+    fn load_wait_starts_when_play_is_dispatched_not_when_resolution_starts() {
+        // Çözümleme 9 sn sürdü: bekleme PlayTrackAt anında başlamalı; 8 sn'lik ilk bekleme
+        // çözümleme süresinden yenmemeli.
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut retry = LoadRetry::default();
+        assert_eq!(retry.step("aaaaaaaaaaa", at(0)), LoadStep::Load);
+        // Çözümleme sürerken (PlayTrackAt yok) hiçbir yeni yükleme yok, süre dolsa bile.
+        assert_eq!(retry.step("aaaaaaaaaaa", at(20)), LoadStep::Wait);
+        retry.dispatched(at(9));
+        assert_eq!(retry.step("aaaaaaaaaaa", at(9 + 7)), LoadStep::Wait);
+        assert_eq!(retry.step("aaaaaaaaaaa", at(9 + 8)), LoadStep::Load);
+    }
+
+    #[test]
+    fn a_stale_resolution_cannot_push_attempts_past_the_wait_table() {
+        let t0 = Instant::now();
+        let mut retry = LoadRetry::default();
+        // Hiç yüklenmemiş durumdan dispatch çağrısı bile sayacı taşırmaz; tablo dışı indeks yok.
+        retry.dispatched(t0);
+        assert_eq!(
+            retry.step("aaaaaaaaaaa", t0 + Duration::from_secs(100)),
+            LoadStep::Load
+        );
+        for k in 1..=5 {
+            let at = t0 + Duration::from_secs(200 * k);
+            let _ = retry.step("aaaaaaaaaaa", at);
+            retry.dispatched(at);
+        }
+        assert!(retry.attempts <= LOAD_WAITS.len());
+        retry.reset();
+        assert_eq!(retry.step("aaaaaaaaaaa", t0), LoadStep::Load);
     }
 
     #[test]
     fn invite_is_held_while_settings_load_then_refused_with_a_message() {
-        assert_eq!(invite_step(true, Duration::ZERO), InviteStep::Join);
-        assert_eq!(invite_step(true, INVITE_HOLD * 2), InviteStep::Join);
-        assert_eq!(invite_step(false, Duration::ZERO), InviteStep::Hold);
+        // Ayarlar henüz yüklenmedi: en çok 10 sn beklenir.
+        assert_eq!(invite_step(false, false, Duration::ZERO), InviteStep::Hold);
         assert_eq!(
-            invite_step(false, INVITE_HOLD - Duration::from_millis(1)),
+            invite_step(false, false, INVITE_HOLD - Duration::from_millis(1)),
             InviteStep::Hold
         );
-        assert_eq!(invite_step(false, INVITE_HOLD), InviteStep::Refuse);
+        assert_eq!(invite_step(false, false, INVITE_HOLD), InviteStep::Refuse);
+        // Ayarlar yüklü ve birlikte dinleme kapalı: hemen reddedilir (10 sn beklenmez).
+        assert_eq!(invite_step(true, false, Duration::ZERO), InviteStep::Refuse);
+        // Ayarlar yüklenmeden izin gelirse katılır.
+        assert_eq!(
+            invite_step(false, true, Duration::from_secs(3)),
+            InviteStep::Join
+        );
+    }
+
+    #[test]
+    fn a_stale_invite_is_dropped_and_never_joins_later() {
+        // İzin, davetten 10 sn sonra gelse bile davet artık katılmaz.
+        assert_eq!(invite_step(true, true, Duration::ZERO), InviteStep::Join);
+        assert_eq!(invite_step(true, true, INVITE_HOLD), InviteStep::Stale);
+        assert_eq!(invite_step(false, true, INVITE_HOLD * 2), InviteStep::Stale);
+    }
+
+    #[test]
+    fn join_secret_carries_a_guest_key_and_fits_discord_limit() {
+        let id = "a".repeat(32);
+        let guest = "b".repeat(32);
+        // Çok uzun, çok baytlı bir ad bile 128 karakteri aşmaz ve karakter sınırında kesilir.
+        let secret = join_secret(&id, &guest, &"ç".repeat(40));
+        assert!(secret.len() <= SECRET_MAX, "{}", secret.len());
+        let invite = Invite::parse(&secret).unwrap();
+        assert_eq!(invite.id, id);
+        assert_eq!(invite.guest, guest);
+        // Eski biçim (yalnız oturum + ad) artık konuk anahtarı taşımadığı için reddedilir.
+        assert!(Invite::parse(&format!("{id}.Deniz")).is_none());
+        assert!(Invite::parse(&format!("{id}.{guest}.Deniz")).is_some());
+        assert!(Invite::parse(&format!("{id}.zz.Deniz")).is_none());
+    }
+
+    fn fresh_host() -> Host {
+        Host::new().unwrap()
+    }
+
+    #[test]
+    fn publish_after_429_backs_off_and_a_failed_write_never_counts_as_published() {
+        let t0 = Instant::now();
+        let mut host = fresh_host();
+        let song = playback(true);
+        assert!(host.publish_due(&song, t0));
+        // Yayın gönderildi ve 429 döndü: son başarılı yazım yok, ev sahibi yeniden deneyecek.
+        host.sent = Some((song.clone(), t0));
+        host.in_flight = true;
+        assert_eq!(
+            record_publish(&mut host, Some(429), false, Some(3600), t0),
+            Published::Retry
+        );
+        assert!(host.last.is_none(), "başarısız yazım yayın sayılmaz");
+        // Retry-After 3600 sn olsa bile geri çekilme en çok 60 sn (oturum 120 sn yaşar).
+        assert!(!host.publish_due(&song, t0 + Duration::from_secs(59)));
+        assert!(host.publish_due(&song, t0 + PUBLISH_RETRY_MAX));
+        // Geçici hatada (ağ, 5xx) geri çekilme 5 sn.
+        host.sent = Some((song.clone(), t0));
+        host.in_flight = true;
+        assert_eq!(
+            record_publish(&mut host, None, false, None, t0),
+            Published::Retry
+        );
+        assert!(!host.publish_due(&song, t0 + Duration::from_secs(4)));
+        assert!(host.publish_due(&song, t0 + PUBLISH_RETRY));
+        // Başarılı yanıt son yayını (gönderilen durum) kaydeder ve geri çekilmeyi temizler.
+        host.sent = Some((song.clone(), t0));
+        host.in_flight = true;
+        assert_eq!(
+            record_publish(&mut host, Some(204), true, None, t0),
+            Published::Accepted
+        );
+        assert!(host.last.is_some());
+        assert!(host.retry_at.is_none());
+        assert!(host.listeners);
+        assert_eq!(publish_retry_delay(Some(1)), PUBLISH_RETRY);
+        assert_eq!(publish_retry_delay(None), PUBLISH_RETRY);
+        assert_eq!(publish_retry_delay(Some(30)), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_refused_write_ends_the_host_and_a_403_is_not_retried_in_place() {
+        let t0 = Instant::now();
+        let mut host = fresh_host();
+        host.sent = Some((playback(true), t0));
+        host.in_flight = true;
+        assert_eq!(
+            record_publish(&mut host, Some(403), false, None, t0),
+            Published::Refused
+        );
+        assert!(host.last.is_none());
     }
 }

@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 use flowy_app::warn;
 use flowy_integrations::deep_link::{DeepLink, MAX_PROTOCOL_BYTES};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, WAIT_ABANDONED,
+    WAIT_OBJECT_0,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, ReleaseMutex,
     ResetEvent, SetEvent, WaitForSingleObject,
@@ -45,24 +48,30 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Kayıt defterine yazılacak (alt anahtar, değer adı, REG_SZ verisi) üçlüleri. `None` ad,
-/// anahtarın varsayılan değeridir.
-type RegEntry = (String, Option<&'static str>, String);
+/// anahtarın varsayılan değeridir. Veri UTF-16 ve NUL sonludur: yol, `encode_wide` ile birebir
+/// aktarılır (UTF-8'e çevrilirse bozuk yollar U+FFFD olurdu).
+type RegEntry = (String, Option<&'static str>, Vec<u16>);
 
-/// `"yol"` biçiminde tırnaklı yürütülebilir dosya yolu.
-fn quoted(exe: &std::path::Path) -> String {
-    format!("\"{}\"", exe.display())
+/// `"yol"` + `sonek` biçiminde, UTF-16 ve NUL sonlu bir değer.
+fn quoted_wide(exe: &std::path::Path, sonek: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut v: Vec<u16> = "\"".encode_utf16().collect();
+    v.extend(exe.as_os_str().encode_wide());
+    v.extend(format!("\"{sonek}").encode_utf16());
+    v.push(0);
+    v
 }
 
 /// `flowy://` protokolü: `Flowy.exe "%1"`.
 fn flowy_protocol_entries(exe: &std::path::Path) -> Vec<RegEntry> {
     let root = r"Software\Classes\flowy".to_string();
     vec![
-        (root.clone(), None, "URL:Flowy".into()),
-        (root.clone(), Some("URL Protocol"), String::new()),
+        (root.clone(), None, wide("URL:Flowy")),
+        (root.clone(), Some("URL Protocol"), wide("")),
         (
             format!(r"{root}\shell\open\command"),
             None,
-            format!("{} \"%1\"", quoted(exe)),
+            quoted_wide(exe, " \"%1\""),
         ),
     ]
 }
@@ -81,23 +90,56 @@ fn discord_launch_entries(app_id: &str, exe: &std::path::Path) -> Option<Vec<Reg
         (
             root.clone(),
             None,
-            format!("URL:Run game {app_id} protocol"),
+            wide(&format!("URL:Run game {app_id} protocol")),
         ),
-        (root.clone(), Some("URL Protocol"), String::new()),
+        (root.clone(), Some("URL Protocol"), wide("")),
+        (format!(r"{root}\DefaultIcon"), None, quoted_wide(exe, ",0")),
         (
-            format!(r"{root}\DefaultIcon"),
+            format!(r"{root}\shell\open\command"),
             None,
-            format!("{},0", quoted(exe)),
+            quoted_wide(exe, ""),
         ),
-        (format!(r"{root}\shell\open\command"), None, quoted(exe)),
     ])
+}
+
+/// Discord başlatma kaydı yalnız kurulu kopyadan yazılır (taşınabilir/çıkarılabilir kopya Discord'un
+/// kayıtlı başlatıcısını ele geçirmesin). Kurulu kopya: taşınabilirlik işaret dosyası yok.
+fn is_installed_copy(exe: &std::path::Path) -> bool {
+    !exe.with_file_name(flowy_update::PORTABLE_MARKER).is_file()
+}
+
+/// Discord kaydının ne yapılacağı (saf karar; kayıt defterine dokunmaz).
+#[derive(Debug, PartialEq, Eq)]
+struct DiscordLaunchPlan {
+    /// Yazılacak uygulama kimliği (yalnız etkinken).
+    register: Option<String>,
+    /// Silinecek kimlikler: kapatılınca geçerli kimlik, kimlik değişince eski kimlik.
+    unregister: Vec<String>,
+}
+
+fn discord_launch_plan(enabled: bool, app_id: &str, previous: Option<&str>) -> DiscordLaunchPlan {
+    let mut unregister = Vec::new();
+    if let Some(old) = previous.filter(|old| *old != app_id) {
+        unregister.push(old.to_string());
+    }
+    let register = if enabled {
+        Some(app_id.to_string())
+    } else {
+        unregister.push(app_id.to_string());
+        None
+    };
+    // Yalnız geçerli kimlikler silinir (anahtar yolu kimlikten türetilir).
+    unregister.retain(|id| flowy_integrations::valid_app_id(id));
+    DiscordLaunchPlan {
+        register,
+        unregister,
+    }
 }
 
 fn write_entries(entries: &[RegEntry]) -> windows::core::Result<()> {
     for (key, name, value) in entries {
         let key = wide(key);
         let name = name.map(wide);
-        let value = wide(value);
         // SAFETY: tüm adlar ve REG_SZ değerleri UTF-16, NUL sonlu ve çağrı boyunca geçerli.
         unsafe {
             RegSetKeyValueW(
@@ -122,13 +164,41 @@ pub(crate) fn register_portable_protocol() -> windows::core::Result<()> {
     write_entries(&flowy_protocol_entries(&exe))
 }
 
-/// Discord "Katıl" için başlatma komutunu geçerli kullanıcıya kaydeder (kurulu ve taşınabilir).
-pub(crate) fn register_discord_launch(app_id: &str) -> windows::core::Result<()> {
+/// Discord "Katıl" için başlatma komutunu geçerli kullanıcıya eşitler: etkinse yazar (yalnız kurulu
+/// kopya), kapalıysa ya da kimlik değiştiyse eski anahtarı siler.
+pub(crate) fn sync_discord_launch(
+    enabled: bool,
+    app_id: &str,
+    previous: Option<&str>,
+) -> windows::core::Result<()> {
     let exe = std::env::current_exe()?;
-    match discord_launch_entries(app_id, &exe) {
-        Some(entries) => write_entries(&entries),
-        None => Ok(()),
+    if !is_installed_copy(&exe) {
+        return Ok(());
     }
+    let plan = discord_launch_plan(enabled, app_id, previous);
+    for id in &plan.unregister {
+        unregister_discord_launch(id)?;
+    }
+    if let Some(id) = plan.register
+        && let Some(entries) = discord_launch_entries(&id, &exe)
+    {
+        write_entries(&entries)?;
+    }
+    Ok(())
+}
+
+/// `discord-<kimlik>` anahtar ağacını siler; anahtar yoksa başarılıdır.
+fn unregister_discord_launch(app_id: &str) -> windows::core::Result<()> {
+    if !flowy_integrations::valid_app_id(app_id) {
+        return Ok(());
+    }
+    let key = wide(&format!(r"Software\Classes\discord-{app_id}"));
+    // SAFETY: anahtar yolu NUL sonlu UTF-16 ve çağrı boyunca geçerli.
+    let code = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr())) };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    code.ok()
 }
 
 struct Mailbox {
@@ -485,23 +555,76 @@ mod tests {
     }
 
     #[test]
+    fn discord_plan_registers_only_when_enabled_and_drops_stale_ids() {
+        let id = "1581313092778852457";
+        let other = "987654321098765432";
+        assert_eq!(
+            discord_launch_plan(true, id, None),
+            DiscordLaunchPlan {
+                register: Some(id.into()),
+                unregister: vec![]
+            }
+        );
+        assert_eq!(
+            discord_launch_plan(false, id, None),
+            DiscordLaunchPlan {
+                register: None,
+                unregister: vec![id.into()]
+            }
+        );
+        // Kimlik değişti: eski kayıt silinir, yenisi yazılır.
+        assert_eq!(
+            discord_launch_plan(true, id, Some(other)),
+            DiscordLaunchPlan {
+                register: Some(id.into()),
+                unregister: vec![other.into()]
+            }
+        );
+        // Kimlik değişmedi: silinecek bir şey yok.
+        assert!(
+            discord_launch_plan(true, id, Some(id))
+                .unregister
+                .is_empty()
+        );
+        // Geçersiz kimlikler asla silinmez (anahtar yolu kimlikten türetilir).
+        assert!(
+            discord_launch_plan(true, id, Some(r"1\..\x"))
+                .unregister
+                .is_empty()
+        );
+        assert!(
+            discord_launch_plan(false, "abc", None)
+                .unregister
+                .is_empty()
+        );
+    }
+
+    /// UTF-16 değeri (NUL hariç) metne çevrilir: yalnız test karşılaştırması için.
+    fn text(v: &[u16]) -> String {
+        String::from_utf16_lossy(&v[..v.len() - 1])
+    }
+
+    #[test]
     fn protocol_entries_match_the_discord_launch_convention() {
         let exe = std::path::Path::new(r"C:\Program Files\Flowy\Flowy.exe");
         let flowy = flowy_protocol_entries(exe);
         assert_eq!(flowy[2].0, r"Software\Classes\flowy\shell\open\command");
-        assert_eq!(flowy[2].2, r#""C:\Program Files\Flowy\Flowy.exe" "%1""#);
+        assert_eq!(
+            text(&flowy[2].2),
+            r#""C:\Program Files\Flowy\Flowy.exe" "%1""#
+        );
 
         let id = "1581313092778852457";
         let d = discord_launch_entries(id, exe).unwrap();
         assert_eq!(d[0].0, format!(r"Software\Classes\discord-{id}"));
-        assert_eq!(d[0].2, format!("URL:Run game {id} protocol"));
+        assert_eq!(text(&d[0].2), format!("URL:Run game {id} protocol"));
         assert_eq!(d[1].1, Some("URL Protocol"));
         // Discord katılma bilgisini komut satırında vermez: argümansız komut.
         let command = d
             .iter()
             .find(|e| e.0.ends_with(r"shell\open\command"))
             .unwrap();
-        assert_eq!(command.2, r#""C:\Program Files\Flowy\Flowy.exe""#);
+        assert_eq!(text(&command.2), r#""C:\Program Files\Flowy\Flowy.exe""#);
         // Özel (geçerli) kimlik de kaydedilir; geçersiz kimlik asla anahtar üretmez.
         assert!(discord_launch_entries("987654321098765432", exe).is_some());
         for bad in [

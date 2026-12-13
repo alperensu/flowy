@@ -1051,11 +1051,45 @@ impl PagesCtl {
         });
     }
 
-    /// Şarkıyı arama sonucunun ilk satırı yapar; çalmaz.
+    /// Çözülen şarkıyı hemen ilk satır yapar (çalmaz). Ardından metin araması zengin kaydı getirirse
+    /// o kayıt bu satırın yerine geçer; arama hata verirse ya da sorgu boşsa şarkı görünmeye devam eder.
     fn show_linked_song(&mut self, track: Track) {
         let query = linked_song_query(&track);
-        self.search_submit(query.into());
-        self.pinned_search_track = Some((self.search_gen, track));
+        self.search_submit(query.clone().into());
+        self.pinned_search_track = Some((self.search_gen, track.clone()));
+        self.show_search_results(
+            flowy_plugin_api::SearchResults {
+                tracks: vec![track],
+                albums: Vec::new(),
+                artists: Vec::new(),
+                playlists: Vec::new(),
+            },
+            true,
+        );
+    }
+
+    /// Arama sonuçlarını (ya da tek bir çözülen şarkıyı) arayüze basar.
+    fn show_search_results(&mut self, r: flowy_plugin_api::SearchResults, focus_first: bool) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+        self.decorate_rows(&mut tabs.tracks);
+        self.lists.insert("search", r.tracks);
+        s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
+        s.set_tab(tabs.first_tab());
+        s.set_status(if tabs.is_empty() { 3 } else { 2 });
+        self.search_more_pages = 0;
+        s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
+        s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
+        s.set_tracks(vec_model(tabs.tracks));
+        s.set_artists(vec_model(tabs.artists));
+        s.set_albums(vec_model(tabs.albums));
+        s.set_playlists(vec_model(tabs.playlists));
+        if focus_first {
+            // Bağlantıdaki şarkı ilk satırda; satıra odaklan (çalmak için Enter/tıklama).
+            ui.global::<crate::Pages>()
+                .invoke_request_focus("search".into(), 0);
+        }
     }
 
     pub fn set_data_dir(&mut self, dir: PathBuf) {
@@ -2087,28 +2121,21 @@ impl PagesCtl {
                 if let Some(pin) = pinned {
                     pin_first(&mut r.tracks, pin);
                 }
-                let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
-                self.decorate_rows(&mut tabs.tracks);
-                self.lists.insert("search", r.tracks);
-                s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
-                s.set_tab(tabs.first_tab());
-                s.set_status(if tabs.is_empty() { 3 } else { 2 });
-                self.search_more_pages = 0;
-                s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
-                s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
-                s.set_tracks(vec_model(tabs.tracks));
-                s.set_artists(vec_model(tabs.artists));
-                s.set_albums(vec_model(tabs.albums));
-                s.set_playlists(vec_model(tabs.playlists));
-                if focus_first {
-                    // Bağlantıdaki şarkı ilk satırda; satıra odaklan (çalmak için Enter/tıklama).
-                    ui.global::<crate::Pages>()
-                        .invoke_request_focus("search".into(), 0);
-                }
+                self.show_search_results(r, focus_first);
             }
             Err(e) => {
                 warn(format!("arama başarısız: {e}"));
-                s.set_status(4);
+                if self
+                    .pinned_search_track
+                    .as_ref()
+                    .is_some_and(|(pin_seq, _)| *pin_seq == seq)
+                {
+                    // Bağlantıdaki şarkı zaten gösteriliyor: arama hatası onu silmez.
+                    s.set_status(2);
+                    s.set_more_status(0);
+                } else {
+                    s.set_status(4);
+                }
             }
         }
     }
@@ -5400,10 +5427,19 @@ fn linked_song_query(track: &Track) -> String {
     format!("{} {artist}", track.title).trim().to_string()
 }
 
-/// `pin` listenin ilk parçası olur; aynı parçanın başka kopyası düşer.
+/// Bağlantıdaki parça listenin ilk satırı olur. Aramada aynı parça varsa o (daha zengin: albüm,
+/// süre, sanatçı kimlikleri) kayıt korunur ve öne alınır; yoksa çözülen kayıt eklenir.
 fn pin_first(tracks: &mut Vec<Track>, pin: Track) {
-    tracks.retain(|t| !(t.provider == pin.provider && t.id == pin.id));
-    tracks.insert(0, pin);
+    match tracks
+        .iter()
+        .position(|t| t.provider == pin.provider && t.id == pin.id)
+    {
+        Some(i) => {
+            let rich = tracks.remove(i);
+            tracks.insert(0, rich);
+        }
+        None => tracks.insert(0, pin),
+    }
 }
 
 #[cfg(test)]
@@ -5444,6 +5480,25 @@ mod linked_song_tests {
         let mut bare = list[0].clone();
         bare.artists.clear();
         assert_eq!(linked_song_query(&bare), "Yeni");
+    }
+
+    #[test]
+    fn search_entry_for_the_linked_song_is_kept_richer_than_the_resolved_one() {
+        let stub = track("dQw4w9WgXcQ", "Şarkı", "Sanatçı");
+        let mut rich = stub.clone();
+        rich.album = Some(flowy_plugin_api::AlbumRef {
+            id: "MPREb_albüm".into(),
+            name: "Albüm".into(),
+        });
+        rich.duration_ms = Some(213_000);
+        let mut list = vec![track("aaaaaaaaaaa", "Başka", "X"), rich];
+        pin_first(&mut list, stub);
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            list[0].album.as_ref().map(|a| a.name.as_str()),
+            Some("Albüm")
+        );
+        assert_eq!(list[0].duration_ms, Some(213_000));
     }
 }
 

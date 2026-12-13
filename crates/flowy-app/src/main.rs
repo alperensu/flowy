@@ -959,24 +959,30 @@ fn activate_window() {
 }
 
 /// Discord "Katıl" Flowy kapalıyken uygulamayı başlatabilsin diye `discord-<kimlik>` protokolünü
-/// kaydeder. Özel veri klasöründe (geliştirme/test) kayıt defterine dokunulmaz.
+/// ayarlara göre eşitler (etkinse yazar, kapalıysa siler; yalnız kurulu kopyada). Özel veri
+/// klasöründe (geliştirme/test) kayıt defterine dokunulmaz.
+#[cfg(windows)]
+fn apply_discord_launch(enabled: bool, app_id: &str, previous: Option<&str>) {
+    if std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Err(e) = system::sync_discord_launch(enabled, app_id, previous) {
+        warn(format!("Discord başlatma komutu eşitlenemedi: {e}"));
+    }
+}
+
+/// Açılışta mevcut ayara göre eşitler; ayarlar değiştikçe bağlantı kaydı (connections) yeniden eşitler.
 #[cfg(windows)]
 fn register_discord_launch(store: &Store) {
     use flowy_integrations::{DEFAULT_DISCORD_APP_ID, keys, resolve_discord_app_id};
-    if std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty())
-        || !flowy_integrations::discord_enabled(store)
-    {
-        return;
-    }
     let app_id = resolve_discord_app_id(
         &store
             .get::<String>(keys::DISCORD_APP_ID)
             .unwrap_or_default(),
         DEFAULT_DISCORD_APP_ID,
     );
-    if let Err(e) = system::register_discord_launch(&app_id) {
-        warn(format!("Discord başlatma komutu kaydedilemedi: {e}"));
-    }
+    apply_discord_launch(flowy_integrations::discord_enabled(store), &app_id, None);
+    flowy_app::connections::set_discord_launch_sync(apply_discord_launch);
 }
 
 fn main() {

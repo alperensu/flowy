@@ -419,6 +419,9 @@ pub(crate) fn show_main_window() {
     let raw = MAIN_HWND.load(Ordering::Relaxed);
     if raw != 0 {
         restore(HWND(raw as _));
+    } else {
+        // Pencere henüz yok (erken başlangıç): hazır olunca öne alınır.
+        ACTIVATE_PENDING.store(true, Ordering::Relaxed);
     }
 }
 
