@@ -163,8 +163,8 @@ export component PlayerBar inherits GlassPanel {
                             enabled: root.has && AppState.now.recommended;
                             tab-stop: AppState.now.recommended;
                             hover-scale: true;
-                            label: "Bu öneriyi kaldır";
-                            tip: "Bu öneriyi kaldır";
+                            label: @tr("Bu öneriyi kaldır");
+                            tip: @tr("Bu öneriyi kaldır");
                             clicked => { AppState.reject-current-recommendation(); }
                         }
                         rec-accept := IconButton {
@@ -174,8 +174,8 @@ export component PlayerBar inherits GlassPanel {
                             enabled: root.has && AppState.now.recommended;
                             tab-stop: AppState.now.recommended;
                             hover-scale: true;
-                            label: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
-                            tip: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
+                            label: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
+                            tip: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
                             clicked => { AppState.accept-current-recommendation(); }
                         }
                     }
@@ -299,7 +299,7 @@ export component PlayerBar inherits GlassPanel {
             IconButton {
                 icon: @image-url("../icons/picture-in-picture.svg");
                 active: AppState.mini-open;
-                label: AppState.mini-open ? "Mini oynatıcıyı kapat" : "Mini oynatıcıyı aç";
+                label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
                 clicked => { AppState.toggle-mini(); }
             }
             IconButton {

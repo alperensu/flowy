@@ -206,7 +206,7 @@ export component DetailHeader inherits Rectangle {
                     enabled: DetailState.can-radio;
                     icon: @image-url("../icons/radio.svg");
                     text: root.tight ? "" : @tr("Sanatçı radyosu");
-                    accessible-label: DetailState.can-radio ? ("Sanatçı radyosu") : "";
+                    accessible-label: DetailState.can-radio ? @tr("Sanatçı radyosu") : "";
                     clicked => { DetailState.radio(); }
                 }
                 pin := ActionButton {
@@ -218,7 +218,7 @@ export component DetailHeader inherits Rectangle {
                     icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
                     text: "";
                     active: DetailState.pinned;
-                    accessible-label: DetailState.can-pin ? (DetailState.pinned ? @tr("Sabitlemeyi kaldır") : "Kenar çubuğuna sabitle") : "";
+                    accessible-label: DetailState.can-pin ? (DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle")) : "";
                     clicked => { DetailState.toggle-pin(); }
                 }
                 // Çalma listesi dışa aktarımı (M3U8 / JSON menüsü).
@@ -229,7 +229,7 @@ export component DetailHeader inherits Rectangle {
                     width: root.has-export ? root.fit(self.natural) : 0px;
                     enabled: root.has-export;
                     icon: @image-url("../icons/share-2.svg");
-                    accessible-label: root.has-export ? "Çalma listesini dışa aktar" : "";
+                    accessible-label: root.has-export ? @tr("Çalma listesini dışa aktar") : "";
                     clicked => {
                         MenuState.keyboard = self.via-key;
                         DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
@@ -354,7 +354,7 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.w-count;
         overflow: elide;
         height: root.row-h;
-        text: DetailState.selected-count + " şarkı seçili";
+        text: @tr("{n} şarkı seçili" | "{n} şarkı seçili" % DetailState.selected-count);
         font-size: Theme.fs-12;
         color: Theme.text-2;
         vertical-alignment: center;

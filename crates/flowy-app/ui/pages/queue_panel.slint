@@ -221,8 +221,8 @@ component QueueRow inherits Rectangle {
                             icon-size: 16px;
                             enabled: true;
                             tab-stop: true;
-                            label: AppState.now.can-add-rec ? @tr("Listeye ekle") : "Beğenilenlere ekle";
-                            tip: AppState.now.can-add-rec ? @tr("Listeye ekle") : "Beğenilenlere ekle";
+                            label: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
+                            tip: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");
                             hover-scale: true;
                             clicked => {
                                 if self.focused { kf.focus(); }
@@ -233,8 +233,8 @@ component QueueRow inherits Rectangle {
                             size: 28px;
                             icon: @image-url("../icons/x.svg");
                             icon-size: 16px;
-                            label: "Bu öneriyi kaldır";
-                            tip: "Bu öneriyi kaldır";
+                            label: @tr("Bu öneriyi kaldır");
+                            tip: @tr("Bu öneriyi kaldır");
                             hover-scale: true;
                             clicked => {
                                 if self.focused { kf.focus(); }

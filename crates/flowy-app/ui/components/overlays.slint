@@ -32,7 +32,7 @@ component MenuItemRow inherits Rectangle {
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Motion.quick(Motion.menus); easing: Motion.ease; }
     accessible-role: button;
-    accessible-label: root.entry.label + (root.entry.shortcut != "" ? ", kısayol " + root.entry.shortcut : "") + (root.entry.submenu ? ", alt menü" : "");
+    accessible-label: root.entry.label + (root.entry.shortcut != "" ? @tr(", kısayol ") + root.entry.shortcut : "") + (root.entry.submenu ? @tr(", alt menü") : "");
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
@@ -250,7 +250,7 @@ component MenuPanel inherits JellyPopup {
         tf := TextField {
             width: parent.width;
             height: 36px;
-            placeholder: "Listelerde ara";
+            placeholder: @tr("Listelerde ara");
             edited(t) => { root.search(t); }
             changed has-focus => { MenuState.typing = self.has-focus; }
         }
@@ -642,7 +642,7 @@ component FeedbackTextArea inherits FocusScope {
             single-line: false;
             accessible-role: AccessibleRole.text-input;
             accessible-label: root.placeholder;
-            accessible-description: "En fazla " + root.max-chars + " karakter. Ctrl+Enter gönderir.";
+            accessible-description: @tr("En fazla {0} karakter. Ctrl+Enter gönderir.", root.max-chars);
             edited => {
                 let r = FeedbackState.fit-points(self.text, self.cursor-position-byte-offset, root.max-chars);
                 if r.changed {
@@ -776,7 +776,7 @@ export component FeedbackDialog inherits Rectangle {
                             : FeedbackState.text-points >= FeedbackState.text-max * 0.9
                                 ? #ffb454
                                 : Theme.text-3;
-                        accessible-label: "Karakter sayacı: " + FeedbackState.text-points + " / " + FeedbackState.text-max;
+                        accessible-label: @tr("Karakter sayacı: ") + FeedbackState.text-points + " / " + FeedbackState.text-max;
                     }
                 }
                 if FeedbackState.offline: Text {

@@ -194,7 +194,7 @@ impl Builder {
 fn dl_entry(d: &DlFact, group: i32) -> Option<MenuEntry> {
     Some(match d {
         DlFact::Hidden => return None,
-        DlFact::Idle => it("İndir", CARD_DOWNLOAD, "download", group),
+        DlFact::Idle => it(t("İndir"), CARD_DOWNLOAD, "download", group),
         DlFact::Active(pct) => it(
             &tf("İndiriliyor… %{pct}", &[("pct", &pct)]),
             CARD_DOWNLOAD,
@@ -210,13 +210,18 @@ fn dl_entry(d: &DlFact, group: i32) -> Option<MenuEntry> {
             group,
         )
         .active(),
-        DlFact::Paused => it("İndirmeyi sürdür", CARD_DL_RESUME, "download", group),
-        DlFact::Failed => it("İndirmeyi yeniden dene", CARD_DL_RESUME, "download", group),
+        DlFact::Paused => it(t("İndirmeyi sürdür"), CARD_DL_RESUME, "download", group),
+        DlFact::Failed => it(
+            t("İndirmeyi yeniden dene"),
+            CARD_DL_RESUME,
+            "download",
+            group,
+        ),
     })
 }
 
 fn add_to_sub(f: &CardFacts) -> Vec<MenuEntry> {
-    let mut v = vec![it("Yeni çalma listesi…", CARD_LIST_NEW, "plus", 0)];
+    let mut v = vec![it(t("Yeni çalma listesi…"), CARD_LIST_NEW, "plus", 0)];
     v.extend(
         f.lists
             .iter()
@@ -239,7 +244,7 @@ fn move_sub(f: &CardFacts) -> Vec<MenuEntry> {
             .enumerate()
             .map(|(i, (_, n))| it(n, CARD_FOLDER_BASE + i as i32, "folder", 1)),
     );
-    v.push(it("Yeni klasör…", CARD_FOLDER_NEW, "folder-plus", 2));
+    v.push(it(t("Yeni klasör…"), CARD_FOLDER_NEW, "folder-plus", 2));
     v
 }
 
@@ -248,8 +253,8 @@ fn share_sub(f: &CardFacts) -> Vec<MenuEntry> {
         return Vec::new();
     }
     vec![
-        it("Bağlantıyı kopyala", CARD_COPY_LINK, "link", 0),
-        it("YouTube Music'te aç", CARD_OPEN_WEB, "external-link", 0),
+        it(t("Bağlantıyı kopyala"), CARD_COPY_LINK, "link", 0),
+        it(t("YouTube Music'te aç"), CARD_OPEN_WEB, "external-link", 0),
     ]
 }
 
@@ -263,10 +268,10 @@ fn pin_entry(pinned: bool, label_on: &str, label_off: &str, group: i32) -> MenuE
 
 /// Oynat, Karıştır, Sıradakine ekle, Sıraya ekle.
 fn play_group(b: &mut Builder, group: i32) {
-    b.push(it("Oynat", CARD_PLAY, "play", group));
-    b.push(it("Karıştır", CARD_SHUFFLE, "shuffle", group));
-    b.push(it("Sıradakine ekle", CARD_NEXT, "skip-forward", group));
-    b.push(it("Sıraya ekle", CARD_QUEUE, "list-plus", group).key("Q"));
+    b.push(it(t("Oynat"), CARD_PLAY, "play", group));
+    b.push(it(t("Karıştır"), CARD_SHUFFLE, "shuffle", group));
+    b.push(it(t("Sıradakine ekle"), CARD_NEXT, "skip-forward", group));
+    b.push(it(t("Sıraya ekle"), CARD_QUEUE, "list-plus", group).key("Q"));
 }
 
 /// Kart ve kenar çubuğu satırı menüsü. Hiçbir giriş ölü değildir: eylemi olmayan gösterilmez.
@@ -287,7 +292,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 t("Sil")
             };
             b.push(it(delete, CARD_DELETE, "trash-2", 1).key("Del").danger());
-            b.push(it("Çalma listesi oluştur", CARD_NEW_LIST, "plus", 2));
+            b.push(it(t("Çalma listesi oluştur"), CARD_NEW_LIST, "plus", 2));
             b.push(it(t("Yeni klasör"), CARD_NEW_FOLDER, "folder-plus", 2));
             b.push_sub(it(t("Klasöre taşı"), CARD_MOVE, "folder", 3), move_sub(f));
             if !f.empty {
@@ -363,12 +368,12 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
         "artist" => {
             b.push(
                 if f.followed {
-                    it("Takibi bırak", CARD_FOLLOW, "circle-check-fill", 0).active()
+                    it(t("Takibi bırak"), CARD_FOLLOW, "circle-check-fill", 0).active()
                 } else if f.blocked {
                     // Engelli sanatçı takip edilmez: önce engel kalkmalı.
-                    it("Takip et (engelli)", CARD_FOLLOW, "user-plus", 0).off()
+                    it(t("Takip et (engelli)"), CARD_FOLLOW, "user-plus", 0).off()
                 } else {
-                    it("Takip et", CARD_FOLLOW, "user-plus", 0)
+                    it(t("Takip et"), CARD_FOLLOW, "user-plus", 0)
                 }
                 .key("F"),
             );
@@ -378,7 +383,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 t("Bu sanatçıyı çalma")
             };
             b.push(it(block, CARD_BLOCK_ARTIST, "ban", 0));
-            b.push(it("Sanatçı sayfasına git", CARD_GO, "user-round", 1));
+            b.push(it(t("Sanatçı sayfasına git"), CARD_GO, "user-round", 1));
             b.push(pin_entry(
                 f.pinned,
                 t("Sanatçıyı sabitle"),
@@ -387,7 +392,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             ));
             // Engelli sanatçının radyosu onun şarkısıyla başlardı: giriş gösterilmez.
             if !f.blocked {
-                b.push(it("Sanatçı radyosuna git", CARD_RADIO, "radio", 1).key("R"));
+                b.push(it(t("Sanatçı radyosuna git"), CARD_RADIO, "radio", 1).key("R"));
             }
             if f.auto {
                 b.push(it(t("Kitaplıktan kaldır"), CARD_REMOVE_AUTO, "x", 2));

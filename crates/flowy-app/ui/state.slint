@@ -665,7 +665,7 @@ export global SettingsState {
     in-out property <bool> rhythm-pulse: true;
     callback display-changed();
     callback transfer-settings(bool);
-    in-out property <[string]> output-options: ["Varsayılan aygıt"];
+    in-out property <[string]> output-options: [@tr("Varsayılan aygıt")];
     in-out property <int> output-index;
     callback select-output(int);
 

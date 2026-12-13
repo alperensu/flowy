@@ -57,7 +57,7 @@ export global ImportState {
     in-out property <bool> inspecting;
     // Sakin hata metni (boşsa yok).
     in-out property <string> message;
-    // Hata eşleştirmedeydi, kaynak geçerli: birincil düğme @tr("Tekrar dene").
+    // Hata eşleştirmedeydi, kaynak geçerli: birincil düğme "Tekrar dene".
     in-out property <bool> retry;
     in-out property <bool> has-source;
     in-out property <string> src-title;
@@ -351,7 +351,7 @@ component NoneRow inherits Rectangle {
     }
 }
 
-// Belirsiz satır: kaynak şarkı, adaylar ve @tr("Hiçbiri").
+// Belirsiz satır: kaynak şarkı, adaylar ve "Hiçbiri".
 component UncertainCard inherits Rectangle {
     in property <ImportRow> item;
     border-radius: Theme.r-card;
@@ -693,7 +693,7 @@ export component ImportDialog inherits Rectangle {
                             min-width: 0px;
                             preferred-width: 0px;
                             icon: @image-url("../icons/list-music.svg");
-                            placeholder: "Liste bağlantısı ya da Spotify şarkı bağlantıları";
+                            placeholder: @tr("Liste bağlantısı ya da Spotify şarkı bağlantıları");
                             text <=> ImportState.text;
                             edited(t) => { ImportState.edited(t); }
                             accepted(t) => { ImportState.submit(); }
@@ -867,7 +867,7 @@ export component ImportDialog inherits Rectangle {
 
                     ActionButton {
                         icon: @image-url("../icons/import.svg");
-                        text: "Spotify veri dosyandan aktar (ZIP/JSON)";
+                        text: @tr("Spotify veri dosyandan aktar (ZIP/JSON)");
                         enabled: !ImportState.inspecting;
                         clicked => { ImportState.pick-export(); }
                     }
@@ -881,7 +881,7 @@ export component ImportDialog inherits Rectangle {
                             padding: Theme.sp-12;
                             spacing: Theme.sp-8;
                             if ImportState.export-lists.length > 1: Text {
-                                text: "Dosyadaki listeler";
+                                text: @tr("Dosyadaki listeler");
                                 font-size: Theme.fs-13;
                                 color: Theme.text-2;
                             }
@@ -898,12 +898,12 @@ export component ImportDialog inherits Rectangle {
                                 }
                             }
                             Text {
-                                text: "Yeni listenin adı";
+                                text: @tr("Yeni listenin adı");
                                 font-size: Theme.fs-13;
                                 color: Theme.text-2;
                             }
                             TextField {
-                                placeholder: "Yeni listenin adı";
+                                placeholder: @tr("Yeni listenin adı");
                                 text <=> ImportState.name;
                             }
                         }
@@ -1223,7 +1223,7 @@ export component ImportDialog inherits Rectangle {
                 }
             }
 
-            // Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan @tr("Vazgeç").
+            // Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan "Vazgeç".
             if ImportState.confirm-close && ImportState.step == 2: Rectangle {
                 background: #000000a0;
                 border-radius: panel.border-radius;

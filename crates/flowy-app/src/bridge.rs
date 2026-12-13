@@ -1535,7 +1535,7 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     let artist_row = |id: String, name: String, art: &str, auto: bool| SidebarEntry {
         kind: "artist".into(),
         title: name,
-        subtitle: "Sanatçı".into(),
+        subtitle: t("Sanatçı").to_string(),
         art_url: side_art(art),
         menu_id: id.clone(),
         id,

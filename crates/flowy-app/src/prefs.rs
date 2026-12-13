@@ -457,25 +457,25 @@ pub const ENTRIES: &[SettingEntry] = &[
         "animations-list",
         0,
         "Liste girişleri",
-        "Satırlar ve kartlar kısa aralıklarla yükselerek belirir. animasyon hareket",
+        "Satırlar ve kartlar kısa aralıklarla yükselerek belirir. animasyon hareket kademeli",
     ),
     e(
         "animations-background",
         0,
         "Arka plan renk akışı",
-        "Kapaklar arasında arka plan ışığı ve renkleri yumuşakça değişir. animasyon hareket",
+        "Kapaklar arasında arka plan ışığı ve renkleri yumuşakça değişir. animasyon hareket canlılığı",
     ),
     e(
         "animations-pulse",
         0,
         "Ritim nabzı",
-        "Kapak ve arka plan müziğin şiddetiyle atar. animasyon hareket",
+        "Kapak ve arka plan müziğin şiddetiyle atar. animasyon hareket nabız vuruş ritim seviye",
     ),
     e(
         "animations-lyrics",
         0,
         "Söz vurgusu",
-        "Öne çıkan söz satırı yumuşakça büyür. animasyon hareket",
+        "Öne çıkan söz satırı yumuşakça büyür. animasyon hareket senkron sözler",
     ),
     e(
         "theme-mode",
@@ -496,24 +496,6 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Sayfalar arasında geçiş biçimi.",
     ),
     e(
-        "rhythm-pulse",
-        1,
-        "Ritim nabzı",
-        "Kapak ve arka plan ışıması ile ses dalgaları müziğin gerçek şiddetiyle hafifçe atar. nabız vuruş ritim seviye",
-    ),
-    e(
-        "stagger-rows",
-        1,
-        "Kademeli liste girişi",
-        "Kartlar ve satırlar kısa aralıklarla belirir.",
-    ),
-    e(
-        "ambient-background",
-        1,
-        "Arka plan canlılığı",
-        "Arka plan ışığı ve kapak geçişleri yumuşak hareket eder.",
-    ),
-    e(
         "lyrics-default",
         12,
         "Sözler varsayılan açık",
@@ -524,12 +506,6 @@ pub const ENTRIES: &[SettingEntry] = &[
         12,
         "Sözlerin yazı boyutu",
         "Panel ve tam ekran sözlerinin yazı boyutu.",
-    ),
-    e(
-        "lyric-highlight",
-        12,
-        "Senkron vurgu animasyonu",
-        "Çalan satırın vurgusu yumuşak değişir.",
     ),
     e(
         "blocked-tracks",

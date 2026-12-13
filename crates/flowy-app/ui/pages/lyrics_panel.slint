@@ -8,7 +8,7 @@ import { Chip } from "../components/page_parts.slint";
 import { ChordsView } from "chords_panel.slint";
 
 // Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
-// @tr("Çalan satıra dön") düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
+// "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
 // Dar başlıkta tam ekran düğmesi: yalnız simge (dört köşe ayracı). Dışa doğru köşeler "tam ekran",
 // içe doğru köşeler "tam ekrandan çık".
 component FullscreenIconButton inherits Rectangle {
@@ -247,7 +247,7 @@ export component LyricsPanel inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         if NowState.lyrics-kind == 1: ActionButton {
             text: "−";
-            accessible-label: "Sözleri 0,1 saniye öne al";
+            accessible-label: @tr("Sözleri 0,1 saniye öne al");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(-1); }
         }
@@ -261,7 +261,7 @@ export component LyricsPanel inherits Rectangle {
         }
         if NowState.lyrics-kind == 1: ActionButton {
             text: "+";
-            accessible-label: "Sözleri 0,1 saniye geciktir";
+            accessible-label: @tr("Sözleri 0,1 saniye geciktir");
             enabled: NowState.offset-ready;
             clicked => { NowState.adjust-offset(1); }
         }
