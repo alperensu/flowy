@@ -126,7 +126,7 @@ pub fn collection_button<'a>(infos: impl IntoIterator<Item = Option<&'a DlInfo>>
             ),
         )
     } else if failed > 0 {
-        (ButtonState::Failed, "Hata — tekrar dene".to_string())
+        (ButtonState::Failed, t("Hata — tekrar dene").to_string())
     } else if paused > 0 {
         (ButtonState::Paused, t("Duraklatıldı").to_string())
     } else {
@@ -381,7 +381,7 @@ impl LibEntry {
     pub fn kind_label(&self) -> &'static str {
         match &self.kind {
             LibKind::Collection(CollectionKind::Album) => t("Albüm"),
-            LibKind::Collection(CollectionKind::Playlist) => "Liste",
+            LibKind::Collection(CollectionKind::Playlist) => t("Liste"),
             LibKind::Collection(CollectionKind::Liked) => t("Beğenilenler"),
             LibKind::Track => t("Şarkı"),
         }

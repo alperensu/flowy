@@ -28,6 +28,7 @@ use flowy_plugin_api::{
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::bridge::format_ms;
+use crate::i18n::{t, tf, tn};
 use crate::{ArtistLink, CardItem, MenuEntry, Page, PaletteItem, TrackRow};
 
 /// Liste satırı küçük resmi (36 px satır, yüksek DPI için iki katı).
@@ -260,7 +261,7 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
     // "Single · 2026 · Sanatçı": tür ve yıl biliniyorsa (sağlayıcı tam tarih vermiyor).
     let subtitle = a
         .kind
-        .map(|k| k.label().to_string())
+        .map(|k| t(k.label()).to_string())
         .into_iter()
         .chain(a.year.map(|y| y.to_string()))
         .chain(Some(artists).filter(|s| !s.is_empty()))
@@ -283,7 +284,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
         kind: "artist".into(),
         id: a.id.as_str().into(),
         title: ui_text(&a.name),
-        subtitle: crate::i18n::t("Sanatçı").into(),
+        subtitle: t("Sanatçı").into(),
         round: true,
         art: Image::default(),
         art_url: thumb_url(&a.thumbnails, CARD_ART_PX),
@@ -293,10 +294,10 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
 
 pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
     let subtitle = match (&p.owner, p.track_count) {
-        (Some(o), Some(n)) => format!("{o} · {n} şarkı"),
+        (Some(o), Some(n)) => format!("{o} · {}", tn("{n} şarkı", n as usize)),
         (Some(o), None) => o.clone(),
-        (None, Some(n)) => format!("{n} şarkı"),
-        (None, None) => "Çalma listesi".into(),
+        (None, Some(n)) => tn("{n} şarkı", n as usize),
+        (None, None) => t("Çalma listesi").into(),
     };
     CardItem {
         kind: "playlist".into(),
@@ -460,41 +461,75 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
         ),
     };
     let mut v = vec![
-        entry(MenuAction::AddLast, "Sıraya ekle", true, "list-plus", 0),
-        entry(MenuAction::AddNext, "Sonra çal", true, "skip-forward", 0),
-        entry(MenuAction::AddToPlaylist, "Listeye ekle", true, "plus", 1),
+        entry(
+            MenuAction::AddLast,
+            crate::i18n::t("Sıraya ekle"),
+            true,
+            "list-plus",
+            0,
+        ),
+        entry(
+            MenuAction::AddNext,
+            crate::i18n::t("Sonra çal"),
+            true,
+            "skip-forward",
+            0,
+        ),
+        entry(
+            MenuAction::AddToPlaylist,
+            crate::i18n::t("Listeye ekle"),
+            true,
+            "plus",
+            1,
+        ),
         entry(
             MenuAction::Like,
-            if liked { "Beğeniyi kaldır" } else { "Beğen" },
+            if liked {
+                crate::i18n::t("Beğeniyi kaldır")
+            } else {
+                crate::i18n::t("Beğen")
+            },
             true,
             if liked { "heart-fill" } else { "heart" },
             1,
         ),
-        entry(MenuAction::Radio, "Radyo başlat", true, "radio", 1),
+        entry(
+            MenuAction::Radio,
+            crate::i18n::t("Radyo başlat"),
+            true,
+            "radio",
+            1,
+        ),
         if matches!(
             dl,
             downloads::DL_DONE | downloads::DL_ACTIVE | downloads::DL_PAUSED
         ) {
             entry(
                 MenuAction::RemoveDownload,
-                "İndirilenlerden kaldır",
+                crate::i18n::t("İndirilenlerden kaldır"),
                 true,
                 "trash-2",
                 1,
             )
         } else {
-            entry(MenuAction::Download, "İndir", true, "download", 1)
+            entry(
+                MenuAction::Download,
+                crate::i18n::t("İndir"),
+                true,
+                "download",
+                1,
+            )
         },
         entry(
             MenuAction::GoArtist,
-            "Sanatçıya git",
+            crate::i18n::t("Sanatçıya git"),
             first_artist_id(t).is_some(),
             "user-round",
             2,
         ),
         entry(
             MenuAction::GoAlbum,
-            "Albüme git",
+            crate::i18n::t("Albüme git"),
             t.album.is_some(),
             "disc-album",
             2,
@@ -503,7 +538,7 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
     if in_local_playlist {
         v.push(entry(
             MenuAction::RemoveFromPlaylist,
-            "Listeden çıkar",
+            crate::i18n::t("Listeden çıkar"),
             true,
             "trash-2",
             3,
@@ -554,8 +589,8 @@ impl LyricsView {
 
     pub fn message(&self) -> &'static str {
         match self {
-            LyricsView::Loading => "Sözler yükleniyor…",
-            LyricsView::NotFound => LYRICS_NOT_FOUND,
+            LyricsView::Loading => t("Sözler yükleniyor…"),
+            LyricsView::NotFound => t(LYRICS_NOT_FOUND),
             _ => "",
         }
     }
@@ -675,11 +710,14 @@ pub fn palette_import_item(text: &str) -> Option<(PaletteItem, PaletteTarget)> {
     };
     Some((
         PaletteItem {
-            kind: "Aktar".into(),
-            title: "Bu listeyi aktar".into(),
+            kind: t("Aktar").into(),
+            title: t("Bu listeyi aktar").into(),
             subtitle: match import::pasted_tracks(url) {
-                Some(t) => format!("{} Spotify şarkısını Flowy’ye taşı", t.ids.len()),
-                None => format!("{service} çalma listesini Flowy’ye taşı"),
+                Some(t) => tn("{n} Spotify şarkısını Flowy’ye taşı", t.ids.len()),
+                None => tf(
+                    "{service} çalma listesini Flowy’ye taşı",
+                    &[("service", &service)],
+                ),
             }
             .into(),
             art: Image::default(),
@@ -698,7 +736,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for t in r.tracks.iter().take(PALETTE_TRACKS) {
         out.push((
             PaletteItem {
-                kind: "Şarkı".into(),
+                kind: crate::i18n::t("Şarkı").into(),
                 title: ui_text(&t.title),
                 subtitle: ui_text(&t.artist_line()),
                 art: Image::default(),
@@ -710,7 +748,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for a in r.artists.iter().take(3) {
         out.push((
             PaletteItem {
-                kind: "Sanatçı".into(),
+                kind: t("Sanatçı").into(),
                 title: ui_text(&a.name),
                 subtitle: SharedString::new(),
                 art: Image::default(),
@@ -722,7 +760,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for a in r.albums.iter().take(3) {
         out.push((
             PaletteItem {
-                kind: "Albüm".into(),
+                kind: t("Albüm").into(),
                 title: ui_text(&a.title),
                 subtitle: album_card(a).subtitle,
                 art: Image::default(),
@@ -734,7 +772,7 @@ pub fn palette_items(r: &flowy_plugin_api::SearchResults) -> Vec<(PaletteItem, P
     for p in r.playlists.iter().take(3) {
         out.push((
             PaletteItem {
-                kind: "Liste".into(),
+                kind: t("Liste").into(),
                 title: ui_text(&p.title),
                 subtitle: playlist_card(p).subtitle,
                 art: Image::default(),

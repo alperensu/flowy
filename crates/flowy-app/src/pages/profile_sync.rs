@@ -16,6 +16,7 @@ use flowy_store::{PlaylistMerge, Store};
 use flowy_ytmusic::{FullPlaylist, YtMusic};
 
 use super::DISPLAY_MAX_CHARS;
+use crate::i18n::{t, tf, tn};
 
 /// Rate-limit retries of one request; the wait doubles from the base each time (never
 /// shorter than the server's `Retry-After`).
@@ -158,44 +159,50 @@ impl Summary {
     pub(super) fn message(&self, likes: bool, lists: bool) -> String {
         let mut parts = Vec::new();
         if likes {
-            let mut text = format!(
-                "{} beğeni eklendi, {} zaten vardı",
-                self.likes_added, self.likes_existing
+            let mut text = tf(
+                "{added} beğeni eklendi, {existing} zaten vardı",
+                &[
+                    ("added", &self.likes_added),
+                    ("existing", &self.likes_existing),
+                ],
             );
             if self.likes_removed_locally > 0 {
-                text.push_str(&format!(
-                    ", {} beğeni daha önce kaldırıldığı için atlandı",
-                    self.likes_removed_locally
+                text.push_str(&tn(
+                    ", {n} beğeni daha önce kaldırıldığı için atlandı",
+                    self.likes_removed_locally,
                 ));
             }
             parts.push(text);
         }
         if lists {
-            let mut text = format!(
-                "{} liste oluşturuldu, {} liste güncellendi",
-                self.lists_created, self.lists_updated
+            let mut text = tf(
+                "{created} liste oluşturuldu, {updated} liste güncellendi",
+                &[
+                    ("created", &self.lists_created),
+                    ("updated", &self.lists_updated),
+                ],
             );
             if self.lists_current > 0 {
-                text.push_str(&format!(", {} liste zaten günceldi", self.lists_current));
+                text.push_str(&tn(", {n} liste zaten günceldi", self.lists_current));
             }
             if self.lists_resumed > 0 {
-                text.push_str(&format!(
-                    ", {} liste önceki aktarımdan tamamdı",
-                    self.lists_resumed
+                text.push_str(&tn(
+                    ", {n} liste önceki aktarımdan tamamdı",
+                    self.lists_resumed,
                 ));
             }
             parts.push(text);
         }
         let mut message = parts.join("; ");
         if self.lists_failed > 0 {
-            message.push_str(&format!(". {} liste aktarılamadı", self.lists_failed));
+            message.push_str(&tn(". {n} liste aktarılamadı", self.lists_failed));
         }
         if self.partial {
-            message.push_str(". Bazı listelerin yalnız alınabilen kısmı aktarıldı");
+            message.push_str(t(". Bazı listelerin yalnız alınabilen kısmı aktarıldı"));
         }
         message.push('.');
         if !self.clean() {
-            message.push_str(" Aktar'a tekrar basınca kalan kısımdan devam eder.");
+            message.push_str(t(" Aktar'a tekrar basınca kalan kısımdan devam eder."));
         }
         message
     }

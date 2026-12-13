@@ -264,7 +264,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
                 .err()
                 .map(|e| match e.kind {
                     ErrorKind::Auth | ErrorKind::Timeout => {
-                        "Kod onaylanamadı veya süresi doldu. Tekrar dene."
+                        t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
                     }
                     kind => account_error(kind, t("Giriş tamamlanamadı.")),
                 })
@@ -389,9 +389,9 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
             let state = ui.global::<AccountState>();
             state.set_signing_out(false);
             let message = if !signed_out {
-                "Güvenli depodaki oturum silinemedi."
+                t("Güvenli depodaki oturum silinemedi.")
             } else if !cache_cleared {
-                "Oturum kapandı. Önbellek temizlenemedi."
+                t("Oturum kapandı. Önbellek temizlenemedi.")
             } else {
                 ""
             };
@@ -465,7 +465,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
             let dialog = ui.global::<AccountLibraryState>();
             set_caps(&ui, caps);
             let (rows, message, retry) = if dialog.get_phase() == AccountLibraryPhase::Cancelling {
-                (vec![], "Kitaplık okuma iptal edildi.", true)
+                (vec![], t("Kitaplık okuma iptal edildi."), true)
             } else {
                 match result {
                     Some(Ok((lists, note))) => (
@@ -474,14 +474,14 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
                         false,
                     ),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
-                        (vec![], LIBRARY_SESSION_ERROR, false)
+                        (vec![], t(LIBRARY_SESSION_ERROR), false)
                     }
                     Some(Err(e)) => (
                         vec![],
                         account_error(e.kind, t("Çalma listeleri alınamadı.")),
                         true,
                     ),
-                    None => (vec![], "Kitaplık okuma iptal edildi.", true),
+                    None => (vec![], t("Kitaplık okuma iptal edildi."), true),
                 }
             };
             dialog.set_rows(ModelRc::new(VecModel::from(rows)));
@@ -555,14 +555,14 @@ fn apply_liked(
         Err(e) if e.kind == ErrorKind::Auth => {
             if idle {
                 clear_dialog(&dialog);
-                say(LIBRARY_SESSION_ERROR, false);
+                say(t(LIBRARY_SESSION_ERROR), false);
             }
         }
         Err(e) if e.message == profile_sync::LIKED_VIDEOS_ONLY => {
-            say(profile_sync::LIKED_VIDEOS_ONLY, false);
+            say(t(profile_sync::LIKED_VIDEOS_ONLY), false);
         }
         Err(_) => say(
-            "Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin.",
+            t("Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin."),
             true,
         ),
     }
@@ -619,9 +619,9 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
     };
     dialog.set_message(
         if selected.is_empty() {
-            "Beğenilenler kaydediliyor…"
+            t("Beğenilenler kaydediliyor…")
         } else {
-            "Çalma listeleri alınıyor…"
+            t("Çalma listeleri alınıyor…")
         }
         .into(),
     );
@@ -710,7 +710,7 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
         }
         let resume = if summary.changed() || summary.lists_current > 0 || summary.lists_resumed > 0
         {
-            " Bitenler kaydedildi; Aktar kaldığı yerden devam eder."
+            t(" Bitenler kaydedildi; Aktar kaldığı yerden devam eder.")
         } else {
             ""
         };
@@ -729,7 +729,7 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 Some(Err(Some(ErrorKind::Auth))) => {
                     clear_dialog(&dialog);
                     dialog.set_retry(false);
-                    finish_import(&ui, &format!("{LIBRARY_SESSION_ERROR}{resume}"));
+                    finish_import(&ui, &format!("{}{resume}", t(LIBRARY_SESSION_ERROR)));
                 }
                 Some(Err(Some(kind))) => {
                     let text = account_error(kind, t("Çalma listeleri alınamadı."));
@@ -755,8 +755,8 @@ fn finish_import(ui: &AppWindow, message: &str) {
 
 fn account_error(kind: ErrorKind, fallback: &'static str) -> &'static str {
     match kind {
-        ErrorKind::Network | ErrorKind::Timeout => "Bağlantı kurulamadı. Tekrar dene.",
-        ErrorKind::RateLimited => "Çok fazla istek gönderildi. Biraz sonra tekrar dene.",
+        ErrorKind::Network | ErrorKind::Timeout => t("Bağlantı kurulamadı. Tekrar dene."),
+        ErrorKind::RateLimited => t("Çok fazla istek gönderildi. Biraz sonra tekrar dene."),
         _ => fallback,
     }
 }
@@ -788,7 +788,7 @@ fn playlist_name(title: &str) -> String {
     let cleaned = safe_text(title, usize::MAX);
     let title = cleaned.trim();
     if title.is_empty() {
-        "YouTube Music listesi".into()
+        t("YouTube Music listesi").into()
     } else {
         title.chars().take(DISPLAY_MAX_CHARS).collect()
     }
