@@ -117,8 +117,7 @@ fn key_prior(chord: Chord, key: Key) -> f32 {
     let borrowed_iv = key.mode == Mode::Major
         && degree == 5
         && matches!(chord.quality, Quality::Min | Quality::Min7);
-    let borrowed_bvii =
-        key.mode == Mode::Major && degree == 10 && chord.quality == Quality::Maj;
+    let borrowed_bvii = key.mode == Mode::Major && degree == 10 && chord.quality == Quality::Maj;
     let passing_dim = chord.quality == Quality::Dim && scale.contains(&((degree + 1) % 12));
     if secondary_dom || borrowed_iv || borrowed_bvii || passing_dim {
         return 0.30;

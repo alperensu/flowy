@@ -528,9 +528,7 @@ mod tests {
         assert!(labels.iter().all(|c| c.name() == "C"), "{labels:?}");
 
         // Non-chord / non-common interval (C# = semitone above C) is dropped even if strong.
-        let weird: Vec<Frame> = (0..5)
-            .map(|_| frame_with_bass(Some(1), 0.95))
-            .collect();
+        let weird: Vec<Frame> = (0..5).map(|_| frame_with_bass(Some(1), 0.95)).collect();
         labels.clear();
         label_bass_run(c_maj, &weird, &mut labels);
         assert!(labels.iter().all(|c| c.name() == "C"), "{labels:?}");

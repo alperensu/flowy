@@ -198,9 +198,10 @@ impl Spectrum {
             }
             Self::is_sustained_low(p, prev, next, is_onset, next_is_onset)
         };
-        let lowest = self.0.iter().find(|p| {
-            p.pitch < 58.0 && p.fundamental >= 0.18 * strongest && is_valid_bass_peak(p)
-        });
+        let lowest = self
+            .0
+            .iter()
+            .find(|p| p.pitch < 58.0 && p.fundamental >= 0.18 * strongest && is_valid_bass_peak(p));
         self.fold(
             tuning,
             strongest,
