@@ -832,6 +832,7 @@ impl Controller {
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
                 | AppCommand::Next
+                | AppCommand::RejectCurrentRecommendation(_)
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
                 | AppCommand::StartRadio(_)
@@ -944,7 +945,9 @@ impl Controller {
             AppCommand::AcceptRecommendation { revision, index } => {
                 self.accept_recommendation(revision, index);
             }
+            AppCommand::AcceptCurrentRecommendation(t) => self.accept_current_recommendation(t),
             AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
+            AppCommand::RejectCurrentRecommendation(t) => self.reject_current_recommendation(t),
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
             AppCommand::StartRadio(seed) => {
@@ -1505,36 +1508,111 @@ impl Controller {
             self.toast("Kuyruk değişti, tekrar dene");
             return;
         };
-        let key = track_key(&t);
-        let Some(QueueSource::Playlist(playlist)) = self.queue.source().cloned() else {
-            return;
-        };
-        let Some(id) = local_playlist_id(&playlist) else {
-            self.toast("Bu listeye şarkı eklenemiyor");
-            return;
-        };
-        match self.store.add_to_playlist(id, std::slice::from_ref(&t)) {
-            Ok(()) => {
-                self.queue.adopt_recommended(&key);
-                self.rec_pool.retain(|p| track_key(p) != key);
-                self.toast("Listeye eklendi");
-                self.emit(CoreEvent::PlaylistChanged { playlist });
-                self.emit_now_playing();
-                self.queue_mutated();
-            }
-            Err(_) => self.toast("Listeye eklenemedi"),
+        self.accept_recommendation_track(t);
+    }
+
+    fn accept_current_recommendation(&mut self, t: Track) {
+        if self.queue.current_recommended()
+            && self
+                .queue
+                .current()
+                .is_some_and(|current| track_key(current) == track_key(&t))
+        {
+            self.accept_recommendation_track(t);
         }
+    }
+
+    fn accept_recommendation_track(&mut self, t: Track) {
+        let key = track_key(&t);
+        let playlist = match self.queue.source().cloned() {
+            Some(QueueSource::Playlist(playlist_key)) => {
+                let Some(id) = local_playlist_id(&playlist_key) else {
+                    return self.accept_recommendation_as_like(&t, &key);
+                };
+                let playlists = match self.store.playlists() {
+                    Ok(playlists) => playlists,
+                    Err(_) => {
+                        self.toast("Liste bilgisi okunamadı");
+                        return;
+                    }
+                };
+                playlists
+                    .into_iter()
+                    .find(|playlist| playlist.id == id)
+                    .map(|playlist| (playlist_key, id, playlist.name))
+            }
+            _ => None,
+        };
+        let Some((playlist_key, id, name)) = playlist else {
+            return self.accept_recommendation_as_like(&t, &key);
+        };
+        if self
+            .store
+            .add_to_playlist(id, std::slice::from_ref(&t))
+            .is_err()
+        {
+            self.toast("Listeye eklenemedi");
+            return;
+        }
+        self.queue.adopt_recommended(&key);
+        self.rec_pool.retain(|p| track_key(p) != key);
+        self.toast(&format!("{name} listesine eklendi"));
+        self.emit(CoreEvent::PlaylistChanged {
+            playlist: playlist_key,
+        });
+        self.emit_now_playing();
+        self.queue_mutated();
+    }
+
+    fn accept_recommendation_as_like(&mut self, t: &Track, key: &str) {
+        if self.store.like(t).is_err() {
+            self.toast("Beğeni kaydedilemedi");
+            return;
+        }
+        self.queue.adopt_recommended(key);
+        self.rec_pool.retain(|p| track_key(p) != key);
+        if self
+            .queue
+            .current()
+            .is_some_and(|current| track_key(current) == key)
+        {
+            self.liked = true;
+        }
+        self.toast("Beğenilen şarkılara eklendi");
+        self.emit(CoreEvent::LikedChanged {
+            key: key.to_string(),
+            liked: true,
+        });
+        self.emit_now_playing();
+        self.queue_mutated();
+    }
+
+    fn reject_current_recommendation(&mut self, t: Track) {
+        if !self.queue.current_recommended()
+            || !self
+                .queue
+                .current()
+                .is_some_and(|current| track_key(current) == track_key(&t))
+        {
+            return;
+        }
+        self.reject_recommendation(t);
+        self.finish_listen(EndedReason::Skipped);
+        self.skips = 0;
+        self.advance();
     }
 
     fn reject_recommendation(&mut self, t: Track) {
         let key = track_key(&t);
         if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
             eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
+            self.toast("Öneri engeli kaydedilemedi");
+        } else {
+            self.toast("Bu öneri bir daha gösterilmeyecek");
         }
         self.rec_seen.insert(key.clone());
         self.rec_pool.retain(|p| track_key(p) != key);
         self.queue.remove_recommended_key(&key);
-        self.toast("Bunu bir daha önermeyeceğiz");
         self.queue_mutated();
         self.smart_refill();
     }

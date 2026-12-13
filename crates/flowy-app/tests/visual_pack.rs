@@ -133,15 +133,26 @@ fn render(window: &MinimalSoftwareWindow, w: u32, h: u32, name: &str) {
     let Some(dir) = std::env::var("FLOWY_RENDER_DIR")
         .ok()
         .filter(|_| !name.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            name.starts_with("akilli-calar-").then(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("..")
+                    .join("target")
+                    .join("png-akilli-calar")
+            })
+        })
     else {
         return;
     };
+    std::fs::create_dir_all(&dir).expect("görüntü klasörü oluşturulamadı");
     let mut raw = Vec::with_capacity(buf.len() * 3);
     for p in &buf {
         raw.extend_from_slice(&[p.r, p.g, p.b]);
     }
     let img = image::RgbImage::from_raw(w, h, raw).expect("görüntü");
-    img.save(format!("{dir}/{name}.png"))
+    img.save(dir.join(format!("{name}.png")))
         .expect("png yazılamadı");
 }
 
@@ -494,6 +505,21 @@ fn visual_pack_screens() {
             by_type(&ui, "ShuffleButton").len(),
             1,
             "çalar {width}px: karıştır"
+        );
+    }
+    let mut recommended_now = app.get_now();
+    recommended_now.recommended = true;
+    app.set_now(recommended_now);
+    for width in [640u32, 1280] {
+        window.set_size(PhysicalSize::new(width, 120));
+        render(&window, width, 120, &format!("akilli-calar-{width}"));
+        assert!(
+            !by_label(&ui, "Bu öneriyi kaldır").is_empty(),
+            "öneri çalar {width}px: kaldır düğmesi"
+        );
+        assert!(
+            !by_label(&ui, "Listeye ekle").is_empty(),
+            "öneri çalar {width}px: ekle düğmesi"
         );
     }
 

@@ -374,6 +374,7 @@ pub struct Shell {
     playing: bool,
     /// Kuyruk kaydı için: çalan kaynağın kimliği, sıradakiler ve son konum.
     source: Option<QueueSource>,
+    recommended: bool,
     /// Kapağın vurgusu (sabit vurgu kapatılınca geri dönmek için).
     cover_accent: (u8, u8, u8),
 }
@@ -437,6 +438,7 @@ impl Shell {
             paused_by_mute: false,
             playing: false,
             source: None,
+            recommended: false,
             cover_accent: DEFAULT_ACCENT,
         };
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
@@ -917,6 +919,22 @@ impl Shell {
         }
     }
 
+    pub fn accept_current_recommendation(&self) {
+        if self.recommended
+            && let Some(t) = self.track.clone()
+        {
+            self.send(AppCommand::AcceptCurrentRecommendation(t));
+        }
+    }
+
+    pub fn reject_current_recommendation(&self) {
+        if self.recommended
+            && let Some(t) = self.track.clone()
+        {
+            self.send(AppCommand::RejectCurrentRecommendation(t));
+        }
+    }
+
     fn recommended_at(&self, index: usize) -> Option<Track> {
         if self.queue_recommended.get(index).copied() == Some(true) {
             self.queue_tracks.get(index).cloned()
@@ -1109,6 +1127,7 @@ impl Shell {
         let key = view.track_key.to_string();
         self.track = np.track.clone();
         self.source = np.source.clone();
+        self.recommended = np.recommended;
         let playing = np.state == PlaybackState::Playing;
         if playing && self.playing != playing {
             // Kullanıcı başka yoldan sürdürdü: ses açılınca yeniden basılmaz.

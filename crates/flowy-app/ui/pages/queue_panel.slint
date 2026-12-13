@@ -194,43 +194,45 @@ component QueueRow inherits Rectangle {
                 }
 
                 if root.item.recommended: Rectangle {
-                    // "Listeye ekle" yalnız yerel çalma listesinde (öneri kalıcı eklenebilsin diye).
-                    // Düğmeler satırın sağında yer kaplamaz (dar çekmecede başlık kısalmasın): üzerine
-                    // gelince metnin üstünde küçük bir hap olarak açılır.
+                    // Düğmeler dar çekmecede başlığı kısaltmaz; üzerine gelince metnin üstünde açılır.
                     width: 0px;
                     opacity: row-ta.has-hover || kf.has-focus || add.focused || ban.focused ? 1 : 0;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     Rectangle {
                         x: -self.width - Theme.sp-4;
-                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        width: 72px;
                         height: parent.height;
                         border-radius: self.height / 2;
                         background: #1d1e24f2;
                     }
                     HorizontalLayout {
                         x: -self.width - Theme.sp-4;
-                        width: AppState.now.can-add-rec ? 72px : 36px;
+                        width: 72px;
                         height: parent.height;
                         padding: 2px;
                         spacing: Theme.sp-4;
                         alignment: end;
                         add := IconButton {
-                            icon: @image-url("../icons/plus.svg");
+                            size: 28px;
+                            icon: @image-url("../icons/circle-plus.svg");
                             icon-size: 16px;
-                            visible: AppState.now.can-add-rec;
-                            enabled: AppState.now.can-add-rec;
-                            tab-stop: AppState.now.can-add-rec;
-                            width: AppState.now.can-add-rec ? 32px : 0px;
+                            enabled: true;
+                            tab-stop: true;
                             label: "Listeye ekle";
+                            tip: "Listeye ekle";
+                            hover-scale: true;
                             clicked => {
                                 if self.focused { kf.focus(); }
                                 AppState.queue-accept-recommendation(root.index);
                             }
                         }
                         ban := IconButton {
-                            icon: @image-url("../icons/ban.svg");
+                            size: 28px;
+                            icon: @image-url("../icons/x.svg");
                             icon-size: 16px;
-                            label: "Bunu önerme";
+                            label: "Bu öneriyi kaldır";
+                            tip: "Bu öneriyi kaldır";
+                            hover-scale: true;
                             clicked => {
                                 if self.focused { kf.focus(); }
                                 AppState.queue-reject-recommendation(root.index);

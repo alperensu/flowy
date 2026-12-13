@@ -1963,6 +1963,10 @@ fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
     r.handle.send(cmd.clone());
     r.handle.send(cmd);
     r.wait_event(
+        "playlist toast",
+        |e| matches!(e, CoreEvent::Toast(text) if text == "Liste listesine eklendi"),
+    );
+    r.wait_event(
         "playlist changed",
         |e| matches!(e, CoreEvent::PlaylistChanged { playlist } if *playlist == key),
     );
@@ -1979,6 +1983,68 @@ fn accepting_a_recommendation_adds_it_to_the_local_playlist_once() {
     assert_eq!(
         r.store.playlist_tracks(id).unwrap(),
         std::slice::from_ref(rec)
+    );
+}
+
+#[test]
+fn accepting_a_recommendation_outside_a_local_playlist_likes_it() {
+    let r = rig();
+    r.play_smart_in(QueueSource::Search);
+    let (tracks, flags, revision) = r.wait_recs();
+    let index = flags.iter().position(|f| *f).unwrap();
+    let rec = tracks[index].clone();
+    r.handle
+        .send(AppCommand::AcceptRecommendation { revision, index });
+
+    r.wait_event(
+        "liked toast",
+        |e| matches!(e, CoreEvent::Toast(text) if text == "Beğenilen şarkılara eklendi"),
+    );
+    r.wait_event("liked recommendation", |e| {
+        matches!(e, CoreEvent::LikedChanged { key, liked: true } if key == &format!("fake:{}", rec.id))
+    });
+    r.wait_event("recommendation adopted", |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, recommended, .. }
+            if tracks.iter().zip(recommended).any(|(t, f)| t.id == rec.id && !*f))
+    });
+    assert!(r.store.is_liked("fake", &rec.id).unwrap());
+}
+
+#[test]
+fn rejecting_the_current_recommendation_persists_and_skips_it() {
+    let r = rig();
+    r.play_smart("local:1");
+    let (tracks, flags, _) = r.wait_recs();
+    let rec = tracks
+        .iter()
+        .zip(&flags)
+        .find(|(_, recommended)| **recommended)
+        .map(|(track, _)| track.clone())
+        .unwrap();
+
+    let target_index = flags.iter().position(|recommended| *recommended).unwrap();
+    for next in tracks.iter().take(target_index + 1) {
+        let expected = flowy_core::track_key(next);
+        r.handle.send(AppCommand::Next);
+        r.wait_event("queue advanced", |event| {
+            matches!(event, CoreEvent::NowPlaying(now)
+                if now.track.as_ref().is_some_and(|track| flowy_core::track_key(track) == expected))
+        });
+    }
+    r.handle
+        .send(AppCommand::RejectCurrentRecommendation(rec.clone()));
+
+    r.wait_event("rejection saved", |event| {
+        matches!(event, CoreEvent::Toast(text) if text == "Bu öneri bir daha gösterilmeyecek")
+    });
+    r.wait_event("next track after rejection", |event| {
+        matches!(event, CoreEvent::NowPlaying(now) if !now.recommended && now.track.as_ref().is_some_and(|track| track.id != rec.id))
+    });
+    assert!(
+        r.store
+            .blocked_recommendations()
+            .unwrap()
+            .contains(&format!("fake:{}", rec.id))
     );
 }
 

@@ -655,6 +655,12 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     s.on_toggle_shuffle(|| with_shell(|sh| sh.toggle_shuffle()));
     s.on_cycle_repeat(|| with_shell(|sh| sh.cycle_repeat()));
     s.on_toggle_like(|| with_shell(|sh| sh.toggle_like()));
+    s.on_accept_current_recommendation(|| {
+        with_shell(|sh| sh.accept_current_recommendation());
+    });
+    s.on_reject_current_recommendation(|| {
+        with_shell(|sh| sh.reject_current_recommendation());
+    });
     s.on_navigate(|page, id| {
         with_shell(|sh| sh.navigate(page, &id));
         with_pages(|p| p.route_changed());

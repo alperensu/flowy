@@ -1,7 +1,7 @@
 import { Theme, Motion, Settings } from "../theme.slint";
 import { AppState, Page, SettingsState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
-import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
+import { IconButton, PlayButton, ModeButton, ShuffleButton, SmartBadge } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
@@ -101,76 +101,131 @@ export component PlayerBar inherits GlassPanel {
                     overflow: elide;
                 }
 
-                ArtistLinks {
-                    artists: AppState.now.artists;
-                    fallback: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
-                    font-family: Theme.font-text;
-                    font-size: Theme.fs-13;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.sp-4;
+                    SmartBadge {
+                        width: AppState.now.recommended ? 14px : 0px;
+                        height: 14px;
+                        opacity: AppState.now.recommended ? 1 : 0;
+                        animate width, opacity { duration: Motion.base; easing: Motion.ease; }
+                        font-size: 14px;
+                        icon-only: true;
+                        tip: "Akıllı karıştırma önerisi";
+                    }
+                    ArtistLinks {
+                        artists: AppState.now.artists;
+                        fallback: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
+                        font-family: Theme.font-text;
+                        font-size: Theme.fs-13;
+                    }
                 }
             }
 
             VerticalLayout {
                 alignment: center;
-                like := Rectangle {
-                    width: 32px;
+                width: AppState.now.recommended ? 56px : 32px;
+                animate width { duration: Motion.base; easing: Motion.ease; }
+                Rectangle {
+                    width: parent.width;
                     height: 32px;
-                    // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
-                    property <bool> bursting: false;
-                    property <float> p: 0;
-                    // Küçültülünce patlama iptal edilir: temizleme zamanlayıcısı arkada çalışmaz.
-                    property <bool> minimized: AppState.window-minimized;
-                    changed minimized => {
-                        if self.minimized {
-                            self.bursting = false;
-                        }
-                    }
-                    states [
-                        burst when self.bursting: {
-                            p: 1;
-                            in {
-                                animate p { duration: Motion.slow; easing: Motion.exit; }
-                            }
-                            out {
-                                animate p { duration: 0ms; }
+                    clip: true;
+                    like := Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        width: 32px;
+                        height: 32px;
+                        opacity: AppState.now.recommended ? 0 : 1;
+                        animate opacity { duration: Motion.base; easing: Motion.ease; }
+                        // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
+                        property <bool> bursting: false;
+                        property <float> p: 0;
+                        // Küçültülünce patlama iptal edilir: temizleme zamanlayıcısı arkada çalışmaz.
+                        property <bool> minimized: AppState.window-minimized;
+                        changed minimized => {
+                            if self.minimized {
+                                self.bursting = false;
                             }
                         }
-                    ]
-                    Timer {
-                        interval: 700ms;
-                        running: like.bursting && !like.minimized;
-                        triggered => { like.bursting = false; }
-                    }
-                    Rectangle {
-                        width: 30px;
-                        height: 30px;
-                        border-radius: 15px;
-                        border-width: 2px * (1 - like.p);
-                        border-color: Theme.accent;
-                        opacity: like.p > 0 && like.p < 1 ? 1 - like.p : 0;
-                        transform-scale: 0.4 + like.p * 1.1;
-                    }
-                    for i in 6: Rectangle {
-                        property <angle> a: i * 60deg + 30deg;
-                        property <length> r: 8px + like.p * 14px;
-                        width: 4px;
-                        height: 4px;
-                        border-radius: 2px;
-                        background: mod(i, 2) == 0 ? Theme.accent : Theme.text;
-                        x: (like.width - self.width) / 2 + self.r * cos(self.a);
-                        y: (like.height - self.height) / 2 + self.r * sin(self.a);
-                        opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
-                    }
-                    IconButton {
-                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
-                        active: AppState.now.liked;
-                        enabled: root.has;
-                        label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
-                        transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
-                        clicked => {
-                            if !AppState.now.liked && Motion.level > 0 && !AppState.window-minimized {
-                                like.bursting = true;
+                        states [
+                            burst when self.bursting: {
+                                p: 1;
+                                in {
+                                    animate p { duration: Motion.slow; easing: Motion.exit; }
+                                }
+                                out {
+                                    animate p { duration: 0ms; }
+                                }
                             }
-                            AppState.toggle-like();
+                        ]
+                        Timer {
+                            interval: 700ms;
+                            running: like.bursting && !like.minimized;
+                            triggered => { like.bursting = false; }
+                        }
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 15px;
+                            border-width: 2px * (1 - like.p);
+                            border-color: Theme.accent;
+                            opacity: like.p > 0 && like.p < 1 ? 1 - like.p : 0;
+                            transform-scale: 0.4 + like.p * 1.1;
+                        }
+                        for i in 6: Rectangle {
+                            property <angle> a: i * 60deg + 30deg;
+                            property <length> r: 8px + like.p * 14px;
+                            width: 4px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: mod(i, 2) == 0 ? Theme.accent : Theme.text;
+                            x: (like.width - self.width) / 2 + self.r * cos(self.a);
+                            y: (like.height - self.height) / 2 + self.r * sin(self.a);
+                            opacity: like.p > 0.05 && like.p < 1 ? 1 - like.p : 0;
+                        }
+                        IconButton {
+                            icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                            active: AppState.now.liked;
+                            enabled: root.has && !AppState.now.recommended;
+                            tab-stop: !AppState.now.recommended;
+                            label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
+                            transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
+                            clicked => {
+                                if !AppState.now.liked && Motion.level > 0 && !AppState.window-minimized {
+                                    like.bursting = true;
+                                }
+                                AppState.toggle-like();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        x: AppState.now.recommended ? 0px : 8px;
+                        width: 56px;
+                        height: 28px;
+                        y: 2px;
+                        opacity: AppState.now.recommended ? 1 : 0;
+                        animate x, opacity { duration: Motion.base; easing: Motion.ease; }
+                        spacing: 0px;
+                        rec-reject := IconButton {
+                            size: 28px;
+                            icon-size: 14px;
+                            icon: @image-url("../icons/x.svg");
+                            enabled: root.has && AppState.now.recommended;
+                            tab-stop: AppState.now.recommended;
+                            hover-scale: true;
+                            label: "Bu öneriyi kaldır";
+                            tip: "Bu öneriyi kaldır";
+                            clicked => { AppState.reject-current-recommendation(); }
+                        }
+                        rec-accept := IconButton {
+                            size: 28px;
+                            icon-size: 16px;
+                            icon: @image-url("../icons/circle-plus.svg");
+                            enabled: root.has && AppState.now.recommended;
+                            tab-stop: AppState.now.recommended;
+                            hover-scale: true;
+                            label: "Listeye ekle";
+                            tip: "Listeye ekle";
+                            clicked => { AppState.accept-current-recommendation(); }
                         }
                     }
                 }
