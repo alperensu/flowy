@@ -529,6 +529,25 @@ export component AppWindow inherits Window {
                         accessible-label: self.text;
                     }
                 }
+                // Ev sahibi: "Yalnız dinle" / "Ortak kuyruk" seçimi (etkin olan dolu düğme).
+                if AppState.listen-together-host: HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.sp-8;
+                    padding-top: (parent.height - 32px) / 2;
+                    padding-bottom: (parent.height - 32px) / 2;
+                    PillButton {
+                        text: @tr("Yalnız dinle");
+                        primary: !AppState.listen-together-shared;
+                        accessible-checked: !AppState.listen-together-shared;
+                        clicked => { AppState.set-listen-together-shared(false); }
+                    }
+                    PillButton {
+                        text: @tr("Ortak kuyruk");
+                        primary: AppState.listen-together-shared;
+                        accessible-checked: AppState.listen-together-shared;
+                        clicked => { AppState.set-listen-together-shared(true); }
+                    }
+                }
                 if !AppState.listen-together-host: VerticalLayout {
                     alignment: center;
                     PillButton {

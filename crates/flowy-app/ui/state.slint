@@ -62,6 +62,8 @@ export struct QueueItem {
     art-url: string,
     // Akıllı karıştırma önerisi ("✦ Öneri"): satırda "Listeye ekle" ve "Bunu önerme" vardır.
     recommended: bool,
+    // Birlikte dinlerken misafirin önerip ev sahibinin kuyruğuna eklenen parça.
+    guest: bool,
 }
 
 // Şarkı satırı (tablolar, arama sonuçları, kuyruk). `art` tembel yüklenir: satır görünür
@@ -203,6 +205,9 @@ export global AppState {
     in-out property <string> listen-together-hint;
     // Çubuk ev sahibi için mi (misafir sayısı) yoksa konuk için mi (izlenen oturum)?
     in-out property <bool> listen-together-host;
+    // Ev sahibinin kipi: ortak kuyruk (misafirler şarkı önerebilir) ya da yalnız dinle.
+    in-out property <bool> listen-together-shared;
+    callback set-listen-together-shared(bool);
     callback leave-listen-together();
     in-out property <[bool]> queue-selected;
     in-out property <int> queue-selected-count;

@@ -793,6 +793,10 @@ msgstr ""
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 msgstr ""
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu oturumun öneri sınırına ulaşıldı"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr ""
@@ -865,6 +869,10 @@ msgstr ""
 msgid "Bu öneriyi kaldır"
 msgstr ""
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu şarkı ortak kuyruğa eklenemez"
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı çalma engeli listesinde"
 msgstr ""
@@ -923,6 +931,10 @@ msgstr ""
 
 #: crates/flowy-app/src/listen_together/live.rs
 msgid "Canlı eşitleme"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/home.slint
@@ -2561,6 +2573,10 @@ msgstr ""
 msgid "Mini oynatıcıyı kapat"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Misafir ekledi"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr ""
@@ -2645,6 +2661,14 @@ msgstr ""
 msgid "Orta · 300 MB"
 msgstr ""
 
+#: crates/flowy-app/ui/app.slint
+msgid "Ortak kuyruk"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Ortak kuyruğa şarkılar tek tek önerilir"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Otomatik"
 msgstr ""
@@ -2675,6 +2699,14 @@ msgstr ""
 
 #: crates/flowy-app/src/connections.rs
 msgid "Oturum reddedildi; yeniden bağlan"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi ortak kuyruğu kapattı"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi şu an bağlı değil"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
@@ -3675,6 +3707,10 @@ msgstr ""
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr ""
 
+#: crates/flowy-app/ui/app.slint
+msgid "Yalnız dinle"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
 msgstr ""
@@ -4323,6 +4359,10 @@ msgstr ""
 msgid "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
 msgstr ""
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çok hızlı öneriyorsun, biraz bekle"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Çok sayıda şarkı"
 msgstr ""
@@ -4397,6 +4437,14 @@ msgstr ""
 
 #: crates/flowy-core/src/controller.rs
 msgid "Öneri engeli kaydedilemedi"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri oturum sahibinin kuyruğuna gönderildi"
+msgstr ""
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri şu an gönderilemedi, biraz sonra yeniden dene"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/queue_panel.slint

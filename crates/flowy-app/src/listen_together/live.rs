@@ -331,6 +331,14 @@ pub(super) enum Cerceve {
     Misafir {
         adet: u32,
     },
+    /// Ortak kuyruk açıldı/kapandı (misafirlere).
+    Kip {
+        ortak: bool,
+    },
+    /// Misafir önerisi (yalnız ev sahibine; ortak kuyruk açıkken).
+    Ekle {
+        sarki: String,
+    },
 }
 
 /// Canlı durum: sunucu `simdi` ile birlikte gönderir (istemci saatiyle karşılaştırmak için).
@@ -360,6 +368,7 @@ pub(super) fn cerceve_oku(metin: &str) -> Option<Cerceve> {
             ..
         } if !gecerli(d, *simdi) => None,
         Cerceve::Misafir { adet } if *adet > MISAFIR_AZAMI => None,
+        Cerceve::Ekle { sarki } if !flowy_core::is_video_id(sarki) => None,
         _ => Some(cerceve),
     }
 }
@@ -371,6 +380,17 @@ pub(super) struct EvDurum<'a> {
     sarki: &'a str,
     konum: u64,
     caliyor: bool,
+}
+
+/// Ev sahibinin ortak kuyruk kip çerçevesi (protokol: tam iki alan).
+pub(super) fn ev_kip_yaz(ortak: bool) -> String {
+    serde_json::json!({ "tip": "kip", "ortak": ortak }).to_string()
+}
+
+/// Misafirin öneri çerçevesi (protokol: tam iki alan); geçersiz kimlikte `None`.
+pub(super) fn misafir_ekle_yaz(sarki: &str) -> Option<String> {
+    flowy_core::is_video_id(sarki)
+        .then(|| serde_json::json!({ "tip": "ekle", "sarki": sarki }).to_string())
 }
 
 pub(super) fn ev_durum_yaz(sarki: &str, konum: u64, caliyor: bool) -> String {
@@ -917,6 +937,40 @@ mod tests {
         assert!(!http_kalici(429, Some(60)), "bağlantı hızı: kısa bekleme");
         assert!(!http_kalici(429, None));
         assert!(!http_kalici(503, Some(1)));
+    }
+
+    #[test]
+    fn ortak_kuyruk_cerceveleri_tam_iki_alan() {
+        let kip: serde_json::Value = serde_json::from_str(&ev_kip_yaz(true)).unwrap();
+        assert_eq!(kip.as_object().unwrap().len(), 2);
+        assert_eq!(kip["tip"], "kip");
+        assert_eq!(kip["ortak"], true);
+        let ekle: serde_json::Value =
+            serde_json::from_str(&misafir_ekle_yaz(VIDEO).unwrap()).unwrap();
+        assert_eq!(ekle.as_object().unwrap().len(), 2);
+        assert_eq!(ekle["sarki"], VIDEO);
+        assert!(misafir_ekle_yaz("kisa").is_none());
+        assert!(misafir_ekle_yaz("\"},\"x\":1").is_none());
+        assert_eq!(
+            cerceve_oku(&format!(r#"{{"tip":"ekle","sarki":"{VIDEO}"}}"#)),
+            Some(Cerceve::Ekle {
+                sarki: VIDEO.into()
+            })
+        );
+        assert!(cerceve_oku(r#"{"tip":"ekle","sarki":"kisa"}"#).is_none());
+        assert_eq!(
+            cerceve_oku(r#"{"tip":"kip","ortak":true}"#),
+            Some(Cerceve::Kip { ortak: true })
+        );
+        assert!(matches!(
+            cerceve_oku(
+                r#"{"tip":"hos_geldin","rol":"misafir","durum":null,"simdi":5,"ortak":true}"#
+            ),
+            Some(Cerceve::HosGeldin {
+                ortak: Some(true),
+                ..
+            })
+        ));
     }
 
     #[test]

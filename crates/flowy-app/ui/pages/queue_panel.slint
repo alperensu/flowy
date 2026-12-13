@@ -188,6 +188,16 @@ component QueueRow inherits Rectangle {
                         alignment: start;
                         spacing: Theme.sp-4;
                         if root.item.recommended: SmartBadge { }
+                        if root.item.guest: Text {
+                            text: @tr("Misafir ekledi");
+                            font-family: Theme.font-text;
+                            font-size: Theme.fs-12;
+                            font-weight: 600;
+                            color: Theme.accent;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         ArtistLinks {
                             artists: root.item.artists;
                             fallback: root.item.artist;

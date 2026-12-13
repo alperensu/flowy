@@ -788,6 +788,10 @@ msgstr "Bu listeyi aktar"
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 msgstr "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu oturumun öneri sınırına ulaşıldı"
+msgstr "Bu oturumun öneri sınırına ulaşıldı"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr "Bu programlar her zaman oyun sayılır."
@@ -860,6 +864,10 @@ msgstr "Bu öneri bu gizli oturumda gösterilmeyecek"
 msgid "Bu öneriyi kaldır"
 msgstr "Bu öneriyi kaldır"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu şarkı ortak kuyruğa eklenemez"
+msgstr "Bu şarkı ortak kuyruğa eklenemez"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı çalma engeli listesinde"
 msgstr "Bu şarkı çalma engeli listesinde"
@@ -919,6 +927,10 @@ msgstr "Büyüt"
 #: crates/flowy-app/src/listen_together/live.rs
 msgid "Canlı eşitleme"
 msgstr "Canlı eşitleme"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin"
+msgstr "Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
@@ -2554,6 +2566,10 @@ msgstr "Mini oynatıcıyı aç"
 msgid "Mini oynatıcıyı kapat"
 msgstr "Mini oynatıcıyı kapat"
 
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Misafir ekledi"
+msgstr "Misafir ekledi"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
@@ -2638,6 +2654,14 @@ msgstr "Orta"
 msgid "Orta · 300 MB"
 msgstr "Orta · 300 MB"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Ortak kuyruk"
+msgstr "Ortak kuyruk"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Ortak kuyruğa şarkılar tek tek önerilir"
+msgstr "Ortak kuyruğa şarkılar tek tek önerilir"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Otomatik"
 msgstr "Otomatik"
@@ -2669,6 +2693,14 @@ msgstr "Oturum kapatılıyor…"
 #: crates/flowy-app/src/connections.rs
 msgid "Oturum reddedildi; yeniden bağlan"
 msgstr "Oturum reddedildi; yeniden bağlan"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi ortak kuyruğu kapattı"
+msgstr "Oturum sahibi ortak kuyruğu kapattı"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi şu an bağlı değil"
+msgstr "Oturum sahibi şu an bağlı değil"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Oturum yok ya da reddedildi. Belirteci yeniden yapıştır; bekleyen dinlemeler korunur."
@@ -3667,6 +3699,10 @@ msgstr "Yakın zamanda açtığın ya da çok dinlediğin sanatçılar en çok 5
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Yalnız .exe dosyası eklenebilir"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Yalnız dinle"
+msgstr "Yalnız dinle"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
 msgstr "Yalnız kurulu Windows sürümünde kullanılabilir."
@@ -4287,6 +4323,10 @@ msgstr "Çizim, veri klasörü ve sıfırlama."
 msgid "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
 msgstr "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çok hızlı öneriyorsun, biraz bekle"
+msgstr "Çok hızlı öneriyorsun, biraz bekle"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Çok sayıda şarkı"
 msgstr "Çok sayıda şarkı"
@@ -4362,6 +4402,14 @@ msgstr "Öneri alınamadı, normal karıştırma"
 #: crates/flowy-core/src/controller.rs
 msgid "Öneri engeli kaydedilemedi"
 msgstr "Öneri engeli kaydedilemedi"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri oturum sahibinin kuyruğuna gönderildi"
+msgstr "Öneri oturum sahibinin kuyruğuna gönderildi"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri şu an gönderilemedi, biraz sonra yeniden dene"
+msgstr "Öneri şu an gönderilemedi, biraz sonra yeniden dene"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneriler hazırlanıyor…"

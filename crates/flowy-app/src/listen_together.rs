@@ -3,7 +3,7 @@
 mod live;
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,11 @@ const BLOCK_TOAST_EVERY: Duration = Duration::from_secs(3);
 const PARTY_MAX: u32 = live::MISAFIR_AZAMI + 1;
 /// Parça sonuna bu kadar kala durmuş konuk "sonda bekliyor" sayılır.
 const END_SLACK_MS: u64 = 2_000;
+/// Ortak kuyruk: ev sahibinin bir oturumda kabul ettiği en çok misafir önerisi ve aynı anda
+/// çözümlenen öneri sayısı; konuğun dakikalık öneri sınırı (sunucu EKLE_HIZ = 10).
+const GUEST_ADD_MAX: usize = 50;
+const GUEST_ADD_IN_FLIGHT: usize = 3;
+const SUGGEST_PER_MIN: usize = 8;
 const GUEST_BLOCKED: &str = mark("Birlikte dinlerken çalmayı oturum sahibi yönetir");
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 const INVITE_HOLD: Duration = Duration::from_secs(10);
@@ -258,6 +263,18 @@ impl Publisher {
         self.spent < budget
     }
 
+    /// Durum dışı bir ev sahibi mesajı (ör. ortak kuyruk kipi) için hız ve bütçe yeterli mi?
+    fn extra_allowed(&mut self, now: Instant) -> bool {
+        self.recent
+            .retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+        self.recent.len() < PUBLISH_PER_MIN && self.spent < PUBLISH_SOFT_BUDGET
+    }
+
+    fn extra_sent(&mut self, now: Instant) {
+        self.recent.push_back(now);
+        self.spent = self.spent.saturating_add(1);
+    }
+
     fn sent(&mut self, state: &Playback, now: Instant) {
         self.last = Some((state.clone(), now));
         self.pending = None;
@@ -291,6 +308,10 @@ struct Host {
     guests: Option<u32>,
     /// Oturum kalıcı olarak bitti (süre, bütçe ya da yetki): yenisi açılmalı.
     ended: bool,
+    /// Sunucudaki ortak kuyruk kipi; `None`: sunucu kipi bilmiyor (eski sürüm), gönderilmez.
+    server_shared: Option<bool>,
+    /// Gelen, henüz işlenmemiş misafir önerileri (video kimliği).
+    incoming: Vec<String>,
     advertised: Option<(Playback, Option<SharedContext>, Option<u32>, Instant)>,
 }
 
@@ -320,6 +341,8 @@ impl Host {
             publisher: Publisher::default(),
             guests: None,
             ended: false,
+            server_shared: None,
+            incoming: Vec::new(),
             advertised: None,
         })
     }
@@ -344,6 +367,12 @@ impl Host {
                     }
                     self.guests = Some(adet);
                 }
+                Olay::Cerceve(Cerceve::HosGeldin { ortak, .. }) => self.server_shared = ortak,
+                Olay::Cerceve(Cerceve::Ekle { sarki }) => {
+                    if self.incoming.len() < GUEST_ADD_IN_FLIGHT * 4 {
+                        self.incoming.push(sarki);
+                    }
+                }
                 Olay::Cerceve(_) => {}
             }
         }
@@ -360,9 +389,19 @@ impl Host {
         name: Option<String>,
         state: Option<Playback>,
         source: Option<&SharedContext>,
+        shared: bool,
         now: Instant,
     ) {
         self.poll();
+        if self.connected
+            && self.server_shared.is_some_and(|on| on != shared)
+            && self.publisher.extra_allowed(now)
+            && let Some(channel) = &self.channel
+            && channel.yayin.try_send(live::ev_kip_yaz(shared)).is_ok()
+        {
+            self.server_shared = Some(shared);
+            self.publisher.extra_sent(now);
+        }
         let Some(state) = state.or_else(|| self.publisher.paused_last()) else {
             return;
         };
@@ -502,6 +541,8 @@ struct Guest {
     /// Oturum kalıcı olarak bitti.
     ended: bool,
     advertised: Option<Option<u32>>,
+    /// Ev sahibinin ortak kuyruğu açık mı? `None`: sunucu bildirmedi (öneri gönderilmez).
+    shared: Option<bool>,
 }
 
 impl Guest {
@@ -522,6 +563,7 @@ impl Guest {
             guests: None,
             ended: false,
             advertised: None,
+            shared: None,
         }
     }
 
@@ -555,22 +597,37 @@ impl Guest {
                 self.invite.0.konuk.clone(),
                 None,
             );
+            *GUEST_OUTBOX.lock().unwrap_or_else(|e| e.into_inner()) =
+                self.channel.as_ref().map(|c| c.yayin.clone());
         }
     }
 
     fn poll_events(&mut self, now: Instant) {
         let Some(channel) = &self.channel else { return };
-        for event in channel.olaylar.try_iter() {
+        let events: Vec<Olay> = channel.olaylar.try_iter().collect();
+        for event in events {
             match event {
                 Olay::Bagli => self.connection.basarili(),
                 Olay::Cerceve(Cerceve::HosGeldin {
-                    durum: Some(d),
+                    durum,
                     simdi,
-                    ..
-                }) if simdi.saturating_sub(d.zaman) < JOIN_SAMPLE_AGE_MS => {
-                    self.latest = Some(Sample::from_live(d, now, simdi));
-                    self.applied_sample = None;
+                    ortak,
+                }) => {
+                    self.set_shared(ortak);
+                    if let Some(d) = durum
+                        && simdi.saturating_sub(d.zaman) < JOIN_SAMPLE_AGE_MS
+                    {
+                        self.latest = Some(Sample::from_live(d, now, simdi));
+                        self.applied_sample = None;
+                    }
                 }
+                Olay::Cerceve(Cerceve::Kip { ortak }) => self.set_shared(Some(ortak)),
+                Olay::Cerceve(Cerceve::Hata { kod }) => match kod.as_str() {
+                    "kapali" => toast(t("Oturum sahibi ortak kuyruğu kapattı")),
+                    "kota" => toast(t("Bu oturumun öneri sınırına ulaşıldı")),
+                    "ev_yok" => toast(t("Oturum sahibi şu an bağlı değil")),
+                    _ => {}
+                },
                 Olay::Cerceve(Cerceve::Misafir { adet }) => self.guests = Some(adet),
                 Olay::Bitti => {
                     self.connection.koptu();
@@ -593,9 +650,18 @@ impl Guest {
         }
     }
 
+    fn set_shared(&mut self, shared: Option<bool>) {
+        self.shared = shared;
+        SHARED.store(shared == Some(true), Ordering::Release);
+    }
+
     fn show_status(&self, ui: &AppWindow) {
         let app = ui.global::<AppState>();
-        let status = self.connection.durum_metni();
+        let status = if self.connection.kip() == Kip::Canli && self.shared == Some(true) {
+            t("Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin")
+        } else {
+            self.connection.durum_metni()
+        };
         if app.get_listen_together_status().as_str() != status {
             app.set_listen_together_status(status.into());
         }
@@ -625,6 +691,8 @@ struct Local {
     awaiting_load: bool,
     private: bool,
     offline: bool,
+    /// Kuyruktaki sıradaki YouTube Music parçalarının kimlikleri (misafir önerisi tekrarı için).
+    upcoming: HashSet<String>,
 }
 
 impl Local {
@@ -667,8 +735,17 @@ impl Local {
                 self.state = Some(now.state);
                 self.private = now.private_session;
             }
-            CoreEvent::QueueChanged { shared_context, .. } => {
+            CoreEvent::QueueChanged {
+                shared_context,
+                tracks,
+                ..
+            } => {
                 self.source.clone_from(shared_context);
+                self.upcoming = tracks
+                    .iter()
+                    .filter(|t| t.provider == "ytmusic")
+                    .map(|t| t.id.clone())
+                    .collect();
                 if self.awaiting_load {
                     self.awaiting_load = false;
                     self.loaded = false;
@@ -792,6 +869,11 @@ struct Together {
     activate: fn(),
     pending_invite: Option<(Invite, Instant)>,
     settings_loaded: bool,
+    /// Ev sahibinin seçtiği kip: ortak kuyruk (misafirler öneri ekleyebilir) ya da yalnız dinle.
+    shared: bool,
+    /// Bu oturumda işlenen misafir önerileri (tekrar ve üst sınır için) ve çözümlenmekte olanlar.
+    suggested: HashSet<String>,
+    resolving_adds: usize,
 }
 
 /// Bir davetin ne olacağı.
@@ -824,6 +906,8 @@ fn invite_step(loaded: bool, permitted: bool, waited: Duration) -> InviteStep {
 
 impl Together {
     fn stop_host(&mut self, integrations: Option<&Integrations>) {
+        self.suggested.clear();
+        *GUEST_ADDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if self.host.take().is_some()
             && let Some(i) = integrations
         {
@@ -838,6 +922,8 @@ impl Together {
             i.set_discord_party(None);
         }
         FOLLOWING.store(false, Ordering::Release);
+        SHARED.store(false, Ordering::Release);
+        *GUEST_OUTBOX.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.local.awaiting_load = false;
         clear_bar(ui);
         self.next_host = Some(Instant::now() + RETRY_DELAY);
@@ -873,6 +959,9 @@ impl Together {
             app.set_listen_together_hint("".into());
         }
         app.set_listen_together_host(true);
+        if app.get_listen_together_shared() != self.shared {
+            app.set_listen_together_shared(self.shared);
+        }
     }
 
     /// Davet reddedilirken gösterilen neden (birincil neden önce).
@@ -974,6 +1063,7 @@ impl Together {
             return;
         }
         self.host_tick(integration.as_deref(), now);
+        self.take_suggestions(meta);
         self.show_host(ui);
     }
 
@@ -1013,8 +1103,73 @@ impl Together {
             (None, None) => None,
         };
         if let Some(host) = &mut self.host {
-            host.update(integration, name, state, self.local.source.as_ref(), now);
+            host.update(
+                integration,
+                name,
+                state,
+                self.local.source.as_ref(),
+                self.shared,
+                now,
+            );
         }
+    }
+
+    /// Misafir önerilerini işler: yalnız ortak kuyruk açıkken; çalan, kuyrukta olan ya da daha
+    /// önce önerilen parça tekrar eklenmez; oturum başına `GUEST_ADD_MAX`, aynı anda
+    /// `GUEST_ADD_IN_FLIGHT` çözümleme. Parça çözülünce kuyruğun sonuna eklenir.
+    fn take_suggestions(&mut self, meta: Option<Meta>) {
+        let Some(host) = &mut self.host else { return };
+        let incoming = std::mem::take(&mut host.incoming);
+        let Some(meta) = meta else { return };
+        for id in incoming {
+            if !suggestion_accepted(
+                self.shared,
+                &id,
+                self.local.track.as_ref(),
+                &self.local.upcoming,
+                &self.suggested,
+                self.resolving_adds,
+            ) {
+                continue;
+            }
+            self.suggested.insert(id.clone());
+            self.resolving_adds += 1;
+            let yt = meta.yt.clone();
+            meta.spawn(async move {
+                let query = id.clone();
+                let resolved = crate::meta::guarded(async move {
+                    tokio::time::timeout(RESOLVE_TIMEOUT, yt.track_by_video_id(&query))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(flowy_plugin_api::ProviderError::new(
+                                flowy_plugin_api::ErrorKind::Network,
+                                "zaman aşımı",
+                            ))
+                        })
+                })
+                .await
+                .ok();
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_together(|_, s| s.suggestion_resolved(&id, resolved));
+                });
+            });
+        }
+    }
+
+    fn suggestion_resolved(&mut self, id: &str, track: Option<Track>) {
+        self.resolving_adds = self.resolving_adds.saturating_sub(1);
+        let Some(track) = track.filter(|t| t.provider == "ytmusic" && t.id == id) else {
+            return;
+        };
+        if self.host.is_none() || !self.shared || self.local.upcoming.contains(id) {
+            return;
+        }
+        GUEST_ADDED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashSet::new)
+            .insert(track_key(&track));
+        with_shell(|sh| sh.send(AppCommand::AddLast(track)));
     }
 
     /// Yükleme üç kez sonuçsuz kalırsa `true` döner.
@@ -1114,6 +1269,69 @@ fn toast(text: &'static str) {
     bridge::post(move |sh| sh.show_toast(text));
 }
 
+/// Ev sahibi bir misafir önerisini kabul eder mi? (saf; bkz. `take_suggestions`)
+fn suggestion_accepted(
+    shared: bool,
+    id: &str,
+    current: Option<&Track>,
+    upcoming: &HashSet<String>,
+    suggested: &HashSet<String>,
+    resolving: usize,
+) -> bool {
+    shared
+        && flowy_core::is_video_id(id)
+        && !current.is_some_and(|t| t.provider == "ytmusic" && t.id == id)
+        && !upcoming.contains(id)
+        && !suggested.contains(id)
+        && suggested.len() < GUEST_ADD_MAX
+        && resolving < GUEST_ADD_IN_FLIGHT
+}
+
+/// Misafirin önerdiği ve ev sahibinin kuyruğa eklediği parçalar (`track_key`); kuyruk
+/// satırında "Misafir ekledi" etiketi için. Ev sahibi oturumu bitince temizlenir.
+static GUEST_ADDED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
+
+/// Kuyruk satırı bu parçayı misafir mi ekledi?
+pub fn guest_added(key: &str) -> bool {
+    GUEST_ADDED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(key))
+}
+
+/// Konuk tarafı: ortak kuyruk açık mı ve öneri kanalı (canlı bağlantının gönderim ucu).
+static SHARED: AtomicBool = AtomicBool::new(false);
+static GUEST_OUTBOX: std::sync::Mutex<Option<crossbeam_channel::Sender<String>>> =
+    std::sync::Mutex::new(None);
+static SUGGEST_TIMES: std::sync::Mutex<VecDeque<Instant>> = std::sync::Mutex::new(VecDeque::new());
+
+/// Konuğun "kuyruğa ekle" isteğini ev sahibine öneri olarak gönderir; gösterilecek bildirimi döner.
+fn suggest(track: &Track) -> &'static str {
+    let Some(frame) = (track.provider == "ytmusic")
+        .then(|| live::misafir_ekle_yaz(&track.id))
+        .flatten()
+    else {
+        return t("Bu şarkı ortak kuyruğa eklenemez");
+    };
+    let now = Instant::now();
+    let mut times = SUGGEST_TIMES.lock().unwrap_or_else(|e| e.into_inner());
+    times.retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+    if times.len() >= SUGGEST_PER_MIN {
+        return t("Çok hızlı öneriyorsun, biraz bekle");
+    }
+    let sent = GUEST_OUTBOX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|tx| tx.try_send(frame).is_ok());
+    if !sent {
+        return t("Öneri şu an gönderilemedi, biraz sonra yeniden dene");
+    }
+    times.push_back(now);
+    t("Öneri oturum sahibinin kuyruğuna gönderildi")
+}
+
 fn clear_bar(ui: &AppWindow) {
     let app = ui.global::<AppState>();
     app.set_listen_together("".into());
@@ -1154,6 +1372,20 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
 pub fn guest_blocks(cmd: &AppCommand) -> bool {
     if !FOLLOWING.load(Ordering::Acquire) || !blocked_for_guest(cmd) {
         return false;
+    }
+    // Ortak kuyruk açıkken "kuyruğa ekle" ev sahibine öneri olur (yerel kuyruğa eklenmez).
+    if SHARED.load(Ordering::Acquire) {
+        match cmd {
+            AppCommand::AddNext(track) | AppCommand::AddLast(track) => {
+                toast(suggest(track));
+                return true;
+            }
+            AppCommand::AddNextMany(_) | AppCommand::AddLastMany(_) => {
+                toast(t("Ortak kuyruğa şarkılar tek tek önerilir"));
+                return true;
+            }
+            _ => {}
+        }
     }
     let now = Instant::now();
     let mut last = LAST_BLOCK_TOAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -1231,10 +1463,23 @@ pub fn install(ui: &AppWindow, activate: fn()) {
                 activate,
                 pending_invite: None,
                 settings_loaded: false,
+                shared: false,
+                suggested: HashSet::new(),
+                resolving_adds: 0,
             },
         ));
     });
     ui.global::<AppState>().on_leave_listen_together(leave);
+    ui.global::<AppState>()
+        .on_set_listen_together_shared(set_shared_queue);
+}
+
+/// Ev sahibi ortak kuyruğu açar ya da kapatır (sunucuya bir sonraki tikte gider).
+pub fn set_shared_queue(on: bool) {
+    with_together(|ui, state| {
+        state.shared = on;
+        ui.global::<AppState>().set_listen_together_shared(on);
+    });
 }
 
 /// Ayarlar arayüze yüklendi (bkz. connections::reload): artık "ayar henüz yok" beklemesi gerekmez.
@@ -1952,12 +2197,72 @@ mod tests {
                 playing: true,
             },
             AppCommand::SetVolume(0.5),
-            AppCommand::ToggleLike(track),
+            AppCommand::ToggleLike(track.clone()),
         ] {
             assert!(!blocked_for_guest(&cmd), "{cmd:?}");
         }
         // İzleme yokken hiçbir şey engellenmez.
         FOLLOWING.store(false, Ordering::Release);
         assert!(!guest_blocks(&AppCommand::TogglePlay));
+        assert!(!guest_blocks(&AppCommand::AddLast(track.clone())));
+
+        // Ortak kuyruk açıkken konuğun "kuyruğa ekle"si ev sahibine öneri çerçevesi olur;
+        // yerel kuyruğa gitmez. (Statikler tek testte sırayla denenir.)
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        *GUEST_OUTBOX.lock().unwrap() = Some(tx);
+        FOLLOWING.store(true, Ordering::Release);
+        SHARED.store(true, Ordering::Release);
+        SUGGEST_TIMES.lock().unwrap().clear();
+        assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
+        let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["tip"], "ekle");
+        assert_eq!(frame["sarki"], "dQw4w9WgXcQ");
+        assert_eq!(frame.as_object().unwrap().len(), 2);
+        // Çoklu ekleme ve YouTube Music dışı parça öneri olmaz ama yine yerel kuyruğa da gitmez.
+        assert!(guest_blocks(&AppCommand::AddLastMany(vec![track.clone()])));
+        let mut local_track = track.clone();
+        local_track.provider = "local".into();
+        assert!(guest_blocks(&AppCommand::AddNext(local_track)));
+        assert!(rx.try_recv().is_err());
+        // Çalma denetimi ortak kuyrukta da ev sahibinde kalır.
+        assert!(guest_blocks(&AppCommand::TogglePlay));
+        // Konuk tarafı dakikalık öneri sınırı.
+        SUGGEST_TIMES.lock().unwrap().clear();
+        for _ in 0..SUGGEST_PER_MIN {
+            assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
+            assert!(rx.try_recv().is_ok());
+        }
+        assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
+        assert!(rx.try_recv().is_err(), "sınır aşılınca gönderilmez");
+        FOLLOWING.store(false, Ordering::Release);
+        SHARED.store(false, Ordering::Release);
+        *GUEST_OUTBOX.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn host_accepts_only_new_suggestions_while_shared_queue_is_on() {
+        let current = yt_track("aaaaaaaaaaa", Some(1));
+        let upcoming: HashSet<String> = ["bbbbbbbbbbb".to_owned()].into();
+        let mut suggested: HashSet<String> = ["ccccccccccc".to_owned()].into();
+        let ok = |shared, id: &str, suggested: &HashSet<String>, resolving| {
+            suggestion_accepted(shared, id, Some(&current), &upcoming, suggested, resolving)
+        };
+        assert!(ok(true, "ddddddddddd", &suggested, 0));
+        assert!(
+            !ok(false, "ddddddddddd", &suggested, 0),
+            "yalnız dinle kipi"
+        );
+        assert!(!ok(true, "aaaaaaaaaaa", &suggested, 0), "çalan parça");
+        assert!(!ok(true, "bbbbbbbbbbb", &suggested, 0), "zaten kuyrukta");
+        assert!(
+            !ok(true, "ccccccccccc", &suggested, 0),
+            "daha önce önerildi"
+        );
+        assert!(!ok(true, "kisa", &suggested, 0), "geçersiz kimlik");
+        assert!(!ok(true, "ddddddddddd", &suggested, GUEST_ADD_IN_FLIGHT));
+        for i in 0..GUEST_ADD_MAX {
+            suggested.insert(format!("{i:011}"));
+        }
+        assert!(!ok(true, "ddddddddddd", &suggested, 0), "oturum üst sınırı");
     }
 }

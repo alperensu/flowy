@@ -1047,6 +1047,7 @@ impl Shell {
                     .enumerate()
                     .map(|(i, t)| QueueItem {
                         recommended: recommended.get(i).copied().unwrap_or(false),
+                        guest: crate::listen_together::guest_added(&flowy_core::track_key(t)),
                         title: crate::pages::ui_text(&t.title),
                         artist: crate::pages::ui_text(&t.artist_line()),
                         artists: crate::pages::artist_links(&t.artists),

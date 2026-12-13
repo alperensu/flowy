@@ -795,6 +795,10 @@ msgstr "Importar esta playlist"
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 msgstr "Nesta sessão só foi possível ler os vídeos curtidos; os vídeos que não são música não foram importados para não se misturarem às Curtidas."
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu oturumun öneri sınırına ulaşıldı"
+msgstr "O limite de sugestões desta sessão foi atingido"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr "Estes programas são sempre tratados como jogos."
@@ -867,6 +871,10 @@ msgstr "Esta sugestão não será exibida nesta sessão privada"
 msgid "Bu öneriyi kaldır"
 msgstr "Remover esta sugestão"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu şarkı ortak kuyruğa eklenemez"
+msgstr "Esta música não pode ser adicionada à fila compartilhada"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı çalma engeli listesinde"
 msgstr "Esta música está na lista de bloqueio de reprodução"
@@ -926,6 +934,10 @@ msgstr "Maximizar"
 #: crates/flowy-app/src/listen_together/live.rs
 msgid "Canlı eşitleme"
 msgstr "Sincronização ao vivo"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin"
+msgstr "Sincronização ao vivo · fila compartilhada ativada, você pode sugerir músicas"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
@@ -2563,6 +2575,10 @@ msgstr "Abrir mini player"
 msgid "Mini oynatıcıyı kapat"
 msgstr "Fechar mini player"
 
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Misafir ekledi"
+msgstr "Adicionada por um convidado"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "Não foi possível iniciar o serviço de música. Verifique sua conexão com a internet e tente novamente."
@@ -2647,6 +2663,14 @@ msgstr "Médio"
 msgid "Orta · 300 MB"
 msgstr "Médio · 300 MB"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Ortak kuyruk"
+msgstr "Fila compartilhada"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Ortak kuyruğa şarkılar tek tek önerilir"
+msgstr "As músicas são sugeridas à fila compartilhada uma de cada vez"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Otomatik"
 msgstr "Automático"
@@ -2678,6 +2702,14 @@ msgstr "Saindo…"
 #: crates/flowy-app/src/connections.rs
 msgid "Oturum reddedildi; yeniden bağlan"
 msgstr "Sessão recusada; reconecte"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi ortak kuyruğu kapattı"
+msgstr "O anfitrião desativou a fila compartilhada"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi şu an bağlı değil"
+msgstr "O anfitrião não está conectado no momento"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Oturum yok ya da reddedildi. Belirteci yeniden yapıştır; bekleyen dinlemeler korunur."
@@ -3677,6 +3709,10 @@ msgstr "Artistas que você abriu recentemente ou ouve muito aparecem abaixo das 
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Apenas arquivos .exe podem ser adicionados"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Yalnız dinle"
+msgstr "Só ouvir"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
 msgstr "Disponível apenas na versão instalada do Windows."
@@ -4325,6 +4361,10 @@ msgstr "Renderização, pasta de dados e redefinição."
 msgid "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
 msgstr "Muitas solicitações enviadas. Tente novamente em instantes."
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çok hızlı öneriyorsun, biraz bekle"
+msgstr "Você está sugerindo rápido demais, espere um pouco"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Çok sayıda şarkı"
 msgstr "Muitas músicas"
@@ -4400,6 +4440,14 @@ msgstr "Não foi possível obter recomendações; usando aleatório normal"
 #: crates/flowy-core/src/controller.rs
 msgid "Öneri engeli kaydedilemedi"
 msgstr "Não foi possível salvar o bloqueio de sugestão"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri oturum sahibinin kuyruğuna gönderildi"
+msgstr "Sugestão enviada para a fila do anfitrião"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri şu an gönderilemedi, biraz sonra yeniden dene"
+msgstr "Não foi possível enviar a sugestão agora, tente de novo em instantes"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneriler hazırlanıyor…"

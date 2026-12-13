@@ -788,6 +788,10 @@ msgstr "このプレイリストをインポート"
 msgid "Bu oturumda yalnız beğenilen videolar okunabildi; müzik olmayanlar Beğenilenler'e karışmasın diye aktarılmadı."
 msgstr "このセッションでは高評価の動画のみ読み取れました。音楽以外の動画は「高評価」に混ざらないよう取り込んでいません。"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu oturumun öneri sınırına ulaşıldı"
+msgstr "このセッションの提案上限に達しました"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu programlar her zaman oyun sayılır."
 msgstr "これらのプログラムは常にゲームとして扱われます。"
@@ -860,6 +864,10 @@ msgstr "このおすすめはこのプライベートセッションでは表示
 msgid "Bu öneriyi kaldır"
 msgstr "このおすすめを削除"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Bu şarkı ortak kuyruğa eklenemez"
+msgstr "この曲は共有キューに追加できません"
+
 #: crates/flowy-core/src/controller.rs
 msgid "Bu şarkı çalma engeli listesinde"
 msgstr "この曲は再生ブロックリストに入っています"
@@ -919,6 +927,10 @@ msgstr "最大化"
 #: crates/flowy-app/src/listen_together/live.rs
 msgid "Canlı eşitleme"
 msgstr "ライブ同期"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin"
+msgstr "ライブ同期 · 共有キューがオンです。曲を提案できます"
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
@@ -2554,6 +2566,10 @@ msgstr "ミニプレーヤーを開く"
 msgid "Mini oynatıcıyı kapat"
 msgstr "ミニプレーヤーを閉じる"
 
+#: crates/flowy-app/ui/pages/queue_panel.slint
+msgid "Misafir ekledi"
+msgstr "ゲストが追加"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "音楽サービスを開始できませんでした。インターネット接続を確認して再試行してください。"
@@ -2638,6 +2654,14 @@ msgstr "中"
 msgid "Orta · 300 MB"
 msgstr "中 · 300 MB"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Ortak kuyruk"
+msgstr "共有キュー"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Ortak kuyruğa şarkılar tek tek önerilir"
+msgstr "共有キューには曲を1曲ずつ提案します"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Otomatik"
 msgstr "自動"
@@ -2669,6 +2693,14 @@ msgstr "ログアウト中…"
 #: crates/flowy-app/src/connections.rs
 msgid "Oturum reddedildi; yeniden bağlan"
 msgstr "セッションが拒否されました。再接続してください"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi ortak kuyruğu kapattı"
+msgstr "ホストが共有キューをオフにしました"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Oturum sahibi şu an bağlı değil"
+msgstr "ホストは現在接続していません"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Oturum yok ya da reddedildi. Belirteci yeniden yapıştır; bekleyen dinlemeler korunur."
@@ -3667,6 +3699,10 @@ msgstr "最近開いたり、よく聴いたりしたアーティストは、固
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr ".exe ファイルのみ追加できます"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Yalnız dinle"
+msgstr "聴くだけ"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
 msgstr "インストール版の Windows でのみ利用できます。"
@@ -4287,6 +4323,10 @@ msgstr "描画、データフォルダー、リセット。"
 msgid "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
 msgstr "リクエストが多すぎます。しばらくしてから再試行してください。"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çok hızlı öneriyorsun, biraz bekle"
+msgstr "提案が速すぎます。少し待ってください"
+
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Çok sayıda şarkı"
 msgstr "多数の曲"
@@ -4362,6 +4402,14 @@ msgstr "おすすめを取得できませんでした。通常のシャッフル
 #: crates/flowy-core/src/controller.rs
 msgid "Öneri engeli kaydedilemedi"
 msgstr "おすすめのブロックを保存できませんでした"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri oturum sahibinin kuyruğuna gönderildi"
+msgstr "ホストのキューに提案を送りました"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Öneri şu an gönderilemedi, biraz sonra yeniden dene"
+msgstr "今は提案を送れませんでした。少ししてからもう一度お試しください"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Öneriler hazırlanıyor…"
