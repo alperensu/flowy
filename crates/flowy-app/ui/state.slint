@@ -536,14 +536,28 @@ export global DialogState {
     callback link();
 }
 
+// Geri bildirim metni sınır sonucu: `changed` doğruysa Slint metni `text` ile değiştirir ve
+// imleci `caret` bayt konumuna taşır.
+export struct FeedbackFit {
+    text: string,
+    caret: int,
+    changed: bool,
+}
+
 // Geri bildirim penceresi (1-5 yıldız + isteğe bağlı metin).
 export global FeedbackState {
     in-out property <bool> open;
     in-out property <int> rating: 0;
     in-out property <string> text;
-    // Metnin karakter üst sınırı (sunucu: geri bildirim metni). Açılışta Rust
+    // Sunucu ile aynı birim: kod noktası sayısı (`[...metin].length`). Slint'in
+    // karakter sayımı grapheme sayar ve bu yüzden sınırı kaçırabilir; sayı Rust'tan gelir.
+    out property <int> text-points: root.count-points(root.text);
+    // Metnin kod noktası üst sınırı (sunucu: geri bildirim metni). Açılışta Rust
     // `FEEDBACK_TEXT_MAX` ile eşitler; bu değer yalnız açılmadan önceki varsayılandır.
     in-out property <int> text-max: 2000;
+    // Rust yanıtları: kod noktası sayımı ve sınır uygulaması (caret öncesi fazlayı atar).
+    pure callback count-points(string) -> int;
+    callback fit-points(string, int, int) -> FeedbackFit;
     // "Flowy deneyimin nasıl?" sorusu olarak açıldı: "Daha sonra" ve "Bir daha sorma" görünür.
     in-out property <bool> prompt;
     // Çevrimdışı: gönder düğmesi kapalı.

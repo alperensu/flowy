@@ -567,6 +567,7 @@ fn visual_pack_screens() {
         "test metni 600 karakter olmalı"
     );
     let f = ui.global::<FeedbackState>();
+    wire_feedback_limit(&f);
     f.set_open(true);
     f.set_prompt(false);
     f.set_rating(4);
@@ -574,6 +575,7 @@ fn visual_pack_screens() {
     f.set_sending(false);
     f.set_text_max(2000);
     f.set_text(message.as_str().into());
+    assert_eq!(f.get_text_points(), 600, "sayaç kod noktası saymalı");
     ui.set_scene(6);
     window.set_size(PhysicalSize::new(1012, 720));
     render(&window, 1012, 720, "");
@@ -602,4 +604,63 @@ fn visual_pack_screens() {
         600,
         "geri bildirim metni 600 karakter kalmalı (sınır 2000)"
     );
+
+    // Yapıştırma taşması: 1500 kod noktalık yazım, caret sonda. Mevcut 600 karakter korunur,
+    // yalnız fazlalık atılır: sonuç tam 2000 kod noktası ve eski metinle başlar.
+    let press = |window: &MinimalSoftwareWindow, text: SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(&window, SharedString::from("y".repeat(1500).as_str()));
+    let after = ui.global::<FeedbackState>().get_text();
+    assert_eq!(after.chars().count(), 2000, "taşan yazım 2000'e kırpılmalı");
+    assert!(
+        after.starts_with(message.as_str()),
+        "mevcut metin korunmalı"
+    );
+    assert_eq!(ui.global::<FeedbackState>().get_text_points(), 2000);
+
+    // Boş kutuya alt bölgeden tıklamak yazıyı o alana yazar (odak TextInput'a gider).
+    ui.global::<FeedbackState>().set_text("".into());
+    render(&window, 1012, 720, "");
+    let field = by_type(&ui, "TextInput");
+    let (x0, _, x1, y1) = rect(&field[0]);
+    let low = LogicalPosition::new((x0 + x1) / 2.0, y1 - 8.0);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: low,
+        button,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: low,
+        button,
+    });
+    press(&window, SharedString::from("a"));
+    press(&window, Key::Return.into());
+    press(&window, SharedString::from("b"));
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text(),
+        SharedString::from("a\nb"),
+        "boş kutuda yazı tutulmalı; Enter yeni satır üretmeli"
+    );
+}
+
+// Geri bildirim sınırı: Slint'in kod noktası sayımı ve taşma kırpması Rust'tan gelir
+// (controller.rs ile aynı kurulum).
+fn wire_feedback_limit(f: &FeedbackState) {
+    f.on_count_points(|t| flowy_app::pages::feedback_points(&t) as i32);
+    f.on_fit_points(|t, caret, max| {
+        let (caret, max) = (caret.max(0) as usize, max.max(0) as usize);
+        match flowy_app::pages::feedback_fit(&t, caret, max) {
+            Some((text, caret)) => FeedbackFit {
+                text: text.into(),
+                caret: caret as i32,
+                changed: true,
+            },
+            None => FeedbackFit {
+                text: t,
+                caret: caret as i32,
+                changed: false,
+            },
+        }
+    });
 }

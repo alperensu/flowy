@@ -318,87 +318,86 @@ export component Dialog inherits Rectangle {
     }
 }
 
-// Geri bildirim metin alanı: sarmalı, kaydırmalı, 6 satır yüksekliğinde. Yazı imleci her zaman
-// görünür kalır. Sınır aşılırsa yazım reddedilir (son geçerli metne döner). Enter yeni satır,
+// Geri bildirim metin alanı: sarmalı, kaydırmalı, 6 satır yüksekliğinde. Kutunun herhangi bir
+// yerine tıklamak ya da Tab ile gelmek metin alanına odaklanır (boş ve kısa metinde de). Sınır
+// aşılırsa yalnız yeni eklenen fazlalık atılır; caret öncesi kısım korunur. Enter yeni satır,
 // Ctrl+Enter gönderir.
-component FeedbackTextArea inherits Rectangle {
+component FeedbackTextArea inherits FocusScope {
     in property <string> placeholder;
     in-out property <string> text;
     in property <int> max-chars;
-    // Son sınır içindeki metin: aşan yazımda buraya dönülür.
-    property <string> ok-text;
     callback submit();
-    public function focus-input() {
-        input.focus();
-    }
     height: 156px;
-    border-radius: 14px;
-    background: input.has-focus ? #ffffff1a : #ffffff10;
-    border-width: 1px;
-    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
-    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
-    changed text => {
-        if root.text == "" {
-            root.ok-text = "";
+    forward-focus: input;
+    capture-key-pressed(e) => {
+        if e.text == Key.Return && (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && !e.modifiers.shift {
+            root.submit();
+            return accept;
         }
+        reject
+    }
+    changed text => {
+        scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y));
     }
 
-    FocusScope {
-        capture-key-pressed(e) => {
-            if e.text == Key.Return && e.modifiers.control && !e.modifiers.alt {
-                root.submit();
-                return accept;
-            }
-            reject
-        }
+    Rectangle {
+        border-radius: 14px;
+        background: input.has-focus ? #ffffff1a : #ffffff10;
+        border-width: 1px;
+        border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+        animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    }
 
-        if root.text == "": Text {
-            x: 18px;
-            y: 12px;
-            width: root.width - 36px;
-            text: root.placeholder;
+    if root.text == "": Text {
+        x: 18px;
+        y: 12px;
+        width: root.width - 36px;
+        text: root.placeholder;
+        font-size: Theme.fs-15;
+        color: Theme.text-3;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+
+    scroll := ScrollView {
+        x: 14px;
+        y: 12px;
+        width: root.width - 28px;
+        height: root.height - 24px;
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: input.preferred-height;
+
+        input := TextInput {
+            x: 4px;
+            width: scroll.width - 24px;
+            // Görünür alanın tamamı metin alanıdır: boş kutunun alt kısmına tıklamak da imleç koyar.
+            height: max(self.preferred-height, scroll.visible-height);
+            text <=> root.text;
             font-size: Theme.fs-15;
-            color: Theme.text-3;
+            color: Theme.text;
+            selection-background-color: #e6b98066;
+            selection-foreground-color: Theme.text;
             wrap: word-wrap;
-        }
-
-        scroll := ScrollView {
-            x: 14px;
-            y: 12px;
-            width: root.width - 28px;
-            height: root.height - 24px;
-            horizontal-scrollbar-policy: always-off;
-            content-width: self.visible-width;
-            content-height: input.preferred-height;
-
-            input := TextInput {
-                x: 4px;
-                width: scroll.visible-width - 20px;
-                height: self.preferred-height;
-                text <=> root.text;
-                font-size: Theme.fs-15;
-                color: Theme.text;
-                selection-background-color: #e6b98066;
-                selection-foreground-color: Theme.text;
-                wrap: word-wrap;
-                single-line: false;
-                accessible-role: AccessibleRole.text-input;
-                accessible-label: root.placeholder;
-                edited => {
-                    if self.text.character-count > root.max-chars {
-                        self.text = root.ok-text;
-                    } else {
-                        root.ok-text = self.text;
-                    }
+            single-line: false;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: root.placeholder;
+            accessible-description: "En fazla " + root.max-chars + " karakter. Ctrl+Enter gönderir.";
+            edited => {
+                let r = FeedbackState.fit-points(self.text, self.cursor-position-byte-offset, root.max-chars);
+                if r.changed {
+                    self.text = r.text;
+                    self.set-selection-offsets(r.caret, r.caret);
                 }
-                cursor-position-changed(cpos) => {
-                    // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler (satır 22px).
-                    if cpos.y + scroll.content-y < 0px {
-                        scroll.content-y = -cpos.y;
-                    } else if cpos.y + scroll.content-y > scroll.visible-height - 22px {
-                        scroll.content-y = min(0px, scroll.visible-height - cpos.y - 22px);
-                    }
+            }
+            cursor-position-changed(cpos) => {
+                // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler (satır 22px).
+                if cpos.y + scroll.content-y < 0px {
+                    scroll.content-y = -cpos.y;
+                } else if cpos.y + scroll.content-y > scroll.visible-height - 22px {
+                    scroll.content-y = scroll.visible-height - cpos.y - 22px;
                 }
+                scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y));
             }
         }
     }
@@ -500,7 +499,7 @@ export component FeedbackDialog inherits Rectangle {
                     max-chars: FeedbackState.text-max;
                     submit => {
                         if FeedbackState.can-send(FeedbackState.rating, FeedbackState.offline, FeedbackState.sending)
-                            && FeedbackState.text.character-count <= FeedbackState.text-max {
+                            && FeedbackState.text-points <= FeedbackState.text-max {
                             FeedbackState.submit();
                         }
                     }
@@ -509,14 +508,14 @@ export component FeedbackDialog inherits Rectangle {
                 HorizontalLayout {
                     alignment: end;
                     Text {
-                        text: FeedbackState.text.character-count + " / " + FeedbackState.text-max;
+                        text: FeedbackState.text-points + " / " + FeedbackState.text-max;
                         font-size: Theme.fs-13;
-                        color: FeedbackState.text.character-count >= FeedbackState.text-max
+                        color: FeedbackState.text-points >= FeedbackState.text-max
                             ? #ff8a80
-                            : FeedbackState.text.character-count >= FeedbackState.text-max * 0.9
+                            : FeedbackState.text-points >= FeedbackState.text-max * 0.9
                                 ? #ffb454
                                 : Theme.text-3;
-                        accessible-label: "Karakter sayacı: " + FeedbackState.text.character-count + " / " + FeedbackState.text-max;
+                        accessible-label: "Karakter sayacı: " + FeedbackState.text-points + " / " + FeedbackState.text-max;
                     }
                 }
                 if FeedbackState.offline: Text {

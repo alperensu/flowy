@@ -164,6 +164,55 @@ pub fn safe_text(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// Geri bildirim metni: satır sonu (`\n`) korunur, diğer tehlikeli karakterler atılır, en fazla
+/// `max` kod noktası alınır. (`safe_text` satır sonlarını da atar; çok satırlı metin bozulurdu.)
+pub fn feedback_safe_text(s: &str, max: usize) -> String {
+    s.chars()
+        .filter(|c| *c == '\n' || !is_unsafe_char(*c))
+        .take(max)
+        .collect()
+}
+
+/// Geri bildirim sınırının birimi: kod noktası (sunucu `[...metin].length` ile aynısını sayar).
+pub fn feedback_points(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Metin `max` kod noktasını aşıyorsa, fazlalığı yazımın olduğu yerden (caret öncesinden) atar.
+/// Döner: `(yeni metin, yeni caret bayt konumu)`; sınır içindeyse `None`.
+/// Caret sonrasındaki mevcut metne dokunulmaz; caret öncesi yetmezse sondan kırpılır.
+pub fn feedback_fit(text: &str, caret: usize, max: usize) -> Option<(String, usize)> {
+    let total = feedback_points(text);
+    if total <= max {
+        return None;
+    }
+    let mut excess = total - max;
+    let mut at = caret.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let (head, tail) = text.split_at(at);
+    let head_chars: Vec<usize> = head.char_indices().map(|(i, _)| i).collect();
+    let cut_head = excess.min(head_chars.len());
+    let head_end = head_chars
+        .get(head_chars.len() - cut_head)
+        .copied()
+        .unwrap_or(head.len());
+    excess -= cut_head;
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&head[..head_end]);
+    let caret_new = out.len();
+    let tail_chars = feedback_points(tail);
+    let keep = tail_chars.saturating_sub(excess);
+    let tail_end = tail
+        .char_indices()
+        .map(|(i, _)| i)
+        .nth(keep)
+        .unwrap_or(tail.len());
+    out.push_str(&tail[..tail_end]);
+    Some((out, caret_new))
+}
+
 /// Sunucu metnini Slint'e vermeden önce temizler ve 300 karakterle sınırlar.
 pub fn ui_text(s: &str) -> SharedString {
     if s.len() <= DISPLAY_MAX_CHARS && !s.chars().any(is_unsafe_char) {
@@ -756,4 +805,84 @@ pub fn move_selection(cur: i32, delta: i32, len: usize) -> i32 {
         return if delta >= 0 { 0 } else { len - 1 };
     }
     (cur + delta).rem_euclid(len)
+}
+
+#[cfg(test)]
+mod feedback_limit_tests {
+    use super::*;
+
+    #[test]
+    fn sayim_kod_noktasi_sayar() {
+        assert_eq!(feedback_points("abc"), 3);
+        // Birleştirici işaret ayrı kod noktasıdır (grapheme olarak tek karakter).
+        assert_eq!(feedback_points("e\u{301}"), 2);
+        assert_eq!(feedback_points(""), 0);
+    }
+
+    #[test]
+    fn sinir_icindeyse_degismez() {
+        assert_eq!(feedback_fit("kısa", 4, 2000), None);
+        assert_eq!(feedback_fit("tam", 3, 3), None);
+    }
+
+    #[test]
+    fn caret_oncesindeki_fazla_atilir() {
+        let mevcut = "a".repeat(10);
+        let yapistirma = "b".repeat(5);
+        let metin = format!("{mevcut}{yapistirma}");
+        // Caret yapıştırmanın sonunda; max 12: 3 fazla kod noktası atılır.
+        let (yeni, caret) = feedback_fit(&metin, 15, 12).expect("sınır aşıldı");
+        assert_eq!(yeni, format!("{}bb", "a".repeat(10)));
+        assert_eq!(caret, 12);
+        assert_eq!(feedback_points(&yeni), 12);
+    }
+
+    #[test]
+    fn ortadaki_yapistirma_mevcut_sonu_korur() {
+        // Mevcut "abcdefgh" (8, sınırda); caret 2'de "X" yapıştırıldı: "abX|cdefgh" (9, aşım).
+        // Fazlalık yapıştırılan "X"ten alınır; mevcut metin aynen kalır.
+        let metin = "abXcdefgh";
+        let (yeni, caret) = feedback_fit(metin, 3, 8).expect("sınır aşıldı");
+        assert_eq!(yeni, "abcdefgh");
+        assert_eq!(caret, 2);
+    }
+
+    #[test]
+    fn caret_oncesi_yetmezse_sondan_kirpar() {
+        // Caret başta: öncesinde 1 kod noktası var; kalan fazlalık sondan atılır.
+        let metin = "xyzabcdef";
+        let (yeni, caret) = feedback_fit(metin, 1, 4).expect("sınır aşıldı");
+        assert_eq!(yeni, "yzab");
+        assert_eq!(caret, 0);
+    }
+
+    #[test]
+    fn cok_baytli_karakterlerde_sinir_kod_noktasiyla() {
+        // Türkçe harf ve emoji: bayt sayısı değil kod noktası sayılır.
+        let metin = "ğüşıöç🙂🙂🙂";
+        let (yeni, caret) = feedback_fit(metin, metin.len(), 6).expect("sınır aşıldı");
+        assert_eq!(yeni, "ğüşıöç");
+        assert_eq!(caret, yeni.len());
+    }
+
+    #[test]
+    fn caret_karakter_ortasinda_degilse_sinir_duzeltilir() {
+        // 'ğ' 2 bayt; caret 1 (ortasında) verilirse bir önceki sınıra (0) iner, sondan kırpılır.
+        let (yeni, caret) = feedback_fit("ğab", 1, 2).expect("sınır aşıldı");
+        assert_eq!(yeni, "ğa");
+        assert_eq!(caret, 0);
+    }
+
+    #[test]
+    fn gecersiz_caret_asmaz() {
+        let (yeni, caret) = feedback_fit("abcdef", 999, 4).expect("sınır aşıldı");
+        assert_eq!(yeni, "abcd");
+        assert_eq!(caret, 4);
+    }
+
+    #[test]
+    fn geri_bildirim_satir_sonunu_korur() {
+        assert_eq!(feedback_safe_text("a\nb\u{202E}c", 10), "a\nbc");
+        assert_eq!(feedback_safe_text("abcdef\n", 3), "abc");
+    }
 }
