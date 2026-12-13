@@ -623,7 +623,9 @@ component FeedbackTextArea inherits FocusScope {
         height: root.height - 24px;
         horizontal-scrollbar-policy: always-off;
         content-width: self.visible-width;
-        content-height: input.preferred-height;
+        // İçerik yüksekliği her zaman TextInput'un yüksekliğine eşit olmalı; aksi halde (içerik < görünür alan)
+        // TextInput görünüm alanının dışına itilir ve yazılan metin görünmez.
+        content-height: max(self.visible-height, input.preferred-height);
         changed content-height => {
             root.clamp-scroll();
         }
