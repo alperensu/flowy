@@ -625,15 +625,51 @@ impl Output {
                 .map(|d| d.name().to_string())
                 .unwrap_or_else(|_| "bilinmiyor".to_string()),
         );
-        let native_result = device
+        let native = device
             .default_output_config()
-            .context("default output config")
-            .and_then(|native| {
+            .context("default output config");
+        // Surround endpoints (often a headset's "7.1 virtual surround" driver) crackle when
+        // fed our multichannel stream, whose layout cpal marks as DIRECTOUT. Open such a
+        // device in stereo, as other players do, and let the Windows mixer upmix; the
+        // native layout stays the fallback.
+        let stereo_result = match &native {
+            Ok(native) if native.channels() > 2 => {
+                let stereo = cpal::SupportedStreamConfig::new(
+                    2,
+                    native.sample_rate(),
+                    *native.buffer_size(),
+                    native.sample_format(),
+                );
+                Some(build_config(
+                    &device,
+                    stereo,
+                    playing,
+                    volume_linear,
+                    level.clone(),
+                ))
+            }
+            _ => None,
+        };
+        let native_result = match stereo_result {
+            Some(Ok(built)) => Ok((built, "stereo")),
+            Some(Err(stereo_error)) => {
+                eprintln!(
+                    "[uyarı] flowy-audio: stereo çıkış açılamadı, aygıt düzeni deneniyor: {stereo_error:#}"
+                );
+                native.and_then(|native| {
+                    build_config(&device, native, playing, volume_linear, level.clone())
+                        .context("build native output config")
+                        .map(|built| (built, "native"))
+                })
+            }
+            None => native.and_then(|native| {
                 build_config(&device, native, playing, volume_linear, level.clone())
                     .context("build native output config")
-            });
+                    .map(|built| (built, "native"))
+            }),
+        };
         let (built, selected) = match native_result {
-            Ok(built) => (built, "native"),
+            Ok(pair) => pair,
             Err(native_error) => {
                 // The first error's detail stays in the message even when the fallback
                 // cannot even enumerate configs (an unmappable device format fails both).
