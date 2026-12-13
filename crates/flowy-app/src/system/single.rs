@@ -34,6 +34,8 @@ const EVENT_NAME: &str = "Local\\Flowy.Activate.v1";
 const MAILBOX_NAME: &str = "Local\\Flowy.DeepLink.v1";
 const MAILBOX_LOCK: &str = "Local\\Flowy.DeepLinkLock.v1";
 const MAILBOX_BYTES: usize = MAX_PROTOCOL_BYTES + 1;
+// Uzunluk bir bayta yazılır (`message[0] = url.len() as u8`); taşma sessiz kesilme olurdu.
+const _: () = assert!(MAX_PROTOCOL_BYTES <= u8::MAX as usize);
 
 /// Mutex tutamacı süreç boyunca açık kalır (isize olarak, `Send` olması için).
 static HELD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);

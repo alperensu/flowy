@@ -24,14 +24,14 @@
   // Birlikte dinle canlı katmanı: oturum başına bir Durable Object (WebSocket Hibernation, SQLite sınıfı).
   "durable_objects": { "bindings": [{ "name": "OTURUM", "class_name": "OturumDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OturumDO"] }],
+  // Cron: "0 3 * * 1" haftalık temizlik (eski geçmiş, geri bildirim, günlük kota satırları);
+  // "* * * * *" dakikalık yönlendirici (oturumZamanlandi): D1 taraması yalnız her 15 dakikada, bütçe budaması 00:00 UTC'de.
   "triggers": { "crons": ["0 3 * * 1", "* * * * *"] },
   "observability": { "enabled": false },
-  // Gizli değer yok; DISCORD_WEBHOOK `wrangler secret put` ile verilir. YEREL_GELISTIRME burada tanımlanmaz.
+  // Gizli değerler `wrangler secret put` ile verilir: DISCORD_WEBHOOK (isteğe bağlı), IP_TUZU (zorunlu). YEREL_GELISTIRME burada tanımlanmaz.
   "vars": {
     "OTURUM_YAZIM_BUTCESI": "30000",
     "OTURUM_YENI_IP_GUNLUK": "20",
-    "OTURUM_IP_GUNLUK_YAZIM": "3000",
-    "OTURUM_GUNLUK_YAZMA": "18000",
     "GUNLUK_YAZIM_BUTCESI": "60000",
     "GUNLUK_SINIR": "2000",
     "GUNLUK_YENI_SARKI": "2000",

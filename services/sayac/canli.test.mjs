@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  CANLI_HIZ, CANLI_MESAJ_AZAMI, ISTEK_KAYIT_ADIMI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_OMUR, seam,
+  CANLI_BAGLANTI_IP_HIZ, CANLI_HIZ, CANLI_MESAJ_AZAMI, ISTEK_KAYIT_ADIMI,
+  MISAFIR_IP_SINIRI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_MISAFIR_GUNLUK_ISTEK, OTURUM_OMUR, seam,
 } from './sabitler.js';
 import {
   OturumDO, canliDurumGecerli, gunBul, handle,
@@ -47,17 +48,19 @@ function sahteDb() {
   };
 }
 
-/** WebSocket sunucu ucu taklidi: etiketler, ek veri, giden çerçeveler ve kapanış. */
+/** WebSocket sunucu ucu taklidi: OPEN(1)/CLOSING(2)/CLOSED(3) durumları, etiketler, ek veri ve kapanış. */
 function soket() {
   return {
-    __acik: false,
-    get readyState() { return this.__acik ? 1 : 3; },
+    __durum: 3,
+    get __acik() { return this.__durum === 1; },
+    set __acik(v) { this.__durum = v ? 1 : 3; },
+    get readyState() { return this.__durum; },
     __tags: [],
     __ek: null,
     giden: [],
     kapanis: null,
     send(m) { this.giden.push(JSON.parse(m)); },
-    close(code, reason) { this.__acik = false; this.kapanis = { code, reason }; },
+    close(code, reason) { this.__durum = 3; this.kapanis = { code, reason }; },
     serializeAttachment(v) { this.__ek = structuredClone(v); },
     deserializeAttachment() { return this.__ek ? structuredClone(this.__ek) : null; },
   };
@@ -77,9 +80,10 @@ function calisma() {
       setAlarm: async (t) => { durum.alarm = t; },
       deleteAll: async () => { depo.clear(); durum.alarm = null; },
     },
-    acceptWebSocket(ws, tags = []) { ws.__tags = tags; ws.__acik = true; soketler.push(ws); },
+    acceptWebSocket(ws, tags = []) { ws.__tags = tags; ws.__durum = 1; soketler.push(ws); },
     getWebSockets(tag) {
-      return soketler.filter((s) => s.__acik && (tag === undefined || s.__tags.includes(tag)));
+      // Gerçek workerd gibi OPEN (1) ve kapanışı tamamlanmamış CLOSING (2) soketleri döndürür.
+      return soketler.filter((s) => (s.__durum === 1 || s.__durum === 2) && (tag === undefined || s.__tags.includes(tag)));
     },
     setWebSocketAutoResponse(pair) { durum.oto = pair; },
   };
@@ -111,6 +115,7 @@ function oturumAdAlani(env) {
 function kur() {
   seam.ciftYarat = () => [{ yerel: true }, soket()];
   seam.yukseltmeYaniti = (istemci) => ({ status: 101, istemci });
+  seam.baglantiHiz.clear();
   globalThis.WebSocketRequestResponsePair = class {
     constructor(istek, yanit) { this.istek = istek; this.yanit = yanit; }
   };
@@ -119,15 +124,15 @@ function kur() {
   return env;
 }
 
-const oturumAc = (env, token = HOST, govde = { konuk: GUEST }) => handle(new Request(
-  `${URL_BASE}/v1/oturum/${OTURUM}`,
-  { method: 'POST', headers: { 'Content-Type': 'application/json', ...yetkili(token) }, body: JSON.stringify(govde) },
-), env, new Date());
+const oturumAc = (env, token = HOST, govde = { konuk: GUEST }, id = OTURUM, tarih = new Date(), ek = {}) => handle(new Request(
+  `${URL_BASE}/v1/oturum/${id}`,
+  { method: 'POST', headers: { 'Content-Type': 'application/json', ...yetkili(token), ...ek }, body: JSON.stringify(govde) },
+), env, tarih);
 
-const baglan = (env, token, ek = {}) => handle(new Request(
-  `${URL_BASE}/v1/oturum/${OTURUM}/canli`,
+const baglan = (env, token, ek = {}, tarih = new Date(), id = OTURUM) => handle(new Request(
+  `${URL_BASE}/v1/oturum/${id}/canli`,
   { headers: { Upgrade: 'websocket', ...(token ? yetkili(token) : {}), ...ek } },
-), env, new Date());
+), env, tarih);
 
 const oturum = (env) => env.OTURUM.calisma(OTURUM);
 const soketler = (env) => oturum(env).soketler;
@@ -144,10 +149,15 @@ test('canlı katman: "ping" çerçevesi DO\'da "pong" ile otomatik yanıtlanır 
   assert.equal(c.durum.oto.yanit, 'pong');
 });
 
-test('oturum oluşturma: ev sahibi anahtarıyla 204; aynı anahtar idempotent; yabancı 403; anahtarsız 401; D1 ham anahtar tutmaz', async () => {
+test('oturum oluşturma: ev sahibi anahtarıyla 204; aynı anahtar+konuk idempotent; farklı konuk/yabancı 403; aynı host=konuk 400; Allow yalnız POST', async () => {
   const env = kur();
+  const get = await handle(new Request(`${URL_BASE}/v1/oturum/${OTURUM}`), env, new Date());
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get('Allow'), 'POST');
+  assert.equal((await oturumAc(env, HOST, { konuk: HOST })).status, 400);
   assert.equal((await oturumAc(env)).status, 204);
   assert.equal((await oturumAc(env)).status, 204);
+  assert.equal((await oturumAc(env, HOST, { konuk: 'f'.repeat(32) })).status, 403);
   assert.equal((await oturumAc(env, 'd'.repeat(32))).status, 403);
   assert.equal((await oturumAc(env, null)).status, 401);
   assert.equal((await oturumAc(env, HOST, { konuk: 'kisa' })).status, 400);
@@ -178,7 +188,7 @@ test('oturum kimliği bilinmiyorsa 404; süresi dolmuş satır DO\'ya gitmez', a
   assert.equal(env.OTURUM.cagri, 0);
 });
 
-test('ev sahibi durum yayınlar, misafir alır; misafir mesaj gönderemez ve durum değişmez', async () => {
+test('ev sahibi durum yayınlar, misafir alır; misafir ping yok sayılır, diğer çerçeve 1008 ile kapatır ve ev sahibi bütçesine dokunmaz', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
@@ -191,8 +201,14 @@ test('ev sahibi durum yayınlar, misafir alır; misafir mesaj gönderemez ve dur
   assert.equal(yayin.konum, 1500);
   assert.equal(yayin.caliyor, true);
   assert.equal(typeof yayin.zaman, 'number');
+  const evSayacOnce = ev.deserializeAttachment().istek.adet;
+  await mesajGonder(env, misafir, 'ping');
+  assert.equal(misafir.kapanis, null);
+  assert.equal(ev.deserializeAttachment().istek.adet, evSayacOnce);
   await mesajGonder(env, misafir, durumMesaji('aaaaaaaaaaa', 9, false));
-  assert.equal(sonGiden(misafir, 'hata').kod, 'yetkisiz');
+  assert.deepEqual(misafir.kapanis, { code: 1008, reason: 'yetkisiz' });
+  assert.equal(ev.kapanis, null);
+  assert.equal(ev.deserializeAttachment().istek.adet, evSayacOnce);
   assert.equal(oturum(env).depo.get('durum').sarki, VIDEO);
 });
 
@@ -222,26 +238,34 @@ test('ev sahibi hız sınırı: dakikada en çok 30 çerçeve; 31. çerçeve 100
   assert.deepEqual(ev.kapanis, { code: 1008, reason: 'hız' });
 });
 
-test('bir dakikada ev sahibi ve 20 misafir kabul edilir; 21. misafir 503 alır, 31. bağlantı 429 alır', async () => {
+test('bir dakikada ev sahibi ve 20 misafir kabul edilir; 21. misafir 503, 31. konuk 429 alır; konuk akını ev sahibini engellemez', async () => {
   const env = kur();
   const config = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
   const { ratelimits } = JSON.parse(config.replace(/^\s*\/\/.*$/gm, ''));
   const { limit, period } = ratelimits.find((rule) => rule.name === 'SINIR_OTURUM_KIMLIK').simple;
   assert.equal(period, 60);
-  let deneme = 0;
+  const sayac = new Map();
   env.SINIR_OTURUM_KIMLIK = {
     async limit({ key }) {
-      assert.equal(key, `oturumKimlik:${OTURUM}`);
-      return { success: ++deneme <= limit };
+      assert.ok(key === `oturumKimlik:${OTURUM}:host` || key === `oturumKimlik:${OTURUM}:misafir`, key);
+      const n = (sayac.get(key) ?? 0) + 1;
+      sayac.set(key, n);
+      return { success: n <= limit };
     },
   };
   await oturumAc(env);
-  assert.equal((await baglan(env, HOST)).status, 101);
-  for (let i = 0; i < MISAFIR_SINIRI; i++) assert.equal((await baglan(env, GUEST)).status, 101);
-  assert.equal((await baglan(env, GUEST)).status, 503);
+  assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' })).status, 101);
+  for (let i = 0; i < MISAFIR_SINIRI; i++) {
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': `198.51.100.${i + 1}` })).status, 101);
+  }
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.201' })).status, 503);
   assert.equal(soketler(env).filter((s) => s.__tags.includes('misafir')).length, MISAFIR_SINIRI);
-  for (let i = deneme; i < limit; i++) assert.equal((await baglan(env, GUEST)).status, 503);
-  assert.equal((await baglan(env, GUEST)).status, 429);
+  for (let i = MISAFIR_SINIRI + 1; i < limit; i++) {
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': `198.51.100.${i + 1}` })).status, 503);
+  }
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.250' })).status, 429);
+  // Konuk kovası dolmuş olsa da ev sahibi ayrı kova kullandığından yeniden bağlanabilir.
+  assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' })).status, 101);
 });
 
 test('yeni ev sahibi eskisini değiştirir: eski soket 4001 ile kapanır, yalnız yeni ev sahibi açık kalır', async () => {
@@ -322,15 +346,20 @@ test('canliDurumGecerli: yalnız tam dört alan ve doğru türler geçer', () =>
   assert.equal(canliDurumGecerli([]), false);
 });
 
-test('günlük DO istek bütçesi dolunca yeni bağlantı 429 alır ve açık soketler 4029 ile kapanır', async () => {
+test('günlük ev sahibi DO bütçesi dolunca 429 ve 4029 kapanır; sonraki denemeler DO\'ya ulaşmadan Worker\'da 429 alır', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
   await baglan(env, GUEST);
   oturum(env).depo.set('istek', { gun: gunBul(new Date()), adet: OTURUM_GUNLUK_ISTEK });
-  const r = await baglan(env, GUEST);
+  const r = await baglan(env, HOST);
   assert.equal(r.status, 429);
+  assert.equal(r.headers.get('X-Butce-Bitti'), null);
   assert.ok(soketler(env).every((s) => s.kapanis?.code === 4029));
+  const cagriOnce = env.OTURUM.cagri;
+  assert.equal((await baglan(env, HOST)).status, 429);
+  assert.equal((await baglan(env, GUEST)).status, 429);
+  assert.equal(env.OTURUM.cagri, cagriOnce);
 });
 
 test('bütçe dolu bir oturumda ev sahibi mesajı soketi 4029 ile kapatır', async () => {
@@ -347,19 +376,19 @@ test('istek sayacı gün değişiminde sıfırlanır ve her olayda yeniden uyana
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
-  const [ev] = soketler(env);
-  oturum(env).depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
   await baglan(env, GUEST);
-  const misafir = soketler(env).at(-1);
+  const [ev, misafir] = soketler(env);
+  oturum(env).depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
+  await mesajGonder(env, ev, durumMesaji());
   const c = oturum(env);
   assert.deepEqual(c.depo.get('istek'), { gun: gunBul(new Date()), ust: ISTEK_KAYIT_ADIMI });
   assert.equal(ev.deserializeAttachment().istek.adet, 1);
   for (let adet = 1; adet < OTURUM_GUNLUK_ISTEK; ++adet) {
-    assert.equal(new OturumDO(c.ctx, env).istekHarca(), true);
+    assert.equal(new OturumDO(c.ctx, env).istekHarca('host'), true);
   }
   assert.equal(ev.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
   assert.equal(misafir.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
-  assert.equal((await baglan(env, GUEST)).status, 429);
+  assert.equal((await baglan(env, HOST)).status, 429);
   assert.equal(c.durum.yazimlar.filter((key) => key === 'istek').length,
     1 + OTURUM_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI);
 });
@@ -372,4 +401,152 @@ test('açık soket kalmadan örnek kaybolursa ayrılan istekler yeniden harcanam
   ev.close(1000, '');
   await baglan(env, HOST);
   assert.equal(soketler(env).at(-1).deserializeAttachment().istek.adet, ISTEK_KAYIT_ADIMI + 1);
+});
+
+test('HIGH 1: küresel günlük DO oturum sınırı yeni oturumu ve gün devri yükseltmesini DO\'ya gitmeden 503 ile keser', async () => {
+  const env = { ...kur(), OTURUM_GUNLUK_OTURUM: '2' };
+  const bugun = new Date('2026-12-31T22:00:00Z');
+  const yarin = new Date('2027-01-01T00:10:00Z');
+  assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, '1'.repeat(32), bugun)).status, 204);
+  assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, '2'.repeat(32), bugun)).status, 204);
+  const ucu = await oturumAc(env, HOST, { konuk: GUEST }, '3'.repeat(32), bugun);
+  assert.equal(ucu.status, 503);
+  assert.deepEqual(await ucu.json(), { hata: 'kapasite' });
+  // Yeni UTC gününde 2 oturum kotasını doldur; dünkü oturumun gün devri bağlantısı DO'ya ulaşmadan 503 alır.
+  assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, '4'.repeat(32), yarin)).status, 204);
+  assert.equal((await oturumAc(env, HOST, { konuk: GUEST }, '5'.repeat(32), yarin)).status, 204);
+  const devir = await baglan(env, HOST, {}, yarin, '1'.repeat(32));
+  assert.equal(devir.status, 503);
+  assert.equal(env.OTURUM.cagri, 0);
+});
+
+test('HIGH 2: konuk bütçesi dolunca yalnız yeni konuklar 429 alır; ev sahibi kopmaz ve yayın sürer', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.10' });
+  const [ev] = soketler(env);
+  oturum(env).depo.set('misafir_istek', { gun: gunBul(new Date()), adet: OTURUM_MISAFIR_GUNLUK_ISTEK });
+  const r1 = await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.10' });
+  assert.equal(r1.status, 429);
+  assert.equal(ev.kapanis, null);
+  assert.equal(ev.readyState, 1);
+  // İkinci konuk denemesi D1 bayrağından DO'ya ulaşmadan 429 döner.
+  const cagriOnce = env.OTURUM.cagri;
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.11' })).status, 429);
+  assert.equal(env.OTURUM.cagri, cagriOnce);
+  // Ev sahibi durum göndermeye ve yeniden bağlanmaya devam edebilir.
+  await mesajGonder(env, ev, durumMesaji(VIDEO, 2000, true));
+  assert.equal(oturum(env).depo.get('durum').konum, 2000);
+  assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.10' })).status, 101);
+});
+
+test('HIGH 2: tek IP en çok MISAFIR_IP_SINIRI konuk açabilir; oturumu kilitlemez ve başka IP bağlanabilir', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' });
+  for (let i = 0; i < MISAFIR_IP_SINIRI; i++) {
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.99' })).status, 101);
+  }
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.99' })).status, 429);
+  // Başka IP'li meşru konuk etkilenmez (oturum bütçesi zehirlenmez).
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.100' })).status, 101);
+});
+
+test('MEDIUM 3: ev sahibi hız penceresi yeniden bağlanmada ve kapanıp uyanmada korunur', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.5' });
+  const [ev1] = soketler(env);
+  for (let i = 0; i < CANLI_HIZ; i++) await mesajGonder(env, ev1, durumMesaji());
+  // Kapanıp hibernasyondan sonra yeniden bağlansa bile 31. mesaj 1008 ile kesilir.
+  await new OturumDO(oturum(env).ctx, env).webSocketClose(ev1, 1000, '');
+  assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.5' })).status, 101);
+  const ev2 = soketler(env).at(-1);
+  await mesajGonder(env, ev2, durumMesaji());
+  assert.deepEqual(ev2.kapanis, { code: 1008, reason: 'hız' });
+  // 1008 sonrası yeniden bağlanınca pencere hâlâ doludur.
+  assert.equal((await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.5' })).status, 101);
+  const ev3 = soketler(env).at(-1);
+  await mesajGonder(env, ev3, durumMesaji());
+  assert.deepEqual(ev3.kapanis, { code: 1008, reason: 'hız' });
+});
+
+test('MEDIUM 3: IP+oturum başına yeniden bağlanma hızı hem Worker\'da hem DO\'da sınırlar', async () => {
+  const env = kur();
+  await oturumAc(env);
+  const ip = { 'CF-Connecting-IP': '203.0.113.7' };
+  for (let i = 0; i < CANLI_BAGLANTI_IP_HIZ; i++) {
+    assert.equal((await baglan(env, HOST, ip)).status, 101);
+  }
+  const cagriOnce = env.OTURUM.cagri;
+  // Worker izolesi 7. denemeyi DO'ya göndermeden 429 ile reddeder.
+  assert.equal((await baglan(env, HOST, ip)).status, 429);
+  assert.equal(env.OTURUM.cagri, cagriOnce);
+  // Farklı izoleye düşse bile (Worker haritası boşken) DO kendi sayacından 429 döner.
+  seam.baglantiHiz.clear();
+  assert.equal((await baglan(env, HOST, ip)).status, 429);
+  assert.equal(env.OTURUM.cagri, cagriOnce + 1);
+});
+
+test('MEDIUM 5: yayında bozuk misafir soketi düşürülür, kalan misafirler durum ve ev_kapandi alır', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' });
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.1' });
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.2' });
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.3' });
+  const [ev, bozuk, kapanan, saglam] = soketler(env);
+  bozuk.send = () => { throw new Error('kopuk soket'); };
+  kapanan.__durum = 2; // CLOSING
+  await mesajGonder(env, ev, durumMesaji(VIDEO, 3333, true));
+  assert.equal(bozuk.kapanis?.code, 1011);
+  assert.equal(kapanan.kapanis?.code, 1011);
+  assert.equal(sonGiden(saglam, 'durum').konum, 3333);
+  // İkinci bir bozuk soketle ev_kapandi yayını da sağlam misafire ulaşır.
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.4' });
+  const bozuk2 = soketler(env).at(-1);
+  bozuk2.send = () => { throw new Error('kopuk2'); };
+  await new OturumDO(oturum(env).ctx, env).webSocketClose(ev, 1000, 'kapandı');
+  assert.equal(bozuk2.kapanis?.code, 1011);
+  assert.equal(sonGiden(saglam, 'ev').kod, 'ev_kapandi');
+});
+
+test('P2 doğruluk: webSocketClose her dalda ws.close() çağırır ve CLOSING soketi misafir kapasitesinden düşer', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST, { 'CF-Connecting-IP': '203.0.113.1' });
+  for (let i = 0; i < MISAFIR_SINIRI; i++) {
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': `198.51.100.${i + 1}` })).status, 101);
+  }
+  const misafir1 = soketler(env)[1];
+  // İstemci kapanış başlattı (CLOSING = 2): webSocketClose el sıkışmasını tamamlamalı.
+  misafir1.__durum = 2;
+  await new OturumDO(oturum(env).ctx, env).webSocketClose(misafir1, 1000, 'ayrıldı', true);
+  assert.deepEqual(misafir1.kapanis, { code: 1000, reason: 'ayrıldı' });
+  assert.equal(misafir1.readyState, 3);
+  // Yer açıldığı için yeni misafir kabul edilir.
+  assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.200' })).status, 101);
+  // Gönderilemez kapanış kodu (1006) 1000'e indirgenerek ev sahibinde de ws.close() çağrılır.
+  const ev = soketler(env)[0];
+  ev.__durum = 2;
+  await new OturumDO(oturum(env).ctx, env).webSocketClose(ev, 1006, '', false);
+  assert.deepEqual(ev.kapanis, { code: 1000, reason: '' });
+  assert.equal(ev.readyState, 3);
+});
+
+test('LOW 8: Origin başlığı 403 ile DO\'ya gitmeden reddedilir; fazla X-Bitis 400; çok baytlı UTF-8 1009 ile kapanır', async () => {
+  const env = kur();
+  await oturumAc(env);
+  const originli = await baglan(env, HOST, { Origin: 'https://kotu.example' });
+  assert.equal(originli.status, 403);
+  assert.equal(env.OTURUM.cagri, 0);
+  const asiriBitis = await new OturumDO(oturum(env).ctx, env).fetch(new Request('https://oturum.iç/canli', {
+    headers: { 'X-Rol': 'host', 'X-Bitis': String(Date.now() + OTURUM_OMUR + 60_000) },
+  }));
+  assert.equal(asiriBitis.status, 400);
+  await baglan(env, HOST);
+  const [ev] = soketler(env);
+  // 200 adet 'ş' = 200 UTF-16 birimi ama 400 UTF-8 baytı (> 384).
+  await mesajGonder(env, ev, 'ş'.repeat(200));
+  assert.deepEqual(ev.kapanis, { code: 1009, reason: 'boyut' });
 });

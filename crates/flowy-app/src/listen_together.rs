@@ -394,6 +394,12 @@ struct Local {
     duration: Option<u64>,
     state: Option<PlaybackState>,
     source: Option<SharedContext>,
+    /// Şu anki parça için motordan gerçek konum/oynatma onayı geldi mi?
+    /// (`NowPlaying` akış çözülmeden önce gelir; `Position` ancak motor parçayı açınca gelir.)
+    loaded: bool,
+    /// Konuk için yeni yükleme komutu gönderildi; eski parçanın kuyruktan kalan bayat
+    /// `Position` olayları `QueueChanged` gelene kadar yeni yükleme onayı sayılmaz.
+    awaiting_load: bool,
     private: bool,
     offline: bool,
 }
@@ -416,6 +422,115 @@ impl Local {
             playing: self.state == Some(PlaybackState::Playing),
         })
     }
+
+    fn begin_load(&mut self) {
+        self.loaded = false;
+        self.awaiting_load = true;
+    }
+
+    fn on_event(&mut self, event: &CoreEvent) -> bool {
+        match event {
+            CoreEvent::NowPlaying(now) => {
+                if self.track.as_ref().map(track_key) != now.track.as_ref().map(track_key) {
+                    self.position = 0;
+                    self.source = None;
+                    self.duration = now.track.as_ref().and_then(|t| t.duration_ms);
+                    self.loaded = false;
+                }
+                if now.state == PlaybackState::Stopped || now.track.is_none() {
+                    self.loaded = false;
+                }
+                self.track.clone_from(&now.track);
+                self.state = Some(now.state);
+                self.private = now.private_session;
+            }
+            CoreEvent::QueueChanged { shared_context, .. } => {
+                self.source.clone_from(shared_context);
+                if self.awaiting_load {
+                    self.awaiting_load = false;
+                    self.loaded = false;
+                }
+            }
+            CoreEvent::Position { ms, duration_ms } => {
+                self.position = *ms;
+                self.duration = *duration_ms;
+                if !self.awaiting_load
+                    && self.track.is_some()
+                    && matches!(
+                        self.state,
+                        Some(PlaybackState::Playing | PlaybackState::Paused)
+                    )
+                {
+                    self.loaded = true;
+                }
+            }
+            CoreEvent::OfflineChanged(offline) => self.offline = *offline,
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FollowAction {
+    Idle,
+    Sync {
+        key: String,
+        ms: Option<u64>,
+        playing: bool,
+    },
+    Load,
+    GiveUp,
+}
+
+fn follow_step(local: &Local, guest: &mut Guest, can_resolve: bool, now: Instant) -> FollowAction {
+    let Some(sample) = &guest.latest else {
+        return FollowAction::Idle;
+    };
+    let same_track = local
+        .track
+        .as_ref()
+        .filter(|t| t.provider == "ytmusic" && t.id == sample.playback.track);
+    if !guest.initial
+        && let Some(track) = same_track
+    {
+        if guest.applied_sample == Some(sample.at) {
+            return FollowAction::Idle;
+        }
+        if local.loaded
+            && matches!(
+                local.state,
+                Some(PlaybackState::Playing | PlaybackState::Paused)
+            )
+        {
+            let sample_at = sample.at;
+            let live = sample.live;
+            let target = sample.position_at(now, local.duration);
+            let playing = sample.playback.playing;
+            let ms = live::sapma_duzelt(local.position, target);
+            guest.retry.reset();
+            guest.applied_sample = Some(sample_at);
+            if !live {
+                guest.latest = None;
+            }
+            if ms.is_some() || (local.state == Some(PlaybackState::Playing)) != playing {
+                return FollowAction::Sync {
+                    key: track_key(track),
+                    ms,
+                    playing,
+                };
+            }
+            return FollowAction::Idle;
+        }
+    }
+    if can_resolve && !guest.resolving {
+        return match guest.retry.step(&sample.playback.track, now) {
+            LoadStep::GiveUp => FollowAction::GiveUp,
+            LoadStep::Load => FollowAction::Load,
+            LoadStep::Wait => FollowAction::Idle,
+        };
+    }
+    FollowAction::Idle
 }
 
 struct Together {
@@ -469,6 +584,7 @@ impl Together {
 
     fn leave(&mut self, ui: &AppWindow) {
         self.guest = None;
+        self.local.awaiting_load = false;
         let app = ui.global::<AppState>();
         app.set_listen_together("".into());
         app.set_listen_together_status("".into());
@@ -586,77 +702,49 @@ impl Together {
         let Some(guest) = &mut self.guest else {
             return false;
         };
-        let Some(sample) = &guest.latest else {
-            return false;
-        };
-        if !guest.initial
-            && let Some(track) = self
-                .local
-                .track
-                .as_ref()
-                .filter(|t| t.provider == "ytmusic" && t.id == sample.playback.track)
-        {
-            guest.retry.reset();
-            if !sample.live {
-                guest.latest = None;
-                return false;
+        match follow_step(&self.local, guest, meta.is_some(), now) {
+            FollowAction::Idle => false,
+            FollowAction::GiveUp => true,
+            FollowAction::Sync { key, ms, playing } => {
+                with_shell(|sh| sh.send(AppCommand::SyncTrack { key, ms, playing }));
+                false
             }
-            if self.local.state == Some(PlaybackState::Stopped)
-                || guest.applied_sample == Some(sample.at)
-            {
-                return false;
-            }
-            guest.applied_sample = Some(sample.at);
-            let target = sample.position_at(now, self.local.duration);
-            let ms = live::sapma_duzelt(self.local.position, target);
-            let playing = sample.playback.playing;
-            if ms.is_some() || (self.local.state == Some(PlaybackState::Playing)) != playing {
-                with_shell(|sh| {
-                    sh.send(AppCommand::SyncTrack {
-                        key: track_key(track),
-                        ms,
-                        playing,
-                    })
-                });
-            }
-        } else if let Some(meta) = meta
-            && !guest.resolving
-        {
-            match guest.retry.step(&sample.playback.track, now) {
-                LoadStep::GiveUp => return true,
-                LoadStep::Load => {
-                    let id = sample.playback.track.clone();
-                    let revision = guest.revision;
-                    if let Some(source) = &mut guest.source
-                        && let Some(index) = source.tracks.iter().position(|track| track.id == id)
-                    {
-                        source.index = index;
-                        play_resolved(guest, now, None);
-                    } else {
-                        guest.resolving = true;
-                        let jeton = guest.initial.then(|| guest.invite.0.clone());
-                        let yt = meta.yt.clone();
-                        meta.spawn(async move {
-                            let query = id.clone();
-                            let resolved = crate::meta::guarded(async move {
-                                if let Some(jeton) = jeton
-                                    && let Some(source) = load_source(&yt, &jeton).await
-                                {
-                                    return Ok(Resolved::Source(source));
-                                }
-                                yt.track_by_video_id(&query).await.map(Resolved::Track)
-                            })
-                            .await;
-                            let _ = slint::invoke_from_event_loop(move || {
-                                resolve(revision, &id, resolved.ok());
-                            });
+            FollowAction::Load => {
+                let Some(meta) = meta else {
+                    return false;
+                };
+                let Some(id) = guest.latest.as_ref().map(|s| s.playback.track.clone()) else {
+                    return false;
+                };
+                let revision = guest.revision;
+                if let Some(source) = &mut guest.source
+                    && let Some(index) = source.tracks.iter().position(|track| track.id == id)
+                {
+                    source.index = index;
+                    play_resolved(&mut self.local, guest, now, None);
+                } else {
+                    guest.resolving = true;
+                    let jeton = guest.initial.then(|| guest.invite.0.clone());
+                    let yt = meta.yt.clone();
+                    meta.spawn(async move {
+                        let query = id.clone();
+                        let resolved = crate::meta::guarded(async move {
+                            if let Some(jeton) = jeton
+                                && let Some(source) = load_source(&yt, &jeton).await
+                            {
+                                return Ok(Resolved::Source(source));
+                            }
+                            yt.track_by_video_id(&query).await.map(Resolved::Track)
+                        })
+                        .await;
+                        let _ = slint::invoke_from_event_loop(move || {
+                            resolve(revision, &id, resolved.ok());
                         });
-                    }
+                    });
                 }
-                LoadStep::Wait => {}
+                false
             }
         }
-        false
     }
 }
 
@@ -706,7 +794,7 @@ fn toast(text: &'static str) {
     bridge::post(move |sh| sh.show_toast(text));
 }
 
-fn play_resolved(guest: &mut Guest, now: Instant, track: Option<Track>) {
+fn play_resolved(local: &mut Local, guest: &mut Guest, now: Instant, track: Option<Track>) {
     let Some(sample) = &guest.latest else { return };
     let playing = sample.playback.playing;
     let command = if let Some(track) = track {
@@ -725,7 +813,7 @@ fn play_resolved(guest: &mut Guest, now: Instant, track: Option<Track>) {
     } else {
         return;
     };
-    guest.applied_sample = Some(sample.at);
+    local.begin_load();
     guest.retry.dispatched(now);
     with_shell(|sh| sh.send(command));
     guest.start_live();
@@ -743,10 +831,10 @@ fn resolve(revision: u64, id: &str, resolved: Option<Resolved>) {
         }
         let now = Instant::now();
         match resolved {
-            Some(Resolved::Track(track)) => play_resolved(guest, now, Some(track)),
+            Some(Resolved::Track(track)) => play_resolved(&mut s.local, guest, now, Some(track)),
             Some(Resolved::Source(source)) => {
                 guest.source = Some(source);
-                play_resolved(guest, now, None);
+                play_resolved(&mut s.local, guest, now, None);
             }
             None => guest.retry.dispatched(now),
         }
@@ -813,26 +901,8 @@ pub fn shutdown() {
 
 pub(crate) fn core_event(event: &CoreEvent) {
     with_together(|ui, state| {
-        match event {
-            CoreEvent::NowPlaying(now) => {
-                if state.local.track.as_ref().map(track_key) != now.track.as_ref().map(track_key) {
-                    state.local.position = 0;
-                    state.local.source = None;
-                    state.local.duration = now.track.as_ref().and_then(|t| t.duration_ms);
-                }
-                state.local.track.clone_from(&now.track);
-                state.local.state = Some(now.state);
-                state.local.private = now.private_session;
-            }
-            CoreEvent::QueueChanged { shared_context, .. } => {
-                state.local.source.clone_from(shared_context);
-            }
-            CoreEvent::Position { ms, duration_ms } => {
-                state.local.position = *ms;
-                state.local.duration = *duration_ms;
-            }
-            CoreEvent::OfflineChanged(offline) => state.local.offline = *offline,
-            _ => return,
+        if !state.local.on_event(event) {
+            return;
         }
         if !state.permitted(ui) {
             state.stop_host(integrations().as_deref());
@@ -998,5 +1068,238 @@ mod tests {
             invite_step(false, true, Duration::from_secs(3)),
             InviteStep::Join
         );
+    }
+
+    fn yt_track(id: &str, duration_ms: Option<u64>) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: "Test".into(),
+            artists: vec![],
+            album: None,
+            duration_ms,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn now_playing_event(track: Option<Track>, state: PlaybackState) -> CoreEvent {
+        CoreEvent::NowPlaying(flowy_core::NowPlaying {
+            track,
+            state,
+            repeat: flowy_core::RepeatMode::Off,
+            shuffle: false,
+            volume: 1.0,
+            liked: false,
+            private_session: false,
+            source: None,
+            recommended: false,
+        })
+    }
+
+    fn queue_changed_event() -> CoreEvent {
+        CoreEvent::QueueChanged {
+            tracks: vec![],
+            manual: 0,
+            revision: 1,
+            recommended: vec![],
+            shared_context: None,
+        }
+    }
+
+    fn test_guest(video: &str, position: u64, playing: bool, live: bool, at: Instant) -> Guest {
+        let ticket = Jeton {
+            oturum: "f".repeat(32),
+            konuk: "a".repeat(32),
+            video: video.into(),
+            konum: position,
+            zaman: 2_000,
+            caliyor: playing,
+            kaynak: None,
+            tohum: None,
+            dizin: None,
+            ad: "Ayşe".into(),
+        };
+        let mut guest = Guest::new(Invite(ticket), 1, at);
+        guest.latest = Some(Sample {
+            playback: Playback {
+                track: video.into(),
+                position,
+                playing,
+            },
+            at,
+            age: 0,
+            live,
+        });
+        guest
+    }
+
+    #[test]
+    fn failed_guest_load_retries_three_times_and_gives_up_even_after_now_playing() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+        let mut local = Local::default();
+        let mut guest = test_guest("dQw4w9WgXcQ", 10_000, true, true, t0);
+
+        // 1. deneme: PlayTrackAt gönderilir; çekirdek akış çözülmeden NowPlaying yayımlar.
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(0)),
+            FollowAction::Load
+        );
+        local.begin_load();
+        guest.retry.dispatched(at(0));
+        guest.initial = false;
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&queue_changed_event());
+        assert!(
+            !local.loaded,
+            "akış çözülmeden NowPlaying yükleme onayı sayılmaz"
+        );
+
+        // Akış çözümü başarısız olur ve oynatıcı Stopped'a düşer.
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Stopped,
+        ));
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(7)),
+            FollowAction::Idle
+        );
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(8)),
+            FollowAction::Load
+        );
+
+        // 2. deneme de başarısız olur.
+        local.begin_load();
+        guest.retry.dispatched(at(8));
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Stopped,
+        ));
+        local.on_event(&queue_changed_event());
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(8 + 14)),
+            FollowAction::Idle
+        );
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(8 + 15)),
+            FollowAction::Load
+        );
+
+        // 3. deneme de başarısız olur: son bekleme dolunca vazgeçilir.
+        local.begin_load();
+        guest.retry.dispatched(at(23));
+        local.on_event(&now_playing_event(Some(track), PlaybackState::Stopped));
+        local.on_event(&queue_changed_event());
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(23 + 24)),
+            FollowAction::Idle
+        );
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(23 + 25)),
+            FollowAction::GiveUp
+        );
+    }
+
+    #[test]
+    fn load_delay_resyncs_once_playback_position_is_confirmed() {
+        for live in [true, false] {
+            let t0 = Instant::now();
+            let at = |s: u64| t0 + Duration::from_secs(s);
+            let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+            let mut local = Local::default();
+            let mut guest = test_guest("dQw4w9WgXcQ", 10_000, true, live, t0);
+
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(0)),
+                FollowAction::Load
+            );
+            local.begin_load();
+            guest.retry.dispatched(at(0));
+            guest.initial = false;
+            local.on_event(&now_playing_event(
+                Some(track.clone()),
+                PlaybackState::Playing,
+            ));
+            local.on_event(&queue_changed_event());
+
+            // 2 sn boyunca hâlâ yükleniyor: örnek uygulanmış sayılmaz, yedek örnek silinmez.
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(2)),
+                FollowAction::Idle
+            );
+            assert!(guest.applied_sample.is_none());
+            assert!(guest.latest.is_some());
+
+            // 4 sn sonra motor ilk konumu 10_000 ms olarak onaylar: hedef 14_000 ms'ye eşitlenir.
+            local.on_event(&CoreEvent::Position {
+                ms: 10_000,
+                duration_ms: Some(180_000),
+            });
+            assert!(local.loaded);
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(4)),
+                FollowAction::Sync {
+                    key: track_key(&track),
+                    ms: Some(14_000),
+                    playing: true,
+                }
+            );
+            assert_eq!(guest.retry.attempts, 0);
+            assert_eq!(guest.applied_sample, Some(t0));
+            assert_eq!(guest.latest.is_some(), live);
+
+            // Aynı örnek tekrar uygulanmaz ve parça sonradan bittiğinde yeniden yüklenmez.
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(5)),
+                FollowAction::Idle
+            );
+            local.on_event(&now_playing_event(Some(track), PlaybackState::Stopped));
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(20)),
+                FollowAction::Idle
+            );
+        }
+    }
+
+    #[test]
+    fn stale_position_before_queue_changed_does_not_confirm_new_load() {
+        let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+        let mut local = Local::default();
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 5_000,
+            duration_ms: Some(180_000),
+        });
+        assert!(local.loaded);
+
+        local.begin_load();
+        assert!(!local.loaded);
+        // Yeni komut çekirdeğe ulaşmadan önce gelen eski Position onayı sayılmaz.
+        local.on_event(&CoreEvent::Position {
+            ms: 5_100,
+            duration_ms: Some(180_000),
+        });
+        assert!(!local.loaded);
+
+        local.on_event(&now_playing_event(Some(track), PlaybackState::Playing));
+        local.on_event(&queue_changed_event());
+        assert!(!local.loaded);
+        assert!(!local.awaiting_load);
+
+        local.on_event(&CoreEvent::Position {
+            ms: 60_000,
+            duration_ms: Some(180_000),
+        });
+        assert!(local.loaded);
     }
 }

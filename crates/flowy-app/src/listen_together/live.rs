@@ -30,20 +30,25 @@ const BAGLANTI_ZAMAN_ASIMI: Duration = Duration::from_secs(4);
 const CERCEVE_AZAMI: usize = 1024;
 const GERI_CEKILME_TAVAN_SN: u64 = 60;
 
+fn canli_adres_kur(taban: &str, oturum: &str) -> Option<String> {
+    let konak = taban.strip_prefix("https://")?;
+    if konak.is_empty() {
+        return None;
+    }
+    Some(format!("wss://{konak}/v1/oturum/{oturum}/canli"))
+}
+
 /// Canlı uç noktanın tabanı tek yerde: `RELAY_ORIGIN` (https) → `wss`. Kendi sunucumuza geçişte yalnız
 /// bu fonksiyon ve `RELAY_ORIGIN` değişir.
-pub(super) fn canli_adres(oturum: &str) -> String {
-    format!(
-        "{}/v1/oturum/{oturum}/canli",
-        RELAY_ORIGIN.replacen("https://", "wss://", 1)
-    )
+pub(super) fn canli_adres(oturum: &str) -> Option<String> {
+    canli_adres_kur(RELAY_ORIGIN, oturum)
 }
 
 /// Sunucusuz anlık görüntü: Discord gizli sırrında taşınır (en çok 128 karakter). Biçim (ASCII, katı):
 /// `s2.<oturum b36>.<konuk b36>.<video 11>.<konum ms>.<zaman unix ms>.<0|1>.<kaynak>.<tohum b36>.<dizin>.<ad>`.
 /// Oturum ve konuk kimlikleri 128 bitlik değerin base-36 karşılığıdır (en çok 25 karakter). Kaynak, tohum ve
 /// dizin isteğe bağlıdır (boşsa alan boş kalır). Ad son alandır; sığmazsa önce atılır, sonra jeton reddedilir.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Jeton {
     pub oturum: String,
     pub konuk: String,
@@ -55,6 +60,23 @@ pub(super) struct Jeton {
     pub tohum: Option<u64>,
     pub dizin: Option<u32>,
     pub ad: String,
+}
+
+impl std::fmt::Debug for Jeton {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Jeton")
+            .field("oturum", &self.oturum)
+            .field("konuk", &"[gizli]")
+            .field("video", &self.video)
+            .field("konum", &self.konum)
+            .field("zaman", &self.zaman)
+            .field("caliyor", &self.caliyor)
+            .field("kaynak", &self.kaynak)
+            .field("tohum", &self.tohum)
+            .field("dizin", &self.dizin)
+            .field("ad", &self.ad)
+            .finish()
+    }
 }
 
 const KAYNAK_AZAMI: usize = 40;
@@ -334,9 +356,12 @@ pub(super) enum Olay {
     Koptu,
 }
 
-/// Kimlik doğrulamalı WebSocket açar; kimlik başlıkta gider (URL'de değil).
+/// Kimlik doğrulamalı WebSocket açar; kimlik başlıkta gider (URL'de değil). Yalnız `wss://` (TLS).
 fn baglan(adres: &str, anahtar: &str) -> Option<WebSocket<MaybeTlsStream<TcpStream>>> {
     let mut istek = adres.into_client_request().ok()?;
+    if istek.uri().scheme_str() != Some("wss") {
+        return None;
+    }
     let deger = HeaderValue::from_str(&format!("Bearer {anahtar}")).ok()?;
     istek.headers_mut().insert(AUTHORIZATION, deger);
     let uri = istek.uri();
@@ -353,12 +378,12 @@ fn baglan(adres: &str, anahtar: &str) -> Option<WebSocket<MaybeTlsStream<TcpStre
         .max_message_size(Some(CERCEVE_AZAMI))
         .max_frame_size(Some(CERCEVE_AZAMI));
     let (soket, _) = tungstenite::client_tls_with_config(istek, akis, Some(config), None).ok()?;
-    let akis = match soket.get_ref() {
-        MaybeTlsStream::Plain(akis) => akis,
-        MaybeTlsStream::Rustls(akis) => akis.get_ref(),
-        _ => return None,
+    let MaybeTlsStream::Rustls(akis) = soket.get_ref() else {
+        return None;
     };
-    akis.set_read_timeout(Some(OKUMA_ZAMAN_ASIMI)).ok()?;
+    akis.get_ref()
+        .set_read_timeout(Some(OKUMA_ZAMAN_ASIMI))
+        .ok()?;
     Some(soket)
 }
 
@@ -407,7 +432,9 @@ fn istemci(
     dur: Receiver<()>,
     yayin: Receiver<String>,
 ) {
-    let adres = canli_adres(&oturum);
+    let Some(adres) = canli_adres(&oturum) else {
+        return;
+    };
     let client = konuk.as_ref().and_then(|_| {
         Client::builder()
             .https_only(true)
@@ -667,10 +694,32 @@ mod tests {
 
     #[test]
     fn canli_adres_wss_ve_tek_kaynak() {
-        let adres = canli_adres(OTURUM);
+        let adres = canli_adres(OTURUM).expect("https tabanından wss kurulmalı");
         assert!(adres.starts_with("wss://"));
         assert!(adres.ends_with(&format!("/v1/oturum/{OTURUM}/canli")));
         assert!(!adres.contains("https"));
+        assert_eq!(
+            canli_adres_kur("https://ornek.test", OTURUM).as_deref(),
+            Some("wss://ornek.test/v1/oturum/0123456789abcdef0123456789abcdef/canli")
+        );
+        assert!(canli_adres_kur("http://ornek.test", OTURUM).is_none());
+        assert!(canli_adres_kur("ws://ornek.test", OTURUM).is_none());
+        assert!(canli_adres_kur("https://", OTURUM).is_none());
+    }
+
+    #[test]
+    fn baglan_duz_ws_ve_https_semasini_reddeder() {
+        assert!(baglan("ws://127.0.0.1:1/v1/oturum/test/canli", KONUK).is_none());
+        assert!(baglan("http://127.0.0.1:1/v1/oturum/test/canli", KONUK).is_none());
+        assert!(baglan("https://127.0.0.1:1/v1/oturum/test/canli", KONUK).is_none());
+    }
+
+    #[test]
+    fn jeton_debug_konuk_anahtarini_gizler() {
+        let cikti = format!("{:?}", jeton("Ayşe"));
+        assert!(!cikti.contains(KONUK));
+        assert!(cikti.contains("[gizli]"));
+        assert!(cikti.contains(OTURUM));
     }
 
     #[test]

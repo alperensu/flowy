@@ -202,6 +202,14 @@ impl ArtCache {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SongLinkToken {
+    revision: u64,
+    route_gen: u64,
+    search_gen: u64,
+    suggest_gen: u64,
+}
+
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
@@ -1002,13 +1010,30 @@ impl PagesCtl {
         self.handle = Some(h);
     }
 
+    fn cancel_song_link(&mut self) {
+        self.song_link_revision = self.song_link_revision.wrapping_add(1);
+        self.pending_song_link = None;
+    }
+
+    fn song_link_token(&self) -> SongLinkToken {
+        SongLinkToken {
+            revision: self.song_link_revision,
+            route_gen: self.route_gen,
+            search_gen: self.search_gen,
+            suggest_gen: self.suggest_gen,
+        }
+    }
+
+    fn song_link_valid(&self, token: SongLinkToken) -> bool {
+        self.route.0 == Page::Search && self.song_link_token() == token
+    }
+
     /// `flowy://` bağlantısı. Hiçbir bağlantı çalmayı başlatmaz, kuyruğu değiştirmez ve
     /// birlikte dinlemeden çıkarmaz: şarkı bağlantısı, şarkıyı ilk satır olarak Arama
     /// sayfasında açar ve satıra odaklanır; çalmayı kullanıcı başlatır.
     pub fn open_deep_link(&mut self, link: flowy_integrations::deep_link::DeepLink) {
         use flowy_integrations::deep_link::Kind;
-        self.song_link_revision = self.song_link_revision.wrapping_add(1);
-        self.pending_song_link = None;
+        self.cancel_song_link();
         self.pinned_search_track = None;
         match link.kind {
             Kind::Artist => self.navigate(Page::Artist, &link.id),
@@ -1031,16 +1056,12 @@ impl PagesCtl {
         let Some(id) = self.pending_song_link.take() else {
             return;
         };
-        let revision = self.song_link_revision;
-        let route = self.route_gen;
+        let token = self.song_link_token();
         let yt = meta.yt.clone();
         meta.spawn(async move {
             let track = crate::meta::guarded(async move { yt.track_by_video_id(&id).await }).await;
             post_pages(move |p| {
-                if p.song_link_revision != revision
-                    || p.route_gen != route
-                    || p.route.0 != Page::Search
-                {
+                if !p.song_link_valid(token) {
                     return;
                 }
                 match track {
@@ -1289,6 +1310,11 @@ impl PagesCtl {
 
     // --- Yönlendirme ---
 
+    fn bump_route(&mut self) {
+        self.route_gen += 1;
+        self.cancel_song_link();
+    }
+
     /// `AppState.page/route-id` değişti: sayfanın verisini yükler.
     pub fn route_changed(&mut self) {
         let Some(ui) = self.ui() else { return };
@@ -1307,7 +1333,7 @@ impl PagesCtl {
             if prev.0 != route.0 || matches!(route.0, Page::Album | Page::Artist | Page::Playlist) {
                 self.release_page_art(prev.0, route.0);
             }
-            self.route_gen += 1;
+            self.bump_route();
             if let Some(t) = &self.thumbs {
                 t.bump();
             }
@@ -2018,12 +2044,13 @@ impl PagesCtl {
     }
 
     fn search_edited(&mut self, text: SharedString) {
+        self.cancel_song_link();
         self.suggest_gen += 1;
         let Some(key) = debounce_key(&text) else {
             // Boş sorguda istek yok; sonuçlar kapanır, son aramalar görünür.
-            self.search_timer.stop();
             self.search_gen += 1;
             if let Some(ui) = self.ui() {
+                self.search_timer.stop();
                 let s = ui.global::<SearchState>();
                 s.set_suggestions(vec_model(Vec::new()));
                 s.set_status(0);
@@ -2031,6 +2058,9 @@ impl PagesCtl {
             self.load_recent_searches();
             return;
         };
+        if self.ui().is_none() {
+            return;
+        }
         let seq = self.suggest_gen;
         self.search_timer
             .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
@@ -2067,9 +2097,12 @@ impl PagesCtl {
 
     fn search_submit(&mut self, text: SharedString) {
         let Some(q) = debounce_key(&text) else { return };
-        let Some(ui) = self.ui() else { return };
-        // Bekleyen öneriler geçersiz.
+        // Yeni arama bekleyen şarkı bağlantısı çözümünü ve önerileri geçersiz kılar.
+        self.cancel_song_link();
+        self.pinned_search_track = None;
         self.suggest_gen += 1;
+        self.search_gen += 1;
+        let Some(ui) = self.ui() else { return };
         self.search_timer.stop();
         let s = ui.global::<SearchState>();
         s.set_text(q.as_str().into());
@@ -2088,7 +2121,6 @@ impl PagesCtl {
             }
         });
         self.load_recent_searches();
-        self.search_gen += 1;
         let seq = self.search_gen;
         let tx = self.store_tx.clone();
         meta.clone().spawn(async move {
@@ -2142,6 +2174,7 @@ impl PagesCtl {
 
     /// Şarkılar sekmesi: ek sayfaları ister. Var olan sıra korunur, yeni şarkılar sona eklenir.
     fn search_more(&mut self) {
+        self.cancel_song_link();
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         if s.get_status() != 2 || s.get_more_status() == 2 {
@@ -5499,6 +5532,68 @@ mod linked_song_tests {
             Some("Albüm")
         );
         assert_eq!(list[0].duration_ms, Some(213_000));
+    }
+
+    fn ctl_on_search() -> PagesCtl {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(slint::Weak::default(), tx, PathBuf::new(), 0);
+        p.route = (Page::Search, String::new());
+        p
+    }
+
+    #[test]
+    fn late_song_link_is_rejected_after_user_search_edit_or_more() {
+        let mut p = ctl_on_search();
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token = p.song_link_token();
+        assert!(p.song_link_valid(token));
+
+        // Şarkı bağlantısı çözülürken kullanıcı başka arama gönderdi.
+        p.search_submit("yeni sorgu".into());
+        assert!(!p.song_link_valid(token));
+        assert!(p.pending_song_link.is_none());
+
+        // Arama kutusuna yeni metin yazılması da eski bağlantıyı geçersiz kılar.
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token2 = p.song_link_token();
+        assert!(p.song_link_valid(token2));
+        p.search_edited("beethoven".into());
+        assert!(!p.song_link_valid(token2));
+        assert!(p.pending_song_link.is_none());
+
+        // Kutunun temizlenmesi de geçersiz kılar.
+        let token3 = p.song_link_token();
+        p.search_edited("".into());
+        assert!(!p.song_link_valid(token3));
+
+        // "Daha fazla göster" etkileşimi de bekleyen bağlantıyı iptal eder.
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token4 = p.song_link_token();
+        p.search_more();
+        assert!(!p.song_link_valid(token4));
+        assert!(p.pending_song_link.is_none());
+    }
+
+    #[test]
+    fn late_song_link_is_rejected_after_navigation_even_when_returning_to_search() {
+        let mut p = ctl_on_search();
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token = p.song_link_token();
+
+        p.route = (Page::Home, String::new());
+        p.bump_route();
+        assert!(!p.song_link_valid(token));
+        assert!(p.pending_song_link.is_none());
+
+        p.route = (Page::Search, String::new());
+        p.bump_route();
+        assert!(!p.song_link_valid(token));
+
+        // Yeni bir deep link isteği önceki bağlantıyı geçersiz kılar.
+        let token2 = p.song_link_token();
+        assert!(p.song_link_valid(token2));
+        p.cancel_song_link();
+        assert!(!p.song_link_valid(token2));
     }
 }
 

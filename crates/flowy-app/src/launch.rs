@@ -23,7 +23,9 @@ pub enum Launch {
 }
 
 fn is_link(arg: &OsString) -> bool {
-    arg.to_string_lossy()
+    // Baştaki boşluk bağlantıyı gizleyemesin: bağlantı sayılır, sonra `parse` katı davranıp reddeder.
+    let arg = arg.to_string_lossy();
+    arg.trim_start()
         .get(..SCHEME.len())
         .is_some_and(|s| s.eq_ignore_ascii_case(SCHEME))
 }
@@ -81,6 +83,12 @@ mod tests {
         assert_eq!(link.id, "dQw4w9WgXcQ");
         // Şema harf büyüklüğüne duyarsız aranır ama ayrıştırma sıkıdır.
         assert_eq!(parse(&["FLOWY://sarki/dQw4w9WgXcQ"]), Launch::Reject);
+    }
+
+    #[test]
+    fn leading_whitespace_link_is_not_silently_ignored() {
+        // Boşlukla başlayan bağlantı "bağlantı yok" sayılıp normal açılışa düşmez.
+        assert_eq!(parse(&[" flowy://sarki/dQw4w9WgXcQ"]), Launch::Reject);
     }
 
     #[test]
