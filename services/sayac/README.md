@@ -55,7 +55,7 @@ Kendi başına bir blok: `worker.js` dosya sonundaki "BİRLİKTE DİNLE" bölüm
 (0004 numarası oyun-cokme dalındaki `0004_cokme.sql` içindir) ve `wrangler.jsonc` içindeki `SINIR_OTURUM_*`
 bağlamaları (namespace 1004/1005/1006), `OTURUM_*` değişkenleri ile dakikalık cron.
 
-- `GET /ac?t=sarki|sanatci|album&id=…`: Flowy'yi `flowy://` ile açan köprü sayfası (sıkı CSP, nonce).
+- `GET /ac?t=sarki|sanatci|album|katil&id=…` (`katil`: birlikte dinleme jetonu, `s2.` + `[0-9A-Za-z._-]`, en çok 128): Flowy'yi `flowy://` ile açan köprü sayfası (sıkı CSP, nonce).
 - `POST /v1/oturum/<id>` (ev sahibi, `Authorization: Bearer <anahtar>`, gövde `{"konuk":"<32 hex>"}`): oturumu kaydeder
   (D1 `dinleme_oturumu`: yalnız anahtar ve konuk özetleri, bitiş). Yeni kimlik IP başına günde en çok 20 kez açılır.
   Aynı anahtarla tekrar 204; farklı anahtar 403.

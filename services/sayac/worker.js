@@ -562,13 +562,17 @@ const INDIR_URL = 'https://github.com/alperensu/flowy/releases/latest';
  * testler bu nesneyi değiştirir. Üretimde varsayılanlar kullanılır.
  */
 
+/** Birlikte dinleme jetonu: `s2.` önekli, 1..128 bayt, yalnız `[0-9A-Za-z._-]` (uygulamadaki `join_token_valid` ile aynı). */
+const KATIL_JETON = /^s2\.[A-Za-z0-9._-]{1,125}$/u;
+
 function uygulamaAc(url) {
   const tur = url.searchParams.get('t');
   const id = url.searchParams.get('id');
   const gecerli = id && (
     (tur === 'sarki' && sarkiKimligi(id)) ||
     (tur === 'sanatci' && id.length === 24 && KANAL.test(id)) ||
-    (tur === 'album' && /^MPREb_[A-Za-z0-9_-]{1,64}$/u.test(id) && !/\s/u.test(id))
+    (tur === 'album' && /^MPREb_[A-Za-z0-9_-]{1,64}$/u.test(id) && !/\s/u.test(id)) ||
+    (tur === 'katil' && KATIL_JETON.test(id))
   );
   if (!gecerli || url.searchParams.size !== 2) return yanit(400, { hata: 'Geçersiz Flowy bağlantısı' });
   const hedef = `flowy://${tur}/${id}`;

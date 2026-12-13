@@ -137,6 +137,16 @@ pub fn watch_url(provider: &str, id: &str) -> Option<String> {
     .then(|| format!("{WATCH_PREFIX}{id}"))
 }
 
+/// "Birlikte dinle" düğmesinin adresi; jeton bağlantıya konamazsa ya da adres 512 karakteri
+/// aşarsa `None` (normal düğmelere dönülür).
+fn join_button_url(token: &str) -> Option<String> {
+    if !crate::deep_link::join_token_valid(token) {
+        return None;
+    }
+    let url = crate::deep_link::Kind::Join.web_url(token)?;
+    (url.len() <= 512).then_some(url)
+}
+
 pub fn activity_json(a: &Activity) -> Value {
     let mut act = json!({
         "type": 2,
@@ -150,8 +160,16 @@ pub fn activity_json(a: &Activity) -> Value {
             act["details_url"] = json!(url);
         }
     }
-    // En çok 2 düğme, etiket en çok 32 karakter. Başkaları görür; sahibi kendi düğmesini görmez.
-    let mut buttons = vec![json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL })];
+    // En çok 2 düğme, etiket en çok 32 karakter, adres en çok 512. Başkaları görür; sahibi kendi
+    // düğmesini görmez. Discord, "Dinleniyor" (type 2) etkinliğinde yerel "Katıl" düğmesini
+    // göstermez ve düğmelerle `secrets` birlikte gönderilemez; bu yüzden birlikte dinleme daveti
+    // aktarma sayfası üzerinden açılan bir bağlantı düğmesidir.
+    let mut buttons = Vec::new();
+    if let Some(url) = a.party.as_ref().and_then(|p| join_button_url(&p.join)) {
+        buttons.push(json!({ "label": "Birlikte dinle", "url": url }));
+    } else {
+        buttons.push(json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL }));
+    }
     if let Some(u) = a
         .watch_url
         .as_deref()
@@ -159,11 +177,7 @@ pub fn activity_json(a: &Activity) -> Value {
     {
         buttons.push(json!({ "label": "Şarkıyı dinle", "url": u }));
     }
-    // Discord, düğmelerle `secrets` alanını birlikte kabul etmez ve etkinliğin tamamını reddeder;
-    // birlikte dinleme açıkken düğmeler yerine Discord'un kendi "Katıl" düğmesi görünür.
-    if a.party.is_none() {
-        act["buttons"] = json!(buttons);
-    }
+    act["buttons"] = json!(buttons);
     if !a.artists.trim().is_empty() {
         act["state"] = json!(clip(&a.artists));
         if let Some(url) = &a.state_url {
@@ -207,10 +221,6 @@ pub fn activity_json(a: &Activity) -> Value {
             assets["small_text"] = json!(clip(album));
             assets["small_url"] = json!(url);
         }
-    }
-    if let Some(party) = &a.party {
-        act["party"] = json!({ "id": party.id, "size": [1, 8] });
-        act["secrets"] = json!({ "join": party.join });
     }
     act["assets"] = assets;
     act
@@ -893,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_json_has_clickable_fields_and_join_secret() {
+    fn activity_json_has_clickable_fields_and_join_button() {
         use crate::deep_link::Kind;
 
         let mut a = act();
@@ -901,7 +911,7 @@ mod tests {
         a.state_url = Kind::Artist.web_url("UCabcdefghijklmnopqrstuv");
         a.album_url = Kind::Album.web_url("MPREb_x");
         let id = "0".repeat(32);
-        let secret = format!("{id}.Deniz");
+        let secret = "s2.a1.b2.dQw4w9WgXcQ.0.1.1....Deniz".to_string();
         a.party = Some(Party {
             id: id.clone(),
             join: secret.clone(),
@@ -910,10 +920,31 @@ mod tests {
         assert_eq!(v["details_url"].as_str(), a.details_url.as_deref());
         assert_eq!(v["state_url"].as_str(), a.state_url.as_deref());
         assert_eq!(v["assets"]["large_url"].as_str(), a.album_url.as_deref());
-        assert_eq!(v["party"], json!({ "id": id, "size": [1, 8] }));
-        assert_eq!(v["secrets"], json!({ "join": secret }));
-        // Discord düğme + secrets birlikteliğini reddeder: parti varken düğme gönderilmez.
-        assert!(v.get("buttons").is_none());
+        // Discord düğme + secrets birlikteliğini reddeder: parti varken secrets/party gönderilmez.
+        assert!(v.get("party").is_none() && v.get("secrets").is_none());
+        let b = v["buttons"].as_array().unwrap();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0]["label"], "Birlikte dinle");
+        assert_eq!(
+            b[0]["url"],
+            format!("{}/ac?t=katil&id={secret}", crate::deep_link::RELAY_ORIGIN)
+        );
+        assert_eq!(b[1]["label"], "Şarkıyı dinle");
+        for x in b {
+            assert!(x["label"].as_str().unwrap().chars().count() <= 32);
+            assert!(x["url"].as_str().unwrap().len() <= 512);
+        }
+        // Geçersiz jeton: normal düğmelere dönülür.
+        let mut bad = a.clone();
+        bad.party = Some(Party {
+            id: id.clone(),
+            join: "s2.ç".into(),
+        });
+        assert_eq!(activity_json(&bad)["buttons"][0]["label"], "Flowy'yi indir");
+        // İzleme adresi yoksa tek düğme.
+        let mut one = a.clone();
+        one.watch_url = None;
+        assert_eq!(activity_json(&one)["buttons"].as_array().unwrap().len(), 1);
         assert!(!a.approx_eq(&act()));
 
         a.cover_url = None;
@@ -926,6 +957,7 @@ mod tests {
         assert!(small.starts_with("https://raw.githubusercontent.com/alperensu/flowy/main/"));
         assert!(!small.contains("/master/"));
         assert!(v.get("party").is_none() && v.get("secrets").is_none());
+        assert_eq!(v["buttons"][0]["label"], "Flowy'yi indir");
     }
 
     #[test]

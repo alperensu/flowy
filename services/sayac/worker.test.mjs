@@ -83,7 +83,8 @@ const OCAK = new Date('2027-01-01T00:00:00Z');
 const JSON_BASLIK = { 'Content-Type': 'application/json' };
 
 test('uygulama bağlantısı üç hedefi açar, CSP nonce ve indirme yedeği içerir', async () => {
-  for (const [tur, id] of [['sarki', 'dQw4w9WgXcQ'], ['sanatci', ID], ['album', 'MPREb_a-b_12']]) {
+  for (const [tur, id] of [['sarki', 'dQw4w9WgXcQ'], ['sanatci', ID], ['album', 'MPREb_a-b_12'],
+    ['katil', 's2.a1.b2.dQw4w9WgXcQ.0.1.1....Ayse-1_x']]) {
     const r = await handle(new Request(URL_BASE + '/ac?t=' + tur + '&id=' + id), {});
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('Content-Type'), 'text/html; charset=utf-8');
@@ -1028,11 +1029,22 @@ test('MEDIUM 2: IP başına günlük yeni oturum sınırı düşük (3-5), küre
   assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), OTURUM_YENI_IP_GUNLUK + 1);
 });
 
-
-
-
-
-
-
-
-
+test('katil bağlantısı jetonu sıkı doğrular ve enjeksiyonu reddeder', async () => {
+  const ac = (id, ek = '') => handle(new Request(URL_BASE + '/ac?t=katil&id=' + encodeURIComponent(id) + ek), {});
+  const sinir = 's2.' + 'a'.repeat(125);
+  assert.equal((await ac(sinir)).status, 200);
+  assert.equal((await ac(sinir + 'a')).status, 400);
+  assert.equal((await ac('s2.')).status, 400);
+  assert.equal((await ac('')).status, 400);
+  for (const kotu of [
+    'abc.def', 's1.abc', 'S2.abc', 's2.a b', 's2.a\nb', 's2.a\n', 's2.aç', 's2.a/b', 's2.a?b', 's2.a#b', 's2.a%41',
+    's2."><script>alert(1)</script>', "s2.';location=1;'", 's2.a"b', 's2.<b>', 's2.a\u202eb', 's2.a\0',
+  ]) {
+    assert.equal((await ac(kotu)).status, 400, kotu);
+  }
+  assert.equal((await ac('s2.abc', '&x=1')).status, 400);
+  assert.equal((await handle(new Request(URL_BASE + '/ac?t=katil&id=s2.abc&id=s2.abd'), {})).status, 400);
+  const html = await (await ac('s2.a-b_c.d')).text();
+  assert.ok(html.includes('<a href="flowy://katil/s2.a-b_c.d">'));
+  assert.ok(!html.includes('<script>alert'));
+});

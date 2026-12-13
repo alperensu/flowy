@@ -153,6 +153,21 @@ pub(super) fn jeton_yaz(jeton: &Jeton) -> Option<String> {
         .or_else(|| kur("", "", "", ""))
 }
 
+/// Discord düğmesindeki bağlantıya konacak jeton: yalnız `[0-9A-Za-z._-]` içerir. Ad yalnız
+/// `[0-9A-Za-z_-]` karakterlerinden oluşuyorsa korunur, aksi hâlde atılır (sunucu ve `flowy://`
+/// doğrulaması ASCII'dir; konuk adsız davette "Arkadaşınla birlikte dinliyorsun" görür).
+pub(super) fn jeton_baglanti(jeton: &Jeton) -> Option<String> {
+    let ad = display_name(&jeton.ad);
+    let guvenli = ad
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    let metin = jeton_yaz(&Jeton {
+        ad: if guvenli { ad } else { String::new() },
+        ..jeton.clone()
+    })?;
+    flowy_integrations::deep_link::join_token_valid(&metin).then_some(metin)
+}
+
 pub(super) fn jeton_oku(metin: &str) -> Option<Jeton> {
     if metin.len() > JETON_AZAMI {
         return None;
@@ -568,6 +583,25 @@ mod tests {
         assert!(metin.len() <= JETON_AZAMI);
         assert!(metin.starts_with("s2."));
         assert_eq!(jeton_oku(&metin), Some(jeton("Ayşe")));
+    }
+
+    #[test]
+    fn baglanti_jetonu_ascii_guvenlidir_ve_okunur() {
+        let mut j = jeton("Ali-1_x");
+        j.kaynak = Some("PLabc_DEF-123".into());
+        j.tohum = Some(7);
+        j.dizin = Some(3);
+        let metin = jeton_baglanti(&j).expect("yazılmalı");
+        assert!(flowy_integrations::deep_link::join_token_valid(&metin));
+        assert_eq!(jeton_oku(&metin), Some(j));
+        for ad in ["Ayşe", "Ali Veli", "a.b", "<b>"] {
+            let metin = jeton_baglanti(&jeton(ad)).expect("yazılmalı");
+            assert!(
+                flowy_integrations::deep_link::join_token_valid(&metin),
+                "{ad}"
+            );
+            assert_eq!(jeton_oku(&metin), Some(jeton("")), "{ad}");
+        }
     }
 
     #[test]

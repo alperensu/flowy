@@ -1125,8 +1125,9 @@ impl PagesCtl {
         self.route.0 == Page::Search && self.song_link_token() == token
     }
 
-    /// `flowy://` bağlantısı. Hiçbir bağlantı çalmayı başlatmaz, kuyruğu değiştirmez ve
-    /// birlikte dinlemeden çıkarmaz: şarkı bağlantısı, şarkıyı ilk satır olarak Arama
+    /// `flowy://` bağlantısı. Katılma daveti (`katil`) Discord'daki "Katıl" ile aynı yoldan,
+    /// aynı izin ve gizlilik denetimleriyle işlenir. Diğer bağlantılar çalmayı başlatmaz, kuyruğu
+    /// değiştirmez ve birlikte dinlemeden çıkarmaz: şarkı bağlantısı, şarkıyı ilk satır olarak Arama
     /// sayfasında açar ve satıra odaklanır; çalmayı kullanıcı başlatır.
     pub fn open_deep_link(&mut self, link: flowy_integrations::deep_link::DeepLink) {
         use flowy_integrations::deep_link::Kind;
@@ -1135,6 +1136,11 @@ impl PagesCtl {
         match link.kind {
             Kind::Artist => self.navigate(Page::Artist, &link.id),
             Kind::Album => self.navigate(Page::Album, &link.id),
+            Kind::Join => {
+                if !crate::listen_together::submit_link_join(&link.id) {
+                    toast("Birlikte dinleme bağlantısı geçersiz");
+                }
+            }
             Kind::Song => {
                 self.navigate(Page::Search, "");
                 self.pending_song_link = Some(link.id);

@@ -101,6 +101,23 @@ fn unix_ms() -> u64 {
     flowy_store::unix_now_ms().max(1) as u64
 }
 
+/// `flowy://katil/<jeton>` ile gelen, henüz işlenmemiş davet (Discord'un `ACTIVITY_JOIN` sırrıyla
+/// aynı jeton ve aynı katılma yolu; arayüz hazır olana dek burada bekler).
+static LINK_JOIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Doğrulanmış `flowy://katil/` jetonunu katılma yoluna teslim eder; geçersizse `false`.
+pub(crate) fn submit_link_join(token: &str) -> bool {
+    if !flowy_integrations::deep_link::join_token_valid(token) || Invite::parse(token).is_none() {
+        return false;
+    }
+    *LINK_JOIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.to_owned());
+    true
+}
+
+fn take_link_join() -> Option<String> {
+    LINK_JOIN.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 struct Invite(Jeton);
 
 impl Invite {
@@ -221,7 +238,7 @@ impl Host {
                 dizin: source.map(|s| s.index),
                 ad: name,
             };
-            if let Some(join) = live::jeton_yaz(&jeton) {
+            if let Some(join) = live::jeton_baglanti(&jeton) {
                 integration.set_discord_party(Some(Party {
                     id: self.id.clone(),
                     join,
@@ -619,6 +636,7 @@ impl Together {
         if let Some(invite) = integration
             .as_ref()
             .and_then(|i| i.take_discord_join())
+            .or_else(take_link_join)
             .and_then(|s| Invite::parse(&s))
         {
             self.pending_invite = Some((invite, now));
@@ -943,6 +961,29 @@ mod tests {
             sample.position_at(now + Duration::from_secs(1), Some(2_500)),
             2_500
         );
+    }
+
+    #[test]
+    fn link_join_accepts_only_valid_tokens() {
+        let ticket = Jeton {
+            oturum: "f".repeat(32),
+            konuk: "a".repeat(32),
+            video: "dQw4w9WgXcQ".into(),
+            konum: 1_000,
+            zaman: 2_000,
+            caliyor: true,
+            kaynak: None,
+            tohum: None,
+            dizin: None,
+            ad: "Ayse".into(),
+        };
+        let token = live::jeton_baglanti(&ticket).unwrap();
+        assert!(!submit_link_join("s2.abc"));
+        assert!(!submit_link_join(&format!("{token}%41")));
+        assert!(take_link_join().is_none());
+        assert!(submit_link_join(&token));
+        assert_eq!(take_link_join().as_deref(), Some(token.as_str()));
+        assert!(take_link_join().is_none());
     }
 
     #[test]
