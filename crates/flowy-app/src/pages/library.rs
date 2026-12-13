@@ -11,7 +11,7 @@ use flowy_store::{Folder, LibrarySort, LocalPlaylist, PinKind};
 use serde::{Deserialize, Serialize};
 use slint::Image;
 
-use super::{CARD_ART_PX, LIKED_ROUTE};
+use super::{CARD_ART_PX, LIKED_ROUTE, SmartPlaylist};
 use crate::CardItem;
 
 /// Filtre çipleri. `None` = hepsi.
@@ -109,6 +109,22 @@ pub fn liked_card(count: usize) -> CardItem {
         LIKED_ROUTE.into(),
         t("Beğenilen şarkılar").into(),
         tn("{n} şarkı", count),
+        false,
+        String::new(),
+    )
+}
+
+fn smart_card(playlist: SmartPlaylist) -> CardItem {
+    let title = match playlist {
+        SmartPlaylist::RecentFavorites => t("Son 30 günün favorileri"),
+        SmartPlaylist::ForgottenLikes => t("Unutulan beğeniler"),
+        SmartPlaylist::NewDiscoveries => t("Yeni keşifler"),
+    };
+    card(
+        "smart",
+        playlist.route_id().into(),
+        title.into(),
+        t("Akıllı liste").into(),
         false,
         String::new(),
     )
@@ -244,6 +260,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
+        v.extend(SmartPlaylist::ALL.into_iter().map(smart_card));
         let mut folders: Vec<CardItem> = inp
             .folders
             .iter()

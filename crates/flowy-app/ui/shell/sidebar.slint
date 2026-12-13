@@ -450,7 +450,7 @@ export component Sidebar inherits GlassPanel {
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
                 gap: i > 0 && item.section != AppState.library[i - 1].section;
-                active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked") && AppState.page == Page.playlist));
+                active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked" || item.kind == "smart") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
                         AppState.navigate(Page.album, item.id);

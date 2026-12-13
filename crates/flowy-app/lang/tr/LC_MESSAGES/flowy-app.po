@@ -213,6 +213,10 @@ msgstr "Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)"
 msgid "Akıllı karıştırma önerisi"
 msgstr "Akıllı karıştırma önerisi"
 
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
+msgid "Akıllı liste"
+msgstr "Akıllı liste"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
@@ -1003,6 +1007,10 @@ msgstr "Dil"
 #: crates/flowy-app/src/main.rs
 msgid "Dil ayarı kaydedilemedi."
 msgstr "Dil ayarı kaydedilemedi."
+
+#: crates/flowy-app/ui/pages/playlist.slint
+msgid "Dinledikçe burası dolacak."
+msgstr "Dinledikçe burası dolacak."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme geçmişi"
@@ -3183,6 +3191,10 @@ msgstr "Solma"
 msgid "Son"
 msgstr "Son"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Son 30 günün favorileri"
+msgstr "Son 30 günün favorileri"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Son aramalar"
 msgstr "Son aramalar"
@@ -3575,6 +3587,10 @@ msgstr "Türkçe rap"
 msgid "Ukulele"
 msgstr "Ukulele"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Unutulan beğeniler"
+msgstr "Unutulan beğeniler"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Uygulama kimliği"
 msgstr "Uygulama kimliği"
@@ -3738,6 +3754,10 @@ msgstr "Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Yazı boyutu"
 msgstr "Yazı boyutu"
+
+#: crates/flowy-app/src/pages/library.rs
+msgid "Yeni keşifler"
+msgstr "Yeni keşifler"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeni klasör"

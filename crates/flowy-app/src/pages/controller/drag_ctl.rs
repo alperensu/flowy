@@ -775,8 +775,11 @@ mod sidebar_order_tests {
             s.set_pinned(PinKind::Playlist, &c.to_string(), true)
                 .unwrap();
             let (pinned, lists) = load_sidebar(&s);
-            // Sabitlenmiş liste yalnız üstte (iki kez görünmez).
-            assert_eq!(pinned.len(), 2);
+            // Beğenilenler ve akıllı listeler sabit üstte; sabitlenmiş liste yalnız bir kez görünür.
+            assert_eq!(pinned.len(), 5);
+            assert!(titles(&pinned).contains(&"Son 30 günün favorileri".to_string()));
+            assert!(titles(&pinned).contains(&"Unutulan beğeniler".to_string()));
+            assert!(titles(&pinned).contains(&"Yeni keşifler".to_string()));
             assert!(titles(&pinned).contains(&"C".to_string()));
             assert_eq!(titles(&lists).len(), 3);
             assert!(!titles(&lists).contains(&"C".to_string()));
@@ -784,7 +787,7 @@ mod sidebar_order_tests {
             let model = rows(&pinned, &lists);
             let moved = model.last().copied().flatten().unwrap();
             let plan = sidebar_reorder_plan(&model, pinned.len(), moved, 0).unwrap();
-            assert_eq!(plan.rows[..2], [0, 1]);
+            assert_eq!(plan.rows[..pinned.len()], [0, 1, 2, 3, 4]);
             assert_eq!(plan.next[0], moved);
             s.reorder_sidebar_section(&plan.next).unwrap();
             expected = plan.rows.iter().map(|&i| model[i]).collect::<Vec<_>>();

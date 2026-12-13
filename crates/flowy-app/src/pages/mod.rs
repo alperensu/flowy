@@ -431,6 +431,9 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
         "playlist" => Page::Playlist,
         "local" => return Some((Page::Playlist, format!("{LOCAL_PREFIX}{id}"))),
         "liked" => return Some((Page::Playlist, LIKED_ROUTE.into())),
+        "smart" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => {
+            return Some((Page::Playlist, id.to_string()));
+        }
         "folder" => return Some((Page::Library, format!("{FOLDER_PREFIX}{id}"))),
         _ => return None,
     };
@@ -442,11 +445,50 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
 pub const LIKED_ROUTE: &str = "liked";
 pub const LOCAL_PREFIX: &str = "local:";
 pub const FOLDER_PREFIX: &str = "folder:";
+pub const SMART_PREFIX: &str = "smart:";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmartPlaylist {
+    RecentFavorites,
+    ForgottenLikes,
+    NewDiscoveries,
+}
+
+impl SmartPlaylist {
+    pub const ALL: [SmartPlaylist; 3] = [
+        SmartPlaylist::RecentFavorites,
+        SmartPlaylist::ForgottenLikes,
+        SmartPlaylist::NewDiscoveries,
+    ];
+
+    pub fn route_id(self) -> &'static str {
+        match self {
+            SmartPlaylist::RecentFavorites => "smart:recent-favorites",
+            SmartPlaylist::ForgottenLikes => "smart:forgotten-likes",
+            SmartPlaylist::NewDiscoveries => "smart:new-discoveries",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            SmartPlaylist::RecentFavorites => "Son 30 günün favorileri",
+            SmartPlaylist::ForgottenLikes => "Unutulan beğeniler",
+            SmartPlaylist::NewDiscoveries => "Yeni keşifler",
+        }
+    }
+
+    fn parse(id: &str) -> Option<SmartPlaylist> {
+        Self::ALL
+            .into_iter()
+            .find(|playlist| playlist.route_id() == id)
+    }
+}
 
 /// Çalma listesi sayfasının kaynağı.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaylistRoute {
     Liked,
+    Smart(SmartPlaylist),
     Local(i64),
     Remote(String),
 }
@@ -455,6 +497,9 @@ impl PlaylistRoute {
     pub fn parse(id: &str) -> Option<PlaylistRoute> {
         if id == LIKED_ROUTE {
             return Some(PlaylistRoute::Liked);
+        }
+        if let Some(playlist) = SmartPlaylist::parse(id) {
+            return Some(PlaylistRoute::Smart(playlist));
         }
         if let Some(n) = id.strip_prefix(LOCAL_PREFIX) {
             return n.parse().ok().map(PlaylistRoute::Local);
@@ -468,6 +513,9 @@ impl PlaylistRoute {
     pub fn source(&self) -> QueueSource {
         match self {
             PlaylistRoute::Liked => QueueSource::Liked,
+            PlaylistRoute::Smart(playlist) => {
+                QueueSource::Playlist(playlist.route_id().to_string())
+            }
             PlaylistRoute::Local(n) => QueueSource::Playlist(format!("{LOCAL_PREFIX}{n}")),
             PlaylistRoute::Remote(id) => QueueSource::Playlist(id.clone()),
         }

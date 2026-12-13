@@ -13,6 +13,7 @@ mod schema;
 mod scrobble_queue;
 mod settings;
 mod smart;
+mod smart_playlists;
 mod stats;
 mod taste;
 mod worker;

@@ -34,7 +34,7 @@ export struct NowPlayingView {
 }
 
 export struct SidebarItem {
-    // "playlist" | "liked" | "album" | "artist"
+    // "playlist" | "liked" | "smart" | "album" | "artist"
     kind: string,
     // Rota kimliği (yerel liste `local:N`).
     id: string,
@@ -104,7 +104,7 @@ export struct DownloadItem {
 }
 
 // Kart (raflar, ızgaralar). kind: "album" | "artist" | "playlist" | "track" | "local" |
-// "liked" | "folder".
+// "liked" | "smart" | "folder".
 export struct CardItem {
     kind: string,
     id: string,

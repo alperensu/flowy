@@ -102,8 +102,8 @@ use super::settings::{
 };
 use super::{
     CARD_ART_PX, FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction,
-    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, card_route, lyric_text, menu_effect,
-    menu_entries, move_selection, palette_items, track_row,
+    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartPlaylist, card_route, lyric_text,
+    menu_effect, menu_entries, move_selection, palette_items, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -2773,6 +2773,7 @@ impl PagesCtl {
             Page::Album => "album",
             Page::Artist => "artist",
             _ if id == super::LIKED_ROUTE => "liked",
+            _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => "smart",
             _ => "playlist",
         };
         d.set_kind(kind.into());
@@ -2790,7 +2791,9 @@ impl PagesCtl {
         self.detail_art_url.clear();
         let key = (page, id.to_string());
         let seq = self.route_gen;
-        if let Some(vm) = self.cached_detail(&key) {
+        if !matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_)))
+            && let Some(vm) = self.cached_detail(&key)
+        {
             self.show_detail(page, id, vm);
             return;
         }
@@ -2815,6 +2818,27 @@ impl PagesCtl {
                                     t,
                                 );
                                 vm.art_url = String::new();
+                                p.detail_loaded(seq, page, vm);
+                            }
+                            Err(e) => p.detail_failed(seq, &format!("{e:#}")),
+                        });
+                    });
+                    return;
+                }
+                Some(PlaylistRoute::Smart(playlist)) => {
+                    self.store(move |st| {
+                        let res = match playlist {
+                            SmartPlaylist::RecentFavorites => st.recent_favorites(),
+                            SmartPlaylist::ForgottenLikes => st.forgotten_likes(),
+                            SmartPlaylist::NewDiscoveries => st.new_discoveries(),
+                        };
+                        post_pages(move |p| match res {
+                            Ok(tracks) => {
+                                let title = crate::i18n::t(playlist.title());
+                                let art = super::mosaic_art_url(&tracks, super::LARGE_ART_PX);
+                                let mut vm =
+                                    local_vm(crate::i18n::t("Akıllı liste"), title, tracks);
+                                vm.art_url = art;
                                 p.detail_loaded(seq, page, vm);
                             }
                             Err(e) => p.detail_failed(seq, &format!("{e:#}")),
@@ -3086,7 +3110,9 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
-        d.set_selectable(page == Page::Playlist);
+        d.set_selectable(
+            page == Page::Playlist && !matches!(&route, Some(PlaylistRoute::Smart(_))),
+        );
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         let artist_title = vm.title.clone();
         d.set_eyebrow(vm.eyebrow.into());

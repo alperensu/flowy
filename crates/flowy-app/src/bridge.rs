@@ -1500,6 +1500,18 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     };
     let mut pinned: Vec<SidebarEntry> = std::iter::once(liked)
         .chain(
+            crate::pages::SmartPlaylist::ALL
+                .into_iter()
+                .map(|playlist| SidebarEntry {
+                    kind: "smart".into(),
+                    id: playlist.route_id().into(),
+                    title: t(playlist.title()).into(),
+                    subtitle: t("Akıllı liste").into(),
+                    section: 0,
+                    ..Default::default()
+                }),
+        )
+        .chain(
             store
                 .pinned()
                 .unwrap_or_else(|e| {

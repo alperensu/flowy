@@ -217,6 +217,10 @@ msgstr "Aleatorio inteligente añade recomendaciones. Haz clic para desactivarlo
 msgid "Akıllı karıştırma önerisi"
 msgstr "Sugerencia de mezcla inteligente"
 
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
+msgid "Akıllı liste"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "Flowy prioriza automáticamente AAC (unos 128 kbps) o usa el flujo de mayor tasa de bits disponible."
@@ -1010,6 +1014,10 @@ msgstr "Idioma"
 #: crates/flowy-app/src/main.rs
 msgid "Dil ayarı kaydedilemedi."
 msgstr "No se pudo guardar el ajuste de idioma."
+
+#: crates/flowy-app/ui/pages/playlist.slint
+msgid "Dinledikçe burası dolacak."
+msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme geçmişi"
@@ -3193,6 +3201,10 @@ msgstr "Desvanecer"
 msgid "Son"
 msgstr "Fin"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Son 30 günün favorileri"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Son aramalar"
 msgstr "Búsquedas recientes"
@@ -3585,6 +3597,10 @@ msgstr "Rap turco"
 msgid "Ukulele"
 msgstr "Ukelele"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Unutulan beğeniler"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Uygulama kimliği"
 msgstr "ID de aplicación"
@@ -3748,6 +3764,10 @@ msgstr "Empieza a escribir para ver sugerencias. Pulsa Enter para ver todos los 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Yazı boyutu"
 msgstr "Tamaño del texto"
+
+#: crates/flowy-app/src/pages/library.rs
+msgid "Yeni keşifler"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeni klasör"
