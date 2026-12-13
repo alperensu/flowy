@@ -120,9 +120,22 @@ impl Activity {
 /// Kapak adresi yokken kullanılan büyük resim anahtarı.
 pub const FALLBACK_IMAGE_KEY: &str = "flowy";
 
+fn clean_text(s: &str, limit: usize) -> String {
+    s.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(limit)
+        .collect()
+}
+
 /// Discord alanları 2..=128 karakter olmalı.
 fn clip(s: &str) -> String {
-    let mut t: String = s.chars().take(MAX_TEXT_CHARS).collect();
+    let mut t = clean_text(s, MAX_TEXT_CHARS);
     while t.chars().count() < 2 {
         t.push('\u{00A0}');
     }
@@ -198,18 +211,16 @@ pub fn activity_json(a: &Activity) -> Value {
         valid.then(|| json!({ "id": p.id, "size": [size, max] }))
     });
     let state = if together.is_some() {
-        let artists = a.artists.trim();
+        let room = MAX_TEXT_CHARS - TOGETHER_SUFFIX.chars().count();
+        let artists = clean_text(a.artists.trim(), room);
+        let artists = artists.trim();
         if artists.is_empty() {
             TOGETHER_SUFFIX.trim_start_matches(" · ").to_owned()
         } else {
-            let room = MAX_TEXT_CHARS - TOGETHER_SUFFIX.chars().count();
-            format!(
-                "{}{TOGETHER_SUFFIX}",
-                artists.chars().take(room).collect::<String>()
-            )
+            format!("{artists}{TOGETHER_SUFFIX}")
         }
     } else {
-        a.artists.clone()
+        clean_text(&a.artists, MAX_TEXT_CHARS)
     };
     if let Some(party) = together {
         act["party"] = party;
@@ -1209,6 +1220,24 @@ mod tests {
         );
         assert!(valid_app_id("123456789012345678"));
         assert!(!valid_app_id("") && !valid_app_id("12ab") && !valid_app_id("not-an-id-123456"));
+    }
+
+    #[test]
+    fn together_presence_filters_controls_and_preserves_the_suffix() {
+        let mut a = act();
+        a.title = "İlk\u{202e}\n şarkı\u{200f}".into();
+        a.artists = format!("\u{2066}{}\0", "ü".repeat(160));
+        a.party = Some(Party {
+            id: "a".repeat(32),
+            join: None,
+            size: Some((2, 21)),
+        });
+        let activity = activity_json(&a);
+        assert_eq!(activity["details"], "İlk şarkı");
+        let state = activity["state"].as_str().unwrap();
+        assert_eq!(state.chars().count(), 128);
+        assert!(state.ends_with(TOGETHER_SUFFIX));
+        assert!(!state.contains(['\u{2066}', '\0']));
     }
 
     #[test]

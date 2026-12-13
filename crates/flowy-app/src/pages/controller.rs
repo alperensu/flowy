@@ -995,14 +995,18 @@ impl PagesCtl {
     }
 
     fn send(&self, cmd: AppCommand) {
-        // Birlikte dinlerken konuğun çalmayı değiştiren komutları oturum sahibine bırakılır.
+        self.try_send(cmd);
+    }
+
+    fn try_send(&self, cmd: AppCommand) -> bool {
         if crate::listen_together::guest_blocks(&cmd) {
-            return;
+            return false;
         }
-        match &self.handle {
-            Some(h) => h.send(cmd),
-            None => toast(t("Oynatıcı henüz hazır değil")),
-        }
+        let Some(handle) = &self.handle else {
+            toast(t("Oynatıcı henüz hazır değil"));
+            return false;
+        };
+        handle.try_send(cmd)
     }
 
     /// Ağ istemcisi (liste aktarma kullanır); henüz kurulmadıysa `None`.
@@ -2165,6 +2169,12 @@ impl PagesCtl {
     }
 
     fn set_track_block(&self, track: Track, blocked: bool) {
+        if crate::listen_together::guest_blocks(&AppCommand::TrackBlockChanged {
+            track: track.clone(),
+            blocked,
+        }) {
+            return;
+        }
         self.store(move |st| {
             let result = if blocked {
                 st.block_track(&track)
@@ -2173,7 +2183,7 @@ impl PagesCtl {
             };
             match result {
                 Ok(()) => post_pages(move |p| {
-                    p.send(AppCommand::TrackBlockChanged { track, blocked });
+                    p.send_quiet(AppCommand::TrackBlockChanged { track, blocked });
                     p.load_blocked_tracks();
                     toast(if blocked {
                         "Şarkı çalma engeli listesine eklendi"
@@ -3702,8 +3712,9 @@ impl PagesCtl {
                             AppCommand::RemoveDownload(_) => Some(t("İndirilenlerden kaldırıldı")),
                             _ => None,
                         };
-                        self.send(cmd);
-                        if let Some(m) = msg {
+                        if self.try_send(cmd)
+                            && let Some(m) = msg
+                        {
                             toast(m);
                         }
                     }
@@ -5359,8 +5370,9 @@ fn wire(ui: &AppWindow) {
     });
     d.on_radio(|| {
         with_pages(|p| {
-            if let Some(track) = p.lists.get("detail").and_then(|v| v.first()).cloned() {
-                p.send(AppCommand::StartRadio(track));
+            if let Some(track) = p.lists.get("detail").and_then(|v| v.first()).cloned()
+                && p.try_send(AppCommand::StartRadio(track))
+            {
                 toast(t("Sanatçı radyosu hazırlanıyor"));
             }
         })
@@ -5508,11 +5520,14 @@ fn wire(ui: &AppWindow) {
     });
     st.on_set_auto_radio(|on| {
         with_pages(|p| {
+            if crate::listen_together::guest_blocks(&AppCommand::SetAutoRadio(on)) {
+                return;
+            }
             if let Some(ui) = p.ui() {
                 ui.global::<SettingsState>().set_auto_radio(on);
             }
             p.persist(flowy_core::AUTO_RADIO_KEY, on);
-            p.send(AppCommand::SetAutoRadio(on));
+            p.send_quiet(AppCommand::SetAutoRadio(on));
         })
     });
     st.on_set_audio_prefetch(|on| {

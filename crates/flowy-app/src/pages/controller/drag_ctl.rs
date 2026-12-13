@@ -516,12 +516,14 @@ impl PagesCtl {
             Add::NewList => self.new_playlist_dialog(tracks),
             Add::Queue => {
                 // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
-                self.send(AppCommand::AddLastMany(tracks));
-                toast_owned(tn("{n} şarkı sıraya eklendi", n));
+                if self.try_send(AppCommand::AddLastMany(tracks)) {
+                    toast_owned(tn("{n} şarkı sıraya eklendi", n));
+                }
             }
             Add::Player => {
-                self.send(AppCommand::AddNextMany(tracks));
-                toast_owned(tn("{n} şarkı sıradaki olarak eklendi", n));
+                if self.try_send(AppCommand::AddNextMany(tracks)) {
+                    toast_owned(tn("{n} şarkı sıradaki olarak eklendi", n));
+                }
             }
             Add::Playlist(id, name) => {
                 self.store(move |st| match st.append_to_playlist(id, &tracks) {

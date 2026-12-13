@@ -30,6 +30,7 @@ import {
   KONUM_KAYIT_ARALIK,
   OTURUM_GUNLUK_ISTEK,
   OTURUM_MISAFIR_GUNLUK_ISTEK,
+  MISAFIR_IP_BAGLANTI_BUTCESI, MISAFIR_IP_ONERI_BUTCESI, DO_GUNLUK_MISAFIR_BAGLANTI,
   ISTEK_KAYIT_ADIMI,
   seam,
   UPSERT,
@@ -523,17 +524,16 @@ export default {
 //  - Ücretsiz DO istek kotası günde 100.000: https://developers.cloudflare.com/durable-objects/platform/pricing/
 //  - D1 satır yazımı ücretsiz plan: 100.000/gün (belge doğrulandı). Oluşturma başına en çok ~3 satır.
 //  - DO depolama yazımı (SQLite satırı): son durum en çok 60 sn'de bir yazılır (6 saatte en çok 360).
-// OTURUM BAŞINA ÖMÜR BÜTÇESİ: ev sahibi OTURUM_GUNLUK_ISTEK (400), konuk OTURUM_MISAFIR_GUNLUK_ISTEK (100)
-// ayrı sayaçlarda tutulur (konuklar ev sahibini düşüremez; UTC gece yarısında sıfırlanmaz). Bütçe dolunca D1
-// satırı işaretlenir; sonraki yükseltme istekleri Worker'da 429 ile reddedilir ve DO'ya ulaşmaz. Açık soketler
-// yetkili UTC gününü (`X-Gun`) aşarsa yeni gün kotası ayrılmadan devam edemez; küresel `do_oturum` kotası tüm
-// oturumların toplam DO istek ve SQLite yazımını günlük 100.000 ücretsiz plan sınırının altında tutar.
+// OTURUM BAŞINA ÖMÜR BÜTÇESİ: D1, en çok 100 konuk bağlantısı ayırır (IP başına 20).
+// DO, öneri hızını ve ömür kotasını oturuma özgü IP özetiyle saklar. Ev sahibinin 400 istek
+// bütçesi ayrıdır; dolduğunda D1 bayrağı sonraki yükseltmeleri Worker'da keser.
+// UTC gün devrinde yazmaya devam etmek için ev sahibi oturumuna veya konuk bağlantısına yeni
+// günlük pay ayrılır. Bu paylar küresel DO istek ve yazım giderini sınırlar.
 //
-// YETKİ: Ev sahibi anahtarı oluşturma POST'unda ve WS yükseltmesinde, konuk anahtarı davet sırrında gelir. Worker,
+//// YETKİ: Ev sahibi anahtarı oluşturma POST'unda ve WS yükseltmesinde, konuk anahtarı davet sırrında gelir. Worker,
 // WebSocket yükseltmesini D1'deki sabit zamanlı özet karşılaştırmasıyla doğrular; yetkisiz ve Origin taşıyan
 // istekler DO'ya hiç ulaşmaz. Rol (host|misafir), tuzlu IP özeti ve yetkili UTC günü Worker tarafından
-// `X-Rol`/`X-Ip`/`X-Gun` başlığıyla verilir; istemci başlıkları DO'ya iletilmez. Konuklar yalnızca okur; ping
-// dışı çerçeve soketi 1008 ile kapatır.
+// `X-Rol`/`X-Ip`/`X-Gun` başlığıyla verilir; istemci başlıkları DO'ya iletilmez.
 //
 // PROTOKOL (tek WebSocket, JSON metin çerçeveleri; taşıma bağımsız, her uç `/v1/oturum/<id>/canli`):
 //   sunucu -> istemci: {"tip":"hos_geldin","rol","durum"|null,"simdi"}
@@ -802,7 +802,7 @@ async function canliBaglan(request, env, id, simdi) {
   if (sinir !== 'tamam') return sinirYaniti(sinir);
   const yetki = /^Bearer ([a-f0-9]{32})$/.exec(request.headers.get('Authorization') ?? '');
   if (!yetki) return yanit(401, { hata: 'Oturum anahtarı gerekli' }, OTURUM_BASLIK);
-  const satir = await env.DB.prepare('SELECT anahtar, konuk, bitis, gun, gun_yazim FROM dinleme_oturumu WHERE id = ?1')
+  const satir = await env.DB.prepare('SELECT anahtar, konuk, bitis, gun, gun_yazim, misafir_baglanti FROM dinleme_oturumu WHERE id = ?1')
     .bind(id).first();
   if (!satir || satir.bitis <= simdi) return yanit(404, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
   const karma = await ozet(yetki[1]);
@@ -811,15 +811,16 @@ async function canliBaglan(request, env, id, simdi) {
   else if (esitOzet(karma, satir.konuk)) rol = 'misafir';
   if (!rol) return yanit(403, { hata: 'Oturum okunamadı' }, OTURUM_BASLIK);
   const bugun = gunBul(new Date(simdi));
-  const rolBiti = rol === 'host' ? 1 : 2;
   // Bütçesi dolduğu işaretlenen oturum/rol DO'ya hiç gönderilmeden Worker'da reddedilir (oturum ömrü boyunca kalıcı).
-  if (Number(satir.gun_yazim) & rolBiti) {
+  if (Number(satir.gun_yazim) & 1) {
     return yanit(429, { hata: 'Günlük istek sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
   }
   // Rol kapsamlı kimlik hızı: konuk akını ev sahibinin yeniden bağlanmasını engelleyemez.
   const kimlik = await oturumSiniri(env, request, 'oturumKimlik', `${id}:${rol}`);
   if (kimlik !== 'tamam') return sinirYaniti(kimlik);
-  const ip = await ipOzeti(env, simdi, request);
+  // Oturum IP özeti UTC gün devrinde değişmez.
+  const hamIp = request.headers.get('CF-Connecting-IP') || 'bilinmiyor';
+  const ip = (await ozet(`${env.IP_TUZU ?? ''}|oturum:${id}|${hamIp}`)).slice(0, 16);
   if (!canliBaglantiHizDenetle(id, rol, ip, simdi)) {
     return yanit(429, { hata: 'Çok fazla bağlantı denemesi' }, { 'Retry-After': '60', ...OTURUM_BASLIK });
   }
@@ -840,6 +841,23 @@ async function canliBaglan(request, env, id, simdi) {
     yetkiliGun = bugun;
   }
   if (!env.OTURUM) return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, OTURUM_BASLIK);
+  const gunlukKonukKovasi = gunAnahtari('do_misafir', yetkiliGun);
+  if (rol === 'misafir') {
+    // Bağlantı sınırları yükseltme öncesi yalnız okunur; reddedilen (429/503) denemeler kota yakmaz.
+    let baglanti = {};
+    try {
+      baglanti = JSON.parse(satir.misafir_baglanti || '{}') || {};
+    } catch {
+      baglanti = {};
+    }
+    if (Number(baglanti[ip] ?? 0) >= MISAFIR_IP_BAGLANTI_BUTCESI ||
+      Number(baglanti.adet ?? 0) >= OTURUM_MISAFIR_GUNLUK_ISTEK) {
+      return yanit(429, { hata: 'Oturum bağlantı sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
+    }
+    const gunluk = await env.DB.prepare('SELECT adet FROM butce WHERE anahtar = ?1')
+      .bind(gunlukKonukKovasi).first();
+    if (Number(gunluk?.adet ?? 0) >= DO_GUNLUK_MISAFIR_BAGLANTI) return kotaYaniti('do_oturum');
+  }
   const stub = env.OTURUM.get(env.OTURUM.idFromName(id));
   // İstemci başlıkları (Authorization dahil) iletilmez; DO yalnızca Worker'ın koyduğu bu başlıklara güvenir.
   const res = await stub.fetch(new Request('https://oturum.iç/canli', {
@@ -851,11 +869,19 @@ async function canliBaglan(request, env, id, simdi) {
       'X-Gun': yetkiliGun,
     },
   }));
-  if (res.status === 429 && res.headers.get('X-Butce-Bitti') === '1') {
-    const bit = rol === 'host' ? 3 : 2;
+  if (rol === 'misafir' && res.status === 101) {
+    await env.DB.prepare(
+      "UPDATE dinleme_oturumu SET misafir_baglanti = json_set(misafir_baglanti, ?2, " +
+      "COALESCE(json_extract(misafir_baglanti, ?2), 0) + 1, '$.adet', " +
+      "COALESCE(json_extract(misafir_baglanti, '$.adet'), 0) + 1) WHERE id = ?1",
+    ).bind(id, '$.' + ip).run();
+    await env.DB.prepare(HARCA)
+      .bind(gunlukKonukKovasi, 1, DO_GUNLUK_MISAFIR_BAGLANTI, yetkiliGun).run();
+  }
+  if (rol === 'host' && res.status === 429 && res.headers.get('X-Butce-Bitti') === '1') {
     await env.DB.prepare(
       'UPDATE dinleme_oturumu SET gun_yazim = (gun_yazim | ?2) WHERE id = ?1',
-    ).bind(id, bit).run();
+    ).bind(id, 1).run();
     return yanit(429, { hata: 'Günlük istek sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
   }
   return res;
@@ -871,6 +897,18 @@ export function canliKipGecerli(veri) {
 export function canliEkleGecerli(veri) {
   return Boolean(veri) && typeof veri === 'object' && !Array.isArray(veri) &&
     Object.keys(veri).length === 2 && veri.tip === 'ekle' && sarkiKimligi(veri.sarki);
+}
+
+/** Misafir öneri çerçevesini boyut sınırı ve biçimle birlikte okur; geçersizse null. */
+function canliEkleMesajOku(mesaj) {
+  let veri;
+  try {
+    veri = typeof mesaj === 'string' && mesaj.length <= CANLI_MESAJ_AZAMI &&
+      UTF8.encode(mesaj).byteLength <= CANLI_MESAJ_AZAMI ? JSON.parse(mesaj) : null;
+  } catch {
+    veri = null;
+  }
+  return canliEkleGecerli(veri) ? veri : null;
 }
 
 /** Canlı durum çerçevesi: tam olarak bu alanlar, değerler sınırlı. */
@@ -893,10 +931,10 @@ export class OturumDO {
     this.durum = null;
     this.yuklendi = false;
     this.sayac = null;
-    this.misafirSayac = null;
     this.hostHiz = null;
     this.baglantiHiz = null;
     this.ortak = null;
+    this.dusurulenler = new WeakSet();
     seam.otomatikYanit(ctx);
   }
 
@@ -909,80 +947,101 @@ export class OturumDO {
     }
   }
 
-  /** Tek sokete güvenli gönderim: açık değilse ya da hata verirse soketi kapatıp düşürür. */
+  acik(ws) {
+    return ws.readyState === 1 && !this.dusurulenler.has(ws) && !ws.deserializeAttachment()?.dusuruldu;
+  }
+
+  soketiIsaretle(ws, ek) {
+    this.dusurulenler.add(ws);
+    try {
+      ws.serializeAttachment({ ...ek, dusuruldu: true });
+    } catch {
+      // Hata/kapanış geri çağrısında çalışma zamanı soket ekini çoktan ayırmış olabilir.
+    }
+  }
+
+  soketiDusur(ws, kod, neden) {
+    const ek = ws.deserializeAttachment() ?? {};
+    if (this.dusurulenler.has(ws) || ek.dusuruldu) return;
+    this.soketiIsaretle(ws, ek);
+    this.guvenliKapat(ws, kod, neden);
+    this.sinirSakla(ws, ek);
+    if (ek.rol === 'misafir') this.misafirBildir();
+    if (ek.rol === 'host' && !this.ctx.getWebSockets('host').some((s) => this.acik(s))) {
+      this.misafirlereYayinla(JSON.stringify({ tip: 'ev', kod: 'ev_kapandi' }));
+    }
+  }
+
   guvenliGonder(ws, metin) {
-    if (ws.readyState !== 1) {
-      this.guvenliKapat(ws, 1011, 'kapalı');
+    if (!this.acik(ws)) {
+      if (ws.readyState === 2) this.soketiDusur(ws, 1011, 'kapalı');
       return false;
     }
     try {
       ws.send(metin);
       return true;
     } catch {
-      this.guvenliKapat(ws, 1011, 'gönderim hatası');
+      this.soketiDusur(ws, 1011, 'gönderim hatası');
       return false;
     }
   }
 
-  /** Açık misafir sayısı; `haric` (kapanmakta olan soket) sayılmaz. */
-  misafirSay(haric = undefined) {
-    return this.ctx.getWebSockets('misafir').filter((ws) => ws !== haric && ws.readyState === 1).length;
+  misafirSay() {
+    return this.ctx.getWebSockets('misafir').filter((ws) => this.acik(ws)).length;
   }
 
-  /**
-   * Misafir sayısını ev sahibine ve misafirlere bildirir ({"tip":"misafir","adet"}). Giden mesajlar
-   * ücretsizdir; depolama yazımı ve istek harcaması yoktur. Eski istemciler bilinmeyen türü yok sayar.
-   */
-  misafirBildir(haric = undefined) {
-    const metin = JSON.stringify({ tip: 'misafir', adet: this.misafirSay(haric) });
-    for (const ws of this.ctx.getWebSockets()) {
-      if (ws !== haric && ws.readyState === 1) this.guvenliGonder(ws, metin);
+  /** Gönderim hatası sayıyı değiştirirse son sayıyı kalan soketlere de ulaştır. */
+  misafirBildir() {
+    this.sayimBekliyor = true;
+    if (this.sayimYapiyor) return;
+    this.sayimYapiyor = true;
+    try {
+      while (this.sayimBekliyor) {
+        this.sayimBekliyor = false;
+        const metin = JSON.stringify({ tip: 'misafir', adet: this.misafirSay() });
+        for (const ws of this.ctx.getWebSockets()) this.guvenliGonder(ws, metin);
+      }
+    } finally {
+      this.sayimYapiyor = false;
     }
   }
 
-  /** Tüm misafirlere güvenli yayın: bozuk soket düşürülür, kalanlara teslim sürer. */
   misafirlereYayinla(metin) {
-    for (const misafir of this.ctx.getWebSockets('misafir')) {
-      this.guvenliGonder(misafir, metin);
-    }
+    for (const misafir of this.ctx.getWebSockets('misafir')) this.guvenliGonder(misafir, metin);
   }
 
   /**
-   * Rol bazlı oturum-ömrü istek sayacı: ev sahibi ve konuk bütçeleri ayrıdır, UTC gece yarısında
+   * Ev sahibi oturum-ömrü istek sayacı UTC gece yarısında
    * sıfırlanmaz. Eşzamanlı olayların arasına bekleme girmeden dilim ayırır ve kesin sayıyı eklerde taşır.
    */
-  istekHarca(rol = 'host') {
-    const kvAnahtar = rol === 'host' ? 'istek' : 'misafir_istek';
-    const alan = rol === 'host' ? 'sayac' : 'misafirSayac';
-    const ekAlan = rol === 'host' ? 'istek' : 'misafirIstek';
-    const limit = rol === 'host' ? OTURUM_GUNLUK_ISTEK : OTURUM_MISAFIR_GUNLUK_ISTEK;
-    const soketler = this.ctx.getWebSockets().filter((ws) => ws.readyState === 1);
-    if (!this[alan]) {
-      const kayit = this.ctx.storage.kv.get(kvAnahtar);
+  istekHarca() {
+    const soketler = this.ctx.getWebSockets().filter((ws) => this.acik(ws));
+    if (!this.sayac) {
+      const kayit = this.ctx.storage.kv.get('istek');
       if (kayit) {
         // Eski kayıtlarda adet kesin değerdir. Yeni kayıtlarda SQLite üst sınırı,
         // açık soketler ise o aralıkta harcanan kesin adedi taşır.
         const ust = kayit.ust ?? kayit.adet ?? 0;
-        const adetler = soketler.map((ws) => ws.deserializeAttachment()?.[ekAlan])
+        const adetler = soketler.map((ws) => ws.deserializeAttachment()?.istek)
           .filter((ek) => ek && ek.ust === ust)
           .map((ek) => ek.adet);
-        this[alan] = { ust, adet: adetler.length ? Math.max(...adetler) : ust };
+        this.sayac = { ust, adet: adetler.length ? Math.max(...adetler) : ust };
       } else {
-        this[alan] = { ust: 0, adet: 0 };
+        this.sayac = { ust: 0, adet: 0 };
       }
     }
-    const { adet, ust } = this[alan];
-    if (adet >= limit) return false;
+    const { adet, ust } = this.sayac;
+    if (adet >= OTURUM_GUNLUK_ISTEK) return false;
     if (adet === ust) {
-      const yeniUst = Math.min(adet + ISTEK_KAYIT_ADIMI, limit);
+      const yeniUst = Math.min(adet + ISTEK_KAYIT_ADIMI, OTURUM_GUNLUK_ISTEK);
       // Bir sonraki dilim kullanılmadan önce ayrılır. Soket kalmadan örnek kaybolursa
       // son dilim harcanmış sayılır; kopup bağlanmak bütçeyi geri vermez.
-      this.ctx.storage.kv.put(kvAnahtar, { ust: yeniUst });
-      this[alan].ust = yeniUst;
+      this.ctx.storage.kv.put('istek', { ust: yeniUst });
+      this.sayac.ust = yeniUst;
     }
-    this[alan].adet += 1;
+    this.sayac.adet += 1;
     for (const ws of soketler) {
-      ws.serializeAttachment({ ...ws.deserializeAttachment(), [ekAlan]: this[alan] });
+      ws.serializeAttachment({ ...ws.deserializeAttachment(), istek: this.sayac });
     }
     return true;
   }
@@ -990,6 +1049,7 @@ export class OturumDO {
   /** Bütçe dolunca hedef soketleri kapatır (etiket verilmezse tüm soketler). */
   butceKapat(kod, neden, etiket = undefined) {
     for (const soket of this.ctx.getWebSockets(etiket)) {
+      this.soketiIsaretle(soket, soket.deserializeAttachment());
       this.guvenliKapat(soket, kod, neden);
     }
   }
@@ -1050,7 +1110,7 @@ export class OturumDO {
     baglanti[anahtar] = guncel;
     this.baglantiHiz = this.baglantiTemizle(baglanti, simdi);
     if (guncel[1] <= CANLI_BAGLANTI_IP_HIZ) {
-      const acik = this.ctx.getWebSockets().find((ws) => ws.readyState === 1);
+      const acik = this.ctx.getWebSockets().find((ws) => this.acik(ws));
       if (acik) {
         acik.serializeAttachment({ ...acik.deserializeAttachment(), baglanti: this.baglantiHiz });
       }
@@ -1105,7 +1165,7 @@ export class OturumDO {
     if (this.baglantiHiz) this.baglantiBirlestir(baglanti, this.baglantiHiz, simdi);
     if (ek?.baglanti) this.baglantiBirlestir(baglanti, ek.baglanti, simdi);
     if (mevcut.baglanti) this.baglantiBirlestir(baglanti, mevcut.baglanti, simdi);
-    const kalanlar = this.ctx.getWebSockets().filter((s) => s !== ws && s.readyState === 1);
+    const kalanlar = this.ctx.getWebSockets().filter((s) => s !== ws && this.acik(s));
     for (const s of kalanlar) {
       const sek = s.deserializeAttachment();
       if (sek?.baglanti) this.baglantiBirlestir(baglanti, sek.baglanti, simdi);
@@ -1155,40 +1215,59 @@ export class OturumDO {
     return this.ortak;
   }
 
-  /**
-   * Misafir önerisi ({tip:"ekle",sarki}): yalnız ortak kuyruk açıkken ve yalnız ev sahibine iletilir;
-   * durumu asla değiştirmez. Misafir bütçesinden düşer; misafir başına dakikada EKLE_HIZ, aşan 1008.
-   */
-  misafirEkle(ws, mesaj, simdi) {
-    let veri;
-    try {
-      veri = typeof mesaj === 'string' && UTF8.encode(mesaj).byteLength <= CANLI_MESAJ_AZAMI
-        ? JSON.parse(mesaj) : null;
-    } catch {
-      veri = null;
+  /** Öneri hızı ve ömür kotası aynı IP'nin soketleri arasında ve hibernasyonda korunur. */
+  misafirIstekHarca(ip, simdi) {
+    const sayaclar = this.ctx.storage.kv.get('misafir_istek') ?? {};
+    const onceki = sayaclar[ip];
+    if (onceki?.toplam >= MISAFIR_IP_ONERI_BUTCESI) return 'kota';
+    const etkin = onceki && simdi - onceki.pencere < 60_000;
+    const adet = etkin ? onceki.adet + 1 : 1;
+    if (adet > EKLE_HIZ) return 'hız';
+    sayaclar[ip] = { pencere: etkin ? onceki.pencere : simdi, adet, toplam: (onceki?.toplam ?? 0) + 1 };
+    this.ctx.storage.kv.put('misafir_istek', sayaclar);
+    return null;
+  }
+
+  /** Geçersiz ve ortak kuyruk kapalıyken gelen öneri denemeleri de kotaya dahildir. */
+  misafirEkle(ws, ek, mesaj, simdi) {
+    const sinir = this.misafirIstekHarca(ek.ip, simdi);
+    if (sinir === 'kota') {
+      if (!canliEkleMesajOku(mesaj)) {
+        this.soketiDusur(ws, 1008, 'yetkisiz');
+        return;
+      }
+      if (ek.kotaUyari === undefined) {
+        this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kota' }));
+        if (this.acik(ws)) ws.serializeAttachment({ ...ws.deserializeAttachment(), kotaUyari: 0 });
+        return;
+      }
+      if (ek.kotaUyari >= 3) {
+        this.soketiDusur(ws, 1008, 'kota');
+        return;
+      }
+      if (this.acik(ws)) ws.serializeAttachment({ ...ws.deserializeAttachment(), kotaUyari: ek.kotaUyari + 1 });
+      return;
     }
-    if (!canliEkleGecerli(veri)) return false;
-    const ek = ws.deserializeAttachment() ?? {};
-    const pencere = Number.isFinite(ek.ekPencere) && simdi - ek.ekPencere < 60_000 ? ek.ekPencere : simdi;
-    const adet = (pencere === ek.ekPencere ? ek.ekAdet ?? 0 : 0) + 1;
-    ws.serializeAttachment({ ...ek, ekPencere: pencere, ekAdet: adet });
-    if (adet > EKLE_HIZ) {
-      this.istekHarca('misafir');
-      this.guvenliKapat(ws, 1008, 'hız');
-      return true;
+    if (sinir === 'hız') {
+      this.soketiDusur(ws, 1008, sinir);
+      return;
     }
-    if (!this.istekHarca('misafir')) {
-      this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kota' }));
-      return true;
+    const veri = canliEkleMesajOku(mesaj);
+    if (!veri) {
+      this.soketiDusur(ws, 1008, 'yetkisiz');
+      return;
     }
     if (!this.ortakOku()) {
       this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kapali' }));
-      return true;
+      if (ek.kapaliUyari) this.soketiDusur(ws, 1008, 'kapalı');
+      else if (this.acik(ws)) ws.serializeAttachment({ ...ws.deserializeAttachment(), kapaliUyari: true });
+      return;
     }
+    if (ek.kapaliUyari) ws.serializeAttachment({ ...ws.deserializeAttachment(), kapaliUyari: false });
     const iletilen = JSON.stringify({ tip: 'ekle', sarki: veri.sarki });
     let iletildi = false;
     for (const ev of this.ctx.getWebSockets('host')) {
-      if (ev.readyState === 1) iletildi = this.guvenliGonder(ev, iletilen) || iletildi;
+      if (this.acik(ev)) iletildi = this.guvenliGonder(ev, iletilen) || iletildi;
     }
     if (!iletildi) this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'ev_yok' }));
     return true;
@@ -1197,7 +1276,7 @@ export class OturumDO {
   durumYukle() {
     if (this.yuklendi) return;
     const kayit = this.ctx.storage.kv.get('durum');
-    this.durum = this.ctx.getWebSockets('host').find((ws) => ws.readyState === 1)
+    this.durum = this.ctx.getWebSockets('host').find((ws) => this.acik(ws))
       ?.deserializeAttachment()?.durum ?? kayit ?? null;
     this.yuklendi = true;
   }
@@ -1225,8 +1304,8 @@ export class OturumDO {
     if (gun > sapmaGun) {
       return yanit(400, { hata: 'Geçersiz istek' }, OTURUM_BASLIK);
     }
-    if (!this.istekHarca(rol)) {
-      if (rol === 'host') this.butceKapat(4029, 'günlük kota');
+    if (rol === 'host' && !this.istekHarca()) {
+      this.butceKapat(4029, 'günlük kota');
       return yanit(
         429,
         { hata: 'Günlük istek sınırına ulaşıldı' },
@@ -1248,9 +1327,12 @@ export class OturumDO {
     if (rol === 'host') {
       hiz = this.hostHizOku(simdi);
       // Yeni ev sahibi eskisini değiştirir (yeniden bağlanma); eski soketin kapanışı konukları etkilemez.
-      for (const eski of this.ctx.getWebSockets('host')) this.guvenliKapat(eski, 4001, 'yenilendi');
+      for (const eski of this.ctx.getWebSockets('host')) {
+        this.soketiIsaretle(eski, eski.deserializeAttachment());
+        this.guvenliKapat(eski, 4001, 'yenilendi');
+      }
     } else {
-      const acikMisafirler = this.ctx.getWebSockets('misafir').filter((ws) => ws.readyState === 1);
+      const acikMisafirler = this.ctx.getWebSockets('misafir').filter((ws) => this.acik(ws));
       if (ip && acikMisafirler.filter((ws) => ws.deserializeAttachment()?.ip === ip).length >= MISAFIR_IP_SINIRI) {
         return yanit(429, { hata: 'Çok fazla eşzamanlı bağlantı' }, { 'Retry-After': '60', ...OTURUM_BASLIK });
       }
@@ -1267,19 +1349,19 @@ export class OturumDO {
       pencere: hiz.pencere,
       adet: hiz.adet,
       ...(this.sayac ? { istek: this.sayac } : {}),
-      ...(this.misafirSayac ? { misafirIstek: this.misafirSayac } : {}),
       ...(this.baglantiHiz && Object.keys(this.baglantiHiz).length > 0 ? { baglanti: this.baglantiHiz } : {}),
-      ...(rol === 'host' ? { durum: this.durum } : {}),
+      ...(rol === 'host' ? { durum: this.durum } : { oneriGun: gun }),
     });
-    // Gün devrinde yeni gün kotası ayrıldıysa, açık kalan eski gün soketlerini de bu güne taşı.
+    // Ev sahibi oturum kotası yenilendi. Konuk kotası bağlantı başına ayrıldığı için eski
+    // konuklar yalnız dinleyebilir; yeni günde öneri yollamak için yeniden bağlanırlar.
     for (const s of this.ctx.getWebSockets()) {
-      if (s === sunucu || s.readyState !== 1) continue;
+      if (s === sunucu || !this.acik(s)) continue;
       const sek = s.deserializeAttachment();
-      if (sek?.gun && sek.gun < gun) {
+      if (sek?.rol === 'host' && sek.gun && sek.gun < gun) {
         s.serializeAttachment({ ...sek, gun });
       }
     }
-    const evVar = this.ctx.getWebSockets('host').some((ws) => ws.readyState === 1);
+    const evVar = this.ctx.getWebSockets('host').some((ws) => this.acik(ws));
     this.guvenliGonder(sunucu, JSON.stringify({
       tip: 'hos_geldin', rol, durum: evVar ? this.durum : null, simdi: seam.simdi(), ortak: this.ortakOku(),
     }));
@@ -1290,29 +1372,32 @@ export class OturumDO {
   }
 
   webSocketMessage(ws, mesaj) {
-    if (ws.readyState !== 1) return;
+    if (!this.acik(ws)) return;
     const ek = ws.deserializeAttachment() ?? {};
     const simdi = seam.simdi();
     // Yetkili UTC günü aşıldıysa yeni günün küresel DO kotası ayrılmadan işlem/yazım yapılmaz.
     if (ek.gun && gunBul(new Date(simdi)) > ek.gun) {
-      this.guvenliKapat(ws, 1000, 'gün devri');
+      this.soketiDusur(ws, 1000, 'gün devri');
       return;
     }
     const rol = ek.rol;
-    // Konuklar yalnız dinler: ping yok sayılır, diğer her çerçeve durumu etkilemeden soketi 1008 ile kapatır.
+    // Konuklar yalnızca öneri gönderebilir; ping çalışma zamanı tarafından yanıtlanır.
     if (rol !== 'host') {
       if (mesaj === 'ping') return;
-      if (this.misafirEkle(ws, mesaj, simdi)) return;
-      this.istekHarca('misafir');
-      this.guvenliKapat(ws, 1008, 'yetkisiz');
+      // Eski sunucuyla açılmış konuk soketi yeni yazım bütçesini bağlanırken alır.
+      if (ek.oneriGun !== ek.gun) {
+        this.soketiDusur(ws, 1000, 'yeniden bağlan');
+        return;
+      }
+      this.misafirEkle(ws, ek, mesaj, simdi);
       return;
     }
-    if (!this.istekHarca('host')) {
+    if (!this.istekHarca()) {
       this.butceKapat(4029, 'günlük kota');
       return;
     }
-    if (typeof mesaj !== 'string' || UTF8.encode(mesaj).byteLength > CANLI_MESAJ_AZAMI) {
-      this.guvenliKapat(ws, 1009, 'boyut');
+    if (typeof mesaj !== 'string' || mesaj.length > CANLI_MESAJ_AZAMI || UTF8.encode(mesaj).byteLength > CANLI_MESAJ_AZAMI) {
+      this.soketiDusur(ws, 1009, 'boyut');
       return;
     }
     const guncelEk = ws.deserializeAttachment() ?? ek;
@@ -1324,8 +1409,7 @@ export class OturumDO {
     this.hostHiz = { pencere: guncelEk.pencere, adet: guncelEk.adet };
     ws.serializeAttachment(guncelEk);
     if (guncelEk.adet > CANLI_HIZ) {
-      this.sinirSakla(ws, guncelEk);
-      this.guvenliKapat(ws, 1008, 'hız');
+      this.soketiDusur(ws, 1008, 'hız');
       return;
     }
     let veri;
@@ -1370,24 +1454,17 @@ export class OturumDO {
   }
 
   async webSocketClose(ws, code, reason) {
-    const ek = ws.deserializeAttachment() ?? {};
     const gecerliKod = typeof code === 'number' && (code === 1000 || (code >= 3000 && code <= 4999)) ? code : 1000;
-    // Hibernatable soketlerde kapanış el sıkışmasını tamamlamak için her dalda ws.close() çağrılır.
-    this.guvenliKapat(ws, gecerliKod, typeof reason === 'string' ? reason : '');
-    this.sinirSakla(ws, ek);
-    if (ek.rol !== 'host') {
-      this.misafirBildir(ws);
-      return;
+    const metin = typeof reason === 'string' ? reason : '';
+    if (this.dusurulenler.has(ws) || ws.deserializeAttachment()?.dusuruldu) {
+      this.guvenliKapat(ws, gecerliKod, metin);
+    } else {
+      this.soketiDusur(ws, gecerliKod, metin);
     }
-    if (this.ctx.getWebSockets('host').some((s) => s !== ws && s.readyState === 1)) return;
-    this.misafirlereYayinla(JSON.stringify({ tip: 'ev', kod: 'ev_kapandi' }));
   }
 
   async webSocketError(ws) {
-    const ek = ws.deserializeAttachment() ?? {};
-    this.guvenliKapat(ws, 1011, 'hata');
-    this.sinirSakla(ws, ek);
-    if (ek.rol === 'misafir') this.misafirBildir(ws);
+    this.soketiDusur(ws, 1011, 'hata');
   }
 
   async alarm() {
@@ -1395,7 +1472,6 @@ export class OturumDO {
     await this.ctx.storage.deleteAll();
     this.durum = null;
     this.sayac = null;
-    this.misafirSayac = null;
     this.ortak = null;
     this.hostHiz = null;
     this.baglantiHiz = null;
@@ -1426,7 +1502,7 @@ export async function oturumZamanlandi(olay, env) {
     const gun = gunBul(tarih);
     ifadeler.push(
       env.DB.prepare(
-        "DELETE FROM butce WHERE (anahtar LIKE 'yeniip:%' OR anahtar LIKE 'ipyaz:%' OR anahtar LIKE 'do_oturum:%') AND gun < ?1",
+        "DELETE FROM butce WHERE (anahtar LIKE 'yeniip:%' OR anahtar LIKE 'ipyaz:%' OR anahtar LIKE 'do_oturum:%' OR anahtar LIKE 'do_misafir:%') AND gun < ?1",
       ).bind(gun),
     );
   }

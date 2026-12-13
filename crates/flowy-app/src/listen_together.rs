@@ -58,6 +58,7 @@ const END_SLACK_MS: u64 = 2_000;
 /// çözümlenen öneri sayısı; konuğun dakikalık öneri sınırı (sunucu EKLE_HIZ = 10).
 const GUEST_ADD_MAX: usize = 50;
 const GUEST_ADD_IN_FLIGHT: usize = 3;
+const GUEST_LOOKUPS_PER_MIN: usize = 12;
 const SUGGEST_PER_MIN: usize = 8;
 const GUEST_BLOCKED: &str = mark("Birlikte dinlerken çalmayı oturum sahibi yönetir");
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -125,9 +126,7 @@ fn valid_session(id: &str) -> bool {
 
 fn display_name(name: &str) -> String {
     name.chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
+        .filter(|c| !c.is_control() && !flowy_import::is_unsafe_text_char(*c))
         .take(20)
         .collect::<String>()
         .trim()
@@ -220,6 +219,7 @@ fn classify(last: Option<(&Playback, Instant)>, state: &Playback, now: Instant) 
 struct Publisher {
     last: Option<(Playback, Instant)>,
     pending: Option<Instant>,
+    force_send: bool,
     recent: VecDeque<Instant>,
     /// Bu oturumda sunucuya harcanan istek (mesaj + bağlantı).
     spent: u32,
@@ -229,23 +229,37 @@ impl Publisher {
     /// Yeni bağlantı: sunucuya bir istek harcandı, ilk durum hemen gönderilir.
     fn connected(&mut self) {
         self.spent = self.spent.saturating_add(1);
-        self.last = None;
+        self.force_send = true;
         self.pending = None;
     }
 
-    /// Bir sonraki durum beklemeden gönderilsin (ör. yeni misafir katıldı).
-    fn refresh(&mut self) {
-        self.last = None;
-        self.pending = None;
+    /// Sunucunun gönderdiği son durum eskidiyse yeni dinleyiciye güncel konum yayınla.
+    fn refresh_for_guest(&mut self, now: Instant) {
+        if self
+            .last
+            .as_ref()
+            .is_none_or(|(_, at)| now.saturating_duration_since(*at) >= LIVE_HEARTBEAT)
+        {
+            self.force_send = true;
+        }
+    }
+
+    fn exhausted(&self) -> bool {
+        self.spent >= PUBLISH_HARD_BUDGET
     }
 
     fn due(&mut self, state: &Playback, now: Instant) -> bool {
-        let change = classify(self.last.as_ref().map(|(p, at)| (p, *at)), state, now);
+        let change = if self.force_send {
+            Change::Major
+        } else {
+            classify(self.last.as_ref().map(|(p, at)| (p, *at)), state, now)
+        };
         if change == Change::None {
             self.pending = None;
             return false;
         }
-        let settled = change == Change::Heartbeat
+        let settled = self.force_send
+            || change == Change::Heartbeat
             || self.last.is_none()
             || now.saturating_duration_since(*self.pending.get_or_insert(now)) >= SETTLE;
         if !settled {
@@ -278,7 +292,7 @@ impl Publisher {
     fn extra_allowed(&mut self, now: Instant) -> bool {
         self.recent
             .retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
-        self.recent.len() < PUBLISH_PER_MIN && self.spent < PUBLISH_SOFT_BUDGET
+        self.recent.len() < PUBLISH_PER_MIN_MAJOR && !self.exhausted()
     }
 
     fn extra_sent(&mut self, now: Instant) {
@@ -288,19 +302,20 @@ impl Publisher {
 
     fn sent(&mut self, state: &Playback, now: Instant) {
         self.last = Some((state.clone(), now));
+        self.force_send = false;
         self.pending = None;
         self.recent.push_back(now);
         self.spent = self.spent.saturating_add(1);
     }
 
     /// Ev sahibinin çalması durdu ya da paylaşılamaz oldu: son parçada duraklatılmış görünür.
-    fn paused_last(&self) -> Option<Playback> {
+    fn paused_last(&self, now: Instant) -> Option<Playback> {
         self.last.as_ref().map(|(p, at)| Playback {
             track: p.track.clone(),
             position: live::konum_at(
                 p.position,
                 0,
-                Instant::now().saturating_duration_since(*at).as_millis() as u64,
+                now.saturating_duration_since(*at).as_millis() as u64,
                 p.playing,
             ),
             playing: false,
@@ -319,10 +334,15 @@ struct Host {
     guests: Option<u32>,
     /// Oturum kalıcı olarak bitti (süre, bütçe ya da yetki): yenisi açılmalı.
     ended: bool,
+    creation_retry: Option<Duration>,
     /// Sunucudaki ortak kuyruk kipi; `None`: sunucu kipi bilmiyor (eski sürüm), gönderilmez.
     server_shared: Option<bool>,
     /// Gelen, henüz işlenmemiş misafir önerileri (video kimliği).
-    incoming: Vec<String>,
+    incoming: VecDeque<String>,
+    resolving: HashSet<String>,
+    added: HashSet<String>,
+    failures: VecDeque<String>,
+    lookup_times: VecDeque<Instant>,
     advertised: Option<(Playback, Option<SharedContext>, Option<u32>, Instant)>,
 }
 
@@ -352,13 +372,18 @@ impl Host {
             publisher: Publisher::default(),
             guests: None,
             ended: false,
+            creation_retry: None,
             server_shared: None,
-            incoming: Vec::new(),
+            incoming: VecDeque::new(),
+            resolving: HashSet::new(),
+            added: HashSet::new(),
+            failures: VecDeque::new(),
+            lookup_times: VecDeque::new(),
             advertised: None,
         })
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, now: Instant, shared: bool) {
         let Some(channel) = &self.channel else { return };
         for event in channel.olaylar.try_iter() {
             match event {
@@ -367,25 +392,47 @@ impl Host {
                     self.publisher.connected();
                 }
                 Olay::Koptu => self.connected = false,
+                Olay::Kurulamadi(wait) => self.creation_retry = Some(wait),
                 Olay::Bitti => {
                     self.connected = false;
                     self.ended = true;
                 }
                 Olay::Cerceve(Cerceve::Misafir { adet }) => {
                     if adet > self.guests.unwrap_or(0) {
-                        // Yeni misafir: güncel durumu hemen al.
-                        self.publisher.refresh();
+                        self.publisher.refresh_for_guest(now);
                     }
                     self.guests = Some(adet);
                 }
                 Olay::Cerceve(Cerceve::HosGeldin { ortak, .. }) => self.server_shared = ortak,
                 Olay::Cerceve(Cerceve::Ekle { sarki }) => {
-                    if self.incoming.len() < GUEST_ADD_IN_FLIGHT * 4 {
-                        self.incoming.push(sarki);
+                    if shared
+                        && self.incoming.len() < GUEST_ADD_MAX
+                        && !self.incoming.contains(&sarki)
+                    {
+                        self.incoming.push_back(sarki);
                     }
                 }
                 Olay::Cerceve(_) => {}
             }
+        }
+    }
+
+    fn remember_suggestion(&mut self, id: &str, added: bool) {
+        if !self.resolving.remove(id) {
+            return;
+        }
+        if added {
+            self.added.insert(id.to_owned());
+            GUEST_ADDED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_with(HashSet::new)
+                .insert(format!("ytmusic:{id}"));
+        } else {
+            if self.failures.len() >= GUEST_ADD_MAX {
+                self.failures.pop_front();
+            }
+            self.failures.push_back(id.to_owned());
         }
     }
 
@@ -394,16 +441,7 @@ impl Host {
         self.connected && self.guests.is_none_or(|n| n > 0)
     }
 
-    fn update(
-        &mut self,
-        integration: &Integrations,
-        name: Option<String>,
-        state: Option<Playback>,
-        source: Option<&SharedContext>,
-        shared: bool,
-        now: Instant,
-    ) {
-        self.poll();
+    fn sync_mode(&mut self, shared: bool, now: Instant) {
         if self.connected
             && self.server_shared.is_some_and(|on| on != shared)
             && self.publisher.extra_allowed(now)
@@ -413,7 +451,20 @@ impl Host {
             self.server_shared = Some(shared);
             self.publisher.extra_sent(now);
         }
-        let Some(state) = state.or_else(|| self.publisher.paused_last()) else {
+    }
+
+    fn update(
+        &mut self,
+        integration: &Integrations,
+        name: Option<String>,
+        state: Option<Playback>,
+        source: Option<&SharedContext>,
+        now: Instant,
+    ) {
+        if (!self.connected || name.is_none()) && self.advertised.take().is_some() {
+            integration.set_discord_party(None);
+        }
+        let Some(state) = state.or_else(|| self.publisher.paused_last(now)) else {
             return;
         };
         if self.live_wanted()
@@ -430,7 +481,9 @@ impl Host {
         {
             self.publisher.sent(&state, now);
         }
-        let Some(name) = name else { return };
+        let Some(name) = name.filter(|_| self.connected) else {
+            return;
+        };
         let guests = self.guests.filter(|n| *n > 0);
         let advertise = self
             .advertised
@@ -616,6 +669,12 @@ impl Guest {
         let Some(integration) = integration else {
             return;
         };
+        if !self.locks_controls() {
+            if self.advertised.take().is_some() {
+                integration.set_discord_party(None);
+            }
+            return;
+        }
         if self.advertised == Some(self.guests) {
             return;
         }
@@ -656,8 +715,9 @@ impl Guest {
                     durum,
                     simdi,
                     ortak,
+                    ..
                 }) => {
-                    self.set_shared(ortak);
+                    self.shared = ortak;
                     self.host_present(durum.is_some(), now);
                     if let Some(d) = durum
                         && simdi.saturating_sub(d.zaman) < JOIN_SAMPLE_AGE_MS
@@ -666,7 +726,7 @@ impl Guest {
                         self.applied_sample = None;
                     }
                 }
-                Olay::Cerceve(Cerceve::Kip { ortak }) => self.set_shared(Some(ortak)),
+                Olay::Cerceve(Cerceve::Kip { ortak }) => self.shared = Some(ortak),
                 Olay::Cerceve(Cerceve::Hata { kod }) => match kod.as_str() {
                     "kapali" => toast(t("Oturum sahibi ortak kuyruğu kapattı")),
                     "kota" => toast(t("Bu oturumun öneri sınırına ulaşıldı")),
@@ -677,7 +737,7 @@ impl Guest {
                 Olay::Bitti => {
                     self.connection.koptu();
                     self.host_present(false, now);
-                    self.set_shared(None);
+                    self.shared = None;
                     // Canlı akış hiç kurulmadıysa (ör. ev sahibinin oturum oluşturması başarısız)
                     // 0.2.9'daki gibi Discord anlık görüntüsüyle devam edilir; kurulduysa oturum bitti.
                     if self.was_live {
@@ -691,30 +751,32 @@ impl Guest {
                     self.latest = Some(Sample::from_live(d, now, simdi));
                     self.applied_sample = None;
                 }
-                Olay::Koptu | Olay::Cerceve(Cerceve::Ev { .. }) => {
+                Olay::Koptu => {
                     self.connection.koptu();
-                    self.host_present(false, now);
-                    self.set_shared(None);
-                    if self.latest.as_ref().is_some_and(|sample| sample.live) {
-                        self.latest = None;
-                    }
+                    self.shared = None;
+                    self.host_disconnected(now);
                 }
-                Olay::Cerceve(_) => {}
+                Olay::Cerceve(Cerceve::Ev { .. }) => self.host_disconnected(now),
+                Olay::Cerceve(_) | Olay::Kurulamadi(_) => {}
             }
         }
     }
 
-    fn set_shared(&mut self, shared: Option<bool>) {
-        self.shared = shared;
-        SHARED.store(shared == Some(true), Ordering::Release);
+    fn host_disconnected(&mut self, now: Instant) {
+        self.host_present(false, now);
+        if self.latest.as_ref().is_some_and(|sample| sample.live) {
+            self.latest = None;
+        }
     }
 
     fn show_status(&self, ui: &AppWindow) {
         let app = ui.global::<AppState>();
-        let status = if self.connection.kip() == Kip::Canli && self.shared == Some(true) {
-            t("Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin")
-        } else {
-            self.connection.durum_metni()
+        let status = match (self.connection.kip(), self.locks_controls(), self.shared) {
+            (Kip::Canli, false, _) => t("Oturum sahibi şu an bağlı değil"),
+            (Kip::Canli, true, Some(true)) => {
+                t("Canlı eşitleme · ortak kuyruk açık, şarkı önerebilirsin")
+            }
+            _ => self.connection.durum_metni(),
         };
         if app.get_listen_together_status().as_str() != status {
             app.set_listen_together_status(status.into());
@@ -807,7 +869,7 @@ impl Local {
             }
             CoreEvent::Position { ms, duration_ms } => {
                 self.position = *ms;
-                self.duration = *duration_ms;
+                self.duration = duration_ms.or(self.duration);
                 if !self.awaiting_load
                     && self.track.is_some()
                     && matches!(
@@ -911,9 +973,16 @@ fn follow_step(local: &Local, guest: &mut Guest, can_resolve: bool, now: Instant
             .tracks
             .iter()
             .position(|t| t.id == sample.playback.track)
-        && let (Some(next), Some(current)) = (source.tracks.get(index + 1), local.track.as_ref())
+        && let Some(current) = local.track.as_ref()
         && current.provider == "ytmusic"
-        && current.id == next.id
+        && if source.seed.is_some() {
+            current.id != sample.playback.track && source.tracks.iter().any(|t| t.id == current.id)
+        } else {
+            source
+                .tracks
+                .get(index + 1)
+                .is_some_and(|t| t.id == current.id)
+        }
         && matches!(
             local.state,
             Some(PlaybackState::Playing | PlaybackState::Paused)
@@ -949,9 +1018,6 @@ struct Together {
     settings_loaded: bool,
     /// Ev sahibinin seçtiği kip: ortak kuyruk (misafirler öneri ekleyebilir) ya da yalnız dinle.
     shared: bool,
-    /// Bu oturumda işlenen misafir önerileri (tekrar ve üst sınır için) ve çözümlenmekte olanlar.
-    suggested: HashSet<String>,
-    resolving_adds: usize,
 }
 
 /// Bir davetin ne olacağı.
@@ -984,8 +1050,14 @@ fn invite_step(loaded: bool, permitted: bool, waited: Duration) -> InviteStep {
 
 impl Together {
     fn stop_host(&mut self, integrations: Option<&Integrations>) {
-        self.suggested.clear();
-        *GUEST_ADDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if GUEST_ADDED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+        {
+            bridge::post(|sh| sh.refresh_guest_badges());
+        }
         if self.host.take().is_some()
             && let Some(i) = integrations
         {
@@ -994,10 +1066,11 @@ impl Together {
     }
 
     fn leave(&mut self, ui: &AppWindow) {
-        if self.guest.take().is_some()
-            && let Some(i) = integrations()
-        {
-            i.set_discord_party(None);
+        if self.guest.take().is_some() {
+            if let Some(i) = integrations() {
+                i.set_discord_party(None);
+            }
+            bridge::post(|sh| sh.send(AppCommand::EndSharedPlayback));
         }
         FOLLOWING.store(false, Ordering::Release);
         SHARED.store(false, Ordering::Release);
@@ -1129,7 +1202,9 @@ impl Together {
                 toast(t("Birlikte dinleme oturumu sona erdi"));
                 return;
             }
-            FOLLOWING.store(guest.locks_controls(), Ordering::Release);
+            let following = guest.locks_controls();
+            SHARED.store(following && guest.shared == Some(true), Ordering::Release);
+            FOLLOWING.store(following, Ordering::Release);
             guest.advertise(integration.as_deref());
             guest.show_status(ui);
             if self.follow(meta, now) {
@@ -1141,7 +1216,7 @@ impl Together {
             return;
         }
         self.host_tick(integration.as_deref(), now);
-        self.take_suggestions(meta);
+        self.take_suggestions(meta, now);
         self.show_host(ui);
     }
 
@@ -1153,65 +1228,75 @@ impl Together {
             self.stop_host(None);
             return;
         };
-        let name = integration.discord_user();
-        let state = self.local.playback().filter(|_| self.local.loaded);
-        if self
-            .host
-            .as_ref()
-            .is_some_and(|host| host.ended || now.duration_since(host.born) >= SESSION_LIFETIME)
-        {
-            self.stop_host(Some(integration));
-            self.next_host = Some(now + RETRY_DELAY);
+        if let Some(host) = &mut self.host {
+            host.poll(now, self.shared);
+            host.sync_mode(self.shared, now);
+        }
+        if let Some(host) = &self.host {
+            let exhausted = host.publisher.exhausted();
+            if let Some(wait) = host.creation_retry {
+                self.stop_host(Some(integration));
+                self.next_host = Some(now + wait);
+            } else if exhausted || host.ended || now.duration_since(host.born) >= SESSION_LIFETIME {
+                self.stop_host(Some(integration));
+                self.next_host = Some(now + RETRY_DELAY);
+                if exhausted {
+                    toast(t("Birlikte dinleme oturumu sona erdi"));
+                }
+            }
         }
         if self.next_host.is_some_and(|at| now < at) {
             return;
         }
+        let name = integration.discord_user();
+        let playback = self.local.playback();
         if self.host.is_none() {
-            // Yeni oturum yalnız Discord bağlıyken ve paylaşılabilir bir parça çalarken açılır.
-            if name.is_none() || self.local.playback().is_none() {
+            if name.is_none() || playback.is_none() {
                 return;
             }
             self.host = Host::new(now);
         }
-        // Parça yüklenirken (motor henüz konum bildirmedi) yayın beklenir; durmuş ya da
-        // paylaşılamayan parçada son parça duraklatılmış görünür.
-        let state = match (state, self.local.playback()) {
-            (Some(state), _) => Some(state),
-            (None, Some(_)) => return,
-            (None, None) => None,
-        };
         if let Some(host) = &mut self.host {
-            host.update(
-                integration,
-                name,
-                state,
-                self.local.source.as_ref(),
-                self.shared,
-                now,
-            );
+            // Parça yüklenirken yalnız durum ve Discord'daki parça bilgisi bekler.
+            if !host.connected && host.advertised.take().is_some() {
+                integration.set_discord_party(None);
+            }
+            if self.local.loaded || playback.is_none() {
+                host.update(integration, name, playback, self.local.source.as_ref(), now);
+            }
         }
     }
 
-    /// Misafir önerilerini işler: yalnız ortak kuyruk açıkken; çalan, kuyrukta olan ya da daha
-    /// önce önerilen parça tekrar eklenmez; oturum başına `GUEST_ADD_MAX`, aynı anda
-    /// `GUEST_ADD_IN_FLIGHT` çözümleme. Parça çözülünce kuyruğun sonuna eklenir.
-    fn take_suggestions(&mut self, meta: Option<Meta>) {
+    /// Öneriler boş çözümleme yuvası açılana kadar bekler; başarısız aramalar ekleme kotasından düşmez.
+    fn take_suggestions(&mut self, meta: Option<Meta>, now: Instant) {
         let Some(host) = &mut self.host else { return };
-        let incoming = std::mem::take(&mut host.incoming);
+        if !self.shared {
+            host.incoming.clear();
+            return;
+        }
         let Some(meta) = meta else { return };
-        for id in incoming {
+        host.lookup_times
+            .retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+        while host.lookup_times.len() < GUEST_LOOKUPS_PER_MIN
+            && host.resolving.len() < GUEST_ADD_IN_FLIGHT
+            && host.added.len() + host.resolving.len() < GUEST_ADD_MAX
+            && let Some(id) = host.incoming.pop_front()
+        {
             if !suggestion_accepted(
-                self.shared,
+                true,
                 &id,
                 self.local.track.as_ref(),
                 &self.local.upcoming,
-                &self.suggested,
-                self.resolving_adds,
-            ) {
+                &host.added,
+                host.resolving.len(),
+            ) || host.resolving.contains(&id)
+                || host.failures.contains(&id)
+            {
                 continue;
             }
-            self.suggested.insert(id.clone());
-            self.resolving_adds += 1;
+            host.lookup_times.push_back(now);
+            host.resolving.insert(id.clone());
+            let session = host.id.clone();
             let yt = meta.yt.clone();
             meta.spawn(async move {
                 let query = id.clone();
@@ -1228,26 +1313,33 @@ impl Together {
                 .await
                 .ok();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_together(|_, s| s.suggestion_resolved(&id, resolved));
+                    with_together(|_, s| s.suggestion_resolved(&session, &id, resolved));
                 });
             });
         }
     }
 
-    fn suggestion_resolved(&mut self, id: &str, track: Option<Track>) {
-        self.resolving_adds = self.resolving_adds.saturating_sub(1);
-        let Some(track) = track.filter(|t| t.provider == "ytmusic" && t.id == id) else {
+    fn suggestion_resolved(&mut self, session: &str, id: &str, track: Option<Track>) {
+        let Some(host) = self
+            .host
+            .as_mut()
+            .filter(|h| h.id == session && h.resolving.contains(id))
+        else {
             return;
         };
-        if self.host.is_none() || !self.shared || self.local.upcoming.contains(id) {
+        let Some(track) = resolve_suggestion(host, &self.local, self.shared, id, track) else {
             return;
+        };
+        let mut sent = false;
+        with_shell(|sh| {
+            sent = sh.try_send(AppCommand::AddGuestSuggestion {
+                session: session.to_owned(),
+                track: Box::new(track),
+            });
+        });
+        if !sent {
+            host.resolving.remove(id);
         }
-        GUEST_ADDED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(HashSet::new)
-            .insert(track_key(&track));
-        with_shell(|sh| sh.send(AppCommand::AddLast(track)));
     }
 
     /// Yükleme üç kez sonuçsuz kalırsa `true` döner.
@@ -1365,6 +1457,32 @@ fn suggestion_accepted(
         && resolving < GUEST_ADD_IN_FLIGHT
 }
 
+/// Çözümlenen öneri kuyruğa gönderilecekse parçayı döner; yalnız kalıcı hatalar `host.failures`'a
+/// yazılır, geçici retler (`!shared`, o an çalan ya da kuyruktaki parça) yalnızca `resolving`'i açar.
+fn resolve_suggestion(
+    host: &mut Host,
+    local: &Local,
+    shared: bool,
+    id: &str,
+    track: Option<Track>,
+) -> Option<Track> {
+    let Some(track) = track.filter(|t| t.provider == "ytmusic" && t.id == id) else {
+        host.remember_suggestion(id, false);
+        return None;
+    };
+    if !shared
+        || local.upcoming.contains(id)
+        || local
+            .track
+            .as_ref()
+            .is_some_and(|t| t.provider == "ytmusic" && t.id == id)
+    {
+        host.resolving.remove(id);
+        return None;
+    }
+    Some(track)
+}
+
 /// Misafirin önerdiği ve ev sahibinin kuyruğa eklediği parçalar (`track_key`); kuyruk
 /// satırında "Misafir ekledi" etiketi için. Ev sahibi oturumu bitince temizlenir.
 static GUEST_ADDED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
@@ -1442,6 +1560,23 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::AddLast(_)
             | AppCommand::AddNextMany(_)
             | AppCommand::AddLastMany(_)
+            | AppCommand::SetRepeat(_)
+            | AppCommand::SetShuffle(_)
+            | AppCommand::SetShuffleMode(_)
+            | AppCommand::CycleShuffle { .. }
+            | AppCommand::ClearUpcoming
+            | AppCommand::RemoveUpcoming(_)
+            | AppCommand::RemoveUpcomingGroup { .. }
+            | AppCommand::RestoreUpcomingGroup { .. }
+            | AppCommand::MoveUpcoming(..)
+            | AppCommand::MoveUpcomingGroup { .. }
+            | AppCommand::DropHiddenArtistTracks
+            | AppCommand::AcceptRecommendation { .. }
+            | AppCommand::AcceptCurrentRecommendation { .. }
+            | AppCommand::RejectRecommendation(_)
+            | AppCommand::RejectCurrentRecommendation { .. }
+            | AppCommand::TrackBlockChanged { .. }
+            | AppCommand::SetAutoRadio(_)
     )
 }
 
@@ -1462,8 +1597,11 @@ fn guest_decision(cmd: &AppCommand, following: bool, shared: bool) -> GuestComma
         AppCommand::AddNext(track) | AppCommand::AddLast(track) if shared => {
             GuestCommand::Suggest(track)
         }
-        AppCommand::AddNextMany(_) | AppCommand::AddLastMany(_) if shared => {
-            GuestCommand::SuggestMany
+        AppCommand::AddNextMany(tracks) | AppCommand::AddLastMany(tracks) if shared => {
+            match tracks.as_slice() {
+                [track] => GuestCommand::Suggest(track),
+                _ => GuestCommand::SuggestMany,
+            }
         }
         _ => GuestCommand::Block,
     }
@@ -1565,8 +1703,6 @@ pub fn install(ui: &AppWindow, activate: fn()) {
                 pending_invite: None,
                 settings_loaded: false,
                 shared: false,
-                suggested: HashSet::new(),
-                resolving_adds: 0,
             },
         ));
     });
@@ -1618,6 +1754,12 @@ pub fn shutdown() {
 
 pub(crate) fn core_event(event: &CoreEvent) {
     with_together(|ui, state| {
+        if let CoreEvent::GuestSuggestionResult { session, id, added } = event {
+            if let Some(host) = state.host.as_mut().filter(|host| &host.id == session) {
+                host.remember_suggestion(id, *added);
+            }
+            return;
+        }
         if !state.local.on_event(event) {
             return;
         }
@@ -2186,6 +2328,54 @@ mod tests {
     }
 
     #[test]
+    fn guest_churn_keeps_the_last_sample_and_mode_sync_can_use_the_hard_budget() {
+        let now = Instant::now();
+        let mut publisher = Publisher::default();
+        let playing = Playback {
+            track: "aaaaaaaaaaa".into(),
+            position: 0,
+            playing: true,
+        };
+        publisher.sent(&playing, now);
+        for second in 1..60 {
+            let at = now + Duration::from_secs(second);
+            publisher.refresh_for_guest(at);
+            assert!(!publisher.due(
+                &Playback {
+                    position: second * 1000,
+                    ..playing.clone()
+                },
+                at
+            ));
+        }
+        let later = now + LIVE_HEARTBEAT;
+        publisher.refresh_for_guest(later);
+        let paused = publisher.paused_last(later).unwrap();
+        assert!(!paused.playing);
+        assert_eq!(paused.position, LIVE_HEARTBEAT.as_millis() as u64);
+        publisher.spent = PUBLISH_SOFT_BUDGET;
+        assert!(publisher.extra_allowed(later));
+        publisher.spent = PUBLISH_HARD_BUDGET - 1;
+        publisher.extra_sent(later);
+        assert!(publisher.exhausted());
+        assert!(!publisher.extra_allowed(later));
+    }
+
+    #[test]
+    fn unknown_position_duration_does_not_discard_track_duration() {
+        let mut local = Local::default();
+        local.on_event(&now_playing_event(
+            Some(yt_track("aaaaaaaaaaa", Some(180_000))),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 1_000,
+            duration_ms: None,
+        });
+        assert_eq!(local.duration, Some(180_000));
+    }
+
+    #[test]
     fn guest_local_resume_is_corrected_back_to_the_hosts_pause() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
@@ -2278,6 +2468,16 @@ mod tests {
             AppCommand::StartRadio(track.clone()),
             AppCommand::AddNext(track.clone()),
             AppCommand::AddLast(track.clone()),
+            AppCommand::SetRepeat(flowy_core::RepeatMode::One),
+            AppCommand::SetShuffle(true),
+            AppCommand::SetAutoRadio(true),
+            AppCommand::ClearUpcoming,
+            AppCommand::RemoveUpcoming(0),
+            AppCommand::MoveUpcoming(0, 1),
+            AppCommand::TrackBlockChanged {
+                track: track.clone(),
+                blocked: true,
+            },
         ] {
             assert!(blocked_for_guest(&cmd), "{cmd:?}");
         }
@@ -2327,6 +2527,14 @@ mod tests {
         assert_eq!(guest_decision(&add, true, false), GuestCommand::Block);
         assert_eq!(
             guest_decision(&AppCommand::AddNextMany(vec![track.clone()]), true, true),
+            GuestCommand::Suggest(&track)
+        );
+        assert_eq!(
+            guest_decision(
+                &AppCommand::AddNextMany(vec![track.clone(), track.clone()]),
+                true,
+                true
+            ),
             GuestCommand::SuggestMany
         );
         assert_eq!(
@@ -2447,5 +2655,102 @@ mod tests {
             follow_step(&local, &mut guest, true, at(0)),
             FollowAction::Load
         );
+    }
+
+    #[test]
+    fn shuffled_guest_advances_to_a_nonadjacent_track_without_reloading() {
+        let now = Instant::now();
+        let current = yt_track("ccccccccccc", Some(180_000));
+        let mut guest = test_guest("aaaaaaaaaaa", 179_000, true, true, now);
+        guest.initial = false;
+        guest.source = Some(Source {
+            kind: QueueSource::Single,
+            tracks: vec![
+                yt_track("aaaaaaaaaaa", Some(180_000)),
+                yt_track("bbbbbbbbbbb", Some(1)),
+                current.clone(),
+            ],
+            seed: Some(0),
+            index: 0,
+        });
+        let mut local = Local::default();
+        local.on_event(&now_playing_event(Some(current), PlaybackState::Playing));
+        assert_eq!(
+            follow_step(&local, &mut guest, true, now),
+            FollowAction::Idle
+        );
+    }
+
+    fn test_host(now: Instant) -> Host {
+        Host {
+            id: "0".repeat(32),
+            guest: "1".repeat(32),
+            born: now,
+            channel: None,
+            connected: false,
+            publisher: Publisher::default(),
+            guests: None,
+            ended: false,
+            creation_retry: None,
+            server_shared: None,
+            incoming: VecDeque::new(),
+            resolving: HashSet::new(),
+            added: HashSet::new(),
+            failures: VecDeque::new(),
+            lookup_times: VecDeque::new(),
+            advertised: None,
+        }
+    }
+
+    #[test]
+    fn temporary_suggestion_rejections_do_not_poison_host_failures() {
+        let now = Instant::now();
+        let mut host = test_host(now);
+        let id = "aaaaaaaaaaa";
+        let track = yt_track(id, Some(180_000));
+
+        // 1. Ortak kuyruk kapandıysa geçici ret: failures'a eklenmez.
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &Local::default(), false, id, Some(track.clone()))
+                .is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 2. Parça o an çalıyorsa geçici ret: failures'a eklenmez.
+        let playing_local = Local {
+            track: Some(track.clone()),
+            ..Default::default()
+        };
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &playing_local, true, id, Some(track.clone())).is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 3. Parça zaten kuyruktaysa geçici ret: failures'a eklenmez.
+        let mut queued_local = Local::default();
+        queued_local.upcoming.insert(id.into());
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &queued_local, true, id, Some(track.clone())).is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 4. Uygun durumda parça döner.
+        host.resolving.insert(id.into());
+        assert!(resolve_suggestion(&mut host, &Local::default(), true, id, Some(track)).is_some());
+        assert!(host.resolving.contains(id));
+        assert!(host.failures.is_empty());
+
+        // 5. Kalıcı hata (parça bulunamadı / uyumsuz): failures'a eklenir.
+        let missing = "bbbbbbbbbbb";
+        host.resolving.insert(missing.into());
+        assert!(resolve_suggestion(&mut host, &Local::default(), true, missing, None).is_none());
+        assert!(!host.resolving.contains(missing));
+        assert!(host.failures.contains(&missing.to_owned()));
     }
 }

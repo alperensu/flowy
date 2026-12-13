@@ -613,14 +613,18 @@ impl Shell {
     }
 
     pub fn send(&self, cmd: AppCommand) {
-        // Birlikte dinlerken konuğun çalmayı değiştiren komutları oturum sahibine bırakılır.
+        self.try_send(cmd);
+    }
+
+    pub(crate) fn try_send(&self, cmd: AppCommand) -> bool {
         if crate::listen_together::guest_blocks(&cmd) {
-            return;
+            return false;
         }
-        match &self.handle {
-            Some(h) => h.send(cmd),
-            None => crate::warn("çekirdek hazır değil, komut atlandı"),
-        }
+        let Some(handle) = &self.handle else {
+            crate::warn("çekirdek hazır değil, komut atlandı");
+            return false;
+        };
+        handle.try_send(cmd)
     }
 
     pub fn show_toast(&mut self, text: &str) {
@@ -711,6 +715,16 @@ impl Shell {
         }
         if let Some(&first) = indices.first() {
             let remaining = self.queue_size - indices.len();
+            self.next_queue_op += 1;
+            let op_id = self.next_queue_op;
+            if !self.try_send(AppCommand::RemoveUpcomingGroup {
+                op_id,
+                revision: self.queue_revision,
+                indices,
+            }) {
+                return;
+            }
+            self.pending_queue_ops.insert(op_id);
             if let Some(ui) = self.ui.upgrade() {
                 if remaining == 0 {
                     self.state(|s| s.invoke_restore_focus());
@@ -719,15 +733,6 @@ impl Shell {
                     pages.invoke_defer_focus("queue".into(), first.min(remaining - 1) as i32);
                 }
             }
-            let revision = self.queue_revision;
-            self.next_queue_op += 1;
-            let op_id = self.next_queue_op;
-            self.pending_queue_ops.insert(op_id);
-            self.send(AppCommand::RemoveUpcomingGroup {
-                op_id,
-                revision,
-                indices,
-            });
         }
     }
 
@@ -876,8 +881,7 @@ impl Shell {
         self.commit_volume(next);
         if self.prefs.pause_on_mute {
             if next == 0.0 && self.playing {
-                self.paused_by_mute = true;
-                self.send(AppCommand::TogglePlay);
+                self.paused_by_mute = self.try_send(AppCommand::TogglePlay);
             } else if next > 0.0 && std::mem::take(&mut self.paused_by_mute) && !self.playing {
                 self.send(AppCommand::TogglePlay);
             }
@@ -961,6 +965,9 @@ impl Shell {
 
     pub fn seek(&mut self, ms: i32) {
         let ms = ms.max(0);
+        if !self.try_send(AppCommand::Seek(ms as u64)) {
+            return;
+        }
         // Bırakınca eski konuma geri sıçramasın: hedef hemen gösterilir.
         self.position_throttle.reset();
         self.position_throttle.should_update(ms as u64);
@@ -969,7 +976,6 @@ impl Shell {
             s.set_position_ms(ms);
             s.set_position_text(format_ms(ms as u64));
         });
-        self.send(AppCommand::Seek(ms as u64));
     }
 
     // --- Kenar çubuğu ---
@@ -1006,12 +1012,28 @@ impl Shell {
         });
     }
 
+    pub(crate) fn refresh_guest_badges(&self) {
+        self.state(|s| {
+            let model = s.get_queue();
+            for (i, track) in self.queue_tracks.iter().enumerate() {
+                if let Some(mut row) = model.row_data(i) {
+                    let guest = crate::listen_together::guest_added(&track_key(track));
+                    if row.guest != guest {
+                        row.guest = guest;
+                        model.set_row_data(i, row);
+                    }
+                }
+            }
+        });
+    }
+
     // --- Çekirdek olayları ---
 
     pub fn apply(&mut self, ev: CoreEvent) {
         // Sayfalar (sözler, beğeni, çalan satır) ayrı durumda; Shell'e geri çağırmaz.
         crate::pages::controller::with_pages(|p| p.on_core_event(&ev));
         match ev {
+            CoreEvent::GuestSuggestionResult { .. } => {} // PagesCtl already delivered this result.
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
             CoreEvent::Position { ms, duration_ms } => {
                 if self.quiet {
@@ -1071,8 +1093,11 @@ impl Shell {
                     };
                     let handle = self.handle.clone();
                     self.show_undo_toast(&text, move || {
-                        if let Some(h) = handle {
-                            h.send(AppCommand::RestoreUpcomingGroup { op_id });
+                        let cmd = AppCommand::RestoreUpcomingGroup { op_id };
+                        if !crate::listen_together::guest_blocks(&cmd)
+                            && let Some(h) = handle
+                        {
+                            h.send(cmd);
                         }
                     });
                     let revision = self.queue_revision;

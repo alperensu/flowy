@@ -138,7 +138,11 @@ impl ControllerHandle {
     }
 
     pub fn send(&self, cmd: AppCommand) {
-        let _ = self.tx.send(cmd);
+        self.try_send(cmd);
+    }
+
+    pub fn try_send(&self, cmd: AppCommand) -> bool {
+        self.tx.send(cmd).is_ok()
     }
 }
 
@@ -258,6 +262,7 @@ pub struct Controller {
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
     auto_radio: bool,
+    shared_playback: bool,
     blocked_tracks: std::collections::HashSet<String>,
     /// Smart shuffle: fetched, filtered recommendations not yet in the queue (memory only).
     rec_pool: VecDeque<Track>,
@@ -595,6 +600,7 @@ impl Controller {
             preload_seq: 0,
             radio_epoch: 0,
             auto_radio,
+            shared_playback: false,
             blocked_tracks,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
@@ -943,6 +949,17 @@ impl Controller {
             cmd,
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
+                | AppCommand::StartRadio(_)
+                | AppCommand::Preview(_)
+                | AppCommand::RestoreQueue { .. }
+                | AppCommand::EndSharedPlayback
+        ) {
+            self.shared_playback = false;
+        }
+        if matches!(
+            cmd,
+            AppCommand::PlayContext { .. }
+                | AppCommand::PlayTrack(_)
                 | AppCommand::PlayTrackAt { .. }
                 | AppCommand::PlaySharedContext { .. }
                 | AppCommand::Next
@@ -969,7 +986,15 @@ impl Controller {
                 self.toast("Bu şarkı çalma engeli listesinde")
             }
             AppCommand::PlayTrack(t) => self.play_single(t, 0, true),
-            AppCommand::PlayTrackAt { track, ms, playing } => self.play_single(track, ms, playing),
+            AppCommand::PlayTrackAt { track, ms, playing } => {
+                self.prepare_play_context();
+                self.shared_playback = true;
+                self.queue
+                    .set_shared_context(vec![track], 0, QueueSource::Single, None);
+                self.queue.set_smart(false);
+                self.smart_reset();
+                self.enter_current_at(true, playing, ms);
+            }
             AppCommand::PlaySharedContext {
                 tracks,
                 start,
@@ -980,10 +1005,32 @@ impl Controller {
             } => {
                 if start < tracks.len() {
                     self.prepare_play_context();
+                    self.shared_playback = true;
                     self.queue.set_shared_context(tracks, start, source, seed);
                     self.queue.set_smart(false);
                     self.smart_reset();
                     self.enter_current_at(true, playing, ms);
+                }
+            }
+            AppCommand::EndSharedPlayback => {}
+            AppCommand::AddGuestSuggestion { session, track } => {
+                let id = track.id.clone();
+                let added = track.provider == "ytmusic"
+                    && crate::is_video_id(&id)
+                    && !self.is_blocked(&track)
+                    && !artist_hidden(&track, &self.hidden_set())
+                    && !self
+                        .queue
+                        .current()
+                        .into_iter()
+                        .chain(self.queue.upcoming().iter())
+                        .any(|item| item.provider == track.provider && item.id == id);
+                if added {
+                    self.queue.add_last(*track);
+                }
+                self.emit(CoreEvent::GuestSuggestionResult { session, id, added });
+                if added {
+                    self.queue_mutated();
                 }
             }
             AppCommand::SyncTrack { key, ms, playing } => {
@@ -1314,7 +1361,11 @@ impl Controller {
                 self.release_unplayed();
                 self.queue_mutated();
             }
-            AppCommand::DropHiddenArtistTracks => self.drop_hidden_artist_tracks(),
+            AppCommand::DropHiddenArtistTracks => {
+                if !self.shared_playback {
+                    self.drop_hidden_artist_tracks();
+                }
+            }
             AppCommand::DownloadTrack(t) => self.with_downloads(|d| d.download_track(&t)),
             AppCommand::DownloadCollection {
                 kind,
@@ -1363,6 +1414,9 @@ impl Controller {
                     return;
                 }
                 self.blocked_tracks.insert(key.clone());
+                if self.shared_playback {
+                    return;
+                }
                 self.rec_pool.retain(|t| track_key(t) != key);
                 // A removed row group holding this track must not bring it back on "Geri al".
                 let dropped: Vec<u64> = self
@@ -3377,6 +3431,7 @@ impl Controller {
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
             if self.auto_radio
+                && !self.shared_playback
                 && !self.sleep_stopped
                 && self.preview.is_none()
                 && let Some(seed) = self.queue.current().cloned()
@@ -3550,6 +3605,7 @@ impl Controller {
                 _ if epoch != self.radio_epoch
                     || (automatic
                         && (!self.auto_radio
+                            || self.shared_playback
                             || self.sleep_stopped
                             || self.state != PlaybackState::Stopped)) => {}
                 Ok(mut tracks) if !tracks.is_empty() => {
