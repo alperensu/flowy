@@ -22,8 +22,8 @@ use std::collections::HashSet;
 
 use flowy_core::{AppCommand, QueueSource, track_key};
 use flowy_plugin_api::{
-    AlbumSummary, ArtistSummary, Lyrics, LyricsLine, MediaItem, PlaylistSummary, Thumbnail, Track,
-    best_thumbnail,
+    AlbumKind, AlbumSummary, ArtistSummary, Lyrics, LyricsLine, MediaItem, PlaylistSummary,
+    Thumbnail, Track, best_thumbnail,
 };
 use slint::{Image, ModelRc, SharedString, VecModel};
 
@@ -251,6 +251,14 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
     }
 }
 
+fn album_kind_label(kind: AlbumKind) -> &'static str {
+    match kind {
+        AlbumKind::Album => t("Albüm"),
+        AlbumKind::Ep => t("EP"),
+        AlbumKind::Single => t("Single"),
+    }
+}
+
 pub fn album_card(a: &AlbumSummary) -> CardItem {
     let artists = a
         .artists
@@ -261,7 +269,7 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
     // "Single · 2026 · Sanatçı": tür ve yıl biliniyorsa (sağlayıcı tam tarih vermiyor).
     let subtitle = a
         .kind
-        .map(|k| t(k.label()).to_string())
+        .map(|k| album_kind_label(k).to_string())
         .into_iter()
         .chain(a.year.map(|y| y.to_string()))
         .chain(Some(artists).filter(|s| !s.is_empty()))

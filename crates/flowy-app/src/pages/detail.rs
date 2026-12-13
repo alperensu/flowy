@@ -312,7 +312,10 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
         }
     };
     push(mark("Albümler"), a.albums.iter().map(album_card).collect());
-    push(mark("Single'lar"), a.singles.iter().map(album_card).collect());
+    push(
+        mark("Single'lar"),
+        a.singles.iter().map(album_card).collect(),
+    );
     push(
         mark("Benzer sanatçılar"),
         a.related.iter().map(artist_card).collect(),

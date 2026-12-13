@@ -139,8 +139,40 @@ pub fn error_text(e: &UpdateError) -> String {
         }
         UpdateError::Io(_) => t("Güncelleme dosyası diske yazılamadı.").into(),
         UpdateError::Launch(_) => t("Kurulum başlatılamadı.").into(),
-        // Geri kalanların metni sabit ve Türkçe (flowy-update/src/error.rs).
-        other => t(&other.to_string()).to_owned(),
+        UpdateError::KeyNotConfigured => t("Güncelleme imza anahtarı yapılandırılmadı").into(),
+        UpdateError::KeyRevoked => {
+            t("Güncelleme imza anahtarı iptal edilmiş; güncelleme reddedildi").into()
+        }
+        UpdateError::SignatureMissing => {
+            t("Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi").into()
+        }
+        UpdateError::SignatureInvalid => {
+            t("Güncelleme imzası geçersiz; indirilen dosya silindi").into()
+        }
+        UpdateError::SignatureWrongFile => {
+            t("İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi").into()
+        }
+        UpdateError::HashMismatch => {
+            t("Kurulum dosyasının SHA-256 özeti uyuşmuyor; indirilen dosya silindi").into()
+        }
+        UpdateError::TooLarge { limit } => tf(
+            "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)",
+            &[("limit", limit)],
+        ),
+        UpdateError::SizeMismatch => t("İndirilen dosyanın boyutu beklenenle uyuşmuyor").into(),
+        UpdateError::Cancelled => t("İndirme iptal edildi").into(),
+        UpdateError::ElevationRequired => {
+            t("Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir").into()
+        }
+        UpdateError::PortableUnsupported => {
+            t("Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir.")
+                .into()
+        }
+        UpdateError::InvalidDataDir => t(
+            "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi",
+        )
+        .into(),
+        UpdateError::Unsupported => t("Otomatik kurulum yalnızca Windows'ta destekleniyor").into(),
     }
 }
 

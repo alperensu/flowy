@@ -320,7 +320,9 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
         ImportError::Cancelled => return None,
         ImportError::InvalidUrl(m) if m == "bağlantı boş" => t("Önce bir bağlantı yapıştır.").into(),
         ImportError::InvalidUrl(_) => t("Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır.").into(),
-        ImportError::Unsupported(m) if m == SHORT_LINK_MESSAGE => sentence(t(m)),
+        ImportError::Unsupported(m) if m == SHORT_LINK_MESSAGE => {
+            sentence(t("Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"))
+        }
         // Arka uç metinleri zaten Türkçe ve kullanıcıya yönelik (karışım, gizli liste…).
         ImportError::Unsupported(m) => sentence(t(m)),
         ImportError::NotFound => {
@@ -349,6 +351,14 @@ pub fn kind_label(k: SourceKind) -> &'static str {
         SourceKind::SpotifyAlbum => t("Spotify albümü"),
         SourceKind::YouTubePlaylist => t("YouTube çalma listesi"),
         SourceKind::SpotifyTracks => t("Spotify şarkıları"),
+    }
+}
+
+fn fail_kind_label(k: FailKind) -> &'static str {
+    match k {
+        FailKind::NotFound => t("Bulunamadı"),
+        FailKind::SpotifyLimit => t("Spotify sınırı"),
+        FailKind::Network => t("Ağ hatası"),
     }
 }
 
@@ -626,7 +636,7 @@ impl Review {
         .iter()
         .zip(counts)
         .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{} {n}", t(k.label())))
+        .map(|(k, n)| format!("{} {n}", fail_kind_label(*k)))
         .collect::<Vec<_>>()
         .join(" · ")
     }
@@ -688,7 +698,9 @@ pub fn wait_text(secs: Option<u64>) -> String {
 /// Bulunamayan satırın açıklaması.
 pub fn missing_note(o: &MatchOutcome) -> String {
     match o {
-        MatchOutcome::Failed { reason, kind } => format!("{}: {}", t(kind.label()), t(reason)),
+        MatchOutcome::Failed { reason, kind } => {
+            format!("{}: {}", fail_kind_label(*kind), t(reason))
+        }
         _ => t("Bulunamadı: YouTube Music'te bulunamadı").into(),
     }
 }

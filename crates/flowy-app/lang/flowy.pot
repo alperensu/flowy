@@ -375,6 +375,10 @@ msgstr ""
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr ""
 
+#: crates/flowy-app/src/pages/import.rs
+msgid "Ağ hatası"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bantlar"
 msgstr ""
@@ -702,6 +706,10 @@ msgid "Bu şarkının sözleri bulunamadı"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
+msgid "Bulunamadı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr ""
 
@@ -739,6 +747,26 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
+msgstr ""
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+Boşluk"
+msgstr ""
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+←"
+msgstr ""
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+↑"
+msgstr ""
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+→"
+msgstr ""
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+↓"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/search.slint
@@ -869,6 +897,10 @@ msgstr ""
 msgid "Diğer seçenekler"
 msgstr ""
 
+#: crates/flowy-app/src/update.rs
+msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Dosya seçici açılamadı"
 msgstr ""
@@ -895,6 +927,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Duraklatınca da göster"
+msgstr ""
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "EP"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
@@ -1314,11 +1350,31 @@ msgid "Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz."
 msgstr ""
 
 #: crates/flowy-app/src/update.rs
+msgid "Güncelleme imza anahtarı iptal edilmiş; güncelleme reddedildi"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme imza anahtarı yapılandırılmadı"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme imzası geçersiz; indirilen dosya silindi"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
 msgid "Güncelleme izin verilmeyen bir adresten geldi; reddedildi."
 msgstr ""
 
 #: crates/flowy-app/src/update.rs
+msgid "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
 msgid "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek."
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
@@ -1755,6 +1811,14 @@ msgstr ""
 msgid "Kurulum dosyası bulunamadı; yeniden denetle."
 msgstr ""
 
+#: crates/flowy-app/src/update.rs
+msgid "Kurulum dosyasının SHA-256 özeti uyuşmuyor; indirilen dosya silindi"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi"
+msgstr ""
+
 #: crates/flowy-app/ui/shell/queue_drawer.slint
 msgid "Kuyruk"
 msgstr ""
@@ -1785,6 +1849,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/shell/titlebar.slint
 msgid "Küçült"
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
 msgstr ""
 
 #: crates/flowy-app/ui/app.slint
@@ -2091,6 +2159,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
 msgstr ""
 
 #: crates/flowy-app/src/pages/account_library.rs
@@ -2467,7 +2539,7 @@ msgstr ""
 msgid "Silinecek indirme yok"
 msgstr ""
 
-#: crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
 msgstr ""
 
@@ -2545,6 +2617,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify listesi okunamadı; birazdan tekrar dene."
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Spotify sınırı"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
@@ -3539,12 +3615,20 @@ msgstr ""
 msgid "İlk dinlemen"
 msgstr ""
 
+#: crates/flowy-app/src/update.rs
+msgid "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
+msgstr ""
+
 #: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
 msgid "İndir"
 msgstr ""
 
 #: crates/flowy-app/src/pages/downloads.rs
 msgid "İndirildi"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "İndirilen dosyanın boyutu beklenenle uyuşmuyor"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
@@ -3577,6 +3661,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
+msgstr ""
+
+#: crates/flowy-app/src/update.rs
+msgid "İndirme iptal edildi"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

@@ -377,6 +377,10 @@ msgstr "Wenn aktiviert, wird regelmäßig nach neuen Versionen gesucht."
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "Letzte Warteschlange beim Start wiederherstellen"
 
+#: crates/flowy-app/src/pages/import.rs
+msgid "Ağ hatası"
+msgstr "Netzwerkfehler"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bantlar"
 msgstr "Bänder"
@@ -704,6 +708,10 @@ msgid "Bu şarkının sözleri bulunamadı"
 msgstr "Für diesen Song wurden keine Liedtexte gefunden"
 
 #: crates/flowy-app/src/pages/import.rs
+msgid "Bulunamadı"
+msgstr "Nicht gefunden"
+
+#: crates/flowy-app/src/pages/import.rs
 msgid "Bulunamadı: YouTube Music'te bulunamadı"
 msgstr "Nicht gefunden: auf YouTube Music nicht verfügbar"
 
@@ -742,6 +750,26 @@ msgstr "Maximieren"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
 msgstr "Jazz"
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+Boşluk"
+msgstr "Strg+Alt+Leertaste"
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+←"
+msgstr "Ctrl+Alt+←"
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+↑"
+msgstr "Ctrl+Alt+↑"
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+→"
+msgstr "Ctrl+Alt+→"
+
+#: crates/flowy-app/src/window.rs
+msgid "Ctrl+Alt+↓"
+msgstr "Ctrl+Alt+↓"
 
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Daha fazla göster"
@@ -871,6 +899,10 @@ msgstr "Sieh dir die anderen Tabs an."
 msgid "Diğer seçenekler"
 msgstr "Weitere Optionen"
 
+#: crates/flowy-app/src/update.rs
+msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
+msgstr "Die Datei überschreitet die zulässige Größe (maximal {limit} Byte)"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Dosya seçici açılamadı"
 msgstr "Dateiauswahl konnte nicht geöffnet werden"
@@ -898,6 +930,10 @@ msgstr "Pausiert"
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Duraklatınca da göster"
 msgstr "Auch bei Pause anzeigen"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "EP"
+msgstr "EP"
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Ekle"
@@ -1316,12 +1352,32 @@ msgid "Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz."
 msgstr "In diesem Build fehlt der Signaturschlüssel für Updates; Prüfung ist deaktiviert."
 
 #: crates/flowy-app/src/update.rs
+msgid "Güncelleme imza anahtarı iptal edilmiş; güncelleme reddedildi"
+msgstr "Der Signaturschlüssel für Updates wurde widerrufen; das Update wurde abgelehnt"
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme imza anahtarı yapılandırılmadı"
+msgstr "Der Signaturschlüssel für Updates ist nicht konfiguriert"
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme imzası geçersiz; indirilen dosya silindi"
+msgstr "Die Update-Signatur ist ungültig; die heruntergeladene Datei wurde gelöscht"
+
+#: crates/flowy-app/src/update.rs
 msgid "Güncelleme izin verilmeyen bir adresten geldi; reddedildi."
 msgstr "Update kam von einer nicht zugelassenen Adresse und wurde abgelehnt."
 
 #: crates/flowy-app/src/update.rs
+msgid "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi"
+msgstr "Der Update-Ordner liegt außerhalb des Benutzerprofils oder ist ein Link; aus Sicherheitsgründen abgelehnt"
+
+#: crates/flowy-app/src/update.rs
 msgid "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek."
 msgstr "Update-Server nicht erreichbar. Prüfe deine Internetverbindung; es wird später erneut versucht."
+
+#: crates/flowy-app/src/update.rs
+msgid "Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir"
+msgstr "Das Update benötigt Administratorrechte; lade Flowy erneut von der Webseite herunter"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Güncellemeler"
@@ -1757,6 +1813,14 @@ msgstr "Installation konnte nicht gestartet werden."
 msgid "Kurulum dosyası bulunamadı; yeniden denetle."
 msgstr "Installationsdatei nicht gefunden; bitte erneut prüfen."
 
+#: crates/flowy-app/src/update.rs
+msgid "Kurulum dosyasının SHA-256 özeti uyuşmuyor; indirilen dosya silindi"
+msgstr "Der SHA-256-Hash der Installationsdatei stimmt nicht überein; die heruntergeladene Datei wurde gelöscht"
+
+#: crates/flowy-app/src/update.rs
+msgid "Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi"
+msgstr "Die Signatur der Installationsdatei wurde nicht gefunden; das Update wurde abgelehnt"
+
 #: crates/flowy-app/ui/shell/queue_drawer.slint
 msgid "Kuyruk"
 msgstr "Warteschlange"
@@ -1788,6 +1852,10 @@ msgstr "Klein · 64 MB"
 #: crates/flowy-app/ui/shell/titlebar.slint
 msgid "Küçült"
 msgstr "Minimieren"
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
+msgstr "Füge stattdessen den vollständigen open.spotify.com-Link ein"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Kısayolları aç veya kapat"
@@ -2094,6 +2162,10 @@ msgstr "Automatisch erkannt — kann Fehler enthalten"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Otomatik güncelle"
 msgstr "Automatisch aktualisieren"
+
+#: crates/flowy-app/src/update.rs
+msgid "Otomatik kurulum yalnızca Windows'ta destekleniyor"
+msgstr "Die automatische Installation wird nur unter Windows unterstützt"
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı. Önbellek temizlenemedi."
@@ -2469,7 +2541,7 @@ msgstr "Verwerfen und schließen"
 msgid "Silinecek indirme yok"
 msgstr "Keine Downloads zum Löschen"
 
-#: crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/mod.rs
 msgid "Single"
 msgstr "Single"
 
@@ -2548,6 +2620,10 @@ msgstr "Wie bei Spotify: aktueller Titel, Künstler und Cover erscheinen in dein
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify listesi okunamadı; birazdan tekrar dene."
 msgstr "Spotify-Playlist konnte nicht geladen werden; versuche es gleich noch einmal."
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Spotify sınırı"
+msgstr "Spotify-Limit"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları"
@@ -3541,6 +3617,10 @@ msgstr "Kein Interesse"
 msgid "İlk dinlemen"
 msgstr "Erste Wiedergabe"
 
+#: crates/flowy-app/src/update.rs
+msgid "İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi"
+msgstr "Die Signatur gehört nicht zur Installationsdatei dieser Version; die heruntergeladene Datei wurde gelöscht"
+
 #: crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/mod.rs
 msgid "İndir"
 msgstr "Herunterladen"
@@ -3548,6 +3628,10 @@ msgstr "Herunterladen"
 #: crates/flowy-app/src/pages/downloads.rs
 msgid "İndirildi"
 msgstr "Heruntergeladen"
+
+#: crates/flowy-app/src/update.rs
+msgid "İndirilen dosyanın boyutu beklenenle uyuşmuyor"
+msgstr "Die Größe der heruntergeladenen Datei entspricht nicht der erwarteten Größe"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "İndirilenler"
@@ -3580,6 +3664,10 @@ msgstr "Wird heruntergeladen {done}/{total}"
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
 msgstr "Download gestartet"
+
+#: crates/flowy-app/src/update.rs
+msgid "İndirme iptal edildi"
+msgstr "Download abgebrochen"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "İndirme kalitesi"
