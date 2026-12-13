@@ -4680,8 +4680,16 @@ impl PagesCtl {
                         // (kaydırma konumu korunur).
                         self.remove_detail_row(key);
                     }
-                } else if self.is_smart_playlist_route() {
-                    self.reload_detail();
+                } else if !*liked
+                    && self.route.0 == Page::Playlist
+                    && matches!(
+                        PlaylistRoute::parse(&self.route.1),
+                        Some(PlaylistRoute::Smart(SmartPlaylist::ForgottenLikes))
+                    )
+                {
+                    // Yalnız "Unutulan beğeniler" beğeniye bağlı: kaldırılan satır yerinde
+                    // düşer, diğer akıllı listeler yeniden yüklenmez (kaydırma korunur).
+                    self.remove_detail_row(key);
                 }
                 if self.route.0 == Page::Library {
                     let id = self.route.1.clone();
