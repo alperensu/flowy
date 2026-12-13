@@ -13,8 +13,8 @@ export component NowPlayingPage inherits Rectangle {
     if !AppState.now.has-track: EmptyState {
         icon: @image-url("../brand/flowy-mark-small.svg");
         brand: true;
-        title: "Şu an bir şey çalmıyor";
-        body: "Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.";
+        title: @tr("Şu an bir şey çalmıyor");
+        body: @tr("Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.");
     }
 
     // Kapak + sözler yatayda ortalı bir blok: geniş pencerede söz sütunu sağa yayılıp
@@ -79,7 +79,7 @@ export component NowPlayingPage inherits Rectangle {
                 Rectangle {
                     height: 20px;
                     accessible-role: text;
-                    accessible-label: NowState.stats-loading ? "Dinlenme sayıları yükleniyor" : NowState.stats-line;
+                    accessible-label: NowState.stats-loading ? @tr("Dinlenme sayıları yükleniyor") : NowState.stats-line;
                     if NowState.stats-loading: SkeletonBar {
                         x: 0px;
                         y: 4px;

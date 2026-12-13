@@ -291,7 +291,7 @@ export component Dialog inherits Rectangle {
                     }
                 }
                 if DialogState.input: TextField {
-                    placeholder: "Ad";
+                    placeholder: @tr("Ad");
                     text <=> DialogState.text;
                     accepted(t) => { DialogState.confirm(t); }
                     init => {
@@ -352,7 +352,7 @@ export component FeedbackDialog inherits Rectangle {
                 padding: Theme.sp-24;
                 spacing: Theme.sp-16;
                 Text {
-                    text: FeedbackState.prompt ? "Flowy deneyimin nasıl?" : "Geri bildirim gönder";
+                    text: FeedbackState.prompt ? @tr("Flowy deneyimin nasıl?") : @tr("Geri bildirim gönder");
                     font-family: Theme.font-display;
                     font-size: Theme.fs-20;
                     font-weight: 600;
@@ -366,7 +366,7 @@ export component FeedbackDialog inherits Rectangle {
                         width: 40px;
                         height: 40px;
                         accessible-role: button;
-                        accessible-label: (i + 1) + " yıldız";
+                        accessible-label: @tr("{n} yıldız" | "{n} yıldız" % (i + 1));
                         accessible-checked: FeedbackState.rating == i + 1;
                         accessible-action-default => { FeedbackState.set-rating(i + 1); }
                         Text {
@@ -408,11 +408,11 @@ export component FeedbackDialog inherits Rectangle {
                     }
                 }
                 TextField {
-                    placeholder: "Eklemek istediklerin (isteğe bağlı)";
+                    placeholder: @tr("Eklemek istediklerin (isteğe bağlı)");
                     text <=> FeedbackState.text;
                 }
                 if FeedbackState.offline: Text {
-                    text: "Çevrimdışısın. Bağlantı gelince geri bildirim gönderebilirsin.";
+                    text: @tr("Çevrimdışısın. Bağlantı gelince geri bildirim gönderebilirsin.");
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -421,15 +421,15 @@ export component FeedbackDialog inherits Rectangle {
                     spacing: Theme.sp-8;
                     alignment: end;
                     if FeedbackState.prompt: PillButton {
-                        text: "Bir daha sorma";
+                        text: @tr("Bir daha sorma");
                         clicked => { FeedbackState.never(); }
                     }
                     PillButton {
-                        text: FeedbackState.prompt ? "Daha sonra" : "Vazgeç";
+                        text: FeedbackState.prompt ? @tr("Daha sonra") : @tr("Vazgeç");
                         clicked => { FeedbackState.prompt ? FeedbackState.later() : FeedbackState.cancel(); }
                     }
                     PillButton {
-                        text: FeedbackState.sending ? "Gönderiliyor…" : "Gönder";
+                        text: FeedbackState.sending ? @tr("Gönderiliyor…") : @tr("Gönder");
                         primary: true;
                         enabled: FeedbackState.can-send(FeedbackState.rating, FeedbackState.offline, FeedbackState.sending);
                         clicked => { FeedbackState.submit(); }

@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use flowy_app::i18n::{t, tf};
 use flowy_app::window::{
     HOTKEY_MODIFIERS, HOTKEYS, HotkeyAction, NavDirection, hotkey_for_id, nav_from_appcommand,
     nav_from_xbutton,
@@ -205,7 +206,7 @@ impl Shell {
                 // SAFETY: geçerli HWND, sabit kimlik ve tuş.
                 match unsafe { RegisterHotKey(Some(self.hwnd), hk.id, mods, hk.vk) } {
                     Ok(()) => self.registered[i] = true,
-                    Err(_) => failed.push(hk.label),
+                    Err(_) => failed.push(t(hk.label)),
                 }
             } else if !enabled && self.registered[i] {
                 // SAFETY: bu pencereye kaydettiğimiz kimlik.
@@ -214,9 +215,9 @@ impl Shell {
             }
         }
         if !failed.is_empty() && !HOTKEY_REPORTED.swap(true, Ordering::Relaxed) {
-            let msg = format!(
-                "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {}",
-                failed.join(", ")
+            let msg = tf(
+                "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}",
+                &[("keys", &failed.join(", "))],
             );
             warn(&msg);
             flowy_app::bridge::post(move |sh| sh.show_toast(&msg));
@@ -401,8 +402,8 @@ fn first_time_notice() {
     with_integration(|i| {
         if let Some(shell) = &i.shell {
             shell.balloon(
-                "Flowy arka planda çalışıyor",
-                "Pencere tepsiye küçültüldü. Geri açmak için simgeye tıkla; kapatmak için sağ tıklayıp Çıkış'ı seç.",
+                t("Flowy arka planda çalışıyor"),
+                t("Pencere tepsiye küçültüldü. Geri açmak için simgeye tıkla; kapatmak için sağ tıklayıp Çıkış'ı seç."),
             );
         }
         if let Some(tx) = &i.persist {
@@ -513,13 +514,20 @@ fn show_menu(hwnd: HWND) {
             } else {
                 MF_STRING | MF_GRAYED
             };
-            let toggle = if playing { w!("Duraklat") } else { w!("Oynat") };
-            let _ = AppendMenuW(menu, gray, ID_TOGGLE, toggle);
-            let _ = AppendMenuW(menu, gray, ID_NEXT, w!("Sonraki"));
-            let _ = AppendMenuW(menu, gray, ID_PREV, w!("Önceki"));
+            let append = |flags, id, label: &str| {
+                let wide: Vec<u16> = label.encode_utf16().chain([0]).collect();
+                let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
+            };
+            append(
+                gray,
+                ID_TOGGLE,
+                if playing { t("Duraklat") } else { t("Oynat") },
+            );
+            append(gray, ID_NEXT, t("Sonraki"));
+            append(gray, ID_PREV, t("Önceki"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, ID_SHOW, w!("Flowy'yi göster"));
-            let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Çıkış"));
+            append(MF_STRING, ID_SHOW, t("Flowy'yi göster"));
+            append(MF_STRING, ID_QUIT, t("Çıkış"));
             let mut at = POINT::default();
             let _ = GetCursorPos(&mut at);
             // Menünün dışına tıklayınca kapanması için pencere öne alınmalı.

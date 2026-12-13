@@ -3,6 +3,7 @@
 //! Store'da kayıtlı albüm/sanatçı yok: "Sanatçılar" ve "Albümler" filtreleri sabitlenen
 //! albüm/sanatçılarla beğenilen şarkılardan türetilen sanatçı ve albümleri gösterir.
 
+use crate::i18n::{t, tf, tn};
 use std::collections::{HashMap, HashSet};
 
 use flowy_plugin_api::{Track, best_thumbnail};
@@ -106,8 +107,8 @@ pub fn liked_card(count: usize) -> CardItem {
     card(
         "liked",
         LIKED_ROUTE.into(),
-        "Beğenilen şarkılar".into(),
-        format!("{count} şarkı"),
+        t("Beğenilen şarkılar").into(),
+        tn("{n} şarkı", count),
         false,
         String::new(),
     )
@@ -115,9 +116,9 @@ pub fn liked_card(count: usize) -> CardItem {
 
 pub fn local_card(p: &LocalPlaylist, pinned: bool, cover: &str) -> CardItem {
     let sub = if pinned {
-        format!("Sabitlendi · {} şarkı", p.track_count)
+        tn("Sabitlendi · {n} şarkı", p.track_count as usize)
     } else {
-        format!("{} şarkı", p.track_count)
+        tn("{n} şarkı", p.track_count as usize)
     };
     let mut c = card(
         "local",
@@ -136,7 +137,7 @@ fn folder_card(f: &Folder, n: usize) -> CardItem {
         "folder",
         f.id.to_string(),
         f.name.clone(),
-        format!("Klasör · {n} liste"),
+        tn("Klasör · {n} liste", n),
         false,
         String::new(),
     )
@@ -208,8 +209,8 @@ fn pinned_cards(inp: &LibraryInput, kind: PinKind) -> Vec<CardItem> {
                 kind_s,
                 id.clone(),
                 meta.map(|m| m.title.clone()).unwrap_or_else(|| id.clone()),
-                meta.map(|m| format!("Sabitlendi · {}", m.subtitle))
-                    .unwrap_or_else(|| "Sabitlendi".into()),
+                meta.map(|m| tf("Sabitlendi · {subtitle}", &[("subtitle", &m.subtitle)]))
+                    .unwrap_or_else(|| t("Sabitlendi").into()),
                 round,
                 meta.map(|m| m.art_url.clone()).unwrap_or_default(),
             );
@@ -284,7 +285,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
                     "artist",
                     id,
                     name,
-                    "Beğendiğin şarkılardan".into(),
+                    t("Beğendiğin şarkılardan").into(),
                     true,
                     String::new(),
                 )

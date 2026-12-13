@@ -5,6 +5,7 @@
 //! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından çağrılır;
 //! `on_core_event` yolunda asla.
 
+use crate::i18n::t;
 use std::collections::{BTreeSet, HashSet};
 use std::time::Instant;
 
@@ -258,7 +259,7 @@ impl PagesCtl {
                     title: target.title,
                     tracks,
                 });
-                toast("İndirme başladı");
+                toast(t("İndirme başladı"));
             }
             ButtonClick::Resume | ButtonClick::Retry => {
                 for t in &tracks {
@@ -282,10 +283,16 @@ impl PagesCtl {
                     };
                 let mut entries = Vec::new();
                 if vm.state == downloads::ButtonState::Active {
-                    entries.push(e("Duraklat", DL_PAUSE, "pause", 0, false));
-                    entries.push(e("İptal", DL_CANCEL, "x", 0, false));
+                    entries.push(e(t("Duraklat"), DL_PAUSE, "pause", 0, false));
+                    entries.push(e(t("İptal"), DL_CANCEL, "x", 0, false));
                 }
-                entries.push(e("İndirilenlerden kaldır", DL_REMOVE, "trash-2", 1, true));
+                entries.push(e(
+                    t("İndirilenlerden kaldır"),
+                    DL_REMOVE,
+                    "trash-2",
+                    1,
+                    true,
+                ));
                 let title = target.title.clone();
                 self.open_menu(MenuCtx::Download { target, tracks }, title, entries, x, y);
             }
@@ -328,7 +335,7 @@ impl PagesCtl {
                                 }
                             }
                         }
-                        toast("İndirilenlerden kaldırıldı");
+                        toast(t("İndirilenlerden kaldırıldı"));
                     });
                 });
             }
@@ -522,7 +529,7 @@ impl PagesCtl {
             (LibKind::Track, Some(t)) => self.send(AppCommand::RemoveDownload(t)),
             _ => {}
         }
-        toast("İndirilenlerden kaldırıldı");
+        toast(t("İndirilenlerden kaldırıldı"));
     }
 
     /// "Tümünü duraklat / sürdür".
@@ -575,7 +582,7 @@ impl PagesCtl {
             .downloads_dir()
             .is_some_and(|d| crate::window::open_folder(&d));
         if !opened {
-            toast("İndirme klasörü açılamadı");
+            toast(t("İndirme klasörü açılamadı"));
         }
     }
 
@@ -591,7 +598,7 @@ impl PagesCtl {
                 if any {
                     p.open_delete_downloads_dialog();
                 } else {
-                    toast("Silinecek indirme yok");
+                    toast(t("Silinecek indirme yok"));
                 }
             });
         });
@@ -600,8 +607,8 @@ impl PagesCtl {
     fn open_delete_downloads_dialog(&mut self) {
         self.open_dialog(
             DialogCtx::DeleteDownloads,
-            "İndirilenleri sil",
-            "Bütün indirilen şarkılar ve koleksiyonlar bu bilgisayardan silinir. Kütüphanen ve listelerin silinmez.",
+            t("İndirilenleri sil"),
+            t("Bütün indirilen şarkılar ve koleksiyonlar bu bilgisayardan silinir. Kütüphanen ve listelerin silinmez."),
             false,
             "",
             "Sil",
@@ -612,7 +619,7 @@ impl PagesCtl {
     /// Tüm indirmeleri kaldırır: koleksiyonlar (şarkılarıyla) ve tek başına kalanlar.
     pub(super) fn delete_all_downloads(&self) {
         let Some(h) = self.handle.clone() else {
-            toast("Oynatıcı henüz hazır değil");
+            toast(t("Oynatıcı henüz hazır değil"));
             return;
         };
         // Silme komutları çekirdeğe gider: çalışan indirme durur, dosyalar ve kapaklar temizlenir.
@@ -626,7 +633,7 @@ impl PagesCtl {
             for r in st.downloads_list().unwrap_or_default() {
                 h.send(AppCommand::RemoveDownload(r.track));
             }
-            toast("İndirilenler siliniyor");
+            toast(t("İndirilenler siliniyor"));
         });
     }
 }

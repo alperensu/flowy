@@ -83,7 +83,7 @@ export component SearchPage inherits Rectangle {
         spacing: Theme.sp-16;
 
         PageTitle {
-            text: "Ara";
+            text: @tr("Ara");
         }
 
         HorizontalLayout {
@@ -91,7 +91,7 @@ export component SearchPage inherits Rectangle {
             field := TextField {
                 max-width: 640px;
                 icon: @image-url("../icons/search.svg");
-                placeholder: "Şarkı, sanatçı, albüm ya da liste ara";
+                placeholder: @tr("Şarkı, sanatçı, albüm ya da liste ara");
                 text <=> SearchState.text;
                 edited(t) => { SearchState.edited(t); }
                 accepted(t) => { SearchState.submit(t); }
@@ -125,11 +125,11 @@ export component SearchPage inherits Rectangle {
             vertical-stretch: 1;
             if SearchState.recent.length > 0: HorizontalLayout {
                 SectionTitle {
-                    text: "Son aramalar";
+                    text: @tr("Son aramalar");
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Chip {
-                    text: "Temizle";
+                    text: @tr("Temizle");
                     clicked => { SearchState.clear-recent(); }
                 }
             }
@@ -155,8 +155,8 @@ export component SearchPage inherits Rectangle {
                 icon: @image-url("../brand/flowy-mark-small.svg");
                 brand: true;
                 top: true;
-                title: "Ne dinlemek istersin?";
-                body: "Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.";
+                title: @tr("Ne dinlemek istersin?");
+                body: @tr("Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.");
             }
         }
 
@@ -165,7 +165,7 @@ export component SearchPage inherits Rectangle {
             alignment: start;
             padding-top: Theme.sp-16;
             Text {
-                text: "Aranıyor…";
+                text: @tr("Aranıyor…");
                 font-size: Theme.fs-13;
                 color: Theme.text-2;
             }
@@ -174,9 +174,9 @@ export component SearchPage inherits Rectangle {
         if !root.typing && (SearchState.status == 3 || SearchState.status == 4): EmptyState {
             vertical-stretch: 1;
             icon: SearchState.status == 4 ? @image-url("../icons/wifi-off.svg") : @image-url("../icons/search-x.svg");
-            title: SearchState.status == 4 ? "Arama yapılamadı" : "Sonuç bulunamadı";
-            body: SearchState.status == 4 ? "Bağlantını kontrol edip yeniden dene." : "Farklı bir yazım ya da daha kısa bir sorgu dene.";
-            action: SearchState.status == 4 ? "Yeniden dene" : "";
+            title: SearchState.status == 4 ? @tr("Arama yapılamadı") : @tr("Sonuç bulunamadı");
+            body: SearchState.status == 4 ? @tr("Bağlantını kontrol edip yeniden dene.") : @tr("Farklı bir yazım ya da daha kısa bir sorgu dene.");
+            action: SearchState.status == 4 ? @tr("Yeniden dene") : "";
             act => { SearchState.submit(SearchState.result-query); }
         }
 
@@ -203,22 +203,22 @@ export component SearchPage inherits Rectangle {
                 spacing: Theme.sp-8;
                 alignment: start;
                 t0 := Chip {
-                    text: "Şarkılar " + SearchState.tab-counts[0];
+                    text: @tr("Şarkılar ") + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
                     clicked => { SearchState.tab = 0; }
                 }
                 t1 := Chip {
-                    text: "Sanatçılar " + SearchState.tab-counts[1];
+                    text: @tr("Sanatçılar ") + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
                     clicked => { SearchState.tab = 1; }
                 }
                 t2 := Chip {
-                    text: "Albümler " + SearchState.tab-counts[2];
+                    text: @tr("Albümler ") + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
                     clicked => { SearchState.tab = 2; }
                 }
                 t3 := Chip {
-                    text: "Listeler " + SearchState.tab-counts[3];
+                    text: @tr("Listeler ") + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
                     clicked => { SearchState.tab = 3; }
                 }
@@ -251,20 +251,20 @@ export component SearchPage inherits Rectangle {
                         padding-bottom: Theme.sp-24;
                         spacing: Theme.sp-12;
                         if SearchState.more-status == 2: Text {
-                            text: "Daha fazla şarkı aranıyor…";
+                            text: @tr("Daha fazla şarkı aranıyor…");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             vertical-alignment: center;
                         }
                         if SearchState.more-status == 3: Text {
-                            text: "Daha fazla sonuç alınamadı.";
+                            text: @tr("Daha fazla sonuç alınamadı.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             vertical-alignment: center;
                         }
                         if SearchState.more-status == 1 || SearchState.more-status == 3: PillButton {
                             width: self.min-width;
-                            text: SearchState.more-status == 3 ? "Yeniden dene" : "Daha fazla göster";
+                            text: SearchState.more-status == 3 ? @tr("Yeniden dene") : @tr("Daha fazla göster");
                             clicked => { SearchState.more(); }
                         }
                     }
@@ -285,8 +285,8 @@ export component SearchPage inherits Rectangle {
             if SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../icons/search-x.svg");
-                title: "Bu sekmede sonuç yok";
-                body: "Diğer sekmelere göz at.";
+                title: @tr("Bu sekmede sonuç yok");
+                body: @tr("Diğer sekmelere göz at.");
             }
         }
     }

@@ -16,7 +16,7 @@ component ChordStrip inherits Rectangle {
     height: root.large ? 120px : 96px;
     clip: true;
     accessible-role: text;
-    accessible-label: NowState.chord-name == "" ? "Akor yok" : "Şimdi " + NowState.chord-name + (NowState.chord-index + 1 < NowState.chord-strip.length ? ", sıradaki " + NowState.chord-strip[NowState.chord-index + 1] : "");
+    accessible-label: NowState.chord-name == "" ? @tr("Akor yok") : @tr("Şimdi ") + NowState.chord-name + (NowState.chord-index + 1 < NowState.chord-strip.length ? @tr(", sıradaki ") + NowState.chord-strip[NowState.chord-index + 1] : "");
 
     Rectangle {
         x: root.width * 0.12 - root.idx * root.slot;
@@ -103,7 +103,7 @@ component FretDiagram inherits Rectangle {
         x: 0px;
         y: root.y0 + 5 * root.rh + 6px;
         width: root.width;
-        text: root.base + ". perdeden";
+        text: @tr("{0}. perdeden", root.base);
         font-size: Theme.fs-12;
         color: Theme.text-2;
         horizontal-alignment: center;
@@ -234,33 +234,33 @@ export component ChordsView inherits Rectangle {
     in property <bool> large;
 
     if NowState.chords-state == 1: Notice {
-        text: "Akorlar çıkarılıyor…";
+        text: @tr("Akorlar çıkarılıyor…");
         progress: NowState.chords-progress;
-        hint: "Şarkı çalmaya devam eder; sonuç hazır olunca burada akar.";
+        hint: @tr("Şarkı çalmaya devam eder; sonuç hazır olunca burada akar.");
     }
     if NowState.chords-state == 3: Notice {
-        text: "Akorlar için şarkının önbellekte olması gerekiyor";
-        hint: "Akorlar şarkının kendi sesinden çıkarılır; ses ikinci kez indirilmez. Şarkı önbelleğe girince ya da indirilince tekrar dene.";
-        action: "Tekrar dene";
+        text: @tr("Akorlar için şarkının önbellekte olması gerekiyor");
+        hint: @tr("Akorlar şarkının kendi sesinden çıkarılır; ses ikinci kez indirilmez. Şarkı önbelleğe girince ya da indirilince tekrar dene.");
+        action: @tr("Tekrar dene");
         activate => { NowState.retry-chords(); }
     }
     if NowState.chords-state == 4: Notice {
-        text: "Bu şarkının akorları çıkarılamadı";
-        action: "Tekrar dene";
+        text: @tr("Bu şarkının akorları çıkarılamadı");
+        action: @tr("Tekrar dene");
         activate => { NowState.retry-chords(); }
     }
     if NowState.chords-state == 5: Notice {
-        text: "Pil tasarrufu ön ayarında akor analizi yapılmaz";
-        hint: "Ayarlar > Görünüm'den başka bir hazır ayar seçince akorlar çıkarılır.";
-        action: "Tekrar dene";
+        text: @tr("Pil tasarrufu ön ayarında akor analizi yapılmaz");
+        hint: @tr("Ayarlar > Görünüm'den başka bir hazır ayar seçince akorlar çıkarılır.");
+        action: @tr("Tekrar dene");
         activate => { NowState.retry-chords(); }
     }
     if NowState.chords-state == 6: Notice {
-        text: "Oyun modunda akor analizi yapılmaz";
-        hint: "Oyundan çıkınca ya da Flowy'ye dönünce akorlar çıkarılır.";
+        text: @tr("Oyun modunda akor analizi yapılmaz");
+        hint: @tr("Oyundan çıkınca ya da Flowy'ye dönünce akorlar çıkarılır.");
     }
     if NowState.chords-state == 0: Notice {
-        text: "Çalan şarkı yok";
+        text: @tr("Çalan şarkı yok");
     }
 
     if NowState.chords-state == 2: AutoFlickable {
@@ -283,7 +283,7 @@ export component ChordsView inherits Rectangle {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Otomatik algılandı — hatalı olabilir";
+                    text: @tr("Otomatik algılandı — hatalı olabilir");
                     font-size: Theme.fs-12;
                     color: Theme.text-3;
                     horizontal-alignment: center;
@@ -293,7 +293,7 @@ export component ChordsView inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: Theme.sp-8;
-                for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
+                for p[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Chip {
                     text: p;
                     selected: NowState.chord-instrument == i;
                     clicked => { NowState.set-instrument(i); }
@@ -336,7 +336,7 @@ export component ChordsView inherits Rectangle {
                     if NowState.chord-has-diagram && NowState.chord-instrument == 2: PianoDiagram { }
                     if NowState.chord-has-diagram && root.width >= 340px: Rectangle { width: 48px; }
                     if !NowState.chord-has-diagram: Text {
-                        text: "Bu bölümde akor yok";
+                        text: @tr("Bu bölümde akor yok");
                         font-size: Theme.fs-15;
                         color: Theme.text-2;
                         vertical-alignment: center;
@@ -349,14 +349,14 @@ export component ChordsView inherits Rectangle {
                 alignment: center;
                 spacing: Theme.sp-8;
                 Text {
-                    text: "Transpoze";
+                    text: @tr("Transpoze");
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
                 StepButton {
                     text: "−";
-                    accessible-label: "Yarım ses aşağı";
+                    accessible-label: @tr("Yarım ses aşağı");
                     clicked => { NowState.adjust-transpose(-1); }
                 }
                 Text {
@@ -370,7 +370,7 @@ export component ChordsView inherits Rectangle {
                 }
                 StepButton {
                     text: "+";
-                    accessible-label: "Yarım ses yukarı";
+                    accessible-label: @tr("Yarım ses yukarı");
                     clicked => { NowState.adjust-transpose(1); }
                 }
             }
@@ -380,14 +380,14 @@ export component ChordsView inherits Rectangle {
                 alignment: center;
                 spacing: Theme.sp-4;
                 Text {
-                    text: "Kapo";
+                    text: @tr("Kapo");
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
                 for c in [0, 1, 2, 3, 4, 5, 6, 7]: Chip {
-                    text: c == 0 ? "Yok" : "" + c;
-                    accessible-label: c == 0 ? "Kapo yok" : "Kapo " + c + ". perde";
+                    text: c == 0 ? @tr("Yok") : "" + c;
+                    accessible-label: c == 0 ? @tr("Kapo yok") : @tr("Kapo {0}. perde", c);
                     selected: NowState.chord-capo == c;
                     clicked => { NowState.set-capo(c); }
                 }
@@ -396,19 +396,19 @@ export component ChordsView inherits Rectangle {
                 alignment: center;
                 spacing: Theme.sp-8;
                 Text {
-                    text: "Kapo";
+                    text: @tr("Kapo");
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
                 StepButton {
                     text: "−";
-                    accessible-label: "Kapoyu bir perde aşağı";
+                    accessible-label: @tr("Kapoyu bir perde aşağı");
                     enabled: NowState.chord-capo > 0;
                     clicked => { NowState.set-capo(NowState.chord-capo - 1); }
                 }
                 Text {
-                    text: NowState.chord-capo == 0 ? "Yok" : "" + NowState.chord-capo;
+                    text: NowState.chord-capo == 0 ? @tr("Yok") : "" + NowState.chord-capo;
                     font-size: Theme.fs-15;
                     font-weight: 600;
                     color: Theme.text;
@@ -418,7 +418,7 @@ export component ChordsView inherits Rectangle {
                 }
                 StepButton {
                     text: "+";
-                    accessible-label: "Kapoyu bir perde yukarı";
+                    accessible-label: @tr("Kapoyu bir perde yukarı");
                     enabled: NowState.chord-capo < 7;
                     clicked => { NowState.set-capo(NowState.chord-capo + 1); }
                 }

@@ -166,11 +166,11 @@ export component DropLine inherits Rectangle {
 
 // İmleci izleyen hayalet: kapak, başlık, adet ve hedefe göre ne olacağı.
 export component DragGhost inherits Rectangle {
-    property <string> hint: Drag.target == "playlist" ? "Listeye ekle: " + Drag.target-name
-        : Drag.target == "liked" ? "Beğenilenlere ekle"
-        : Drag.target == "queue" ? "Sıradakilerin sonuna ekle"
-        : Drag.target == "player" ? "Sıradaki olarak çal"
-        : Drag.target == "gap" ? "Buraya taşı" : "";
+    property <string> hint: Drag.target == "playlist" ? @tr("Listeye ekle: ") + Drag.target-name
+        : Drag.target == "liked" ? @tr("Beğenilenlere ekle")
+        : Drag.target == "queue" ? @tr("Sıradakilerin sonuna ekle")
+        : Drag.target == "player" ? @tr("Sıradaki olarak çal")
+        : Drag.target == "gap" ? @tr("Buraya taşı") : "";
     property <bool> shown: Drag.active;
     width: 260px;
     height: Drag.target != "" ? 66px : 48px;

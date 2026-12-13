@@ -7,6 +7,7 @@ use flowy_core::{QueueSource, SleepTimer};
 use flowy_store::Store;
 use slint::ComponentHandle;
 
+use crate::i18n::{t, tf};
 use crate::prefs::{
     ImageCacheSize, PerfSettings, Preset, accent_fixed, accent_index, text_scale_index,
     volume_step_index,
@@ -27,9 +28,9 @@ pub fn crossfade_ms(seconds: f32) -> u32 {
 
 pub fn crossfade_label(ms: u32) -> String {
     if ms == 0 {
-        "Kapalı".into()
+        t("Kapalı").into()
     } else {
-        format!("{} sn", ms / 1000)
+        tf("{n} sn", &[("n", &(ms / 1000))])
     }
 }
 

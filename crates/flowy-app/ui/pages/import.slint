@@ -219,7 +219,7 @@ component CandRow inherits Rectangle {
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.checkbox;
     accessible-checked: root.selected;
-    accessible-label: root.cand.title + ", " + root.cand.artist + ", " + (root.selected ? "Seçildi" : "Seçilmedi");
+    accessible-label: root.cand.title + ", " + root.cand.artist + ", " + (root.selected ? @tr("Seçildi") : @tr("Seçilmedi"));
     accessible-action-default => { root.pick(); }
 
     ta := TouchArea {
@@ -255,7 +255,7 @@ component CandRow inherits Rectangle {
             IconButton {
                 icon: root.previewing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
                 icon-size: 16px;
-                label: (root.previewing ? "Önizlemeyi durdur: " : "Önizle: ") + root.cand.title;
+                label: (root.previewing ? @tr("Önizlemeyi durdur: ") : @tr("Önizle: ")) + root.cand.title;
                 clicked => { root.preview(); }
             }
         }
@@ -274,7 +274,7 @@ component NoneRow inherits Rectangle {
     background: root.selected ? #ffffff12 : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: AccessibleRole.radio-button;
     accessible-checked: root.selected;
-    accessible-label: "Hiçbiri";
+    accessible-label: @tr("Hiçbiri");
     accessible-action-default => { root.pick(); }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -288,7 +288,7 @@ component NoneRow inherits Rectangle {
             Radio { on: root.selected; }
         }
         Text {
-            text: "Hiçbiri";
+            text: @tr("Hiçbiri");
             font-size: Theme.fs-13;
             font-weight: root.selected ? 600 : 400;
             color: root.selected ? Theme.text : Theme.text-2;
@@ -296,7 +296,7 @@ component NoneRow inherits Rectangle {
         }
         Text {
             horizontal-stretch: 1;
-            text: "bu şarkı listeye eklenmez";
+            text: @tr("bu şarkı listeye eklenmez");
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
@@ -327,7 +327,7 @@ component UncertainCard inherits Rectangle {
             padding-bottom: Theme.sp-4;
             spacing: Theme.sp-8;
             Text {
-                text: "Kaynakta";
+                text: @tr("Kaynakta");
                 font-size: Theme.fs-12;
                 font-weight: 600;
                 color: Theme.text-3;
@@ -415,7 +415,7 @@ component MatchedRow inherits Rectangle {
             IconButton {
                 icon: root.previewing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
                 icon-size: 16px;
-                label: (root.previewing ? "Önizlemeyi durdur: " : "Önizle: ") + root.c.title;
+                label: (root.previewing ? @tr("Önizlemeyi durdur: ") : @tr("Önizle: ")) + root.c.title;
                 clicked => { ImportState.preview(root.item.index, 0); }
             }
         }
@@ -564,7 +564,7 @@ export component ImportDialog inherits Rectangle {
             y: (root.height - self.height) / 2;
             background: Theme.transparency ? @linear-gradient(180deg, #25262df2 0%, #1b1c22f5 100%) : #1c1d23fa;
             accessible-role: AccessibleRole.groupbox;
-            accessible-label: "Çalma listesi aktar";
+            accessible-label: @tr("Çalma listesi aktar");
 
             // Panelin içindeki tıklamalar karartmaya geçmesin.
             TouchArea { }
@@ -581,7 +581,7 @@ export component ImportDialog inherits Rectangle {
                     spacing: Theme.sp-12;
                     Text {
                         horizontal-stretch: 1;
-                        text: "Çalma listesi aktar";
+                        text: @tr("Çalma listesi aktar");
                         font-family: Theme.font-display;
                         font-size: Theme.fs-20;
                         font-weight: 600;
@@ -591,15 +591,15 @@ export component ImportDialog inherits Rectangle {
                     if !root.small: HorizontalLayout {
                         spacing: Theme.sp-16;
                         padding-right: Theme.sp-8;
-                        StepDot { n: 0; label: "Bağlantı"; current: ImportState.step; }
-                        StepDot { n: 1; label: "Eşleştirme"; current: ImportState.step; }
-                        StepDot { n: 2; label: "Gözden geçir"; current: ImportState.step; }
+                        StepDot { n: 0; label: @tr("Bağlantı"); current: ImportState.step; }
+                        StepDot { n: 1; label: @tr("Eşleştirme"); current: ImportState.step; }
+                        StepDot { n: 2; label: @tr("Gözden geçir"); current: ImportState.step; }
                     }
                     VerticalLayout {
                         alignment: start;
                         IconButton {
                             icon: @image-url("../icons/x.svg");
-                            label: "Kapat";
+                            label: @tr("Kapat");
                             enabled: !ImportState.creating;
                             clicked => {
                                 // Sonuçlar emek ister: önce onay.
@@ -613,7 +613,7 @@ export component ImportDialog inherits Rectangle {
                     }
                   }
                   Text {
-                      text: ImportState.step == 3 ? ImportState.created-title : ImportState.step == 2 ? ImportState.list-title : "Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı.";
+                      text: ImportState.step == 3 ? ImportState.created-title : ImportState.step == 2 ? ImportState.list-title : @tr("Spotify veya YouTube’daki herkese açık bir listeyi hesap gerekmeden Flowy’ye taşı.");
                       font-size: Theme.fs-13;
                       color: Theme.text-2;
                       overflow: elide;
@@ -635,7 +635,7 @@ export component ImportDialog inherits Rectangle {
                         field := TextField {
                             horizontal-stretch: 1;
                             icon: @image-url("../icons/list-music.svg");
-                            placeholder: "Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları";
+                            placeholder: @tr("Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları");
                             text <=> ImportState.text;
                             edited(t) => { ImportState.edited(t); }
                             accepted(t) => { ImportState.submit(); }
@@ -645,7 +645,7 @@ export component ImportDialog inherits Rectangle {
                             alignment: center;
                             ActionButton {
                                 icon: @image-url("../icons/list-plus.svg");
-                                text: "Pano’dan yapıştır";
+                                text: @tr("Pano’dan yapıştır");
                                 clicked => {
                                     field.paste-replace();
                                     ImportState.edited(field.text);
@@ -656,8 +656,8 @@ export component ImportDialog inherits Rectangle {
                     }
                     Text {
                         text: ImportState.spotify-armed
-                            ? "Pano dinleniyor. Spotify’da listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas."
-                            : "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.";
+                            ? @tr("Pano dinleniyor. Spotify’da listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas.")
+                            : @tr("Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır.");
                         font-size: Theme.fs-12;
                         color: Theme.text-3;
                         wrap: word-wrap;
@@ -672,13 +672,13 @@ export component ImportDialog inherits Rectangle {
                     if ImportState.spotify-copied || ImportState.ask-name: VerticalLayout {
                         spacing: Theme.sp-4;
                         Text {
-                            text: "Liste adı";
+                            text: @tr("Liste adı");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                         }
                         TextField {
                             icon: @image-url("../icons/pencil.svg");
-                            placeholder: "Liste adı";
+                            placeholder: @tr("Liste adı");
                             text <=> ImportState.name;
                             // Pano yolunda odak ada geçer; yapıştırma kutusundayken bağlantı alanında kalır.
                             init => {
@@ -688,7 +688,7 @@ export component ImportDialog inherits Rectangle {
                             }
                         }
                         Text {
-                            text: "Listeyi oluşturmadan önce ve sonra da değiştirebilirsin.";
+                            text: @tr("Listeyi oluşturmadan önce ve sonra da değiştirebilirsin.");
                             font-size: Theme.fs-12;
                             color: Theme.text-3;
                         }
@@ -707,7 +707,7 @@ export component ImportDialog inherits Rectangle {
                             alignment: center;
                             spacing: Theme.sp-8;
                             Text {
-                                text: "Liste okunuyor…";
+                                text: @tr("Liste okunuyor…");
                                 font-size: Theme.fs-15;
                                 color: Theme.text-2;
                             }
@@ -766,10 +766,10 @@ export component ImportDialog inherits Rectangle {
                         text: ImportState.warning;
                     }
                     if ImportState.spotify-episodes > 0: Notice {
-                        text: "\{ImportState.spotify-episodes} Spotify podcast bölümü bulundu. Eşleştirme podcast bölümlerini desteklemiyor.";
+                        text: @tr("{0} Spotify podcast bölümü bulundu. Eşleştirme podcast bölümlerini desteklemiyor.", ImportState.spotify-episodes);
                     }
                     if ImportState.spotify-copied && ImportState.has-source: Notice {
-                        text: "“Eşleştirmeye başla”ya basınca her şarkının adı Spotify’dan okunup YouTube Music’te aranır.";
+                        text: @tr("“Eşleştirmeye başla”ya basınca her şarkının adı Spotify’dan okunup YouTube Music’te aranır.");
                     }
                     if ImportState.message != "": Notice {
                         text: ImportState.message;
@@ -782,25 +782,25 @@ export component ImportDialog inherits Rectangle {
                         padding-left: Theme.sp-4;
                         padding-top: Theme.sp-8;
                         Text {
-                            text: "Bağlantıyı nereden bulurum?";
+                            text: @tr("Bağlantıyı nereden bulurum?");
                             font-size: Theme.fs-13;
                             font-weight: 600;
                             color: Theme.text;
                         }
                         Text {
-                            text: "Spotify: listeyi aç, ••• → Paylaş → Bağlantıyı kopyala. Liste herkese açık olmalı.";
+                            text: @tr("Spotify: listeyi aç, ••• → Paylaş → Bağlantıyı kopyala. Liste herkese açık olmalı.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;
                         }
                         Text {
-                            text: "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al.";
+                            text: @tr("YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;
                         }
                         Text {
-                            text: "Spotify şarkıları YouTube Music’te tek tek aranır; emin olunamayanları sen seçersin.";
+                            text: @tr("Spotify şarkıları YouTube Music’te tek tek aranır; emin olunamayanları sen seçersin.");
                             font-size: Theme.fs-12;
                             color: Theme.text-3;
                             wrap: word-wrap;
@@ -814,12 +814,12 @@ export component ImportDialog inherits Rectangle {
                         alignment: end;
                         ActionButton {
                             icon: @image-url("../icons/x.svg");
-                            text: "Vazgeç";
+                            text: @tr("Vazgeç");
                             clicked => { ImportState.close(); }
                         }
                         if ImportState.spotify-capture && !ImportState.spotify-copied && !ImportState.has-source: ActionButton {
                             icon: @image-url("../icons/list-plus.svg");
-                            text: ImportState.spotify-armed ? "Beklemeyi bırak" : "Kopyalamayı bekle";
+                            text: ImportState.spotify-armed ? @tr("Beklemeyi bırak") : @tr("Kopyalamayı bekle");
                             clicked => {
                                 if ImportState.spotify-armed {
                                     ImportState.spotify-stop();
@@ -833,7 +833,7 @@ export component ImportDialog inherits Rectangle {
                             primary: self.enabled;
                             enabled: ImportState.has-source || ImportState.retry || (ImportState.text != "" && !ImportState.inspecting);
                             icon: @image-url("../icons/import.svg");
-                            text: ImportState.retry ? "Tekrar dene" : !ImportState.has-source ? "Listeyi bul" : ImportState.src-spotify ? "Eşleştirmeye başla" : "Şarkıları al";
+                            text: ImportState.retry ? @tr("Tekrar dene") : !ImportState.has-source ? @tr("Listeyi bul") : ImportState.src-spotify ? @tr("Eşleştirmeye başla") : @tr("Şarkıları al");
                             clicked => { ImportState.submit(); }
                         }
                     }
@@ -859,7 +859,7 @@ export component ImportDialog inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: ImportState.total == 0 ? "Liste okunuyor…" : ImportState.reading ? "Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak." : ImportState.src-spotify ? "Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir." : "Şarkılar alınıyor…";
+                        text: ImportState.total == 0 ? @tr("Liste okunuyor…") : ImportState.reading ? @tr("Şarkı bilgileri Spotify’dan okunuyor; ardından YouTube Music’te aranacak.") : ImportState.src-spotify ? @tr("Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir.") : @tr("Şarkılar alınıyor…");
                         font-size: Theme.fs-13;
                         color: Theme.text-2;
                         horizontal-alignment: center;
@@ -874,7 +874,7 @@ export component ImportDialog inherits Rectangle {
                         color: Theme.text;
                         horizontal-alignment: center;
                         accessible-role: AccessibleRole.text;
-                        accessible-label: ImportState.done + " / " + ImportState.total + " şarkı";
+                        accessible-label: @tr("{0} / {n} şarkı" | "{0} / {n} şarkı" % ImportState.total, ImportState.done);
                     }
                     HorizontalLayout {
                         alignment: center;
@@ -908,7 +908,7 @@ export component ImportDialog inherits Rectangle {
                         alignment: center;
                         cancel := ActionButton {
                             icon: @image-url("../icons/x.svg");
-                            text: "İptal";
+                            text: @tr("İptal");
                             clicked => { ImportState.cancel(); }
                         }
                     }
@@ -927,7 +927,7 @@ export component ImportDialog inherits Rectangle {
                         wrap: word-wrap;
                     }
                     if ImportState.created-waiting && ImportState.spotify-armed: Notice {
-                        text: "Pano dinleniyor. Spotify’da aynı listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas.";
+                        text: @tr("Pano dinleniyor. Spotify’da aynı listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas.");
                     }
                     Rectangle { vertical-stretch: 1; }
                     HorizontalLayout {
@@ -935,14 +935,14 @@ export component ImportDialog inherits Rectangle {
                         alignment: end;
                         if ImportState.created-offer && ImportState.spotify-capture: ActionButton {
                             icon: @image-url("../icons/list-plus.svg");
-                            text: "Kalanları Spotify’dan kopyala";
+                            text: @tr("Kalanları Spotify’dan kopyala");
                             enabled: !(ImportState.created-waiting && ImportState.spotify-armed);
                             clicked => { ImportState.append-start(); }
                         }
                         ActionButton {
                             primary: !ImportState.created-offer;
                             icon: @image-url("../icons/chevron-left.svg");
-                            text: "Bitti";
+                            text: @tr("Bitti");
                             clicked => { ImportState.close(); }
                         }
                     }
@@ -961,31 +961,31 @@ export component ImportDialog inherits Rectangle {
                     HorizontalLayout {
                         spacing: Theme.sp-8;
                         Chip {
-                            text: "Eşleşti (" + ImportState.n-matched + ")";
+                            text: @tr("Eşleşti (") + ImportState.n-matched + ")";
                             selected: ImportState.tab == 0;
                             clicked => { ImportState.tab = 0; }
                         }
                         Chip {
-                            text: "Emin değilim (" + ImportState.n-uncertain + ")";
+                            text: @tr("Emin değilim (") + ImportState.n-uncertain + ")";
                             selected: ImportState.tab == 1;
                             clicked => { ImportState.tab = 1; }
                         }
                         Chip {
-                            text: "Eşleşmeyenler (" + ImportState.n-missing + ")";
+                            text: @tr("Eşleşmeyenler (") + ImportState.n-missing + ")";
                             selected: ImportState.tab == 2;
                             clicked => { ImportState.tab = 2; }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         if ImportState.tab == 2 && ImportState.n-retry > 0: ActionButton {
                             icon: @image-url("../icons/repeat.svg");
-                            text: "Tekrar dene (" + ImportState.n-retry + ")";
-                            accessible-label: "Başarısız şarkıları tekrar dene";
+                            text: @tr("Tekrar dene (") + ImportState.n-retry + ")";
+                            accessible-label: @tr("Başarısız şarkıları tekrar dene");
                             clicked => { ImportState.retry-failed(); }
                         }
                         if ImportState.tab == 1 && ImportState.n-uncertain > 0: ActionButton {
                             icon: @image-url("../icons/list-plus.svg");
-                            text: root.small ? "En iyi tahminler" : "Hepsini en iyi tahminle kabul et";
-                            accessible-label: "Hepsini en iyi tahminle kabul et";
+                            text: root.small ? @tr("En iyi tahminler") : @tr("Hepsini en iyi tahminle kabul et");
+                            accessible-label: @tr("Hepsini en iyi tahminle kabul et");
                             enabled: ImportState.n-undecided > 0;
                             clicked => { ImportState.accept-all(); }
                         }
@@ -999,7 +999,7 @@ export component ImportDialog inherits Rectangle {
                     }
 
                     if ImportState.tab == 1 && ImportState.n-uncertain > 0: Text {
-                        text: "Her şarkı için istediğin kadar sürüm seçebilirsin; ▶ ile önizle. Hiçbir sürüm seçmediğin şarkılar eklenmez.";
+                        text: @tr("Her şarkı için istediğin kadar sürüm seçebilirsin; ▶ ile önizle. Hiçbir sürüm seçmediğin şarkılar eklenmez.");
                         font-size: Theme.fs-12;
                         color: Theme.text-3;
                         wrap: word-wrap;
@@ -1020,7 +1020,7 @@ export component ImportDialog inherits Rectangle {
                                 spacing: Theme.sp-12;
                                 Text {
                                     width: root.small ? self.preferred-width : root.col1;
-                                    text: "Flowy’de çalacak";
+                                    text: @tr("Flowy’de çalacak");
                                     font-size: Theme.fs-12;
                                     font-weight: 600;
                                     color: Theme.text-3;
@@ -1028,7 +1028,7 @@ export component ImportDialog inherits Rectangle {
                                 }
                                 if !root.small: Text {
                                     horizontal-stretch: 1;
-                                    text: "Kaynaktaki şarkı";
+                                    text: @tr("Kaynaktaki şarkı");
                                     font-size: Theme.fs-12;
                                     font-weight: 600;
                                     color: Theme.text-3;
@@ -1065,7 +1065,7 @@ export component ImportDialog inherits Rectangle {
                             for r in ImportState.missing: MissingRow { item: r; }
                         }
                         if (ImportState.tab == 0 && ImportState.n-matched == 0) || (ImportState.tab == 1 && ImportState.n-uncertain == 0) || (ImportState.tab == 2 && ImportState.n-missing == 0): Text {
-                            text: ImportState.tab == 0 ? "Kesin eşleşen şarkı yok." : ImportState.tab == 1 ? "Emin olunamayan şarkı yok." : "Eşleşmeyen şarkı yok.";
+                            text: ImportState.tab == 0 ? @tr("Kesin eşleşen şarkı yok.") : ImportState.tab == 1 ? @tr("Emin olunamayan şarkı yok.") : @tr("Eşleşmeyen şarkı yok.");
                             font-size: Theme.fs-13;
                             color: Theme.text-3;
                             horizontal-alignment: center;
@@ -1077,7 +1077,7 @@ export component ImportDialog inherits Rectangle {
                         spacing: Theme.sp-8;
                         if ImportState.appending: Text {
                             horizontal-stretch: 1;
-                            text: "Seçtiklerin “" + ImportState.created-title + "” listesine eklenir; zaten olanlar atlanır.";
+                            text: @tr("Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır.", ImportState.created-title);
                             font-size: Theme.fs-12;
                             color: Theme.text-2;
                             vertical-alignment: center;
@@ -1086,7 +1086,7 @@ export component ImportDialog inherits Rectangle {
                         if !ImportState.appending: name := TextField {
                             horizontal-stretch: 1;
                             icon: @image-url("../icons/pencil.svg");
-                            placeholder: "Liste adı";
+                            placeholder: @tr("Liste adı");
                             text <=> ImportState.name;
                             accepted(t) => { ImportState.create(t); }
                         }
@@ -1094,8 +1094,8 @@ export component ImportDialog inherits Rectangle {
                             alignment: center;
                             ActionButton {
                                 icon: @image-url("../icons/chevron-left.svg");
-                                text: root.small ? "" : "Başa dön";
-                                accessible-label: "Başa dön";
+                                text: root.small ? "" : @tr("Başa dön");
+                                accessible-label: @tr("Başa dön");
                                 enabled: !ImportState.creating;
                                 clicked => { ImportState.restart(); }
                             }
@@ -1105,7 +1105,7 @@ export component ImportDialog inherits Rectangle {
                             ActionButton {
                                 primary: self.enabled;
                                 icon: @image-url("../icons/plus.svg");
-                                text: ImportState.creating ? (ImportState.appending ? "Ekleniyor…" : "Oluşturuluyor…") : (ImportState.appending ? "Listeye ekle" : "Listeyi oluştur");
+                                text: ImportState.creating ? (ImportState.appending ? @tr("Ekleniyor…") : @tr("Oluşturuluyor…")) : (ImportState.appending ? @tr("Listeye ekle") : @tr("Listeyi oluştur"));
                                 enabled: ImportState.n-final > 0 && !ImportState.creating;
                                 clicked => { ImportState.create(ImportState.name); }
                             }
@@ -1135,19 +1135,19 @@ export component ImportDialog inherits Rectangle {
                     border-width: 1px;
                     border-color: #ffffff1f;
                     accessible-role: AccessibleRole.groupbox;
-                    accessible-label: "Eşleştirme sonuçları silinsin mi?";
+                    accessible-label: @tr("Eşleştirme sonuçları silinsin mi?");
                     confirm-col := VerticalLayout {
                         padding: Theme.sp-24;
                         spacing: Theme.sp-12;
                         Text {
-                            text: "Eşleştirme sonuçları silinsin mi?";
+                            text: @tr("Eşleştirme sonuçları silinsin mi?");
                             font-size: Theme.fs-15;
                             font-weight: 600;
                             color: Theme.text;
                             wrap: word-wrap;
                         }
                         Text {
-                            text: "Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.";
+                            text: @tr("Pencere kapanınca seçimlerin kaybolur; listeyi oluşturmadan çıkılır.");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             wrap: word-wrap;
@@ -1157,7 +1157,7 @@ export component ImportDialog inherits Rectangle {
                             spacing: Theme.sp-8;
                             ActionButton {
                                 icon: @image-url("../icons/chevron-left.svg");
-                                text: "Vazgeç";
+                                text: @tr("Vazgeç");
                                 clicked => {
                                     ImportState.confirm-close = false;
                                     keys.focus();
@@ -1166,7 +1166,7 @@ export component ImportDialog inherits Rectangle {
                             ActionButton {
                                 primary: true;
                                 icon: @image-url("../icons/trash-2.svg");
-                                text: "Sil ve kapat";
+                                text: @tr("Sil ve kapat");
                                 clicked => { ImportState.close(); }
                             }
                         }

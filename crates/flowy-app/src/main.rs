@@ -6,6 +6,7 @@ mod perf_probe;
 #[cfg(windows)]
 mod system;
 
+use flowy_app::i18n::t;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -189,7 +190,7 @@ fn wire_restart(ui: &AppWindow, store: Store, store_tx: Sender<StoreJob>) {
             Ok(()) => flowy_app::pages::controller::restart_app(),
             Err(msg) => {
                 warn(format!("yeniden başlatma iptal edildi: {msg}"));
-                with_shell(|sh| sh.show_toast(msg));
+                with_shell(|sh| sh.show_toast(t(msg)));
             }
         }
     });
@@ -445,7 +446,7 @@ fn start_core(
                 Ok(yt) => yt,
                 Err(e) => {
                     warn(format!("YouTube Music başlatılamadı: {e:#}"));
-                    post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
+                    post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
                     post_pages(|p| p.set_meta_failed());
                     return;
                 }
@@ -455,7 +456,7 @@ fn start_core(
                 Ok(m) => m,
                 Err(e) => {
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
-                    post(|sh| sh.show_toast("YouTube Music başlatılamadı"));
+                    post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
                     post_pages(|p| p.set_meta_failed());
                     return;
                 }
@@ -474,7 +475,7 @@ fn start_core(
                 Ok(v) => v,
                 Err(e) => {
                     warn(format!("ses aygıtı açılamadı: {e:#}"));
-                    post(|sh| sh.show_toast("Ses aygıtı açılamadı"));
+                    post(|sh| sh.show_toast(t("Ses aygıtı açılamadı")));
                     return;
                 }
             };
@@ -609,10 +610,10 @@ async fn demo_play(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
             start: 0,
             source: QueueSource::Search,
         }),
-        Ok(_) => post(|sh| sh.show_toast("Demo araması sonuç vermedi")),
+        Ok(_) => post(|sh| sh.show_toast(t("Demo araması sonuç vermedi"))),
         Err(e) => {
             warn(format!("demo araması başarısız: {e}"));
-            post(|sh| sh.show_toast("Demo araması başarısız"));
+            post(|sh| sh.show_toast(t("Demo araması başarısız")));
         }
     }
 }
@@ -1000,6 +1001,8 @@ fn main() {
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
     let prefs = load_ui_prefs(&store);
+    let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
+    let language_index = flowy_app::i18n::option_index(&language);
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
@@ -1036,9 +1039,36 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let tag = flowy_app::i18n::resolve(&language);
+    if let Err(e) = flowy_app::i18n::select(tag) {
+        warn(format!("arayüz dili seçilemedi ({tag}): {e}"));
+    }
+    let st = ui.global::<flowy_app::SettingsState>();
+    st.set_language(language_index);
+    let language_store = store.clone();
+    let language_ui = ui.as_weak();
+    st.on_set_language(move |index| {
+        let (Some(value), Some(ui)) = (flowy_app::i18n::option(index), language_ui.upgrade())
+        else {
+            return;
+        };
+        let st = ui.global::<flowy_app::SettingsState>();
+        if let Err(e) = language_store.set(keys::LANGUAGE, &value) {
+            warn(format!("dil ayarı kaydedilemedi: {e:#}"));
+            let previous = language_store
+                .get::<String>(keys::LANGUAGE)
+                .unwrap_or_default();
+            st.set_language(flowy_app::i18n::option_index(&previous));
+            with_shell(|shell| shell.show_toast(t("Dil ayarı kaydedilemedi.")));
+            return;
+        }
+        st.set_language(index);
+        st.set_language_restart(flowy_app::i18n::resolve(value) != flowy_app::i18n::active());
+    });
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
 
     let settings = ui.global::<Settings>();
+    settings.set_japanese_font(flowy_app::i18n::active() == "ja");
     settings.set_light_mode(light);
     // Pencere (hafif mod dışında) saydam oluşturulur: Mica/Acrylic sonradan, yeniden
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
@@ -1146,9 +1176,9 @@ fn main() {
 
     if store_error {
         with_shell(|sh| {
-            sh.show_toast(
+            sh.show_toast(t(
                 "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
-            )
+            ))
         });
     }
     if switched {
@@ -1157,7 +1187,7 @@ fn main() {
         persist(&store_tx, keys::GL_FAILED, true);
     }
     if switched || fallback_run {
-        with_shell(|sh| sh.show_toast(FALLBACK_TOAST));
+        with_shell(|sh| sh.show_toast(t(FALLBACK_TOAST)));
     }
     #[cfg(windows)]
     {

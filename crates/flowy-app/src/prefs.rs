@@ -3,6 +3,8 @@
 //! Hazır ayar ayrıca saklanmaz: kayıtlı alt ayarlardan türetilir. Bir alt ayar hazır ayarın
 //! değerinden ayrılınca seçim kendiliğinden "Özel"e geçer, geri dönünce yine eşleşir.
 
+use crate::i18n::{t, tf};
+
 /// Görsel önbellek boyutu: disk sınırı (açılışta uygulanır) ve arayüzün çözülmüş kapak
 /// önbelleği (hemen uygulanır).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -226,7 +228,10 @@ pub const PRESET_MEMORY_MB: [Option<(u32, u32)>; 4] =
 /// Kartta gösterilen bellek ipucu metni; ölçüm yoksa boş.
 pub fn preset_memory_hint(preset: Preset) -> String {
     match PRESET_MEMORY_MB[preset.index() as usize] {
-        Some((idle, playing)) => format!("Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"),
+        Some((idle, playing)) => tf(
+            "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB",
+            &[("idle", &idle), ("playing", &playing)],
+        ),
         None => String::new(),
     }
 }
@@ -350,6 +355,7 @@ const fn e(
 
 /// Arayüzdeki her ayar satırı burada bir kez geçer (`settings.slint` aynı kimlikleri kullanır).
 pub const ENTRIES: &[SettingEntry] = &[
+    e("language", 0, "Dil", "language locales sistem otomatik"),
     e("accent", 0, "Vurgu rengi", "renk tema kapak palet"),
     e("transparency", 0, "Saydamlık efektleri", "cam bulanık blur"),
     e(
@@ -689,7 +695,9 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
         .filter(|e| {
             let hay = fold(&format!(
                 "{} {} {}",
-                e.label, e.keywords, CATEGORIES[e.category]
+                t(e.label),
+                e.keywords,
+                t(CATEGORIES[e.category])
             ));
             words.iter().all(|w| hay.contains(w.as_str()))
         })

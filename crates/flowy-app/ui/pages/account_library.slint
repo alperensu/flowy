@@ -232,10 +232,10 @@ export component AccountLibraryDialog inherits Rectangle {
                 padding: Theme.sp-24;
                 spacing: Theme.sp-12;
 
-                SectionTitle { text: "Profilini aktar"; }
+                SectionTitle { text: @tr("Profilini aktar"); }
 
                 if root.ready: Text {
-                    text: "Beğenilenler Flowy'deki Beğenilenler'e eklenir, çalma listeleri aynı adla oluşturulur. Zaten olanlar atlanır.";
+                    text: @tr("Beğenilenler Flowy'deki Beğenilenler'e eklenir, çalma listeleri aynı adla oluşturulur. Zaten olanlar atlanır.");
                     font-size: Theme.fs-12;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -249,9 +249,9 @@ export component AccountLibraryDialog inherits Rectangle {
                 }
 
                 if root.liked-visible: AccountCheck {
-                    title: "Beğenilenler";
-                    detail: AccountLibraryState.liked-count + " şarkı";
-                    label: "Beğenilenleri aktar, " + AccountLibraryState.liked-count + " şarkı";
+                    title: @tr("Beğenilenler");
+                    detail: @tr("{n} şarkı" | "{n} şarkı" % AccountLibraryState.liked-count);
+                    label: @tr("Beğenilenleri aktar, {n} şarkı" | "Beğenilenleri aktar, {n} şarkı" % AccountLibraryState.liked-count);
                     checked: AccountLibraryState.liked-checked;
                     enabled: root.idle;
                     fill: #ffffff08;
@@ -260,7 +260,7 @@ export component AccountLibraryDialog inherits Rectangle {
                 }
 
                 if AccountLibraryState.rows.length > 0: Text {
-                    text: "Çalma listeleri (" + AccountLibraryState.selected-lists + "/" + AccountLibraryState.rows.length + " seçili)";
+                    text: @tr("Çalma listeleri ({0}/{1} seçili)", AccountLibraryState.selected-lists, AccountLibraryState.rows.length);
                     font-size: Theme.fs-12;
                     font-weight: 600;
                     color: Theme.text-2;
@@ -281,7 +281,7 @@ export component AccountLibraryDialog inherits Rectangle {
                         for row[i] in AccountLibraryState.rows: AccountCheck {
                             title: row.title;
                             detail: row.detail;
-                            label: row.title + " listesini aktar";
+                            label: @tr("{0} listesini aktar", row.title);
                             checked: row.checked;
                             enabled: root.idle;
                             fill: Math.mod(i, 2) == 0 ? #ffffff08 : transparent;
@@ -295,13 +295,13 @@ export component AccountLibraryDialog inherits Rectangle {
                     alignment: end;
                     spacing: Theme.sp-8;
                     if AccountLibraryState.retry && root.idle: AccountButton {
-                        text: "Tekrar dene";
-                        label: "Hesabımdaki listeleri yeniden yükle";
+                        text: @tr("Tekrar dene");
+                        label: @tr("Hesabımdaki listeleri yeniden yükle");
                         selected: root.focus-index == 1;
                         clicked => { AccountLibraryState.reload(); }
                     }
                     footer := AccountButton {
-                        text: root.idle ? "Kapat" : root.phase == AccountLibraryPhase.cancelling ? "İptal ediliyor…" : root.can-cancel ? "İptal" : "Kaydediliyor…";
+                        text: root.idle ? @tr("Kapat") : root.phase == AccountLibraryPhase.cancelling ? @tr("İptal ediliyor…") : root.can-cancel ? @tr("İptal") : @tr("Kaydediliyor…");
                         enabled: root.idle || root.can-cancel;
                         selected: root.focus-index == 0 && self.enabled;
                         clicked => {
@@ -310,8 +310,8 @@ export component AccountLibraryDialog inherits Rectangle {
                         }
                     }
                     if root.ready: AccountButton {
-                        text: "Aktar";
-                        label: "Seçilenleri Flowy'e aktar";
+                        text: @tr("Aktar");
+                        label: @tr("Seçilenleri Flowy'e aktar");
                         primary: true;
                         enabled: root.can-import;
                         selected: root.focus-index == root.import-index && self.enabled;

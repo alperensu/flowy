@@ -93,7 +93,7 @@ export component PlayerBar inherits GlassPanel {
                 min-width: 60px;
 
                 Text {
-                    text: root.has ? AppState.now.title : "Çalan şarkı yok";
+                    text: root.has ? AppState.now.title : @tr("Çalan şarkı yok");
                     font-family: Theme.font-text;
                     font-size: Theme.fs-15;
                     font-weight: 600;
@@ -103,7 +103,7 @@ export component PlayerBar inherits GlassPanel {
 
                 ArtistLinks {
                     artists: AppState.now.artists;
-                    fallback: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
+                    fallback: root.has ? AppState.now.artist : @tr("Bir şarkı seçtiğinde burada görünür");
                     font-family: Theme.font-text;
                     font-size: Theme.fs-13;
                 }
@@ -164,7 +164,7 @@ export component PlayerBar inherits GlassPanel {
                         icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                         active: AppState.now.liked;
                         enabled: root.has;
-                        label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
+                        label: AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
                         transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
                         clicked => {
                             if !AppState.now.liked && Motion.level > 0 && !AppState.window-minimized {
@@ -190,9 +190,9 @@ export component PlayerBar inherits GlassPanel {
                 ShuffleButton {
                     mode: AppState.now.shuffle-mode;
                     enabled: root.has;
-                    tip: AppState.now.shuffle-mode == 0 ? "Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)"
-                        : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? "Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)" : "Karıştır. Tıkla: Kapat (Ctrl+S)")
-                        : "Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)";
+                    tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+                        : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+                        : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
                     clicked => { AppState.toggle-shuffle(); }
                 }
                 // Önceki/sonraki: basınca simge kendi yönüne kısa bir dürtme yapar.
@@ -203,7 +203,7 @@ export component PlayerBar inherits GlassPanel {
                     nudge: -3px * sin((self.k - floor(self.k)) * 180deg);
                     icon: @image-url("../icons/skip-back-fill.svg");
                     enabled: root.has;
-                    label: "Önceki";
+                    label: @tr("Önceki");
                     clicked => {
                         self.kicks += 1;
                         AppState.prev();
@@ -221,7 +221,7 @@ export component PlayerBar inherits GlassPanel {
                     nudge: 3px * sin((self.k - floor(self.k)) * 180deg);
                     icon: @image-url("../icons/skip-forward-fill.svg");
                     enabled: root.has;
-                    label: "Sonraki";
+                    label: @tr("Sonraki");
                     clicked => {
                         self.kicks += 1;
                         AppState.next();
@@ -232,7 +232,7 @@ export component PlayerBar inherits GlassPanel {
                     state: AppState.now.repeat;
                     badge: AppState.now.repeat == 2 ? "1" : "";
                     enabled: root.has;
-                    label: AppState.now.repeat == 0 ? "Tekrarla" : (AppState.now.repeat == 1 ? "Tek şarkıyı tekrarla" : "Tekrarı kapat");
+                    label: AppState.now.repeat == 0 ? @tr("Tekrarla") : (AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat"));
                     clicked => { AppState.cycle-repeat(); }
                 }
             }
@@ -248,7 +248,7 @@ export component PlayerBar inherits GlassPanel {
                 progress-slider := Slider {
                     value: root.progress;
                     enabled: root.has && AppState.now.duration-ms > 0;
-                    label: "Şarkı konumu";
+                    label: @tr("Şarkı konumu");
                     bubble-text: root.drag-text;
                     released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * AppState.now.duration-ms); }
                 }
@@ -271,7 +271,7 @@ export component PlayerBar inherits GlassPanel {
                 spacing: Theme.sp-4;
                 padding-right: Theme.sp-8;
                 accessible-role: AccessibleRole.text;
-                accessible-label: "Uyku zamanlayıcısı " + AppState.sleep-text;
+                accessible-label: @tr("Uyku zamanlayıcısı ") + AppState.sleep-text;
                 VerticalLayout {
                     alignment: center;
                     Image {
@@ -294,7 +294,7 @@ export component PlayerBar inherits GlassPanel {
                 icon: @image-url("../icons/mic-vocal.svg");
                 active: AppState.page == Page.now-playing;
                 enabled: root.has;
-                label: "Sözler";
+                label: @tr("Sözler");
                 clicked => {
                     if AppState.page == Page.now-playing {
                         AppState.go-back();
@@ -306,13 +306,13 @@ export component PlayerBar inherits GlassPanel {
             IconButton {
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;
-                label: "Sıradakiler";
+                label: @tr("Sıradakiler");
                 clicked => { AppState.queue-open = !AppState.queue-open; }
             }
             // Ses simgesi: dalga sayısı seviyeye göre (0, 1, 2), dalgalar büyüyerek belirir.
             vol-btn := IconButton {
                 icon: AppState.volume <= 0.001 ? @image-url("../icons/volume-x.svg") : @image-url("../icons/volume.svg");
-                label: AppState.volume <= 0.001 ? "Sesi aç" : "Sesi kapat";
+                label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
                 clicked => { AppState.toggle-mute(); }
                 for w in 2: Path {
                     // Dalgalar seviyeyle sürekli büyür: iç dalga 0–25 %, dış dalga 40–75 % arasında dolar.
@@ -339,7 +339,7 @@ export component PlayerBar inherits GlassPanel {
                 value: AppState.volume;
                 key-step: Settings.volume-step;
                 fill: Theme.text-2;
-                label: "Ses";
+                label: @tr("Ses");
                 moved(v) => { AppState.set-volume(v); }
                 released(v) => { AppState.commit-volume(v); }
                 }

@@ -3,6 +3,7 @@
 //! Saf eşlemeler (`format_ms`, `now_playing_view`, `NavStack`, `sleep_label`) test edilir;
 //! `Shell` UI iş parçacığında yaşar ve olayları arayüz özelliklerine uygular.
 
+use crate::i18n::{t, tf, tn};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -90,7 +91,7 @@ pub fn now_playing_view(np: &NowPlaying) -> NowPlayingView {
 /// Uyku zamanlayıcısı göstergesi: kalan dakika yukarı yuvarlanır; bilinmiyorsa boş.
 pub fn sleep_label(remaining_ms: Option<u64>) -> String {
     match remaining_ms {
-        Some(ms) if ms > 0 => format!("{} dk", ms.div_ceil(60_000)),
+        Some(ms) if ms > 0 => tf("{n} dk", &[("n", &ms.div_ceil(60_000))]),
         _ => String::new(),
     }
 }
@@ -1038,9 +1039,9 @@ impl Shell {
             CoreEvent::QueueRemoved { op_id, count } => {
                 if self.pending_queue_ops.remove(&op_id) && count > 0 {
                     let text = if count == 1 {
-                        "1 şarkı kuyruktan çıkarıldı".to_string()
+                        t("1 şarkı kuyruktan çıkarıldı").to_string()
                     } else {
-                        format!("{count} şarkı kuyruktan çıkarıldı")
+                        tn("{n} şarkı kuyruktan çıkarıldı", count)
                     };
                     let handle = self.handle.clone();
                     self.show_undo_toast(&text, move || {
@@ -1072,14 +1073,14 @@ impl Shell {
                     }
                 });
             }
-            CoreEvent::Toast(msg) => self.show_toast(&msg),
+            CoreEvent::Toast(msg) => self.show_toast(t(&msg)),
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
             // Sözler sayfalar tarafında (pages::controller).
             CoreEvent::Lyrics(_) => {}
             // İndirme hatası (ör. "Disk dolu") kullanıcıya bildirilir; ilerleme sayfalarda.
             CoreEvent::DownloadChanged(u) if u.state == flowy_core::DownloadState::Failed => {
                 if let Some(msg) = &u.error {
-                    self.show_toast(msg);
+                    self.show_toast(t(msg));
                 }
             }
             // Satırlar, düğmeler ve kütüphane listesi sayfalarda (pages::controller) güncellenir.
@@ -1427,7 +1428,7 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
             PinKind::Liked => Some(SidebarEntry {
                 kind: "liked".into(),
                 id: crate::pages::LIKED_ROUTE.into(),
-                title: "Beğenilen şarkılar".into(),
+                title: t("Beğenilen şarkılar").into(),
                 subtitle: liked_subtitle(store.liked_count().ok()),
                 pinned: true,
                 ..Default::default()
@@ -1445,10 +1446,10 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
                     .unwrap_or_default();
                 let subtitle = match (&meta, album) {
                     (Some(m), true) if !m.subtitle.trim().is_empty() => {
-                        format!("Albüm • {}", m.subtitle.trim())
+                        tf("Albüm • {artist}", &[("artist", &m.subtitle.trim())])
                     }
-                    (_, true) => "Albüm".to_string(),
-                    (_, false) => "Sanatçı".to_string(),
+                    (_, true) => t("Albüm").to_string(),
+                    (_, false) => t("Sanatçı").to_string(),
                 };
                 Some(SidebarEntry {
                     kind: if album { "album" } else { "artist" }.into(),
@@ -1470,8 +1471,8 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
 /// "Çalma listesi • 12 şarkı" (sayı bilinmiyorsa yalnız tür).
 pub fn liked_subtitle(count: Option<usize>) -> String {
     match count {
-        Some(n) => format!("Çalma listesi • {n} şarkı"),
-        None => "Çalma listesi".into(),
+        Some(n) => tn("Çalma listesi • {n} şarkı", n),
+        None => t("Çalma listesi").into(),
     }
 }
 
@@ -1480,7 +1481,7 @@ fn playlist_item(p: &flowy_store::LocalPlaylist, cover: &str) -> SidebarEntry {
         kind: "playlist".into(),
         id: crate::pages::controller::local_route(p.id),
         title: p.name.clone(),
-        subtitle: format!("Çalma listesi • {} şarkı", p.track_count),
+        subtitle: tn("Çalma listesi • {n} şarkı", p.track_count as usize),
         art_url: cover.into(),
         pinned: p.pinned,
         menu_id: p.id.to_string(),

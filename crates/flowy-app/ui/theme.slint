@@ -1,6 +1,7 @@
 // Flowy görsel dili. Değerler docs/design/flowy-ui-brief.md ile aynıdır.
 
 export global Settings {
+    in-out property <bool> japanese-font;
     // Kullanıcı ayarı: cam bulanıklığı (backdrop-blur) açık mı.
     in-out property <bool> transparency: true;
     // Hafif mod (Skia software): saydamlık her zaman kapalı.
@@ -56,8 +57,8 @@ export global Theme {
     in-out property <color> accent: #e6b980;
 
     // Tipografi
-    out property <string> font-display: "Segoe UI Variable Display";
-    out property <string> font-text: "Segoe UI Variable Text";
+    out property <string> font-display: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Display";
+    out property <string> font-text: Settings.japanese-font ? "Yu Gothic UI" : "Segoe UI Variable Text";
     out property <length> fs-12: 12px * Settings.text-scale;
     out property <length> fs-13: 13px * Settings.text-scale;
     out property <length> fs-15: 15px * Settings.text-scale;

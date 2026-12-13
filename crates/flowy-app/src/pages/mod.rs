@@ -283,7 +283,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
         kind: "artist".into(),
         id: a.id.as_str().into(),
         title: ui_text(&a.name),
-        subtitle: "Sanatçı".into(),
+        subtitle: crate::i18n::t("Sanatçı").into(),
         round: true,
         art: Image::default(),
         art_url: thumb_url(&a.thumbnails, CARD_ART_PX),

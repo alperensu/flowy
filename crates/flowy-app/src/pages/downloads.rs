@@ -2,6 +2,7 @@
 //! eşleme, çevrimdışı çalınabilirlik, arayüz güncellemelerinin birleştirilmesi (~4/sn) ve
 //! "İndirilenler" listesi görünümleri. Slint'e dokunmaz; `controller.rs` sonuçları yazar.
 
+use crate::i18n::{t, tf, tn};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -115,15 +116,21 @@ pub fn collection_button<'a>(infos: impl IntoIterator<Item = Option<&'a DlInfo>>
         }
     }
     let (state, label) = if total > 0 && done == total {
-        (ButtonState::Done, "İndirildi".to_string())
+        (ButtonState::Done, t("İndirildi").to_string())
     } else if active > 0 {
-        (ButtonState::Active, format!("İndiriliyor {done}/{total}"))
+        (
+            ButtonState::Active,
+            tf(
+                "İndiriliyor {done}/{total}",
+                &[("done", &done), ("total", &total)],
+            ),
+        )
     } else if failed > 0 {
         (ButtonState::Failed, "Hata — tekrar dene".to_string())
     } else if paused > 0 {
-        (ButtonState::Paused, "Duraklatıldı".to_string())
+        (ButtonState::Paused, t("Duraklatıldı").to_string())
     } else {
-        (ButtonState::Idle, "İndir".to_string())
+        (ButtonState::Idle, t("İndir").to_string())
     };
     let progress = if total == 0 {
         0.0
@@ -286,8 +293,8 @@ impl Bulk {
     pub fn label(self) -> &'static str {
         match self {
             Bulk::None => "",
-            Bulk::Pause => "Tümünü duraklat",
-            Bulk::Resume => "Tümünü sürdür",
+            Bulk::Pause => t("Tümünü duraklat"),
+            Bulk::Resume => t("Tümünü sürdür"),
         }
     }
 }
@@ -302,9 +309,9 @@ pub struct LibRowVm {
 
 fn state_suffix(s: ButtonState) -> &'static str {
     match s {
-        ButtonState::Active => " · iniyor",
-        ButtonState::Paused => " · duraklatıldı",
-        ButtonState::Failed => " · hata",
+        ButtonState::Active => t(" · iniyor"),
+        ButtonState::Paused => t(" · duraklatıldı"),
+        ButtonState::Failed => t(" · hata"),
         _ => "",
     }
 }
@@ -313,11 +320,14 @@ fn state_suffix(s: ButtonState) -> &'static str {
 pub fn collection_row_vm(kind_label: &str, b: &ButtonVm) -> LibRowVm {
     LibRowVm {
         state: b.state,
-        subtitle: format!(
-            "{kind_label} · {}/{} şarkı{}",
-            b.done,
-            b.total,
-            state_suffix(b.state)
+        subtitle: tf(
+            "{kind} · {done}/{total} şarkı{status}",
+            &[
+                ("kind", &kind_label),
+                ("done", &b.done),
+                ("total", &b.total),
+                ("status", &state_suffix(b.state)),
+            ],
         ),
         progress: b.progress,
     }
@@ -370,10 +380,10 @@ impl LibEntry {
 
     pub fn kind_label(&self) -> &'static str {
         match &self.kind {
-            LibKind::Collection(CollectionKind::Album) => "Albüm",
+            LibKind::Collection(CollectionKind::Album) => t("Albüm"),
             LibKind::Collection(CollectionKind::Playlist) => "Liste",
-            LibKind::Collection(CollectionKind::Liked) => "Beğenilenler",
-            LibKind::Track => "Şarkı",
+            LibKind::Collection(CollectionKind::Liked) => t("Beğenilenler"),
+            LibKind::Track => t("Şarkı"),
         }
     }
 }
@@ -443,7 +453,8 @@ pub fn entry_vm(e: &LibEntry, t: &DlTracker) -> LibRowVm {
 /// "12 şarkı · 34,5 MB".
 pub fn usage_text(tracks: usize, bytes: u64) -> String {
     format!(
-        "{tracks} şarkı · {}",
+        "{} · {}",
+        tn("{n} şarkı", tracks),
         crate::pages::settings::format_bytes(bytes)
     )
 }

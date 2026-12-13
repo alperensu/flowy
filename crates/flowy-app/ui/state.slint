@@ -429,7 +429,7 @@ export global DetailState {
     // İndir düğmesi (albüm, liste, beğenilenler): 0 İndir, 1 iniyor, 2 indirildi, 3 duraklatıldı, 4 hata.
     in-out property <bool> dl-visible;
     in-out property <int> dl-state;
-    in-out property <string> dl-label: "İndir";
+    in-out property <string> dl-label: @tr("İndir");
     in-out property <float> dl-progress;
     // Düğmeye basıldı (pencere x, y: iniyorken küçük menü oraya açılır).
     callback dl-click(length, length);
@@ -458,7 +458,7 @@ export global NowState {
     // Satır başlangıçları (ms): satıra tıklayınca oraya atlanır.
     in-out property <[int]> line-times;
     in-out property <int> current: -1;
-    in-out property <string> offset-text: "0,0 sn";
+    in-out property <string> offset-text: @tr("0,0 sn");
     in-out property <bool> offset-ready;
     in-out property <bool> fullscreen;
     in-out property <image> fullscreen-background;
@@ -524,8 +524,8 @@ export global DialogState {
     // Metin girişi var mı (yoksa onay kutusu).
     in-out property <bool> input;
     in-out property <string> text;
-    in-out property <string> confirm-label: "Tamam";
-    in-out property <string> cancel-label: "Vazgeç";
+    in-out property <string> confirm-label: @tr("Tamam");
+    in-out property <string> cancel-label: @tr("Vazgeç");
     in-out property <bool> destructive;
     // İsteğe bağlı onay kutusu (boş etiket: yok) ve bağlantı (boş etiket: yok).
     in-out property <string> check-label;
@@ -570,7 +570,7 @@ export global AudioState {
     in-out property <float> band-min: -12;
     in-out property <float> band-max: 12;
     in-out property <float> preamp: 0;
-    in-out property <string> preamp-text: "0 dB";
+    in-out property <string> preamp-text: @tr("0 dB");
     in-out property <float> preamp-min: -12;
     in-out property <float> preamp-max: 6;
     // Frekans yanıtı eğrisi (SVG yol komutları, 400x80 kutu).
@@ -586,8 +586,11 @@ export global AudioState {
 }
 
 export global SettingsState {
+    in-out property <int> language;
+    in-out property <bool> language-restart;
+    callback set-language(int);
     in-out property <float> crossfade: 0;
-    in-out property <string> crossfade-text: "Kapalı";
+    in-out property <string> crossfade-text: @tr("Kapalı");
     in-out property <bool> normalize;
     in-out property <bool> light-mode;
     in-out property <int> backdrop: 0;
@@ -599,7 +602,7 @@ export global SettingsState {
     in-out property <bool> private-session;
     in-out property <bool> search-personalize: true;
     in-out property <int> sleep: 0;
-    in-out property <string> cache-text: "Hesaplanıyor…";
+    in-out property <string> cache-text: @tr("Hesaplanıyor…");
     in-out property <string> version;
     // Performans hazır ayarı: 0 Pil dostu, 1 Dengeli, 2 Akıcı, 3 Özel (alt ayarlardan türetilir).
     in-out property <int> preset: 1;
@@ -633,7 +636,7 @@ export global SettingsState {
     in-out property <string> data-dir;
     // Ayarlar → İndirmeler: 0 en iyi, 1 veri tasarrufu.
     in-out property <int> dl-quality: 0;
-    in-out property <string> dl-usage-text: "Hesaplanıyor…";
+    in-out property <string> dl-usage-text: @tr("Hesaplanıyor…");
     in-out property <string> dl-folder;
     // Ayrıntılı ayarlar: seçili kategori, arama sorgusu ve eşleşen kimlikler (`|id|id|`).
     in-out property <int> category: 0;
@@ -690,7 +693,7 @@ export global SettingsState {
     in-out property <[string]> game-list;
     in-out property <[string]> game-exclude;
     // Canlı durum: "Şu an: oyun algılandı (game.exe)" / "Oyun yok" (Rust yazar).
-    in-out property <string> game-status: "Oyun algılanmadı";
+    in-out property <string> game-status: @tr("Oyun algılanmadı");
     callback set-game-mode(int);
     callback set-crash-reports(int);
     callback set-game-pause-downloads(bool);

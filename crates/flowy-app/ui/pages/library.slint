@@ -18,25 +18,25 @@ component SpotifyImportCard inherits Rectangle {
         padding: Theme.sp-12;
         spacing: Theme.sp-8;
         Text {
-            text: "Spotify açık — listelerini aktar";
+            text: @tr("Spotify açık — listelerini aktar");
             font-size: Theme.fs-15;
             font-weight: 600;
             color: Theme.text;
         }
         Text {
-            text: "Spotify’da listeyi aç, Ctrl+A, sonra Ctrl+C. Gerisini Flowy halleder.";
+            text: @tr("Spotify’da listeyi aç, Ctrl+A, sonra Ctrl+C. Gerisini Flowy halleder.");
             font-size: Theme.fs-13;
             color: Theme.text-2;
             wrap: word-wrap;
         }
         if root.help: Text {
-            text: "Başlat’a basınca Flowy yeni pano değişikliklerini 5 dakika dinler. Spotify şarkı bağlantılarını algılayınca liste adı için bir pencere açar.";
+            text: @tr("Başlat’a basınca Flowy yeni pano değişikliklerini 5 dakika dinler. Spotify şarkı bağlantılarını algılayınca liste adı için bir pencere açar.");
             font-size: Theme.fs-12;
             color: Theme.text-2;
             wrap: word-wrap;
         }
         if ImportState.spotify-armed: Text {
-            text: "Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin.";
+            text: @tr("Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin.");
             font-size: Theme.fs-12;
             color: Theme.text-2;
             wrap: word-wrap;
@@ -46,15 +46,15 @@ component SpotifyImportCard inherits Rectangle {
             ActionButton {
                 primary: true;
                 enabled: !ImportState.spotify-armed;
-                text: "Başlat";
+                text: @tr("Başlat");
                 clicked => { ImportState.spotify-start(); }
             }
             ActionButton {
-                text: "Nasıl?";
+                text: @tr("Nasıl?");
                 clicked => { root.help = !root.help; }
             }
             ActionButton {
-                text: "Kapat";
+                text: @tr("Kapat");
                 clicked => { ImportState.spotify-dismiss(); }
             }
         }
@@ -176,7 +176,7 @@ component DownloadRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             icon: @image-url("../icons/trash-2.svg");
             icon-size: 16px;
-            label: "İndirilenlerden kaldır";
+            label: @tr("İndirilenlerden kaldır");
             clicked => { DownloadsState.remove(root.index); }
         }
     }
@@ -201,15 +201,15 @@ export component LibraryPage inherits Rectangle {
             spacing: Theme.sp-12;
             padding-right: Theme.sp-16;
             PageTitle {
-                text: LibraryState.in-folder ? LibraryState.folder-name : "Kütüphane";
-                sub: LibraryState.in-folder ? "Klasör" : "";
+                text: LibraryState.in-folder ? LibraryState.folder-name : @tr("Kütüphane");
+                sub: LibraryState.in-folder ? @tr("Klasör") : "";
             }
             Rectangle { horizontal-stretch: 1; }
             if LibraryState.in-folder: VerticalLayout {
                 alignment: center;
                 ActionButton {
                     icon: @image-url("../icons/chevron-left.svg");
-                    text: "Kütüphaneye dön";
+                    text: @tr("Kütüphaneye dön");
                     clicked => { LibraryState.close-folder(); }
                 }
             }
@@ -219,27 +219,27 @@ export component LibraryPage inherits Rectangle {
                     spacing: Theme.sp-8;
                     ActionButton {
                         icon: @image-url("../icons/plus.svg");
-                        text: root.narrow ? "" : "Yeni liste";
-                        accessible-label: "Yeni liste";
+                        text: root.narrow ? "" : @tr("Yeni liste");
+                        accessible-label: @tr("Yeni liste");
                         clicked => { LibraryState.new-playlist(); }
                     }
                     ActionButton {
                         icon: @image-url("../icons/import.svg");
-                        text: root.narrow ? "" : "Liste aktar";
-                        accessible-label: "Liste aktar";
+                        text: root.narrow ? "" : @tr("Liste aktar");
+                        accessible-label: @tr("Liste aktar");
                         clicked => { ImportState.show(""); }
                     }
                     ActionButton {
                         icon: @image-url("../icons/folder-plus.svg");
-                        text: root.narrow ? "" : "Yeni klasör";
-                        accessible-label: "Yeni klasör";
+                        text: root.narrow ? "" : @tr("Yeni klasör");
+                        accessible-label: @tr("Yeni klasör");
                         clicked => { LibraryState.new-folder(); }
                     }
                     // Beğeni yokken gizli: devre dışı ve gerekçesiz bir düğme göstermeyiz.
                     if LibraryState.liked-count > 0: ActionButton {
                         icon: @image-url("../icons/list-plus.svg");
-                        text: root.narrow ? "" : "Beğenilenlerden liste yap";
-                        accessible-label: "Beğenilenlerden liste yap";
+                        text: root.narrow ? "" : @tr("Beğenilenlerden liste yap");
+                        accessible-label: @tr("Beğenilenlerden liste yap");
                         clicked => { LibraryState.from-liked(); }
                     }
                 }
@@ -252,49 +252,49 @@ export component LibraryPage inherits Rectangle {
             spacing: Theme.sp-8;
             padding-right: Theme.sp-16;
             Chip {
-                text: "Tümü";
+                text: @tr("Tümü");
                 selected: LibraryState.filter == 0;
                 clicked => { LibraryState.set-filter(0); }
             }
             Chip {
-                text: "Listeler";
+                text: @tr("Listeler");
                 selected: LibraryState.filter == 1;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
             }
             Chip {
-                text: "Sanatçılar";
+                text: @tr("Sanatçılar");
                 selected: LibraryState.filter == 2;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
             }
             Chip {
-                text: "Albümler";
+                text: @tr("Albümler");
                 selected: LibraryState.filter == 3;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
             }
             Chip {
-                text: "İndirilenler";
+                text: @tr("İndirilenler");
                 selected: LibraryState.filter == 4;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
             }
             Rectangle { horizontal-stretch: 1; }
             if LibraryState.filter != 4: Text {
-                text: "Sırala";
+                text: @tr("Sırala");
                 font-size: Theme.fs-12;
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
             if LibraryState.filter != 4: Chip {
-                text: "Son";
+                text: @tr("Son");
                 selected: LibraryState.sort == 0;
                 clicked => { LibraryState.set-sort(0); }
             }
             if LibraryState.filter != 4: Chip {
-                text: "Alfabetik";
+                text: @tr("Alfabetik");
                 selected: LibraryState.sort == 1;
                 clicked => { LibraryState.set-sort(1); }
             }
             if LibraryState.filter != 4: Chip {
-                text: "Oluşturulma";
+                text: @tr("Oluşturulma");
                 selected: LibraryState.sort == 2;
                 clicked => { LibraryState.set-sort(2); }
             }
@@ -313,7 +313,7 @@ export component LibraryPage inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             if DownloadsState.bulk != 0: ActionButton {
                 icon: DownloadsState.bulk == 1 ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
-                text: DownloadsState.bulk == 1 ? "Tümünü duraklat" : "Tümünü sürdür";
+                text: DownloadsState.bulk == 1 ? @tr("Tümünü duraklat") : @tr("Tümünü sürdür");
                 clicked => { DownloadsState.toggle-all(); }
             }
         }
@@ -327,8 +327,8 @@ export component LibraryPage inherits Rectangle {
         if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 3: EmptyState {
             vertical-stretch: 1;
             icon: @image-url("../icons/download.svg");
-            title: "Henüz indirilen yok";
-            body: "Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin.";
+            title: @tr("Henüz indirilen yok");
+            body: @tr("Bir albümün ya da listenin başlığındaki “İndir” düğmesiyle ya da bir şarkıya sağ tıklayıp “İndir” ile çevrimdışı dinlemek için kaydedebilirsin.");
         }
         if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 1: CardGrid {
             vertical-stretch: 1;
@@ -337,8 +337,8 @@ export component LibraryPage inherits Rectangle {
         if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 3: EmptyState {
             vertical-stretch: 1;
             icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
-            title: LibraryState.in-folder ? "Bu klasör boş" : LibraryState.filter == 2 ? "Henüz sanatçı yok" : "Henüz albüm yok";
-            body: LibraryState.in-folder ? "Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin." : "Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.";
+            title: LibraryState.in-folder ? @tr("Bu klasör boş") : LibraryState.filter == 2 ? @tr("Henüz sanatçı yok") : @tr("Henüz albüm yok");
+            body: LibraryState.in-folder ? @tr("Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin.") : @tr("Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.");
         }
         if !(!LibraryState.in-folder && LibraryState.filter == 4) && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
         if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }

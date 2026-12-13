@@ -1563,6 +1563,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keyring",
+ "rspolib",
  "serde",
  "serde_json",
  "sha2 0.10.9",

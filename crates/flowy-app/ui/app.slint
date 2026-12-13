@@ -37,7 +37,7 @@ export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 
 export component AppWindow inherits Window {
-    title: "Flowy";
+    title: @tr("Flowy");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 640px;
@@ -544,34 +544,34 @@ export component AppWindow inherits Window {
                     border-color: Theme.glass-border;
                     background: Theme.bg;
                     accessible-role: groupbox;
-                    accessible-label: "Klavye kısayolları";
+                    accessible-label: @tr("Klavye kısayolları");
                     TouchArea { }
                     help := VerticalLayout {
                         padding: Theme.sp-24;
                         spacing: Theme.sp-12;
                         Text {
-                            text: "Klavye kısayolları";
+                            text: @tr("Klavye kısayolları");
                             color: Theme.text;
                             font-size: Theme.fs-20;
                             font-weight: 600;
                         }
                         for entry in [
-                            { keys: "Ctrl + K", action: "Hızlı aramayı aç veya kapat" },
-                            { keys: "F1 / Ctrl + /", action: "Kısayolları aç veya kapat" },
-                            { keys: "Alt + ←", action: "Önceki sayfaya dön (fare geri tuşu da)" },
-                            { keys: "Alt + →", action: "Sonraki sayfaya git (fare ileri tuşu da)" },
-                            { keys: "Esc", action: "Açık menüyü veya pencereyi kapat" },
-                            { keys: "Boşluk", action: "Çal / duraklat" },
-                            { keys: "Enter", action: "Odaktaki düğmeyi çalıştır, satırı çal" },
-                            { keys: "Ctrl + → / ←", action: "Sonraki / önceki şarkı" },
-                            { keys: "Ctrl + ↑ / ↓", action: "Sesi artır / azalt" },
-                            { keys: "Shift + → / ←", action: "5 sn ileri / geri sar" },
-                            { keys: "M", action: "Sesi kapat / aç" },
-                            { keys: "Ctrl + S", action: "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)" },
-                            { keys: "↑ / ↓", action: "Hızlı arama sonuçlarında gezin" },
-                            { keys: "Menü / Shift + F10", action: "Odaktaki öğenin menüsünü aç" },
-                            { keys: "Alt + ↑ / ↓", action: "Odaktaki kuyruk öğesini taşı" },
-                            { keys: "Delete / Backspace", action: "Odaktaki kuyruk öğesini kaldır" },
+                            { keys: "Ctrl + K", action: @tr("Hızlı aramayı aç veya kapat") },
+                            { keys: "F1 / Ctrl + /", action: @tr("Kısayolları aç veya kapat") },
+                            { keys: "Alt + ←", action: @tr("Önceki sayfaya dön (fare geri tuşu da)") },
+                            { keys: "Alt + →", action: @tr("Sonraki sayfaya git (fare ileri tuşu da)") },
+                            { keys: "Esc", action: @tr("Açık menüyü veya pencereyi kapat") },
+                            { keys: "Boşluk", action: @tr("Çal / duraklat") },
+                            { keys: "Enter", action: @tr("Odaktaki düğmeyi çalıştır, satırı çal") },
+                            { keys: "Ctrl + → / ←", action: @tr("Sonraki / önceki şarkı") },
+                            { keys: "Ctrl + ↑ / ↓", action: @tr("Sesi artır / azalt") },
+                            { keys: "Shift + → / ←", action: @tr("5 sn ileri / geri sar") },
+                            { keys: "M", action: @tr("Sesi kapat / aç") },
+                            { keys: "Ctrl + S", action: @tr("Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)") },
+                            { keys: "↑ / ↓", action: @tr("Hızlı arama sonuçlarında gezin") },
+                            { keys: "Menü / Shift + F10", action: @tr("Odaktaki öğenin menüsünü aç") },
+                            { keys: "Alt + ↑ / ↓", action: @tr("Odaktaki kuyruk öğesini taşı") },
+                            { keys: "Delete / Backspace", action: @tr("Odaktaki kuyruk öğesini kaldır") },
                         ]: HorizontalLayout {
                             spacing: Theme.sp-12;
                             Text {
@@ -588,7 +588,7 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             alignment: end;
                             PillButton {
-                                text: "Kapat";
+                                text: @tr("Kapat");
                                 primary: true;
                                 clicked => { root.shortcuts-help-open = false; }
                             }

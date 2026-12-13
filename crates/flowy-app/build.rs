@@ -1,4 +1,7 @@
+mod build_i18n;
+
 fn main() {
+    let translations = build_i18n::bundle();
     // Yalnız testlerin kullandığı başsız koşumlar (ui/test_harness.slint, ui/visual_harness.slint).
     // Ayrı dosyalar olarak derlenir ve yalnız testte `include!` ile alınır; üretim ikilisine girmez.
     // Slint'in `SLINT_INCLUDE_GENERATED` ayarı son derlemeye bakar, bu yüzden uygulama arayüzü
@@ -17,6 +20,8 @@ fn main() {
         slint_build::compile_with_config(
             "ui/visual_harness.slint",
             slint_build::CompilerConfiguration::new()
+                .with_bundled_translations(&translations)
+                .with_default_translation_context(slint_build::DefaultTranslationContext::None)
                 .with_style("fluent-dark".into())
                 .with_debug_info(true),
         )
@@ -26,6 +31,8 @@ fn main() {
         "ui/app.slint",
         // Hata ayıklama kurulumunda öğe sorgulama (başsız arayüz testleri) için hata ayıklama bilgisi.
         slint_build::CompilerConfiguration::new()
+            .with_bundled_translations(translations)
+            .with_default_translation_context(slint_build::DefaultTranslationContext::None)
             .with_style("fluent-dark".into())
             .with_debug_info(std::env::var("PROFILE").as_deref() != Ok("release")),
     )

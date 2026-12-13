@@ -106,7 +106,7 @@ export component DetailHeader inherits Rectangle {
                     // Sayfanın kaynağı çalıyorsa düğme duraklat/devam eder (baştan başlatmaz).
                     property <bool> pausable: DetailState.source-active && AppState.now.playing;
                     icon: self.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
-                    text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
+                    text: self.pausable ? @tr("Duraklat") : DetailState.source-active ? @tr("Devam et") : @tr("Çal");
                     primary: true;
                     // Metin değişince yandaki düğmeler kaymasın (dar sayfada yer açmak için daha kısa).
                     min-width: root.tight ? 96px : 124px;
@@ -116,8 +116,8 @@ export component DetailHeader inherits Rectangle {
                 }
                 ActionButton {
                     icon: @image-url("../icons/shuffle.svg");
-                    text: root.tight ? "" : "Karıştır";
-                    accessible-label: "Karıştırarak çal";
+                    text: root.tight ? "" : @tr("Karıştır");
+                    accessible-label: @tr("Karıştırarak çal");
                     enabled: DetailState.tracks.length > 1;
                     clicked => { DetailState.shuffle-all(); }
                 }
@@ -137,15 +137,15 @@ export component DetailHeader inherits Rectangle {
                 }
                 if DetailState.can-radio: ActionButton {
                     icon: @image-url("../icons/radio.svg");
-                    text: root.tight ? "" : "Sanatçı radyosu";
-                    accessible-label: "Sanatçı radyosu";
+                    text: root.tight ? "" : @tr("Sanatçı radyosu");
+                    accessible-label: @tr("Sanatçı radyosu");
                     clicked => { DetailState.radio(); }
                 }
                 if DetailState.can-pin: ActionButton {
                     icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
                     text: "";
                     active: DetailState.pinned;
-                    accessible-label: DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle";
+                    accessible-label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle");
                     clicked => { DetailState.toggle-pin(); }
                 }
                 // Diğer: sabitle, yeniden adlandır, klasöre taşı, sil (kütüphane kartı menüsü).
@@ -154,7 +154,7 @@ export component DetailHeader inherits Rectangle {
                 if DetailState.local: ActionButton {
                     icon: @image-url("../icons/ellipsis.svg");
                     text: "";
-                    accessible-label: "Diğer seçenekler";
+                    accessible-label: @tr("Diğer seçenekler");
                     clicked => {
                         MenuState.keyboard = self.via-key;
                         DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
@@ -173,18 +173,18 @@ component LocalPlaylistActions inherits VerticalLayout {
         alignment: start;
         spacing: Theme.sp-8;
         Text {
-            text: "Sırala";
+            text: @tr("Sırala");
             font-size: Theme.fs-12;
             color: Theme.text-2;
             vertical-alignment: center;
         }
-        for field[i] in ["Eklenme tarihi", "Ad", "Sanatçı", "Albüm", "Süre"]: Chip {
+        for field[i] in [@tr("Eklenme tarihi"), @tr("Ad"), @tr("Sanatçı"), @tr("Albüm"), @tr("Süre")]: Chip {
             text: field;
             selected: DetailState.sort-field == i;
             clicked => { DetailState.change-sort(i, DetailState.sort-descending); }
         }
         Chip {
-            text: DetailState.sort-descending ? "↓ Azalan" : "↑ Artan";
+            text: DetailState.sort-descending ? @tr("↓ Azalan") : @tr("↑ Artan");
             clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
         }
     }
@@ -193,11 +193,11 @@ component LocalPlaylistActions inherits VerticalLayout {
         alignment: start;
         spacing: Theme.sp-12;
         Chip {
-            text: "Yinelenenleri bul";
+            text: @tr("Yinelenenleri bul");
             clicked => { DetailState.find-duplicates(); }
         }
         if DetailState.selected-count > 0: Text {
-            text: DetailState.selected-count + " şarkı seçili";
+            text: @tr("{n} şarkı seçili" | "{n} şarkı seçili" % DetailState.selected-count);
             font-size: Theme.fs-12;
             color: Theme.text-2;
             vertical-alignment: center;
@@ -207,7 +207,7 @@ component LocalPlaylistActions inherits VerticalLayout {
 
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
-    in property <string> empty-title: "Bu listede şarkı yok";
+    in property <string> empty-title: @tr("Bu listede şarkı yok");
     in property <string> empty-body;
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
@@ -219,9 +219,9 @@ export component TrackListPage inherits Rectangle {
 
     if DetailState.status == 2: EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
-        title: "Yüklenemedi";
+        title: @tr("Yüklenemedi");
         body: DetailState.message;
-        action: "Yeniden dene";
+        action: @tr("Yeniden dene");
         act => { DetailState.retry(); }
     }
 
@@ -285,5 +285,5 @@ export component TrackListPage inherits Rectangle {
 }
 
 export component AlbumPage inherits TrackListPage {
-    empty-title: "Bu albümde şarkı yok";
+    empty-title: @tr("Bu albümde şarkı yok");
 }

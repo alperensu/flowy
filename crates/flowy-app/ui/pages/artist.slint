@@ -17,9 +17,9 @@ export component ArtistPage inherits Rectangle {
 
     if DetailState.status == 2: EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
-        title: "Sanatçı yüklenemedi";
+        title: @tr("Sanatçı yüklenemedi");
         body: DetailState.message;
-        action: "Yeniden dene";
+        action: @tr("Yeniden dene");
         act => { DetailState.retry(); }
     }
 
@@ -60,7 +60,7 @@ export component ArtistPage inherits Rectangle {
             Rectangle { height: Theme.sp-8; }
 
             if DetailState.tracks.length > 0: SectionTitle {
-                text: "Popüler şarkılar";
+                text: @tr("Popüler şarkılar");
             }
             if DetailState.tracks.length > 0: VerticalLayout {
                 TableHeader {
@@ -85,7 +85,7 @@ export component ArtistPage inherits Rectangle {
                 }
             }
             if DetailState.tracks.length == 0 && DetailState.shelves.length == 0: Text {
-                text: "Bu sanatçı için gösterilecek içerik yok.";
+                text: @tr("Bu sanatçı için gösterilecek içerik yok.");
                 font-size: Theme.fs-13;
                 color: Theme.text-2;
             }

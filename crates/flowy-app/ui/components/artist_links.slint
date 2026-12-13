@@ -16,7 +16,7 @@ component ArtistSegment inherits Text {
     animate color { duration: Motion.fast; easing: Motion.ease; }
     overflow: elide;
     accessible-role: button;
-    accessible-label: "Sanatçıya git: " + root.text;
+    accessible-label: @tr("Sanatçıya git: ") + root.text;
     accessible-action-default => { seg-ta.clicked(); }
 
     seg-ta := TouchArea {

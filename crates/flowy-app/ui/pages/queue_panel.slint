@@ -221,7 +221,7 @@ component QueueRow inherits Rectangle {
                             enabled: AppState.now.can-add-rec;
                             tab-stop: AppState.now.can-add-rec;
                             width: AppState.now.can-add-rec ? 32px : 0px;
-                            label: "Listeye ekle";
+                            label: @tr("Listeye ekle");
                             clicked => {
                                 if self.focused { kf.focus(); }
                                 AppState.queue-accept-recommendation(root.index);
@@ -230,7 +230,7 @@ component QueueRow inherits Rectangle {
                         ban := IconButton {
                             icon: @image-url("../icons/ban.svg");
                             icon-size: 16px;
-                            label: "Bunu önerme";
+                            label: @tr("Bunu önerme");
                             clicked => {
                                 if self.focused { kf.focus(); }
                                 AppState.queue-reject-recommendation(root.index);
@@ -244,7 +244,7 @@ component QueueRow inherits Rectangle {
                     IconButton {
                         icon: @image-url("../icons/x.svg");
                         icon-size: 16px;
-                        label: "Kuyruktan kaldır";
+                        label: @tr("Kuyruktan kaldır");
                         opacity: row-ta.has-hover ? 1 : 0;
                         tab-stop: false;
                         clicked => { AppState.queue-remove(root.index); }
@@ -285,7 +285,7 @@ export component QueuePanel inherits VerticalLayout {
     if AppState.now.has-track: VerticalLayout {
         spacing: 2px;
         SectionHead {
-            text: "Şimdi çalıyor";
+            text: @tr("Şimdi çalıyor");
         }
         HorizontalLayout {
             height: 56px;
@@ -328,8 +328,8 @@ export component QueuePanel inherits VerticalLayout {
     HorizontalLayout {
         height: 32px;
         Text {
-            text: AppState.queue-selected-count > 0 ? AppState.queue-selected-count + " şarkı seçili"
-                : AppState.queue.length == 0 ? "Sırada şarkı yok" : AppState.queue.length + " şarkı sırada";
+            text: AppState.queue-selected-count > 0 ? @tr("{n} şarkı seçili" | "{n} şarkı seçili" % AppState.queue-selected-count)
+                : AppState.queue.length == 0 ? @tr("Sırada şarkı yok") : @tr("{n} şarkı sırada" | "{n} şarkı sırada" % AppState.queue.length);
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
@@ -342,7 +342,7 @@ export component QueuePanel inherits VerticalLayout {
             y: 2px;
             background: clear-ta.has-hover ? Theme.hover : transparent;
             clear-label := Text {
-                text: "Temizle";
+                text: @tr("Temizle");
                 font-size: Theme.fs-12;
                 font-weight: 600;
                 color: Theme.text-2;
@@ -352,7 +352,7 @@ export component QueuePanel inherits VerticalLayout {
                 clicked => { AppState.queue-clear(); }
             }
             accessible-role: button;
-            accessible-label: "Kuyruğu temizle";
+            accessible-label: @tr("Kuyruğu temizle");
             accessible-action-default => { AppState.queue-clear(); }
             KeyFocus {
                 radius: 14px;
@@ -364,11 +364,11 @@ export component QueuePanel inherits VerticalLayout {
     // Akıllı karıştırmanın satır içi ipucu: öneriler arka planda hazırlanır, çevrimdışıyken ya da
     // öneri gelmezse sessizce normal karıştırmaya düşülür.
     if AppState.now.smart-status == 1: SmartBadge {
-        text: "Öneriler hazırlanıyor…";
+        text: @tr("Öneriler hazırlanıyor…");
         font-weight: 400;
     }
     if AppState.now.smart-status == 2: Text {
-        text: "Öneri alınamadı, normal karıştırma";
+        text: @tr("Öneri alınamadı, normal karıştırma");
         font-size: Theme.fs-12;
         color: Theme.text-3;
         overflow: elide;
@@ -388,10 +388,10 @@ export component QueuePanel inherits VerticalLayout {
         }
         for item[i] in AppState.queue: VerticalLayout {
             if i == 0 && AppState.queue-manual > 0: SectionHead {
-                text: "Sıradakiler";
+                text: @tr("Sıradakiler");
             }
             if i == AppState.queue-manual: SectionHead {
-                text: AppState.queue-manual > 0 ? "Sonra çalacaklar" : "Sıradakiler";
+                text: AppState.queue-manual > 0 ? @tr("Sonra çalacaklar") : @tr("Sıradakiler");
             }
             QueueRow {
                 item: item;

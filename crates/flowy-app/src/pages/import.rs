@@ -6,6 +6,7 @@
 //! `invoke_from_event_loop` ile geri döner. Her iş bir sıra numarası (`seq`) taşır: iptal ya da yeni
 //! bağlantıdan sonra gelen eski sonuç yok sayılır.
 
+use crate::i18n::{t, tf, tn};
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -54,17 +55,17 @@ pub fn pasted_tracks(text: &str) -> Option<TrackLinks> {
 
 /// Alanda uzun bağlantı yığını yerine gösterilen kısa özet.
 pub fn pasted_label(t: &TrackLinks) -> String {
-    format!("{} Spotify şarkı bağlantısı yapıştırıldı", t.ids.len())
+    tn("{n} Spotify şarkı bağlantısı yapıştırıldı", t.ids.len())
 }
 
 /// Yapıştırma özeti: atlanan tekrarlar ve tanınmayan parçalar.
 pub fn pasted_meta(t: &TrackLinks) -> String {
-    let mut parts = vec![format!("{} şarkı", t.ids.len())];
+    let mut parts = vec![tn("{n} şarkı", t.ids.len())];
     if t.duplicates > 0 {
-        parts.push(format!("{} tekrar atlandı", t.duplicates));
+        parts.push(tn("{n} tekrar atlandı", t.duplicates));
     }
     if t.ignored > 0 {
-        parts.push(format!("{} parça tanınmadı", t.ignored));
+        parts.push(tn("{n} parça tanınmadı", t.ignored));
     }
     parts.join(" · ")
 }
@@ -73,12 +74,15 @@ pub fn pasted_meta(t: &TrackLinks) -> String {
 pub fn pasted_warning(t: &TrackLinks) -> Option<String> {
     let mut parts = vec![];
     if t.capped {
-        parts.push(format!(
-            "Bir seferde en fazla {MAX_TRACK_LINKS} şarkı aktarılabilir; ilk {MAX_TRACK_LINKS} şarkı alındı."
+        parts.push(tf(
+            "Bir seferde en fazla {limit} şarkı aktarılabilir; ilk {limit} şarkı alındı.",
+            &[("limit", &MAX_TRACK_LINKS)],
         ));
     }
     if t.text_truncated {
-        parts.push("Yapıştırılan metin çok uzun; yalnız ilk kısmı okundu.".to_string());
+        parts.push(
+            crate::i18n::t("Yapıştırılan metin çok uzun; yalnız ilk kısmı okundu.").to_string(),
+        );
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -314,26 +318,26 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
     let spotify = is_spotify_link(url);
     Some(match e {
         ImportError::Cancelled => return None,
-        ImportError::InvalidUrl(m) if m == "bağlantı boş" => "Önce bir bağlantı yapıştır.".into(),
-        ImportError::InvalidUrl(_) => "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır.".into(),
-        ImportError::Unsupported(m) if m == SHORT_LINK_MESSAGE => sentence(m),
+        ImportError::InvalidUrl(m) if m == "bağlantı boş" => t("Önce bir bağlantı yapıştır.").into(),
+        ImportError::InvalidUrl(_) => t("Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır.").into(),
+        ImportError::Unsupported(m) if m == SHORT_LINK_MESSAGE => sentence(t(m)),
         // Arka uç metinleri zaten Türkçe ve kullanıcıya yönelik (karışım, gizli liste…).
-        ImportError::Unsupported(m) => sentence(m),
+        ImportError::Unsupported(m) => sentence(t(m)),
         ImportError::NotFound => {
-            "Liste bulunamadı ya da herkese açık değil. Bağlantıyı ve listenin gizlilik ayarını kontrol et.".into()
+            t("Liste bulunamadı ya da herkese açık değil. Bağlantıyı ve listenin gizlilik ayarını kontrol et.").into()
         }
         ImportError::Parse(_) => {
             if spotify {
-                "Spotify listesi okunamadı; birazdan tekrar dene.".into()
+                t("Spotify listesi okunamadı; birazdan tekrar dene.").into()
             } else {
-                "Liste okunamadı; birazdan tekrar dene.".into()
+                t("Liste okunamadı; birazdan tekrar dene.").into()
             }
         }
         ImportError::Network(_) | ImportError::Provider(_) => {
             if spotify && stage == Stage::Inspect {
-                OFFLINE_SPOTIFY.into()
+                t(OFFLINE_SPOTIFY).into()
             } else {
-                OFFLINE_YT.into()
+                t(OFFLINE_YT).into()
             }
         }
     })
@@ -341,10 +345,10 @@ pub fn error_text(e: &ImportError, url: &str, stage: Stage) -> Option<String> {
 
 pub fn kind_label(k: SourceKind) -> &'static str {
     match k {
-        SourceKind::SpotifyPlaylist => "Spotify çalma listesi",
-        SourceKind::SpotifyAlbum => "Spotify albümü",
-        SourceKind::YouTubePlaylist => "YouTube çalma listesi",
-        SourceKind::SpotifyTracks => "Spotify şarkıları",
+        SourceKind::SpotifyPlaylist => t("Spotify çalma listesi"),
+        SourceKind::SpotifyAlbum => t("Spotify albümü"),
+        SourceKind::YouTubePlaylist => t("YouTube çalma listesi"),
+        SourceKind::SpotifyTracks => t("Spotify şarkıları"),
     }
 }
 
@@ -367,11 +371,12 @@ pub fn inspect_truncated(s: &ImportSource) -> bool {
 /// Kaynak kartının alt satırı: "sahip · 42 şarkı".
 pub fn source_meta(s: &ImportSource) -> String {
     let count = match s.track_count {
-        Some(n) if inspect_truncated(s) => {
-            format!("{n} şarkı · ilk {SPOTIFY_NO_ACCOUNT_LIMIT} şarkı aktarılabilir")
-        }
-        Some(n) => format!("{n} şarkı"),
-        None => "Şarkı sayısı bilinmiyor".into(),
+        Some(n) if inspect_truncated(s) => tf(
+            "{n} şarkı · ilk {limit} şarkı aktarılabilir",
+            &[("n", &n), ("limit", &SPOTIFY_NO_ACCOUNT_LIMIT)],
+        ),
+        Some(n) => tn("{n} şarkı", n),
+        None => t("Şarkı sayısı bilinmiyor").into(),
     };
     match s.owner.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
         Some(o) => format!("{o} · {count}"),
@@ -649,18 +654,24 @@ impl Review {
     pub fn notes(&self) -> Vec<String> {
         let mut v = vec![];
         if self.cap_warning() {
-            v.push(SPOTIFY_CAP_WARNING.to_string());
+            v.push(t(SPOTIFY_CAP_WARNING).to_string());
         } else if self.truncated {
             v.push(match self.source_total {
-                Some(t) => format!(
-                    "Listenin ilk {} şarkısı alındı (toplam {t}).",
-                    self.items.len()
+                Some(total) => tf(
+                    "Listenin ilk {n} şarkısı alındı (toplam {total}).",
+                    &[("n", &self.items.len()), ("total", &total)],
                 ),
-                None => format!("Listenin ilk {} şarkısı alındı.", self.items.len()),
+                None => tf(
+                    "Listenin ilk {n} şarkısı alındı.",
+                    &[("n", &self.items.len())],
+                ),
             });
         }
         if let Some(s) = &self.stopped {
-            v.push(sentence(&format!("Eşleştirme erken durdu: {s}")));
+            v.push(sentence(&tf(
+                "Eşleştirme erken durdu: {reason}",
+                &[("reason", &t(s))],
+            )));
         }
         v
     }
@@ -669,9 +680,10 @@ impl Review {
 /// Spotify hız sınırı beklemesi: "Spotify bekletiyor, 30 sn…" (beklenmiyorsa boş).
 pub fn wait_text(secs: Option<u64>) -> String {
     match secs {
-        Some(n) if n > 0 => {
-            format!("Spotify bekletiyor, {n} sn… Sonra kendiliğinden devam edecek.")
-        }
+        Some(n) if n > 0 => tf(
+            "Spotify bekletiyor, {n} sn… Sonra kendiliğinden devam edecek.",
+            &[("n", &n)],
+        ),
         _ => String::new(),
     }
 }
@@ -680,7 +692,7 @@ pub fn wait_text(secs: Option<u64>) -> String {
 pub fn missing_note(o: &MatchOutcome) -> String {
     match o {
         MatchOutcome::Failed { reason, kind } => format!("{}: {reason}", kind.label()),
-        _ => "Bulunamadı: YouTube Music'te bulunamadı".into(),
+        _ => t("Bulunamadı: YouTube Music'te bulunamadı").into(),
     }
 }
 
@@ -689,9 +701,12 @@ pub fn create_hint(r: &Review) -> String {
     let n = r.final_tracks().len();
     let u = r.undecided();
     match (n, u) {
-        (0, 0) => "Eklenecek şarkı yok.".into(),
-        (_, 0) => format!("{n} şarkı eklenecek."),
-        (_, u) => format!("{n} şarkı eklenecek · karar vermediğin {u} şarkı eklenmeyecek."),
+        (0, 0) => t("Eklenecek şarkı yok.").into(),
+        (_, 0) => tn("{n} şarkı eklenecek.", n),
+        (_, u) => tf(
+            "{n} şarkı eklenecek · karar vermediğin {u} şarkı eklenmeyecek.",
+            &[("n", &n), ("u", &u)],
+        ),
     }
 }
 
@@ -938,7 +953,7 @@ impl Flow {
                 match r {
                     Ok(res) => {
                         if !rev.merge_retry(&idx, res) {
-                            rev.stopped = Some("yeniden deneme sonucu uyuşmadı".into());
+                            rev.stopped = Some(t("yeniden deneme sonucu uyuşmadı").into());
                         }
                     }
                     Err(ImportError::Cancelled) => {}
@@ -1350,17 +1365,17 @@ impl CreatedList {
 
     /// (başlık, açıklama) metni.
     pub fn text(&self) -> (String, String) {
-        let title = format!("“{}” listesi oluşturuldu", self.name);
+        let title = tf("“{name}” listesi oluşturuldu", &[("name", &self.name)]);
         let body = match self.result {
-            Some(r) => format!(
-                "{} şarkı eklendi, {} şarkı zaten listede olduğu için atlandı.",
-                r.added, r.skipped
+            Some(r) => tf(
+                "{added} şarkı eklendi, {skipped} şarkı zaten listede olduğu için atlandı.",
+                &[("added", &r.added), ("skipped", &r.skipped)],
             ),
-            None if self.offer => format!(
-                "{} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır.",
-                self.added
+            None if self.offer => tf(
+                "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır.",
+                &[("n", &self.added)],
             ),
-            None => format!("{} şarkı eklendi.", self.added),
+            None => tn("{n} şarkı eklendi.", self.added),
         };
         let body = match self.notice {
             Some(n) => format!("{body}\n\n{n}"),
@@ -2250,7 +2265,7 @@ impl ImportCtl {
         let Some(name) = super::library::clean_name(name) else {
             if let Some(ui) = self.ui() {
                 ui.global::<ImportState>()
-                    .set_create_error("Listeye bir ad ver.".into());
+                    .set_create_error(t("Listeye bir ad ver.").into());
             }
             return;
         };
@@ -2307,7 +2322,7 @@ impl ImportCtl {
         self.flow.create_failed();
         if let Some(ui) = self.ui() {
             ui.global::<ImportState>()
-                .set_create_error(CREATE_FAILED.into());
+                .set_create_error(t(CREATE_FAILED).into());
         }
         self.render();
     }

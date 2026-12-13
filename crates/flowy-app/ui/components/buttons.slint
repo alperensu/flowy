@@ -331,7 +331,7 @@ export component PlayButton inherits Rectangle {
     transform-scale: ta.pressed && root.enabled ? 0.9 : (ta.has-hover && root.enabled ? 1.05 : 1.0);
     animate transform-scale { duration: Motion.base; easing: Motion.spring; }
     accessible-role: button;
-    accessible-label: root.playing ? "Duraklat" : "Oynat";
+    accessible-label: root.playing ? @tr("Duraklat") : @tr("Oynat");
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
@@ -422,7 +422,7 @@ export component PillButton inherits Rectangle {
 // Akıllı karıştırma etiketi: parıltı simgesi (yazı tipine bağlı bir glif değil) ve metin.
 // Rozet içerik genişliğinde kalır.
 export component SmartBadge inherits HorizontalLayout {
-    in property <string> text: "Öneri";
+    in property <string> text: @tr("Öneri");
     in property <length> font-size: Theme.fs-12;
     in property <color> color: Theme.accent;
     in property <int> font-weight: 600;

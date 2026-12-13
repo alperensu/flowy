@@ -25,10 +25,10 @@ component Onboarding inherits VerticalLayout {
     VerticalLayout {
         spacing: Theme.sp-4;
         SectionTitle {
-            text: "Neler dinlemeyi seversin?";
+            text: @tr("Neler dinlemeyi seversin?");
         }
         Text {
-            text: "Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Dinledikçe kendi geçmişin devralır.";
+            text: @tr("Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Dinledikçe kendi geçmişin devralır.");
             font-size: Theme.fs-13;
             color: Theme.text-2;
             wrap: word-wrap;
@@ -40,15 +40,15 @@ component Onboarding inherits VerticalLayout {
         spacing: Theme.sp-8;
         GenreRow {
             base: 0;
-            names: ["Türkçe rap", "Türkçe pop", "Türk rock", "Arabesk"];
+            names: [@tr("Türkçe rap"), @tr("Türkçe pop"), @tr("Türk rock"), @tr("Arabesk")];
         }
         GenreRow {
             base: 4;
-            names: ["Anadolu rock", "Elektronik", "Yabancı pop", "Yabancı rap"];
+            names: [@tr("Anadolu rock"), @tr("Elektronik"), @tr("Yabancı pop"), @tr("Yabancı rap")];
         }
         GenreRow {
             base: 8;
-            names: ["Lo-fi", "Caz", "Klasik", "Metal"];
+            names: [@tr("Lo-fi"), @tr("Caz"), @tr("Klasik"), @tr("Metal")];
         }
     }
 
@@ -56,7 +56,7 @@ component Onboarding inherits VerticalLayout {
         spacing: Theme.sp-8;
         padding-top: Theme.sp-8;
         Text {
-            text: "Sevdiğin sanatçılar";
+            text: @tr("Sevdiğin sanatçılar");
             font-size: Theme.fs-15;
             font-weight: 600;
             color: Theme.text;
@@ -66,23 +66,23 @@ component Onboarding inherits VerticalLayout {
             TextField {
                 width: 420px;
                 icon: @image-url("../icons/search.svg");
-                placeholder: "Sanatçı ara";
+                placeholder: @tr("Sanatçı ara");
                 edited(t) => { HomeState.seed-search(t); }
                 accepted(t) => { HomeState.seed-search(t); }
             }
         }
         if HomeState.seed-status == 1: Text {
-            text: "Aranıyor…";
+            text: @tr("Aranıyor…");
             font-size: Theme.fs-13;
             color: Theme.text-3;
         }
         if HomeState.seed-status == 3: Text {
-            text: "Bu adla sanatçı bulunamadı.";
+            text: @tr("Bu adla sanatçı bulunamadı.");
             font-size: Theme.fs-13;
             color: Theme.text-3;
         }
         if HomeState.seed-status == 4: Text {
-            text: "Arama yapılamadı. İnternet bağlantını kontrol et.";
+            text: @tr("Arama yapılamadı. İnternet bağlantını kontrol et.");
             font-size: Theme.fs-13;
             color: Theme.text-3;
         }
@@ -119,13 +119,13 @@ component Onboarding inherits VerticalLayout {
         padding-top: Theme.sp-8;
         ActionButton {
             primary: true;
-            text: HomeState.finishing ? "Hazırlanıyor…" : "Devam et";
+            text: HomeState.finishing ? @tr("Hazırlanıyor…") : @tr("Devam et");
             icon: @image-url("../icons/music.svg");
             enabled: !HomeState.finishing;
             clicked => { HomeState.finish-onboarding(); }
         }
         if !HomeState.finishing: PillButton {
-            text: "Geç";
+            text: @tr("Geç");
             clicked => { HomeState.skip-onboarding(); }
         }
     }
@@ -140,7 +140,7 @@ export component HomePage inherits Rectangle {
         spacing: Theme.sp-24;
 
         PageTitle {
-            text: "Ana sayfa";
+            text: @tr("Ana sayfa");
         }
 
         // Yükleniyor: iskelet raflar.
@@ -176,9 +176,9 @@ export component HomePage inherits Rectangle {
             vertical-stretch: 1;
             icon: HomeState.status == 2 ? @image-url("../icons/wifi-off.svg") : @image-url("../brand/flowy-mark-small.svg");
             brand: HomeState.status != 2;
-            title: HomeState.status == 2 ? "Bağlanılamadı" : "Henüz öneri yok";
+            title: HomeState.status == 2 ? @tr("Bağlanılamadı") : @tr("Henüz öneri yok");
             body: HomeState.message;
-            action: "Yeniden dene";
+            action: @tr("Yeniden dene");
             act => { HomeState.retry(); }
         }
 
