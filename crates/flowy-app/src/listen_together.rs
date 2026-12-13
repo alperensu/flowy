@@ -1327,27 +1327,19 @@ impl Together {
         else {
             return;
         };
-        if let Some(track) = track.filter(|t| t.provider == "ytmusic" && t.id == id)
-            && self.shared
-            && !self.local.upcoming.contains(id)
-            && !self
-                .local
-                .track
-                .as_ref()
-                .is_some_and(|t| t.provider == "ytmusic" && t.id == id)
-        {
-            let mut sent = false;
-            with_shell(|sh| {
-                sent = sh.try_send(AppCommand::AddGuestSuggestion {
-                    session: session.to_owned(),
-                    track: Box::new(track),
-                });
+        let Some(track) = resolve_suggestion(host, &self.local, self.shared, id, track) else {
+            return;
+        };
+        let mut sent = false;
+        with_shell(|sh| {
+            sent = sh.try_send(AppCommand::AddGuestSuggestion {
+                session: session.to_owned(),
+                track: Box::new(track),
             });
-            if sent {
-                return;
-            }
+        });
+        if !sent {
+            host.resolving.remove(id);
         }
-        host.remember_suggestion(id, false);
     }
 
     /// Yükleme üç kez sonuçsuz kalırsa `true` döner.
@@ -1463,6 +1455,32 @@ fn suggestion_accepted(
         && !suggested.contains(id)
         && suggested.len() < GUEST_ADD_MAX
         && resolving < GUEST_ADD_IN_FLIGHT
+}
+
+/// Çözümlenen öneri kuyruğa gönderilecekse parçayı döner; yalnız kalıcı hatalar `host.failures`'a
+/// yazılır, geçici retler (`!shared`, o an çalan ya da kuyruktaki parça) yalnızca `resolving`'i açar.
+fn resolve_suggestion(
+    host: &mut Host,
+    local: &Local,
+    shared: bool,
+    id: &str,
+    track: Option<Track>,
+) -> Option<Track> {
+    let Some(track) = track.filter(|t| t.provider == "ytmusic" && t.id == id) else {
+        host.remember_suggestion(id, false);
+        return None;
+    };
+    if !shared
+        || local.upcoming.contains(id)
+        || local
+            .track
+            .as_ref()
+            .is_some_and(|t| t.provider == "ytmusic" && t.id == id)
+    {
+        host.resolving.remove(id);
+        return None;
+    }
+    Some(track)
 }
 
 /// Misafirin önerdiği ve ev sahibinin kuyruğa eklediği parçalar (`track_key`); kuyruk
@@ -2661,5 +2679,78 @@ mod tests {
             follow_step(&local, &mut guest, true, now),
             FollowAction::Idle
         );
+    }
+
+    fn test_host(now: Instant) -> Host {
+        Host {
+            id: "0".repeat(32),
+            guest: "1".repeat(32),
+            born: now,
+            channel: None,
+            connected: false,
+            publisher: Publisher::default(),
+            guests: None,
+            ended: false,
+            creation_retry: None,
+            server_shared: None,
+            incoming: VecDeque::new(),
+            resolving: HashSet::new(),
+            added: HashSet::new(),
+            failures: VecDeque::new(),
+            lookup_times: VecDeque::new(),
+            advertised: None,
+        }
+    }
+
+    #[test]
+    fn temporary_suggestion_rejections_do_not_poison_host_failures() {
+        let now = Instant::now();
+        let mut host = test_host(now);
+        let id = "aaaaaaaaaaa";
+        let track = yt_track(id, Some(180_000));
+
+        // 1. Ortak kuyruk kapandıysa geçici ret: failures'a eklenmez.
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &Local::default(), false, id, Some(track.clone()))
+                .is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 2. Parça o an çalıyorsa geçici ret: failures'a eklenmez.
+        let playing_local = Local {
+            track: Some(track.clone()),
+            ..Default::default()
+        };
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &playing_local, true, id, Some(track.clone())).is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 3. Parça zaten kuyruktaysa geçici ret: failures'a eklenmez.
+        let mut queued_local = Local::default();
+        queued_local.upcoming.insert(id.into());
+        host.resolving.insert(id.into());
+        assert!(
+            resolve_suggestion(&mut host, &queued_local, true, id, Some(track.clone())).is_none()
+        );
+        assert!(!host.resolving.contains(id));
+        assert!(!host.failures.contains(&id.to_owned()));
+
+        // 4. Uygun durumda parça döner.
+        host.resolving.insert(id.into());
+        assert!(resolve_suggestion(&mut host, &Local::default(), true, id, Some(track)).is_some());
+        assert!(host.resolving.contains(id));
+        assert!(host.failures.is_empty());
+
+        // 5. Kalıcı hata (parça bulunamadı / uyumsuz): failures'a eklenir.
+        let missing = "bbbbbbbbbbb";
+        host.resolving.insert(missing.into());
+        assert!(resolve_suggestion(&mut host, &Local::default(), true, missing, None).is_none());
+        assert!(!host.resolving.contains(missing));
+        assert!(host.failures.contains(&missing.to_owned()));
     }
 }

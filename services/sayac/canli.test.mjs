@@ -860,7 +860,7 @@ test('ortak kuyruk: misafir başına dakikada EKLE_HIZ öneri; aşan soket 1008 
   }
 });
 
-test('ortak kuyruk: IP kotası kapalı kipte harcanır; kotası dolan soket erken kapanır ve başka IP etkilenmez', async () => {
+test('ortak kuyruk: ilk kotada soket açık kalır; 3 yok sayılan ekle sonrası 1008 ile kapanır ve başka IP etkilenmez', async () => {
   const { env, ev, m1, m2 } = await ortakKur();
   const ip = m1.deserializeAttachment().ip;
   oturum(env).depo.set('misafir_istek', { [ip]: { toplam: MISAFIR_IP_ONERI_BUTCESI - 1 } });
@@ -868,15 +868,30 @@ test('ortak kuyruk: IP kotası kapalı kipte harcanır; kotası dolan soket erke
   assert.equal(sonGiden(m1, 'hata').kod, 'kapali');
   assert.equal(oturum(env).depo.get('misafir_istek')[ip].toplam, MISAFIR_IP_ONERI_BUTCESI);
   const yazimOnce = oturum(env).durum.yazimlar.length;
-  m1.close = () => {};
+  // İlk 'kota' yanıtında soket açık kalır; misafir sayısı düşmez.
   await mesajGonder(env, m1, ekleMesaji());
   assert.equal(sonGiden(m1, 'hata').kod, 'kota');
+  assert.equal(m1.kapanis, null);
+  assert.equal(m1.deserializeAttachment().kotaUyari, 0);
+  assert.equal(sonGiden(ev, 'misafir').adet, 2);
+  // Sonraki 3 ekle çerçevesi yok sayılır (yeni 'kota' veya kapanış yok, KV yazımı yok).
+  for (let i = 1; i <= 3; i++) {
+    await mesajGonder(env, m1, ekleMesaji());
+    assert.equal(m1.kapanis, null);
+    assert.equal(m1.deserializeAttachment().kotaUyari, i);
+    assert.equal(m1.giden.filter((m) => m.kod === 'kota').length, 1);
+  }
+  assert.equal(oturum(env).durum.yazimlar.length, yazimOnce);
+  // 3 yok sayılan ekle sonrası bir sonraki ekle soketi 1008 ile düşürür.
+  await mesajGonder(env, m1, ekleMesaji());
+  assert.deepEqual(m1.kapanis, { code: 1008, reason: 'kota' });
   assert.equal(sonGiden(ev, 'misafir').adet, 1);
   assert.equal(sonGiden(m2, 'misafir').adet, 1);
-  await mesajGonder(env, m1, ekleMesaji());
-  assert.equal(m1.giden.filter((m) => m.kod === 'kota').length, 1);
-  assert.equal(oturum(env).durum.yazimlar.length, yazimOnce);
   assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.1' })).status, 101);
+  // Kota sonrası gelen geçersiz çerçeve hemen 1008 'yetkisiz' ile kapanır.
+  const m1Yeni = soketler(env).at(-1);
+  await mesajGonder(env, m1Yeni, durumMesaji());
+  assert.deepEqual(m1Yeni.kapanis, { code: 1008, reason: 'yetkisiz' });
   await mesajGonder(env, ev, kipMesaji(true));
   await mesajGonder(env, m2, ekleMesaji());
   assert.equal(sonGiden(ev, 'ekle').sarki, VIDEO);
@@ -970,6 +985,47 @@ test('UTC devrinde yeniden bağlanan konuk aynı IP öneri kotasını korur', as
     assert.equal(yeniden.deserializeAttachment().ip, kimlik);
     await mesajGonder(env, yeniden, ekleMesaji());
     assert.equal(oturum(env).depo.get('misafir_istek')[kimlik].toplam, 2);
+  } finally {
+    seam.simdi = oncekiSimdi;
+  }
+});
+
+test('DO tarafından 429/503 ile reddedilen konuk yükseltmeleri misafir_baglanti ve do_misafir kotasını yakmaz', async () => {
+  const env = kur();
+  const oncekiSimdi = seam.simdi;
+  const simdi = Date.parse('2026-12-31T12:00:00Z');
+  seam.simdi = () => simdi;
+  try {
+    const tarih = new Date(simdi);
+    const gun = gunBul(tarih);
+    await oturumAc(env, HOST, { konuk: GUEST }, OTURUM, tarih);
+    const ip1 = { 'CF-Connecting-IP': '198.51.100.1' };
+    for (let i = 0; i < MISAFIR_IP_SINIRI; i++) {
+      assert.equal((await baglan(env, GUEST, ip1, tarih)).status, 101);
+    }
+    const m1Ip = soketler(env)[0].deserializeAttachment().ip;
+    // Aynı IP'den 3. eşzamanlı soket DO'dan 429 alır; kotayı artırmamalı.
+    assert.equal((await baglan(env, GUEST, ip1, tarih)).status, 429);
+    assert.equal((await baglan(env, GUEST, ip1, tarih)).status, 429);
+    let bag = JSON.parse(env.DB.sqlite.prepare('SELECT misafir_baglanti FROM dinleme_oturumu').get().misafir_baglanti);
+    assert.equal(bag[m1Ip], MISAFIR_IP_SINIRI);
+    assert.equal(bag.adet, MISAFIR_IP_SINIRI);
+    assert.equal(
+      env.DB.sqlite.prepare('SELECT adet FROM butce WHERE anahtar = ?').get('do_misafir:' + gun).adet,
+      MISAFIR_IP_SINIRI,
+    );
+    // Odayı MISAFIR_SINIRI'na doldur; 21. konuk DO'dan 503 dolu alır ve kotayı artırmaz.
+    for (let i = MISAFIR_IP_SINIRI; i < MISAFIR_SINIRI; i++) {
+      assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': `198.51.100.${i + 10}` }, tarih)).status, 101);
+    }
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.200' }, tarih)).status, 503);
+    assert.equal((await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.201' }, tarih)).status, 503);
+    bag = JSON.parse(env.DB.sqlite.prepare('SELECT misafir_baglanti FROM dinleme_oturumu').get().misafir_baglanti);
+    assert.equal(bag.adet, MISAFIR_SINIRI);
+    assert.equal(
+      env.DB.sqlite.prepare('SELECT adet FROM butce WHERE anahtar = ?').get('do_misafir:' + gun).adet,
+      MISAFIR_SINIRI,
+    );
   } finally {
     seam.simdi = oncekiSimdi;
   }

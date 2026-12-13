@@ -311,7 +311,7 @@ impl Baglanti {
 
 /// Sunucudan gelen çerçeveler (`tip` alanıyla ayrılır). Bilinmeyen tür ayrıştırma hatasıdır.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "tip", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "tip", rename_all = "snake_case")]
 pub(super) enum Cerceve {
     HosGeldin {
         #[serde(rename = "rol")]
@@ -352,7 +352,6 @@ pub(super) enum Rol {
 
 /// Canlı durum: sunucu `simdi` ile birlikte gönderir (istemci saatiyle karşılaştırmak için).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Durum {
     #[serde(default, rename = "kayit")]
     _kayit: Option<u64>,
@@ -448,7 +447,31 @@ pub(super) fn http_kalici(durum: u16, retry_after_sn: Option<u64>) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum BaglanHata {
     Gecici,
+    Bekle(Duration),
     Kalici,
+}
+
+fn retry_after_saniye(metin: Option<&str>) -> Option<u64> {
+    metin?.trim().parse().ok()
+}
+
+fn retry_after_bekle(
+    retry_after: Option<u64>,
+    varsayilan: u64,
+    en_az: u64,
+    en_cok: u64,
+) -> Duration {
+    Duration::from_secs(retry_after.unwrap_or(varsayilan).clamp(en_az, en_cok))
+}
+
+fn baglan_hatasi(durum: u16, retry_after: Option<u64>) -> BaglanHata {
+    if http_kalici(durum, retry_after) {
+        BaglanHata::Kalici
+    } else if matches!(durum, 429 | 503) {
+        BaglanHata::Bekle(retry_after_bekle(retry_after, 60, 5, 3600))
+    } else {
+        BaglanHata::Gecici
+    }
 }
 
 type Soket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -490,16 +513,13 @@ fn baglan_durumlu(adres: &str, anahtar: &str) -> Result<Soket, BaglanHata> {
     let (soket, _) = match tungstenite::client_tls_with_config(istek, akis, Some(config), None) {
         Ok(sonuc) => sonuc,
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(yanit))) => {
-            let retry_after = yanit
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse().ok());
-            return Err(if http_kalici(yanit.status().as_u16(), retry_after) {
-                BaglanHata::Kalici
-            } else {
-                Gecici
-            });
+            let retry_after = retry_after_saniye(
+                yanit
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok()),
+            );
+            return Err(baglan_hatasi(yanit.status().as_u16(), retry_after));
         }
         Err(_) => return Err(Gecici),
     };
@@ -559,9 +579,7 @@ impl Kanal {
 fn kurulum_bekle(durum: u16, retry_after: Option<u64>) -> Option<Duration> {
     if http_kalici(durum, retry_after) || (durum == 503 && retry_after.is_some_and(|sn| sn >= 600))
     {
-        Some(Duration::from_secs(
-            retry_after.unwrap_or(3600).clamp(600, 86_400),
-        ))
+        Some(retry_after_bekle(retry_after, 3600, 600, 86_400))
     } else {
         None
     }
@@ -576,11 +594,12 @@ fn oturum_ac(client: &Client, oturum: &str, anahtar: &str, konuk: &str) -> Resul
     else {
         return Ok(false);
     };
-    let retry_after = yanit
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse().ok());
+    let retry_after = retry_after_saniye(
+        yanit
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()),
+    );
     if let Some(bekle) = kurulum_bekle(yanit.status().as_u16(), retry_after) {
         return Err(bekle);
     }
@@ -631,12 +650,18 @@ fn istemci(
         };
         let mut soket = match sonuc {
             Ok(soket) => soket,
-            Err(BaglanHata::Kalici) => {
-                olay_bildir(&olaylar, &dur, Olay::Bitti);
-                return;
-            }
-            Err(BaglanHata::Gecici) => {
-                let bekleme = baglanti.koptu();
+            Err(hata) => {
+                let bekleme = match hata {
+                    BaglanHata::Kalici => {
+                        olay_bildir(&olaylar, &dur, Olay::Bitti);
+                        return;
+                    }
+                    BaglanHata::Bekle(sure) => {
+                        let _ = baglanti.koptu();
+                        sure
+                    }
+                    BaglanHata::Gecici => baglanti.koptu(),
+                };
                 if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
                     return;
                 }
@@ -1005,8 +1030,16 @@ mod tests {
             })
         );
         assert!(cerceve_oku(r#"{"tip":"ekle","sarki":"kisa"}"#).is_none());
-        assert!(cerceve_oku(r#"{"tip":"ekle","sarki":"dQw4w9WgXcQ","fazla":true}"#).is_none());
-        assert!(cerceve_oku(r#"{"tip":"kip","ortak":true,"fazla":true}"#).is_none());
+        assert_eq!(
+            cerceve_oku(r#"{"tip":"ekle","sarki":"dQw4w9WgXcQ","fazla":true}"#),
+            Some(Cerceve::Ekle {
+                sarki: VIDEO.into()
+            })
+        );
+        assert_eq!(
+            cerceve_oku(r#"{"tip":"kip","ortak":true,"fazla":true}"#),
+            Some(Cerceve::Kip { ortak: true })
+        );
         assert_eq!(
             cerceve_oku(r#"{"tip":"kip","ortak":true}"#),
             Some(Cerceve::Kip { ortak: true })
@@ -1070,5 +1103,71 @@ mod tests {
         assert_eq!(v.as_object().unwrap().len(), 4);
         assert_eq!(v["tip"], "durum");
         assert_eq!(v["konum"], 42);
+    }
+
+    #[test]
+    fn incoming_frames_ignore_unknown_fields_for_forward_compatibility() {
+        assert!(matches!(
+            cerceve_oku(&format!(
+                r#"{{"tip":"hos_geldin","rol":"misafir","durum":{{"sarki":"{VIDEO}","konum":5,"caliyor":true,"zaman":1,"simdi":2,"yeni_alan":true}},"simdi":5,"gelecek":"x"}}"#
+            )),
+            Some(Cerceve::HosGeldin {
+                durum: Some(Durum { konum: 5, .. }),
+                simdi: 5,
+                ..
+            })
+        ));
+        assert!(matches!(
+            cerceve_oku(&format!(
+                r#"{{"tip":"durum","sarki":"{VIDEO}","konum":10,"caliyor":false,"zaman":7,"simdi":9,"ek":123}}"#
+            )),
+            Some(Cerceve::Durum(Durum { konum: 10, .. }))
+        ));
+    }
+
+    #[test]
+    fn upgrade_429_and_503_honour_clamped_retry_after_header() {
+        assert_eq!(retry_after_saniye(Some(" 45 ")), Some(45));
+        assert_eq!(retry_after_saniye(Some("abc")), None);
+        assert_eq!(retry_after_saniye(None), None);
+
+        assert_eq!(
+            baglan_hatasi(429, None),
+            BaglanHata::Bekle(Duration::from_secs(60))
+        );
+        assert_eq!(
+            baglan_hatasi(429, Some(1)),
+            BaglanHata::Bekle(Duration::from_secs(5))
+        );
+        assert_eq!(
+            baglan_hatasi(429, Some(60)),
+            BaglanHata::Bekle(Duration::from_secs(60))
+        );
+        assert_eq!(
+            baglan_hatasi(429, Some(599)),
+            BaglanHata::Bekle(Duration::from_secs(599))
+        );
+        assert_eq!(baglan_hatasi(429, Some(600)), BaglanHata::Kalici);
+        assert_eq!(baglan_hatasi(429, Some(3600)), BaglanHata::Kalici);
+
+        assert_eq!(
+            baglan_hatasi(503, None),
+            BaglanHata::Bekle(Duration::from_secs(60))
+        );
+        assert_eq!(
+            baglan_hatasi(503, Some(1)),
+            BaglanHata::Bekle(Duration::from_secs(5))
+        );
+        assert_eq!(
+            baglan_hatasi(503, Some(3600)),
+            BaglanHata::Bekle(Duration::from_secs(3600))
+        );
+        assert_eq!(
+            baglan_hatasi(503, Some(9999)),
+            BaglanHata::Bekle(Duration::from_secs(3600))
+        );
+
+        assert_eq!(baglan_hatasi(500, Some(30)), BaglanHata::Gecici);
+        assert_eq!(baglan_hatasi(403, None), BaglanHata::Kalici);
     }
 }

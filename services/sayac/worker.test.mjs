@@ -966,7 +966,8 @@ test('MEDIUM 4: dakikalık cron ara dakikalarda D1 taramaz; 15 dk oturum (24 sa 
   ).run('2'.repeat(32), 'a', simdi - OTURUM_MEZAR_SURESI - 10_000, simdi - OTURUM_MEZAR_SURESI - 1000, 'b', simdi - OTURUM_MEZAR_SURESI - 10_000, '2026-12-29');
   db.sqlite.exec(
     "INSERT INTO butce (anahtar, adet, gun) VALUES ('yeniip:abc:2026-12-30', 1, '2026-12-30'), " +
-    "('do_oturum:2026-12-30', 2, '2026-12-30'), ('yeniip:abc:2026-12-31', 1, '2026-12-31')",
+    "('do_oturum:2026-12-30', 2, '2026-12-30'), ('do_misafir:2026-12-30', 3, '2026-12-30'), " +
+    "('yeniip:abc:2026-12-31', 1, '2026-12-31'), ('do_misafir:2026-12-31', 4, '2026-12-31')",
   );
   // Haftalık cron oturumZamanlandi tarafından işlenmez.
   assert.equal(await oturumZamanlandi({ cron: '0 3 * * 1', scheduledTime: simdi }, env), false);
@@ -982,11 +983,12 @@ test('MEDIUM 4: dakikalık cron ara dakikalarda D1 taramaz; 15 dk oturum (24 sa 
   );
   assert.equal(sayaclar(db, 'yeniip:'), 2);
   assert.equal(sayaclar(db, 'do_oturum:'), 1);
-  // Gün başı (00:00 UTC): dünün yeniip/ipyaz/do_oturum bütçe satırları budanır, bugününki kalır.
+  assert.equal(sayaclar(db, 'do_misafir:'), 2);
+  // Gün başı (00:00 UTC): dünün yeniip/ipyaz/do_oturum/do_misafir bütçe satırları budanır, bugününki kalır.
   assert.equal(await oturumZamanlandi({ cron: '* * * * *', scheduledTime: simdi }, env), true);
   assert.deepEqual(
     db.sqlite.prepare('SELECT anahtar FROM butce ORDER BY anahtar').all().map((r) => r.anahtar),
-    ['yeniip:abc:2026-12-31'],
+    ['do_misafir:2026-12-31', 'yeniip:abc:2026-12-31'],
   );
   const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN DELETE FROM dinleme_oturumu WHERE bitis <= 100').all();
   assert.ok(plan.some((r) => String(r.detail).includes('dinleme_oturumu_bitis')), JSON.stringify(plan));

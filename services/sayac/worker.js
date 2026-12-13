@@ -802,7 +802,7 @@ async function canliBaglan(request, env, id, simdi) {
   if (sinir !== 'tamam') return sinirYaniti(sinir);
   const yetki = /^Bearer ([a-f0-9]{32})$/.exec(request.headers.get('Authorization') ?? '');
   if (!yetki) return yanit(401, { hata: 'Oturum anahtarı gerekli' }, OTURUM_BASLIK);
-  const satir = await env.DB.prepare('SELECT anahtar, konuk, bitis, gun, gun_yazim FROM dinleme_oturumu WHERE id = ?1')
+  const satir = await env.DB.prepare('SELECT anahtar, konuk, bitis, gun, gun_yazim, misafir_baglanti FROM dinleme_oturumu WHERE id = ?1')
     .bind(id).first();
   if (!satir || satir.bitis <= simdi) return yanit(404, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
   const karma = await ozet(yetki[1]);
@@ -841,27 +841,22 @@ async function canliBaglan(request, env, id, simdi) {
     yetkiliGun = bugun;
   }
   if (!env.OTURUM) return yanit(503, { hata: 'Geçici olarak kullanılamıyor' }, OTURUM_BASLIK);
+  const gunlukKonukKovasi = gunAnahtari('do_misafir', yetkiliGun);
   if (rol === 'misafir') {
-    // Atomik IP ve oturum sınırları: reddedilen denemeler DO'ya ulaşmaz.
-    const gunlukKonukKovasi = gunAnahtari('do_misafir', yetkiliGun);
-    const { meta } = await env.DB.prepare(
-      "UPDATE dinleme_oturumu SET misafir_baglanti = json_set(misafir_baglanti, ?2, " +
-      "COALESCE(json_extract(misafir_baglanti, ?2), 0) + 1, '$.adet', " +
-      "COALESCE(json_extract(misafir_baglanti, '$.adet'), 0) + 1) " +
-      "WHERE id = ?1 AND bitis > ?5 AND COALESCE(json_extract(misafir_baglanti, ?2), 0) < ?3 " +
-      "AND COALESCE(json_extract(misafir_baglanti, '$.adet'), 0) < ?4 " +
-      "AND COALESCE((SELECT adet FROM butce WHERE anahtar = ?6), 0) < ?7",
-    ).bind(id, '$.' + ip, MISAFIR_IP_BAGLANTI_BUTCESI, OTURUM_MISAFIR_GUNLUK_ISTEK, simdi,
-      gunlukKonukKovasi, DO_GUNLUK_MISAFIR_BAGLANTI).run();
-    if (meta.changes === 0) {
-      const gunluk = await env.DB.prepare('SELECT adet FROM butce WHERE anahtar = ?1')
-        .bind(gunlukKonukKovasi).first();
-      if (gunluk?.adet >= DO_GUNLUK_MISAFIR_BAGLANTI) return kotaYaniti('do_oturum');
+    // Bağlantı sınırları yükseltme öncesi yalnız okunur; reddedilen (429/503) denemeler kota yakmaz.
+    let baglanti = {};
+    try {
+      baglanti = JSON.parse(satir.misafir_baglanti || '{}') || {};
+    } catch {
+      baglanti = {};
+    }
+    if (Number(baglanti[ip] ?? 0) >= MISAFIR_IP_BAGLANTI_BUTCESI ||
+      Number(baglanti.adet ?? 0) >= OTURUM_MISAFIR_GUNLUK_ISTEK) {
       return yanit(429, { hata: 'Oturum bağlantı sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
     }
-    const ayrilan = await env.DB.prepare(HARCA)
-      .bind(gunlukKonukKovasi, 1, DO_GUNLUK_MISAFIR_BAGLANTI, yetkiliGun).run();
-    if (ayrilan.meta.changes === 0) return kotaYaniti('do_oturum');
+    const gunluk = await env.DB.prepare('SELECT adet FROM butce WHERE anahtar = ?1')
+      .bind(gunlukKonukKovasi).first();
+    if (Number(gunluk?.adet ?? 0) >= DO_GUNLUK_MISAFIR_BAGLANTI) return kotaYaniti('do_oturum');
   }
   const stub = env.OTURUM.get(env.OTURUM.idFromName(id));
   // İstemci başlıkları (Authorization dahil) iletilmez; DO yalnızca Worker'ın koyduğu bu başlıklara güvenir.
@@ -874,6 +869,15 @@ async function canliBaglan(request, env, id, simdi) {
       'X-Gun': yetkiliGun,
     },
   }));
+  if (rol === 'misafir' && res.status === 101) {
+    await env.DB.prepare(
+      "UPDATE dinleme_oturumu SET misafir_baglanti = json_set(misafir_baglanti, ?2, " +
+      "COALESCE(json_extract(misafir_baglanti, ?2), 0) + 1, '$.adet', " +
+      "COALESCE(json_extract(misafir_baglanti, '$.adet'), 0) + 1) WHERE id = ?1",
+    ).bind(id, '$.' + ip).run();
+    await env.DB.prepare(HARCA)
+      .bind(gunlukKonukKovasi, 1, DO_GUNLUK_MISAFIR_BAGLANTI, yetkiliGun).run();
+  }
   if (rol === 'host' && res.status === 429 && res.headers.get('X-Butce-Bitti') === '1') {
     await env.DB.prepare(
       'UPDATE dinleme_oturumu SET gun_yazim = (gun_yazim | ?2) WHERE id = ?1',
@@ -893,6 +897,18 @@ export function canliKipGecerli(veri) {
 export function canliEkleGecerli(veri) {
   return Boolean(veri) && typeof veri === 'object' && !Array.isArray(veri) &&
     Object.keys(veri).length === 2 && veri.tip === 'ekle' && sarkiKimligi(veri.sarki);
+}
+
+/** Misafir öneri çerçevesini boyut sınırı ve biçimle birlikte okur; geçersizse null. */
+function canliEkleMesajOku(mesaj) {
+  let veri;
+  try {
+    veri = typeof mesaj === 'string' && mesaj.length <= CANLI_MESAJ_AZAMI &&
+      UTF8.encode(mesaj).byteLength <= CANLI_MESAJ_AZAMI ? JSON.parse(mesaj) : null;
+  } catch {
+    veri = null;
+  }
+  return canliEkleGecerli(veri) ? veri : null;
 }
 
 /** Canlı durum çerçevesi: tam olarak bu alanlar, değerler sınırlı. */
@@ -1216,22 +1232,28 @@ export class OturumDO {
   misafirEkle(ws, ek, mesaj, simdi) {
     const sinir = this.misafirIstekHarca(ek.ip, simdi);
     if (sinir === 'kota') {
-      this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kota' }));
-      this.soketiDusur(ws, 1008, 'kota');
+      if (!canliEkleMesajOku(mesaj)) {
+        this.soketiDusur(ws, 1008, 'yetkisiz');
+        return;
+      }
+      if (ek.kotaUyari === undefined) {
+        this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kota' }));
+        if (this.acik(ws)) ws.serializeAttachment({ ...ws.deserializeAttachment(), kotaUyari: 0 });
+        return;
+      }
+      if (ek.kotaUyari >= 3) {
+        this.soketiDusur(ws, 1008, 'kota');
+        return;
+      }
+      if (this.acik(ws)) ws.serializeAttachment({ ...ws.deserializeAttachment(), kotaUyari: ek.kotaUyari + 1 });
       return;
     }
     if (sinir === 'hız') {
       this.soketiDusur(ws, 1008, sinir);
       return;
     }
-    let veri;
-    try {
-      veri = typeof mesaj === 'string' && mesaj.length <= CANLI_MESAJ_AZAMI &&
-        UTF8.encode(mesaj).byteLength <= CANLI_MESAJ_AZAMI ? JSON.parse(mesaj) : null;
-    } catch {
-      veri = null;
-    }
-    if (!canliEkleGecerli(veri)) {
+    const veri = canliEkleMesajOku(mesaj);
+    if (!veri) {
       this.soketiDusur(ws, 1008, 'yetkisiz');
       return;
     }
@@ -1480,7 +1502,7 @@ export async function oturumZamanlandi(olay, env) {
     const gun = gunBul(tarih);
     ifadeler.push(
       env.DB.prepare(
-        "DELETE FROM butce WHERE (anahtar LIKE 'yeniip:%' OR anahtar LIKE 'ipyaz:%' OR anahtar LIKE 'do_oturum:%') AND gun < ?1",
+        "DELETE FROM butce WHERE (anahtar LIKE 'yeniip:%' OR anahtar LIKE 'ipyaz:%' OR anahtar LIKE 'do_oturum:%' OR anahtar LIKE 'do_misafir:%') AND gun < ?1",
       ).bind(gun),
     );
   }
