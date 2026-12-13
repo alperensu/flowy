@@ -104,28 +104,190 @@ impl Resampler {
     }
 }
 
-/// Bir kare: pitch-class profili (L2 normalize) ve sessizlik bayrağı.
+/// Aynı pencerenin armoni ve düşük frekans profilleri.
 pub struct Frame {
     pub chroma: [f32; 12],
+    pub bass: [f32; 12],
     pub silent: bool,
 }
 
-/// STFT → chroma. Kare başına bellek ayırmaz.
+impl Frame {
+    pub const SILENT: Self = Self {
+        chroma: [0.0; 12],
+        bass: [0.0; 12],
+        silent: true,
+    };
+}
+
+#[derive(Clone, Copy)]
+struct Peak {
+    /// Kesirli MIDI notası. Oktav ve akort bilgisi katlamaya kadar korunur.
+    pitch: f32,
+    amp: f32,
+    fundamental: f32,
+}
+
+pub struct Spectrum(Box<[Peak]>);
+
+impl Spectrum {
+    pub fn frame(&self, tuning: f32) -> Frame {
+        let strongest = self.0.iter().map(|p| p.fundamental).fold(0.0, f32::max);
+        let lowest = self
+            .0
+            .iter()
+            .find(|p| p.pitch < 58.0 && p.fundamental >= 0.13 * strongest);
+        self.fold(tuning, lowest.map(|p| p.pitch))
+    }
+
+    fn fold(&self, tuning: f32, low_pitch: Option<f32>) -> Frame {
+        let mut frame = Frame::SILENT;
+        for peak in &self.0 {
+            let tuned = peak.pitch - tuning;
+            let nearest = tuned.round();
+            let pc = (nearest as i32).rem_euclid(12) as usize;
+            // Yumuşak genlik sıkıştırması ve perde sınıfı başına baskın kanıt.
+            // Bas güçlendiricileri ve aynı notanın oktavları kromayı tek başına belirlemesin.
+            let low = if peak.pitch < 45.0 { 0.78 } else { 1.0 };
+            let high = if peak.pitch > 83.0 { 0.80 } else { 1.0 };
+            let amp = peak.fundamental;
+            let weight = amp / (1.0 + 4.0 * amp) * low * high;
+            let distance = (tuned - nearest).abs();
+            frame.chroma[pc] = frame.chroma[pc].max(weight * (1.0 - distance));
+            if let Some(lowest) = low_pitch {
+                let relative = peak.pitch - lowest;
+                if (0.0..12.0).contains(&relative) && peak.pitch < 58.0 {
+                    let bass_weight = amp / (1.0 + relative * 0.42);
+                    frame.bass[pc] = frame.bass[pc].max(bass_weight);
+                }
+            }
+        }
+        let norm = frame.chroma.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 1e-6 {
+            for v in &mut frame.chroma {
+                *v /= norm;
+            }
+            frame.silent = false;
+        }
+        let bass_sum = frame.bass.iter().sum::<f32>();
+        if bass_sum > 1e-6 {
+            for v in &mut frame.bass {
+                *v /= bass_sum;
+            }
+        }
+        frame
+    }
+}
+
+/// Şarkı genelinde dairesel ortalama. +49 ve −49 sent aynı sınıra yakındır.
+#[derive(Default)]
+pub struct Tuning {
+    x: f32,
+    y: f32,
+    weight: f32,
+}
+
+impl Tuning {
+    fn add(&mut self, pitch: f32, weight: f32) {
+        let (sin, cos) = ((pitch - pitch.round()) * std::f32::consts::TAU).sin_cos();
+        self.x += weight * cos;
+        self.y += weight * sin;
+        self.weight += weight;
+    }
+
+    pub fn offset(&self) -> f32 {
+        if self.x.hypot(self.y) > 0.28 * self.weight {
+            self.y.atan2(self.x) / std::f32::consts::TAU
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Atak ve bırakış adayları. 10 ms enerji blokları genlik zarfını izler.
+#[derive(Default)]
+pub struct Onsets {
+    pub samples: Vec<u64>,
+    history: [f32; 4],
+    levels: [f32; 4],
+    sum: f32,
+    level_sum: f32,
+    previous: f32,
+    samples_read: u64,
+    in_block: usize,
+    block: usize,
+}
+
+impl Onsets {
+    pub fn push(&mut self, samples: &[f32]) {
+        const BLOCK: usize = ANALYSIS_RATE as usize / 100;
+        const REFRACTORY: u64 = ANALYSIS_RATE as u64 * 55 / 1000;
+        for &x in samples {
+            // Birinci fark düşük bas döngülerini bastırır, geniş bantlı atağı öne çıkarır.
+            let diff = x - self.previous;
+            self.previous = x;
+            self.sum += diff * diff;
+            self.level_sum += x * x;
+            self.in_block += 1;
+            if self.in_block != BLOCK {
+                continue;
+            }
+            self.samples_read += BLOCK as u64;
+            let power = self.sum / BLOCK as f32;
+            self.history[self.block] = power;
+            self.levels[self.block] = self.level_sum / BLOCK as f32;
+            let before =
+                (self.history[(self.block + 1) % 4] + self.history[(self.block + 2) % 4]) * 0.5;
+            let after = (power + self.history[(self.block + 3) % 4]) * 0.5;
+            let level_before =
+                (self.levels[(self.block + 1) % 4] + self.levels[(self.block + 2) % 4]) * 0.5;
+            let level_after = (self.levels[self.block] + self.levels[(self.block + 3) % 4]) * 0.5;
+            let at = self.samples_read.saturating_sub(2 * BLOCK as u64);
+            let rise = after > 2.0 * before && after - before > 0.00006
+                || level_after > 2.05 * level_before && level_after - level_before > 0.001;
+            let release = level_after < 0.25 * level_before
+                && level_before > 0.00006
+                && level_after < 0.00006;
+            if self.samples_read >= 4 * BLOCK as u64
+                && (rise || release)
+                && self
+                    .samples
+                    .last()
+                    .is_none_or(|&last| at - last >= REFRACTORY)
+            {
+                self.samples.push(at);
+            }
+            self.block = (self.block + 1) % 4;
+            self.in_block = 0;
+            self.sum = 0.0;
+            self.level_sum = 0.0;
+        }
+    }
+}
+
+/// STFT ile log-frekans tepeleri. Akort düzeltmesi şarkı bittikten sonra uygulanır.
 pub struct Stft {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
     spec: Vec<Complex<f32>>,
     scratch: Vec<Complex<f32>>,
-    mag: Vec<f32>,
+    power: Vec<f32>,
+    peaks: Vec<Peak>,
     min_bin: usize,
     max_bin: usize,
 }
 
-const MIN_HZ: f32 = 65.0;
-const MAX_HZ: f32 = 2000.0;
-/// Bunun altındaki RMS sessizlik sayılır (~ -60 dBFS).
+const HZ_PER_BIN: f32 = ANALYSIS_RATE as f32 / FFT_SIZE as f32;
 const SILENCE_RMS: f32 = 1e-3;
-const GAMMA: f32 = 100.0;
+const MAX_PEAKS: usize = 64;
+
+/// Üst armoniğin genliğini açıklayabilen alt tepenin yaklaşık rezonans payı.
+const HARMONICS: [(f32, f32); 5] = [
+    (12.0, 0.78),
+    (19.02, 0.48),
+    (24.0, 0.31),
+    (27.86, 0.22),
+    (31.02, 0.15),
+];
 
 impl Stft {
     pub fn new() -> Stft {
@@ -134,85 +296,82 @@ impl Stft {
             .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / FFT_SIZE as f32).cos())
             .collect();
         let scratch = vec![Complex::new(0.0, 0.0); fft.get_inplace_scratch_len()];
-        let hz = ANALYSIS_RATE as f32 / FFT_SIZE as f32;
+        let min_bin = (36.0 / HZ_PER_BIN).floor() as usize;
+        let max_bin = (2350.0 / HZ_PER_BIN).floor() as usize;
         Stft {
             fft,
             window,
             spec: vec![Complex::new(0.0, 0.0); FFT_SIZE],
             scratch,
-            mag: vec![0.0; FFT_SIZE / 2 + 1],
-            min_bin: (MIN_HZ / hz).ceil() as usize,
-            max_bin: (MAX_HZ / hz).floor() as usize,
+            power: vec![0.0; max_bin + 2],
+            peaks: Vec::new(),
+            min_bin,
+            max_bin,
         }
     }
 
-    /// `samples` tam `FFT_SIZE` uzunluğunda olmalıdır.
-    pub fn frame(&mut self, samples: &[f32]) -> Frame {
+    pub fn spectrum(&mut self, samples: &[f32], tuning: &mut Tuning) -> Spectrum {
         debug_assert_eq!(samples.len(), FFT_SIZE);
-        let energy: f32 = samples.iter().map(|x| x * x).sum();
-        let rms = (energy / FFT_SIZE as f32).sqrt();
-        if rms < SILENCE_RMS {
-            return Frame {
-                chroma: [0.0; 12],
-                silent: true,
-            };
+        let center = (FFT_SIZE - HOP) / 2;
+        let energy: f32 = samples[center..center + HOP].iter().map(|x| x * x).sum();
+        if energy < SILENCE_RMS.powi(2) * HOP as f32 {
+            return Spectrum(Box::new([]));
         }
-        for (i, (&x, &w)) in samples.iter().zip(&self.window).enumerate() {
-            self.spec[i] = Complex::new(x * w, 0.0);
+        for ((c, &x), &w) in self.spec.iter_mut().zip(samples).zip(&self.window) {
+            *c = Complex::new(x * w, 0.0);
         }
         self.fft
             .process_with_scratch(&mut self.spec, &mut self.scratch);
-        // Genlik: tam ölçekli sinüs ≈ 1 (Hann: tepe = A·N/4).
-        let norm = 4.0 / FFT_SIZE as f32;
-        for (m, c) in self.mag.iter_mut().zip(&self.spec) {
-            *m = c.norm() * norm;
+        for (p, c) in self.power.iter_mut().zip(&self.spec) {
+            *p = c.norm_sqr();
         }
-        let peak = self.mag[self.min_bin..=self.max_bin]
+        let peak = self.power[self.min_bin..=self.max_bin]
             .iter()
-            .fold(0.0f32, |a, &b| a.max(b));
-        let floor = (peak * 0.02).max(1e-4);
-        let hz = ANALYSIS_RATE as f32 / FFT_SIZE as f32;
-        let mut chroma = [0.0f32; 12];
-        for k in self.min_bin.max(1)..=self.max_bin {
-            let (a, l, r) = (self.mag[k], self.mag[k - 1], self.mag[k + 1]);
-            // Yerel tepe: gürültü eteklerini ve Hann yan loblarını saymaz.
+            .copied()
+            .fold(0.0, f32::max);
+        let floor = (peak * 0.025f32.powi(2)).max(0.01);
+        self.peaks.clear();
+        for k in self.min_bin..=self.max_bin {
+            let (a, l, r) = (self.power[k], self.power[k - 1], self.power[k + 1]);
             if a < floor || a <= l || a < r {
                 continue;
             }
-            // Parabolik ara değerleme (log genlikte) ile bin altı frekans.
-            let (ll, lc, lr) = ((l + 1e-9).ln(), (a + 1e-9).ln(), (r + 1e-9).ln());
+            let (ll, lc, lr) = ((l + 1e-9).ln(), a.ln(), (r + 1e-9).ln());
             let denom = ll - 2.0 * lc + lr;
-            let delta = if denom.abs() > 1e-9 {
-                (0.5 * (ll - lr) / denom).clamp(-0.5, 0.5)
-            } else {
-                0.0
-            };
-            let f = (k as f32 + delta) * hz;
-            if !(MIN_HZ..=MAX_HZ).contains(&f) {
-                continue;
+            let delta = (0.5 * (ll - lr) / denom).clamp(-0.5, 0.5);
+            let pitch = 69.0 + 12.0 * ((k as f32 + delta) * (HZ_PER_BIN / 440.0)).log2();
+            let amp = a.sqrt() * (4.0 / FFT_SIZE as f32) * (-0.125 * (ll - lr) * delta).exp();
+            self.peaks.push(Peak {
+                pitch,
+                amp,
+                fundamental: amp,
+            });
+        }
+        if self.peaks.len() > MAX_PEAKS {
+            self.peaks
+                .select_nth_unstable_by(MAX_PEAKS, |a, b| b.amp.total_cmp(&a.amp));
+            self.peaks.truncate(MAX_PEAKS);
+            self.peaks
+                .sort_unstable_by(|a, b| a.pitch.total_cmp(&b.pitch));
+        }
+        for i in 0..self.peaks.len() {
+            let p = self.peaks[i];
+            let mut explained = 0.0f32;
+            for (interval, ratio) in HARMONICS {
+                let sub = p.pitch - interval - 0.35;
+                let below = &self.peaks[..i];
+                let j = below.partition_point(|p| p.pitch < sub);
+                if let Some(parent) = below.get(j).filter(|p| p.pitch < sub + 0.7) {
+                    explained = explained.max(parent.amp * ratio);
+                }
             }
-            let midi = 12.0 * (f / 440.0).log2() + 69.0;
-            let lo = midi.floor();
-            let w_hi = midi - lo;
-            let w = (1.0 + GAMMA * a).ln();
-            let pc = (lo as i32).rem_euclid(12) as usize;
-            chroma[pc] += w * (1.0 - w_hi);
-            chroma[(pc + 1) % 12] += w * w_hi;
+            let fundamental = (p.amp - explained).max(0.045 * p.amp);
+            self.peaks[i].fundamental = fundamental;
+            if (48.0..=83.0).contains(&p.pitch) {
+                tuning.add(p.pitch, fundamental.min(0.20));
+            }
         }
-        let n = chroma.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if n < 1e-6 {
-            return Frame {
-                chroma: [0.0; 12],
-                silent: true,
-            };
-        }
-        for c in &mut chroma {
-            *c /= n;
-        }
-        Frame {
-            chroma,
-            silent: false,
-        }
+        Spectrum(self.peaks.as_slice().into())
     }
 }
 
@@ -268,7 +427,9 @@ mod tests {
     fn chroma_of_a440_is_pitch_class_a() {
         let x = sine(ANALYSIS_RATE, 440.0, 1.0);
         let mut st = Stft::new();
-        let f = st.frame(&x[..FFT_SIZE]);
+        let mut tuning = Tuning::default();
+        let spectrum = st.spectrum(&x[..FFT_SIZE], &mut tuning);
+        let f = spectrum.frame(tuning.offset());
         assert!(!f.silent);
         let best = (0..12)
             .max_by(|&a, &b| f.chroma[a].total_cmp(&f.chroma[b]))
@@ -278,8 +439,30 @@ mod tests {
     }
 
     #[test]
+    fn global_tuning_recovers_detuned_fundamentals() {
+        for shift in [-0.30f32, 0.30] {
+            let mut tuning = Tuning::default();
+            let mut stft = Stft::new();
+            for midi in [53.0, 57.0, 60.0, 64.0, 69.0, 72.0] {
+                let hz = 440.0 * 2.0f32.powf((midi - 69.0 + shift) / 12.0);
+                let x = sine(ANALYSIS_RATE, hz, 0.5);
+                stft.spectrum(&x[..FFT_SIZE], &mut tuning);
+            }
+            assert!(
+                (tuning.offset() - shift).abs() < 0.035,
+                "{}",
+                tuning.offset()
+            );
+        }
+    }
+
+    #[test]
     fn silence_is_flagged() {
         let mut st = Stft::new();
-        assert!(st.frame(&vec![0.0; FFT_SIZE]).silent);
+        assert!(
+            st.spectrum(&vec![0.0; FFT_SIZE], &mut Tuning::default())
+                .frame(0.0)
+                .silent
+        );
     }
 }

@@ -109,6 +109,7 @@ pub fn guitar(chord: Chord) -> Option<[i8; 6]> {
         Quality::Maj => Some(GUITAR_MAJ[chord.root.index()]),
         Quality::Min => Some(GUITAR_MIN[chord.root.index()]),
         Quality::None => None,
+        q => movable(chord, q, [(4, &GUITAR_E), (9, &GUITAR_A)]),
     }
 }
 
@@ -117,19 +118,77 @@ pub fn ukulele(chord: Chord) -> Option<[i8; 4]> {
         Quality::Maj => Some(UKULELE_MAJ[chord.root.index()]),
         Quality::Min => Some(UKULELE_MIN[chord.root.index()]),
         Quality::None => None,
+        q => movable(chord, q, [(0, &UKULELE_C), (7, &UKULELE_G)]),
     }
 }
 
-/// Akorun perde sınıfları (C = 0 … B = 11): kök, üçlü, beşli.
+// 7, maj7, m7, dim, aug, sus2, sus4 ve m7b5 için taşınabilir şekiller.
+const GUITAR_E: [[i8; 6]; 8] = [
+    [0, 2, 0, 1, 0, 0],
+    [0, 2, 1, 1, 0, 0],
+    [0, 2, 0, 0, 0, 0],
+    [0, 1, 2, 0, X, X],
+    [0, 3, 2, 1, 1, 0],
+    [0, 2, 4, 4, 0, 0],
+    [0, 2, 2, 2, 0, 0],
+    [0, 1, 0, 0, X, X],
+];
+const GUITAR_A: [[i8; 6]; 8] = [
+    [X, 0, 2, 0, 2, 0],
+    [X, 0, 2, 1, 2, 0],
+    [X, 0, 2, 0, 1, 0],
+    [X, 0, 1, 2, 1, X],
+    [X, 0, 3, 2, 2, 1],
+    [X, 0, 2, 2, 0, 0],
+    [X, 0, 2, 2, 3, 0],
+    [X, 0, 1, 0, 1, X],
+];
+const UKULELE_C: [[i8; 4]; 8] = [
+    [0, 0, 0, 1],
+    [0, 0, 0, 2],
+    [3, 3, 3, 3],
+    [5, 3, 2, 3],
+    [1, 0, 0, 3],
+    [0, 2, 3, 3],
+    [0, 0, 1, 3],
+    [3, 3, 2, 3],
+];
+const UKULELE_G: [[i8; 4]; 8] = [
+    [0, 2, 1, 2],
+    [0, 2, 2, 2],
+    [0, 2, 1, 1],
+    [3, 1, 3, 1],
+    [0, 3, 3, 2],
+    [0, 2, 3, 0],
+    [0, 2, 3, 3],
+    [0, 1, 1, 1],
+];
+
+fn movable<const N: usize>(
+    chord: Chord,
+    quality: Quality,
+    anchors: [(usize, &[[i8; N]; 8]); 2],
+) -> Option<[i8; N]> {
+    let index = Quality::DETECTABLE[2..]
+        .iter()
+        .position(|&q| q == quality)?;
+    anchors
+        .into_iter()
+        .map(|(root, shapes)| {
+            let shift = ((chord.root.index() + 12 - root) % 12) as i8;
+            shapes[index].map(|f| if f == X { X } else { f + shift })
+        })
+        .min_by_key(|frets| frets.iter().copied().max().unwrap_or(0))
+}
+
+/// Akorun perde sınıfları (C = 0 … B = 11).
 pub fn piano_keys(chord: Chord) -> Option<[bool; 12]> {
-    let third = match chord.quality {
-        Quality::Maj => 4,
-        Quality::Min => 3,
-        Quality::None => return None,
-    };
+    if chord.is_none() {
+        return None;
+    }
     let mut keys = [false; 12];
     let r = chord.root.index();
-    for step in [0, third, 7] {
+    for step in chord.quality.intervals() {
         keys[(r + step) % 12] = true;
     }
     Some(keys)
@@ -196,6 +255,17 @@ mod tests {
         for root in 0..12 {
             check(&UKULELE_OPEN, &UKULELE_MAJ[root], root, Quality::Maj);
             check(&UKULELE_OPEN, &UKULELE_MIN[root], root, Quality::Min);
+        }
+    }
+
+    #[test]
+    fn extended_string_voicings_have_every_chord_tone() {
+        for root in 0..12 {
+            for &quality in &Quality::DETECTABLE[2..] {
+                let chord = Chord::new(PitchClass::new(root as i32), quality);
+                check(&GUITAR_OPEN, &guitar(chord).unwrap(), root, quality);
+                check(&UKULELE_OPEN, &ukulele(chord).unwrap(), root, quality);
+            }
         }
     }
 
