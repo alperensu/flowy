@@ -425,4 +425,55 @@ mod tests {
         assert_eq!(p.strip(g, last).len(), 10);
         assert_eq!(p.index_at(last), 9);
     }
+
+    #[test]
+    fn extended_qualities_and_slash_chords_render_diagrams_and_transpose() {
+        let qualities = [
+            Quality::Maj,
+            Quality::Min,
+            Quality::Dom7,
+            Quality::Maj7,
+            Quality::Min7,
+            Quality::Dim,
+            Quality::Aug,
+            Quality::Sus2,
+            Quality::Sus4,
+            Quality::HalfDim7,
+        ];
+        for quality in qualities {
+            let chord = Chord::new(PitchClass::new(0), quality);
+            for inst in [Instrument::Guitar, Instrument::Ukulele, Instrument::Piano] {
+                let d = diagram_of(chord, inst);
+                assert!(d.has, "{chord:?} {inst:?}");
+                assert_eq!(d.name, chord.name());
+            }
+        }
+        let mut p = ChordsPanel::default();
+        p.track_changed("k");
+        p.phase = Phase::Analyzing(0.0);
+        let slash = Chord {
+            root: PitchClass::new(0),
+            quality: Quality::Maj,
+            bass: Some(PitchClass::new(4)),
+        };
+        let a = Arc::new(Analysis {
+            segments: vec![ChordSegment {
+                start_ms: 0,
+                end_ms: 2000,
+                chord: slash,
+            }],
+            key: None,
+            duration_ms: 2000,
+        });
+        p.apply_core("k", &ChordsState::Ready(a));
+        assert_eq!(p.strip(Instrument::Guitar, 0), ["C/E"]);
+        let d = p.diagram(0, Instrument::Guitar);
+        assert!(d.has);
+        assert_eq!(d.name, "C/E");
+        p.step_transpose(2);
+        assert_eq!(p.strip(Instrument::Guitar, 0), ["D/F#"]);
+        p.set_capo(2);
+        assert_eq!(p.strip(Instrument::Guitar, 0), ["C/E"]);
+        assert_eq!(p.strip(Instrument::Piano, 0), ["D/F#"]);
+    }
 }

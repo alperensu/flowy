@@ -159,7 +159,7 @@ fn segments(
             let chord = run[0];
             // Kısa, aynı akora dönen sapmalar süzülür. Bir sonraki akora bağlanan geçişler kalır.
             let n = out.len();
-            if n >= 2 && out[n - 2].chord == chord && out[n - 1].end_ms - out[n - 1].start_ms < 370
+            if n >= 2 && out[n - 2].chord == chord && out[n - 1].end_ms - out[n - 1].start_ms < 400
             {
                 out.pop();
             }

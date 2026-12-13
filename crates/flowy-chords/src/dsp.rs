@@ -141,7 +141,7 @@ impl Spectrum {
 
     fn fold(&self, tuning: f32, low_pitch: Option<f32>) -> Frame {
         let mut frame = Frame::SILENT;
-        for peak in &self.0 {
+        for peak in self.0.iter() {
             let tuned = peak.pitch - tuning;
             let nearest = tuned.round();
             let pc = (nearest as i32).rem_euclid(12) as usize;
@@ -338,7 +338,11 @@ impl Stft {
             }
             let (ll, lc, lr) = ((l + 1e-9).ln(), a.ln(), (r + 1e-9).ln());
             let denom = ll - 2.0 * lc + lr;
-            let delta = (0.5 * (ll - lr) / denom).clamp(-0.5, 0.5);
+            let delta = if denom < -1e-9 {
+                (0.5 * (ll - lr) / denom).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
             let pitch = 69.0 + 12.0 * ((k as f32 + delta) * (HZ_PER_BIN / 440.0)).log2();
             let amp = a.sqrt() * (4.0 / FFT_SIZE as f32) * (-0.125 * (ll - lr) * delta).exp();
             self.peaks.push(Peak {
@@ -361,7 +365,10 @@ impl Stft {
                 let sub = p.pitch - interval - 0.35;
                 let below = &self.peaks[..i];
                 let j = below.partition_point(|p| p.pitch < sub);
-                if let Some(parent) = below.get(j).filter(|p| p.pitch < sub + 0.7) {
+                for parent in &below[j..] {
+                    if parent.pitch >= sub + 0.7 {
+                        break;
+                    }
                     explained = explained.max(parent.amp * ratio);
                 }
             }

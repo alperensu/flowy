@@ -191,6 +191,9 @@ pub fn piano_keys(chord: Chord) -> Option<[bool; 12]> {
     for step in chord.quality.intervals() {
         keys[(r + step) % 12] = true;
     }
+    if let Some(bass) = chord.bass {
+        keys[bass.index()] = true;
+    }
     Some(keys)
 }
 
@@ -261,10 +264,22 @@ mod tests {
     #[test]
     fn extended_string_voicings_have_every_chord_tone() {
         for root in 0..12 {
-            for &quality in &Quality::DETECTABLE[2..] {
+            for &quality in &Quality::DETECTABLE {
                 let chord = Chord::new(PitchClass::new(root as i32), quality);
-                check(&GUITAR_OPEN, &guitar(chord).unwrap(), root, quality);
-                check(&UKULELE_OPEN, &ukulele(chord).unwrap(), root, quality);
+                let g = guitar(chord).unwrap();
+                let u = ukulele(chord).unwrap();
+                check(&GUITAR_OPEN, &g, root, quality);
+                check(&UKULELE_OPEN, &u, root, quality);
+                let gb = base_fret(&g);
+                let ub = base_fret(&u);
+                assert!(
+                    g.iter().all(|&f| f <= 0 || (gb..gb + 5).contains(&f)),
+                    "gitar 5 perde penceresini aştı: {chord:?} {g:?} (base {gb})"
+                );
+                assert!(
+                    u.iter().all(|&f| f <= 0 || (ub..ub + 5).contains(&f)),
+                    "ukulele 5 perde penceresini aştı: {chord:?} {u:?} (base {ub})"
+                );
             }
         }
     }
@@ -280,6 +295,13 @@ mod tests {
         assert!(piano_keys(Chord::NONE).is_none());
         assert!(guitar(Chord::NONE).is_none());
         assert!(ukulele(Chord::NONE).is_none());
+        let slash = Chord {
+            bass: Some(PitchClass::new(2)),
+            ..Chord::new(PitchClass::new(0), Quality::Maj)
+        };
+        let keys = piano_keys(slash).unwrap();
+        let on: Vec<usize> = (0..12).filter(|&i| keys[i]).collect();
+        assert_eq!(on, vec![0, 2, 4, 7]);
     }
 
     #[test]

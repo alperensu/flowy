@@ -82,10 +82,13 @@ fn key_prior(chord: Chord, key: Key) -> f32 {
     {
         return 0.50;
     }
-    if matches!(chord.quality, Quality::Maj | Quality::Dom7) && scale.contains(&((degree + 5) % 12))
-        || key.mode == Mode::Major && degree == 5 && chord.quality == Quality::Min
-        || chord.quality == Quality::Dim && scale.contains(&((degree + 1) % 12))
-    {
+    let secondary_dom = matches!(chord.quality, Quality::Maj | Quality::Dom7)
+        && scale.contains(&((degree + 5) % 12));
+    let borrowed_iv = key.mode == Mode::Major
+        && degree == 5
+        && matches!(chord.quality, Quality::Min | Quality::Min7);
+    let passing_dim = chord.quality == Quality::Dim && scale.contains(&((degree + 1) % 12));
+    if secondary_dom || borrowed_iv || passing_dim {
         return 0.30;
     }
     0.0
@@ -244,5 +247,55 @@ mod tests {
         assert_eq!(k.tonic.index(), 0);
         assert_eq!(k.mode, Mode::Major);
         assert!(detect_key(&[0.0; 12]).is_none());
+    }
+
+    #[test]
+    fn weak_seventh_does_not_swallow_triad() {
+        let mut weak = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        weak.chroma[0] = 0.57;
+        weak.chroma[4] = 0.57;
+        weak.chroma[7] = 0.57;
+        weak.chroma[11] = 0.14;
+        weak.bass[0] = 1.0;
+        let path = viterbi(&[weak], &[false], None);
+        assert_eq!(
+            Chord::from_template_index(usize::from(path[0])),
+            Chord::new(PitchClass::new(0), Quality::Maj)
+        );
+
+        let mut strong = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        for pc in [0, 4, 7, 11] {
+            strong.chroma[pc] = 0.5;
+        }
+        strong.bass[0] = 1.0;
+        let path = viterbi(&[strong], &[false], None);
+        assert_eq!(
+            Chord::from_template_index(usize::from(path[0])),
+            Chord::new(PitchClass::new(0), Quality::Maj7)
+        );
+    }
+
+    #[test]
+    fn key_prior_ranks_diatonic_above_passing_above_chromatic() {
+        let c_major = Key {
+            tonic: PitchClass::new(0),
+            mode: Mode::Major,
+        };
+        let diatonic = key_prior(Chord::new(PitchClass::new(7), Quality::Dom7), c_major);
+        let sec_dom = key_prior(Chord::new(PitchClass::new(2), Quality::Dom7), c_major);
+        let borrowed = key_prior(Chord::new(PitchClass::new(5), Quality::Min), c_major);
+        let passing_dim = key_prior(Chord::new(PitchClass::new(1), Quality::Dim), c_major);
+        let distant = key_prior(Chord::new(PitchClass::new(6), Quality::Maj), c_major);
+        assert!(diatonic > sec_dom);
+        assert!(sec_dom > distant);
+        assert_eq!(sec_dom, borrowed);
+        assert_eq!(sec_dom, passing_dim);
+        assert_eq!(distant, 0.0);
     }
 }
