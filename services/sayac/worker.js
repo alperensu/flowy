@@ -26,6 +26,7 @@ import {
   CANLI_MESAJ_AZAMI,
   CANLI_HIZ,
   CANLI_BAGLANTI_IP_HIZ,
+  EKLE_HIZ,
   KONUM_KAYIT_ARALIK,
   OTURUM_GUNLUK_ISTEK,
   OTURUM_MISAFIR_GUNLUK_ISTEK,
@@ -539,7 +540,13 @@ export default {
 //                      {"tip":"durum","sarki","konum","caliyor","zaman","simdi"}  (zaman = sunucu alım anı)
 //                      {"tip":"ev","kod":"ev_kapandi"} | {"tip":"hata","kod":"biçim"}
 //                      {"tip":"misafir","adet"}  (misafir katılınca/ayrılınca herkese; ev sahibine bağlanınca)
-//   ev sahibi -> sunucu: {"tip":"durum","sarki","konum","caliyor"}   (değişimde ve en çok 60 sn'de bir)
+//                      {"tip":"kip","ortak"}  (misafirlere, ortak kuyruk açılınca/kapanınca; hos_geldin de "ortak" taşır)
+//                      {"tip":"ekle","sarki"}  (yalnız ev sahibine: misafir önerisi, ortak kuyruk açıkken)
+//                      {"tip":"hata","kod":"kapali"|"kota"|"ev_yok"}  (misafire: öneri iletilmedi)
+//   ev sahibi -> sunucu: {"tip":"durum","sarki","konum","caliyor"}   (yalnız değişimde ve seyrek kalp atışında)
+//                        {"tip":"kip","ortak":true|false}            (ortak kuyruk; tam iki alan)
+//   misafir -> sunucu:   "ping" | {"tip":"ekle","sarki"}  (tam iki alan, yalnız ortak kuyruk açıkken, misafir başına
+//                        EKLE_HIZ/dk, misafir bütçesinden); başka her çerçeve 1008 "yetkisiz" ile kapatır.
 //   ping/pong: "ping" metni otomatik yanıtlanır ("pong"); DO'ya ulaşmaz.
 //   Kapanış kodları: 1000 gün devri, 1009 boyut, 1008 hız/yetki, 4001 yeni ev sahibi tarafından değiştirildi, 4003 süre doldu, 4029 kota.
 //
@@ -854,6 +861,18 @@ async function canliBaglan(request, env, id, simdi) {
   return res;
 }
 
+/** Ortak kuyruk kip çerçevesi (yalnız ev sahibi): tam olarak {tip:"kip", ortak:boolean}. */
+export function canliKipGecerli(veri) {
+  return Boolean(veri) && typeof veri === 'object' && !Array.isArray(veri) &&
+    Object.keys(veri).length === 2 && veri.tip === 'kip' && typeof veri.ortak === 'boolean';
+}
+
+/** Misafir öneri çerçevesi: tam olarak {tip:"ekle", sarki:<11 karakter kimlik>}. */
+export function canliEkleGecerli(veri) {
+  return Boolean(veri) && typeof veri === 'object' && !Array.isArray(veri) &&
+    Object.keys(veri).length === 2 && veri.tip === 'ekle' && sarkiKimligi(veri.sarki);
+}
+
 /** Canlı durum çerçevesi: tam olarak bu alanlar, değerler sınırlı. */
 export function canliDurumGecerli(veri) {
   return Boolean(veri) && typeof veri === 'object' && !Array.isArray(veri) &&
@@ -877,6 +896,7 @@ export class OturumDO {
     this.misafirSayac = null;
     this.hostHiz = null;
     this.baglantiHiz = null;
+    this.ortak = null;
     seam.otomatikYanit(ctx);
   }
 
@@ -1129,6 +1149,51 @@ export class OturumDO {
     });
   }
 
+  /** Ortak kuyruk açık mı? Ev sahibi açar/kapatır; depolamada kalır (hibernasyonda da). */
+  ortakOku() {
+    if (this.ortak === null) this.ortak = this.ctx.storage.kv.get('ortak') === true;
+    return this.ortak;
+  }
+
+  /**
+   * Misafir önerisi ({tip:"ekle",sarki}): yalnız ortak kuyruk açıkken ve yalnız ev sahibine iletilir;
+   * durumu asla değiştirmez. Misafir bütçesinden düşer; misafir başına dakikada EKLE_HIZ, aşan 1008.
+   */
+  misafirEkle(ws, mesaj, simdi) {
+    let veri;
+    try {
+      veri = typeof mesaj === 'string' && UTF8.encode(mesaj).byteLength <= CANLI_MESAJ_AZAMI
+        ? JSON.parse(mesaj) : null;
+    } catch {
+      veri = null;
+    }
+    if (!canliEkleGecerli(veri)) return false;
+    const ek = ws.deserializeAttachment() ?? {};
+    const pencere = Number.isFinite(ek.ekPencere) && simdi - ek.ekPencere < 60_000 ? ek.ekPencere : simdi;
+    const adet = (pencere === ek.ekPencere ? ek.ekAdet ?? 0 : 0) + 1;
+    ws.serializeAttachment({ ...ek, ekPencere: pencere, ekAdet: adet });
+    if (adet > EKLE_HIZ) {
+      this.istekHarca('misafir');
+      this.guvenliKapat(ws, 1008, 'hız');
+      return true;
+    }
+    if (!this.istekHarca('misafir')) {
+      this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kota' }));
+      return true;
+    }
+    if (!this.ortakOku()) {
+      this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'kapali' }));
+      return true;
+    }
+    const iletilen = JSON.stringify({ tip: 'ekle', sarki: veri.sarki });
+    let iletildi = false;
+    for (const ev of this.ctx.getWebSockets('host')) {
+      if (ev.readyState === 1) iletildi = this.guvenliGonder(ev, iletilen) || iletildi;
+    }
+    if (!iletildi) this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'ev_yok' }));
+    return true;
+  }
+
   durumYukle() {
     if (this.yuklendi) return;
     const kayit = this.ctx.storage.kv.get('durum');
@@ -1216,7 +1281,7 @@ export class OturumDO {
     }
     const evVar = this.ctx.getWebSockets('host').some((ws) => ws.readyState === 1);
     this.guvenliGonder(sunucu, JSON.stringify({
-      tip: 'hos_geldin', rol, durum: evVar ? this.durum : null, simdi: seam.simdi(),
+      tip: 'hos_geldin', rol, durum: evVar ? this.durum : null, simdi: seam.simdi(), ortak: this.ortakOku(),
     }));
     // Misafir katılınca herkes yeni sayıyı alır; yeni (ya da yeniden bağlanan) ev sahibi yalnız kendisi.
     if (rol === 'misafir') this.misafirBildir();
@@ -1237,6 +1302,7 @@ export class OturumDO {
     // Konuklar yalnız dinler: ping yok sayılır, diğer her çerçeve durumu etkilemeden soketi 1008 ile kapatır.
     if (rol !== 'host') {
       if (mesaj === 'ping') return;
+      if (this.misafirEkle(ws, mesaj, simdi)) return;
       this.istekHarca('misafir');
       this.guvenliKapat(ws, 1008, 'yetkisiz');
       return;
@@ -1267,6 +1333,15 @@ export class OturumDO {
       veri = JSON.parse(mesaj);
     } catch {
       this.guvenliGonder(ws, JSON.stringify({ tip: 'hata', kod: 'biçim' }));
+      return;
+    }
+    if (canliKipGecerli(veri)) {
+      // Kip değişimi: yalnız değişince bir depolama yazımı (ev sahibi mesajı başına en çok bir yazım kalır).
+      if (veri.ortak !== this.ortakOku()) {
+        this.ortak = veri.ortak;
+        this.ctx.storage.kv.put('ortak', veri.ortak);
+        this.misafirlereYayinla(JSON.stringify({ tip: 'kip', ortak: veri.ortak }));
+      }
       return;
     }
     if (!canliDurumGecerli(veri)) {
@@ -1321,6 +1396,7 @@ export class OturumDO {
     this.durum = null;
     this.sayac = null;
     this.misafirSayac = null;
+    this.ortak = null;
     this.hostHiz = null;
     this.baglantiHiz = null;
     this.yuklendi = true;

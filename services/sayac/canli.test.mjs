@@ -3,13 +3,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  CANLI_BAGLANTI_IP_HIZ, CANLI_HIZ, CANLI_MESAJ_AZAMI, DO_GUNLUK_YAZIM_BUTCESI, ISTEK_KAYIT_ADIMI,
+  CANLI_BAGLANTI_IP_HIZ, CANLI_HIZ, CANLI_MESAJ_AZAMI, EKLE_HIZ, DO_GUNLUK_YAZIM_BUTCESI, ISTEK_KAYIT_ADIMI,
   MISAFIR_IP_SINIRI, MISAFIR_SINIRI, OTURUM_DO_TEMIZLIK_YAZIM, OTURUM_DO_YAZIM_PAYI,
   OTURUM_GUNLUK_ISTEK, OTURUM_GUNLUK_OTURUM, OTURUM_MISAFIR_GUNLUK_ISTEK, OTURUM_OMUR,
   OTURUM_SAAT_SAPMA, seam,
 } from './sabitler.js';
 import {
-  OturumDO, canliDurumGecerli, gunBul, handle,
+  OturumDO, canliDurumGecerli, canliEkleGecerli, canliKipGecerli, gunBul, handle,
 } from './worker.js';
 
 // Canlı katman testleri: Worker yetki kapısı + Durable Object davranışı (Hibernation simülasyonu).
@@ -742,4 +742,136 @@ test('misafir sayısı: katılma ve ayrılmada ev sahibine ve misafirlere gider;
   await baglan(env, HOST);
   const yeniEv = soketler(env).at(-1);
   assert.equal(sonGiden(yeniEv, 'misafir').adet, 1);
+});
+
+const ekleMesaji = (sarki = VIDEO) => JSON.stringify({ tip: 'ekle', sarki });
+const kipMesaji = (ortak) => JSON.stringify({ tip: 'kip', ortak });
+
+async function ortakKur() {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.1' });
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.2' });
+  const [ev, m1, m2] = soketler(env);
+  return { env, ev, m1, m2 };
+}
+
+test('ortak kuyruk: çerçeve doğrulayıcıları tam iki alanı ve doğru türleri ister', () => {
+  assert.equal(canliKipGecerli({ tip: 'kip', ortak: true }), true);
+  assert.equal(canliKipGecerli({ tip: 'kip', ortak: 'evet' }), false);
+  assert.equal(canliKipGecerli({ tip: 'kip', ortak: true, x: 1 }), false);
+  assert.equal(canliKipGecerli({ tip: 'kip' }), false);
+  assert.equal(canliEkleGecerli({ tip: 'ekle', sarki: VIDEO }), true);
+  assert.equal(canliEkleGecerli({ tip: 'ekle', sarki: 'kisa' }), false);
+  assert.equal(canliEkleGecerli({ tip: 'ekle', sarki: VIDEO, konum: 1 }), false);
+  assert.equal(canliEkleGecerli({ tip: 'ekle', sarki: 42 }), false);
+  assert.equal(canliEkleGecerli([VIDEO]), false);
+  assert.equal(canliEkleGecerli(null), false);
+});
+
+test('ortak kuyruk kapalıyken öneri iletilmez: misafire "kapali" döner, ev sahibine hiçbir şey gitmez, durum değişmez', async () => {
+  const { env, ev, m1 } = await ortakKur();
+  assert.equal(sonGiden(m1, 'hos_geldin').ortak, false);
+  await mesajGonder(env, ev, durumMesaji(VIDEO, 1000, true));
+  const evOnce = ev.giden.length;
+  await mesajGonder(env, m1, ekleMesaji('aaaaaaaaaaa'));
+  assert.equal(m1.kapanis, null);
+  assert.equal(sonGiden(m1, 'hata').kod, 'kapali');
+  assert.equal(ev.giden.length, evOnce);
+  assert.equal(oturum(env).depo.get('durum').sarki, VIDEO);
+});
+
+test('ortak kuyruk açıkken öneri yalnız ev sahibine iletilir; misafirler kipi alır; durum ve ev sahibi bütçesi değişmez', async () => {
+  const { env, ev, m1, m2 } = await ortakKur();
+  await mesajGonder(env, ev, durumMesaji(VIDEO, 1000, true));
+  await mesajGonder(env, ev, kipMesaji(true));
+  assert.equal(sonGiden(m1, 'kip').ortak, true);
+  assert.equal(sonGiden(m2, 'kip').ortak, true);
+  assert.equal(oturum(env).depo.get('ortak'), true);
+  // Aynı kip yeniden yazılmaz (depolama yazımı yok).
+  const yazimOnce = oturum(env).durum.yazimlar.filter((k) => k === 'ortak').length;
+  await mesajGonder(env, ev, kipMesaji(true));
+  assert.equal(oturum(env).durum.yazimlar.filter((k) => k === 'ortak').length, yazimOnce);
+  const evSayac = ev.deserializeAttachment().istek.adet;
+  const m2Once = m2.giden.length;
+  await mesajGonder(env, m1, ekleMesaji('aaaaaaaaaaa'));
+  assert.deepEqual(sonGiden(ev, 'ekle'), { tip: 'ekle', sarki: 'aaaaaaaaaaa' });
+  assert.equal(m1.giden.filter((m) => m.tip === 'ekle').length, 0);
+  assert.equal(m2.giden.length, m2Once, 'diğer misafirlere iletilmez');
+  assert.equal(m1.kapanis, null);
+  assert.equal(oturum(env).depo.get('durum').sarki, VIDEO, 'öneri durumu değiştirmez');
+  assert.equal(ev.deserializeAttachment().istek.adet, evSayac, 'ev sahibi bütçesine yazılmaz');
+  // Yeni bağlanan misafir kipi hos_geldin'de görür.
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.3' });
+  assert.equal(sonGiden(soketler(env).at(-1), 'hos_geldin').ortak, true);
+  // Kapatılınca öneri yine reddedilir.
+  await mesajGonder(env, ev, kipMesaji(false));
+  assert.equal(sonGiden(m1, 'kip').ortak, false);
+  const evOnce = ev.giden.length;
+  await mesajGonder(env, m1, ekleMesaji('bbbbbbbbbbb'));
+  assert.equal(sonGiden(m1, 'hata').kod, 'kapali');
+  assert.equal(ev.giden.length, evOnce);
+});
+
+test('ortak kuyruk: bozuk ya da fazla alanlı öneri ve misafirden kip/durum 1008 ile kapatır', async () => {
+  for (const kotu of [
+    JSON.stringify({ tip: 'ekle', sarki: 'kisa' }),
+    JSON.stringify({ tip: 'ekle', sarki: VIDEO, konum: 5 }),
+    JSON.stringify({ tip: 'ekle' }),
+    '{bozuk',
+    kipMesaji(true),
+    durumMesaji(),
+    'x'.repeat(CANLI_MESAJ_AZAMI + 1),
+  ]) {
+    const { env, ev, m1 } = await ortakKur();
+    await mesajGonder(env, ev, kipMesaji(true));
+    const evOnce = ev.giden.filter((m) => m.tip === 'ekle').length;
+    await mesajGonder(env, m1, kotu);
+    assert.deepEqual(m1.kapanis, { code: 1008, reason: 'yetkisiz' }, kotu.slice(0, 40));
+    assert.equal(ev.giden.filter((m) => m.tip === 'ekle').length, evOnce);
+    assert.equal(oturum(env).depo.get('ortak'), true, 'misafir kipi değiştiremez');
+  }
+});
+
+test('ortak kuyruk: misafir başına dakikada EKLE_HIZ öneri; aşan soket 1008 "hız" ile kapanır, diğer misafir etkilenmez', async () => {
+  const { env, ev, m1, m2 } = await ortakKur();
+  await mesajGonder(env, ev, kipMesaji(true));
+  for (let i = 0; i < EKLE_HIZ; i++) await mesajGonder(env, m1, ekleMesaji());
+  assert.equal(m1.kapanis, null);
+  assert.equal(ev.giden.filter((m) => m.tip === 'ekle').length, EKLE_HIZ);
+  await mesajGonder(env, m1, ekleMesaji());
+  assert.deepEqual(m1.kapanis, { code: 1008, reason: 'hız' });
+  assert.equal(ev.giden.filter((m) => m.tip === 'ekle').length, EKLE_HIZ);
+  await mesajGonder(env, m2, ekleMesaji());
+  assert.equal(m2.kapanis, null);
+  assert.equal(ev.giden.filter((m) => m.tip === 'ekle').length, EKLE_HIZ + 1);
+  // Pencere dolunca yeniden önerebilir.
+  const eskiSimdi = seam.simdi;
+  try {
+    const t = Date.now() + 61_000;
+    seam.simdi = () => t;
+    await mesajGonder(env, m2, ekleMesaji());
+    assert.equal(m2.kapanis, null);
+  } finally {
+    seam.simdi = eskiSimdi;
+  }
+});
+
+test('ortak kuyruk: öneriler misafir bütçesinden düşer; bütçe bitince "kota" döner ve iletilmez', async () => {
+  const { env, ev, m1 } = await ortakKur();
+  await mesajGonder(env, ev, kipMesaji(true));
+  const once = m1.deserializeAttachment().misafirIstek.adet;
+  await mesajGonder(env, m1, ekleMesaji());
+  assert.equal(m1.deserializeAttachment().misafirIstek.adet, once + 1);
+  const ek = m1.deserializeAttachment();
+  for (const s of soketler(env)) {
+    s.serializeAttachment({ ...s.deserializeAttachment(), misafirIstek: { ust: OTURUM_MISAFIR_GUNLUK_ISTEK, adet: OTURUM_MISAFIR_GUNLUK_ISTEK } });
+  }
+  oturum(env).depo.set('misafir_istek', { ust: OTURUM_MISAFIR_GUNLUK_ISTEK });
+  const evOnce = ev.giden.filter((m) => m.tip === 'ekle').length;
+  await mesajGonder(env, m1, ekleMesaji());
+  assert.equal(sonGiden(m1, 'hata').kod, 'kota');
+  assert.equal(ev.giden.filter((m) => m.tip === 'ekle').length, evOnce);
+  assert.ok(ek);
 });
