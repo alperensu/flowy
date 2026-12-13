@@ -205,11 +205,11 @@ fn segments(
         label_bass_run(chord, &frames[i..end], &mut labels);
         i = end;
     }
-    let mut out: Vec<(ChordSegment, usize, usize)> = Vec::new();
+    let mut out: Vec<ChordSegment> = Vec::new();
     let mut start_ms = 0;
-    let mut run_start = 0;
+    let mut next = 0;
     for run in labels.chunk_by(|a, b| a == b) {
-        let next = run_start + run.len();
+        next += run.len();
         let end_ms = if next == labels.len() {
             duration_ms
         } else {
@@ -224,124 +224,25 @@ fn segments(
         };
         if end_ms > start_ms {
             let chord = run[0];
-            // Kısa, aynı akora dönen sapmalar süzülür; ancak orta akorun belirgin kanıtı varsa korunur.
+            // Kısa, aynı akora dönen sapmalar süzülür. Bir sonraki akora bağlanan geçişler kalır.
             let n = out.len();
-            if n >= 2 && out[n - 2].0.chord == chord {
-                let (mid_seg, mid_from, mid_to) = out[n - 1];
-                let mid_dur = mid_seg.end_ms - mid_seg.start_ms;
-                let mid_frames = &frames[mid_from..mid_to];
-                if mid_dur < 400
-                    && !(mid_frames.len() >= 2
-                        && has_strong_distinct_evidence(mid_seg.chord, chord, mid_frames))
-                {
-                    out.pop();
-                }
+            if n >= 2 && out[n - 2].chord == chord && out[n - 1].end_ms - out[n - 1].start_ms < 400
+            {
+                out.pop();
             }
-            if let Some(last) = out.last_mut().filter(|(s, _, _)| s.chord == chord) {
-                last.0.end_ms = end_ms;
-                last.2 = next;
+            if let Some(last) = out.last_mut().filter(|s| s.chord == chord) {
+                last.end_ms = end_ms;
             } else {
-                out.push((
-                    ChordSegment {
-                        start_ms,
-                        end_ms,
-                        chord,
-                    },
-                    run_start,
-                    next,
-                ));
+                out.push(ChordSegment {
+                    start_ms,
+                    end_ms,
+                    chord,
+                });
             }
         }
         start_ms = end_ms;
-        run_start = next;
     }
-    out.into_iter().map(|(s, _, _)| s).collect()
-}
-
-fn has_strong_distinct_evidence(mid: Chord, outer: Chord, mid_frames: &[Frame]) -> bool {
-    if mid.is_none() || outer.is_none() {
-        return false;
-    }
-    if mid.root == outer.root && mid.quality == outer.quality {
-        return false;
-    }
-    let mid_intervals = mid.quality.intervals();
-    let outer_intervals = outer.quality.intervals();
-    if mid_intervals.is_empty() || outer_intervals.is_empty() {
-        return false;
-    }
-    let mut mid_mask = 0u16;
-    for &step in mid_intervals {
-        mid_mask |= 1u16 << ((mid.root.index() + step) % 12);
-    }
-    let mut outer_mask = 0u16;
-    for &step in outer_intervals {
-        outer_mask |= 1u16 << ((outer.root.index() + step) % 12);
-    }
-    let distinct_mid_mask = mid_mask & !outer_mask;
-    let distinct_outer_mask = outer_mask & !mid_mask;
-    let distinct_mid_count = distinct_mid_mask.count_ones() as usize;
-    if distinct_mid_count == 0 {
-        return false;
-    }
-    let distinct_outer_count = distinct_outer_mask.count_ones() as usize;
-    let mid_norm = 1.0 / (mid_intervals.len() as f32).sqrt();
-    let outer_norm = 1.0 / (outer_intervals.len() as f32).sqrt();
-
-    let mut valid_frames = 0usize;
-    let mut score_mid_sum = 0.0f32;
-    let mut score_outer_sum = 0.0f32;
-    let mut distinct_mid_sum = 0.0f32;
-    let mut distinct_outer_sum = 0.0f32;
-
-    for frame in mid_frames {
-        if frame.silent {
-            continue;
-        }
-        valid_frames += 1;
-        let mut m_sum = 0.0f32;
-        let mut o_sum = 0.0f32;
-        let mut dm_sum = 0.0f32;
-        let mut do_sum = 0.0f32;
-        for (pc, &raw) in frame.chroma.iter().enumerate() {
-            let v = if raw.is_finite() && raw > 0.0 {
-                raw
-            } else {
-                0.0
-            };
-            let bit = 1u16 << pc;
-            if (mid_mask & bit) != 0 {
-                m_sum += v;
-            }
-            if (outer_mask & bit) != 0 {
-                o_sum += v;
-            }
-            if (distinct_mid_mask & bit) != 0 {
-                dm_sum += v;
-            }
-            if (distinct_outer_mask & bit) != 0 {
-                do_sum += v;
-            }
-        }
-        score_mid_sum += m_sum * mid_norm;
-        score_outer_sum += o_sum * outer_norm;
-        distinct_mid_sum += dm_sum / distinct_mid_count as f32;
-        if distinct_outer_count > 0 {
-            distinct_outer_sum += do_sum / distinct_outer_count as f32;
-        }
-    }
-    if valid_frames < 2 {
-        return false;
-    }
-    let vf = valid_frames as f32;
-    let score_mid = score_mid_sum / vf;
-    let score_outer = score_outer_sum / vf;
-    let distinct_mid = distinct_mid_sum / vf;
-    let distinct_outer = distinct_outer_sum / vf;
-
-    score_mid >= score_outer + 0.10
-        && distinct_mid >= 0.30
-        && (distinct_outer_count == 0 || distinct_mid >= distinct_outer + 0.12)
+    out
 }
 
 fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
@@ -405,10 +306,7 @@ fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
             }
             return None;
         }
-        if allow_out_of_chord
-            && ((best_val >= 0.62 * nf && best_val >= 2.2 * second_val)
-                || (best_val >= 0.55 * nf && best_val >= 2.5 * second_val))
-        {
+        if allow_out_of_chord && best_val >= 0.72 * nf && best_val >= 2.5 * second_val {
             return Some(best_pc);
         }
         None
@@ -542,81 +440,5 @@ mod tests {
             &mut labels,
         );
         assert!(labels.iter().all(|c| c.name() == "C/E"), "{labels:?}");
-    }
-
-    #[test]
-    fn same_chord_run_switches_to_out_of_chord_slash_bass() {
-        let mut frames = Vec::new();
-        for _ in 0..4 {
-            frames.push(frame_with_bass(Some(9), 0.92));
-        }
-        // Slight reverb bleed on first frames of Am/G (G = 0.65, A = 0.25).
-        for _ in 0..4 {
-            let mut f = frame_with_bass(Some(7), 0.65);
-            f.bass[9] = 0.25;
-            frames.push(f);
-        }
-        let mut labels = Vec::new();
-        label_bass_run(
-            Chord::new(PitchClass::new(9), Quality::Min),
-            &frames,
-            &mut labels,
-        );
-        assert_eq!(labels.len(), 8);
-        assert!(labels[..4].iter().all(|c| c.name() == "Am"), "{labels:?}");
-        assert!(labels[4..].iter().all(|c| c.name() == "Am/G"), "{labels:?}");
-    }
-
-    #[test]
-    fn aba_filter_keeps_strong_short_ornament_and_absorbs_single_frame_blip() {
-        let make_chroma = |pcs: &[usize]| {
-            let mut f = Frame {
-                silent: false,
-                ..Frame::SILENT
-            };
-            let v = 1.0 / (pcs.len() as f32).sqrt();
-            for &pc in pcs {
-                f.chroma[pc] = v;
-            }
-            f
-        };
-        let c_idx = Chord::new(PitchClass::new(0), Quality::Maj)
-            .template_index()
-            .unwrap() as u8;
-        let csus4_idx = Chord::new(PitchClass::new(0), Quality::Sus4)
-            .template_index()
-            .unwrap() as u8;
-        let dm_idx = Chord::new(PitchClass::new(2), Quality::Min)
-            .template_index()
-            .unwrap() as u8;
-
-        // 2-frame Csus4 (< 400 ms) between C segments has strong distinct F vs E -> kept.
-        let path = [c_idx, c_idx, csus4_idx, csus4_idx, c_idx, c_idx];
-        let frames = [
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[0, 5, 7]),
-            make_chroma(&[0, 5, 7]),
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[0, 4, 7]),
-        ];
-        let anchors = [None; 6];
-        let segs = segments(&path, &frames, &anchors, 1115);
-        let names: Vec<_> = segs.iter().map(|s| s.chord.name()).collect();
-        assert_eq!(names, ["C", "Csus4", "C"]);
-
-        // 1-frame Dm blip (< 400 ms) between C segments -> absorbed.
-        let path_blip = [c_idx, c_idx, dm_idx, c_idx, c_idx];
-        let frames_blip = [
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[2, 5, 9]),
-            make_chroma(&[0, 4, 7]),
-            make_chroma(&[0, 4, 7]),
-        ];
-        let anchors_blip = [None; 5];
-        let segs_blip = segments(&path_blip, &frames_blip, &anchors_blip, 929);
-        let names_blip: Vec<_> = segs_blip.iter().map(|s| s.chord.name()).collect();
-        assert_eq!(names_blip, ["C"]);
     }
 }
