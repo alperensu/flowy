@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, geriBildirimDogrula, geriBildirimEmbed,
+  GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, discordGovdesi, geriBildirimAciklamasi, geriBildirimDogrula, geriBildirimEmbed,
   handle, temizle,
 } from './worker.js';
 
@@ -644,6 +644,43 @@ test('Discord metni biçimlendirmeden arındırılır, maskeli bağlantı ve pin
   await handle(geri({ puan: 1, metin: 'ş'.repeat(1900), surum: '1' }), env, ARALIK, gonder);
   assert.equal([...gonderilen[1].embeds[0].description].length, 1000);
   assert.equal(discordKacir('a_b\\c'), 'a\\_b\\\\c');
+});
+
+function yeniRegex(d) { return (d.match(/\n/g) || []).length; }
+
+test('embed: boşluklu boş satırlar ve \\r\\n sınırlanır; açıklama 4096 birimi geçmez', () => {
+  const girdiler = [" \n".repeat(500), "a\n".repeat(500), "\r\n".repeat(1000), "*".repeat(2000)];
+  for (const metin of girdiler) {
+    const d = geriBildirimEmbed({ puan: 2, metin, surum: '1.0' }).description;
+    assert.ok(d.length <= 4096, `uzunluk ${d.length}`);
+    assert.ok(yeniRegex(d) <= 30, `satır sonu ${yeniRegex(d)}`);
+    assert.ok(!d.includes('\r'), 'CR kalmamalı');
+    assert.ok(!d.includes('\n\n\n'), 'üç satır sonu kalmamalı');
+  }
+  assert.equal(geriBildirimEmbed({ puan: 2, metin: '  \n  \n  ', surum: '1.0' }).description, '(metin yok)');
+});
+
+test('embed: satır sonu sınırı tam 30 olur, fazlası boşluğa döner', () => {
+  const d = geriBildirimEmbed({ puan: 2, metin: 'a\n'.repeat(500), surum: '1.0' }).description;
+  assert.equal(yeniRegex(d), 30);
+  assert.ok(d.includes('a a'), 'fazla satır sonu boşluğa dönüşür');
+});
+
+test('webhook gövdesi: allowed_mentions boş, content yok, metin yalnız kaçırılmış embed açıklamasında', () => {
+  const embed = geriBildirimEmbed({ puan: 1, metin: '@everyone <@&1>\n> alıntı', surum: '1.0' });
+  const govde = discordGovdesi(embed);
+  assert.deepEqual(govde.allowed_mentions, { parse: [] });
+  assert.ok(!('content' in govde), 'content alanı olmamalı');
+  assert.equal(govde.embeds.length, 1);
+  const json = JSON.stringify(govde);
+  assert.ok(!/[^\\]@everyone/.test(embed.description), 'everyone kaçırılmış');
+  assert.ok(embed.description.includes('\\@everyone'));
+  assert.ok(!/(^|\n)>/.test(embed.description));
+  assert.ok(json.includes('"allowed_mentions":{"parse":[]}'));
+});
+
+test('geriBildirimAciklamasi: boş ve yalnız boşluk girdide boş döner', () => {
+  assert.equal(geriBildirimAciklamasi('   \n\n  ').trim(), '');
 });
 
 test('geri bildirim embed: mention, markdown ve blok sözdizimi etkisizleşir; satır sonu okunur kalır', () => {

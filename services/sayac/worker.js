@@ -207,20 +207,53 @@ export function discordKacir(metin) {
   return metin.replace(/[\\*_~`|>[\]()#<@:]/g, '\\$&');
 }
 
+/** Discord embed açıklaması için üst sınır (karakter, UTF-16 uzunluğuyla). */
+const DISCORD_ACIKLAMA_SINIRI = 4096;
+/** Açıklamadaki toplam satır sonu sayısı; fazlası boşluğa çevrilir. */
+const DISCORD_SATIR_SONU_SINIRI = 30;
+
+/** En fazla `sinir` UTF-16 birimi alır; kod noktası bölünmez. */
+function ustSinir(metin, sinir) {
+  let cikti = '';
+  for (const c of metin) {
+    if (cikti.length + c.length > sinir) break;
+    cikti += c;
+  }
+  return cikti;
+}
+
 /**
- * Geri bildirimin Discord embed'i. Satır sonları okunur kalır, ama art arda boş satır en fazla
- * bir boş satıra indirilir (taşkın embed'i ve log satırı üretmesin).
+ * Geri bildirim metnini Discord açıklamasına çevirir. Sıra: satır sonlarını normalize et, boş
+ * (boşluklu) satırları boşalt, art arda boş satırları tek boş satıra indir, toplam satır sonunu
+ * sınırla, kaçır, en son kes. Böylece sonuç her zaman <= 4096 birimdir.
  */
+export function geriBildirimAciklamasi(metin) {
+  const ham = [...metin].slice(0, DISCORD_METIN).join('');
+  const normal = ham
+    .replace(/\r\n?/g, '\n')
+    .replace(/^[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n');
+  let sayac = 0;
+  const sinirli = normal.replace(/\n/g, () => (++sayac <= DISCORD_SATIR_SONU_SINIRI ? '\n' : ' '));
+  return ustSinir(discordKacir(sinirli), DISCORD_ACIKLAMA_SINIRI);
+}
+
+/** Geri bildirimin Discord embed'i. */
 export function geriBildirimEmbed(kayit) {
-  const metin = [...kayit.metin].slice(0, DISCORD_METIN).join('').replace(/\n{3,}/g, '\n\n');
+  const aciklama = geriBildirimAciklamasi(kayit.metin);
   return {
     title: 'Flowy geri bildirimi',
-    description: metin ? discordKacir(metin) : '(metin yok)',
+    description: aciklama.trim() ? aciklama : '(metin yok)',
     fields: [
       { name: 'Puan', value: '★'.repeat(kayit.puan) + '☆'.repeat(5 - kayit.puan), inline: true },
       { name: 'Sürüm', value: kayit.surum, inline: true },
     ],
   };
+}
+
+/** Discord webhook gövdesi: mention yok, `content` yok; yalnız embed. */
+export function discordGovdesi(embed) {
+  return { allowed_mentions: { parse: [] }, embeds: [embed] };
 }
 
 /**
@@ -235,7 +268,7 @@ async function discordaIlet(env, simdi, fetcher, embedKur) {
       .bind(`discord:${saat}`, 1, sayi(env.DISCORD_SAATLIK, DISCORD_SAATLIK), gunBul(simdi))
       .run();
     if (meta.changes === 0) return;
-    const govde = { allowed_mentions: { parse: [] }, embeds: [await embedKur()] };
+    const govde = discordGovdesi(await embedKur());
     await fetcher(env.DISCORD_WEBHOOK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

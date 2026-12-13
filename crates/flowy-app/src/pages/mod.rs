@@ -164,13 +164,40 @@ pub fn safe_text(s: &str, max: usize) -> String {
         .collect()
 }
 
-/// Geri bildirim metni: satır sonu (`\n`) korunur, diğer tehlikeli karakterler atılır, en fazla
-/// `max` kod noktası alınır. (`safe_text` satır sonlarını da atar; çok satırlı metin bozulurdu.)
+/// Geri bildirim gönderim satır sonu üst sınırı (sunucu embed'iyle aynı: 30).
+pub const FEEDBACK_SATIR_SINIRI: usize = 30;
+
+/// Geri bildirim metni (gönderim): `\r\n` ve `\r` satır sonuna çevrilir, boşluklu boş satırlar
+/// boşalır, art arda boş satırlar tek boş satıra iner, satır sonu en fazla
+/// `FEEDBACK_SATIR_SINIRI` (fazlası boşluk olur) ve sonuç en fazla `max` kod noktasıdır.
+/// Tehlikeli karakterler atılır; `\n` korunur. (`safe_text` satır sonlarını da atar.)
 pub fn feedback_safe_text(s: &str, max: usize) -> String {
-    s.chars()
-        .filter(|c| *c == '\n' || !is_unsafe_char(*c))
-        .take(max)
-        .collect()
+    let normal = s.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::new();
+    let mut any = false;
+    let mut prev_blank = false;
+    let mut newlines = 0usize;
+    for line in normal.split('\n') {
+        let temiz: String = line.chars().filter(|c| !is_unsafe_char(*c)).collect();
+        let bos = temiz.chars().all(|c| c == ' ' || c == '\t');
+        if bos && (prev_blank || !any) {
+            continue;
+        }
+        if any {
+            if newlines < FEEDBACK_SATIR_SINIRI {
+                out.push('\n');
+                newlines += 1;
+            } else {
+                out.push(' ');
+            }
+        }
+        if !bos {
+            out.push_str(&temiz);
+        }
+        any = true;
+        prev_blank = bos;
+    }
+    out.chars().take(max).collect()
 }
 
 /// Geri bildirim sınırının birimi: kod noktası (sunucu `[...metin].length` ile aynısını sayar).
@@ -892,6 +919,22 @@ mod feedback_limit_tests {
         let (yeni, caret) = feedback_fit("abcdef", 999, 4).expect("sınır aşıldı");
         assert_eq!(yeni, "abcd");
         assert_eq!(caret, 4);
+    }
+
+    #[test]
+    fn gonderim_satir_sonu_sinirli_ve_normallesir() {
+        // Boşluklu boş satırlar ve CRLF tümüyle boşalır.
+        assert_eq!(feedback_safe_text(&" \n".repeat(500), 2000), "");
+        assert_eq!(feedback_safe_text(&"\r\n".repeat(1000), 2000), "");
+        // Art arda boş satırlar tek boş satıra iner.
+        assert_eq!(feedback_safe_text("a\n\n\n\nb", 2000), "a\n\nb");
+        // CR tek başına da satır sonudur.
+        assert_eq!(feedback_safe_text("a\rb", 2000), "a\nb");
+        // Satır sonu tam 30 ile sınırlı; fazlası boşluk olur, metin kesilmez.
+        let uzun = feedback_safe_text(&"a\n".repeat(500), 2000);
+        assert_eq!(uzun.matches('\n').count(), FEEDBACK_SATIR_SINIRI);
+        // 500 harf + 500 ayraç (30 satır sonu, 470 boşluk).
+        assert_eq!(feedback_points(&uzun), 1000);
     }
 
     #[test]
