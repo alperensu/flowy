@@ -114,9 +114,6 @@ impl ChordAnalyzer {
         let duration_ms = self.processed_ms();
         let tuning = self.tuning.offset();
         let frame_count = self.spectra.len();
-        let anchors: Vec<_> = (0..frame_count)
-            .map(|i| anchor_near(boundary_sample(i), &self.onsets.events))
-            .collect();
         let onset_strengths: Vec<f32> = (0..frame_count)
             .map(|i| {
                 if i == 0 {
@@ -126,19 +123,36 @@ impl ChordAnalyzer {
                 }
             })
             .collect();
-        self.onsets.events = Vec::new();
+        // Kick geçici süzgeci: 10–15 ms atak/tırmık gecikmesi yüzünden karenin kendi atağı sonraki kareye kaymasın.
+        let kick_onsets: Vec<f32> = (0..frame_count)
+            .map(|i| {
+                if i == 0 {
+                    0.0
+                } else {
+                    onset_strength_at(
+                        boundary_sample(i).saturating_add(HOP as u64 / 8),
+                        &self.onsets.events,
+                    )
+                }
+            })
+            .collect();
+        let events = std::mem::take(&mut self.onsets.events);
+        let bass_events = std::mem::take(&mut self.onsets.bass_events);
         let releases = std::mem::take(&mut self.onsets.releases);
         let spectra = std::mem::take(&mut self.spectra);
         let frames: Vec<_> = (0..spectra.len())
             .map(|i| {
                 let prev = i.checked_sub(1).and_then(|j| spectra.get(j));
                 let next = spectra.get(i + 1);
-                let is_onset = onset_strengths.get(i).copied().unwrap_or(0.0) > 0.0;
-                let next_is_onset = onset_strengths.get(i + 1).copied().unwrap_or(0.0) > 0.0;
+                let cur_kick = kick_onsets.get(i).copied().unwrap_or(0.0);
+                let next_kick = kick_onsets.get(i + 1).copied().unwrap_or(0.0);
+                let is_onset = cur_kick >= KICK_ONSET_MIN && cur_kick >= next_kick * 0.65;
+                let next_is_onset = next_kick >= KICK_ONSET_MIN && !is_onset;
                 spectra[i].frame_with_context(tuning, prev, next, is_onset, next_is_onset)
             })
             .collect();
         drop(spectra);
+        drop(kick_onsets);
         let mut sum = [0.0f32; 12];
         for f in &frames {
             for (s, c) in sum.iter_mut().zip(&f.chroma) {
@@ -149,10 +163,11 @@ impl ChordAnalyzer {
         }
         let key = detect_key(&sum);
         let path = viterbi(&frames, &onset_strengths, key);
-        let segments = segments(
+        let segments = segments_with_events(
             &path,
             &frames,
-            &anchors,
+            &events,
+            &bass_events,
             &releases,
             &onset_strengths,
             duration_ms,
@@ -188,29 +203,84 @@ fn onset_strength_at(midpoint: u64, onsets: &[(u64, f32)]) -> f32 {
     best
 }
 
-fn anchor_near(midpoint: u64, onsets: &[(u64, f32)]) -> Option<u64> {
-    let lo = midpoint.saturating_sub((HOP as u64 * 3) / 4);
-    let hi = midpoint.saturating_add(HOP as u64);
+fn anchor_near(
+    target: u64,
+    onsets: &[(u64, f32)],
+    min_near_strength: f32,
+    min_far_strength: f32,
+    strength_scale: f32,
+) -> Option<u64> {
+    let lo = target.saturating_sub((HOP as u64 * 4) / 5);
+    let hi = target.saturating_add((HOP as u64 * 9) / 10);
     let start = onsets.partition_point(|&(s, _)| s < lo);
     let mut best: Option<(u64, f32)> = None;
     for &(s, strength) in &onsets[start..] {
         if s > hi {
             break;
         }
-        if !strength.is_finite() || strength <= 0.0 {
+        if !strength.is_finite() || strength < min_near_strength {
             continue;
         }
-        let dist_frac = s.abs_diff(midpoint) as f32 / HOP as f32;
-        if dist_frac > 0.60 && strength < 0.45 {
+        let dist_frac = s.abs_diff(target) as f32 / HOP as f32;
+        if dist_frac > 0.55 && strength < min_far_strength {
             continue;
         }
-        let bonus = 0.08 * strength.clamp(0.0, 1.5);
+        let bonus = 0.22 * (strength * strength_scale).clamp(0.0, 2.0);
         let cost = dist_frac - bonus;
         if best.is_none_or(|(_, best_cost)| cost < best_cost) {
             best = Some((s, cost));
         }
     }
     best.map(|(s, _)| s)
+}
+
+fn vec12_dist(a: &[f32; 12], b: &[f32; 12]) -> f32 {
+    let mut sum = 0.0f32;
+    for (&x, &y) in a.iter().zip(b) {
+        if x.is_finite() && y.is_finite() {
+            let d = x - y;
+            sum += d * d;
+        }
+    }
+    sum.sqrt()
+}
+
+fn frame_change(a: &Frame, b: &Frame, bass_only: bool) -> f32 {
+    if bass_only {
+        vec12_dist(&a.bass, &b.bass)
+    } else {
+        vec12_dist(&a.chroma, &b.chroma)
+    }
+}
+
+/// Geçiş karesindeki kroma/bas değişim ağırlık merkezine göre sınır hedefini inceltir.
+/// Hann penceresi ön-yankısı (erken geçiş) veya gecikmeli geçişlerde atak penceresini doğru konuma çeker.
+fn refined_boundary(next: usize, labels: &[Chord], frames: &[Frame], bass_only: bool) -> u64 {
+    let midpoint = boundary_sample(next);
+    if next == 0 || next >= labels.len() || frames.len() != labels.len() {
+        return midpoint;
+    }
+    let prev_chord = labels[next - 1];
+    let next_chord = labels[next];
+    let has_prev = next >= 2 && labels[next - 2] == prev_chord;
+    let has_next = next + 1 < labels.len() && labels[next + 1] == next_chord;
+    if !has_prev || !has_next {
+        return midpoint;
+    }
+    let d_prev = frame_change(&frames[next - 2], &frames[next - 1], bass_only);
+    let d_curr = frame_change(&frames[next - 1], &frames[next], bass_only);
+    let d_next = frame_change(&frames[next], &frames[next + 1], bass_only);
+    let total = d_prev + d_curr + d_next;
+    if !total.is_finite() || total < 0.15 {
+        return midpoint;
+    }
+    let shift_frac = ((d_next - d_prev) / total).clamp(-0.65, 0.65);
+    let shift_samples = (shift_frac * HOP as f32).round() as i64;
+    if shift_samples >= 0 {
+        midpoint.saturating_add(shift_samples as u64)
+    } else {
+        midpoint.saturating_sub(shift_samples.unsigned_abs())
+    }
 }
 
 fn anchor_release_near(midpoint: u64, releases: &[u64]) -> Option<u64> {
@@ -230,14 +300,41 @@ fn samples_to_ms(samples: u64) -> u64 {
 }
 
 const STRONG_ONSET: f32 = 0.65;
+const KICK_ONSET_MIN: f32 = 0.35;
 const MIN_BASS_FRAME_ENERGY: f32 = 0.25;
 const BASS_SWITCH_PENALTY: f32 = 1.05;
 const BASS_ROOT_BONUS: f32 = 0.04;
 
+#[cfg(test)]
 fn segments(
     path: &[u8],
     frames: &[Frame],
     anchors: &[Option<u64>],
+    releases: &[u64],
+    onset_strengths: &[f32],
+    duration_ms: u64,
+) -> Vec<ChordSegment> {
+    let mut events: Vec<(u64, f32)> = anchors
+        .iter()
+        .filter_map(|&a| a.map(|s| (s, 1.0)))
+        .collect();
+    events.sort_by_key(|&(s, _)| s);
+    segments_with_events(
+        path,
+        frames,
+        &events,
+        &[],
+        releases,
+        onset_strengths,
+        duration_ms,
+    )
+}
+
+fn segments_with_events(
+    path: &[u8],
+    frames: &[Frame],
+    events: &[(u64, f32)],
+    bass_events: &[(u64, f32)],
     releases: &[u64],
     onset_strengths: &[f32],
     duration_ms: u64,
@@ -271,16 +368,32 @@ fn segments(
             duration_ms
         } else {
             let midpoint = boundary_sample(next);
-            let anchor = if labels[next].is_none() {
+            if labels[next].is_none() {
                 anchor_release_near(midpoint, releases)
+                    .map(samples_to_ms)
+                    .filter(|&ms| ms > start_ms)
+                    .unwrap_or_else(|| samples_to_ms(midpoint))
+                    .clamp(start_ms, duration_ms)
             } else {
-                anchors[next]
-            };
-            anchor
-                .map(samples_to_ms)
-                .filter(|&ms| ms > start_ms)
-                .unwrap_or_else(|| samples_to_ms(midpoint))
-                .clamp(start_ms, duration_ms)
+                let prev_chord = labels[next - 1];
+                let next_chord = labels[next];
+                let bass_only = !prev_chord.is_none()
+                    && prev_chord.root == next_chord.root
+                    && prev_chord.quality == next_chord.quality;
+                let target = refined_boundary(next, &labels, frames, bass_only);
+                let anchor = if bass_only {
+                    anchor_near(target, bass_events, 0.45, 0.75, 0.5)
+                        .or_else(|| anchor_near(target, events, 0.45, 0.70, 1.0))
+                } else {
+                    anchor_near(target, events, 0.25, 0.45, 1.0)
+                };
+                anchor
+                    .map(samples_to_ms)
+                    .filter(|&ms| ms > start_ms)
+                    .or_else(|| Some(samples_to_ms(target)).filter(|&ms| ms > start_ms))
+                    .unwrap_or_else(|| samples_to_ms(midpoint))
+                    .clamp(start_ms, duration_ms)
+            }
         };
         if end_ms > start_ms {
             let chord = run[0];

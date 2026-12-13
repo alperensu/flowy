@@ -373,10 +373,12 @@ impl Tuning {
 }
 
 /// Üç bantlı log-enerji yeniliği ile atak ve bırakış adayları (10 ms bloklar, yerel tepe seçimi).
-/// Ataklar `(örnek_konumu, güç)` olarak `events`te, sessizliğe bırakışlar ayrı olarak `releases`te tutulur.
+/// Ataklar `(örnek_konumu, güç)` olarak `events`te, düşük bant bas atakları `bass_events`te,
+/// sessizliğe bırakışlar ayrı olarak `releases`te tutulur.
 #[derive(Default)]
 pub struct Onsets {
     pub events: Vec<(u64, f32)>,
+    pub bass_events: Vec<(u64, f32)>,
     pub releases: Vec<u64>,
     lp_lo: f32,
     lp_mid: f32,
@@ -384,11 +386,15 @@ pub struct Onsets {
     sum_mid: f32,
     sum_hi: f32,
     level_sum: f32,
+    prev_p_lo: f32,
     prev_log: [f32; 3],
     prev_level: f32,
     prev_nov: f32,
     prev_prev_nov: f32,
     baseline: f32,
+    prev_lo_nov: f32,
+    prev_prev_lo_nov: f32,
+    lo_baseline: f32,
     samples_read: u64,
     in_block: usize,
     blocks_read: u64,
@@ -406,6 +412,20 @@ impl Onsets {
         }
         if self.events.len() < MAX_ONSETS {
             self.events.push((at, strength));
+        }
+    }
+
+    fn record_bass(&mut self, at: u64, strength: f32, refractory: u64) {
+        if let Some(last) = self.bass_events.last_mut()
+            && at.saturating_sub(last.0) < refractory
+        {
+            if strength > last.1 {
+                *last = (at, strength);
+            }
+            return;
+        }
+        if self.bass_events.len() < MAX_ONSETS {
+            self.bass_events.push((at, strength));
         }
     }
 
@@ -455,6 +475,12 @@ impl Onsets {
             } else {
                 0.0
             };
+            // İki blokluk ortalama: 64–85 Hz bas notalarının 10 ms blokla vuruşma (aliasing) dalgalanmasını söndürür.
+            let p_lo_smooth = if self.blocks_read >= 2 {
+                0.5 * (p_lo + self.prev_p_lo)
+            } else {
+                p_lo
+            };
             let p_mid = if self.sum_mid.is_finite() {
                 (self.sum_mid * inv).max(0.0)
             } else {
@@ -471,13 +497,19 @@ impl Onsets {
                 0.0
             };
             let cur_log = [
-                (1.0 + 100_000.0 * p_lo).ln(),
+                (1.0 + 100_000.0 * p_lo_smooth).ln(),
                 (1.0 + 100_000.0 * p_mid).ln(),
                 (1.0 + 100_000.0 * p_hi).ln(),
             ];
+            let lo_nov = if self.blocks_read >= 2 {
+                let raw_lo = (cur_log[0] - self.prev_log[0]).max(0.0);
+                if raw_lo.is_finite() { raw_lo } else { 0.0 }
+            } else {
+                0.0
+            };
             let novelty = if self.blocks_read >= 2 {
                 // Orta (armoni) ve bas bantları ağır basar; tiz zil/trampet vuruşları baskın olmaz.
-                let raw_nov = 0.35 * (cur_log[0] - self.prev_log[0]).max(0.0)
+                let raw_nov = 0.35 * lo_nov
                     + 0.55 * (cur_log[1] - self.prev_log[1]).max(0.0)
                     + 0.10 * (cur_log[2] - self.prev_log[2]).max(0.0);
                 if raw_nov.is_finite() { raw_nov } else { 0.0 }
@@ -502,6 +534,22 @@ impl Onsets {
                 } else {
                     0.0
                 };
+
+                let lo_threshold = 1.8 * self.lo_baseline + 0.35;
+                if self.prev_lo_nov >= self.prev_prev_lo_nov
+                    && self.prev_lo_nov > lo_nov
+                    && self.prev_lo_nov > lo_threshold
+                {
+                    let at = self.samples_read.saturating_sub(2 * BLOCK as u64);
+                    self.record_bass(at, self.prev_lo_nov, REFRACTORY);
+                }
+                let lo_capped = self.prev_lo_nov.min(self.lo_baseline * 2.5 + 0.50);
+                let next_lo_base = 0.90 * self.lo_baseline + 0.10 * lo_capped;
+                self.lo_baseline = if next_lo_base.is_finite() {
+                    next_lo_base
+                } else {
+                    0.0
+                };
             }
             // Gerçek sessizliğe bırakış (SILENCE_RMS^2 = 1e-6 mertebesi); akor->N.C. sınırları için ayrı tutulur.
             if self.blocks_read >= 2
@@ -512,10 +560,13 @@ impl Onsets {
                 let at = self.samples_read.saturating_sub(BLOCK as u64);
                 self.record_release(at, REFRACTORY);
             }
+            self.prev_p_lo = p_lo;
             self.prev_log = cur_log;
             self.prev_level = level;
             self.prev_prev_nov = self.prev_nov;
             self.prev_nov = novelty;
+            self.prev_prev_lo_nov = self.prev_lo_nov;
+            self.prev_lo_nov = lo_nov;
             self.in_block = 0;
             self.sum_lo = 0.0;
             self.sum_mid = 0.0;
