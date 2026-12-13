@@ -165,7 +165,7 @@ msgstr "Умное перемешивание добавляет рекомен�
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "Поток выбирается автоматически: приоритет у AAC (около 128 кбит/с), иначе — поток с наивысшим битрейтом."
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs
 msgid "Albüm"
 msgstr "Альбом"
 
@@ -461,7 +461,7 @@ msgstr "Не удалось убрать лайк"
 msgid "Beğeni kaydedilemedi"
 msgstr "Не удалось сохранить лайк"
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Beğenilen şarkılar"
 msgstr "Любимые треки"
 
@@ -911,6 +911,10 @@ msgstr "Можно выбрать до 10 исполнителей"
 msgid "En fazla 4 tür seçebilirsin"
 msgstr "Можно выбрать до 4 жанров"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "En fazla 4 öğe sabitlenebilir"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "En iyi"
 msgstr "Наилучшее"
@@ -1163,6 +1167,14 @@ msgstr "Приватный сеанс"
 msgid "Gizli oturum (hiçbir şey gönderilmez)"
 msgstr "Приватный сеанс (ничего не отправляется)"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Gizli oturum açık: dinlediklerin geçmişe yazılmaz"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Gizli oturum kapandı"
+msgstr ""
+
 #: crates/flowy-app/src/connections.rs
 msgid "Gizli oturumda gönderilmiyor"
 msgstr "Отправка приостановлена в приватном сеансе"
@@ -1286,6 +1298,10 @@ msgstr "Интенсивность анимации"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkının yalnız adresi hazırlanır."
 msgstr "Анимация, стекло и фон из обложки отключены. Однотонный фон, небольшой кэш, предзагрузка только адреса следующего трека."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Hariç tutulacak programı seç"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hariç tutulanlar"
@@ -1854,7 +1870,7 @@ msgstr "Для всего плейлиста: откройте его в Spotify
 msgid "Listeye bir ad ver."
 msgstr "Введите название плейлиста."
 
-#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint
+#: crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/src/pages/controller.rs
 msgid "Listeye ekle"
 msgstr "Добавить в плейлист"
 
@@ -2050,6 +2066,10 @@ msgstr "Приостанавливать загрузки во время игр
 msgid "Oyundan çıkınca ya da Flowy'ye dönünce akorlar çıkarılır."
 msgstr "Анализ аккордов возобновится после выхода из игры или возврата в Flowy."
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Oyunu seç"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pano dinleniyor. Spotify’da aynı listeyi aç, Ctrl+A ve ardından Ctrl+C tuşlarına bas."
 msgstr "Отслеживание буфера обмена. Откройте тот же плейлист в Spotify, нажмите Ctrl+A, затем Ctrl+C."
@@ -2166,11 +2186,19 @@ msgstr "Цвет, прозрачность, шрифт и плотность."
 msgid "Sabitle"
 msgstr "Закрепить"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Sabitleme kaldırıldı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Sabitleme kaydedilemedi"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller.rs
 msgid "Sabitlemeyi kaldır"
 msgstr "Открепить"
 
-#: crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Sabitlendi"
 msgstr "Закреплено"
 
@@ -2444,6 +2472,10 @@ msgstr "Spotify: откройте плейлист, ••• → Поделит
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Spotify’da listeyi aç, Ctrl+A, sonra Ctrl+C. Gerisini Flowy halleder."
 msgstr "Откройте плейлист в Spotify, нажмите Ctrl+A, затем Ctrl+C. Остальное сделает Flowy."
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Spotify’dan aktarılan — {date}"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Söz paneli ve akor gösterimi."
@@ -2861,6 +2893,10 @@ msgstr "Повторяющиеся треки"
 msgid "Yinelenenleri bul"
 msgstr "Найти дубликаты"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Yinelenenleri kaldır"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Yok"
 msgstr "Нет"
@@ -2946,6 +2982,10 @@ msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapışt�
 msgstr "Вставьте токен пользователя со страницы listenbrainz.org/settings."
 
 #: crates/flowy-app/src/pages/import.rs
+msgid "yeniden deneme durdu"
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
 msgid "yeniden deneme sonucu uyuşmadı"
 msgstr "повторный поиск не дал совпадений"
 
@@ -3020,6 +3060,13 @@ msgstr[0] "Пропущен {n} дубликат"
 msgstr[1] "Пропущено {n} дубликата"
 msgstr[2] "Пропущено {n} дубликатов"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "{n} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak."
+msgid_plural "{n} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "{n} yıldız"
 msgid_plural "{n} yıldız"
@@ -3062,6 +3109,13 @@ msgid_plural "{n} şarkı kuyruktan çıkarıldı"
 msgstr[0] "Из очереди удалён {n} трек"
 msgstr[1] "Из очереди удалено {n} трека"
 msgstr[2] "Из очереди удалено {n} треков"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "{n} şarkı listeden çıkarıldı"
+msgid_plural "{n} şarkı listeden çıkarıldı"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/queue_panel.slint
 msgid "{n} şarkı seçili"
@@ -3141,7 +3195,11 @@ msgstr "Плейлисты (выбрано {0}/{1})"
 msgid "Çalma listeleri alınamadı."
 msgstr "Не удалось загрузить плейлисты."
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Çalma listen"
+msgstr ""
+
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/detail.rs
 msgid "Çalma listesi"
 msgstr "Плейлист"
 
@@ -3215,6 +3273,10 @@ msgstr "Предусиление"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Önbellek"
 msgstr "Кэш"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Önbellek temizlendi ({size})"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Önce Kütüphane'den bir klasör oluştur"
@@ -3308,7 +3370,7 @@ msgstr "Удаление загрузок"
 msgid "İndirilenlerden kaldır"
 msgstr "Удалить из загрузок"
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs
+#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirilenlerden kaldırıldı"
 msgstr "Удалено из загрузок"
 
@@ -3324,7 +3386,7 @@ msgstr "Место, занятое загрузками"
 msgid "İndiriliyor {done}/{total}"
 msgstr "Загрузка {done}/{total}"
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs
+#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İndirme başladı"
 msgstr "Загрузка началась"
 
@@ -3517,6 +3579,10 @@ msgid "“Eşleştirmeye başla”ya basınca her şarkının adı Spotify’dan
 msgstr "После нажатия «Начать сопоставление» каждый трек из Spotify будет найден в YouTube Music."
 
 #: crates/flowy-app/src/pages/controller.rs
+msgid "“{name}” ana sayfada gösterilmeyecek"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
 msgid "“{name}” kalıcı olarak silinecek."
 msgstr "«{name}» будет удалён навсегда."
 
@@ -3525,8 +3591,16 @@ msgid "“{name}” listesi oluşturuldu"
 msgstr "Плейлист «{name}» создан"
 
 #: crates/flowy-app/src/pages/controller.rs
+msgid "“{name}” listesi oluşturuldu ({n} şarkı)"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
 msgid "“{name}” listesine eklendi"
 msgstr "Добавлено в «{name}»"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "“{name}” oluşturuldu"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "↑ Artan"

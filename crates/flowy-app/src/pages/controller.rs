@@ -9,7 +9,7 @@ mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, tn};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -352,9 +352,9 @@ const PIN_LIMIT: usize = 4;
 fn pin_error_text(st: &Store, want: bool) -> &'static str {
     let full = st.pinned().is_ok_and(|v| v.len() >= PIN_LIMIT);
     if want && full {
-        "En fazla 4 öğe sabitlenebilir"
+        t("En fazla 4 öğe sabitlenebilir")
     } else {
-        "Sabitleme kaydedilemedi"
+        t("Sabitleme kaydedilemedi")
     }
 }
 
@@ -885,9 +885,9 @@ impl PagesCtl {
     fn pick_game_exe(&self, exclude: bool) {
         let Some(ui) = self.ui() else { return };
         let title = if exclude {
-            "Hariç tutulacak programı seç"
+            t("Hariç tutulacak programı seç")
         } else {
-            "Oyunu seç"
+            t("Oyunu seç")
         };
         let started = crate::window::pick_exe(ui.window(), title, move |path| {
             let Some(path) = path else { return };
@@ -971,7 +971,10 @@ impl PagesCtl {
     pub fn open_created_playlist(&mut self, id: i64, name: &str, n: usize) {
         self.reload_library_and_sidebar();
         self.navigate(Page::Playlist, &local_route(id));
-        toast_owned(format!("“{name}” listesi oluşturuldu ({n} şarkı)"));
+        toast_owned(tf(
+            "“{name}” listesi oluşturuldu ({n} şarkı)",
+            &[("name", &name), ("n", &n)],
+        ));
     }
 
     pub fn set_meta(&mut self, meta: Meta) {
@@ -1917,10 +1920,8 @@ impl PagesCtl {
         self.rerender_home();
         self.load_hidden_artists();
         let key = row.key.clone();
-        let text = format!(
-            "“{}” ana sayfada gösterilmeyecek",
-            super::safe_text(&row.name, 60)
-        );
+        let name = super::safe_text(&row.name, 60);
+        let text = tf("“{name}” ana sayfada gösterilmeyecek", &[("name", &name)]);
         with_shell(|sh| {
             sh.show_undo_toast(&text, move || {
                 // Bildirim Shell ödünç alınmışken çalışır; geri alma sonraki turda.
@@ -2455,7 +2456,7 @@ impl PagesCtl {
                 .and_then(|id| st.add_to_playlist(id, &liked).map(|_| id));
             match res {
                 Ok(_) => {
-                    toast_owned(format!("“{name}” oluşturuldu"));
+                    toast_owned(tf("“{name}” oluşturuldu", &[("name", &name)]));
                     post_pages(|p| p.reload_library_and_sidebar());
                 }
                 Err(e) => {
@@ -2518,7 +2519,11 @@ impl PagesCtl {
                         post_pages(move |p| match res {
                             Ok(t) => {
                                 // Beğenilenlerin kapağı arayüzdeki kalp karosu.
-                                let mut vm = local_vm("Çalma listesi", "Beğenilen şarkılar", t);
+                                let mut vm = local_vm(
+                                    crate::i18n::t("Çalma listesi"),
+                                    crate::i18n::t("Beğenilen şarkılar"),
+                                    t,
+                                );
                                 vm.art_url = String::new();
                                 p.detail_loaded(seq, page, vm);
                             }
@@ -2592,9 +2597,9 @@ impl PagesCtl {
             return;
         }
         let eyebrow = if page == Page::Album {
-            "Albüm"
+            t("Albüm")
         } else {
-            "Çalma listesi"
+            t("Çalma listesi")
         };
         // Görünüm modeli Send değil: iş parçacığına ham kayıt gider, model UI'da kurulur.
         let fallback = local.filter(|(_, t)| !t.is_empty());
@@ -3049,9 +3054,9 @@ impl PagesCtl {
                         p.reload_library_and_sidebar();
                     });
                     toast(if want {
-                        "Sabitlendi"
+                        t("Sabitlendi")
                     } else {
-                        "Sabitleme kaldırıldı"
+                        t("Sabitleme kaldırıldı")
                     });
                 }
                 Err(e) => {
@@ -3081,7 +3086,7 @@ impl PagesCtl {
         let sorted = sorted_entries(&view.entries, view.sort);
         view.positions = sorted.iter().map(|entry| entry.position).collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();
-        let mut vm = local_vm("Çalma listen", &view.name, tracks);
+        let mut vm = local_vm(t("Çalma listen"), &view.name, tracks);
         // Kapak liste sırasından (görünüm sıralamasından değil): ilk farklı albüm kapakları.
         vm.art_url = super::mosaic_art_url(
             view.entries.iter().map(|entry| &entry.track),
@@ -3162,9 +3167,9 @@ impl PagesCtl {
             toast(t("Yinelenen şarkı bulunamadı"));
             return;
         }
-        let body = format!(
-            "{} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak.",
-            found.len()
+        let body = tn(
+            "{n} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak.",
+            found.len(),
         );
         let snapshot = view.entries.iter().map(|e| e.position).collect();
         self.open_dialog(
@@ -3177,7 +3182,7 @@ impl PagesCtl {
             &body,
             false,
             "",
-            "Yinelenenleri kaldır",
+            t("Yinelenenleri kaldır"),
             true,
         );
     }
@@ -3193,7 +3198,7 @@ impl PagesCtl {
                     p.refresh_playlist_after_edit(id);
                     with_shell(|sh| {
                         sh.show_undo_toast(
-                            &format!("{count} şarkı listeden çıkarıldı"),
+                            &tn("{n} şarkı listeden çıkarıldı", count),
                             move || {
                                 // The toast runs inside Shell's borrow; restore on the next event-loop turn.
                                 post_pages(move |p| p.restore_playlist_rows(id, entries));
@@ -3352,8 +3357,8 @@ impl PagesCtl {
                             AppCommand::AddLast(_) => Some(t("Sıraya eklendi")),
                             AppCommand::AddNext(_) => Some(t("Sıradaki şarkı olarak eklendi")),
                             AppCommand::StartRadio(_) => Some(t("Radyo hazırlanıyor")),
-                            AppCommand::DownloadTrack(_) => Some("İndirme başladı"),
-                            AppCommand::RemoveDownload(_) => Some("İndirilenlerden kaldırıldı"),
+                            AppCommand::DownloadTrack(_) => Some(t("İndirme başladı")),
+                            AppCommand::RemoveDownload(_) => Some(t("İndirilenlerden kaldırıldı")),
                             _ => None,
                         };
                         self.send(cmd);
@@ -3447,7 +3452,7 @@ impl PagesCtl {
                 }));
                 p.open_menu(
                     MenuCtx::PickPlaylist { tracks, lists },
-                    "Listeye ekle".into(),
+                    t("Listeye ekle").into(),
                     entries,
                     x,
                     y,
@@ -3540,7 +3545,7 @@ impl PagesCtl {
                                     playlist: n,
                                     folders,
                                 },
-                                "Klasöre taşı".into(),
+                                t("Klasöre taşı").into(),
                                 entries,
                                 x,
                                 y,
@@ -3561,7 +3566,7 @@ impl PagesCtl {
                         &body,
                         false,
                         "",
-                        "Sil",
+                        t("Sil"),
                         true,
                     );
                 }
@@ -4732,7 +4737,8 @@ impl PagesCtl {
                 .spawn(move || {
                     let freed = clear_dir(&dir);
                     let size = dir_size(&dir);
-                    toast_owned(format!("Önbellek temizlendi ({})", format_bytes(freed)));
+                    let freed = format_bytes(freed);
+                    toast_owned(tf("Önbellek temizlendi ({size})", &[("size", &freed)]));
                     post_pages(move |p| {
                         if let Some(ui) = p.ui() {
                             ui.global::<SettingsState>()
@@ -5022,17 +5028,15 @@ fn wire(ui: &AppWindow) {
     d.on_delete_list(|| {
         with_pages(|p| {
             if let (Some(n), Some(ui)) = (p.local_playlist_id(), p.ui()) {
-                let body = format!(
-                    "“{}” kalıcı olarak silinecek.",
-                    ui.global::<DetailState>().get_title()
-                );
+                let title = ui.global::<DetailState>().get_title();
+                let body = tf("“{name}” kalıcı olarak silinecek.", &[("name", &title)]);
                 p.open_dialog(
                     DialogCtx::Delete(n),
                     t("Liste silinsin mi?"),
                     &body,
                     false,
                     "",
-                    "Sil",
+                    t("Sil"),
                     true,
                 );
             }
@@ -5161,9 +5165,9 @@ fn wire(ui: &AppWindow) {
             }
             p.send(AppCommand::SetPrivateSession(on));
             toast(if on {
-                "Gizli oturum açık: dinlediklerin geçmişe yazılmaz"
+                t("Gizli oturum açık: dinlediklerin geçmişe yazılmaz")
             } else {
-                "Gizli oturum kapandı"
+                t("Gizli oturum kapandı")
             });
         })
     });
@@ -5332,7 +5336,7 @@ fn wire(ui: &AppWindow) {
                 t("Tüm dinleme kayıtları, en çok dinlenenler ve dinleme süreleri silinir; çalan şarkının bu ana kadarki dinlemesi de sayılmaz. Kütüphane, beğeniler ve çalma listeleri korunur. Bu işlem geri alınamaz."),
                 false,
                 "",
-                "Sil",
+                t("Sil"),
                 true,
             )
         })

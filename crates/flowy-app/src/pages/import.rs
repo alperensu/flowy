@@ -626,7 +626,7 @@ impl Review {
         .iter()
         .zip(counts)
         .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{} {n}", k.label()))
+        .map(|(k, n)| format!("{} {n}", t(k.label())))
         .collect::<Vec<_>>()
         .join(" · ")
     }
@@ -691,7 +691,7 @@ pub fn wait_text(secs: Option<u64>) -> String {
 /// Bulunamayan satırın açıklaması.
 pub fn missing_note(o: &MatchOutcome) -> String {
     match o {
-        MatchOutcome::Failed { reason, kind } => format!("{}: {reason}", kind.label()),
+        MatchOutcome::Failed { reason, kind } => format!("{}: {}", t(kind.label()), t(reason)),
         _ => t("Bulunamadı: YouTube Music'te bulunamadı").into(),
     }
 }
@@ -960,7 +960,7 @@ impl Flow {
                     Err(e) => {
                         rev.stopped = Some(
                             error_text(&e, &self.url, stage)
-                                .unwrap_or_else(|| "yeniden deneme durdu".into()),
+                                .unwrap_or_else(|| t("yeniden deneme durdu").into()),
                         );
                     }
                 }
@@ -1378,7 +1378,7 @@ impl CreatedList {
             None => tn("{n} şarkı eklendi.", self.added),
         };
         let body = match self.notice {
-            Some(n) => format!("{body}\n\n{n}"),
+            Some(n) => format!("{body}\n\n{}", t(n)),
             _ => body,
         };
         (title, body)
@@ -1611,7 +1611,8 @@ pub fn clipboard_acceptable(ui: &AppWindow) -> bool {
 
 /// Yapıştırılan şarkılardan kurulan listenin varsayılan adı: "Spotify’dan aktarılan — 12.12.2026".
 pub fn pasted_list_name(day: u32, month: u32, year: i32) -> String {
-    format!("Spotify’dan aktarılan — {day:02}.{month:02}.{year}")
+    let date = format!("{day:02}.{month:02}.{year}");
+    tf("Spotify’dan aktarılan — {date}", &[("date", &date)])
 }
 
 /// Kaynak değişince yazılı ad korunur mu: boş ya da yapıştırma varsayılanıysa hayır
@@ -2393,7 +2394,7 @@ impl ImportCtl {
                     None => {
                         s.set_src_meta(ui_text(&source_meta(src)));
                         s.set_warning(if inspect_truncated(src) {
-                            SPOTIFY_CAP_WARNING.into()
+                            t(SPOTIFY_CAP_WARNING).into()
                         } else {
                             SharedString::new()
                         });
