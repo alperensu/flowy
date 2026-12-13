@@ -713,12 +713,9 @@ impl Queue {
                 .any(|&i| track_key(&self.tracks[i]) == key)
     }
 
-    /// How many pool tracks could be placed now: their artists are not among the
-    /// recommendations just played or queued within the artist spacing.
-    pub fn placeable_count(&self, pool: &VecDeque<Track>) -> usize {
-        if !self.smart_active() {
-            return 0;
-        }
+    /// Artists that a new recommendation may not share with the tracks just played or queued
+    /// within the artist spacing.
+    fn blocked_artists(&self) -> HashSet<String> {
         let just_played: HashSet<String> = self
             .cur
             .iter()
@@ -738,9 +735,39 @@ impl Queue {
             .filter(|(_, rec)| *rec)
             .flat_map(|(track, _)| artist_keys(track))
             .collect();
-        pool.iter()
-            .filter(|t| artist_keys(t).all(|a| !just_played.contains(&a) && !queued.contains(&a)))
-            .count()
+        just_played.union(&queued).cloned().collect()
+    }
+
+    /// How many pool tracks could be placed now. Each artist counts once: two pooled tracks by
+    /// the same artist can still only be placed one after the other.
+    pub fn placeable_count(&self, pool: &VecDeque<Track>) -> usize {
+        if !self.smart_active() {
+            return 0;
+        }
+        let blocked = self.blocked_artists();
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut count = 0;
+        for track in pool {
+            let artists: Vec<String> = artist_keys(track).collect();
+            if artists
+                .iter()
+                .all(|a| !blocked.contains(a) && !taken.contains(a))
+            {
+                taken.extend(artists);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Drops the pool tracks that cannot be placed now, so that they do not use up the pool's
+    /// room. Dropped ones are fetched again later if they are still wanted.
+    pub fn retain_placeable(&self, pool: &mut VecDeque<Track>) {
+        if !self.smart_active() {
+            return;
+        }
+        let blocked = self.blocked_artists();
+        pool.retain(|track| artist_keys(track).all(|a| !blocked.contains(&a)));
     }
 
     /// Recommendations still waiting in the upcoming list.

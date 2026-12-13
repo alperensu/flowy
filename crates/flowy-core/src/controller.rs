@@ -1,6 +1,7 @@
 //! The playback controller: turns UI commands and audio engine events into queue moves,
 //! stream resolution, history records and `CoreEvent`s.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
@@ -55,6 +56,8 @@ const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 const SMART_RETRY: Duration = Duration::from_secs(45);
 /// At least this long between two smart-shuffle fetches, whatever the user clicks meanwhile.
 const SMART_MIN_INTERVAL: Duration = Duration::from_secs(2);
+/// Placed recommendations waiting to play are tracked up to this many (oldest forgotten).
+const REC_PLACED_MAX: usize = 256;
 /// The set of recommendations already seen this session is emptied past this size.
 const REC_SEEN_MAX: usize = 5000;
 /// Rejections kept in memory during a private session (the store keeps the same number).
@@ -255,9 +258,12 @@ pub struct Controller {
     rec_pool: VecDeque<Track>,
     /// Recommendations placed in the queue this session (never placed twice).
     rec_seen: HashSet<String>,
-    /// Placed recommendations not yet played, rejected or adopted. One that leaves the queue
-    /// unplayed is released from `rec_seen` again.
-    rec_placed: HashSet<String>,
+    /// Placed recommendations not yet played, rejected or adopted, oldest first, at most
+    /// `REC_PLACED_MAX`. One that leaves the queue unplayed is released from `rec_seen` again.
+    rec_placed: VecDeque<String>,
+    /// Existence of the playing local playlist, as last read from the store: (queue key,
+    /// exists). Dropped when a local playlist is deleted or renamed.
+    local_source: RefCell<Option<(String, bool)>>,
     /// Rejections of a private session: never written to disk, forgotten when it ends.
     rec_rejected_private: VecDeque<String>,
     /// Private plays used only to prevent repeats during the current private session.
@@ -575,7 +581,8 @@ impl Controller {
             radio_epoch: 0,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
-            rec_placed: HashSet::new(),
+            rec_placed: VecDeque::new(),
+            local_source: RefCell::new(None),
             rec_rejected_private: VecDeque::new(),
             rec_private_recent: HashMap::new(),
             rec_epoch: 0,
@@ -788,15 +795,35 @@ impl Controller {
     fn live_source(&self) -> Option<QueueSource> {
         let source = self.queue.source()?;
         if let QueueSource::Playlist(key) = source
-            && let Some(id) = local_playlist_id(key)
-            && self
-                .store
-                .playlists()
-                .is_ok_and(|lists| lists.iter().all(|list| list.id != id))
+            && local_playlist_id(key).is_some()
+            && !self.local_playlist_exists(key)
         {
             return None;
         }
         Some(source.clone())
+    }
+
+    /// Whether the local playlist of this queue key still exists. The answer is cached until
+    /// a `LocalPlaylistChanged` command, so the store is read once, not on every emit.
+    fn local_playlist_exists(&self, key: &str) -> bool {
+        let Some(id) = local_playlist_id(key) else {
+            return true;
+        };
+        let mut cache = self.local_source.borrow_mut();
+        if let Some((cached, exists)) = cache.as_ref()
+            && cached == key
+        {
+            return *exists;
+        }
+        match self.store.playlists() {
+            Ok(lists) => {
+                let exists = lists.iter().any(|list| list.id == id);
+                *cache = Some((key.to_string(), exists));
+                exists
+            }
+            // Unreadable store: keep the source rather than drop it, and ask again next time.
+            Err(_) => true,
+        }
     }
 
     fn emit_now_playing(&self) {
@@ -964,6 +991,11 @@ impl Controller {
                 self.set_shuffle_mode(mode);
             }
             AppCommand::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
+            AppCommand::LocalPlaylistChanged => {
+                // Deleted or renamed in the app: the next emit reads the store again.
+                *self.local_source.get_mut() = None;
+                self.emit_now_playing();
+            }
             AppCommand::CycleShuffle { smart_allowed } => {
                 // Decided here, on the core's own state, so quick clicks never repeat a step.
                 let next = self.shuffle_mode().next(smart_allowed);
@@ -1043,6 +1075,7 @@ impl Controller {
                         if self.queue.smart_active() {
                             self.smart_reset();
                             if self.queue.remove_recommended() > 0 {
+                                self.release_unplayed();
                                 self.queue_mutated();
                             }
                             self.smart_refill();
@@ -1107,6 +1140,7 @@ impl Controller {
             AppCommand::RequestAudioSettings => self.emit_audio_settings(),
             AppCommand::RemoveUpcoming(i) => {
                 self.queue.remove_upcoming(i);
+                self.release_unplayed();
                 self.queue_mutated();
             }
             AppCommand::MoveUpcoming(from, to) => {
@@ -1127,6 +1161,7 @@ impl Controller {
                     self.emit(CoreEvent::QueueRemoveRejected { op_id });
                 } else {
                     self.queue.remove_upcoming_group(&indices);
+                    self.release_unplayed();
                     self.queue_mutated();
                     self.queue_undos
                         .push_back((op_id, self.queue.revision(), items.clone()));
@@ -1164,6 +1199,7 @@ impl Controller {
             }
             AppCommand::ClearUpcoming => {
                 self.queue.clear_upcoming();
+                self.release_unplayed();
                 self.queue_mutated();
             }
             AppCommand::DownloadTrack(t) => self.with_downloads(|d| d.download_track(&t)),
@@ -1401,17 +1437,43 @@ impl Controller {
         self.rec_failed = false;
         self.rec_pool.clear();
         self.rec_status = SmartStatus::Idle;
-        // Placed recommendations that left the queue unplayed may be suggested again.
+        self.release_unplayed();
+    }
+
+    /// Placed recommendations that left the queue unplayed may be suggested again. The played
+    /// ones are not in `rec_placed` any more and stay seen for the session.
+    fn release_unplayed(&mut self) {
+        let queue = &self.queue;
         let released: Vec<String> = self
             .rec_placed
             .iter()
-            .filter(|key| !self.queue.holds_track(key))
+            .filter(|key| !queue.holds_track(key))
             .cloned()
             .collect();
         for key in released {
-            self.rec_placed.remove(&key);
+            self.untrack_placed(&key);
             self.rec_seen.remove(&key);
         }
+    }
+
+    /// Remembers a placed recommendation until it plays, is rejected or is adopted. The set is
+    /// bounded: when full, unplayed ones that left the queue are released first, then the
+    /// oldest entry is forgotten (it stays in `rec_seen`, so it is never suggested twice).
+    fn track_placed(&mut self, key: String) {
+        if self.rec_placed.contains(&key) {
+            return;
+        }
+        if self.rec_placed.len() >= REC_PLACED_MAX {
+            self.release_unplayed();
+            while self.rec_placed.len() >= REC_PLACED_MAX {
+                self.rec_placed.pop_front();
+            }
+        }
+        self.rec_placed.push_back(key);
+    }
+
+    fn untrack_placed(&mut self, key: &str) {
+        self.rec_placed.retain(|k| k != key);
     }
 
     /// Recomputes the inline hint; returns whether it changed.
@@ -1452,7 +1514,7 @@ impl Controller {
         }
         for key in self.queue.recommendation_keys() {
             if !before.contains(&key) {
-                self.rec_placed.insert(key.clone());
+                self.track_placed(key.clone());
                 self.note_rec_seen(key);
             }
         }
@@ -1545,6 +1607,8 @@ impl Controller {
             .map(|h| h.key)
             .collect();
         let (playlist, _) = self.queue.smart_context();
+        // Pooled tracks that cannot be placed now (same artist too close) give their room back.
+        self.queue.retain_placeable(&mut self.rec_pool);
         let room = POOL_MAX.saturating_sub(self.rec_pool.len());
         let pooled: HashSet<String> = self.rec_pool.iter().map(track_key).collect();
         let fresh = select_recommendations(
@@ -1560,9 +1624,9 @@ impl Controller {
         if self.place_pooled() {
             self.queue_mutated();
         }
-        // An empty answer is a quiet fallback to plain shuffle: a hint, and a pause before
-        // the next try.
-        self.rec_failed = !got && self.rec_pool.is_empty();
+        // Nothing new and nothing placeable waiting: a quiet fallback to plain shuffle (a hint)
+        // and a pause before the next radio request.
+        self.rec_failed = !got && self.queue.placeable_count(&self.rec_pool) == 0;
         self.rec_retry_at = self.rec_failed.then(|| Instant::now() + SMART_RETRY);
         self.sync_smart_status();
         self.emit_now_playing();
@@ -1643,7 +1707,7 @@ impl Controller {
         }
         self.queue.adopt_recommended(&key);
         self.rec_pool.retain(|p| track_key(p) != key);
-        self.rec_placed.remove(&key);
+        self.untrack_placed(&key);
         self.note_rec_seen(key);
         self.toast(&format!("{name} listesine eklendi"));
         self.emit(CoreEvent::PlaylistChanged {
@@ -1660,7 +1724,7 @@ impl Controller {
         }
         self.queue.adopt_recommended(key);
         self.rec_pool.retain(|p| track_key(p) != key);
-        self.rec_placed.remove(key);
+        self.untrack_placed(key);
         self.note_rec_seen(key.to_string());
         if self
             .queue
@@ -1717,7 +1781,7 @@ impl Controller {
             self.toast("Bu öneri bir daha gösterilmeyecek");
         }
         self.note_rec_seen(key.clone());
-        self.rec_placed.remove(&key);
+        self.untrack_placed(&key);
         self.rec_pool.retain(|p| track_key(p) != key);
         self.queue.remove_recommended_key(&key);
         if playing {
@@ -2070,6 +2134,10 @@ impl Controller {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
+        if self.queue.current_recommended() {
+            // Played now: no longer "placed but unplayed", so a context switch keeps it seen.
+            self.untrack_placed(&track_key(&track));
+        }
         if self.private_session && self.preview.is_none() {
             self.rec_private_recent
                 .insert(track_key(&track), now_unix());

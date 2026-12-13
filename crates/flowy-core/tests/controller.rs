@@ -2129,6 +2129,85 @@ fn smart_shuffle_keeps_suggesting_after_a_context_switch_and_back() {
     });
 }
 
+#[test]
+fn a_played_recommendation_is_not_suggested_again_after_a_context_switch() {
+    let r = rig();
+    r.play_smart("local:1");
+    r.wait_recs();
+    // Skip until a recommendation starts playing. No listen is recorded, so the history
+    // stays empty and only the in-session bookkeeping can keep it out.
+    let mut played = None;
+    let mut last = Some("a".to_string());
+    for _ in 0..4 {
+        r.handle.send(AppCommand::Next);
+        let prev = last.clone();
+        if let CoreEvent::NowPlaying(n) = r.wait_event("now playing", |e| {
+            matches!(e, CoreEvent::NowPlaying(n)
+                if n.track.is_some() && n.track.as_ref().map(|t| t.id.clone()) != prev)
+        }) {
+            last = n.track.as_ref().map(|t| t.id.clone());
+            if n.recommended {
+                played = n.track;
+                break;
+            }
+        }
+    }
+    let played = played.expect("a recommended track played");
+
+    // Another context in between, then back to the small playlist.
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["p", "q", "r"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Album("other".into()),
+    });
+    r.wait_event(
+        "the other context",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.iter().any(|t| t.id == "q")),
+    );
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b", "c"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist("local:1".into()),
+    });
+    let CoreEvent::QueueChanged {
+        tracks, recommended, ..
+    } = r.wait_event("suggestions after returning", |e| {
+        matches!(e, CoreEvent::QueueChanged { recommended, .. } if recommended.iter().any(|f| *f))
+    })
+    else {
+        unreachable!()
+    };
+    assert!(
+        !tracks
+            .iter()
+            .zip(&recommended)
+            .any(|(t, f)| *f && t.id == played.id),
+        "{} was played and must not come back: {tracks:?}",
+        played.id
+    );
+}
+
+#[test]
+fn a_deleted_local_playlist_stops_being_the_player_source_at_once() {
+    let r = rig();
+    let id = r.store.create_playlist("Gece", None).unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b"].into_iter().map(track).collect(),
+        start: 0,
+        source: QueueSource::Playlist(format!("local:{id}")),
+    });
+    r.wait_event(
+        "the playlist as source",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.source.is_some()),
+    );
+    r.store.delete_playlist(id).unwrap();
+    r.handle.send(AppCommand::LocalPlaylistChanged);
+    r.wait_event(
+        "the source gone",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.source.is_none()),
+    );
+}
+
 // ---- shuffle mode persistence ----------------------------------------------------------
 
 fn saved_mode_store(mode: u8) -> Store {

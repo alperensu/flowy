@@ -397,6 +397,26 @@ fn smart_shuffle_inserts_one_recommendation_after_every_three_playlist_tracks() 
 }
 
 #[test]
+fn pooled_tracks_of_one_artist_count_once_and_unplaceable_ones_can_be_dropped() {
+    let mut q = smart_queue(25);
+    // A queued suggestion by B blocks B for the spacing; the pool holds B and C.
+    let mut queued = VecDeque::from([track_by("b0", "B")]);
+    assert_eq!(q.place_recommendations(&mut queued), 1);
+    let mut pool = VecDeque::from([
+        track_by("b1", "B"),
+        track_by("b2", "B"),
+        track_by("c1", "C"),
+        track_by("c2", "C"),
+    ]);
+    // One C supply counts, not both: one artist is placed once per spacing window.
+    assert_eq!(q.placeable_count(&pool), 1);
+    q.retain_placeable(&mut pool);
+    let left: Vec<&str> = pool.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(left, ["c1", "c2"]);
+    assert_eq!(q.placeable_count(&pool), 1);
+}
+
+#[test]
 fn same_artist_suggestions_stay_ten_tracks_apart_across_batches() {
     let mut q = smart_queue(25);
     let mut first = VecDeque::from([track_by("a1", "A")]);

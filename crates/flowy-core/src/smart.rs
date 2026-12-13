@@ -232,33 +232,78 @@ fn outside_artist_penalty(radios: &[Vec<Track>], asked: usize) -> i32 {
     }
 }
 
-/// Title and first artist, normalized: letters and digits only, lowercase, with bracketed
-/// parts such as "(Official Video)" dropped. The clip and the audio version of one song share
-/// this key although their video ids differ.
+/// Title and first artist, normalized: letters and digits only, lowercase, with the version
+/// tags of the clip ("(Official Video)", "[Lyrics]" ...) dropped. The clip and the audio version
+/// of one song share this key although their video ids differ. Other bracketed parts (remix,
+/// live, part, cover credits) are kept, so those versions stay distinct songs.
 pub(crate) fn title_key(track: &Track) -> Option<String> {
-    let artist = track.artists.first()?.name.as_str();
-    let normalize = |s: &str| -> String {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let title = normalize(&without_brackets(&track.title));
-    (!title.is_empty()).then(|| format!("{title}\u{1f}{}", normalize(artist)))
+    let artist = normalize_key(&track.artists.first()?.name);
+    let title = normalize_key(&strip_version_tags(&track.title));
+    (!title.is_empty() && !artist.is_empty()).then(|| format!("{title}\u{1f}{artist}"))
 }
 
-fn without_brackets(s: &str) -> String {
-    let mut depth = 0u32;
+/// Lowercases first (so "İ" becomes "i" plus a combining dot), then keeps letters and digits
+/// only; combining marks are dropped as well.
+fn normalize_key(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() && !('\u{300}'..='\u{36f}').contains(c))
+        .collect()
+}
+
+/// Words that make a bracketed part a clip or audio label rather than a different version.
+const VERSION_TAG_WORDS: &[&str] = &[
+    "official",
+    "resmi",
+    "music",
+    "video",
+    "klip",
+    "clip",
+    "audio",
+    "lyric",
+    "lyrics",
+    "sözleri",
+    "visualizer",
+    "visualiser",
+    "hd",
+    "hq",
+    "4k",
+];
+
+/// Drops "(...)" and "[...]" parts whose words are all clip labels. A bracket without a
+/// closing partner is kept as written, so the rest of the title survives.
+fn strip_version_tags(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
     let mut out = String::new();
-    for c in s.chars() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
+    let mut i = 0;
+    while i < chars.len() {
+        let closer = match chars[i] {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            _ => None,
+        };
+        if let Some(closer) = closer
+            && let Some(end) = chars[i + 1..].iter().position(|&c| c == closer)
+        {
+            let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+            if is_version_tag(&inner) {
+                i += end + 2;
+                continue;
+            }
         }
+        out.push(chars[i]);
+        i += 1;
     }
     out
+}
+
+fn is_version_tag(inner: &str) -> bool {
+    let lowered = inner.to_lowercase();
+    let mut words = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .peekable();
+    words.peek().is_some() && words.all(|w| VERSION_TAG_WORDS.contains(&w))
 }
 
 /// Rank and filter a full batch without IO or changes to the caller's exclusion sets.
@@ -692,5 +737,68 @@ mod tests {
             smart_status(true, false, false, 0, false),
             SmartStatus::Idle
         );
+    }
+
+    fn titled(title: &str, artist: &str) -> Track {
+        Track {
+            title: title.into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: artist.into(),
+            }],
+            ..t("x")
+        }
+    }
+
+    #[test]
+    fn clip_labels_do_not_change_the_song_key() {
+        let plain = title_key(&titled("Song", "Band"));
+        assert_eq!(title_key(&titled("Song (Official Video)", "Band")), plain);
+        assert_eq!(title_key(&titled("Song [Lyrics]", "Band")), plain);
+        assert_eq!(title_key(&titled("Song (Resmi Klip)", "Band")), plain);
+        assert_eq!(title_key(&titled("song (Official Audio)", "BAND")), plain);
+    }
+
+    #[test]
+    fn remixes_live_parts_and_covers_stay_distinct_songs() {
+        let plain = title_key(&titled("Song", "Band"));
+        for title in [
+            "Song (Tiësto Remix)",
+            "Song [Acoustic]",
+            "Song (Live)",
+            "Song (Cover by Someone)",
+        ] {
+            assert_ne!(title_key(&titled(title, "Band")), plain, "{title}");
+        }
+        assert_ne!(
+            title_key(&titled("Suite (Part 1)", "Band")),
+            title_key(&titled("Suite (Part 2)", "Band"))
+        );
+        assert_ne!(
+            title_key(&titled("(Intro) Theme", "Band")),
+            title_key(&titled("(Outro) Theme", "Band"))
+        );
+    }
+
+    #[test]
+    fn an_unclosed_bracket_keeps_the_rest_of_the_title() {
+        assert_eq!(
+            title_key(&titled("Song (Live", "Band")),
+            title_key(&titled("song live", "Band"))
+        );
+    }
+
+    #[test]
+    fn turkish_dotted_capital_i_matches_its_plain_spelling() {
+        assert_eq!(
+            title_key(&titled("İstanbul", "Band")),
+            title_key(&titled("istanbul", "Band"))
+        );
+    }
+
+    #[test]
+    fn an_artist_without_letters_has_no_key() {
+        assert_eq!(title_key(&titled("Song", "!!!")), None);
+        assert_eq!(title_key(&titled("(Official Video)", "Band")), None);
     }
 }

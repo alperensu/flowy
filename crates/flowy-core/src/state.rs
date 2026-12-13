@@ -28,6 +28,8 @@ pub enum PreloadMode {
 
 #[derive(Debug, Clone)]
 pub enum AppCommand {
+    /// The app deleted or renamed a local playlist: the player bar re-reads its source now.
+    LocalPlaylistChanged,
     PlayContext {
         tracks: Vec<Track>,
         start: usize,
