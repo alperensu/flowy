@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use flowy_plugin_api::Track;
-use flowy_store::{ListeningStats, StatsPreset, StatsRange, YearSummary, format_local};
+use flowy_store::{
+    ListeningStats, PersonalityDetail, PersonalityKind, PersonalityLabel, StatsPreset, StatsRange,
+    YearSummary, format_local,
+};
 use slint::Model;
 
 use super::*;
@@ -372,6 +375,63 @@ impl PagesCtl {
     }
 }
 
+/// Kişilik etiketinin adı. Kaynak metin Türkçedir; gösterim dilini `t` seçer.
+fn personality_title(kind: PersonalityKind) -> &'static str {
+    use crate::i18n::t;
+    match kind {
+        PersonalityKind::GeceKusu => t("Gece Kuşu"),
+        PersonalityKind::Kasif => t("Kâşif"),
+        PersonalityKind::SadikHayran => t("Sadık Hayran"),
+        PersonalityKind::Tekrarci => t("Tekrarcı"),
+        PersonalityKind::HaftaSonuDinleyicisi => t("Hafta Sonu Dinleyicisi"),
+        PersonalityKind::Sabahci => t("Sabahçı"),
+        PersonalityKind::Dengeli => t("Dengeli Dinleyici"),
+    }
+}
+
+/// Kişilik etiketinin açıklaması. `flowy-store` yalnız sayıları verir; cümleleri
+/// buradaki çeviri kataloğu kurar. Store'un ürettiği kind ve detail eşleşmeleri
+/// dışındaki kombinasyonlar boş metin verir.
+fn personality_description(label: &PersonalityLabel) -> String {
+    use crate::i18n::{t, tf};
+    match (label.kind, &label.detail) {
+        (PersonalityKind::GeceKusu, PersonalityDetail::Percent(percent)) => tf(
+            "Dinlemelerinin %{percent} kadarı gece 22:00 ile 04:00 arasında geçti.",
+            &[("percent", percent)],
+        ),
+        (PersonalityKind::HaftaSonuDinleyicisi, PersonalityDetail::Percent(percent)) => tf(
+            "Dinlemelerinin %{percent} kadarı cumartesi ve pazar günlerine denk geldi.",
+            &[("percent", percent)],
+        ),
+        (PersonalityKind::Sabahci, PersonalityDetail::Percent(percent)) => tf(
+            "Dinlemelerinin %{percent} kadarı sabah 05:00 ile 10:00 arasında geçti.",
+            &[("percent", percent)],
+        ),
+        (
+            PersonalityKind::Kasif,
+            PersonalityDetail::Explorer {
+                artists,
+                new_artists,
+            },
+        ) => tf(
+            "Bu yıl dinlediğin {artists} sanatçıdan {new_artists} tanesini ilk kez keşfettin.",
+            &[("artists", artists), ("new_artists", new_artists)],
+        ),
+        (PersonalityKind::SadikHayran, PersonalityDetail::Loyal { percent, artist }) => tf(
+            "Dinlemelerinin %{percent} kadarı {artist} ile geçti.",
+            &[("percent", percent), ("artist", artist)],
+        ),
+        (PersonalityKind::Tekrarci, PersonalityDetail::Repeat { track, plays }) => tf(
+            "\"{track}\" şarkısını tam {plays} kez dinledin.",
+            &[("track", track), ("plays", plays)],
+        ),
+        (PersonalityKind::Dengeli, PersonalityDetail::Plain) => {
+            t("Dinlemelerin güne, haftaya ve sanatçılara dengeli yayılıyor.").to_owned()
+        }
+        _ => String::new(),
+    }
+}
+
 fn year_slides(y: YearSummary) -> Vec<StorySlide> {
     let slide =
         |kicker: &str, title: String, detail: String, count: Option<(u64, &str)>| StorySlide {
@@ -406,8 +466,8 @@ fn year_slides(y: YearSummary) -> Vec<StorySlide> {
     if let Some(label) = &y.primary_label {
         slides.push(slide(
             crate::i18n::t("Dinleyici profilin"),
-            label.title.clone(),
-            label.description.clone(),
+            personality_title(label.kind).to_owned(),
+            personality_description(label),
             None,
         ));
     }

@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Instant;
 
 use flowy_store::{
-    EndedReason, ListenArtist, ListenEvent, LocalDate, PersonalityKind, STATS_ENABLED_KEY,
-    StatsRange, Store,
+    EndedReason, ListenArtist, ListenEvent, LocalDate, PersonalityDetail, PersonalityKind,
+    STATS_ENABLED_KEY, StatsRange, Store,
 };
 
 const MIN: u64 = 60_000;
@@ -691,8 +691,8 @@ fn night_owl_threshold() {
                 .chain(&y.secondary_labels)
                 .find(|l| l.kind == PersonalityKind::GeceKusu)
                 .unwrap();
-            assert_eq!(l.title, "Gece Kuşu");
-            assert!(l.description.contains("22:00"), "{}", l.description);
+            // 65 of 185 listened minutes at night: 35.1 % rounds to 35.
+            assert_eq!(l.detail, PersonalityDetail::Percent(35));
         }
     }
 }

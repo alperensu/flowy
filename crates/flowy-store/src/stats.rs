@@ -465,13 +465,27 @@ pub enum PersonalityKind {
     Dengeli,
 }
 
+/// The values a personality label's text is built from. Titles and sentences
+/// are written by the UI layer (flowy-app), so the store stays language-neutral.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum PersonalityDetail {
+    /// No numbers (the fallback label).
+    Plain,
+    /// Rounded share of listening, in percent.
+    Percent(u64),
+    /// `artists`: artists listened to this year; `new_artists`: first heard this year.
+    Explorer { artists: u64, new_artists: u64 },
+    /// `percent`: share of listening; `artist`: the top artist's name.
+    Loyal { percent: u64, artist: String },
+    /// `track`: the most repeated track's title; `plays`: its play count.
+    Repeat { track: String, plays: u64 },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PersonalityLabel {
     pub kind: PersonalityKind,
-    /// Turkish title, e.g. "Gece Kuşu".
-    pub title: String,
-    /// Short Turkish explanation with the numbers behind it.
-    pub description: String,
+    /// Values for the localized title and description.
+    pub detail: PersonalityDetail,
     /// How far past its threshold (>= 1.0 for qualifying labels).
     pub score: f64,
 }
@@ -1225,12 +1239,11 @@ fn hour_share(heat: &[[u64; 24]; 7], total: u64, hours: &[usize]) -> f64 {
 fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
     let total: u64 = ex.heat_ms.iter().flatten().sum();
     let mut out = Vec::new();
-    let mut push = |kind, title: &str, description: String, value: f64, threshold: f64| {
+    let mut push = |kind, detail: PersonalityDetail, value: f64, threshold: f64| {
         if threshold > 0.0 {
             out.push(PersonalityLabel {
                 kind,
-                title: title.to_string(),
-                description,
+                detail,
                 score: value / threshold,
             });
         }
@@ -1240,11 +1253,7 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
     if night > NIGHT_SHARE {
         push(
             PersonalityKind::GeceKusu,
-            "Gece Kuşu",
-            format!(
-                "Dinlemelerinin %{} kadarı gece 22:00 ile 04:00 arasında geçti.",
-                pct(night)
-            ),
+            PersonalityDetail::Percent(pct(night)),
             night,
             NIGHT_SHARE,
         );
@@ -1254,11 +1263,10 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
         if share > EXPLORER_SHARE {
             push(
                 PersonalityKind::Kasif,
-                "Kâşif",
-                format!(
-                    "Bu yıl dinlediğin {} sanatçıdan {} tanesini ilk kez keşfettin.",
-                    ex.distinct_artists, stats.new_artist_count
-                ),
+                PersonalityDetail::Explorer {
+                    artists: ex.distinct_artists,
+                    new_artists: stats.new_artist_count,
+                },
                 share,
                 EXPLORER_SHARE,
             );
@@ -1269,12 +1277,10 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
         if share >= LOYAL_SHARE {
             push(
                 PersonalityKind::SadikHayran,
-                "Sadık Hayran",
-                format!(
-                    "Dinlemelerinin %{} kadarı {} ile geçti.",
-                    pct(share),
-                    a.name
-                ),
+                PersonalityDetail::Loyal {
+                    percent: pct(share),
+                    artist: a.name.clone(),
+                },
                 share,
                 LOYAL_SHARE,
             );
@@ -1285,8 +1291,10 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
     {
         push(
             PersonalityKind::Tekrarci,
-            "Tekrarcı",
-            format!("\"{}\" şarkısını tam {} kez dinledin.", t.title, t.plays),
+            PersonalityDetail::Repeat {
+                track: t.title.clone(),
+                plays: t.plays,
+            },
             t.plays as f64,
             REPEAT_PLAYS as f64,
         );
@@ -1300,11 +1308,7 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
     if weekend > WEEKEND_SHARE {
         push(
             PersonalityKind::HaftaSonuDinleyicisi,
-            "Hafta Sonu Dinleyicisi",
-            format!(
-                "Dinlemelerinin %{} kadarı cumartesi ve pazar günlerine denk geldi.",
-                pct(weekend)
-            ),
+            PersonalityDetail::Percent(pct(weekend)),
             weekend,
             WEEKEND_SHARE,
         );
@@ -1313,11 +1317,7 @@ fn personality(stats: &ListeningStats, ex: &Extras) -> Vec<PersonalityLabel> {
     if morning > MORNING_SHARE {
         push(
             PersonalityKind::Sabahci,
-            "Sabahçı",
-            format!(
-                "Dinlemelerinin %{} kadarı sabah 05:00 ile 10:00 arasında geçti.",
-                pct(morning)
-            ),
+            PersonalityDetail::Percent(pct(morning)),
             morning,
             MORNING_SHARE,
         );
@@ -1493,9 +1493,7 @@ impl Store {
             if labels.is_empty() {
                 labels.push(PersonalityLabel {
                     kind: PersonalityKind::Dengeli,
-                    title: "Dengeli Dinleyici".into(),
-                    description: "Dinlemelerin güne, haftaya ve sanatçılara dengeli yayılıyor."
-                        .into(),
+                    detail: PersonalityDetail::Plain,
                     score: 1.0,
                 });
             }

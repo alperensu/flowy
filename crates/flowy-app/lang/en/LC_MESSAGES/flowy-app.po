@@ -33,6 +33,10 @@ msgstr " · error"
 msgid " · iniyor"
 msgstr " · downloading"
 
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "\"{track}\" şarkısını tam {plays} kez dinledin."
+msgstr "You played \"{track}\" a full {plays} times."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "%75 ile %150 arasında ayarlanır."
 msgstr "Set between 75% and 150%."
@@ -832,6 +836,10 @@ msgid "Bu yıl"
 msgstr "This year"
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Bu yıl dinlediğin {artists} sanatçıdan {new_artists} tanesini ilk kez keşfettin."
+msgstr "Out of the {artists} artists you listened to this year, you discovered {new_artists} for the first time."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Bu yıl için henüz yeterli dinleme kaydı yok."
 msgstr "There are not enough listening records for this year yet."
 
@@ -963,6 +971,10 @@ msgstr "Checking…"
 msgid "Dengeli"
 msgstr "Balanced"
 
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dengeli Dinleyici"
+msgstr "Balanced Listener"
+
 #: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/home.slint
 msgid "Devam et"
 msgstr "Continue"
@@ -1026,6 +1038,26 @@ msgstr "The listening record could not be removed"
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme saatleri"
 msgstr "Listening hours"
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dinlemelerin güne, haftaya ve sanatçılara dengeli yayılıyor."
+msgstr "Your listening is spread evenly across days, weeks and artists."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dinlemelerinin %{percent} kadarı cumartesi ve pazar günlerine denk geldi."
+msgstr "%{percent}% of your listening fell on Saturdays and Sundays."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dinlemelerinin %{percent} kadarı gece 22:00 ile 04:00 arasında geçti."
+msgstr "%{percent}% of your listening happened between 22:00 and 04:00."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dinlemelerinin %{percent} kadarı sabah 05:00 ile 10:00 arasında geçti."
+msgstr "%{percent}% of your listening happened between 05:00 and 10:00 in the morning."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Dinlemelerinin %{percent} kadarı {artist} ile geçti."
+msgstr "%{percent}% of your listening went to {artist}."
 
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinlenen dakika"
@@ -1403,6 +1435,10 @@ msgstr "Play in Flowy"
 msgid "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 msgstr "Free software licensed under GPL-3.0-or-later. Music data comes from YouTube Music, synced lyrics from LRCLib. Icons by Lucide (ISC). Interface built with Slint."
 
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Gece Kuşu"
+msgstr "Night Owl"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gelişmiş"
 msgstr "Advanced"
@@ -1698,6 +1734,10 @@ msgstr "In light mode, transitions don't go beyond the Simple level."
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hafif modda kullanılmaz."
 msgstr "Unavailable in light mode."
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Hafta Sonu Dinleyicisi"
+msgstr "Weekend Listener"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hakkında"
@@ -2216,6 +2256,10 @@ msgstr "Remove from queue"
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Kuyruğu temizle"
 msgstr "Clear queue"
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Kâşif"
+msgstr "Explorer"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
@@ -2819,6 +2863,10 @@ msgstr "Color, transparency, text size and density."
 msgid "Ritim nabzı"
 msgstr "Rhythm pulse"
 
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Sabahçı"
+msgstr "Early Bird"
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Sabitle"
 msgstr "Pin"
@@ -2852,6 +2900,10 @@ msgstr "Pinned · {subtitle}"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sade"
 msgstr "Reduced"
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Sadık Hayran"
+msgstr "Loyal Fan"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır."
@@ -3416,6 +3468,10 @@ msgstr "Try again"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Tekrar dene ("
 msgstr "Retry ("
+
+#: crates/flowy-app/src/pages/controller/statistics.rs
+msgid "Tekrarcı"
+msgstr "Repeat Listener"
 
 #: crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarla"

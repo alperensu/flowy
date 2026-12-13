@@ -37,9 +37,9 @@ pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use settings::keys;
 pub use stats::{
     ARTIST_TOP_WINDOW_DAYS, AlbumStat, ArtistListeningStats, ArtistStat, Comparison, DayStat,
-    FirstListen, ListeningStats, LocalDate, MonthSummary, PersonalityKind, PersonalityLabel,
-    RangeAlign, RepeatDay, StatsPreset, StatsRange, Streak, TrackStat, YearSummary, format_local,
-    month_name_tr, weekday_name_tr,
+    FirstListen, ListeningStats, LocalDate, MonthSummary, PersonalityDetail, PersonalityKind,
+    PersonalityLabel, RangeAlign, RepeatDay, StatsPreset, StatsRange, Streak, TrackStat,
+    YearSummary, format_local, month_name_tr, weekday_name_tr,
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use worker::{JobError, JobResult, StoreWorker};
