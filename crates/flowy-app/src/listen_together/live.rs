@@ -31,6 +31,8 @@ const OKUMA_ZAMAN_ASIMI: Duration = Duration::from_millis(150);
 const BAGLANTI_ZAMAN_ASIMI: Duration = Duration::from_secs(4);
 const CERCEVE_AZAMI: usize = 1024;
 const GERI_CEKILME_TAVAN_SN: u64 = 60;
+/// Sunucunun misafir üst sınırı (MISAFIR_SINIRI); daha büyük sayı bozuk çerçevedir.
+pub(super) const MISAFIR_AZAMI: u32 = 20;
 
 fn canli_adres_kur(taban: &str, oturum: &str) -> Option<String> {
     let konak = taban.strip_prefix("https://")?;
@@ -311,10 +313,24 @@ impl Baglanti {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "tip", rename_all = "snake_case")]
 pub(super) enum Cerceve {
-    HosGeldin { durum: Option<Durum>, simdi: u64 },
+    HosGeldin {
+        durum: Option<Durum>,
+        simdi: u64,
+        /// Yalnız ortak kuyruğu bilen sunucu gönderir; yokken (eski sunucu) misafir öneri göndermez.
+        #[serde(default)]
+        ortak: Option<bool>,
+    },
     Durum(Durum),
-    Ev { kod: String },
-    Hata { kod: String },
+    Ev {
+        kod: String,
+    },
+    Hata {
+        kod: String,
+    },
+    /// Oturumdaki açık misafir sayısı (katılma/ayrılmada herkese, bağlanınca ev sahibine).
+    Misafir {
+        adet: u32,
+    },
 }
 
 /// Canlı durum: sunucu `simdi` ile birlikte gönderir (istemci saatiyle karşılaştırmak için).
@@ -341,7 +357,9 @@ pub(super) fn cerceve_oku(metin: &str) -> Option<Cerceve> {
         Cerceve::HosGeldin {
             durum: Some(d),
             simdi,
+            ..
         } if !gecerli(d, *simdi) => None,
+        Cerceve::Misafir { adet } if *adet > MISAFIR_AZAMI => None,
         _ => Some(cerceve),
     }
 }
@@ -371,37 +389,101 @@ pub(super) enum Olay {
     Bagli,
     Cerceve(Cerceve),
     Koptu,
+    /// Oturum kalıcı olarak bitti (süre doldu, bütçe bitti, oturum yok ya da yetki reddedildi):
+    /// iş parçacığı yeniden bağlanmayı bırakır.
+    Bitti,
 }
 
-/// Kimlik doğrulamalı WebSocket açar; kimlik başlıkta gider (URL'de değil). Yalnız `wss://` (TLS).
-fn baglan(adres: &str, anahtar: &str) -> Option<WebSocket<MaybeTlsStream<TcpStream>>> {
-    let mut istek = adres.into_client_request().ok()?;
-    if istek.uri().scheme_str() != Some("wss") {
-        return None;
+/// Sunucu kapanış kodu oturumun kalıcı olarak bittiğini mi söylüyor? (4003 süre, 4029 bütçe).
+/// 1008 (hız/yetki), 4001 (yeni ev sahibi), 1000 (gün devri) ve diğerleri geçicidir.
+pub(super) fn kapanis_kalici(kod: u16) -> bool {
+    matches!(kod, 4003 | 4029)
+}
+
+/// Yükseltme yanıtının HTTP durumu kalıcı mı? 401/403 yetki, 404/410 oturum yok/bitti; 429 yalnız
+/// bütçe bittiğinde (Retry-After >= 600 sn) kalıcıdır, kısa bekleme isteyen 429 geçicidir.
+pub(super) fn http_kalici(durum: u16, retry_after_sn: Option<u64>) -> bool {
+    match durum {
+        401 | 403 | 404 | 410 => true,
+        429 => retry_after_sn.is_some_and(|sn| sn >= 600),
+        _ => false,
     }
-    let deger = HeaderValue::from_str(&format!("Bearer {anahtar}")).ok()?;
+}
+
+/// Bağlanma hatası: kalıcı olanda iş parçacığı yeniden denemez.
+#[derive(Debug, PartialEq, Eq)]
+enum BaglanHata {
+    Gecici,
+    Kalici,
+}
+
+type Soket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// Kimlik doğrulamalı WebSocket açar; kimlik başlıkta gider (URL'de değil). Yalnız `wss://` (TLS).
+#[cfg(test)]
+fn baglan(adres: &str, anahtar: &str) -> Option<Soket> {
+    baglan_durumlu(adres, anahtar).ok()
+}
+
+fn baglan_durumlu(adres: &str, anahtar: &str) -> Result<Soket, BaglanHata> {
+    use BaglanHata::Gecici;
+    let mut istek = adres.into_client_request().map_err(|_| Gecici)?;
+    if istek.uri().scheme_str() != Some("wss") {
+        return Err(Gecici);
+    }
+    let deger = HeaderValue::from_str(&format!("Bearer {anahtar}")).map_err(|_| Gecici)?;
     istek.headers_mut().insert(AUTHORIZATION, deger);
     let uri = istek.uri();
     let port = uri.port_u16().unwrap_or(443);
-    let adresler = (uri.host()?, port).to_socket_addrs().ok()?;
+    let adresler = (uri.host().ok_or(Gecici)?, port)
+        .to_socket_addrs()
+        .map_err(|_| Gecici)?;
     let bitis = Instant::now() + BAGLANTI_ZAMAN_ASIMI;
-    let akis = adresler.into_iter().find_map(|adres| {
-        let kalan = bitis.checked_duration_since(Instant::now())?;
-        TcpStream::connect_timeout(&adres, kalan).ok()
-    })?;
-    akis.set_read_timeout(Some(BAGLANTI_ZAMAN_ASIMI)).ok()?;
-    akis.set_write_timeout(Some(BAGLANTI_ZAMAN_ASIMI)).ok()?;
+    let akis = adresler
+        .into_iter()
+        .find_map(|adres| {
+            let kalan = bitis.checked_duration_since(Instant::now())?;
+            TcpStream::connect_timeout(&adres, kalan).ok()
+        })
+        .ok_or(Gecici)?;
+    akis.set_read_timeout(Some(BAGLANTI_ZAMAN_ASIMI))
+        .map_err(|_| Gecici)?;
+    akis.set_write_timeout(Some(BAGLANTI_ZAMAN_ASIMI))
+        .map_err(|_| Gecici)?;
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(CERCEVE_AZAMI))
         .max_frame_size(Some(CERCEVE_AZAMI));
-    let (soket, _) = tungstenite::client_tls_with_config(istek, akis, Some(config), None).ok()?;
+    let (soket, _) = match tungstenite::client_tls_with_config(istek, akis, Some(config), None) {
+        Ok(sonuc) => sonuc,
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(yanit))) => {
+            let retry_after = yanit
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse().ok());
+            return Err(if http_kalici(yanit.status().as_u16(), retry_after) {
+                BaglanHata::Kalici
+            } else {
+                Gecici
+            });
+        }
+        Err(_) => return Err(Gecici),
+    };
     let MaybeTlsStream::Rustls(akis) = soket.get_ref() else {
-        return None;
+        return Err(Gecici);
     };
     akis.get_ref()
         .set_read_timeout(Some(OKUMA_ZAMAN_ASIMI))
-        .ok()?;
-    Some(soket)
+        .map_err(|_| Gecici)?;
+    Ok(soket)
+}
+
+/// Kalıcı bitişi UI'ya iletir (kuyruk doluysa bekler; durdurma hemen çıkar).
+fn bitti_bildir(olaylar: &Sender<Olay>, dur: &Receiver<()>) {
+    crossbeam_channel::select! {
+        send(olaylar, Olay::Bitti) -> _ => {},
+        recv(dur) -> _ => {},
+    }
 }
 
 fn durduruldu(dur: &Receiver<()>) -> bool {
@@ -472,16 +554,26 @@ fn istemci(
         {
             konuk = None;
         }
-        let Some(mut soket) = (konuk.is_none() && !durduruldu(&dur))
-            .then(|| baglan(&adres, &anahtar))
-            .flatten()
-        else {
-            let bekleme = baglanti.koptu();
-            if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
+        let sonuc = if konuk.is_none() && !durduruldu(&dur) {
+            baglan_durumlu(&adres, &anahtar)
+        } else {
+            Err(BaglanHata::Gecici)
+        };
+        let mut soket = match sonuc {
+            Ok(soket) => soket,
+            Err(BaglanHata::Kalici) => {
+                bitti_bildir(&olaylar, &dur);
                 return;
             }
-            continue;
+            Err(BaglanHata::Gecici) => {
+                let bekleme = baglanti.koptu();
+                if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
+                    return;
+                }
+                continue;
+            }
         };
+        let mut kalici = false;
         let mut hazir = false;
         let mut son_cerceve = Instant::now();
         let mut son_ping = son_cerceve;
@@ -527,8 +619,11 @@ fn istemci(
                         }
                     }
                 }
-                Ok(Message::Close(_))
-                | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                Ok(Message::Close(cerceve)) => {
+                    kalici = cerceve.is_some_and(|c| kapanis_kalici(u16::from(c.code)));
+                    break;
+                }
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     break;
                 }
                 Ok(_) => son_cerceve = Instant::now(),
@@ -539,6 +634,10 @@ fn istemci(
                     ) => {}
                 Err(_) => break,
             }
+        }
+        if kalici {
+            bitti_bildir(&olaylar, &dur);
+            return;
         }
         if hazir {
             // UI kuyruğu doluysa da kopma sırasını koru; durdurma hemen çıkabilsin.
@@ -765,7 +864,8 @@ mod tests {
             h,
             Some(Cerceve::HosGeldin {
                 durum: None,
-                simdi: 5
+                simdi: 5,
+                ortak: None,
             })
         ));
         let d = cerceve_oku(&format!(
@@ -791,6 +891,32 @@ mod tests {
             .is_none()
         );
         assert!(cerceve_oku("{bozuk").is_none());
+    }
+
+    #[test]
+    fn misafir_cercevesi_ve_kalici_kapanis() {
+        assert_eq!(
+            cerceve_oku(r#"{"tip":"misafir","adet":2}"#),
+            Some(Cerceve::Misafir { adet: 2 })
+        );
+        assert!(cerceve_oku(r#"{"tip":"misafir","adet":21}"#).is_none());
+        assert!(cerceve_oku(r#"{"tip":"misafir","adet":-1}"#).is_none());
+        assert!(cerceve_oku(r#"{"tip":"misafir"}"#).is_none());
+        // Kalıcı: süre doldu ve bütçe bitti. Geçici: hız, yeni ev sahibi, gün devri, ağ.
+        assert!(kapanis_kalici(4003) && kapanis_kalici(4029));
+        for kod in [1000, 1006, 1008, 1009, 1011, 4001] {
+            assert!(!kapanis_kalici(kod), "{kod}");
+        }
+        for durum in [401, 403, 404, 410] {
+            assert!(http_kalici(durum, None), "{durum}");
+        }
+        assert!(
+            http_kalici(429, Some(3600)),
+            "bütçe bitti: Retry-After 3600"
+        );
+        assert!(!http_kalici(429, Some(60)), "bağlantı hızı: kısa bekleme");
+        assert!(!http_kalici(429, None));
+        assert!(!http_kalici(503, Some(1)));
     }
 
     #[test]

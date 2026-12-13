@@ -349,6 +349,10 @@ msgstr "Background color flow"
 msgid "Arkadaşınla birlikte dinliyorsun"
 msgstr "You're listening together with a friend"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi."
+msgstr "Couldn’t load your friend’s song. Listening together has ended."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Asla"
 msgstr "Never"
@@ -384,10 +388,6 @@ msgstr "Reset settings"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ayarları taşı"
 msgstr "Move settings"
-
-#: crates/flowy-app/ui/app.slint
-msgid "Ayrıl"
-msgstr "Leave"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ayrıntılı ayarlar"
@@ -714,6 +714,18 @@ msgstr "Pick a few genres or artists to shape Home. Your listening history takes
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinleme kapalı. Ayarlar > Bağlantılar bölümünden açabilirsin."
 msgstr "Listening together is off. You can turn it on in Settings > Connections."
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Birlikte dinleme oturumu sona erdi"
+msgstr "The listen-together session has ended"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Birlikte dinleme sona erdi"
+msgstr "Listening together has ended"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
+msgstr "While listening together, the session host controls playback"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Bitti"
@@ -2059,6 +2071,10 @@ msgstr "Couldn’t save shuffle mode"
 msgid "Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)"
 msgstr "Cycle shuffle mode (Off, Shuffle, Smart shuffle)"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
+msgstr "The join request timed out. Press Join again."
+
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kaydediliyor…"
 msgstr "Saving…"
@@ -2670,6 +2686,10 @@ msgstr "Your session is missing or was rejected. Paste your token again. Pending
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Oturum yok ya da reddedildi. Yeniden bağlan; bekleyen dinlemeler korunur."
 msgstr "Your session is missing or was rejected. Reconnect to keep sending plays. Pending plays are kept."
+
+#: crates/flowy-app/ui/app.slint
+msgid "Oturumdan ayrıl"
+msgstr "Leave session"
 
 #: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Oynat"
@@ -4019,6 +4039,12 @@ msgid_plural "{n} gün dinledin"
 msgstr[0] "You listened on {n} day"
 msgstr[1] "You listened on {n} days"
 
+#: crates/flowy-app/src/listen_together.rs
+msgid "{n} kişi seninle dinliyor"
+msgid_plural "{n} kişi seninle dinliyor"
+msgstr[0] "{n} person is listening with you"
+msgstr[1] "{n} people are listening with you"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} parça tanınmadı"
 msgid_plural "{n} parça tanınmadı"
@@ -4250,6 +4276,10 @@ msgstr[1] "Playlist • {n} songs"
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Çalma listesini dışa aktar"
 msgstr "Export playlist"
+
+#: crates/flowy-app/src/listen_together.rs
+msgid "Çalma, duraklatma ve atlama herkes için geçerli"
+msgstr "Play, pause and skip apply to everyone"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Çalınabilir şarkı bulunamadı"

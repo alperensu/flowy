@@ -613,6 +613,10 @@ impl Shell {
     }
 
     pub fn send(&self, cmd: AppCommand) {
+        // Birlikte dinlerken konuğun çalmayı değiştiren komutları oturum sahibine bırakılır.
+        if crate::listen_together::guest_blocks(&cmd) {
+            return;
+        }
         match &self.handle {
             Some(h) => h.send(cmd),
             None => crate::warn("çekirdek hazır değil, komut atlandı"),

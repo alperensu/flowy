@@ -3,6 +3,8 @@
 mod live;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use flowy_audio::PlaybackState;
@@ -14,15 +16,39 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::bridge::{self, with_shell};
 use crate::connections::integrations;
-use crate::i18n::{mark, t, tf};
+use crate::i18n::{mark, t, tf, tn};
 use crate::meta::Meta;
 use crate::pages::controller::with_pages;
 use crate::{AppState, AppWindow, ConnectionsState, SettingsState};
 use live::{Baglanti, Cerceve, Jeton, Kanal, Kip, Olay};
 
+/// Discord davet jetonunu (yerel, ücretsiz) en çok bu aralıkla tazeler.
 const HEARTBEAT: Duration = Duration::from_secs(60);
+/// Canlı katmana çalarken gönderilen seyrek kalp atışı (saat sapmasını düzeltir). Değişimler hemen gider.
+const LIVE_HEARTBEAT: Duration = Duration::from_secs(5 * 60);
+/// Konum beklenenden bu kadar saparsa ev sahibi atladı (ya da takıldı) sayılır ve yayınlanır.
+const SEEK_MS: u64 = 3_000;
+/// Değişim bu kadar süre kararlı kalınca gönderilir: hızlı atlamalar tek mesajda birleşir.
+const SETTLE: Duration = Duration::from_millis(750);
+/// Dakikada en çok bu kadar durum mesajı (sunucu sınırı CANLI_HIZ = 30).
+const PUBLISH_PER_MIN: usize = 12;
+/// Oturum ömrü boyunca gönderilen istek sayısı (bağlantılar dahil; sunucu bütçesi 400).
+/// Yumuşak sınırdan sonra yalnız parça ve çal/duraklat değişimleri gider; sert sınırda hiçbiri.
+const PUBLISH_SOFT_BUDGET: u32 = 300;
+const PUBLISH_HARD_BUDGET: u32 = 380;
 const SESSION_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
-const JOIN_SAMPLE_AGE_MS: u64 = 90_000;
+/// Sunucu `hos_geldin.durum`u yalnız ev sahibi bağlıyken gönderir; ev sahibi her değişimi
+/// yayınladığı için durum oturum ömrü boyunca geçerlidir.
+const JOIN_SAMPLE_AGE_MS: u64 = SESSION_LIFETIME.as_millis() as u64;
+/// Konuk, kendi çalmasını canlı örnekle bu aralıkta yeniden denetler (sızıntı kendini düzeltir).
+const RECHECK: Duration = Duration::from_secs(5);
+/// Konuğun engellenen denetim bildirimini tekrarlama aralığı (sürüklemede yağmur olmasın).
+const BLOCK_TOAST_EVERY: Duration = Duration::from_secs(3);
+/// Discord parti boyutunun üst sınırı: ev sahibi + en çok 20 misafir.
+const PARTY_MAX: u32 = live::MISAFIR_AZAMI + 1;
+/// Parça sonuna bu kadar kala durmuş konuk "sonda bekliyor" sayılır.
+const END_SLACK_MS: u64 = 2_000;
+const GUEST_BLOCKED: &str = mark("Birlikte dinlerken çalmayı oturum sahibi yönetir");
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 const INVITE_HOLD: Duration = Duration::from_secs(10);
 const MAX_POSITION: u64 = 86_400_000;
@@ -147,14 +173,125 @@ impl Invite {
     }
 }
 
+/// Canlı katmana gidecek değişimin türü.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    None,
+    /// Parça ya da çal/duraklat değişti (ya da bağlantıdan sonraki ilk durum).
+    Major,
+    /// Konum beklenenden `SEEK_MS` fazla saptı (atlama ya da takılma).
+    Seek,
+    Heartbeat,
+}
+
+fn classify(last: Option<(&Playback, Instant)>, state: &Playback, now: Instant) -> Change {
+    let Some((old, at)) = last else {
+        return Change::Major;
+    };
+    let elapsed = now.saturating_duration_since(at);
+    if old.track != state.track || old.playing != state.playing {
+        return Change::Major;
+    }
+    let expected = live::konum_at(old.position, 0, elapsed.as_millis() as u64, old.playing);
+    if expected.abs_diff(state.position) > SEEK_MS {
+        Change::Seek
+    } else if state.playing && elapsed >= LIVE_HEARTBEAT {
+        Change::Heartbeat
+    } else {
+        Change::None
+    }
+}
+
+/// Ev sahibinin canlı katmana ne zaman yazacağını belirler. Yalnız gerçek değişimlerde
+/// (parça, çal/duraklat, atlama) ve seyrek kalp atışında gönderir; değişimi `SETTLE` kadar
+/// bekletip birleştirir, dakikalık hız ve oturum ömrü bütçesini sunucu sınırlarının altında tutar.
+#[derive(Default)]
+struct Publisher {
+    last: Option<(Playback, Instant)>,
+    pending: Option<Instant>,
+    recent: VecDeque<Instant>,
+    /// Bu oturumda sunucuya harcanan istek (mesaj + bağlantı).
+    spent: u32,
+}
+
+impl Publisher {
+    /// Yeni bağlantı: sunucuya bir istek harcandı, ilk durum hemen gönderilir.
+    fn connected(&mut self) {
+        self.spent = self.spent.saturating_add(1);
+        self.last = None;
+        self.pending = None;
+    }
+
+    /// Bir sonraki durum beklemeden gönderilsin (ör. yeni misafir katıldı).
+    fn refresh(&mut self) {
+        self.last = None;
+        self.pending = None;
+    }
+
+    fn due(&mut self, state: &Playback, now: Instant) -> bool {
+        let change = classify(self.last.as_ref().map(|(p, at)| (p, *at)), state, now);
+        if change == Change::None {
+            self.pending = None;
+            return false;
+        }
+        let settled = change == Change::Heartbeat
+            || self.last.is_none()
+            || now.saturating_duration_since(*self.pending.get_or_insert(now)) >= SETTLE;
+        if !settled {
+            return false;
+        }
+        while self
+            .recent
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= Duration::from_secs(60))
+        {
+            self.recent.pop_front();
+        }
+        if self.recent.len() >= PUBLISH_PER_MIN {
+            return false;
+        }
+        let budget = if change == Change::Major {
+            PUBLISH_HARD_BUDGET
+        } else {
+            PUBLISH_SOFT_BUDGET
+        };
+        self.spent < budget
+    }
+
+    fn sent(&mut self, state: &Playback, now: Instant) {
+        self.last = Some((state.clone(), now));
+        self.pending = None;
+        self.recent.push_back(now);
+        self.spent = self.spent.saturating_add(1);
+    }
+
+    /// Ev sahibinin çalması durdu ya da paylaşılamaz oldu: son parçada duraklatılmış görünür.
+    fn paused_last(&self) -> Option<Playback> {
+        self.last.as_ref().map(|(p, at)| Playback {
+            track: p.track.clone(),
+            position: live::konum_at(
+                p.position,
+                0,
+                Instant::now().saturating_duration_since(*at).as_millis() as u64,
+                p.playing,
+            ),
+            playing: false,
+        })
+    }
+}
+
 struct Host {
     id: String,
     guest: String,
     born: Instant,
     channel: Option<Kanal>,
     connected: bool,
-    published: Option<(Playback, Instant)>,
-    advertised: Option<(Playback, Option<SharedContext>, Instant)>,
+    publisher: Publisher,
+    /// Sunucunun bildirdiği misafir sayısı; `None`: sunucu bildirmiyor (eski sürüm), her zaman yayınla.
+    guests: Option<u32>,
+    /// Oturum kalıcı olarak bitti (süre, bütçe ya da yetki): yenisi açılmalı.
+    ended: bool,
+    advertised: Option<(Playback, Option<SharedContext>, Option<u32>, Instant)>,
 }
 
 fn publish_due(last: Option<(&Playback, Instant)>, state: &Playback, now: Instant) -> bool {
@@ -180,51 +317,79 @@ impl Host {
             born: now,
             channel,
             connected: false,
-            published: None,
+            publisher: Publisher::default(),
+            guests: None,
+            ended: false,
             advertised: None,
         })
+    }
+
+    fn poll(&mut self) {
+        let Some(channel) = &self.channel else { return };
+        for event in channel.olaylar.try_iter() {
+            match event {
+                Olay::Bagli => {
+                    self.connected = true;
+                    self.publisher.connected();
+                }
+                Olay::Koptu => self.connected = false,
+                Olay::Bitti => {
+                    self.connected = false;
+                    self.ended = true;
+                }
+                Olay::Cerceve(Cerceve::Misafir { adet }) => {
+                    if adet > self.guests.unwrap_or(0) {
+                        // Yeni misafir: güncel durumu hemen al.
+                        self.publisher.refresh();
+                    }
+                    self.guests = Some(adet);
+                }
+                Olay::Cerceve(_) => {}
+            }
+        }
+    }
+
+    /// Canlı katmana yazılacak mı? Sunucu misafir sayısını bildiriyorsa yalnız misafir varken.
+    fn live_wanted(&self) -> bool {
+        self.connected && self.guests.is_none_or(|n| n > 0)
     }
 
     fn update(
         &mut self,
         integration: &Integrations,
-        name: String,
-        state: Playback,
+        name: Option<String>,
+        state: Option<Playback>,
         source: Option<&SharedContext>,
         now: Instant,
     ) {
-        if let Some(channel) = &self.channel {
-            for event in channel.olaylar.try_iter() {
-                match event {
-                    Olay::Bagli => {
-                        self.connected = true;
-                        self.published = None;
-                    }
-                    Olay::Koptu => self.connected = false,
-                    Olay::Cerceve(_) => {}
-                }
-            }
-            if self.connected
-                && publish_due(
-                    self.published.as_ref().map(|(old, at)| (old, *at)),
-                    &state,
-                    now,
-                )
-                && channel
-                    .yayin
-                    .try_send(live::ev_durum_yaz(
-                        &state.track,
-                        state.position,
-                        state.playing,
-                    ))
-                    .is_ok()
-            {
-                self.published = Some((state.clone(), now));
-            }
+        self.poll();
+        let Some(state) = state.or_else(|| self.publisher.paused_last()) else {
+            return;
+        };
+        if self.live_wanted()
+            && self.publisher.due(&state, now)
+            && let Some(channel) = &self.channel
+            && channel
+                .yayin
+                .try_send(live::ev_durum_yaz(
+                    &state.track,
+                    state.position,
+                    state.playing,
+                ))
+                .is_ok()
+        {
+            self.publisher.sent(&state, now);
         }
-        let advertise = self.advertised.as_ref().is_none_or(|(old, context, at)| {
-            context.as_ref() != source || publish_due(Some((old, *at)), &state, now)
-        });
+        let Some(name) = name else { return };
+        let guests = self.guests.filter(|n| *n > 0);
+        let advertise = self
+            .advertised
+            .as_ref()
+            .is_none_or(|(old, context, size, at)| {
+                context.as_ref() != source
+                    || *size != guests
+                    || publish_due(Some((old, *at)), &state, now)
+            });
         if advertise {
             let jeton = Jeton {
                 oturum: self.id.clone(),
@@ -241,9 +406,10 @@ impl Host {
             if let Some(join) = live::jeton_baglanti(&jeton) {
                 integration.set_discord_party(Some(Party {
                     id: self.id.clone(),
-                    join,
+                    join: Some(join),
+                    size: guests.map(|n| (n.saturating_add(1).min(PARTY_MAX), PARTY_MAX)),
                 }));
-                self.advertised = Some((state, source.cloned(), now));
+                self.advertised = Some((state, source.cloned(), guests, now));
             }
         }
     }
@@ -328,7 +494,14 @@ struct Guest {
     resolving: bool,
     retry: LoadRetry,
     applied_sample: Option<Instant>,
+    /// Canlı örneğin son denetlendiği an (bkz. `RECHECK`).
+    checked: Option<Instant>,
     source: Option<Source>,
+    /// Sunucunun bildirdiği misafir sayısı (Discord parti boyutu için).
+    guests: Option<u32>,
+    /// Oturum kalıcı olarak bitti.
+    ended: bool,
+    advertised: Option<Option<u32>>,
 }
 
 impl Guest {
@@ -344,8 +517,34 @@ impl Guest {
             resolving: false,
             retry: LoadRetry::default(),
             applied_sample: None,
+            checked: None,
             source: None,
+            guests: None,
+            ended: false,
+            advertised: None,
         }
+    }
+
+    /// Konuğun Discord etkinliği: aynı oturumun partisi (katıl düğmesi yok) ve kişi sayısı.
+    fn advertise(&mut self, integration: Option<&Integrations>) {
+        let Some(integration) = integration else {
+            return;
+        };
+        if self.advertised == Some(self.guests) {
+            return;
+        }
+        let members = self
+            .guests
+            .unwrap_or(1)
+            .max(1)
+            .saturating_add(1)
+            .min(PARTY_MAX);
+        integration.set_discord_party(Some(Party {
+            id: self.invite.0.oturum.clone(),
+            join: None,
+            size: Some((members, PARTY_MAX)),
+        }));
+        self.advertised = Some(self.guests);
     }
 
     fn start_live(&mut self) {
@@ -367,9 +566,15 @@ impl Guest {
                 Olay::Cerceve(Cerceve::HosGeldin {
                     durum: Some(d),
                     simdi,
+                    ..
                 }) if simdi.saturating_sub(d.zaman) < JOIN_SAMPLE_AGE_MS => {
                     self.latest = Some(Sample::from_live(d, now, simdi));
                     self.applied_sample = None;
+                }
+                Olay::Cerceve(Cerceve::Misafir { adet }) => self.guests = Some(adet),
+                Olay::Bitti => {
+                    self.connection.koptu();
+                    self.ended = true;
                 }
                 Olay::Cerceve(Cerceve::Durum(d)) => {
                     self.connection.basarili();
@@ -512,15 +717,40 @@ fn follow_step(local: &Local, guest: &mut Guest, can_resolve: bool, now: Instant
     if !guest.initial
         && let Some(track) = same_track
     {
-        if guest.applied_sample == Some(sample.at) {
+        if guest.applied_sample == Some(sample.at)
+            && (!sample.live
+                || guest
+                    .checked
+                    .is_some_and(|at| now.saturating_duration_since(at) < RECHECK))
+        {
             return FollowAction::Idle;
         }
-        if local.loaded
+        let ready = local.loaded
             && matches!(
                 local.state,
                 Some(PlaybackState::Playing | PlaybackState::Paused)
-            )
+            );
+        if guest.applied_sample == Some(sample.at) && !ready {
+            // Yeniden denetim yalnız çalan/duraklatılmış parçayı düzeltir; asla yeniden yüklemez.
+            return FollowAction::Idle;
+        }
+        // Konuk aynı parçanın sonunda durdu (ev sahibi bir sonrakini henüz yayınlamadı) ya da
+        // ev sahibi duraklatmış: parçayı yeniden yüklemek yerine bekle; yükleme denemesi
+        // tükenirse oturumdan düşülürdü.
+        let at_end = local.duration.is_some_and(|d| {
+            sample
+                .position_at(now, local.duration)
+                .saturating_add(END_SLACK_MS)
+                >= d
+        });
+        if matches!(local.state, None | Some(PlaybackState::Stopped))
+            && !local.awaiting_load
+            && guest.checked.is_some()
+            && (at_end || !sample.playback.playing)
         {
+            return FollowAction::Idle;
+        }
+        if ready {
             let sample_at = sample.at;
             let live = sample.live;
             let target = sample.position_at(now, local.duration);
@@ -528,6 +758,7 @@ fn follow_step(local: &Local, guest: &mut Guest, can_resolve: bool, now: Instant
             let ms = live::sapma_duzelt(local.position, target);
             guest.retry.reset();
             guest.applied_sample = Some(sample_at);
+            guest.checked = Some(now);
             if !live {
                 guest.latest = None;
             }
@@ -601,13 +832,47 @@ impl Together {
     }
 
     fn leave(&mut self, ui: &AppWindow) {
-        self.guest = None;
+        if self.guest.take().is_some()
+            && let Some(i) = integrations()
+        {
+            i.set_discord_party(None);
+        }
+        FOLLOWING.store(false, Ordering::Release);
         self.local.awaiting_load = false;
-        let app = ui.global::<AppState>();
-        app.set_listen_together("".into());
-        app.set_listen_together_status("".into());
-        app.set_listen_together_hint("".into());
+        clear_bar(ui);
         self.next_host = Some(Instant::now() + RETRY_DELAY);
+    }
+
+    /// Ev sahibi çubuğu: misafir varken kaç kişinin dinlediğini gösterir, yokken gizlenir.
+    fn show_host(&self, ui: &AppWindow) {
+        if self.guest.is_some() {
+            return;
+        }
+        let guests = self
+            .host
+            .as_ref()
+            .filter(|h| h.connected)
+            .and_then(|h| h.guests)
+            .unwrap_or(0);
+        let app = ui.global::<AppState>();
+        if guests == 0 {
+            if app.get_listen_together_host() {
+                clear_bar(ui);
+            }
+            return;
+        }
+        let title = tn("{n} kişi seninle dinliyor", guests as usize);
+        if app.get_listen_together().as_str() != title {
+            app.set_listen_together(title.into());
+        }
+        let status = t("Çalma, duraklatma ve atlama herkes için geçerli");
+        if app.get_listen_together_status().as_str() != status {
+            app.set_listen_together_status(status.into());
+        }
+        if !app.get_listen_together_hint().is_empty() {
+            app.set_listen_together_hint("".into());
+        }
+        app.set_listen_together_host(true);
     }
 
     /// Davet reddedilirken gösterilen neden (birincil neden önce).
@@ -657,7 +922,9 @@ impl Together {
                 InviteStep::Hold => self.pending_invite = Some((pending, since)),
                 InviteStep::Refuse => toast(self.refusal(ui)),
                 InviteStep::Stale => {
-                    toast("Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas.");
+                    toast(t(
+                        "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas.",
+                    ));
                 }
             }
         }
@@ -665,7 +932,9 @@ impl Together {
             self.stop_host(integration.as_deref());
             if self.guest.is_some() {
                 self.leave(ui);
-                toast("Birlikte dinleme sona erdi");
+                toast(t("Birlikte dinleme sona erdi"));
+            } else {
+                self.show_host(ui);
             }
             return;
         }
@@ -677,40 +946,72 @@ impl Together {
                 .is_none_or(|host| host.id != invite.0.oturum)
         {
             self.stop_host(integration.as_deref());
+            if self.guest.is_some() {
+                self.leave(ui);
+            }
+            clear_bar(ui);
             self.revision = self.revision.wrapping_add(1);
             ui.global::<AppState>()
                 .set_listen_together(invite.label().into());
             self.guest = Some(Guest::new(invite, self.revision, now));
+            FOLLOWING.store(true, Ordering::Release);
         }
         if let Some(guest) = &mut self.guest {
             guest.poll_events(now);
+            if guest.ended {
+                self.leave(ui);
+                toast(t("Birlikte dinleme oturumu sona erdi"));
+                return;
+            }
+            guest.advertise(integration.as_deref());
             guest.show_status(ui);
             if self.follow(meta, now) {
                 self.leave(ui);
-                toast("Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi.");
+                toast(t(
+                    "Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi.",
+                ));
             }
             return;
         }
-        let Some((integration, name, state)) = integration
-            .as_deref()
-            .and_then(|i| Some((i, i.discord_user()?, self.local.playback()?)))
-        else {
-            self.stop_host(integration.as_deref());
+        self.host_tick(integration.as_deref(), now);
+        self.show_host(ui);
+    }
+
+    /// Ev sahibi: oturum kimliği geçici kesintilerde (Discord IPC, parça yüklenmesi, durma,
+    /// paylaşılamayan parça) korunur; yalnız izin kaybında, ömür dolunca ya da sunucu
+    /// oturumu kalıcı olarak kapatınca yenilenir. Böylece katılmış konuklar ortada kalmaz.
+    fn host_tick(&mut self, integration: Option<&Integrations>, now: Instant) {
+        let Some(integration) = integration else {
+            self.stop_host(None);
             return;
         };
-        if self.next_host.is_some_and(|at| now < at) {
-            return;
-        }
+        let name = integration.discord_user();
+        let state = self.local.playback().filter(|_| self.local.loaded);
         if self
             .host
             .as_ref()
-            .is_some_and(|host| now.duration_since(host.born) >= SESSION_LIFETIME)
+            .is_some_and(|host| host.ended || now.duration_since(host.born) >= SESSION_LIFETIME)
         {
             self.stop_host(Some(integration));
+            self.next_host = Some(now + RETRY_DELAY);
+        }
+        if self.next_host.is_some_and(|at| now < at) {
+            return;
         }
         if self.host.is_none() {
+            // Yeni oturum yalnız Discord bağlıyken ve paylaşılabilir bir parça çalarken açılır.
+            if name.is_none() || self.local.playback().is_none() {
+                return;
+            }
             self.host = Host::new(now);
         }
+        // Parça yüklenirken (motor henüz konum bildirmedi) yayın beklenir; durmuş ya da
+        // paylaşılamayan parçada son parça duraklatılmış görünür.
+        let state = match (state, self.local.playback()) {
+            (Some(state), _) => Some(state),
+            (None, Some(_)) => return,
+            (None, None) => None,
+        };
         if let Some(host) = &mut self.host {
             host.update(integration, name, state, self.local.source.as_ref(), now);
         }
@@ -813,6 +1114,56 @@ fn toast(text: &'static str) {
     bridge::post(move |sh| sh.show_toast(text));
 }
 
+fn clear_bar(ui: &AppWindow) {
+    let app = ui.global::<AppState>();
+    app.set_listen_together("".into());
+    app.set_listen_together_status("".into());
+    app.set_listen_together_hint("".into());
+    app.set_listen_together_host(false);
+}
+
+/// Konuk bir oturumu izliyor mu? Komut yolları (pencere, mini çalar, medya tuşları) farklı
+/// iş parçacıklarından denetler; bu yüzden atomiktir.
+static FOLLOWING: AtomicBool = AtomicBool::new(false);
+static LAST_BLOCK_TOAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Konuk izlerken çalmayı değiştiren kullanıcı komutları engellenir (oturum sahibi tek kaynaktır).
+/// Birlikte dinlemenin kendi eşitleme komutları (`SyncTrack`, `PlayTrackAt`,
+/// `PlaySharedContext`) bu listede değildir.
+fn blocked_for_guest(cmd: &AppCommand) -> bool {
+    matches!(
+        cmd,
+        AppCommand::PlayContext { .. }
+            | AppCommand::PlayTrack(_)
+            | AppCommand::Next
+            | AppCommand::Prev
+            | AppCommand::TogglePlay
+            | AppCommand::Seek(_)
+            | AppCommand::StartRadio(_)
+            | AppCommand::Preview(_)
+            | AppCommand::RestoreQueue { .. }
+            | AppCommand::AddNext(_)
+            | AppCommand::AddLast(_)
+            | AppCommand::AddNextMany(_)
+            | AppCommand::AddLastMany(_)
+    )
+}
+
+/// Komut gönderilmeden önce çağrılır: konuk izlerken çalmayı değiştiren komutu yutar, kısa bir
+/// bildirim gösterir ve `true` döner. Herhangi bir iş parçacığından çağrılabilir.
+pub fn guest_blocks(cmd: &AppCommand) -> bool {
+    if !FOLLOWING.load(Ordering::Acquire) || !blocked_for_guest(cmd) {
+        return false;
+    }
+    let now = Instant::now();
+    let mut last = LAST_BLOCK_TOAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|at| now.saturating_duration_since(at) >= BLOCK_TOAST_EVERY) {
+        *last = Some(now);
+        toast(t(GUEST_BLOCKED));
+    }
+    true
+}
+
 fn play_resolved(local: &mut Local, guest: &mut Guest, now: Instant, track: Option<Track>) {
     let Some(sample) = &guest.latest else { return };
     let playing = sample.playback.playing;
@@ -911,6 +1262,7 @@ pub(crate) fn check_permission(ui: &AppWindow) {
 }
 
 pub fn shutdown() {
+    FOLLOWING.store(false, Ordering::Release);
     TOGETHER.with_borrow_mut(|slot| {
         if let Some((_, mut state)) = slot.take() {
             state.stop_host(integrations().as_deref());
@@ -1345,5 +1697,267 @@ mod tests {
             duration_ms: Some(180_000),
         });
         assert!(local.loaded);
+    }
+
+    /// 6 saatlik ev sahibi zaman çizelgesi (250 ms tik): 3,5 dk'lık parçalar ve her parça
+    /// başında 2 sn yükleme (konum 0'da, çalıyor), saatte bir 40 sn takılma, yarım saatte bir
+    /// 60 sn duraklatma, 20 dk'da bir 30 sn ileri atlama. (durum, motor onayı) döner.
+    fn host_timeline() -> Vec<(Duration, Playback, bool)> {
+        const TRACK_MS: u64 = 210_000;
+        const LOAD_MS: u64 = 2_000;
+        let mut out = Vec::new();
+        let mut track = 0u32;
+        let mut pos = 0u64;
+        let mut track_started = 0u64;
+        let mut stalled_until = 0u64;
+        let mut paused_until = 0u64;
+        let tick = 250u64;
+        for i in 0..(6 * 3_600_000 / tick) {
+            let now = i * tick;
+            if now > 0 && now % 3_600_000 == 1_800_000 {
+                stalled_until = now + 40_000;
+            }
+            if now > 0 && now.is_multiple_of(1_800_000) {
+                paused_until = now + 60_000;
+            }
+            if now > 0 && now % 1_200_000 == 600_000 {
+                pos += 30_000;
+            }
+            let loading = now - track_started < LOAD_MS;
+            let playing = now >= paused_until;
+            if playing && !loading && now >= stalled_until {
+                pos += tick;
+            }
+            if pos >= TRACK_MS {
+                track += 1;
+                pos = 0;
+                track_started = now;
+            }
+            out.push((
+                Duration::from_millis(now),
+                Playback {
+                    track: format!("{track:011}"),
+                    position: pos,
+                    playing,
+                },
+                !(now - track_started < LOAD_MS),
+            ));
+        }
+        out
+    }
+
+    #[test]
+    fn host_publishing_stays_well_under_the_session_budget() {
+        let t0 = Instant::now();
+        let timeline = host_timeline();
+        // Eski kural (0.2.9): her tikte `publish_due` (1 sn sapma, 60 sn kalp atışı), yükleme
+        // onayı beklenmeden. Bağlantı 1 istek.
+        let mut old_last: Option<(Playback, Instant)> = None;
+        let mut old_sent = 1u32;
+        let mut old_budget_hit = None;
+        for (at, state, _) in &timeline {
+            let now = t0 + *at;
+            if publish_due(old_last.as_ref().map(|(p, t)| (p, *t)), state, now) {
+                old_last = Some((state.clone(), now));
+                old_sent += 1;
+                if old_sent == 400 && old_budget_hit.is_none() {
+                    old_budget_hit = Some(*at);
+                }
+            }
+        }
+        // Yeni kural: yalnız motor onaylı durum, değişimler + seyrek kalp atışı, hız/bütçe sınırı.
+        let mut publisher = Publisher::default();
+        publisher.connected();
+        let mut per_minute = std::collections::BTreeMap::<u64, u32>::new();
+        for (at, state, loaded) in &timeline {
+            let now = t0 + *at;
+            if *loaded && publisher.due(state, now) {
+                publisher.sent(state, now);
+                *per_minute.entry(at.as_secs() / 60).or_default() += 1;
+            }
+        }
+        let new_sent = publisher.spent;
+        let busiest = per_minute.values().copied().max().unwrap_or(0);
+        println!(
+            "6 sa ev sahibi istekleri: eski={old_sent} (400 bütçesi {:?} sonra doldu), yeni={new_sent}, en yoğun dakika={busiest}",
+            old_budget_hit
+                .map(|d| d.as_secs() / 60)
+                .map(|m| format!("{m} dk"))
+        );
+        assert!(
+            old_sent > 400,
+            "eski kural 6 saatte bütçeyi aşıyordu: {old_sent}"
+        );
+        assert!(
+            new_sent < 250,
+            "yeni kural bütçenin çok altında kalmalı: {new_sent}"
+        );
+        assert!(busiest as usize <= PUBLISH_PER_MIN && busiest < 30);
+    }
+
+    #[test]
+    fn publisher_settles_rapid_changes_and_respects_budget() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let state = |track: &str, position: u64, playing: bool| Playback {
+            track: track.into(),
+            position,
+            playing,
+        };
+        let mut p = Publisher::default();
+        p.connected();
+        // Bağlantıdan sonraki ilk durum hemen gider.
+        assert!(p.due(&state("aaaaaaaaaaa", 0, true), at(0)));
+        p.sent(&state("aaaaaaaaaaa", 0, true), at(0));
+        // Hızlı atlamalar: değişim 750 ms kararlı kalmadan gönderilmez, son durum gider.
+        assert!(!p.due(&state("bbbbbbbbbbb", 0, true), at(1_000)));
+        assert!(!p.due(&state("ccccccccccc", 0, true), at(1_500)));
+        assert!(p.due(&state("ccccccccccc", 0, true), at(1_750)));
+        p.sent(&state("ccccccccccc", 0, true), at(1_750));
+        // Küçük sapma (yükleme, saat) yayın sebebi değildir; 3 sn üstü atlamadır.
+        assert!(!p.due(&state("ccccccccccc", 2_000, true), at(1_750 + 4_000)));
+        assert!(!p.due(&state("ccccccccccc", 60_000, true), at(10_000)));
+        assert!(p.due(&state("ccccccccccc", 60_000, true), at(10_750)));
+        p.sent(&state("ccccccccccc", 60_000, true), at(10_750));
+        // Kalp atışı yalnız çalarken ve 5 dk'da bir.
+        let later = 10_750 + LIVE_HEARTBEAT.as_millis() as u64;
+        let pos = 60_000 + LIVE_HEARTBEAT.as_millis() as u64;
+        assert!(p.due(&state("ccccccccccc", pos, true), at(later)));
+        // Yumuşak bütçe dolunca yalnız parça/çal-duraklat değişimi; sert bütçede hiçbiri.
+        p.spent = PUBLISH_SOFT_BUDGET;
+        assert!(!p.due(&state("ccccccccccc", pos, true), at(later)));
+        assert!(
+            p.due(&state("ccccccccccc", pos, false), at(later)) || {
+                // Değişim önce 750 ms bekler.
+                p.due(&state("ccccccccccc", pos, false), at(later + 750))
+            }
+        );
+        p.spent = PUBLISH_HARD_BUDGET;
+        assert!(!p.due(&state("ddddddddddd", 0, true), at(later + 5_000)));
+    }
+
+    #[test]
+    fn guest_local_resume_is_corrected_back_to_the_hosts_pause() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+        let mut local = Local::default();
+        let mut guest = test_guest("dQw4w9WgXcQ", 30_000, false, true, t0);
+        guest.initial = false;
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Paused,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 30_000,
+            duration_ms: Some(180_000),
+        });
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(0)),
+            FollowAction::Idle
+        );
+        // Bir sızıntıyla (ör. eski sürüm, medya tuşu) konuk kendi başına devam etti.
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 31_000,
+            duration_ms: Some(180_000),
+        });
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(1_000)),
+            FollowAction::Idle,
+            "aynı örnek RECHECK dolmadan yeniden uygulanmaz"
+        );
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(RECHECK.as_millis() as u64 + 1)),
+            FollowAction::Sync {
+                key: track_key(&track),
+                ms: None,
+                playing: false,
+            },
+            "ev sahibi duraklatmışsa konuk yeniden duraklatılır"
+        );
+    }
+
+    #[test]
+    fn guest_waits_at_the_end_of_a_track_instead_of_reloading_it() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+        let mut local = Local::default();
+        let mut guest = test_guest("dQw4w9WgXcQ", 175_000, true, true, t0);
+        guest.initial = false;
+        local.on_event(&now_playing_event(
+            Some(track.clone()),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 175_000,
+            duration_ms: Some(180_000),
+        });
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(0)),
+            FollowAction::Idle
+        );
+        // Konuğun tek parçalık kuyruğu bitti; ev sahibi bir sonrakini henüz yayınlamadı.
+        local.on_event(&now_playing_event(Some(track), PlaybackState::Stopped));
+        for ms in [6_000, 30_000, 60_000] {
+            assert_eq!(
+                follow_step(&local, &mut guest, true, at(ms)),
+                FollowAction::Idle,
+                "{ms}: yeniden yükleme ya da vazgeçme yok"
+            );
+        }
+    }
+
+    #[test]
+    fn guest_playback_commands_are_blocked_but_sync_commands_pass() {
+        let track = yt_track("dQw4w9WgXcQ", Some(180_000));
+        for cmd in [
+            AppCommand::TogglePlay,
+            AppCommand::Next,
+            AppCommand::Prev,
+            AppCommand::Seek(1_000),
+            AppCommand::PlayTrack(track.clone()),
+            AppCommand::PlayContext {
+                tracks: vec![track.clone()],
+                start: 0,
+                source: QueueSource::Single,
+            },
+            AppCommand::StartRadio(track.clone()),
+            AppCommand::AddNext(track.clone()),
+            AppCommand::AddLast(track.clone()),
+        ] {
+            assert!(blocked_for_guest(&cmd), "{cmd:?}");
+        }
+        for cmd in [
+            AppCommand::SyncTrack {
+                key: track_key(&track),
+                ms: None,
+                playing: true,
+            },
+            AppCommand::PlayTrackAt {
+                track: track.clone(),
+                ms: 0,
+                playing: true,
+            },
+            AppCommand::PlaySharedContext {
+                tracks: vec![track.clone()],
+                start: 0,
+                source: QueueSource::Single,
+                seed: None,
+                ms: 0,
+                playing: true,
+            },
+            AppCommand::SetVolume(0.5),
+            AppCommand::ToggleLike(track),
+        ] {
+            assert!(!blocked_for_guest(&cmd), "{cmd:?}");
+        }
+        // İzleme yokken hiçbir şey engellenmez.
+        FOLLOWING.store(false, Ordering::Release);
+        assert!(!guest_blocks(&AppCommand::TogglePlay));
     }
 }

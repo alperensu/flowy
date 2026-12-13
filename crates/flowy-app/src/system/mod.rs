@@ -361,6 +361,9 @@ impl Integration {
                 AppCommand::Seek(ms.min(duration))
             }
         };
+        if flowy_app::listen_together::guest_blocks(&command) {
+            return;
+        }
         handle.send(command);
     }
 

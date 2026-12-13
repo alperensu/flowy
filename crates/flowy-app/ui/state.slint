@@ -201,6 +201,8 @@ export global AppState {
     in-out property <string> listen-together;
     in-out property <string> listen-together-status;
     in-out property <string> listen-together-hint;
+    // Çubuk ev sahibi için mi (misafir sayısı) yoksa konuk için mi (izlenen oturum)?
+    in-out property <bool> listen-together-host;
     callback leave-listen-together();
     in-out property <[bool]> queue-selected;
     in-out property <int> queue-selected-count;

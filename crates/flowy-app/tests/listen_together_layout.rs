@@ -77,5 +77,14 @@ fn renders_settings_and_bar_at_supported_widths() {
         app.set_listen_together_hint("Yeniden eşitlemek için Discord'dan tekrar katıl".into());
         update_timers_and_animations();
         render(&window, width, height, "birlikte-dinle-discord");
+
+        // Ev sahibi: misafir sayısı, ayrılma düğmesi yok.
+        app.set_listen_together_hint("".into());
+        app.set_listen_together_host(true);
+        app.set_listen_together("2 kişi seninle dinliyor".into());
+        app.set_listen_together_status("Çalma, duraklatma ve atlama herkes için geçerli".into());
+        update_timers_and_animations();
+        render(&window, width, height, "birlikte-dinle-ev-sahibi");
+        app.set_listen_together_host(false);
     }
 }

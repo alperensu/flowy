@@ -468,27 +468,41 @@ export component AppWindow inherits Window {
             animate opacity { duration: Motion.panels; easing: Motion.ease; }
         }
 
-        if root.together-h > 0px: listen_together_bar := Rectangle {
+        // Birlikte dinle çubuğu: çalar çubuğuyla aynı cam panel dili (GlassPanel, tema boşlukları,
+        // yazı ölçekleri). Solda canlı simge, ortada başlık + durum, sağda konuk için ayrılma.
+        if root.together-h > 0px: listen_together_bar := GlassPanel {
             x: root.inset;
             y: root.height - root.bar-h - root.inset - root.together-h;
             width: root.width - 2 * root.inset;
             height: root.together-h - 6px;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.accent.with-alpha(0.35);
-            background: Theme.bg;
             HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 6px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 8px;
+                padding-left: Theme.sp-12;
+                padding-right: Theme.sp-12;
+                spacing: Theme.sp-12;
+                alignment: stretch;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: Theme.accent.with-alpha(0.16);
+                        Image {
+                            width: 18px;
+                            height: 18px;
+                            source: AppState.listen-together-host ? @image-url("icons/user-round.svg") : @image-url("icons/audio-lines.svg");
+                            colorize: Theme.accent;
+                            accessible-role: none;
+                        }
+                    }
+                }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
                     spacing: 2px;
                     Text {
                         text: AppState.listen-together;
+                        font-family: Theme.font-text;
                         font-size: Theme.fs-13;
                         font-weight: 600;
                         color: Theme.text;
@@ -498,24 +512,29 @@ export component AppWindow inherits Window {
                     }
                     if AppState.listen-together-status != "": Text {
                         text: AppState.listen-together-status;
-                        font-size: Theme.fs-13;
-                        color: Theme.text;
+                        font-family: Theme.font-text;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-2;
                         overflow: elide;
                         accessible-role: text;
                         accessible-label: self.text;
                     }
                     if AppState.listen-together-hint != "": Text {
                         text: AppState.listen-together-hint;
-                        font-size: Theme.fs-13;
-                        color: Theme.text;
+                        font-family: Theme.font-text;
+                        font-size: Theme.fs-12;
+                        color: Theme.text-3;
                         overflow: elide;
                         accessible-role: text;
                         accessible-label: self.text;
                     }
                 }
-                PillButton {
-                    text: @tr("Ayrıl");
-                    clicked => { AppState.leave-listen-together(); }
+                if !AppState.listen-together-host: VerticalLayout {
+                    alignment: center;
+                    PillButton {
+                        text: @tr("Oturumdan ayrıl");
+                        clicked => { AppState.leave-listen-together(); }
+                    }
                 }
             }
         }
