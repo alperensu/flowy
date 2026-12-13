@@ -5,14 +5,14 @@ import { Slider } from "../components/slider.slint";
 export { Animations }
 
 export component MiniPlayer inherits Window {
-    title: "Flowy · Mini oynatıcı";
+    title: @tr("Flowy · Mini oynatıcı");
     width: 320px;
     height: 126px;
     // İlk gösterimden itibaren üstte (winit çağrısı pencere kurulmadan önce işe yaramıyordu).
     always-on-top: true;
     background: Theme.bg;
     default-font-family: Theme.font-text;
-    in property <string> track-title: "Şu an bir şey çalmıyor";
+    in property <string> track-title: @tr("Şu an bir şey çalmıyor");
     in property <string> artist;
     in property <image> cover;
     in property <bool> has-track;
@@ -55,7 +55,7 @@ export component MiniPlayer inherits Window {
             spacing: 10px;
             IconButton {
                 icon: @image-url("../icons/skip-back-fill.svg");
-                label: "Önceki";
+                label: @tr("Önceki");
                 enabled: root.has-track;
                 clicked => { root.previous(); }
             }
@@ -66,18 +66,18 @@ export component MiniPlayer inherits Window {
             }
             IconButton {
                 icon: @image-url("../icons/skip-forward-fill.svg");
-                label: "Sonraki";
+                label: @tr("Sonraki");
                 enabled: root.has-track;
                 clicked => { root.next(); }
             }
             IconButton {
                 icon: @image-url("../icons/house.svg");
-                label: "Flowy'yi aç";
+                label: @tr("Flowy'yi aç");
                 clicked => { root.open-main(); }
             }
         }
         Slider {
-            label: "Şarkı konumu";
+            label: @tr("Şarkı konumu");
             value: root.progress;
             enabled: root.seekable;
             released(v) => { root.seek(v); }

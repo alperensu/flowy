@@ -81,7 +81,7 @@ component Ranking inherits VerticalLayout {
     in property <[StatisticRow]> rows;
     spacing: Theme.sp-12;
     Text { text: root.label; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; wrap: word-wrap; }
-    if root.rows.length == 0: Text { text: "Bu aralıkta kayıt yok"; color: Theme.text-2; font-size: Theme.fs-13; }
+    if root.rows.length == 0: Text { text: @tr("Bu aralıkta kayıt yok"); color: Theme.text-2; font-size: Theme.fs-13; }
     for row in root.rows: CoverLine { entry: row; }
 }
 
@@ -238,16 +238,16 @@ component StoryOverlay inherits Rectangle {
         }
         HorizontalLayout {
             spacing: Theme.sp-8;
-            PillButton { text: "Kapat"; clicked => { StatisticsState.slide = -1; } }
+            PillButton { text: @tr("Kapat"); clicked => { StatisticsState.slide = -1; } }
             Rectangle { horizontal-stretch: 1; }
             if !root.last && Motion.level > 0: PillButton {
-                text: StatisticsState.paused ? "Sürdür" : "Duraklat";
+                text: StatisticsState.paused ? @tr("Sürdür") : @tr("Duraklat");
                 clicked => { StatisticsState.paused = !StatisticsState.paused; }
             }
-            if !root.last: PillButton { primary: true; text: "İleri"; clicked => { root.advance(); } }
+            if !root.last: PillButton { primary: true; text: @tr("İleri"); clicked => { root.advance(); } }
             if root.last: PillButton {
                 primary: true;
-                text: "PNG olarak kaydet";
+                text: @tr("PNG olarak kaydet");
                 clicked => {
                     // Giriş sürerken kaydedilen kart yarım kalmasın: önce tam hâle gelir.
                     root.enter = 1;
@@ -271,14 +271,14 @@ export component StatisticsPage inherits Rectangle {
         HorizontalLayout {
             spacing: Theme.sp-12;
             Text {
-                text: "İstatistikler";
+                text: @tr("İstatistikler");
                 color: Theme.text;
                 font-size: Theme.fs-28;
                 font-weight: 700;
                 horizontal-stretch: 1;
             }
             PillButton {
-                text: "Yılın özeti (Wrapped)";
+                text: @tr("Yılın özeti (Wrapped)");
                 clicked => { StatisticsState.open-story(); }
             }
         }
@@ -286,12 +286,12 @@ export component StatisticsPage inherits Rectangle {
             spacing: Theme.sp-8;
             alignment: start;
             PillButton {
-                text: "Genel bakış";
+                text: @tr("Genel bakış");
                 primary: !StatisticsState.history-tab;
                 clicked => { StatisticsState.tab-selected(false); }
             }
             PillButton {
-                text: "Dinleme geçmişi";
+                text: @tr("Dinleme geçmişi");
                 primary: StatisticsState.history-tab;
                 clicked => { StatisticsState.tab-selected(true); }
             }
@@ -299,7 +299,7 @@ export component StatisticsPage inherits Rectangle {
         if !StatisticsState.history-tab: HorizontalLayout {
             spacing: Theme.sp-8;
             alignment: start;
-            for label[i] in ["Bu hafta", "Bu ay", "Bu yıl", "Tüm zamanlar"]: PillButton {
+            for label[i] in [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")]: PillButton {
                 text: label;
                 primary: StatisticsState.range == i;
                 clicked => { StatisticsState.range-selected(i); }
@@ -319,13 +319,13 @@ export component StatisticsPage inherits Rectangle {
                 padding-bottom: Theme.sp-24;
                 HorizontalLayout {
                     spacing: Theme.sp-8;
-                    Metric { label: "Dinlenen dakika"; amount: StatisticsState.minutes; }
-                    Metric { label: "Güncel seri"; amount: StatisticsState.streak; }
-                    Metric { label: "En uzun seri"; amount: StatisticsState.longest; }
+                    Metric { label: @tr("Dinlenen dakika"); amount: StatisticsState.minutes; }
+                    Metric { label: @tr("Güncel seri"); amount: StatisticsState.streak; }
+                    Metric { label: @tr("En uzun seri"); amount: StatisticsState.longest; }
                 }
                 VerticalLayout {
                     spacing: Theme.sp-8;
-                    Text { text: "Dinleme saatleri"; color: Theme.text; font-size: Theme.fs-20; font-weight: 650; }
+                    Text { text: @tr("Dinleme saatleri"); color: Theme.text; font-size: Theme.fs-20; font-weight: 650; }
                     Text { text: StatisticsState.peak; color: Theme.text-2; font-size: Theme.fs-13; }
                     HorizontalLayout {
                         height: 78px;
@@ -349,9 +349,9 @@ export component StatisticsPage inherits Rectangle {
                         }
                     }
                 }
-                Ranking { label: "En çok dinlenen şarkılar"; rows: StatisticsState.songs; }
-                Ranking { label: "En çok dinlenen sanatçılar"; rows: StatisticsState.artists; }
-                Ranking { label: "En çok dinlenen albümler"; rows: StatisticsState.albums; }
+                Ranking { label: @tr("En çok dinlenen şarkılar"); rows: StatisticsState.songs; }
+                Ranking { label: @tr("En çok dinlenen sanatçılar"); rows: StatisticsState.artists; }
+                Ranking { label: @tr("En çok dinlenen albümler"); rows: StatisticsState.albums; }
             }
         }
         if StatisticsState.history-tab: AutoScrollView {
@@ -374,13 +374,13 @@ export component StatisticsPage inherits Rectangle {
                         spacing: Theme.sp-8;
                         Text { text: entry.time; font-size: Theme.fs-12; color: Theme.text-2; vertical-alignment: center; width: 40px; }
                         CoverLine { entry: entry.track; horizontal-stretch: 1; }
-                        PillButton { text: "Çal"; clicked => { StatisticsState.play-history(entry.id); } }
-                        PillButton { text: "Kaldır"; clicked => { StatisticsState.remove-history(entry.id); } }
+                        PillButton { text: @tr("Çal"); clicked => { StatisticsState.play-history(entry.id); } }
+                        PillButton { text: @tr("Kaldır"); clicked => { StatisticsState.remove-history(entry.id); } }
                     }
                 }
                 if StatisticsState.history-more: PillButton {
                     enabled: !StatisticsState.busy;
-                    text: "Daha fazla göster";
+                    text: @tr("Daha fazla göster");
                     clicked => { StatisticsState.more-history(); }
                 }
             }

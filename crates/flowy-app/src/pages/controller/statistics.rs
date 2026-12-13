@@ -53,7 +53,9 @@ pub(super) fn install(ui: &AppWindow) {
                     p.home_loaded = None;
                     p.invalidate_home_taste();
                     p.statistics.plays.retain(|row| row.0 != id);
-                    toast("Geçmişten kaldırıldı; dinleme istatistikleri değişmez");
+                    toast(crate::i18n::t(
+                        "Geçmişten kaldırıldı; dinleme istatistikleri değişmez",
+                    ));
                     if p.route.0 != Page::Statistics {
                         return;
                     }
@@ -63,7 +65,7 @@ pub(super) fn install(ui: &AppWindow) {
                 }),
                 Err(err) => {
                     warn(format!("dinleme kaydı kaldırılamadı: {err:#}"));
-                    toast("Dinleme kaydı kaldırılamadı");
+                    toast(crate::i18n::t("Dinleme kaydı kaldırılamadı"));
                 }
             });
         })
@@ -82,7 +84,7 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<StatisticsState>();
         s.set_slide(-1);
-        s.set_message("Yükleniyor…".into());
+        s.set_message(crate::i18n::t("Yükleniyor…").into());
         if s.get_history_tab() {
             self.load_history(false);
             return;
@@ -118,7 +120,7 @@ impl PagesCtl {
                     Err(err) => {
                         warn(format!("istatistikler okunamadı: {err:#}"));
                         ui.global::<StatisticsState>()
-                            .set_message("İstatistikler okunamadı.".into());
+                            .set_message(crate::i18n::t("İstatistikler okunamadı.").into());
                     }
                 }
             });
@@ -139,16 +141,16 @@ impl PagesCtl {
     ) {
         let s = ui.global::<StatisticsState>();
         s.set_minutes(stats.total_minutes.to_string().into());
-        s.set_streak(format!("{} gün", stats.current_streak_days).into());
+        s.set_streak(crate::i18n::tn("{n} gün", stats.current_streak_days as usize).into());
         s.set_longest(
-            format!(
-                "{} gün",
-                stats.longest_streak.as_ref().map_or(0, |r| r.days)
+            crate::i18n::tn(
+                "{n} gün",
+                stats.longest_streak.as_ref().map_or(0, |r| r.days) as usize,
             )
             .into(),
         );
         s.set_message(if stats.total_events == 0 {
-            "Bu aralıkta dinleme kaydı yok.".into()
+            crate::i18n::t("Bu aralıkta dinleme kaydı yok.").into()
         } else {
             "".into()
         });
@@ -166,14 +168,16 @@ impl PagesCtl {
                 .map(|&n| n as f32 / peak.max(1) as f32)
                 .collect(),
         ));
-        s.set_peak(
-            hours
-                .iter()
-                .position(|&n| n == peak && n != 0)
-                .map_or_else(SharedString::new, |i| {
-                    format!("En yoğun saat {:02}:00 · {} dk", i, peak).into()
-                }),
-        );
+        s.set_peak(hours.iter().position(|&n| n == peak && n != 0).map_or_else(
+            SharedString::new,
+            |i| {
+                crate::i18n::tf(
+                    "En yoğun saat {h}:00 · {n} dk",
+                    &[("h", &format!("{i:02}")), ("n", &peak)],
+                )
+                .into()
+            },
+        ));
 
         let mut songs = HashMap::new();
         let mut albums = HashMap::new();
@@ -201,7 +205,7 @@ impl PagesCtl {
         }
         let row = |title: &str, plays, art: Option<&SharedString>| StatisticRow {
             title: super::super::ui_text(title),
-            subtitle: format!("{plays} dinleme").into(),
+            subtitle: crate::i18n::tn("{n} dinleme", plays as usize).into(),
             art_url: art.cloned().unwrap_or_default(),
             art: Image::default(),
         };
@@ -280,7 +284,7 @@ impl PagesCtl {
                     }
                     Err(err) => {
                         warn(format!("dinleme geçmişi okunamadı: {err:#}"));
-                        s.set_message("Dinleme geçmişi okunamadı.".into());
+                        s.set_message(crate::i18n::t("Dinleme geçmişi okunamadı.").into());
                     }
                 }
             });
@@ -325,7 +329,7 @@ impl PagesCtl {
             })
             .collect::<Vec<_>>();
         s.set_message(if rows.is_empty() {
-            "Dinleme geçmişi boş.".into()
+            crate::i18n::t("Dinleme geçmişi boş.").into()
         } else {
             "".into()
         });
@@ -360,7 +364,7 @@ impl PagesCtl {
                     }
                     Err(err) => {
                         warn(format!("yılın özeti hazırlanamadı: {err:#}"));
-                        toast("Yılın özeti hazırlanamadı");
+                        toast(crate::i18n::t("Yılın özeti hazırlanamadı"));
                     }
                 }
             });
@@ -378,14 +382,14 @@ fn year_slides(y: YearSummary) -> Vec<StorySlide> {
             count_label: count.map_or("", |(_, label)| label).into(),
         };
     let mut slides = vec![slide(
-        "Yılın özeti",
-        format!("{} senin ritminle", y.year),
-        format!("{} gün dinledin", y.days_listened),
-        Some((y.stats.total_minutes, "dakika")),
+        crate::i18n::t("Yılın özeti"),
+        crate::i18n::tf("{year} senin ritminle", &[("year", &y.year)]),
+        crate::i18n::tn("{n} gün dinledin", y.days_listened as usize),
+        Some((y.stats.total_minutes, crate::i18n::t("dakika"))),
     )];
     if let Some(song) = y.stats.top_tracks.first() {
         slides.push(slide(
-            "En çok dinlediğin şarkı",
+            crate::i18n::t("En çok dinlediğin şarkı"),
             song.title.clone(),
             song.artists.join(", "),
             None,
@@ -393,31 +397,36 @@ fn year_slides(y: YearSummary) -> Vec<StorySlide> {
     }
     if let Some(artist) = y.stats.top_artists.first() {
         slides.push(slide(
-            "En çok dinlediğin sanatçı",
+            crate::i18n::t("En çok dinlediğin sanatçı"),
             artist.name.clone(),
             String::new(),
-            Some((artist.plays, "dinleme")),
+            Some((artist.plays, crate::i18n::t("dinleme"))),
         ));
     }
     if let Some(label) = &y.primary_label {
         slides.push(slide(
-            "Dinleyici profilin",
+            crate::i18n::t("Dinleyici profilin"),
             label.title.clone(),
             label.description.clone(),
             None,
         ));
     }
     slides.push(slide(
-        "Flowy · Yılın özeti",
+        crate::i18n::t("Flowy · Yılın özeti"),
         y.year.to_string(),
         match (y.stats.top_artists.first(), y.stats.top_tracks.first()) {
-            (Some(a), Some(t)) => format!(
-                "{} · {}\n{} farklı sanatçı · {} farklı şarkı",
-                a.name, t.title, y.stats.distinct_artists, y.stats.distinct_tracks
+            (Some(a), Some(t)) => crate::i18n::tf(
+                "{artist} · {track}\n{artists} farklı sanatçı · {tracks} farklı şarkı",
+                &[
+                    ("artist", &a.name),
+                    ("track", &t.title),
+                    ("artists", &y.stats.distinct_artists),
+                    ("tracks", &y.stats.distinct_tracks),
+                ],
             ),
-            _ => "Bu yıl için henüz yeterli dinleme kaydı yok.".into(),
+            _ => crate::i18n::t("Bu yıl için henüz yeterli dinleme kaydı yok.").into(),
         },
-        Some((y.stats.total_minutes, "dakika")),
+        Some((y.stats.total_minutes, crate::i18n::t("dakika"))),
     ));
     slides
 }
@@ -459,7 +468,7 @@ pub(super) fn strip_art(ui: &AppWindow) {
 fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {
     let window = ui.window();
     let Ok(pixels) = window.take_snapshot() else {
-        toast("Özet kartı görüntülenemedi");
+        toast(crate::i18n::t("Özet kartı görüntülenemedi"));
         return;
     };
     let scale = window.scale_factor();
@@ -470,7 +479,7 @@ fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {
         || x.saturating_add(w) > pixels.width()
         || y.saturating_add(h) > pixels.height()
     {
-        toast("Özet kartı görüntülenemedi");
+        toast(crate::i18n::t("Özet kartı görüntülenemedi"));
         return;
     }
     let mut card = image::RgbaImage::new(w, h);
@@ -486,11 +495,11 @@ fn save_story(ui: &AppWindow, x: f32, y: f32, w: f32, h: f32) {
     if !crate::window::save_png(window, move |path| {
         let Some(path) = path else { return };
         if card.save_with_format(path, image::ImageFormat::Png).is_ok() {
-            toast("Özet kartı kaydedildi");
+            toast(crate::i18n::t("Özet kartı kaydedildi"));
         } else {
-            toast("Özet kartı kaydedilemedi");
+            toast(crate::i18n::t("Özet kartı kaydedilemedi"));
         }
     }) {
-        toast("Kaydetme penceresi açılamadı");
+        toast(crate::i18n::t("Kaydetme penceresi açılamadı"));
     }
 }

@@ -737,6 +737,12 @@ fn coklu_dil_bas_siz() {
                 &format!("{tag}-settings"),
             );
         }
+        if tag == "en" {
+            page(&ui, Page::Statistics, "");
+            if let Some(dir) = &output {
+                shoot(&window, std::path::Path::new(dir), "en-statistics");
+            }
+        }
     }
     i18n::select("tr").expect("kaynak dili");
 }

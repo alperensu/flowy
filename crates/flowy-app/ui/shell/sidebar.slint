@@ -403,7 +403,7 @@ export component Sidebar inherits GlassPanel {
 
         NavItem {
             icon: @image-url("../icons/history.svg");
-            label: "İstatistikler";
+            label: @tr("İstatistikler");
             compact: root.compact;
             active: AppState.page == Page.statistics;
             clicked => { AppState.navigate(Page.statistics, ""); }
