@@ -1522,7 +1522,9 @@ impl Controller {
     }
 
     fn smart_fetch(&mut self) {
-        // Pool tracks that cannot be placed (same artist too close) do not count as supply.
+        // Pool tracks that cannot be placed now (or repeat an artist) must not hold the pool's
+        // room: they are dropped before the supply and size checks below.
+        self.queue.retain_placeable(&mut self.rec_pool);
         if self.queue.placeable_count(&self.rec_pool) >= POOL_LOW
             || self.rec_pool.len() >= POOL_MAX
             || self.rec_inflight
@@ -1619,14 +1621,15 @@ impl Controller {
             &hidden,
             room,
         );
-        let got = !fresh.is_empty();
         self.rec_pool.extend(fresh);
-        if self.place_pooled() {
+        let placed = self.place_pooled();
+        if placed {
             self.queue_mutated();
         }
-        // Nothing new and nothing placeable waiting: a quiet fallback to plain shuffle (a hint)
-        // and a pause before the next radio request.
-        self.rec_failed = !got && self.queue.placeable_count(&self.rec_pool) == 0;
+        // Nothing placed and nothing placeable waiting (empty, or only blocked-artist tracks,
+        // which would come back unchanged): a quiet fallback to plain shuffle (a hint) and a
+        // pause before the next radio request.
+        self.rec_failed = !placed && self.queue.placeable_count(&self.rec_pool) == 0;
         self.rec_retry_at = self.rec_failed.then(|| Instant::now() + SMART_RETRY);
         self.sync_smart_status();
         self.emit_now_playing();

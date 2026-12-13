@@ -298,7 +298,12 @@ fn strip_version_tags(s: &str) -> String {
 }
 
 fn is_version_tag(inner: &str) -> bool {
-    let lowered = inner.to_lowercase();
+    // Combining marks go first: "RESMİ" lowercases to "resmi" plus a dot that would split words.
+    let lowered: String = inner
+        .to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect();
     let mut words = lowered
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -756,6 +761,8 @@ mod tests {
         assert_eq!(title_key(&titled("Song (Official Video)", "Band")), plain);
         assert_eq!(title_key(&titled("Song [Lyrics]", "Band")), plain);
         assert_eq!(title_key(&titled("Song (Resmi Klip)", "Band")), plain);
+        assert_eq!(title_key(&titled("Song (RESMİ KLİP)", "Band")), plain);
+        assert_eq!(title_key(&titled("Song (RESMİ VİDEO)", "Band")), plain);
         assert_eq!(title_key(&titled("song (Official Audio)", "BAND")), plain);
     }
 

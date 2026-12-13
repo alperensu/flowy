@@ -412,7 +412,7 @@ fn pooled_tracks_of_one_artist_count_once_and_unplaceable_ones_can_be_dropped() 
     assert_eq!(q.placeable_count(&pool), 1);
     q.retain_placeable(&mut pool);
     let left: Vec<&str> = pool.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(left, ["c1", "c2"]);
+    assert_eq!(left, ["c1"]);
     assert_eq!(q.placeable_count(&pool), 1);
 }
 

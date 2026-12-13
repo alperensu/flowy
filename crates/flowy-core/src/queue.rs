@@ -760,14 +760,26 @@ impl Queue {
         count
     }
 
-    /// Drops the pool tracks that cannot be placed now, so that they do not use up the pool's
-    /// room. Dropped ones are fetched again later if they are still wanted.
+    /// Keeps only the pool tracks that can be placed now, at most one per artist (the first
+    /// one wins). The others do not use up the pool's room; dropped ones are fetched again
+    /// later if they are still wanted.
     pub fn retain_placeable(&self, pool: &mut VecDeque<Track>) {
         if !self.smart_active() {
             return;
         }
         let blocked = self.blocked_artists();
-        pool.retain(|track| artist_keys(track).all(|a| !blocked.contains(&a)));
+        let mut taken: HashSet<String> = HashSet::new();
+        pool.retain(|track| {
+            let artists: Vec<String> = artist_keys(track).collect();
+            if artists
+                .iter()
+                .any(|a| blocked.contains(a) || taken.contains(a))
+            {
+                return false;
+            }
+            taken.extend(artists);
+            true
+        });
     }
 
     /// Recommendations still waiting in the upcoming list.
