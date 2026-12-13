@@ -1780,7 +1780,14 @@ impl Controller {
             &playlist,
             &batches,
             asked,
-            &[&context, &blocked, &recent, &self.rec_seen, &pooled, &self.blocked_tracks],
+            &[
+                &context,
+                &blocked,
+                &recent,
+                &self.rec_seen,
+                &pooled,
+                &self.blocked_tracks,
+            ],
             &hidden,
             room,
         );
