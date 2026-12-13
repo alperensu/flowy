@@ -22,7 +22,6 @@ use super::{DRIFT_MS, MAX_POSITION, display_name, valid_session};
 
 /// Discord gizli sırrının (join secret) en çok karakter sayısı.
 pub(super) const JETON_AZAMI: usize = 128;
-const JETON_SURUMU: &str = "s1";
 /// Ev sahibinin "ping" aralığı; sunucu bunu otomatik "pong" ile yanıtlar (faturalanmaz, uyandırmaz).
 const PING_ARALIK: Duration = Duration::from_secs(30);
 /// Çerçeve gelmeden geçebilecek en uzun süre; ardından yeniden bağlanılır.
@@ -40,9 +39,10 @@ pub(super) fn canli_adres(oturum: &str) -> String {
     )
 }
 
-/// Sunucusuz anlık görüntü: Discord gizli sırrında taşınır. Biçim (ASCII, ayrıştırıcı katı):
-/// `s1.<oturum 32 hex>.<konuk 32 hex>.<video 11>.<konum ms>.<zaman unix ms>.<0|1>.<ad>`.
-/// Ad son alandır, sığmazsa kısaltılır; diğer alanlara dokunulmaz.
+/// Sunucusuz anlık görüntü: Discord gizli sırrında taşınır (en çok 128 karakter). Biçim (ASCII, katı):
+/// `s2.<oturum b36>.<konuk b36>.<video 11>.<konum ms>.<zaman unix ms>.<0|1>.<kaynak>.<tohum b36>.<dizin>.<ad>`.
+/// Oturum ve konuk kimlikleri 128 bitlik değerin base-36 karşılığıdır (en çok 25 karakter). Kaynak, tohum ve
+/// dizin isteğe bağlıdır (boşsa alan boş kalır). Ad son alandır; sığmazsa önce atılır, sonra jeton reddedilir.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Jeton {
     pub oturum: String,
@@ -51,9 +51,44 @@ pub(super) struct Jeton {
     pub konum: u64,
     pub zaman: u64,
     pub caliyor: bool,
+    pub kaynak: Option<String>,
+    pub tohum: Option<u64>,
+    pub dizin: Option<u32>,
     pub ad: String,
 }
 
+const KAYNAK_AZAMI: usize = 40;
+const BASAMAK: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+fn b36_yaz(mut n: u128) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let mut bayt = Vec::new();
+    while n > 0 {
+        bayt.push(BASAMAK[(n % 36) as usize]);
+        n /= 36;
+    }
+    bayt.reverse();
+    String::from_utf8(bayt).unwrap_or_default()
+}
+
+fn b36_oku(metin: &str) -> Option<u128> {
+    if metin.is_empty() || !metin.bytes().all(|b| BASAMAK.contains(&b)) {
+        return None;
+    }
+    u128::from_str_radix(metin, 36).ok()
+}
+
+fn kaynak_gecerli(kaynak: &str) -> bool {
+    !kaynak.is_empty()
+        && kaynak.len() <= KAYNAK_AZAMI
+        && kaynak
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Sığdırma sırası: önce ad, sonra kaynak+tohum+dizin birlikte atılır (kimlikler asla kısaltılmaz).
 pub(super) fn jeton_yaz(jeton: &Jeton) -> Option<String> {
     if !valid_session(&jeton.oturum)
         || !valid_session(&jeton.konuk)
@@ -64,35 +99,63 @@ pub(super) fn jeton_yaz(jeton: &Jeton) -> Option<String> {
     if jeton.konum > MAX_POSITION || jeton.zaman == 0 {
         return None;
     }
-    let baslik = format!(
-        "{JETON_SURUMU}.{}.{}.{}.{}.{}.{}.",
-        jeton.oturum,
-        jeton.konuk,
-        jeton.video,
-        jeton.konum,
-        jeton.zaman,
-        u8::from(jeton.caliyor),
-    );
-    let mut ad = display_name(&jeton.ad);
-    while baslik.len() + ad.len() > JETON_AZAMI {
-        ad.pop();
-    }
-    let metin = format!("{baslik}{ad}");
-    (metin.len() <= JETON_AZAMI).then_some(metin)
+    let oturum = b36_yaz(u128::from_str_radix(&jeton.oturum, 16).ok()?);
+    let konuk = b36_yaz(u128::from_str_radix(&jeton.konuk, 16).ok()?);
+    let kaynak = match &jeton.kaynak {
+        Some(k) if !kaynak_gecerli(k) => return None,
+        Some(k) => k.clone(),
+        None => String::new(),
+    };
+    let tohum = jeton
+        .tohum
+        .map(|t| b36_yaz(u128::from(t)))
+        .unwrap_or_default();
+    let dizin = jeton.dizin.map(|d| d.to_string()).unwrap_or_default();
+    let ad = display_name(&jeton.ad);
+    let kur = |kaynak: &str, tohum: &str, dizin: &str, ad: &str| {
+        let baslik = format!(
+            "s2.{oturum}.{konuk}.{}.{}.{}.{}.{kaynak}.{tohum}.{dizin}.",
+            jeton.video,
+            jeton.konum,
+            jeton.zaman,
+            u8::from(jeton.caliyor),
+        );
+        let metin = format!("{baslik}{ad}");
+        (metin.len() <= JETON_AZAMI).then_some(metin)
+    };
+    kur(&kaynak, &tohum, &dizin, &ad)
+        .or_else(|| kur(&kaynak, &tohum, &dizin, ""))
+        .or_else(|| kur("", "", "", &ad))
+        .or_else(|| kur("", "", "", ""))
 }
 
 pub(super) fn jeton_oku(metin: &str) -> Option<Jeton> {
     if metin.len() > JETON_AZAMI {
         return None;
     }
-    let parcalar: Vec<&str> = metin.splitn(8, '.').collect();
-    let [surum, oturum, konuk, video, konum, zaman, caliyor, ad] = parcalar.as_slice() else {
+    let parcalar: Vec<&str> = metin.splitn(11, '.').collect();
+    let [
+        surum,
+        oturum,
+        konuk,
+        video,
+        konum,
+        zaman,
+        caliyor,
+        kaynak,
+        tohum,
+        dizin,
+        ad,
+    ] = parcalar.as_slice()
+    else {
         return None;
     };
-    if *surum != JETON_SURUMU || !valid_session(oturum) || !valid_session(konuk) {
+    if *surum != "s2" || !flowy_core::is_video_id(video) {
         return None;
     }
-    if !flowy_core::is_video_id(video) {
+    let oturum = format!("{:032x}", b36_oku(oturum)?);
+    let konuk = format!("{:032x}", b36_oku(konuk)?);
+    if !valid_session(&oturum) || !valid_session(&konuk) {
         return None;
     }
     let konum: u64 = konum.parse().ok()?;
@@ -105,13 +168,34 @@ pub(super) fn jeton_oku(metin: &str) -> Option<Jeton> {
         "1" => true,
         _ => return None,
     };
+    let kaynak = if kaynak.is_empty() {
+        None
+    } else if kaynak_gecerli(kaynak) {
+        Some((*kaynak).to_owned())
+    } else {
+        return None;
+    };
+    let tohum = if tohum.is_empty() {
+        None
+    } else {
+        Some(u64::try_from(b36_oku(tohum)?).ok()?)
+    };
+    let dizin = if dizin.is_empty() {
+        None
+    } else {
+        let d: u32 = dizin.parse().ok()?;
+        (dizin.len() == d.to_string().len()).then_some(d)
+    };
     Some(Jeton {
-        oturum: (*oturum).into(),
-        konuk: (*konuk).into(),
+        oturum,
+        konuk,
         video: (*video).into(),
         konum,
         zaman,
         caliyor,
+        kaynak,
+        tohum,
+        dizin,
         ad: display_name(ad),
     })
 }
@@ -343,15 +427,59 @@ mod tests {
             konum: 83_000_000,
             zaman: 1_800_000_000_000,
             caliyor: true,
+            kaynak: None,
+            tohum: None,
+            dizin: None,
             ad: ad.into(),
         }
     }
 
     #[test]
-    fn jeton_gidis_donus_ve_128_karakter_sinirı() {
+    fn jeton_gidis_donus_kimlikleri_base36_ile_kisaltir() {
         let metin = jeton_yaz(&jeton("Ayşe")).expect("yazılmalı");
         assert!(metin.len() <= JETON_AZAMI);
+        assert!(metin.starts_with("s2."));
         assert_eq!(jeton_oku(&metin), Some(jeton("Ayşe")));
+    }
+
+    #[test]
+    fn kaynak_tohum_ve_dizin_tasinir() {
+        let mut j = jeton("Ali");
+        j.kaynak = Some("PLabc_DEF-123".into());
+        j.tohum = Some(u64::MAX);
+        j.dizin = Some(42);
+        let metin = jeton_yaz(&j).expect("yazılmalı");
+        assert!(metin.len() <= JETON_AZAMI);
+        assert_eq!(jeton_oku(&metin), Some(j));
+    }
+
+    #[test]
+    fn en_uzun_kimliklerle_bile_sigar_ve_eniyi_alanlar_birakilir() {
+        let mut j = jeton(&"Ç".repeat(100));
+        j.oturum = "f".repeat(32);
+        j.konuk = "f".repeat(32);
+        j.kaynak = Some("k".repeat(KAYNAK_AZAMI));
+        j.tohum = Some(u64::MAX);
+        j.dizin = Some(9999);
+        j.konum = MAX_POSITION;
+        j.zaman = 1_800_000_000_000;
+        let metin = jeton_yaz(&j).expect("kimlikler ve konum sığmalı");
+        assert!(metin.len() <= JETON_AZAMI);
+        let geri = jeton_oku(&metin).expect("okunmalı");
+        assert_eq!(geri.oturum, j.oturum);
+        assert_eq!(geri.konuk, j.konuk);
+        assert_eq!(geri.konum, j.konum);
+        assert!(geri.ad.is_empty(), "ad ilk atılan alandır");
+        // Kaynak+tohum+dizin birlikte ya tam kalır ya tamamen atılır; asla kısaltılmaz.
+        match (&geri.kaynak, &geri.tohum, &geri.dizin) {
+            (Some(k), Some(t), Some(d)) => {
+                assert_eq!(k, &j.kaynak.clone().unwrap());
+                assert_eq!(*t, u64::MAX);
+                assert_eq!(*d, 9999);
+            }
+            (None, None, None) => {}
+            other => panic!("kaynak alanları yarım kaldı: {other:?}"),
+        }
     }
 
     #[test]
@@ -367,13 +495,23 @@ mod tests {
     }
 
     #[test]
+    fn gecersiz_kaynak_jetonu_reddeder() {
+        let mut j = jeton("");
+        j.kaynak = Some("boşluk var".into());
+        assert!(jeton_yaz(&j).is_none());
+        let mut j = jeton("");
+        j.kaynak = Some("x".repeat(KAYNAK_AZAMI + 1));
+        assert!(jeton_yaz(&j).is_none());
+    }
+
+    #[test]
     fn ayristirici_katidir() {
-        assert!(jeton_oku("s2.x").is_none());
+        assert!(jeton_oku("s1.x").is_none());
         let iyi = jeton_yaz(&jeton("")).unwrap();
-        assert!(jeton_oku(&iyi.replacen("s1.", "s9.", 1)).is_none());
-        assert!(jeton_oku(&iyi.replacen(OTURUM, "zz", 1)).is_none());
-        assert!(jeton_oku(&iyi.replacen(VIDEO, "kisa", 1)).is_none());
+        assert!(jeton_oku(&iyi.replacen("s2.", "s9.", 1)).is_none());
         assert!(jeton_oku(&iyi.replacen(".1.", ".2.", 1)).is_none());
+        assert!(jeton_oku(&iyi.replacen(VIDEO, "kisa", 1)).is_none());
+        assert!(jeton_oku(&iyi.replacen("s2.", "s2.ZZ-", 1)).is_none());
         assert!(jeton_oku(&format!("{iyi}{}", "x".repeat(200))).is_none());
     }
 
