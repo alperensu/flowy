@@ -12,7 +12,7 @@ pub const ARTIST_TOP: usize = 10;
 /// Detay sayfası başlığı ve içeriği.
 #[derive(Debug, Clone, Default)]
 pub struct DetailVm {
-    /// t("Albüm"), "Single", t("Sanatçı"), t("Çalma listesi")
+    /// "Albüm", "Single", "Sanatçı", "Çalma listesi"
     pub eyebrow: String,
     pub title: String,
     pub subtitle: String,
@@ -178,7 +178,7 @@ pub fn album_vm(a: &Album) -> DetailVm {
     let s = &a.summary;
     DetailVm {
         eyebrow: if a.tracks.len() <= 3 {
-            "Single".into()
+            t("Single").into()
         } else {
             t("Albüm").into()
         },
@@ -311,10 +311,10 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
             });
         }
     };
-    push(t("Albümler"), a.albums.iter().map(album_card).collect());
-    push(t("Single'lar"), a.singles.iter().map(album_card).collect());
+    push("Albümler", a.albums.iter().map(album_card).collect());
+    push("Single'lar", a.singles.iter().map(album_card).collect());
     push(
-        t("Benzer sanatçılar"),
+        "Benzer sanatçılar",
         a.related.iter().map(artist_card).collect(),
     );
     DetailVm {

@@ -693,12 +693,23 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     ENTRIES
         .iter()
         .filter(|e| {
-            let hay = fold(&format!(
-                "{} {} {}",
-                t(e.label),
-                e.keywords,
-                t(CATEGORIES[e.category])
-            ));
+            let kw = t(e.keywords);
+            let hay = if kw == e.keywords {
+                fold(&format!(
+                    "{} {} {}",
+                    t(e.label),
+                    e.keywords,
+                    t(CATEGORIES[e.category])
+                ))
+            } else {
+                fold(&format!(
+                    "{} {} {} {}",
+                    t(e.label),
+                    kw,
+                    e.keywords,
+                    t(CATEGORIES[e.category])
+                ))
+            };
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .collect()

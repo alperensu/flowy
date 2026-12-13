@@ -213,7 +213,7 @@ msgstr "Album • {artist}"
 msgid "Albüme git"
 msgstr "Go to album"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
 msgid "Albümler"
 msgstr "Albums"
 
@@ -403,7 +403,9 @@ msgstr "Connected"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Bağlandı ({n} dinleme sırada)"
-msgstr "Connected ({n} pending)"
+msgid_plural "Bağlandı ({n} dinleme sırada)"
+msgstr[0] "Connected ({n} listen queued)"
+msgstr[1] "Connected ({n} listens queued)"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Bağlandı; şarkı çalınca Discord'da görünecek"
@@ -477,7 +479,7 @@ msgstr "Your token is kept in this computer’s secure storage."
 msgid "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"
 msgstr "Memory: ~{idle} MB idle, ~{playing} MB during playback"
 
-#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/src/pages/home.rs
 msgid "Benzer sanatçılar"
 msgstr "Similar artists"
 
@@ -1941,7 +1943,9 @@ msgstr "Retrieved the first {n} songs, out of {total}."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Listenin ilk {n} şarkısı alındı."
-msgstr "Retrieved the first {n} songs in the playlist."
+msgid_plural "Listenin ilk {n} şarkısı alındı."
+msgstr[0] "{n} song of the list was fetched."
+msgstr[1] "{n} songs of the list were fetched."
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır."
@@ -2445,7 +2449,7 @@ msgstr "No artists found for your selection. Check your internet connection and 
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 msgstr "Selections are added to “{0}”. Existing songs are skipped."
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sil"
 msgstr "Delete"
 
@@ -2458,8 +2462,8 @@ msgid "Silinecek indirme yok"
 msgstr "No downloads to delete"
 
 #: crates/flowy-app/src/pages/detail.rs
-msgid "Single'lar"
-msgstr "Singles"
+msgid "Single"
+msgstr "Single"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sistem dili (otomatik)"
@@ -3215,7 +3219,9 @@ msgstr[1] "Added {n} songs."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır."
-msgstr "Added {n}. Spotify links provide up to 100 songs. Copy the rest from Spotify to add them to this playlist. Existing songs are skipped."
+msgid_plural "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır."
+msgstr[0] "{n} song added. The Spotify link provides at most 100 songs; the rest of the list could not be added. If you copy the remaining songs from Spotify, they will be added to the same list and songs already there will be skipped."
+msgstr[1] "{n} songs added. The Spotify link provides at most 100 songs; the rest of the list could not be added. If you copy the remaining songs from Spotify, they will be added to the same list and songs already there will be skipped."
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı eklenecek · karar vermediğin {u} şarkı eklenmeyecek."

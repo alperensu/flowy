@@ -611,7 +611,7 @@ impl PagesCtl {
             t("Bütün indirilen şarkılar ve koleksiyonlar bu bilgisayardan silinir. Kütüphanen ve listelerin silinmez."),
             false,
             "",
-            "Sil",
+            t("Sil"),
             true,
         );
     }

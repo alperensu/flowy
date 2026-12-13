@@ -211,7 +211,7 @@ msgstr ""
 msgid "Albüme git"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
 msgid "Albümler"
 msgstr ""
 
@@ -401,7 +401,9 @@ msgstr ""
 
 #: crates/flowy-app/src/connections.rs
 msgid "Bağlandı ({n} dinleme sırada)"
-msgstr ""
+msgid_plural "Bağlandı ({n} dinleme sırada)"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/flowy-app/src/connections.rs
 msgid "Bağlandı; şarkı çalınca Discord'da görünecek"
@@ -475,7 +477,7 @@ msgstr ""
 msgid "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"
 msgstr ""
 
-#: crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/src/pages/home.rs
 msgid "Benzer sanatçılar"
 msgstr ""
 
@@ -1939,7 +1941,9 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Listenin ilk {n} şarkısı alındı."
-msgstr ""
+msgid_plural "Listenin ilk {n} şarkısı alındı."
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C → buraya yapıştır."
@@ -2443,7 +2447,7 @@ msgstr ""
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sil"
 msgstr ""
 
@@ -2456,7 +2460,7 @@ msgid "Silinecek indirme yok"
 msgstr ""
 
 #: crates/flowy-app/src/pages/detail.rs
-msgid "Single'lar"
+msgid "Single"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -3213,7 +3217,9 @@ msgstr[1] ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır."
-msgstr ""
+msgid_plural "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır."
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı eklenecek · karar vermediğin {u} şarkı eklenmeyecek."

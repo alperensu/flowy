@@ -661,10 +661,7 @@ impl Review {
                     "Listenin ilk {n} şarkısı alındı (toplam {total}).",
                     &[("n", &self.items.len()), ("total", &total)],
                 ),
-                None => tf(
-                    "Listenin ilk {n} şarkısı alındı.",
-                    &[("n", &self.items.len())],
-                ),
+                None => tn("Listenin ilk {n} şarkısı alındı.", self.items.len()),
             });
         }
         if let Some(s) = &self.stopped {
@@ -1371,9 +1368,9 @@ impl CreatedList {
                 "{added} şarkı eklendi, {skipped} şarkı zaten listede olduğu için atlandı.",
                 &[("added", &r.added), ("skipped", &r.skipped)],
             ),
-            None if self.offer => tf(
+            None if self.offer => tn(
                 "{n} şarkı eklendi. Spotify bağlantısı en fazla 100 şarkı veriyor; listenin kalanı eklenemedi. Kalanları Spotify’dan kopyalarsan aynı listeye eklenir, zaten olanlar atlanır.",
-                &[("n", &self.added)],
+                self.added,
             ),
             None => tn("{n} şarkı eklendi.", self.added),
         };

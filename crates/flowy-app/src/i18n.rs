@@ -1,5 +1,6 @@
 //! Slint ve Rust için uygulamanın arayüz dili.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Catalog = (&'static str, &'static [(&'static str, &'static str)]);
@@ -7,7 +8,8 @@ type Plurals = &'static [(&'static str, &'static [&'static str])];
 include!(concat!(env!("OUT_DIR"), "/i18n_catalogs.rs"));
 
 // Türkçe kaynak dili, arayüzü başlatmayan testler için de varsayılandır.
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE: AtomicUsize = AtomicUsize::new(TR_INDEX);
+static SELECT_LOCK: Mutex<()> = Mutex::new(());
 
 const OPTIONS: [&str; 9] = ["auto", "tr", "en", "es", "de", "pt-BR", "fr", "ru", "ja"];
 
@@ -22,7 +24,7 @@ pub fn option_index(preference: &str) -> i32 {
         .unwrap_or(0) as i32
 }
 
-pub fn map_locale(locale: &str) -> &'static str {
+fn map_known_locale(locale: &str) -> Option<&'static str> {
     match locale
         .split(['-', '_'])
         .next()
@@ -30,29 +32,54 @@ pub fn map_locale(locale: &str) -> &'static str {
         .to_ascii_lowercase()
         .as_str()
     {
-        "tr" => "tr",
-        "es" => "es",
-        "de" => "de",
-        "pt" => "pt-BR",
-        "fr" => "fr",
-        "ru" => "ru",
-        "ja" => "ja",
-        _ => "en",
+        "tr" => Some("tr"),
+        "en" => Some("en"),
+        "es" => Some("es"),
+        "de" => Some("de"),
+        "pt" => Some("pt-BR"),
+        "fr" => Some("fr"),
+        "ru" => Some("ru"),
+        "ja" => Some("ja"),
+        _ => None,
     }
+}
+
+pub fn map_locale(locale: &str) -> &'static str {
+    map_known_locale(locale).unwrap_or("en")
+}
+
+fn select_preferred_locale<I, S>(locales: I) -> &'static str
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    locales
+        .into_iter()
+        .find_map(|locale| map_known_locale(locale.as_ref()))
+        .unwrap_or("en")
+}
+
+#[cfg(any(windows, test))]
+fn decode_double_null_utf16(buffer: &[u16]) -> Vec<String> {
+    buffer
+        .split(|&c| c == 0)
+        .take_while(|entry| !entry.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
 }
 
 pub fn resolve(preference: &str) -> &'static str {
     match OPTIONS[option_index(preference) as usize] {
-        "auto" => map_locale(&windows_ui_locale()),
+        "auto" => select_preferred_locale(windows_ui_locales()),
         tag => tag,
     }
 }
 
 #[cfg(windows)]
-fn windows_ui_locale() -> String {
+fn windows_ui_locales() -> Vec<String> {
     use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
     let (mut count, mut len) = (0, 0);
-    // İlk çağrı UTF-16 tamponunun boyutunu, ikincisi sıralı kullanıcı arayüzü dillerini verir.
+    // İlk çağrı UTF-16 tamponunun boyutunu, ikincisi çift-null sonlandırmalı sıralı dilleri verir.
     unsafe {
         if GetUserPreferredUILanguages(
             MUI_LANGUAGE_NAME,
@@ -60,42 +87,45 @@ fn windows_ui_locale() -> String {
             std::ptr::null_mut(),
             &mut len,
         ) == 0
+            || len == 0
         {
-            return String::new();
+            return Vec::new();
         }
         let mut buffer = vec![0u16; len as usize];
         if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buffer.as_mut_ptr(), &mut len)
             == 0
         {
-            return String::new();
+            return Vec::new();
         }
-        String::from_utf16_lossy(buffer.split(|c| *c == 0).next().unwrap_or_default())
+        let filled = &buffer[..(len as usize).min(buffer.len())];
+        decode_double_null_utf16(filled)
     }
 }
 
 #[cfg(not(windows))]
-fn windows_ui_locale() -> String {
-    String::new()
+fn windows_ui_locales() -> Vec<String> {
+    Vec::new()
 }
 
 /// İlk Slint bileşeni oluşturulduktan sonra ve gösterilmeden önce çağrılır.
 pub fn select(tag: &str) -> Result<(), slint::SelectBundledTranslationError> {
+    let _guard = SELECT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     slint::select_bundled_translation(tag)?;
     let index = CATALOGS
         .iter()
         .position(|catalog| catalog.0 == tag)
-        .unwrap_or(0);
-    ACTIVE.store(index, Ordering::Relaxed);
+        .unwrap_or(TR_INDEX);
+    ACTIVE.store(index, Ordering::Release);
     Ok(())
 }
 
 pub fn active() -> &'static str {
-    CATALOGS[ACTIVE.load(Ordering::Relaxed)].0
+    CATALOGS[ACTIVE.load(Ordering::Acquire)].0
 }
 
 pub fn t(source: &str) -> &str {
-    let index = ACTIVE.load(Ordering::Relaxed);
-    if index == 0 {
+    let index = ACTIVE.load(Ordering::Acquire);
+    if index == TR_INDEX {
         return source;
     }
     let find = |catalog: Catalog| {
@@ -106,12 +136,19 @@ pub fn t(source: &str) -> &str {
             .map(|i| catalog.1[i].1)
     };
     find(CATALOGS[index])
-        .or_else(|| find(CATALOGS[1]))
+        .or_else(|| {
+            (index != EN_INDEX)
+                .then(|| find(CATALOGS[EN_INDEX]))
+                .flatten()
+        })
         .unwrap_or(source)
 }
 
 pub fn tn(source: &str, n: usize) -> String {
-    let index = ACTIVE.load(Ordering::Relaxed);
+    let index = ACTIVE.load(Ordering::Acquire);
+    if index == TR_INDEX {
+        return source.replace("{n}", &n.to_string());
+    }
     let find = |index: usize, form| {
         let entries = PLURALS[index];
         entries
@@ -130,7 +167,11 @@ pub fn tn(source: &str, n: usize) -> String {
         _ => usize::from(n != 1),
     };
     let text = find(index, form)
-        .or_else(|| find(1, usize::from(n != 1)))
+        .or_else(|| {
+            (index != EN_INDEX)
+                .then(|| find(EN_INDEX, usize::from(n != 1)))
+                .flatten()
+        })
         .unwrap_or(source);
     text.replace("{n}", &n.to_string())
 }
@@ -144,6 +185,13 @@ pub fn tf(source: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
         let Some((name, after_close)) = after_open.split_once('}') else {
             break;
         };
+        if let Some(next_open) = name.find('{') {
+            output.push_str(prefix);
+            output.push('{');
+            output.push_str(&after_open[..next_open]);
+            rest = &after_open[next_open..];
+            continue;
+        }
         output.push_str(prefix);
         if let Some((_, value)) = args.iter().find(|(key, _)| *key == name) {
             write!(output, "{value}").expect("String yazılamadı");
@@ -181,5 +229,38 @@ mod tests {
         assert_eq!(option(-1), None);
         assert_eq!(option(9), None);
         assert_eq!(option_index("es-MX"), 0);
+    }
+
+    #[test]
+    fn tercih_edilen_dil_listesi_sirayla_denenir() {
+        assert_eq!(select_preferred_locale(["zh-CN", "ja-JP", "en-US"]), "ja");
+        assert_eq!(select_preferred_locale(["zh-CN", "en-US", "tr-TR"]), "en");
+        assert_eq!(select_preferred_locale(["zh-CN", "ko-KR"]), "en");
+        assert_eq!(select_preferred_locale(Vec::<String>::new()), "en");
+
+        let mut buf: Vec<u16> = "zh-CN\0ja-JP\0en-US\0\0".encode_utf16().collect();
+        buf.extend("tr-TR\0".encode_utf16());
+        assert_eq!(
+            decode_double_null_utf16(&buf),
+            vec!["zh-CN", "ja-JP", "en-US"]
+        );
+        assert!(decode_double_null_utf16(&[0, 0]).is_empty());
+    }
+
+    #[test]
+    fn tf_duz_suslu_parantez_sonrasini_ikame_eder() {
+        assert_eq!(tf("Durum { ek: {x}", &[("x", &42)]), "Durum { ek: 42");
+        assert_eq!(tf("{a} { { {b}", &[("a", &"A"), ("b", &"B")]), "A { { B");
+        assert_eq!(tf("{{x}}", &[("x", &7)]), "{7}");
+        assert_eq!(tf("Açık { parantez", &[("x", &1)]), "Açık { parantez");
+        assert_eq!(
+            tf("{a} {missing}", &[("a", &"{b}"), ("b", &"X")]),
+            "{b} {missing}"
+        );
+    }
+
+    #[test]
+    fn tn_turkcede_katalog_disi_metni_ingilizceye_dusurmez() {
+        assert_eq!(tn("deneme {n} öğe", 3), "deneme 3 öğe");
     }
 }

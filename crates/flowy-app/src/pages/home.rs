@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{media_card, track_card};
 use crate::CardItem;
-use crate::i18n::t;
 
 /// Raf başına en çok bu kadar kart (yatay kaydırma, bellek sınırı).
 pub const SHELF_LIMIT: usize = 20;
@@ -72,7 +71,7 @@ pub fn home_shelves(recent: &[Track], remote: &[HomeShelf]) -> Vec<ShelfVm> {
     let mut out = Vec::new();
     if !recent.is_empty() {
         out.push(ShelfVm {
-            title: t(SHELF_RECENT).into(),
+            title: SHELF_RECENT.into(),
             items: recent.iter().take(SHELF_LIMIT).map(track_card).collect(),
         });
     }
@@ -765,14 +764,14 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
         push(&s.title, s.items.clone());
     }
     push(
-        t(SHELF_NEW),
+        SHELF_NEW,
         rank_new_releases(raw, hidden, show_generic)
             .into_iter()
             .map(MediaItem::Album)
             .collect(),
     );
     push(
-        t(SHELF_RELATED),
+        SHELF_RELATED,
         raw.feed
             .related
             .iter()
@@ -781,7 +780,7 @@ pub fn compose_remote(raw: &HomeRaw, hidden: &ArtistSet, show_generic: bool) -> 
             .collect(),
     );
     push(
-        t(SHELF_MIXES),
+        SHELF_MIXES,
         raw.feed
             .mixes
             .iter()

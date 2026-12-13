@@ -4,7 +4,7 @@
 //! değerler (belirteç, gizli anahtar) hizmetin anahtar deposu yoluyla saklanır, buradan
 //! geri okunmaz ve ekranda gösterilmez. Ağ çağrıları arayüz iş parçacığında yapılmaz.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tn};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -75,9 +75,7 @@ pub fn provider_line(p: &ProviderStatus, is_lastfm: bool, private: bool) -> (i32
         ),
         LinkState::NeedsAuth => (3, t("Oturum reddedildi; yeniden bağlan").into()),
         LinkState::Ready if private => (1, t("Gizli oturumda gönderilmiyor").into()),
-        LinkState::Ready if p.pending > 0 => {
-            (2, tf("Bağlandı ({n} dinleme sırada)", &[("n", &p.pending)]))
-        }
+        LinkState::Ready if p.pending > 0 => (2, tn("Bağlandı ({n} dinleme sırada)", p.pending)),
         LinkState::Ready => (2, t("Bağlandı").into()),
     }
 }

@@ -18,7 +18,7 @@ use flowy_app::images::ImageLoader;
 use flowy_app::meta::Meta;
 use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
 use flowy_app::pages::settings::{
-    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, backdrop_value, load_ui_prefs, shell_prefs,
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs, stored_backdrop,
 };
 use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
@@ -1000,14 +1000,13 @@ fn main() {
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
-    let prefs = load_ui_prefs(&store);
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = flowy_app::i18n::option_index(&language);
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
     } else {
-        Backdrop::parse(backdrop_value(prefs.perf.backdrop))
+        Backdrop::parse(&stored_backdrop(&store))
     };
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
@@ -1043,28 +1042,9 @@ fn main() {
     if let Err(e) = flowy_app::i18n::select(tag) {
         warn(format!("arayüz dili seçilemedi ({tag}): {e}"));
     }
-    let st = ui.global::<flowy_app::SettingsState>();
-    st.set_language(language_index);
-    let language_store = store.clone();
-    let language_ui = ui.as_weak();
-    st.on_set_language(move |index| {
-        let (Some(value), Some(ui)) = (flowy_app::i18n::option(index), language_ui.upgrade())
-        else {
-            return;
-        };
-        let st = ui.global::<flowy_app::SettingsState>();
-        if let Err(e) = language_store.set(keys::LANGUAGE, &value) {
-            warn(format!("dil ayarı kaydedilemedi: {e:#}"));
-            let previous = language_store
-                .get::<String>(keys::LANGUAGE)
-                .unwrap_or_default();
-            st.set_language(flowy_app::i18n::option_index(&previous));
-            with_shell(|shell| shell.show_toast(t("Dil ayarı kaydedilemedi.")));
-            return;
-        }
-        st.set_language(index);
-        st.set_language_restart(flowy_app::i18n::resolve(value) != flowy_app::i18n::active());
-    });
+    let prefs = load_ui_prefs(&store);
+    ui.global::<flowy_app::SettingsState>()
+        .set_language(language_index);
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
 
     let settings = ui.global::<Settings>();
@@ -1089,6 +1069,47 @@ fn main() {
     with_shell(|sh| sh.set_images(loader));
 
     let store_tx = spawn_store_worker(store.clone());
+    let language_tx = store_tx.clone();
+    let language_ui = ui.as_weak();
+    ui.global::<flowy_app::SettingsState>()
+        .on_set_language(move |index| {
+            let (Some(value), Some(ui)) = (flowy_app::i18n::option(index), language_ui.upgrade())
+            else {
+                return;
+            };
+            let st = ui.global::<flowy_app::SettingsState>();
+            let previous_index = st.get_language();
+            let previous_restart = st.get_language_restart();
+            st.set_language(index);
+            st.set_language_restart(flowy_app::i18n::resolve(value) != flowy_app::i18n::active());
+            if language_tx
+                .send(Box::new(move |store: &Store| {
+                    if let Err(e) = store.set(keys::LANGUAGE, &value) {
+                        warn(format!("dil ayarı kaydedilemedi: {e:#}"));
+                        let previous = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
+                        let prev_index = flowy_app::i18n::option_index(&previous);
+                        let prev_restart =
+                            flowy_app::i18n::resolve(&previous) != flowy_app::i18n::active();
+                        post(move |shell| {
+                            if let Some(ui) = sh_ui() {
+                                let st = ui.global::<flowy_app::SettingsState>();
+                                if st.get_language() == index {
+                                    st.set_language(prev_index);
+                                    st.set_language_restart(prev_restart);
+                                }
+                            }
+                            shell.show_toast(t("Dil ayarı kaydedilemedi."));
+                        });
+                    }
+                }))
+                .is_err()
+            {
+                warn("dil ayarı kaydedilemedi: depo işçisi kapalı");
+                st.set_language(previous_index);
+                st.set_language_restart(previous_restart);
+                with_shell(|shell| shell.show_toast(t("Dil ayarı kaydedilemedi.")));
+            }
+        });
     if prefs.perf.preload && store.get::<bool>(keys::PRELOAD) == Some(false) {
         persist(&store_tx, keys::PRELOAD, "on");
     }

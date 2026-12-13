@@ -4,7 +4,6 @@ import argparse
 import json
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +20,20 @@ RULES = {
     "ja": (1, "0"),
 }
 STRING = r'"(?:\\.|[^"\\])*"'
+ESCAPE = re.compile(
+    r'\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|\r?\n[ \t]*|(.))'
+)
+SIMPLE_ESCAPES = {
+    '"': '"',
+    "'": "'",
+    "\\": "\\",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "0": "\0",
+    "b": "\b",
+    "f": "\f",
+}
 SLINT = re.compile(
     rf'@tr\s*\(\s*(?:(?P<context>{STRING})\s*=>\s*)?'
     rf'(?P<singular>{STRING})(?:\s*\|\s*(?P<plural>{STRING}))?'
@@ -42,6 +55,23 @@ def dump(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def unquote(literal):
+    def replace(match):
+        if match[1] is not None:
+            return chr(int(match[1], 16))
+        if match[2] is not None:
+            return chr(int(match[2], 16))
+        if match[3] is not None:
+            return chr(int(match[3], 16))
+        if match[4] is not None:
+            if match[4] in SIMPLE_ESCAPES:
+                return SIMPLE_ESCAPES[match[4]]
+            raise ValueError(f"Desteklenmeyen kaçış dizisi: \\{match[4]}")
+        return ""
+
+    return ESCAPE.sub(replace, literal[1:-1])
+
+
 def uncomment(source):
     return COMMENT_OR_STRING.sub(
         lambda m: m[0] if m[0].startswith('"')
@@ -50,7 +80,7 @@ def uncomment(source):
 
 
 def extract():
-    messages = defaultdict(list)
+    messages = {}
     for files, pattern in [
         ((APP / "ui").rglob("*.slint"), SLINT),
         ((APP / "src").rglob("*.rs"), RUST),
@@ -65,16 +95,25 @@ def extract():
             source = uncomment(path.read_text(encoding="utf-8").split("#[cfg(test)]\nmod ")[0])
             for match in pattern.finditer(source):
                 groups = match.groupdict()
-                key = tuple(
-                    json.loads(groups[name]) if groups.get(name) else ""
-                    for name in ("context", "singular", "plural")
-                )
+                context = unquote(groups["context"]) if groups.get("context") else ""
+                singular = unquote(groups["singular"]) if groups.get("singular") else ""
+                plural = unquote(groups["plural"]) if groups.get("plural") else ""
                 if pattern is RUST_PLURAL:
-                    key = (key[0], key[1], key[1])
-                if key[1]:
+                    plural = singular
+                if singular:
+                    key = (context, singular)
                     relative = path.relative_to(ROOT).as_posix()
-                    if relative not in messages[key]:
-                        messages[key].append(relative)
+                    if key in messages:
+                        existing_plural, refs = messages[key]
+                        if existing_plural != plural:
+                            raise ValueError(
+                                f"{relative}: aynı ileti anahtarı farklı çoğul biçimiyle kullanılmış: "
+                                f"{key!r} ({existing_plural!r} != {plural!r})"
+                            )
+                        if relative not in refs:
+                            refs.append(relative)
+                    else:
+                        messages[key] = (plural, [relative])
     return dict(sorted(messages.items()))
 
 
@@ -88,11 +127,11 @@ def load(path):
         for line in block.splitlines():
             if hit := re.fullmatch(r'(msg(?:ctxt|id(?:_plural)?|str(?:\[\d+\])?))\s+(' + STRING + ")", line):
                 last = hit[1]
-                fields[last] = json.loads(hit[2])
+                fields[last] = unquote(hit[2])
             elif last and line.startswith('"'):
-                fields[last] += json.loads(line)
+                fields[last] += unquote(line)
         if fields.get("msgid"):
-            key = (fields.get("msgctxt", ""), fields["msgid"], fields.get("msgid_plural", ""))
+            key = (fields.get("msgctxt", ""), fields["msgid"])
             if key in entries:
                 raise ValueError(f"{path}: yinelenen ileti {key!r}")
             entries[key] = fields
@@ -110,17 +149,20 @@ def render(messages, old, lang):
     if lang:
         header += [dump(f"Language: {lang}\n"), dump(f"Plural-Forms: nplurals={count}; plural={rule};\n")]
     blocks = [header]
-    for key, refs in messages.items():
-        context, singular, plural = key
+    for key, (plural, refs) in messages.items():
+        context, singular = key
         block = ["#: " + " ".join(refs)]
         if context:
             block.append("msgctxt " + dump(context))
         block.append("msgid " + dump(singular))
         if plural:
             block.append("msgid_plural " + dump(plural))
+        old_entry = old.get(key, {})
+        if old_entry.get("msgid_plural", "") != plural:
+            old_entry = {}
         for i in range(count if plural else 1):
             field = f"msgstr[{i}]" if plural else "msgstr"
-            translation = old.get(key, {}).get(field, "")
+            translation = old_entry.get(field, "")
             if lang == "tr":
                 translation = plural if i else singular
             placeholders = r"\{\w+\}"
@@ -151,10 +193,16 @@ def main():
             path.write_text(expected, encoding="utf-8", newline="\n")
         if lang and (args.stats or args.check and lang == "en"):
             filled = sum(
-                all(old.get(key, {}).get(field) for field in (
-                    [f"msgstr[{i}]" for i in range(RULES[lang][0])] if key[2] else ["msgstr"]
-                ))
-                for key in messages
+                all(
+                    old.get(key, {}).get(field)
+                    for field in (
+                        [f"msgstr[{i}]" for i in range(RULES[lang][0])]
+                        if plural
+                        else ["msgstr"]
+                    )
+                )
+                and old.get(key, {}).get("msgid_plural", "") == plural
+                for key, (plural, _refs) in messages.items()
             )
             if args.check and lang == "en" and filled != len(messages):
                 print(f"İngilizce kataloğu eksik: {filled}/{len(messages)}", file=sys.stderr)
