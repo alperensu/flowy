@@ -3,6 +3,8 @@
 //! Hazır ayar ayrıca saklanmaz: kayıtlı alt ayarlardan türetilir. Bir alt ayar hazır ayarın
 //! değerinden ayrılınca seçim kendiliğinden "Özel"e geçer, geri dönünce yine eşleşir.
 
+use crate::i18n::{mark, t, tf};
+
 /// Görsel önbellek boyutu: disk sınırı (açılışta uygulanır) ve arayüzün çözülmüş kapak
 /// önbelleği (hemen uygulanır).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -226,7 +228,10 @@ pub const PRESET_MEMORY_MB: [Option<(u32, u32)>; 4] =
 /// Kartta gösterilen bellek ipucu metni; ölçüm yoksa boş.
 pub fn preset_memory_hint(preset: Preset) -> String {
     match PRESET_MEMORY_MB[preset.index() as usize] {
-        Some((idle, playing)) => format!("Bellek: boşta ~{idle} MB, çalarken ~{playing} MB"),
+        Some((idle, playing)) => tf(
+            "Bellek: boşta ~{idle} MB, çalarken ~{playing} MB",
+            &[("idle", &idle), ("playing", &playing)],
+        ),
         None => String::new(),
     }
 }
@@ -311,20 +316,20 @@ pub fn volume_step_pct(i: i32) -> u32 {
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
 pub const CATEGORIES: [&str; 14] = [
-    "Görünüm",
-    "Hareket",
-    "Oynatma",
-    "Ses",
-    "Önbellek",
-    "İndirmeler",
-    "Gizlilik",
-    "Güncellemeler",
-    "Gelişmiş",
-    "Sistem",
-    "Bağlantılar",
-    "Performans",
-    "Sözler",
-    "Hakkında",
+    mark("Görünüm"),
+    mark("Hareket"),
+    mark("Oynatma"),
+    mark("Ses"),
+    mark("Önbellek"),
+    mark("İndirmeler"),
+    mark("Gizlilik"),
+    mark("Güncellemeler"),
+    mark("Gelişmiş"),
+    mark("Sistem"),
+    mark("Bağlantılar"),
+    mark("Performans"),
+    mark("Sözler"),
+    mark("Hakkında"),
 ];
 
 /// Aranabilir ayar: kimlik (arayüzdeki satırla aynı), kategori, ad ve ek anahtar sözcükler.
@@ -351,6 +356,7 @@ const fn e(
 
 /// Arayüzdeki her ayar satırı burada bir kez geçer (`settings.slint` aynı kimlikleri kullanır).
 pub const ENTRIES: &[SettingEntry] = &[
+    e("language", 0, "Dil", "language locales sistem otomatik"),
     e(
         "animations-master",
         0,
@@ -929,10 +935,23 @@ pub fn search(query: &str) -> Vec<&'static SettingEntry> {
     ENTRIES
         .iter()
         .filter(|e| {
-            let hay = fold(&format!(
-                "{} {} {}",
-                e.label, e.keywords, CATEGORIES[e.category]
-            ));
+            let kw = t(e.keywords);
+            let hay = if kw == e.keywords {
+                fold(&format!(
+                    "{} {} {}",
+                    t(e.label),
+                    e.keywords,
+                    t(CATEGORIES[e.category])
+                ))
+            } else {
+                fold(&format!(
+                    "{} {} {} {}",
+                    t(e.label),
+                    kw,
+                    e.keywords,
+                    t(CATEGORIES[e.category])
+                ))
+            };
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .collect()

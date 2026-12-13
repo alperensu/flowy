@@ -140,7 +140,7 @@ export component QuickSearch inherits Rectangle {
 
                 field := TextField {
                     icon: @image-url("../icons/search.svg");
-                    placeholder: "Hızlı ara: şarkı, sanatçı, albüm";
+                    placeholder: @tr("Hızlı ara: şarkı, sanatçı, albüm");
                     text <=> PaletteState.text;
                     edited(t) => { PaletteState.edited(t); }
                     init => { self.focus-input(); }
@@ -150,7 +150,7 @@ export component QuickSearch inherits Rectangle {
                     vertical-stretch: 1;
                     alignment: center;
                     Text {
-                        text: PaletteState.status == 0 ? "Yazmaya başla ya da bir Spotify / YouTube çalma listesi bağlantısı yapıştır. ↑ ↓ ile seç, Enter ile çal ya da aç, Esc ile kapat." : PaletteState.status == 1 ? "Aranıyor…" : PaletteState.status == 3 ? "Sonuç bulunamadı" : "Arama yapılamadı. Bağlantını kontrol et.";
+                        text: PaletteState.status == 0 ? @tr("Yazmaya başla ya da bir Spotify / YouTube çalma listesi bağlantısı yapıştır. ↑ ↓ ile seç, Enter ile çal ya da aç, Esc ile kapat.") : PaletteState.status == 1 ? @tr("Aranıyor…") : PaletteState.status == 3 ? @tr("Sonuç bulunamadı") : @tr("Arama yapılamadı. Bağlantını kontrol et.");
                         font-size: Theme.fs-13;
                         color: Theme.text-2;
                         horizontal-alignment: center;
@@ -169,7 +169,7 @@ export component QuickSearch inherits Rectangle {
                             padding-left: Theme.sp-8;
                             Text {
                             height: 28px;
-                            text: it.kind == "Şarkı" ? "Şarkılar" : it.kind == "Sanatçı" ? "Sanatçılar" : it.kind == "Albüm" ? "Albümler" : it.kind == "Liste" ? "Listeler" : it.kind == "Aktar" ? "Çalma listesi aktar" : it.kind;
+                            text: it.kind == "Şarkı" ? @tr("Şarkılar") : it.kind == "Sanatçı" ? @tr("Sanatçılar") : it.kind == "Albüm" ? @tr("Albümler") : it.kind == "Liste" ? @tr("Listeler") : it.kind == "Aktar" ? @tr("Çalma listesi aktar") : it.kind;
                             font-size: Theme.fs-12;
                             font-weight: 600;
                             color: Theme.text-3;

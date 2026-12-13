@@ -7,6 +7,7 @@
 //! Etkin geçersiz kılmalar (hareket 0, ön yükleme yalnız adres) hafif moddaki gibi yalnız
 //! etkin değerlere uygulanır; kayıtlı tercihler hiçbir zaman değiştirilmez.
 
+use crate::i18n::{t, tf};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -840,8 +841,8 @@ pub fn preload_cap(user: PreloadMode, engaged: bool) -> PreloadMode {
 /// Durum satırı metni.
 pub fn status_text(detected: Option<&str>) -> String {
     match detected {
-        Some(name) => format!("Şu an: {name} algılandı"),
-        None => "Oyun algılanmadı".to_string(),
+        Some(name) => tf("Şu an: {name} algılandı", &[("name", &name)]),
+        None => t("Oyun algılanmadı").to_string(),
     }
 }
 

@@ -45,9 +45,9 @@ export component DetailHeader inherits Rectangle {
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
 
     // Genişlik ölçümü için gizli metinler (düğmelerle aynı yazı tipi).
-    probe-shuffle := Text { text: "Karıştır"; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-shuffle := Text { text: @tr("Karıştır"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
     probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
-    probe-radio := Text { text: "Sanatçı radyosu"; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-radio := Text { text: @tr("Sanatçı radyosu"); font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
 
     // Sanatçı sayfası: kenar çubuğu/kartlarla aynı sanatçı menüsü (sağ tık ve ⋯ düğmesi).
     function artist-menu(x: length, y: length, kbd: bool) {
@@ -165,7 +165,7 @@ export component DetailHeader inherits Rectangle {
                     y: root.p1.row * (root.row-h + root.gap);
                     width: root.fit(root.w-play);
                     icon: self.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
-                    text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
+                    text: self.pausable ? @tr("Duraklat") : DetailState.source-active ? @tr("Devam et") : @tr("Çal");
                     primary: true;
                     // Liste boşalsa da çalan kaynak duraklatılıp sürdürülebilir.
                     enabled: DetailState.tracks.length > 0 || DetailState.source-active;
@@ -176,8 +176,8 @@ export component DetailHeader inherits Rectangle {
                     y: root.p2.row * (root.row-h + root.gap);
                     width: root.fit(self.natural);
                     icon: @image-url("../icons/shuffle.svg");
-                    text: root.tight ? "" : "Karıştır";
-                    accessible-label: "Karıştırarak çal";
+                    text: root.tight ? "" : @tr("Karıştır");
+                    accessible-label: @tr("Karıştırarak çal");
                     enabled: DetailState.tracks.length > 1;
                     clicked => { DetailState.shuffle-all(); }
                 }
@@ -205,7 +205,7 @@ export component DetailHeader inherits Rectangle {
                     width: DetailState.can-radio ? root.fit(self.natural) : 0px;
                     enabled: DetailState.can-radio;
                     icon: @image-url("../icons/radio.svg");
-                    text: root.tight ? "" : "Sanatçı radyosu";
+                    text: root.tight ? "" : @tr("Sanatçı radyosu");
                     accessible-label: DetailState.can-radio ? ("Sanatçı radyosu") : "";
                     clicked => { DetailState.radio(); }
                 }
@@ -218,7 +218,7 @@ export component DetailHeader inherits Rectangle {
                     icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
                     text: "";
                     active: DetailState.pinned;
-                    accessible-label: DetailState.can-pin ? (DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle") : "";
+                    accessible-label: DetailState.can-pin ? (DetailState.pinned ? @tr("Sabitlemeyi kaldır") : "Kenar çubuğuna sabitle") : "";
                     clicked => { DetailState.toggle-pin(); }
                 }
                 // Çalma listesi dışa aktarımı (M3U8 / JSON menüsü).
@@ -247,7 +247,7 @@ export component DetailHeader inherits Rectangle {
                     enabled: root.has-more;
                     icon: @image-url("../icons/ellipsis.svg");
                     text: "";
-                    accessible-label: root.has-more ? "Diğer seçenekler" : "";
+                    accessible-label: root.has-more ? @tr("Diğer seçenekler") : "";
                     clicked => {
                         MenuState.keyboard = self.via-key;
                         if DetailState.local {
@@ -288,7 +288,7 @@ component LocalPlaylistActions inherits Rectangle {
         width: root.fit(self.preferred-width);
         overflow: elide;
         height: root.row-h;
-        text: "Sırala";
+        text: @tr("Sırala");
         font-size: Theme.fs-12;
         color: Theme.text-2;
         vertical-alignment: center;
@@ -297,7 +297,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p1.x;
         y: root.p1.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Eklenme tarihi";
+        text: @tr("Eklenme tarihi");
         selected: DetailState.sort-field == 0;
         clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
     }
@@ -305,7 +305,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p2.x;
         y: root.p2.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Ad";
+        text: @tr("Ad");
         selected: DetailState.sort-field == 1;
         clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
     }
@@ -313,7 +313,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p3.x;
         y: root.p3.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Sanatçı";
+        text: @tr("Sanatçı");
         selected: DetailState.sort-field == 2;
         clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
     }
@@ -321,7 +321,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p4.x;
         y: root.p4.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Albüm";
+        text: @tr("Albüm");
         selected: DetailState.sort-field == 3;
         clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
     }
@@ -329,7 +329,7 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p5.x;
         y: root.p5.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Süre";
+        text: @tr("Süre");
         selected: DetailState.sort-field == 4;
         clicked => { DetailState.change-sort(4, DetailState.sort-descending); }
     }
@@ -337,14 +337,14 @@ component LocalPlaylistActions inherits Rectangle {
         x: root.p6.x;
         y: root.p6.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: DetailState.sort-descending ? "↓ Azalan" : "↑ Artan";
+        text: DetailState.sort-descending ? @tr("↓ Azalan") : @tr("↑ Artan");
         clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
     }
     dup := Chip {
         x: root.p7.x;
         y: root.p7.row * (root.row-h + root.gap);
         width: root.fit(self.natural);
-        text: "Yinelenenleri bul";
+        text: @tr("Yinelenenleri bul");
         clicked => { DetailState.find-duplicates(); }
     }
     count := Text {
@@ -363,7 +363,7 @@ component LocalPlaylistActions inherits Rectangle {
 
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
-    in property <string> empty-title: "Bu listede şarkı yok";
+    in property <string> empty-title: @tr("Bu listede şarkı yok");
     in property <string> empty-body;
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
@@ -375,9 +375,9 @@ export component TrackListPage inherits Rectangle {
 
     if DetailState.status == 2: EmptyState {
         icon: @image-url("../icons/wifi-off.svg");
-        title: "Yüklenemedi";
+        title: @tr("Yüklenemedi");
         body: DetailState.message;
-        action: "Yeniden dene";
+        action: @tr("Yeniden dene");
         act => { DetailState.retry(); }
     }
 
@@ -439,5 +439,5 @@ export component TrackListPage inherits Rectangle {
 }
 
 export component AlbumPage inherits TrackListPage {
-    empty-title: "Bu albümde şarkı yok";
+    empty-title: @tr("Bu albümde şarkı yok");
 }

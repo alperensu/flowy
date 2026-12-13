@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{media_card, track_card};
 use crate::CardItem;
+use crate::i18n::mark;
 
 /// Raf başına en çok bu kadar kart (yatay kaydırma, bellek sınırı).
 pub const SHELF_LIMIT: usize = 20;
@@ -36,12 +37,12 @@ pub const MAX_GENRE_SEARCHES: usize = 4;
 /// Kaydedilen en çok tohum sanatçı.
 pub const MAX_SEED_ARTISTS: usize = 30;
 
-pub const SHELF_RECENT: &str = "Son çalınanlar";
-pub const SHELF_NEW: &str = "Yeni çıkanlar";
+pub const SHELF_RECENT: &str = mark("Son çalınanlar");
+pub const SHELF_NEW: &str = mark("Yeni çıkanlar");
 /// "Yeni çıkanlar" rafı, kişisel öğe azsa diğer yeni çıkanlarla bu sayıya tamamlanır.
 pub const NEW_RELEASES_MIN: usize = 8;
-pub const SHELF_RELATED: &str = "Benzer sanatçılar";
-pub const SHELF_MIXES: &str = "Sana özel karışımlar";
+pub const SHELF_RELATED: &str = mark("Benzer sanatçılar");
+pub const SHELF_MIXES: &str = mark("Sana özel karışımlar");
 
 /// İlk açılış seçicisindeki türler (arama sorgusu olarak da kullanılır).
 pub const GENRES: [&str; 12] = [

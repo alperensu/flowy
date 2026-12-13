@@ -11,6 +11,7 @@ pub mod diag;
 pub mod display_prefs;
 pub mod drag;
 pub mod game;
+pub mod i18n;
 pub mod images;
 pub mod meta;
 pub mod mini_player;
@@ -28,6 +29,8 @@ pub mod window;
 
 /// Ayar anahtarları (`Store::get`/`set`).
 pub mod keys {
+    /// `"auto"` ya da desteklenen bir arayüz dili etiketi.
+    pub const LANGUAGE: &str = "ui.language";
     /// `bool`: Skia software + saydamlık kapalı (yeniden başlatma ister).
     pub const LIGHT_MODE: &str = "ui.light_mode";
     /// `bool`: cam bulanıklığı.

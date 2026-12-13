@@ -91,7 +91,7 @@ component LibraryRowBody inherits Rectangle {
     background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
     accessible-role: button;
-    accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? ", sabitlendi" : "");
+    accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? @tr(", sabitlendi") : "");
     accessible-action-default => { root.clicked(); }
 
     init => { root.want(); }
@@ -333,7 +333,7 @@ export component Sidebar inherits GlassPanel {
                 ? #e34d60.mix(Theme.light ? #7a1020 : #ffffff, 0.35 + 0.30 * sin(AppState.ambient-phase / 0.8 * 1rad))
                 : Theme.accent;
             accessible-role: text;
-            accessible-label: "Flowy";
+            accessible-label: @tr("Flowy");
             lockup := Rectangle {
                 x: 12px;
                 y: (parent.height - self.height) / 2;
@@ -381,21 +381,21 @@ export component Sidebar inherits GlassPanel {
 
         NavItem {
             icon: @image-url("../icons/house.svg");
-            label: "Ana sayfa";
+            label: @tr("Ana sayfa");
             compact: root.compact;
             active: AppState.page == Page.home;
             clicked => { AppState.navigate(Page.home, ""); }
         }
         NavItem {
             icon: @image-url("../icons/search.svg");
-            label: "Ara";
+            label: @tr("Ara");
             compact: root.compact;
             active: AppState.page == Page.search;
             clicked => { AppState.navigate(Page.search, ""); }
         }
         NavItem {
             icon: @image-url("../icons/library-big.svg");
-            label: "Kütüphane";
+            label: @tr("Kütüphane");
             compact: root.compact;
             active: AppState.page == Page.library;
             clicked => { AppState.navigate(Page.library, ""); }
@@ -414,7 +414,7 @@ export component Sidebar inherits GlassPanel {
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
         if !root.compact: HorizontalLayout {
             SectionLabel {
-                text: "Kitaplığın";
+                text: @tr("Kitaplığın");
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
@@ -423,7 +423,7 @@ export component Sidebar inherits GlassPanel {
                 height: 24px;
                 icon: @image-url("../icons/import.svg");
                 icon-size: 14px;
-                label: "Liste aktar";
+                label: @tr("Liste aktar");
                 clicked => { ImportState.show(""); }
             }
         }
@@ -452,7 +452,7 @@ export component Sidebar inherits GlassPanel {
             }
         }
         if !root.compact && AppState.library.length <= 1: Text {
-            text: "Henüz çalma listen yok";
+            text: @tr("Henüz çalma listen yok");
             font-family: Theme.font-text;
             font-size: Theme.fs-12;
             color: Theme.text-3;
@@ -462,14 +462,14 @@ export component Sidebar inherits GlassPanel {
 
         NavItem {
             icon: @image-url("../icons/pencil.svg");
-            label: "Geri bildirim gönder";
+            label: @tr("Geri bildirim gönder");
             compact: root.compact;
             active: FeedbackState.open;
             clicked => { FeedbackState.request(); }
         }
         NavItem {
             icon: @image-url("../icons/settings.svg");
-            label: "Ayarlar";
+            label: @tr("Ayarlar");
             compact: root.compact;
             active: AppState.page == Page.settings;
             clicked => { AppState.navigate(Page.settings, ""); }

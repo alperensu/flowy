@@ -21,6 +21,7 @@ use flowy_update::{
 };
 use slint::ComponentHandle;
 
+use crate::i18n::{t, tf};
 use crate::{AppWindow, UpdateState, warn};
 
 /// `bool`, varsayılan açık: yeni sürümü kendiliğinden denetle ve indir.
@@ -77,23 +78,28 @@ pub enum Status {
 /// Durum satırı metni.
 pub fn status_text(s: &Status) -> String {
     match s {
-        Status::Idle => "Henüz denetlenmedi.".into(),
-        Status::Checking => "Denetleniyor…".into(),
-        Status::UpToDate => "Güncelsin.".into(),
-        Status::NoRelease => "Güncelsin. GitHub'da henüz yayımlanmış bir sürüm yok.".into(),
-        Status::NotYetAvailable(v) => {
-            format!("{v} yayımlanıyor; kurulum dosyası henüz hazır değil. Sonra yeniden denenecek.")
-        }
-        Status::Deferred(v) => {
-            format!("{v} yakın zamanda kurulamadı; bir süre sonra yeniden denenecek.")
-        }
-        Status::PortableNewer(v) => format!("Yeni sürüm var: {v}."),
-        Status::Downloading { version, percent } => format!("{version} indiriliyor %{percent}"),
-        Status::Verifying(v) => format!("{v} doğrulanıyor…"),
-        Status::Ready(v) => format!("{v} kurulmaya hazır."),
-        Status::InstallOnExit(v) => format!("{v}, Flowy kapanınca kurulacak."),
-        Status::Launching(v) => format!("{v} kuruluyor; Flowy yeniden açılacak."),
-        Status::NotConfigured => "Bu derlemede otomatik güncelleme yapılandırılmadı.".into(),
+        Status::Idle => t("Henüz denetlenmedi.").into(),
+        Status::Checking => t("Denetleniyor…").into(),
+        Status::UpToDate => t("Güncelsin.").into(),
+        Status::NoRelease => t("Güncelsin. GitHub'da henüz yayımlanmış bir sürüm yok.").into(),
+        Status::NotYetAvailable(v) => tf(
+            "{v} yayımlanıyor; kurulum dosyası henüz hazır değil. Sonra yeniden denenecek.",
+            &[("v", &v)],
+        ),
+        Status::Deferred(v) => tf(
+            "{v} yakın zamanda kurulamadı; bir süre sonra yeniden denenecek.",
+            &[("v", &v)],
+        ),
+        Status::PortableNewer(v) => tf("Yeni sürüm var: {v}.", &[("v", &v)]),
+        Status::Downloading { version, percent } => tf(
+            "{version} indiriliyor %{percent}",
+            &[("version", &version), ("percent", &percent)],
+        ),
+        Status::Verifying(v) => tf("{v} doğrulanıyor…", &[("v", &v)]),
+        Status::Ready(v) => tf("{v} kurulmaya hazır.", &[("v", &v)]),
+        Status::InstallOnExit(v) => tf("{v}, Flowy kapanınca kurulacak.", &[("v", &v)]),
+        Status::Launching(v) => tf("{v} kuruluyor; Flowy yeniden açılacak.", &[("v", &v)]),
+        Status::NotConfigured => t("Bu derlemede otomatik güncelleme yapılandırılmadı.").into(),
         Status::Failed(t) => t.clone(),
     }
 }
@@ -102,10 +108,10 @@ pub fn status_text(s: &Status) -> String {
 pub fn mode_hint(m: Mode) -> &'static str {
     match m {
         Mode::Installed => {
-            "Yeni sürüm arka planda indirilir, imzası doğrulanır; kurmadan önce sorulur."
+            t("Yeni sürüm arka planda indirilir, imzası doğrulanır; kurmadan önce sorulur.")
         }
-        Mode::Portable => PORTABLE_TEXT,
-        Mode::NotConfigured => "Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz.",
+        Mode::Portable => t(PORTABLE_TEXT),
+        Mode::NotConfigured => t("Güncelleme imza anahtarı bu derlemede yok; denetim yapılmaz."),
     }
 }
 
@@ -114,27 +120,59 @@ pub fn mode_hint(m: Mode) -> &'static str {
 pub fn error_text(e: &UpdateError) -> String {
     match e {
         UpdateError::Network(_) => {
-            "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek.".into()
+            t("Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et; sonra yeniden denenecek.").into()
         }
         UpdateError::RateLimited { .. } => {
-            "GitHub şu an çok fazla istek alıyor; daha sonra yeniden denenecek.".into()
+            t("GitHub şu an çok fazla istek alıyor; daha sonra yeniden denenecek.").into()
         }
         UpdateError::HttpStatus(code) => {
-            format!("Güncelleme bilgisi alınamadı (HTTP {code}); daha sonra yeniden denenecek.")
+            tf("Güncelleme bilgisi alınamadı (HTTP {code}); daha sonra yeniden denenecek.", &[("code", &code)])
         }
         UpdateError::InvalidMetadata(_) => {
-            "Sürüm bilgisi okunamadı; daha sonra yeniden denenecek.".into()
+            t("Sürüm bilgisi okunamadı; daha sonra yeniden denenecek.").into()
         }
         UpdateError::DisallowedUrl(_) => {
-            "Güncelleme izin verilmeyen bir adresten geldi; reddedildi.".into()
+            t("Güncelleme izin verilmeyen bir adresten geldi; reddedildi.").into()
         }
         UpdateError::InstallerMissing(_) => {
-            "Sürümde Windows kurulum dosyası bulunamadı.".into()
+            t("Sürümde Windows kurulum dosyası bulunamadı.").into()
         }
-        UpdateError::Io(_) => "Güncelleme dosyası diske yazılamadı.".into(),
-        UpdateError::Launch(_) => "Kurulum başlatılamadı.".into(),
-        // Geri kalanların metni sabit ve Türkçe (flowy-update/src/error.rs).
-        other => other.to_string(),
+        UpdateError::Io(_) => t("Güncelleme dosyası diske yazılamadı.").into(),
+        UpdateError::Launch(_) => t("Kurulum başlatılamadı.").into(),
+        UpdateError::KeyNotConfigured => t("Güncelleme imza anahtarı yapılandırılmadı").into(),
+        UpdateError::KeyRevoked => {
+            t("Güncelleme imza anahtarı iptal edilmiş; güncelleme reddedildi").into()
+        }
+        UpdateError::SignatureMissing => {
+            t("Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi").into()
+        }
+        UpdateError::SignatureInvalid => {
+            t("Güncelleme imzası geçersiz; indirilen dosya silindi").into()
+        }
+        UpdateError::SignatureWrongFile => {
+            t("İmza bu sürümün kurulum dosyasına ait değil; indirilen dosya silindi").into()
+        }
+        UpdateError::HashMismatch => {
+            t("Kurulum dosyasının SHA-256 özeti uyuşmuyor; indirilen dosya silindi").into()
+        }
+        UpdateError::TooLarge { limit } => tf(
+            "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)",
+            &[("limit", limit)],
+        ),
+        UpdateError::SizeMismatch => t("İndirilen dosyanın boyutu beklenenle uyuşmuyor").into(),
+        UpdateError::Cancelled => t("İndirme iptal edildi").into(),
+        UpdateError::ElevationRequired => {
+            t("Güncelleme yönetici izni istiyor; Flowy'yi siteden yeniden indir").into()
+        }
+        UpdateError::PortableUnsupported => {
+            t("Taşınabilir sürümde otomatik güncelleme yok; yeni sürümü GitHub sayfasından indir.")
+                .into()
+        }
+        UpdateError::InvalidDataDir => t(
+            "Güncelleme klasörü kullanıcı profilinin dışında ya da bir bağlantı; güvenlik nedeniyle reddedildi",
+        )
+        .into(),
+        UpdateError::Unsupported => t("Otomatik kurulum yalnızca Windows'ta destekleniyor").into(),
     }
 }
 
@@ -380,7 +418,7 @@ fn install_now() {
     let taken = lock(&sh.pending).take();
     let Some(inst) = taken else {
         publish(
-            Status::Failed("Kurulum dosyası bulunamadı; yeniden denetle.".into()),
+            Status::Failed(t("Kurulum dosyası bulunamadı; yeniden denetle.").into()),
             None,
         );
         return;

@@ -337,7 +337,7 @@ export component StatPill inherits Rectangle {
     border-radius: Theme.r-card;
     background: Theme.text.with-alpha(0.059);
     accessible-role: text;
-    accessible-label: root.chip.label + ": " + (root.chip.loading ? "yükleniyor" : root.chip.value);
+    accessible-label: root.chip.label + ": " + (root.chip.loading ? @tr("yükleniyor") : root.chip.value);
 
     VerticalLayout {
         padding-left: Theme.sp-12;
@@ -393,7 +393,7 @@ export component DetailSkeleton inherits VerticalLayout {
     spacing: Theme.sp-24;
     alignment: start;
     accessible-role: AccessibleRole.text;
-    accessible-label: "Yükleniyor";
+    accessible-label: @tr("Yükleniyor");
 
     HorizontalLayout {
         spacing: Theme.sp-24;
@@ -527,7 +527,7 @@ export component ShelfView inherits VerticalLayout {
             IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-size: 18px;
-                label: "Rafı sola kaydır";
+                label: @tr("Rafı sola kaydır");
                 clicked => {
                     let to = max(0px, -shelf.content-x - frame.page);
                     // Uca gelince düğme kaybolur: klavye odağı kökte kalsın.
@@ -551,7 +551,7 @@ export component ShelfView inherits VerticalLayout {
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-size: 18px;
                 transform-rotation: 180deg;
-                label: "Rafı sağa kaydır";
+                label: @tr("Rafı sağa kaydır");
                 clicked => {
                     let to = min(shelf.content-width - shelf.width, -shelf.content-x + frame.page);
                     if to >= shelf.content-width - shelf.width - 1px {
@@ -612,7 +612,7 @@ export component TableHeader inherits Rectangle {
             Text {
                 width: 100%;
                 horizontal-alignment: left;
-                text: "Başlık";
+                text: @tr("Başlık");
                 font-size: Theme.fs-12;
                 color: Theme.text-3;
                 vertical-alignment: center;
@@ -626,7 +626,7 @@ export component TableHeader inherits Rectangle {
             Text {
                 width: 100%;
                 horizontal-alignment: left;
-                text: "Albüm";
+                text: @tr("Albüm");
                 font-size: Theme.fs-12;
                 color: Theme.text-3;
                 vertical-alignment: center;
@@ -634,7 +634,7 @@ export component TableHeader inherits Rectangle {
         }
         if root.show-plays: Text {
             width: 64px;
-            text: "Dinlenme";
+            text: @tr("Dinlenme");
             font-size: Theme.fs-12;
             color: Theme.text-3;
             horizontal-alignment: right;
@@ -729,8 +729,8 @@ component TrackRowBody inherits Rectangle {
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist
-        + (root.track.dl == 2 ? ", indirildi" : root.track.dl == 1 ? ", indiriliyor" : root.track.dl == 3 ? ", indirme duraklatıldı" : root.track.dl == 4 ? ", indirme hatası" : "")
-        + (root.dimmed ? ", çevrimdışı — indirilmedi" : "");
+        + (root.track.dl == 2 ? @tr(", indirildi") : root.track.dl == 1 ? @tr(", indiriliyor") : root.track.dl == 3 ? @tr(", indirme duraklatıldı") : root.track.dl == 4 ? @tr(", indirme hatası") : "")
+        + (root.dimmed ? @tr(", çevrimdışı — indirilmedi") : "");
     accessible-checkable: root.selectable;
     accessible-checked: root.selected;
     accessible-action-default => {
@@ -821,7 +821,7 @@ component TrackRowBody inherits Rectangle {
                 height: 28px;
                 icon: root.playing && AppState.now.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
                 icon-size: 14px;
-                label: root.playing && AppState.now.playing ? "Duraklat" : root.playing ? "Devam et" : "Çal";
+                label: root.playing && AppState.now.playing ? @tr("Duraklat") : root.playing ? @tr("Devam et") : @tr("Çal");
                 clicked => { Pages.play-row(root.list, root.index); }
             }
         }
@@ -875,7 +875,7 @@ component TrackRowBody inherits Rectangle {
                         color: Theme.text-2;
                     }
                     accessible-role: AccessibleRole.text;
-                    accessible-label: "Açık içerik";
+                    accessible-label: @tr("Açık içerik");
                 }
             }
             ArtistLinks {
@@ -960,7 +960,7 @@ component TrackRowBody inherits Rectangle {
                 icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                 icon-size: 16px;
                 active: root.track.liked;
-                label: root.track.liked ? "Beğeniyi kaldır" : "Beğen";
+                label: root.track.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
                 clicked => { Pages.row-like(root.list, root.index); }
             }
         }
@@ -979,7 +979,7 @@ component TrackRowBody inherits Rectangle {
             IconButton {
                 icon: @image-url("../icons/ellipsis.svg");
                 icon-size: 16px;
-                label: "Diğer seçenekler";
+                label: @tr("Diğer seçenekler");
                 opacity: root.hot ? 1 : 0;
                 tab-stop: false;
                 clicked => {
@@ -1009,7 +1009,7 @@ component TrackRowBody inherits Rectangle {
         border-color: Theme.glass-border;
         accessible-role: none;
         tip-text := Text {
-            text: "Çevrimdışı — indirilmedi";
+            text: @tr("Çevrimdışı — indirilmedi");
             font-size: Theme.fs-12;
             color: Theme.text;
             horizontal-alignment: center;

@@ -3,6 +3,7 @@
 //!
 //! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından çağrılır.
 
+use crate::i18n::{t, tf, tn};
 use flowy_core::{AppCommand, CollectionKind, QueueSource, track_key};
 use flowy_plugin_api::{MetadataProvider, Track};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -210,7 +211,7 @@ impl PagesCtl {
             && card.kind.as_str() == "local"
             && card.id.as_str().parse::<i64>().ok() == Some(*n)
         {
-            toast("Liste kendine eklenemez");
+            toast(t("Liste kendine eklenemez"));
             return;
         }
         match payload {
@@ -253,7 +254,7 @@ impl PagesCtl {
         }
         // Sürüklerken liste değiştiyse (başka bir düzenleme) eski dizinlerle yazılmaz.
         if view.positions != positions {
-            toast("Liste değişti, yeniden sürükle");
+            toast(t("Liste değişti, yeniden sürükle"));
             return;
         }
         let len = positions.len();
@@ -280,9 +281,9 @@ impl PagesCtl {
             Ok(()) => post_pages(move |p| {
                 p.refresh_playlist_after_edit(id);
                 let text = if n == 1 {
-                    "Şarkı taşındı".to_string()
+                    t("Şarkı taşındı").to_string()
                 } else {
-                    format!("{n} şarkı taşındı")
+                    tn("{n} şarkı taşındı", n)
                 };
                 let undo = undo_order(&order);
                 with_shell(|sh| {
@@ -292,7 +293,7 @@ impl PagesCtl {
                                 Ok(()) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
                                 Err(e) => {
                                     warn(format!("sıra geri alınamadı: {e:#}"));
-                                    toast("Sıra geri alınamadı");
+                                    toast(t("Sıra geri alınamadı"));
                                 }
                             });
                         });
@@ -301,7 +302,7 @@ impl PagesCtl {
             }),
             Err(e) => {
                 warn(format!("liste sıralanamadı: {e:#}"));
-                toast("Liste sıralanamadı");
+                toast(t("Liste sıralanamadı"));
                 post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
@@ -324,12 +325,12 @@ impl PagesCtl {
             Ok(before) => post_pages(move |p| {
                 p.reload_library_and_sidebar();
                 with_shell(|sh| {
-                    sh.show_undo_toast("Liste sırası değişti", move || {
+                    sh.show_undo_toast(t("Liste sırası değişti"), move || {
                         post_pages(move |p| {
                             p.store(move |st| {
                                 if let Err(e) = st.set_sidebar_order(&before) {
                                     warn(format!("liste sırası geri alınamadı: {e:#}"));
-                                    toast("Liste sırası geri alınamadı");
+                                    toast(t("Liste sırası geri alınamadı"));
                                 }
                                 post_pages(|p| p.reload_library_and_sidebar());
                             });
@@ -339,7 +340,7 @@ impl PagesCtl {
             }),
             Err(e) => {
                 warn(format!("liste sırası kaydedilemedi: {e:#}"));
-                toast("Liste sırası kaydedilemedi");
+                toast(t("Liste sırası kaydedilemedi"));
                 post_pages(|p| p.reload_library_and_sidebar());
             }
         });
@@ -364,7 +365,7 @@ impl PagesCtl {
                         Ok(t) => p.apply_add(add, t),
                         Err(e) => {
                             warn(format!("liste okunamadı: {e:#}"));
-                            toast("Liste okunamadı");
+                            toast(t("Liste okunamadı"));
                         }
                     });
                 });
@@ -375,7 +376,7 @@ impl PagesCtl {
                     Ok(t) => p.apply_add(add, t),
                     Err(e) => {
                         warn(format!("beğenilenler okunamadı: {e:#}"));
-                        toast("Beğenilenler okunamadı");
+                        toast(t("Beğenilenler okunamadı"));
                     }
                 });
             }),
@@ -401,7 +402,7 @@ impl PagesCtl {
 
     fn fetch_collection(&mut self, album: bool, id: String, add: Add) {
         let Some(meta) = self.meta.clone() else {
-            toast("Müzik servisine bağlanılamadı");
+            toast(t("Müzik servisine bağlanılamadı"));
             return;
         };
         meta.clone().spawn(async move {
@@ -418,7 +419,7 @@ impl PagesCtl {
                 Ok(t) => p.apply_add(add, t),
                 Err(e) => {
                     warn(format!("şarkılar alınamadı: {e}"));
-                    toast("Şarkılar alınamadı");
+                    toast(t("Şarkılar alınamadı"));
                 }
             });
         });
@@ -451,21 +452,27 @@ impl PagesCtl {
 
     fn apply_add(&mut self, add: Add, tracks: Vec<Track>) {
         if tracks.len() > Self::BIG_ADD && add.confirms_big() {
-            let what = match &add {
-                Add::Queue => "sıranın sonuna eklenecek".to_string(),
-                Add::Player => "sıradakiler olarak eklenecek".to_string(),
-                Add::Playlist(_, name) => format!("“{name}” listesine eklenecek"),
-                Add::Liked => "beğenilenlere eklenecek".to_string(),
+            let n = tracks.len();
+            let body = match &add {
+                Add::Queue => tn("{n} şarkı sıranın sonuna eklenecek. Devam edilsin mi?", n),
+                Add::Player => tn(
+                    "{n} şarkı sıradakiler olarak eklenecek. Devam edilsin mi?",
+                    n,
+                ),
+                Add::Playlist(_, name) => tf(
+                    "{n} şarkı “{name}” listesine eklenecek. Devam edilsin mi?",
+                    &[("n", &n), ("name", name)],
+                ),
+                Add::Liked => tn("{n} şarkı beğenilenlere eklenecek. Devam edilsin mi?", n),
                 _ => unreachable!("yalnız ekleme eylemleri onay ister"),
             };
-            let body = format!("{} şarkı {what}. Devam edilsin mi?", tracks.len());
             self.open_dialog(
                 DialogCtx::BigAdd { add, tracks },
-                "Çok sayıda şarkı",
+                t("Çok sayıda şarkı"),
                 &body,
                 false,
                 "",
-                "Ekle",
+                t("Ekle"),
                 false,
             );
             return;
@@ -475,7 +482,7 @@ impl PagesCtl {
 
     pub(super) fn apply_add_confirmed(&mut self, add: Add, tracks: Vec<Track>) {
         if tracks.is_empty() {
-            toast("Eklenecek şarkı yok");
+            toast(t("Eklenecek şarkı yok"));
             return;
         }
         let n = tracks.len();
@@ -510,11 +517,11 @@ impl PagesCtl {
             Add::Queue => {
                 // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
                 self.send(AppCommand::AddLastMany(tracks));
-                toast_owned(format!("{n} şarkı sıraya eklendi"));
+                toast_owned(tn("{n} şarkı sıraya eklendi", n));
             }
             Add::Player => {
                 self.send(AppCommand::AddNextMany(tracks));
-                toast_owned(format!("{n} şarkı sıradaki olarak eklendi"));
+                toast_owned(tn("{n} şarkı sıradaki olarak eklendi", n));
             }
             Add::Playlist(id, name) => {
                 self.store(move |st| match st.append_to_playlist(id, &tracks) {
@@ -529,7 +536,7 @@ impl PagesCtl {
                     }),
                     Err(e) => {
                         warn(format!("listeye eklenemedi: {e:#}"));
-                        toast("Listeye eklenemedi");
+                        toast(t("Listeye eklenemedi"));
                     }
                 });
             }
@@ -539,7 +546,7 @@ impl PagesCtl {
                     .filter(|t| !self.liked.contains(&track_key(t)))
                     .collect();
                 if fresh.is_empty() {
-                    toast("Şarkılar zaten beğenilenlerde");
+                    toast(t("Şarkılar zaten beğenilenlerde"));
                     return;
                 }
                 self.store(move |st| {
@@ -550,24 +557,24 @@ impl PagesCtl {
                         p.likes_changed();
                         let liked = match added {
                             Ok(liked) if liked.is_empty() => {
-                                toast("Şarkılar zaten beğenilenlerde");
+                                toast(t("Şarkılar zaten beğenilenlerde"));
                                 return;
                             }
                             Ok(liked) => liked,
                             Err(e) => {
                                 warn(format!("beğenilenlere eklenemedi: {e:#}"));
-                                toast("Beğenilenlere eklenemedi");
+                                toast(t("Beğenilenlere eklenemedi"));
                                 return;
                             }
                         };
-                        let text = format!("{} şarkı beğenilenlere eklendi", liked.len());
+                        let text = tn("{n} şarkı beğenilenlere eklendi", liked.len());
                         with_shell(|sh| {
                             sh.show_undo_toast(&text, move || {
                                 post_pages(move |p| {
                                     p.store(move |st| {
                                         if let Err(e) = st.unlike_many(&liked) {
                                             warn(format!("beğeni geri alınamadı: {e:#}"));
-                                            toast("Beğeni geri alınamadı");
+                                            toast(t("Beğeni geri alınamadı"));
                                         }
                                         post_pages(|p| p.likes_changed());
                                     });
@@ -609,7 +616,7 @@ impl PagesCtl {
                 Ok(_) => post_pages(move |p| p.refresh_playlist_after_edit(id)),
                 Err(e) => {
                     warn(format!("ekleme geri alınamadı: {e:#}"));
-                    toast("Ekleme geri alınamadı");
+                    toast(t("Ekleme geri alınamadı"));
                 }
             },
         );

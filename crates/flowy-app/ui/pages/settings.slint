@@ -9,6 +9,7 @@ import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
 import { ConnectionsSection } from "settings_connections.slint";
+import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
 
@@ -20,7 +21,7 @@ component PresetCard inherits Rectangle {
     in property <string> detail;
     in property <string> memory;
     in property <bool> selected;
-    // Önizlemenin hareket seviyesi (kartın kendi düzeyi; "Özel" için kayıtlı seviye).
+    // Önizlemenin hareket seviyesi (kartın kendi düzeyi; @tr("Özel") için kayıtlı seviye).
     in property <int> level;
     in property <bool> glass;
     callback clicked;
@@ -434,22 +435,22 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: ["Görünüm", "Hareket", "Oynatma", "Ses", "Önbellek", "İndirmeler", "Gizlilik", "Güncellemeler", "Gelişmiş", "Sistem", "Bağlantılar", "Performans", "Sözler", "Hakkında"];
+    property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), "Sistem", @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Hakkında")];
     property <[string]> cat-desc: [
-        "Renk, saydamlık, yazı ve yoğunluk.",
-        "Arayüzdeki geçişlerin ne kadar canlı olacağı.",
-        "Şarkılar arası geçiş, kuyruk ve uyku zamanlayıcısı.",
-        "Ekolayzer, sessizliği atlama ve ses düzeyi davranışı.",
-        "Kapak görsellerinin diskte ve bellekte tuttuğu yer.",
-        "Çevrimdışı dinlemek için kaydedilen şarkılar.",
-        "Geçmiş, istatistik ve kişiselleştirme.",
-        "Yeni sürümler.",
-        "Çizim, veri klasörü ve sıfırlama.",
+        @tr("Renk, saydamlık, yazı ve yoğunluk."),
+        @tr("Arayüzdeki geçişlerin ne kadar canlı olacağı."),
+        @tr("Şarkılar arası geçiş, kuyruk ve uyku zamanlayıcısı."),
+        @tr("Ekolayzer, sessizliği atlama ve ses düzeyi davranışı."),
+        @tr("Kapak görsellerinin diskte ve bellekte tuttuğu yer."),
+        @tr("Çevrimdışı dinlemek için kaydedilen şarkılar."),
+        @tr("Geçmiş, istatistik ve kişiselleştirme."),
+        @tr("Yeni sürümler."),
+        @tr("Çizim, veri klasörü ve sıfırlama."),
         "Windows başlangıcı, tepsi davranışı ve medya denetimleri.",
-        "Discord etkinliği, ListenBrainz ve Last.fm.",
-        "Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder.",
-        "Söz paneli ve akor gösterimi.",
-        "Sürüm ve lisans.",
+        @tr("Discord etkinliği, ListenBrainz ve Last.fm."),
+        @tr("Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder."),
+        @tr("Söz paneli ve akor gösterimi."),
+        @tr("Sürüm ve lisans."),
     ];
     // Aramada satırın üstündeki kategori adı.
     function eyebrow(cat: int) -> string {
@@ -482,40 +483,40 @@ export component SettingsPage inherits Rectangle {
             spacing: Theme.sp-16;
 
             PageTitle {
-                text: "Ayarlar";
+                text: @tr("Ayarlar");
             }
 
             // --- Hesap ---
             VerticalLayout {
                 spacing: 6px;
                 Text {
-                    text: "Hesap";
+                    text: @tr("Hesap");
                     font-family: Theme.font-display;
                     font-size: Theme.fs-20;
                     font-weight: 600;
                     color: Theme.text;
                 }
                 Row {
-                    label: "YouTube Music";
-                    hint: AccountState.signing-out ? "Oturum kapatılıyor…" :
-                        AccountState.signed-in ? "Giriş yapıldı" :
-                        AccountState.cancelling ? "Giriş iptal ediliyor…" :
-                        AccountState.signing-in ? AccountState.code == "" ? "Giriş kodu alınıyor…" : "Tarayıcıda kodu girip girişe izin ver." :
-                        "YouTube hesabını Flowy’ye bağla.";
+                    label: @tr("YouTube Music");
+                    hint: AccountState.signing-out ? @tr("Oturum kapatılıyor…") :
+                        AccountState.signed-in ? @tr("Giriş yapıldı") :
+                        AccountState.cancelling ? @tr("Giriş iptal ediliyor…") :
+                        AccountState.signing-in ? AccountState.code == "" ? @tr("Giriş kodu alınıyor…") : @tr("Tarayıcıda kodu girip girişe izin ver.") :
+                        @tr("YouTube hesabını Flowy’ye bağla.");
                     login-button := AccountButton {
                         visible: !AccountState.signed-in && !AccountState.signing-in;
                         enabled: self.visible;
-                        text: "YouTube ile giriş yap";
+                        text: @tr("YouTube ile giriş yap");
                         primary: true;
                         clicked => { AccountState.sign-in(); }
                     }
                     if AccountState.signed-in && !AccountState.signing-out: PillButton {
-                        text: "Çıkış yap";
+                        text: @tr("Çıkış yap");
                         clicked => { AccountState.sign-out(); }
                     }
                     if AccountState.signing-in: AccountButton {
                         enabled: !AccountState.cancelling;
-                        text: "İptal";
+                        text: @tr("İptal");
                         clicked => { AccountState.cancel-login(); }
                     }
                 }
@@ -536,7 +537,7 @@ export component SettingsPage inherits Rectangle {
                                 font-weight: 700;
                                 single-line: true;
                                 accessible-role: text;
-                                accessible-label: "Giriş kodu " + AccountState.code;
+                                accessible-label: @tr("Giriş kodu ") + AccountState.code;
                                 changed text => { AccountState.code-copied = false; }
                             }
                             TouchArea {
@@ -549,8 +550,8 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         AccountButton {
-                            text: AccountState.code-copied ? "Kopyalandı" : "Kopyala";
-                            label: "Giriş kodunu panoya kopyala";
+                            text: AccountState.code-copied ? @tr("Kopyalandı") : @tr("Kopyala");
+                            label: @tr("Giriş kodunu panoya kopyala");
                             clicked => {
                                 code-input.select-all();
                                 code-input.copy();
@@ -562,7 +563,7 @@ export component SettingsPage inherits Rectangle {
                         alignment: start;
                         AccountButton {
                             text: AccountState.verification-url;
-                            label: "Doğrulama sayfasını tarayıcıda aç";
+                            label: @tr("Doğrulama sayfasını tarayıcıda aç");
                             primary: true;
                             selected: true;
                             clicked => { AccountState.open-verification(); }
@@ -571,10 +572,10 @@ export component SettingsPage inherits Rectangle {
                 }
                 Row {
                     visible: AccountState.signed-in && !AccountState.signing-out;
-                    label: "Kitaplıktan aktar";
-                    hint: "YouTube Music listelerini Flowy’ye kopyala.";
+                    label: @tr("Kitaplıktan aktar");
+                    hint: @tr("YouTube Music listelerini Flowy’ye kopyala.");
                     library-opener := AccountButton {
-                        text: "Hesabımdaki listeler";
+                        text: @tr("Hesabımdaki listeler");
                         clicked => { AccountState.show-library(); }
                     }
                 }
@@ -592,14 +593,14 @@ export component SettingsPage inherits Rectangle {
             VerticalLayout {
                 spacing: 2px;
                 Text {
-                    text: "Performans";
+                    text: @tr("Performans");
                     font-family: Theme.font-display;
                     font-size: Theme.fs-20;
                     font-weight: 600;
                     color: Theme.text;
                 }
                 Text {
-                    text: "Bir hazır ayar seç; ayrıntılı ayarlardan birini değiştirirsen seçim kendiliğinden Özel olur.";
+                    text: @tr("Bir hazır ayar seç; ayrıntılı ayarlardan birini değiştirirsen seçim kendiliğinden Özel olur.");
                     font-size: Theme.fs-12;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -612,9 +613,9 @@ export component SettingsPage inherits Rectangle {
                     row: 0;
                     col: 0;
                     index: 0;
-                    title: "Pil dostu";
-                    desc: "En az pil ve bellek.";
-                    detail: "Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkının yalnız adresi hazırlanır.";
+                    title: @tr("Pil dostu");
+                    desc: @tr("En az pil ve bellek.");
+                    detail: @tr("Hareket kapalı, düz zemin, cam efekti ve kapak arka planı yok, küçük önbellek, sıradaki şarkının yalnız adresi hazırlanır.");
                     memory: SettingsState.preset-memory[0];
                     selected: SettingsState.preset == 0;
                     level: 0;
@@ -625,9 +626,9 @@ export component SettingsPage inherits Rectangle {
                     row: 0;
                     col: 1;
                     index: 1;
-                    title: "Dengeli";
-                    desc: "Çoğu bilgisayar için.";
-                    detail: "Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.";
+                    title: @tr("Dengeli");
+                    desc: @tr("Çoğu bilgisayar için.");
+                    detail: @tr("Sakin hareket, Mica zemin, düşük çözünürlüklü kapak arka planı, orta önbellek, sıradaki şarkının ilk parçası önceden hazırlanır.");
                     memory: SettingsState.preset-memory[1];
                     selected: SettingsState.preset == 1;
                     level: 2;
@@ -638,9 +639,9 @@ export component SettingsPage inherits Rectangle {
                     row: root.narrow ? 1 : 0;
                     col: root.narrow ? 0 : 2;
                     index: 2;
-                    title: "Akıcı";
-                    desc: "Güçlü bilgisayarlar için, en canlı görünüm.";
-                    detail: "Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki iki şarkı önceden hazırlanır.";
+                    title: @tr("Akıcı");
+                    desc: @tr("Güçlü bilgisayarlar için, en canlı görünüm.");
+                    detail: @tr("Gösterişli hareket, Acrylic zemin, kapak arka planı, büyük önbellek, sıradaki iki şarkı önceden hazırlanır.");
                     memory: SettingsState.preset-memory[2];
                     selected: SettingsState.preset == 2;
                     level: 3;
@@ -651,9 +652,9 @@ export component SettingsPage inherits Rectangle {
                     row: root.narrow ? 1 : 0;
                     col: root.narrow ? 1 : 3;
                     index: 3;
-                    title: "Özel";
-                    desc: "Kendi seçimlerin.";
-                    detail: SettingsState.preset == 3 ? "Ayrıntılı ayarlardaki seçimlerin geçerli." : "Ayrıntılı ayarlardan istediğini değiştir.";
+                    title: @tr("Özel");
+                    desc: @tr("Kendi seçimlerin.");
+                    detail: SettingsState.preset == 3 ? @tr("Ayrıntılı ayarlardaki seçimlerin geçerli.") : @tr("Ayrıntılı ayarlardan istediğini değiştir.");
                     memory: SettingsState.preset-memory[3];
                     selected: SettingsState.preset == 3;
                     level: SettingsState.motion-level;
@@ -668,7 +669,7 @@ export component SettingsPage inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.sp-16;
                 Text {
-                    text: "Ayrıntılı ayarlar";
+                    text: @tr("Ayrıntılı ayarlar");
                     font-family: Theme.font-display;
                     font-size: Theme.fs-20;
                     font-weight: 600;
@@ -692,7 +693,7 @@ export component SettingsPage inherits Rectangle {
                         width: parent.width;
                         height: 40px;
                         icon: @image-url("../icons/search.svg");
-                        placeholder: "Ayar ara";
+                        placeholder: @tr("Ayar ara");
                         text <=> SettingsState.query;
                         edited(t) => { SettingsState.search(t); }
                     }
@@ -749,13 +750,13 @@ export component SettingsPage inherits Rectangle {
                         spacing: 2px;
                         padding-bottom: Theme.sp-8;
                         Text {
-                            text: root.searching ? (SettingsState.hit-count > 0 ? "Arama sonuçları" : "Sonuç yok") : root.cats[SettingsState.category];
+                            text: root.searching ? (SettingsState.hit-count > 0 ? @tr("Arama sonuçları") : @tr("Sonuç yok")) : root.cats[SettingsState.category];
                             font-size: Theme.fs-15;
                             font-weight: 600;
                             color: Theme.text;
                         }
                         Text {
-                            text: root.searching ? (SettingsState.hit-count > 0 ? SettingsState.hit-count + " ayar bulundu." : "Başka bir sözcük dene: örneğin “saydam”, “önbellek” ya da “geçiş”.") : root.cat-desc[SettingsState.category];
+                            text: root.searching ? (SettingsState.hit-count > 0 ? @tr("{n} ayar bulundu." | "{n} ayar bulundu." % SettingsState.hit-count) : @tr("Başka bir sözcük dene: örneğin “saydam”, “önbellek” ya da “geçiş”.")) : root.cat-desc[SettingsState.category];
                             font-size: Theme.fs-12;
                             color: Theme.text-2;
                             wrap: word-wrap;
@@ -788,8 +789,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("accent", 0): Row {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
-                        label: "Vurgu rengi";
-                        hint: SettingsState.accent == 0 ? "Çalan şarkının kapağından alınır." : "Kapak değişse de aynı kalır.";
+                        label: @tr("Vurgu rengi");
+                        hint: SettingsState.accent == 0 ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
                         // Kapaktan: çok renkli halka.
                         Rectangle {
                             width: 28px;
@@ -798,7 +799,7 @@ export component SettingsPage inherits Rectangle {
                             border-width: SettingsState.accent == 0 ? 2px : 0px;
                             border-color: Theme.text;
                             accessible-role: radio-button;
-                            accessible-label: "Kapaktan al";
+                            accessible-label: @tr("Kapaktan al");
                             accessible-checked: SettingsState.accent == 0;
                             accessible-action-default => { SettingsState.set-accent(0); }
                             Rectangle {
@@ -823,7 +824,7 @@ export component SettingsPage inherits Rectangle {
                             border-width: SettingsState.accent == i + 1 ? 2px : 0px;
                             border-color: Theme.text;
                             accessible-role: radio-button;
-                            accessible-label: "Renk " + (i + 1);
+                            accessible-label: @tr("Renk ") + (i + 1);
                             accessible-checked: SettingsState.accent == i + 1;
                             accessible-action-default => { SettingsState.set-accent(i + 1); }
                             Rectangle {
@@ -845,10 +846,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("transparency", 0): Row {
                         sid: "transparency";
                         eyebrow: root.eyebrow(0);
-                        label: "Saydamlık efektleri";
-                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : "Kenar çubuğu ve çalar çubuğunda buzlu cam.";
+                        label: @tr("Saydamlık efektleri");
+                        hint: SettingsState.light-mode ? @tr("Hafif modda kullanılmaz.") : @tr("Kenar çubuğu ve çalar çubuğunda buzlu cam.");
                         Toggle {
-                            label: "Saydamlık efektleri";
+                            label: @tr("Saydamlık efektleri");
                             on: Settings.transparency;
                             toggled(v) => { SettingsState.set-transparency(v); }
                         }
@@ -856,21 +857,21 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("backdrop", 0): Row {
                         sid: "backdrop";
                         eyebrow: root.eyebrow(0);
-                        label: "Pencere zemini";
+                        label: @tr("Pencere zemini");
                         // Zemin uygulanamadıysa (Windows 10 gibi) etkin olan düz zemin gösterilir.
-                        hint: SettingsState.light-mode ? "Hafif modda kullanılmaz." : SettingsState.backdrop-failed ? "Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor." : "Windows 11 Mica veya Acrylic.";
+                        hint: SettingsState.light-mode ? @tr("Hafif modda kullanılmaz.") : SettingsState.backdrop-failed ? @tr("Bu Windows sürümü Mica ve Acrylic'i desteklemiyor, düz zemin kullanılıyor.") : @tr("Windows 11 Mica veya Acrylic.");
                         Chip {
-                            text: "Kapalı";
+                            text: @tr("Kapalı");
                             selected: SettingsState.backdrop == 0 || SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(0); }
                         }
                         Chip {
-                            text: "Mica";
+                            text: @tr("Mica");
                             selected: SettingsState.backdrop == 1 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(1); }
                         }
                         Chip {
-                            text: "Acrylic";
+                            text: @tr("Acrylic");
                             selected: SettingsState.backdrop == 2 && !SettingsState.backdrop-failed;
                             clicked => { SettingsState.set-backdrop(2); }
                         }
@@ -878,15 +879,15 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("titlebar", 0): Row {
                         sid: "titlebar";
                         eyebrow: root.eyebrow(0);
-                        label: "Üst bar";
-                        hint: "Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu.";
+                        label: @tr("Üst bar");
+                        hint: @tr("Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu.");
                         Chip {
-                            text: "Flowy";
+                            text: @tr("Flowy");
                             selected: SettingsState.titlebar == 0;
                             clicked => { SettingsState.set-titlebar(0); }
                         }
                         Chip {
-                            text: "Windows";
+                            text: @tr("Windows");
                             selected: SettingsState.titlebar == 1;
                             clicked => { SettingsState.set-titlebar(1); }
                         }
@@ -894,10 +895,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("cover-bg", 0): Row {
                         sid: "cover-bg";
                         eyebrow: root.eyebrow(0);
-                        label: "Kapak arka planı";
-                        hint: "Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.";
+                        label: @tr("Kapak arka planı");
+                        hint: @tr("Çalan şarkının kapağı pencerenin arkasında bulanık bir zemin olur.");
                         Toggle {
-                            label: "Kapak arka planı";
+                            label: @tr("Kapak arka planı");
                             on: SettingsState.cover-bg;
                             toggled(v) => { SettingsState.set-cover-bg(v); }
                         }
@@ -916,8 +917,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("text-scale", 0): Row {
                         sid: "text-scale";
                         eyebrow: root.eyebrow(0);
-                        label: "Yazı boyutu";
-                        hint: "Bütün arayüz metinleri.";
+                        label: @tr("Yazı boyutu");
+                        hint: @tr("Bütün arayüz metinleri.");
                         for p[i] in ["%90", "%100", "%110", "%120"]: Chip {
                             text: p;
                             selected: SettingsState.text-scale == i;
@@ -927,15 +928,15 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("density", 0): Row {
                         sid: "density";
                         eyebrow: root.eyebrow(0);
-                        label: "Yoğunluk";
-                        hint: "Sıkı yoğunlukta şarkı satırları daha alçaktır, ekrana daha çok şarkı sığar.";
+                        label: @tr("Yoğunluk");
+                        hint: @tr("Sıkı yoğunlukta şarkı satırları daha alçaktır, ekrana daha çok şarkı sığar.");
                         Chip {
-                            text: "Rahat";
+                            text: @tr("Rahat");
                             selected: !Settings.compact;
                             clicked => { SettingsState.set-compact(false); }
                         }
                         Chip {
-                            text: "Sıkı";
+                            text: @tr("Sıkı");
                             selected: Settings.compact;
                             clicked => { SettingsState.set-compact(true); }
                         }
@@ -943,9 +944,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("cover-round", 0): Row {
                         sid: "cover-round";
                         eyebrow: root.eyebrow(0);
-                        label: "Kapak köşeleri";
+                        label: @tr("Kapak köşeleri");
                         hint: "";
-                        for p[i] in ["Keskin", "Yumuşak", "Yuvarlak"]: Chip {
+                        for p[i] in [@tr("Keskin"), @tr("Yumuşak"), @tr("Yuvarlak")]: Chip {
                             text: p;
                             selected: SettingsState.cover-round == i;
                             clicked => { SettingsState.set-cover-round(i); }
@@ -975,7 +976,7 @@ export component SettingsPage inherits Rectangle {
                         eyebrow: root.eyebrow(0);
                         label: "Animasyon stili";
                         hint: "Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir.";
-                        for item[i] in ["Jöle (varsayılan)", "Sade", "Kapalı"]: Chip {
+                        for item[i] in ["Jöle (varsayılan)", @tr("Sade"), @tr("Kapalı")]: Chip {
                             text: item;
                             selected: Animations.style == i;
                             clicked => { Animations.style = i; SettingsState.display-changed(); }
@@ -1238,9 +1239,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("motion-level", 1): Row {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
-                        label: "Hareket düzeyi";
-                        hint: Settings.light-mode ? "Hafif modda geçişler Sade düzeyi aşmaz." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? "Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor." : SettingsState.motion-level == 0 ? "Geçişler anında olur; en az işlemci kullanımı." : "Geçişlerin süresi ve canlılığı.";
-                        for p[i] in ["Kapalı", "Sade", "Dengeli", "Gösterişli"]: Chip {
+                        label: @tr("Hareket düzeyi");
+                        hint: Settings.light-mode ? "Hafif modda geçişler Sade düzeyi aşmaz." : SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
+                        for p[i] in [@tr("Kapalı"), @tr("Sade"), @tr("Dengeli"), @tr("Gösterişli")]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
                             clicked => { SettingsState.set-motion-level(i); }
@@ -1249,10 +1250,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("motion-system", 1): Row {
                         sid: "motion-system";
                         eyebrow: root.eyebrow(1);
-                        label: "Windows animasyon ayarını izle";
-                        hint: SettingsState.system-animations ? "Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez." : "Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.";
+                        label: @tr("Windows animasyon ayarını izle");
+                        hint: SettingsState.system-animations ? @tr("Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez.") : @tr("Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.");
                         Toggle {
-                            label: "Windows animasyon ayarını izle";
+                            label: @tr("Windows animasyon ayarını izle");
                             on: SettingsState.motion-system;
                             toggled(v) => { SettingsState.set-motion-system(v); }
                         }
@@ -1318,16 +1319,16 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("crossfade", 2): Row {
                         sid: "crossfade";
                         eyebrow: root.eyebrow(2);
-                        label: "Geçiş (crossfade)";
+                        label: @tr("Geçiş (crossfade)");
                         hint: SettingsState.crossfade > 0 && !SettingsState.preload
-                            ? "Ön yükleme kapalıyken yumuşak geçiş devre dışı."
+                            ? @tr("Ön yükleme kapalıyken yumuşak geçiş devre dışı.")
                             : SettingsState.crossfade > 0 && SettingsState.preset == 0
-                                ? "Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı."
-                                : "Şarkılar arasında yumuşak geçiş süresi.";
+                                ? @tr("Pil dostu yalnızca şarkı adresini hazırlar. Yumuşak geçiş devre dışı.")
+                                : @tr("Şarkılar arasında yumuşak geçiş süresi.");
                         HorizontalLayout {
                             spacing: Theme.sp-12;
                             width: root.narrow ? 200px : 260px;
-                            // Değer solda: 0'da "Kapalı" kaydırıcıdan önce okunur.
+                            // Değer solda: 0'da @tr("Kapalı") kaydırıcıdan önce okunur.
                             Text {
                                 width: 48px;
                                 text: SettingsState.crossfade-text;
@@ -1339,7 +1340,7 @@ export component SettingsPage inherits Rectangle {
                             Slider {
                                 y: (parent.height - self.height) / 2;
                                 value: SettingsState.crossfade / 12;
-                                label: "Geçiş süresi";
+                                label: @tr("Geçiş süresi");
                                 always-knob: true;
                                 key-step: 1 / 12;
                                 moved(v) => { SettingsState.crossfade-moved(v * 12); }
@@ -1350,10 +1351,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("normalize", 2): Row {
                         sid: "normalize";
                         eyebrow: root.eyebrow(2);
-                        label: "Ses düzeyini eşitle";
-                        hint: "Şarkılar arasındaki ses yüksekliği farkını azaltır.";
+                        label: @tr("Ses düzeyini eşitle");
+                        hint: @tr("Şarkılar arasındaki ses yüksekliği farkını azaltır.");
                         Toggle {
-                            label: "Ses düzeyini eşitle";
+                            label: @tr("Ses düzeyini eşitle");
                             on: SettingsState.normalize;
                             toggled(v) => { SettingsState.set-normalize(v); }
                         }
@@ -1361,10 +1362,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("restore-queue", 2): Row {
                         sid: "restore-queue";
                         eyebrow: root.eyebrow(2);
-                        label: "Açılışta son kuyruğu geri yükle";
-                        hint: "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir.";
+                        label: @tr("Açılışta son kuyruğu geri yükle");
+                        hint: @tr("Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir.");
                         Toggle {
-                            label: "Açılışta son kuyruğu geri yükle";
+                            label: @tr("Açılışta son kuyruğu geri yükle");
                             on: SettingsState.restore-queue;
                             toggled(v) => { SettingsState.set-restore-queue(v); }
                         }
@@ -1372,10 +1373,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("smart-shuffle", 2): Row {
                         sid: "smart-shuffle";
                         eyebrow: root.eyebrow(2);
-                        label: "Akıllı karıştır";
-                        hint: "Karıştır düğmesi (Ctrl+S) sırayla Kapalı, Karıştır, Akıllı karıştır olur. Akıllı karıştırma, her 3-4 şarkıda bir dinlediklerine, beğenilerine ve geçmişine uyan bir öneriyi araya koyar. Her listede, albümde ve kuyrukta çalışır; öneriler Öneri etiketiyle işaretlenir.";
+                        label: @tr("Akıllı karıştır");
+                        hint: @tr("Karıştır düğmesi (Ctrl+S) sırayla Kapalı, Karıştır, Akıllı karıştır olur. Akıllı karıştırma, her 3-4 şarkıda bir dinlediklerine, beğenilerine ve geçmişine uyan bir öneriyi araya koyar. Her listede, albümde ve kuyrukta çalışır; öneriler Öneri etiketiyle işaretlenir.");
                         Toggle {
-                            label: "Akıllı karıştır";
+                            label: @tr("Akıllı karıştır");
                             on: SettingsState.smart-shuffle;
                             toggled(v) => { SettingsState.set-smart-shuffle(v); }
                         }
@@ -1383,10 +1384,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("preload", 2): Row {
                         sid: "preload";
                         eyebrow: root.eyebrow(2);
-                        label: "Sıradaki şarkıyı önceden hazırla";
-                        hint: "Şarkı bitmeye yakın sıradaki hazırlanır, geçiş boşluksuz olur; ne kadarının hazırlanacağını hazır ayar belirler. Kapalıyken daha az ağ ve pil kullanılır.";
+                        label: @tr("Sıradaki şarkıyı önceden hazırla");
+                        hint: @tr("Şarkı bitmeye yakın sıradaki hazırlanır, geçiş boşluksuz olur; ne kadarının hazırlanacağını hazır ayar belirler. Kapalıyken daha az ağ ve pil kullanılır.");
                         Toggle {
-                            label: "Sıradaki şarkıyı önceden hazırla";
+                            label: @tr("Sıradaki şarkıyı önceden hazırla");
                             on: SettingsState.preload;
                             toggled(v) => { SettingsState.set-preload(v); }
                         }
@@ -1394,14 +1395,14 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("sleep", 2): Row {
                         sid: "sleep";
                         eyebrow: root.eyebrow(2);
-                        label: "Uyku zamanlayıcısı";
-                        hint: AppState.sleep-active ? (AppState.sleep-text != "" ? "Kalan: " + AppState.sleep-text : "Şarkı bitince duracak.") : "Süre dolunca çalma duraklar.";
+                        label: @tr("Uyku zamanlayıcısı");
+                        hint: AppState.sleep-active ? (AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Şarkı bitince duracak.")) : @tr("Süre dolunca çalma duraklar.");
                         Chip {
-                            text: "Kapalı";
+                            text: @tr("Kapalı");
                             selected: !AppState.sleep-active;
                             clicked => { SettingsState.set-sleep(0); }
                         }
-                        for p[i] in ["15 dk", "30 dk", "45 dk", "60 dk", "Şarkı bitince"]: Chip {
+                        for p[i] in [@tr("15 dk"), @tr("30 dk"), @tr("45 dk"), @tr("60 dk"), @tr("Şarkı bitince")]: Chip {
                             text: p;
                             selected: AppState.sleep-active && SettingsState.sleep == i + 1;
                             clicked => { SettingsState.set-sleep(i + 1); }
@@ -1424,10 +1425,10 @@ export component SettingsPage inherits Rectangle {
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-enabled", 3): Row {
                         sid: "eq-enabled";
                         eyebrow: root.eyebrow(3);
-                        label: "Ekolayzer";
-                        hint: "Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır.";
+                        label: @tr("Ekolayzer");
+                        hint: @tr("Bas, tiz ve ara seslerin dengesini ayarlar. Kapalıyken eğrin saklanır.");
                         Toggle {
-                            label: "Ekolayzer";
+                            label: @tr("Ekolayzer");
                             on: AudioState.eq-enabled;
                             toggled(v) => { AudioState.set-eq-enabled(v); }
                         }
@@ -1435,15 +1436,15 @@ export component SettingsPage inherits Rectangle {
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-preset", 3): WideRow {
                         sid: "eq-preset";
                         eyebrow: root.eyebrow(3);
-                        label: "Hazır ayar";
-                        hint: "Bir bant elle değişince seçim “Özel”e geçer.";
+                        label: @tr("Hazır ayar");
+                        hint: @tr("Bir bant elle değişince seçim “Özel”e geçer.");
                         PresetGrid { }
                     }
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-bands", 3): WideRow {
                         sid: "eq-bands";
                         eyebrow: root.eyebrow(3);
-                        label: "Bantlar";
-                        hint: "Her bant ±12 dB. Çift tıklayınca 0 dB olur; odaktayken ok tuşları 0,5 dB, Shift ile 3 dB oynatır.";
+                        label: @tr("Bantlar");
+                        hint: @tr("Her bant ±12 dB. Çift tıklayınca 0 dB olur; odaktayken ok tuşları 0,5 dB, Shift ile 3 dB oynatır.");
                         // Frekans yanıtı eğrisi
                         Rectangle {
                             min-height: 56px;
@@ -1478,8 +1479,8 @@ export component SettingsPage inherits Rectangle {
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-preamp", 3): Row {
                         sid: "eq-preamp";
                         eyebrow: root.eyebrow(3);
-                        label: "Ön yükseltme";
-                        hint: "Bantları yükseltince sesin bozulmaması için payı buradan düşür (−12 ile +6 dB).";
+                        label: @tr("Ön yükseltme");
+                        hint: @tr("Bantları yükseltince sesin bozulmaması için payı buradan düşür (−12 ile +6 dB).");
                         HorizontalLayout {
                             spacing: Theme.sp-12;
                             width: root.narrow ? 200px : 260px;
@@ -1494,7 +1495,7 @@ export component SettingsPage inherits Rectangle {
                             Slider {
                                 y: (parent.height - self.height) / 2;
                                 value: (AudioState.preamp - AudioState.preamp-min) / (AudioState.preamp-max - AudioState.preamp-min);
-                                label: "Ön yükseltme";
+                                label: @tr("Ön yükseltme");
                                 enabled: AudioState.eq-enabled;
                                 always-knob: true;
                                 key-step: 0.5 / (AudioState.preamp-max - AudioState.preamp-min);
@@ -1506,20 +1507,20 @@ export component SettingsPage inherits Rectangle {
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-reset", 3): Row {
                         sid: "eq-reset";
                         eyebrow: root.eyebrow(3);
-                        label: "Ekolayzeri sıfırla";
-                        hint: "Ekolayzer kapanır; bantlar, ön yükseltme ve “Özel” eğri sıfırlanır.";
+                        label: @tr("Ekolayzeri sıfırla");
+                        hint: @tr("Ekolayzer kapanır; bantlar, ön yükseltme ve “Özel” eğri sıfırlanır.");
                         PillButton {
-                            text: "Sıfırla";
+                            text: @tr("Sıfırla");
                             clicked => { AudioState.reset-eq(); }
                         }
                     }
                     if SettingsState.shown("skip-silence", 3): Row {
                         sid: "skip-silence";
                         eyebrow: root.eyebrow(3);
-                        label: "Sessizliği atla";
-                        hint: "Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz.";
+                        label: @tr("Sessizliği atla");
+                        hint: @tr("Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz.");
                         Toggle {
-                            label: "Sessizliği atla";
+                            label: @tr("Sessizliği atla");
                             on: AudioState.skip-silence;
                             toggled(v) => { AudioState.set-skip-silence(v); }
                         }
@@ -1527,8 +1528,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("volume-step", 3): Row {
                         sid: "volume-step";
                         eyebrow: root.eyebrow(3);
-                        label: "Ses adımı";
-                        hint: "Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar.";
+                        label: @tr("Ses adımı");
+                        hint: @tr("Ses kaydırıcısı odaktayken ok tuşlarının her basışta değiştirdiği miktar.");
                         for p[i] in ["%2", "%5", "%10"]: Chip {
                             text: p;
                             selected: SettingsState.volume-step == i;
@@ -1538,10 +1539,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("pause-on-mute", 3): Row {
                         sid: "pause-on-mute";
                         eyebrow: root.eyebrow(3);
-                        label: "Sessize alınca duraklat";
-                        hint: "Ses düğmesiyle sessize alınca çalma durur, ses açılınca kaldığı yerden sürer.";
+                        label: @tr("Sessize alınca duraklat");
+                        hint: @tr("Ses düğmesiyle sessize alınca çalma durur, ses açılınca kaldığı yerden sürer.");
                         Toggle {
-                            label: "Sessize alınca duraklat";
+                            label: @tr("Sessize alınca duraklat");
                             on: SettingsState.pause-on-mute;
                             toggled(v) => { SettingsState.set-pause-on-mute(v); }
                         }
@@ -1549,10 +1550,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("quality", 3): Row {
                         sid: "quality";
                         eyebrow: root.eyebrow(3);
-                        label: "Ses kalitesi";
-                        hint: "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış.";
+                        label: @tr("Ses kalitesi");
+                        hint: @tr("Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış.");
                         Text {
-                            text: "Otomatik";
+                            text: @tr("Otomatik");
                             font-size: Theme.fs-13;
                             color: Theme.text-2;
                             vertical-alignment: center;
@@ -1590,7 +1591,7 @@ export component SettingsPage inherits Rectangle {
                         label: "Ses önbelleğini temizle";
                         hint: "Geçici ses dosyalarını kaldırır. İndirilen şarkılar korunur.";
                         PillButton {
-                            text: "Temizle";
+                            text: @tr("Temizle");
                             clicked => { SettingsState.clear-audio-cache(); }
                         }
                     }
@@ -1609,9 +1610,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("image-cache", 4): Row {
                         sid: "image-cache";
                         eyebrow: root.eyebrow(4);
-                        label: "Görsel önbellek boyutu";
-                        hint: "Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar.";
-                        for p[i] in ["Küçük · 64 MB", "Orta · 300 MB", "Büyük · 1 GB"]: Chip {
+                        label: @tr("Görsel önbellek boyutu");
+                        hint: @tr("Kapakların diskte tuttuğu en çok yer ve bellekte hazır tutulan kapaklar.");
+                        for p[i] in [@tr("Küçük · 64 MB"), @tr("Orta · 300 MB"), @tr("Büyük · 1 GB")]: Chip {
                             text: p;
                             selected: SettingsState.image-cache == i;
                             clicked => { SettingsState.set-image-cache(i); }
@@ -1620,10 +1621,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("cache-clear", 4): Row {
                         sid: "cache-clear";
                         eyebrow: root.eyebrow(4);
-                        label: "Görsel önbelleğini temizle";
-                        hint: "Şu an " + SettingsState.cache-text + ". Kapaklar gerektikçe yeniden indirilir.";
+                        label: @tr("Görsel önbelleğini temizle");
+                        hint: @tr("Şu an {0}. Kapaklar gerektikçe yeniden indirilir.", SettingsState.cache-text);
                         PillButton {
-                            text: "Temizle";
+                            text: @tr("Temizle");
                             clicked => { SettingsState.clear-cache(); }
                         }
                     }
@@ -1632,9 +1633,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("dl-quality", 5): Row {
                         sid: "dl-quality";
                         eyebrow: root.eyebrow(5);
-                        label: "İndirme kalitesi";
-                        hint: "En iyi: en yüksek bit hızlı AAC akışı. Veri tasarrufu: en düşük bit hızlı akış, daha az yer kaplar. Yalnız yeni indirmeleri etkiler.";
-                        for p[i] in ["En iyi", "Veri tasarrufu"]: Chip {
+                        label: @tr("İndirme kalitesi");
+                        hint: @tr("En iyi: en yüksek bit hızlı AAC akışı. Veri tasarrufu: en düşük bit hızlı akış, daha az yer kaplar. Yalnız yeni indirmeleri etkiler.");
+                        for p[i] in [@tr("En iyi"), @tr("Veri tasarrufu")]: Chip {
                             text: p;
                             selected: SettingsState.dl-quality == i;
                             clicked => { SettingsState.set-dl-quality(i); }
@@ -1643,26 +1644,26 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("dl-usage", 5): Row {
                         sid: "dl-usage";
                         eyebrow: root.eyebrow(5);
-                        label: "İndirilenlerin kapladığı yer";
+                        label: @tr("İndirilenlerin kapladığı yer");
                         hint: SettingsState.dl-usage-text;
                     }
                     if SettingsState.shown("dl-delete", 5): Row {
                         sid: "dl-delete";
                         eyebrow: root.eyebrow(5);
-                        label: "İndirilenleri sil";
-                        hint: "Bütün indirilen şarkılar ve koleksiyonlar silinir. Kütüphanen ve listelerin silinmez.";
+                        label: @tr("İndirilenleri sil");
+                        hint: @tr("Bütün indirilen şarkılar ve koleksiyonlar silinir. Kütüphanen ve listelerin silinmez.");
                         PillButton {
-                            text: "İndirilenleri sil";
+                            text: @tr("İndirilenleri sil");
                             clicked => { SettingsState.delete-downloads(); }
                         }
                     }
                     if SettingsState.shown("dl-folder", 5): Row {
                         sid: "dl-folder";
                         eyebrow: root.eyebrow(5);
-                        label: "İndirme klasörü";
+                        label: @tr("İndirme klasörü");
                         hint: SettingsState.dl-folder;
                         PillButton {
-                            text: "Klasörü aç";
+                            text: @tr("Klasörü aç");
                             clicked => { SettingsState.open-downloads-folder(); }
                         }
                     }
@@ -1687,10 +1688,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("private", 6): Row {
                         sid: "private";
                         eyebrow: root.eyebrow(6);
-                        label: "Gizli oturum";
-                        hint: "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır.";
+                        label: @tr("Gizli oturum");
+                        hint: @tr("Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır.");
                         Toggle {
-                            label: "Gizli oturum";
+                            label: @tr("Gizli oturum");
                             on: SettingsState.private-session;
                             toggled(v) => { SettingsState.set-private(v); }
                         }
@@ -1698,10 +1699,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("personalize", 6): Row {
                         sid: "personalize";
                         eyebrow: root.eyebrow(6);
-                        label: "Aramayı dinleme geçmişime göre kişiselleştir";
-                        hint: "Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır.";
+                        label: @tr("Aramayı dinleme geçmişime göre kişiselleştir");
+                        hint: @tr("Sık dinlediğin sanatçı ve albümler arama sonuçlarında biraz öne çıkar. Yalnız bu bilgisayardaki geçmiş kullanılır.");
                         Toggle {
-                            label: "Aramayı kişiselleştir";
+                            label: @tr("Aramayı kişiselleştir");
                             on: SettingsState.search-personalize;
                             toggled(v) => { SettingsState.set-search-personalize(v); }
                         }
@@ -1709,10 +1710,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("home-personalize", 6): Row {
                         sid: "home-personalize";
                         eyebrow: root.eyebrow(6);
-                        label: "Ana sayfayı dinleme geçmişime göre kişiselleştir";
-                        hint: "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır.";
+                        label: @tr("Ana sayfayı dinleme geçmişime göre kişiselleştir");
+                        hint: @tr("Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır.");
                         Toggle {
-                            label: "Ana sayfayı kişiselleştir";
+                            label: @tr("Ana sayfayı kişiselleştir");
                             on: SettingsState.home-personalize;
                             toggled(v) => { SettingsState.set-home-personalize(v); }
                         }
@@ -1720,10 +1721,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("home-generic", 6): Row {
                         sid: "home-generic";
                         eyebrow: root.eyebrow(6);
-                        label: "Ana sayfada genel listeleri göster";
-                        hint: "Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir.";
+                        label: @tr("Ana sayfada genel listeleri göster");
+                        hint: @tr("Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir.");
                         Toggle {
-                            label: "Ana sayfada genel listeleri göster";
+                            label: @tr("Ana sayfada genel listeleri göster");
                             on: SettingsState.home-generic;
                             toggled(v) => { SettingsState.set-home-generic(v); }
                         }
@@ -1731,10 +1732,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("home-hidden", 6): Row {
                         sid: "home-hidden";
                         eyebrow: root.eyebrow(6);
-                        label: "Gizlenen sanatçılar";
+                        label: @tr("Gizlenen sanatçılar");
                         hint: SettingsState.hidden-artists.length == 0
-                            ? "Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin."
-                            : "Bu sanatçılar ana sayfada gösterilmez. Kaldırınca yeniden önerilebilirler.";
+                            ? @tr("Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin.")
+                            : @tr("Bu sanatçılar ana sayfada gösterilmez. Kaldırınca yeniden önerilebilirler.");
                         if SettingsState.hidden-artists.length > 0: VerticalLayout {
                             spacing: Theme.sp-4;
                             for h in SettingsState.hidden-artists: HorizontalLayout {
@@ -1749,7 +1750,7 @@ export component SettingsPage inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 PillButton {
-                                    text: "Kaldır";
+                                    text: @tr("Kaldır");
                                     clicked => { SettingsState.unhide-artist(h.key); }
                                 }
                             }
@@ -1758,10 +1759,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("stats", 6): Row {
                         sid: "stats";
                         eyebrow: root.eyebrow(6);
-                        label: "Dinleme istatistiklerini tut";
-                        hint: "Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakiler zaten sayılmaz.";
+                        label: @tr("Dinleme istatistiklerini tut");
+                        hint: @tr("Kapalıyken yeni dinlemeler istatistiklere sayılmaz. Gizli oturumdakiler zaten sayılmaz.");
                         Toggle {
-                            label: "Dinleme istatistiklerini tut";
+                            label: @tr("Dinleme istatistiklerini tut");
                             on: SettingsState.stats;
                             toggled(v) => { SettingsState.set-stats(v); }
                         }
@@ -1769,10 +1770,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("counter", 6): Row {
                         sid: "counter";
                         eyebrow: root.eyebrow(6);
-                        label: "Flowy dinlenme sayacına katkıda bulun";
-                        hint: "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.";
+                        label: @tr("Flowy dinlenme sayacına katkıda bulun");
+                        hint: @tr("Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz.");
                         Toggle {
-                            label: "Flowy dinlenme sayacına katkıda bulun";
+                            label: @tr("Flowy dinlenme sayacına katkıda bulun");
                             on: SettingsState.counter;
                             toggled(v) => { SettingsState.set-counter(v); }
                         }
@@ -1780,20 +1781,20 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("crash-reports", 6): Row {
                         sid: "crash-reports";
                         eyebrow: root.eyebrow(6);
-                        label: "Çökme raporlarını gönder";
-                        hint: "Flowy çöker ya da donarsa sürüm, Windows sürümü, hata iletisi ve son günlük satırları geliştiriciye gider. Kullanıcı klasörün ve hesap bilgilerin gönderilmez; bellek dökümleri yalnız bu bilgisayarda kalır.";
+                        label: @tr("Çökme raporlarını gönder");
+                        hint: @tr("Flowy çöker ya da donarsa sürüm, Windows sürümü, hata iletisi ve son günlük satırları geliştiriciye gider. Kullanıcı klasörün ve hesap bilgilerin gönderilmez; bellek dökümleri yalnız bu bilgisayarda kalır.");
                         Chip {
-                            text: "Sor";
+                            text: @tr("Sor");
                             selected: SettingsState.crash-reports == 0;
                             clicked => { SettingsState.set-crash-reports(0); }
                         }
                         Chip {
-                            text: "Her zaman";
+                            text: @tr("Her zaman");
                             selected: SettingsState.crash-reports == 1;
                             clicked => { SettingsState.set-crash-reports(1); }
                         }
                         Chip {
-                            text: "Asla";
+                            text: @tr("Asla");
                             selected: SettingsState.crash-reports == 2;
                             clicked => { SettingsState.set-crash-reports(2); }
                         }
@@ -1801,20 +1802,20 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("history", 6): Row {
                         sid: "history";
                         eyebrow: root.eyebrow(6);
-                        label: "Dinleme geçmişi";
-                        hint: "Son çalınanlar ve karıştırma için tutulan geçmişi siler.";
+                        label: @tr("Dinleme geçmişi");
+                        hint: @tr("Son çalınanlar ve karıştırma için tutulan geçmişi siler.");
                         PillButton {
-                            text: "Geçmişi temizle";
+                            text: @tr("Geçmişi temizle");
                             clicked => { SettingsState.clear-history(); }
                         }
                     }
                     if SettingsState.shown("stats-clear", 6): Row {
                         sid: "stats-clear";
                         eyebrow: root.eyebrow(6);
-                        label: "Dinleme istatistikleri";
-                        hint: "Bu bilgisayarda tutulan bütün dinleme kayıtlarını siler.";
+                        label: @tr("Dinleme istatistikleri");
+                        hint: @tr("Bu bilgisayarda tutulan bütün dinleme kayıtlarını siler.");
                         PillButton {
-                            text: "İstatistikleri temizle";
+                            text: @tr("İstatistikleri temizle");
                             clicked => { SettingsState.clear-stats(); }
                         }
                     }
@@ -1823,10 +1824,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("update-version", 7): Row {
                         sid: "update-version";
                         eyebrow: root.eyebrow(7);
-                        label: "Yüklü sürüm: " + SettingsState.version;
+                        label: @tr("Yüklü sürüm: ") + SettingsState.version;
                         hint: UpdateState.hint + (UpdateState.status != "" ? "\n" + UpdateState.status : "");
                         if UpdateState.configured: PillButton {
-                            text: UpdateState.busy ? "Denetleniyor…" : "Şimdi denetle";
+                            text: UpdateState.busy ? @tr("Denetleniyor…") : @tr("Şimdi denetle");
                             clicked => {
                                 if !UpdateState.busy {
                                     UpdateState.check();
@@ -1837,10 +1838,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("update-auto", 7): Row {
                         sid: "update-auto";
                         eyebrow: root.eyebrow(7);
-                        label: "Otomatik güncelle";
-                        hint: UpdateState.portable ? "Açıkken yeni sürüm olup olmadığı arada bir denetlenir." : "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.";
+                        label: @tr("Otomatik güncelle");
+                        hint: UpdateState.portable ? @tr("Açıkken yeni sürüm olup olmadığı arada bir denetlenir.") : @tr("Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur.");
                         Toggle {
-                            label: "Otomatik güncelle";
+                            label: @tr("Otomatik güncelle");
                             on: UpdateState.auto;
                             toggled(v) => { UpdateState.set-auto(v); }
                         }
@@ -1855,7 +1856,7 @@ export component SettingsPage inherits Rectangle {
                             padding: 16px;
                             spacing: Theme.sp-4;
                             Text {
-                                text: "Sürüm notları";
+                                text: @tr("Sürüm notları");
                                 font-size: Theme.fs-13;
                                 font-weight: 600;
                                 color: Theme.text;
@@ -1874,12 +1875,12 @@ export component SettingsPage inherits Rectangle {
                         spacing: Theme.sp-8;
                         alignment: start;
                         PillButton {
-                            text: "Şimdi kur ve yeniden başlat";
+                            text: @tr("Şimdi kur ve yeniden başlat");
                             primary: true;
                             clicked => { UpdateState.install-now(); }
                         }
                         if !UpdateState.on-exit: PillButton {
-                            text: "Kapatınca kur";
+                            text: @tr("Kapatınca kur");
                             clicked => { UpdateState.install-on-exit(); }
                         }
                     }
@@ -1902,45 +1903,45 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("render", 8): Row {
                         sid: "render";
                         eyebrow: root.eyebrow(8);
-                        label: "Çizim";
-                        hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda geçişler Sade düzeyi aşmaz. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur." : "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.";
+                        label: @tr("Çizim");
+                        hint: Settings.light-mode ? "OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar. Hafif modda geçişler Sade düzeyi aşmaz. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur." : @tr("OpenGL ekran kartını kullanır. Hafif mod ekran kartını kullanmaz, daha az bellek harcar; cam efekti kapanır. Değiştirince Flowy kendini hemen yeniden başlatır; çalan şarkı ve sıra korunur.");
                         Chip {
-                            text: "OpenGL";
+                            text: @tr("OpenGL");
                             selected: !SettingsState.light-mode;
                             clicked => { SettingsState.set-light-mode(false); }
                         }
                         Chip {
-                            text: "Hafif mod";
+                            text: @tr("Hafif mod");
                             selected: SettingsState.light-mode;
                             clicked => { SettingsState.set-light-mode(true); }
                         }
                     }
                     if SettingsState.gl-failed && SettingsState.shown("render", 8): Row {
                         sid: "render-retry";
-                        label: "OpenGL bu bilgisayarda açılamamıştı";
-                        hint: "Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene.";
+                        label: @tr("OpenGL bu bilgisayarda açılamamıştı");
+                        hint: @tr("Bu yüzden yazılım çizimi kullanılıyor. Sürücüyü güncellediysen yeniden dene.");
                         PillButton {
-                            text: "OpenGL'i yeniden dene";
+                            text: @tr("OpenGL'i yeniden dene");
                             clicked => { SettingsState.reset-gl(); }
                         }
                     }
                     if SettingsState.shown("data-folder", 8): Row {
                         sid: "data-folder";
                         eyebrow: root.eyebrow(8);
-                        label: "Veri klasörü";
+                        label: @tr("Veri klasörü");
                         hint: SettingsState.data-dir;
                         PillButton {
-                            text: "Klasörü aç";
+                            text: @tr("Klasörü aç");
                             clicked => { SettingsState.open-data-folder(); }
                         }
                     }
                     if SettingsState.shown("reset", 8): Row {
                         sid: "reset";
                         eyebrow: root.eyebrow(8);
-                        label: "Ayarları sıfırla";
-                        hint: "Görünüm, hareket, oynatma ve gizlilik ayarları varsayılana döner. Kütüphanen, listelerin ve geçmişin silinmez.";
+                        label: @tr("Ayarları sıfırla");
+                        hint: @tr("Görünüm, hareket, oynatma ve gizlilik ayarları varsayılana döner. Kütüphanen, listelerin ve geçmişin silinmez.");
                         PillButton {
-                            text: "Sıfırla";
+                            text: @tr("Sıfırla");
                             clicked => { SettingsState.reset-settings(); }
                         }
                     }
@@ -1952,20 +1953,20 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("game-mode", 11): Row {
                         sid: "game-mode";
                         eyebrow: root.eyebrow(11);
-                        label: "Oyun modu";
-                        hint: (SettingsState.game-mode == 2 ? "Kapalı. " : SettingsState.game-mode == 1 ? "Flowy arka plandayken her zaman uygulanır. " : "Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. ") + "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
+                        label: @tr("Oyun modu");
+                        hint: (SettingsState.game-mode == 2 ? @tr("Kapalı. ") : SettingsState.game-mode == 1 ? @tr("Flowy arka plandayken her zaman uygulanır. ") : "Tam ekran oyun, bilinen bir oyun ya da listedeki bir oyun açılınca kendiliğinden açılır; bilinen ve listedeki oyunlarda Alt+Tab'a basınca da oyun kapanana kadar sürer. ") + "Oyun sırasında indirmeler ve arka plan işleri bekler, bellek boşaltılır ve Flowy düşük öncelikte çalışır; Flowy arka plandayken animasyonlar da durur. Müzik, medya tuşları ve tepsi çalışmaya devam eder.\n" + SettingsState.game-status;
                         Chip {
-                            text: "Otomatik";
+                            text: @tr("Otomatik");
                             selected: SettingsState.game-mode == 0;
                             clicked => { SettingsState.set-game-mode(0); }
                         }
                         Chip {
-                            text: "Her zaman açık";
+                            text: @tr("Her zaman açık");
                             selected: SettingsState.game-mode == 1;
                             clicked => { SettingsState.set-game-mode(1); }
                         }
                         Chip {
-                            text: "Kapalı";
+                            text: @tr("Kapalı");
                             selected: SettingsState.game-mode == 2;
                             clicked => { SettingsState.set-game-mode(2); }
                         }
@@ -1973,10 +1974,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("game-downloads", 11): Row {
                         sid: "game-downloads";
                         eyebrow: root.eyebrow(11);
-                        label: "Oyun sırasında indirmeleri duraklat";
-                        hint: "Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır.";
+                        label: @tr("Oyun sırasında indirmeleri duraklat");
+                        hint: @tr("Süren indirmeler kuyruğa döner ve oyun bitince kaldığı yerden devam eder. Senin duraklattıkların duraklatılmış kalır.");
                         Toggle {
-                            label: "Oyun sırasında indirmeleri duraklat";
+                            label: @tr("Oyun sırasında indirmeleri duraklat");
                             on: SettingsState.game-pause-downloads;
                             toggled(v) => { SettingsState.set-game-pause-downloads(v); }
                         }
@@ -1984,8 +1985,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("game-list", 11): Row {
                         sid: "game-list";
                         eyebrow: root.eyebrow(11);
-                        label: "Oyun listesi";
-                        hint: SettingsState.game-list.length == 0 ? "Kendiliğinden algılanmayan bir oyunu ekle (pencere modunda da sayılır)." : "Bu programlar her zaman oyun sayılır.";
+                        label: @tr("Oyun listesi");
+                        hint: SettingsState.game-list.length == 0 ? @tr("Kendiliğinden algılanmayan bir oyunu ekle (pencere modunda da sayılır).") : @tr("Bu programlar her zaman oyun sayılır.");
                         VerticalLayout {
                             spacing: Theme.sp-4;
                             alignment: start;
@@ -2000,15 +2001,15 @@ export component SettingsPage inherits Rectangle {
                                     overflow: elide;
                                 }
                                 Chip {
-                                    text: "Kaldır";
-                                    accessible-label: "Kaldır: " + g;
+                                    text: @tr("Kaldır");
+                                    accessible-label: @tr("Kaldır: ") + g;
                                     clicked => { SettingsState.remove-game(i); }
                                 }
                             }
                             HorizontalLayout {
                                 alignment: end;
                                 PillButton {
-                                    text: "Oyun ekle";
+                                    text: @tr("Oyun ekle");
                                     clicked => { SettingsState.add-game(); }
                                 }
                             }
@@ -2017,8 +2018,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("game-exclude", 11): Row {
                         sid: "game-exclude";
                         eyebrow: root.eyebrow(11);
-                        label: "Hariç tutulanlar";
-                        hint: "Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir.";
+                        label: @tr("Hariç tutulanlar");
+                        hint: @tr("Bu programlar tam ekran olsa da oyun sayılmaz. Bu liste diğer kuralların hepsinden önce gelir.");
                         VerticalLayout {
                             spacing: Theme.sp-4;
                             alignment: start;
@@ -2033,15 +2034,15 @@ export component SettingsPage inherits Rectangle {
                                     overflow: elide;
                                 }
                                 Chip {
-                                    text: "Kaldır";
-                                    accessible-label: "Kaldır: " + g;
+                                    text: @tr("Kaldır");
+                                    accessible-label: @tr("Kaldır: ") + g;
                                     clicked => { SettingsState.remove-game-exclude(i); }
                                 }
                             }
                             HorizontalLayout {
                                 alignment: end;
                                 PillButton {
-                                    text: "Program ekle";
+                                    text: @tr("Program ekle");
                                     clicked => { SettingsState.add-game-exclude(); }
                                 }
                             }
@@ -2085,10 +2086,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("chords-panel", 12): Row {
                         sid: "chords-panel";
                         eyebrow: root.eyebrow(12);
-                        label: "Enstrüman bölümü";
-                        hint: "Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir.";
+                        label: @tr("Enstrüman bölümü");
+                        hint: @tr("Sözler panelinde Enstrüman sekmesi açılır: çalan şarkının akorları sesten çıkarılır ve çalmayla birlikte akar. Yalnız önbellekteki ya da indirilmiş şarkılar çözülür; sonuç otomatiktir, hatalı olabilir.");
                         Toggle {
-                            label: "Enstrüman bölümü";
+                            label: @tr("Enstrüman bölümü");
                             on: SettingsState.chords-panel;
                             toggled(v) => { SettingsState.set-chords-panel(v); }
                         }
@@ -2096,9 +2097,9 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("chords-instrument", 12): Row {
                         sid: "chords-instrument";
                         eyebrow: root.eyebrow(12);
-                        label: "Varsayılan enstrüman";
-                        hint: "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir.";
-                        for p[i] in ["Gitar", "Ukulele", "Piyano"]: Chip {
+                        label: @tr("Varsayılan enstrüman");
+                        hint: @tr("Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir.");
+                        for p[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Chip {
                             text: p;
                             selected: SettingsState.chords-instrument == i;
                             clicked => { SettingsState.set-chords-instrument(i); }
@@ -2109,10 +2110,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("feedback", 13): Row {
                         sid: "feedback";
                         eyebrow: root.eyebrow(13);
-                        label: "Geri bildirim";
-                        hint: FeedbackState.offline ? "Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin." : "Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.";
+                        label: @tr("Geri bildirim");
+                        hint: FeedbackState.offline ? @tr("Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin.") : @tr("Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.");
                         PillButton {
-                            text: "Geri bildirim gönder";
+                            text: @tr("Geri bildirim gönder");
                             enabled: !FeedbackState.offline;
                             clicked => { FeedbackState.request(); }
                         }
@@ -2120,8 +2121,8 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("about", 13): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(13);
-                        label: "Flowy " + SettingsState.version;
-                        hint: "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.";
+                        label: @tr("Flowy ") + SettingsState.version;
+                        hint: @tr("GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.");
                         // Marka işareti (vurgu rengi).
                         Image {
                             source: @image-url("../brand/flowy-mark-mono.svg");

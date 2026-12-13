@@ -1,5 +1,6 @@
 //! Ayarlardaki YouTube oturumu ve hesaptan yerel listeye aktarma.
 
+use crate::i18n::{mark, t, tf, tn};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -32,7 +33,7 @@ fn may_open_library(signed_in: bool, already_open: bool, other_modal: bool) -> b
 const READY_ERROR: &str = "YouTube Music henüz hazır değil. Biraz sonra tekrar dene.";
 const LIBRARY_REQUIRED: &str = "Listelerini görmek için YouTube hesabına giriş yap.";
 const LIBRARY_SESSION_ERROR: &str =
-    "YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.";
+    mark("YouTube oturumu doğrulanamadı. Yeniden giriş yapıp tekrar dene.");
 /// Beğenilen şarkılar YouTube'da `LM` (TV oturumunda `LL`) kimliğiyle gelir; Flowy'da ayrı
 /// liste değil, yerel Beğenilenler'e eklenir.
 const LIKED_IDS: [&str; 2] = ["LM", "LL"];
@@ -229,7 +230,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
         return;
     }
     let Some(meta) = meta() else {
-        state.set_message(READY_ERROR.into());
+        state.set_message(t(READY_ERROR).into());
         return;
     };
     state.set_message("".into());
@@ -246,7 +247,7 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
         };
         let error = match started {
             None => None,
-            Some(Err(e)) => Some(account_error(e.kind, "Giriş kodu alınamadı.")),
+            Some(Err(e)) => Some(account_error(e.kind, t("Giriş kodu alınamadı."))),
             Some(Ok(code)) => {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     let state = ui.global::<AccountState>();
@@ -263,9 +264,9 @@ fn sign_in(ui: &AppWindow, cancel: &Cancel) {
                 .err()
                 .map(|e| match e.kind {
                     ErrorKind::Auth | ErrorKind::Timeout => {
-                        "Kod onaylanamadı veya süresi doldu. Tekrar dene."
+                        t("Kod onaylanamadı veya süresi doldu. Tekrar dene.")
                     }
-                    kind => account_error(kind, "Giriş tamamlanamadı."),
+                    kind => account_error(kind, t("Giriş tamamlanamadı.")),
                 })
             }
         };
@@ -295,11 +296,11 @@ fn open_verification(ui: &AppWindow) {
         return;
     }
     let Ok(url) = validate_verification_url(&state.get_verification_url()) else {
-        state.set_message("Doğrulama bağlantısı açılamadı.".into());
+        state.set_message(t("Doğrulama bağlantısı açılamadı.").into());
         return;
     };
     let Some(meta) = meta() else {
-        state.set_message(READY_ERROR.into());
+        state.set_message(t(READY_ERROR).into());
         return;
     };
     state.set_message("".into());
@@ -312,7 +313,7 @@ fn open_verification(ui: &AppWindow) {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let state = ui.global::<AccountState>();
                 if !state.get_verification_url().is_empty() {
-                    state.set_message("Varsayılan tarayıcı açılamadı.".into());
+                    state.set_message(t("Varsayılan tarayıcı açılamadı.").into());
                 }
             });
         }
@@ -368,7 +369,7 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
         return;
     }
     let Some(meta) = meta() else {
-        state.set_message(READY_ERROR.into());
+        state.set_message(t(READY_ERROR).into());
         return;
     };
     state.set_signing_out(true);
@@ -388,9 +389,9 @@ fn sign_out(ui: &AppWindow, store: Sender<StoreJob>) {
             let state = ui.global::<AccountState>();
             state.set_signing_out(false);
             let message = if !signed_out {
-                "Güvenli depodaki oturum silinemedi."
+                t("Güvenli depodaki oturum silinemedi.")
             } else if !cache_cleared {
-                "Oturum kapandı. Önbellek temizlenemedi."
+                t("Oturum kapandı. Önbellek temizlenemedi.")
             } else {
                 ""
             };
@@ -409,17 +410,17 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
     *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     dialog.set_retry(false);
     let Some(meta) = meta() else {
-        dialog.set_message(READY_ERROR.into());
+        dialog.set_message(t(READY_ERROR).into());
         dialog.set_retry(true);
         return;
     };
     let caps = meta.yt.capabilities();
     if !caps.library && !caps.authenticated_playback {
-        dialog.set_message(LIBRARY_REQUIRED.into());
+        dialog.set_message(t(LIBRARY_REQUIRED).into());
         return;
     }
     let cookie_library = caps.library;
-    dialog.set_message("Kitaplık okunuyor…".into());
+    dialog.set_message(t("Kitaplık okunuyor…").into());
     dialog.set_phase(AccountLibraryPhase::Loading);
     let stop = cancel.start();
     let likes_stop = likes.cancel.start();
@@ -441,7 +442,9 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
                 Ok(found) => Ok(found),
                 Err(e) if !cookie_library && e.kind == ErrorKind::NotFound => Ok((
                     vec![],
-                    Some("YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı."),
+                    Some(t(
+                        "YouTube TV kitaplığında aktarılabilecek çalma listesi bulunamadı.",
+                    )),
                 )),
                 Err(e) => Err(e),
             }
@@ -462,23 +465,23 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
             let dialog = ui.global::<AccountLibraryState>();
             set_caps(&ui, caps);
             let (rows, message, retry) = if dialog.get_phase() == AccountLibraryPhase::Cancelling {
-                (vec![], "Kitaplık okuma iptal edildi.", true)
+                (vec![], t("Kitaplık okuma iptal edildi."), true)
             } else {
                 match result {
                     Some(Ok((lists, note))) => (
                         library_rows(lists),
-                        note.unwrap_or("Beğenilenler okunuyor…"),
+                        note.unwrap_or(t("Beğenilenler okunuyor…")),
                         false,
                     ),
                     Some(Err(e)) if e.kind == ErrorKind::Auth => {
-                        (vec![], LIBRARY_SESSION_ERROR, false)
+                        (vec![], t(LIBRARY_SESSION_ERROR), false)
                     }
                     Some(Err(e)) => (
                         vec![],
-                        account_error(e.kind, "Çalma listeleri alınamadı."),
+                        account_error(e.kind, t("Çalma listeleri alınamadı.")),
                         true,
                     ),
-                    None => (vec![], "Kitaplık okuma iptal edildi.", true),
+                    None => (vec![], t("Kitaplık okuma iptal edildi."), true),
                 }
             };
             dialog.set_rows(ModelRc::new(VecModel::from(rows)));
@@ -503,7 +506,7 @@ fn load_library(ui: &AppWindow, cancel: &Cancel, likes: &Likes, cache: &LikedCac
                     if live.load(Ordering::SeqCst) == generation
                         && dialog.get_phase() == AccountLibraryPhase::Idle
                     {
-                        dialog.set_message(format!("Beğenilenler okunuyor… {n} şarkı").into());
+                        dialog.set_message(tn("Beğenilenler okunuyor… {n} şarkı", n).into());
                     }
                 });
             }) => liked,
@@ -544,7 +547,7 @@ fn apply_liked(
             dialog.set_liked_checked(!empty);
             *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(liked);
             if empty && dialog.get_rows().row_count() == 0 {
-                say("Hesabında aktarılabilecek bir şey bulunamadı.", false);
+                say(t("Hesabında aktarılabilecek bir şey bulunamadı."), false);
             } else {
                 say(note.unwrap_or(""), false);
             }
@@ -552,14 +555,14 @@ fn apply_liked(
         Err(e) if e.kind == ErrorKind::Auth => {
             if idle {
                 clear_dialog(&dialog);
-                say(LIBRARY_SESSION_ERROR, false);
+                say(t(LIBRARY_SESSION_ERROR), false);
             }
         }
         Err(e) if e.message == profile_sync::LIKED_VIDEOS_ONLY => {
-            say(profile_sync::LIKED_VIDEOS_ONLY, false);
+            say(t(profile_sync::LIKED_VIDEOS_ONLY), false);
         }
         Err(_) => say(
-            "Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin.",
+            t("Beğenilenler okunamadı. Çalma listelerini yine aktarabilirsin."),
             true,
         ),
     }
@@ -607,18 +610,18 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
         .map(|r| (r.id.to_string(), r.title.to_string()))
         .collect();
     if liked.is_none() && selected.is_empty() {
-        dialog.set_message("Aktarılacak bir şey seçilmedi.".into());
+        dialog.set_message(t("Aktarılacak bir şey seçilmedi.").into());
         return;
     }
     let Some(meta) = meta() else {
-        dialog.set_message(READY_ERROR.into());
+        dialog.set_message(t(READY_ERROR).into());
         return;
     };
     dialog.set_message(
         if selected.is_empty() {
-            "Beğenilenler kaydediliyor…"
+            t("Beğenilenler kaydediliyor…")
         } else {
-            "Çalma listeleri alınıyor…"
+            t("Çalma listeleri alınıyor…")
         }
         .into(),
     );
@@ -635,9 +638,15 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 let dialog = ui.global::<AccountLibraryState>();
                 if dialog.get_phase() == AccountLibraryPhase::Fetching {
                     let text = if n == 0 {
-                        format!("Liste {}/{total} alınıyor…", index + 1)
+                        tf(
+                            "Liste {index}/{total} alınıyor…",
+                            &[("index", &(index + 1)), ("total", &total)],
+                        )
                     } else {
-                        format!("Liste {}/{total}: {n} şarkı alındı…", index + 1)
+                        tf(
+                            "Liste {index}/{total}: {n} şarkı alındı…",
+                            &[("index", &(index + 1)), ("total", &total), ("n", &n)],
+                        )
                     };
                     dialog.set_message(text.into());
                 }
@@ -701,7 +710,7 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
         }
         let resume = if summary.changed() || summary.lists_current > 0 || summary.lists_resumed > 0
         {
-            " Bitenler kaydedildi; Aktar kaldığı yerden devam eder."
+            t(" Bitenler kaydedildi; Aktar kaldığı yerden devam eder.")
         } else {
             ""
         };
@@ -720,16 +729,19 @@ fn start_import(ui: &AppWindow, cancel: &Cancel, cache: &LikedCache, store: Send
                 Some(Err(Some(ErrorKind::Auth))) => {
                     clear_dialog(&dialog);
                     dialog.set_retry(false);
-                    finish_import(&ui, &format!("{LIBRARY_SESSION_ERROR}{resume}"));
+                    finish_import(&ui, &format!("{}{resume}", t(LIBRARY_SESSION_ERROR)));
                 }
                 Some(Err(Some(kind))) => {
-                    let text = account_error(kind, "Çalma listeleri alınamadı.");
+                    let text = account_error(kind, t("Çalma listeleri alınamadı."));
                     finish_import(&ui, &format!("{text}{resume}"));
                 }
                 Some(Err(None)) => {
-                    finish_import(&ui, "Aktarım kaydedilemedi. Tekrar dene.");
+                    finish_import(&ui, t("Aktarım kaydedilemedi. Tekrar dene."));
                 }
-                None => finish_import(&ui, &format!("Aktarım iptal edildi.{resume}")),
+                None => finish_import(
+                    &ui,
+                    &tf("Aktarım iptal edildi.{resume}", &[("resume", &resume)]),
+                ),
             }
         });
     });
@@ -743,8 +755,8 @@ fn finish_import(ui: &AppWindow, message: &str) {
 
 fn account_error(kind: ErrorKind, fallback: &'static str) -> &'static str {
     match kind {
-        ErrorKind::Network | ErrorKind::Timeout => "Bağlantı kurulamadı. Tekrar dene.",
-        ErrorKind::RateLimited => "Çok fazla istek gönderildi. Biraz sonra tekrar dene.",
+        ErrorKind::Network | ErrorKind::Timeout => t("Bağlantı kurulamadı. Tekrar dene."),
+        ErrorKind::RateLimited => t("Çok fazla istek gönderildi. Biraz sonra tekrar dene."),
         _ => fallback,
     }
 }
@@ -763,7 +775,7 @@ fn library_rows(lists: Vec<PlaylistSummary>) -> Vec<AccountLibraryRow> {
                 title: playlist_name(&p.title).into(),
                 detail: p
                     .track_count
-                    .map(|n| format!("{n} şarkı"))
+                    .map(|n| tn("{n} şarkı", n as usize))
                     .unwrap_or_default()
                     .into(),
                 checked: true,
@@ -776,7 +788,7 @@ fn playlist_name(title: &str) -> String {
     let cleaned = safe_text(title, usize::MAX);
     let title = cleaned.trim();
     if title.is_empty() {
-        "YouTube Music listesi".into()
+        t("YouTube Music listesi").into()
     } else {
         title.chars().take(DISPLAY_MAX_CHARS).collect()
     }

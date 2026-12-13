@@ -49,8 +49,8 @@ export component VisualHarness inherits Window {
     if root.scene == 5: Rectangle {
         EmptyState {
             icon: @image-url("icons/music.svg");
-            title: "Bu listede şarkı yok";
-            body: "Şarkı eklemek için bir şarkıya sağ tıkla.";
+            title: @tr("Bu listede şarkı yok");
+            body: @tr("Şarkı eklemek için bir şarkıya sağ tıkla.");
         }
         ContextMenu { }
     }

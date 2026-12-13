@@ -8,7 +8,7 @@ import { Chip } from "../components/page_parts.slint";
 import { ChordsView } from "chords_panel.slint";
 
 // Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
-// "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
+// @tr("Çalan satıra dön") düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
 // Dar başlıkta tam ekran düğmesi: yalnız simge (dört köşe ayracı). Dışa doğru köşeler "tam ekran",
 // içe doğru köşeler "tam ekrandan çık".
 component FullscreenIconButton inherits Rectangle {
@@ -101,7 +101,7 @@ export component LyricsPanel inherits Rectangle {
             wrap: word-wrap;
         }
         if NowState.lyrics-kind == 3 && AppState.now.has-track: Text {
-            text: "Sözler LRCLib'den aranır; bu şarkı için kayıt yok.";
+            text: @tr("Sözler LRCLib'den aranır; bu şarkı için kayıt yok.");
             font-size: Theme.fs-13;
             color: Theme.text-2;
             horizontal-alignment: center;
@@ -188,7 +188,7 @@ export component LyricsPanel inherits Rectangle {
         width: self.min-width;
         x: (root.width - self.width) / 2;
         y: fl.y + fl.height - self.height - Theme.sp-8;
-        text: "Çalan satıra dön";
+        text: @tr("Çalan satıra dön");
         primary: true;
         clicked => {
             root.follow = true;
@@ -212,7 +212,7 @@ export component LyricsPanel inherits Rectangle {
         if NowState.chords-enabled: HorizontalLayout {
             horizontal-stretch: 1;
             spacing: Theme.sp-4;
-            for t[i] in ["Sözler", "Enstrüman"]: Chip {
+            for t[i] in [@tr("Sözler"), @tr("Enstrüman")]: Chip {
                 text: t;
                 horizontal-stretch: 1;
                 selected: NowState.panel-tab == i;
@@ -222,13 +222,13 @@ export component LyricsPanel inherits Rectangle {
         if !NowState.chords-enabled: Rectangle { horizontal-stretch: 1; }
         if root.width >= 480px: PillButton {
             horizontal-stretch: 0;
-            text: root.large ? "Tam ekrandan çık" : "Tam ekran sözler";
+            text: root.large ? @tr("Tam ekrandan çık") : @tr("Tam ekran sözler");
             clicked => { NowState.set-fullscreen(!root.large); }
         }
         if root.width < 480px: FullscreenIconButton {
             horizontal-stretch: 0;
             exit: root.large;
-            label: root.large ? "Tam ekrandan çık" : "Tam ekran sözler";
+            label: root.large ? @tr("Tam ekrandan çık") : @tr("Tam ekran sözler");
             clicked => { NowState.set-fullscreen(!root.large); }
         }
     }
@@ -239,7 +239,7 @@ export component LyricsPanel inherits Rectangle {
         height: 36px;
         spacing: Theme.sp-4;
         Text {
-            text: root.width < 260px ? "LRCLib" : "Sözler: LRCLib";
+            text: root.width < 260px ? "LRCLib" : @tr("Sözler: LRCLib");
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;

@@ -1,6 +1,7 @@
 //! Çökme/donma raporu sorusu ve "Çökme raporlarını gönder" ayarı. Gönderim ve karar
 //! `crate::reports`ta, dosyalar `crate::diag`ta.
 
+use crate::i18n::t;
 use std::path::PathBuf;
 
 use slint::ComponentHandle;
@@ -53,17 +54,17 @@ impl PagesCtl {
         self.open_dialog(
             DialogCtx::CrashReport(paths),
             title,
-            "Rapor sürümü, Windows sürümünü, hata iletisini ve son günlük satırlarını içerir. Kullanıcı klasörün ve hesap bilgilerin gönderilmez.",
+            t("Rapor sürümü, Windows sürümünü, hata iletisini ve son günlük satırlarını içerir. Kullanıcı klasörün ve hesap bilgilerin gönderilmez."),
             false,
             "",
-            "Gönder",
+            t("Gönder"),
             false,
         );
         if let Some(ui) = self.ui() {
             let d = ui.global::<DialogState>();
-            d.set_cancel_label("Gönderme".into());
-            d.set_check_label("Her zaman gönder".into());
-            d.set_link_label("Raporu göster".into());
+            d.set_cancel_label(t("Gönderme").into());
+            d.set_check_label(t("Her zaman gönder").into());
+            d.set_link_label(t("Raporu göster").into());
         }
     }
 
@@ -87,7 +88,7 @@ impl PagesCtl {
         if let Some(path) = paths.last()
             && !crate::window::open_text_file(path)
         {
-            toast("Rapor açılamadı");
+            toast(t("Rapor açılamadı"));
         }
     }
 }
@@ -99,13 +100,15 @@ fn send(paths: Vec<PathBuf>, announce: bool) {
         }
         post_pages(move |_| {
             if failed == 0 && sent > 0 {
-                toast("Rapor gönderildi, teşekkürler");
+                toast(t("Rapor gönderildi, teşekkürler"));
             } else if failed > 0 {
-                toast("Rapor gönderilemedi; bir dahaki açılışta yeniden sorulacak");
+                toast(t(
+                    "Rapor gönderilemedi; bir dahaki açılışta yeniden sorulacak",
+                ));
             }
         });
     });
     if !started && announce {
-        toast("Rapor gönderilemedi");
+        toast(t("Rapor gönderilemedi"));
     }
 }

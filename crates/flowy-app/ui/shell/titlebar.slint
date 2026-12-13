@@ -194,26 +194,26 @@ export component NavButtons inherits Rectangle {
 
     back := BarButton {
         kind: 3;
-        label: "Geri";
+        label: @tr("Geri");
         enabled: AppState.can-go-back;
         x: 0;
         clicked => { AppState.go-back(); }
     }
     fwd := BarButton {
         kind: 4;
-        label: "İleri";
+        label: @tr("İleri");
         enabled: AppState.can-go-forward;
         x: Settings.tb-btn-w + Settings.tb-gap;
         clicked => { AppState.go-forward(); }
     }
     BarTip {
-        text: "Geri (Alt+←)";
+        text: @tr("Geri (Alt+←)");
         show: back.tip-hover;
         x: 0;
         y: root.tip-y;
     }
     BarTip {
-        text: "İleri (Alt+→)";
+        text: @tr("İleri (Alt+→)");
         show: fwd.tip-hover;
         x: fwd.x;
         y: root.tip-y;
@@ -232,14 +232,14 @@ export component TitleBar inherits Rectangle {
 
     minb := BarButton {
         kind: 0;
-        label: "Küçült";
+        label: @tr("Küçült");
         x: root.width - Settings.tb-margin - 3 * Settings.tb-btn-w - 2 * Settings.tb-gap;
         y: root.btn-y;
         clicked => { AppState.window-minimize(); }
     }
     maxb := BarButton {
         kind: 1;
-        label: Settings.maximized ? "Önceki boyut" : "Büyüt";
+        label: Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt");
         x: root.width - Settings.tb-margin - 2 * Settings.tb-btn-w - Settings.tb-gap;
         y: root.btn-y;
         native-hover: Settings.max-hover;
@@ -248,7 +248,7 @@ export component TitleBar inherits Rectangle {
     }
     close := BarButton {
         kind: 2;
-        label: "Kapat";
+        label: @tr("Kapat");
         x: root.width - Settings.tb-margin - Settings.tb-btn-w;
         y: root.btn-y;
         clicked => { AppState.window-close(); }
@@ -256,7 +256,7 @@ export component TitleBar inherits Rectangle {
 
     // İpuçları düğmenin altında, pencere kenarına taşmadan.
     BarTip {
-        text: "Küçült";
+        text: @tr("Küçült");
         show: minb.hot;
         x: minb.x + (minb.width - self.width) / 2;
         y: root.height;
@@ -268,7 +268,7 @@ export component TitleBar inherits Rectangle {
         y: root.height;
     }
     BarTip {
-        text: "Kapat";
+        text: @tr("Kapat");
         show: close.hot;
         x: min(close.x + (close.width - self.width) / 2, root.width - self.width - 4px);
         y: root.height;

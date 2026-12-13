@@ -4,6 +4,7 @@
 //! değerler (belirteç, gizli anahtar) hizmetin anahtar deposu yoluyla saklanır, buradan
 //! geri okunmaz ve ekranda gösterilmez. Ağ çağrıları arayüz iş parçacığında yapılmaz.
 
+use crate::i18n::{t, tn};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,37 +48,35 @@ fn integrations() -> Option<Arc<Integrations>> {
 /// Durum noktası: 0 kapalı, 1 bekliyor, 2 bağlı, 3 sorun var.
 pub fn discord_line(state: DiscordLink, showing: bool, private: bool) -> (i32, &'static str) {
     match state {
-        DiscordLink::Disabled => (0, "Kapalı"),
-        DiscordLink::NotConfigured => (3, "Uygulama kimliği eksik ya da geçersiz"),
-        _ if private => (1, "Gizli oturumda gönderilmiyor"),
-        DiscordLink::Waiting => (1, "Discord açık değil; açılınca bağlanılacak"),
-        DiscordLink::Connected if showing => (2, "Discord'da dinlediğin şarkı görünüyor"),
-        DiscordLink::Connected => (2, "Bağlandı; şarkı çalınca Discord'da görünecek"),
+        DiscordLink::Disabled => (0, t("Kapalı")),
+        DiscordLink::NotConfigured => (3, t("Uygulama kimliği eksik ya da geçersiz")),
+        _ if private => (1, t("Gizli oturumda gönderilmiyor")),
+        DiscordLink::Waiting => (1, t("Discord açık değil; açılınca bağlanılacak")),
+        DiscordLink::Connected if showing => (2, t("Discord'da dinlediğin şarkı görünüyor")),
+        DiscordLink::Connected => (2, t("Bağlandı; şarkı çalınca Discord'da görünecek")),
     }
 }
 
 /// ListenBrainz ve Last.fm için Türkçe durum satırı.
 pub fn provider_line(p: &ProviderStatus, is_lastfm: bool, private: bool) -> (i32, String) {
     match p.state {
-        LinkState::Disabled => (0, "Kapalı".into()),
+        LinkState::Disabled => (0, t("Kapalı").into()),
         LinkState::NotConfigured if p.message.starts_with("Anahtar deposuna") => {
-            (3, "Anahtar deposuna erişilemedi; yeniden bağlan".into())
+            (3, t("Anahtar deposuna erişilemedi; yeniden bağlan").into())
         }
         LinkState::NotConfigured => (
             3,
             match (is_lastfm, p.keys_ok) {
-                (false, _) => "Hesap bağlı değil",
-                (true, false) => "API anahtarı girilmemiş",
-                (true, true) => "Hesap bağlı değil",
+                (false, _) => t("Hesap bağlı değil"),
+                (true, false) => t("API anahtarı girilmemiş"),
+                (true, true) => t("Hesap bağlı değil"),
             }
             .into(),
         ),
-        LinkState::NeedsAuth => (3, "Oturum reddedildi; yeniden bağlan".into()),
-        LinkState::Ready if private => (1, "Gizli oturumda gönderilmiyor".into()),
-        LinkState::Ready if p.pending > 0 => {
-            (2, format!("Bağlandı ({} dinleme sırada)", p.pending))
-        }
-        LinkState::Ready => (2, "Bağlandı".into()),
+        LinkState::NeedsAuth => (3, t("Oturum reddedildi; yeniden bağlan").into()),
+        LinkState::Ready if private => (1, t("Gizli oturumda gönderilmiyor").into()),
+        LinkState::Ready if p.pending > 0 => (2, tn("Bağlandı ({n} dinleme sırada)", p.pending)),
+        LinkState::Ready => (2, t("Bağlandı").into()),
     }
 }
 
@@ -97,7 +96,9 @@ pub fn check_discord_id(input: &str) -> Result<String, &'static str> {
     if t.is_empty() || valid_app_id(t) {
         Ok(t.to_string())
     } else {
-        Err("Geçersiz kimlik: yalnız rakamlardan oluşan 15–25 haneli bir sayı olmalı.")
+        Err(crate::i18n::t(
+            "Geçersiz kimlik: yalnız rakamlardan oluşan 15–25 haneli bir sayı olmalı.",
+        ))
     }
 }
 
@@ -169,11 +170,11 @@ fn refresh_status(ui: &AppWindow) {
     let c = ui.global::<ConnectionsState>();
     let private = ui.global::<SettingsState>().get_private_session();
     let Some(i) = integrations() else {
-        c.set_discord_status("Henüz hazır değil".into());
+        c.set_discord_status(t("Henüz hazır değil").into());
         c.set_discord_level(0);
-        c.set_lb_status("Henüz hazır değil".into());
+        c.set_lb_status(t("Henüz hazır değil").into());
         c.set_lb_level(0);
-        c.set_lf_status("Henüz hazır değil".into());
+        c.set_lf_status(t("Henüz hazır değil").into());
         c.set_lf_level(0);
         return;
     };
@@ -232,7 +233,7 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
                         }
                     }));
                     reload(&tx, &weak, true);
-                    toast("Discord uygulama kimliği kaydedildi");
+                    toast(t("Discord uygulama kimliği kaydedildi"));
                 }
             }
         });
@@ -251,11 +252,11 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
             let c = ui.global::<ConnectionsState>();
             let token = token.trim().to_string();
             if token.is_empty() {
-                c.set_lb_error("Önce belirteci yapıştır.".into());
+                c.set_lb_error(t("Önce belirteci yapıştır.").into());
                 return;
             }
             let Some(i) = integrations() else {
-                c.set_lb_error("Flowy henüz hazır değil; birazdan yeniden dene.".into());
+                c.set_lb_error(t("Flowy henüz hazır değil; birazdan yeniden dene.").into());
                 return;
             };
             c.set_lb_busy(true);
@@ -303,7 +304,7 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
             let Some(ui) = weak.upgrade() else { return };
             let c = ui.global::<ConnectionsState>();
             let Some(i) = integrations() else {
-                c.set_lf_error("Flowy henüz hazır değil; birazdan yeniden dene.".into());
+                c.set_lf_error(t("Flowy henüz hazır değil; birazdan yeniden dene.").into());
                 return;
             };
             c.set_lf_busy(true);
@@ -331,7 +332,7 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
             let Some(ui) = weak.upgrade() else { return };
             let c = ui.global::<ConnectionsState>();
             let Some(i) = integrations() else {
-                c.set_lf_error("Flowy henüz hazır değil; birazdan yeniden dene.".into());
+                c.set_lf_error(t("Flowy henüz hazır değil; birazdan yeniden dene.").into());
                 return;
             };
             c.set_lf_busy(true);
@@ -355,13 +356,13 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
                             c.set_lf_pending(true);
                             if !opened {
                                 c.set_lf_error(
-                                    "Tarayıcı açılamadı; Last.fm izin sayfasını elle aç.".into(),
+                                    t("Tarayıcı açılamadı; Last.fm izin sayfasını elle aç.").into(),
                                 );
                             }
                         }
-                        Ok(_) => {
-                            c.set_lf_error("Last.fm adresi beklenmedik; işlem durduruldu.".into())
-                        }
+                        Ok(_) => c.set_lf_error(
+                            t("Last.fm adresi beklenmedik; işlem durduruldu.").into(),
+                        ),
                         Err(e) => c.set_lf_error(e.into()),
                     }
                 });
@@ -485,7 +486,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         .spawn(f)
         .is_err()
     {
-        toast("İşlem başlatılamadı");
+        toast(t("İşlem başlatılamadı"));
     }
 }
 

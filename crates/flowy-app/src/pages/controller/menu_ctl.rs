@@ -195,7 +195,7 @@ fn dl_entry(d: &DlFact, group: i32) -> Option<MenuEntry> {
         DlFact::Hidden => return None,
         DlFact::Idle => it("İndir", CARD_DOWNLOAD, "download", group),
         DlFact::Active(pct) => it(
-            &format!("İndiriliyor… %{pct}"),
+            &tf("İndiriliyor… %{pct}", &[("pct", &pct)]),
             CARD_DOWNLOAD,
             "download",
             group,
@@ -203,7 +203,7 @@ fn dl_entry(d: &DlFact, group: i32) -> Option<MenuEntry> {
         .active()
         .off(),
         DlFact::Done => it(
-            "İndirildi: kaldır",
+            t("İndirildi: kaldır"),
             CARD_DL_REMOVE,
             "circle-check-fill",
             group,
@@ -229,7 +229,7 @@ fn add_to_sub(f: &CardFacts) -> Vec<MenuEntry> {
 fn move_sub(f: &CardFacts) -> Vec<MenuEntry> {
     let mut v = Vec::new();
     if f.in_folder {
-        v.push(it("Klasör dışına", CARD_FOLDER_NONE, "library-big", 0));
+        v.push(it(t("Klasör dışına"), CARD_FOLDER_NONE, "library-big", 0));
     }
     v.extend(
         f.folders
@@ -276,23 +276,23 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             if !f.empty {
                 play_group(&mut b, 0);
             }
-            b.push(it("Yeniden adlandır", CARD_RENAME, "pencil", 1));
+            b.push(it(t("Yeniden adlandır"), CARD_RENAME, "pencil", 1));
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
             }
             let delete = if f.yt_linked {
-                "Kitaplıktan kaldır"
+                t("Kitaplıktan kaldır")
             } else {
-                "Sil"
+                t("Sil")
             };
             b.push(it(delete, CARD_DELETE, "trash-2", 1).key("Del").danger());
             b.push(it("Çalma listesi oluştur", CARD_NEW_LIST, "plus", 2));
-            b.push(it("Yeni klasör", CARD_NEW_FOLDER, "folder-plus", 2));
-            b.push_sub(it("Klasöre taşı", CARD_MOVE, "folder", 3), move_sub(f));
+            b.push(it(t("Yeni klasör"), CARD_NEW_FOLDER, "folder-plus", 2));
+            b.push_sub(it(t("Klasöre taşı"), CARD_MOVE, "folder", 3), move_sub(f));
             if !f.empty {
                 b.push_sub(
                     it(
-                        "Başka bir çalma listesine ekle",
+                        t("Başka bir çalma listesine ekle"),
                         CARD_ADD_TO,
                         "list-plus",
                         3,
@@ -301,9 +301,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                     add_to_sub(f),
                 );
             }
-            b.push(pin_entry(f.pinned, "Sabitle", "Sabitlemeyi kaldır", 4));
+            b.push(pin_entry(f.pinned, t("Sabitle"), t("Sabitlemeyi kaldır"), 4));
             b.push_sub(
-                it("Paylaş", CARD_SHARE, "share-2", 5).key("S"),
+                it(t("Paylaş"), CARD_SHARE, "share-2", 5).key("S"),
                 share_sub(f),
             );
         }
@@ -317,7 +317,7 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             if !f.empty {
                 b.push_sub(
                     it(
-                        "Başka bir çalma listesine ekle",
+                        t("Başka bir çalma listesine ekle"),
                         CARD_ADD_TO,
                         "list-plus",
                         2,
@@ -329,13 +329,13 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
         }
         "album" => {
             play_group(&mut b, 0);
-            b.push(it("Albüme git", CARD_GO, "disc-album", 1));
+            b.push(it(t("Albüme git"), CARD_GO, "disc-album", 1));
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
             }
             b.push_sub(
                 it(
-                    "Başka bir çalma listesine ekle",
+                    t("Başka bir çalma listesine ekle"),
                     CARD_ADD_TO,
                     "list-plus",
                     2,
@@ -343,9 +343,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 .key("P"),
                 add_to_sub(f),
             );
-            b.push(pin_entry(f.pinned, "Sabitle", "Sabitlemeyi kaldır", 3));
+            b.push(pin_entry(f.pinned, t("Sabitle"), t("Sabitlemeyi kaldır"), 3));
             b.push_sub(
-                it("Paylaş", CARD_SHARE, "share-2", 4).key("S"),
+                it(t("Paylaş"), CARD_SHARE, "share-2", 4).key("S"),
                 share_sub(f),
             );
         }
@@ -362,16 +362,16 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 .key("F"),
             );
             let block = if f.blocked {
-                "Bu sanatçıyı yeniden çal"
+                t("Bu sanatçıyı yeniden çal")
             } else {
-                "Bu sanatçıyı çalma"
+                t("Bu sanatçıyı çalma")
             };
             b.push(it(block, CARD_BLOCK_ARTIST, "ban", 0));
             b.push(it("Sanatçı sayfasına git", CARD_GO, "user-round", 1));
             b.push(pin_entry(
                 f.pinned,
-                "Sanatçıyı sabitle",
-                "Sabitlemeyi kaldır",
+                t("Sanatçıyı sabitle"),
+                t("Sabitlemeyi kaldır"),
                 1,
             ));
             // Engelli sanatçının radyosu onun şarkısıyla başlardı: giriş gösterilmez.
@@ -379,17 +379,17 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 b.push(it("Sanatçı radyosuna git", CARD_RADIO, "radio", 1).key("R"));
             }
             if f.auto {
-                b.push(it("Kitaplıktan kaldır", CARD_REMOVE_AUTO, "x", 2));
+                b.push(it(t("Kitaplıktan kaldır"), CARD_REMOVE_AUTO, "x", 2));
             }
             b.push_sub(
-                it("Paylaş", CARD_SHARE, "share-2", 3).key("S"),
+                it(t("Paylaş"), CARD_SHARE, "share-2", 3).key("S"),
                 share_sub(f),
             );
         }
         _ => {}
     }
     if f.home_hide && f.kind != "artist" {
-        b.push(it("İlgilenmiyorum", CARD_HIDE_ARTIST, "x", 9));
+        b.push(it(t("İlgilenmiyorum"), CARD_HIDE_ARTIST, "x", 9));
     }
     b.finish()
 }
@@ -425,7 +425,7 @@ fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
     if v.len() > SUB_VIEW_MAX {
         let more = v.len() - SUB_VIEW_MAX;
         v.truncate(SUB_VIEW_MAX);
-        v.push(it(&format!("… {more} giriş daha: aramayla bul"), 0, "", 9).off());
+        v.push(it(&tf("… {more} giriş daha: aramayla bul", &[("more", &more)]), 0, "", 9).off());
     }
     v
 }
@@ -639,11 +639,11 @@ impl PagesCtl {
             CARD_NEW_LIST => self.new_playlist_dialog(Vec::new()),
             CARD_NEW_FOLDER => self.open_dialog(
                 DialogCtx::NewFolder,
-                "Yeni klasör",
+                t("Yeni klasör"),
                 "",
                 true,
                 "",
-                "Oluştur",
+                t("Oluştur"),
                 false,
             ),
             CARD_LIST_NEW => self.resolve_card(card, Add::NewList),
@@ -656,11 +656,11 @@ impl PagesCtl {
                 if let Some(n) = local_id {
                     self.open_dialog(
                         DialogCtx::NewFolderFor(n),
-                        "Yeni klasör",
+                        t("Yeni klasör"),
                         "",
                         true,
                         "",
-                        "Oluştur ve taşı",
+                        t("Oluştur ve taşı"),
                         false,
                     );
                 }
@@ -676,28 +676,25 @@ impl PagesCtl {
                 if let Some(n) = local_id {
                     self.open_dialog(
                         DialogCtx::Rename(n),
-                        "Listeyi yeniden adlandır",
+                        t("Listeyi yeniden adlandır"),
                         "",
                         true,
                         &card.title,
-                        "Kaydet",
+                        t("Kaydet"),
                         false,
                     );
                 }
             }
             CARD_DELETE => {
                 if let Some(n) = local_id {
-                    let body = format!(
-                        "“{}” kalıcı olarak silinecek.",
-                        crate::pages::safe_text(&card.title, 60)
-                    );
+                    let body = tf("“{name}” kalıcı olarak silinecek.", &[("name", &crate::pages::safe_text(&card.title, 60))]);
                     self.open_dialog(
                         DialogCtx::Delete(n),
-                        "Liste silinsin mi?",
+                        t("Liste silinsin mi?"),
                         &body,
                         false,
                         "",
-                        "Sil",
+                        t("Sil"),
                         true,
                     );
                 }
@@ -712,15 +709,15 @@ impl PagesCtl {
             CARD_RADIO => self.artist_radio(id),
             CARD_REMOVE_AUTO => self.remove_auto_artist(&card),
             CARD_COPY_LINK => match subs.link {
-                Some(url) if share::copy_text(&url) => toast("Bağlantı kopyalandı"),
-                _ => toast("Bağlantı kopyalanamadı"),
+                Some(url) if share::copy_text(&url) => toast(t("Bağlantı kopyalandı")),
+                _ => toast(t("Bağlantı kopyalanamadı")),
             },
             CARD_OPEN_WEB => {
                 if let Some(url) = subs.link {
                     // ShellExecute kısa sürer ama arayüz iş parçacığını tutmasın.
                     std::thread::spawn(move || {
                         if !share::open_url(&url) {
-                            post_pages(|_| toast("Tarayıcı açılamadı"));
+                            post_pages(|_| toast(t("Tarayıcı açılamadı")));
                         }
                     });
                 }
@@ -735,7 +732,7 @@ impl PagesCtl {
             Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
             Err(e) => {
                 warn(format!("liste taşınamadı: {e:#}"));
-                toast("Liste taşınamadı");
+                toast(t("Liste taşınamadı"));
             }
         });
     }
@@ -792,9 +789,9 @@ impl PagesCtl {
                     }
                 });
                 toast(if want {
-                    "Sabitlendi"
+                    t("Sabitlendi")
                 } else {
-                    "Sabitleme kaldırıldı"
+                    t("Sabitleme kaldırıldı")
                 });
             }
             Err(e) => {
@@ -812,9 +809,7 @@ impl PagesCtl {
                 // Engelli sanatçı kenar çubuğunda görünmez: takibi sessizce yutma.
                 let who = crate::pages::safe_text(&name, 60);
                 post_pages(move |_| {
-                    toast_owned(format!(
-                        "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
-                    ));
+                    toast_owned(tf("“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin", &[("who", &who)]));
                 });
                 return;
             }
@@ -828,14 +823,14 @@ impl PagesCtl {
                     p.reload_library_and_sidebar();
                     let who = crate::pages::safe_text(&name, 60);
                     toast_owned(if was {
-                        format!("“{who}” takipten çıkarıldı")
+                        tf("“{who}” takipten çıkarıldı", &[("who", &who)])
                     } else {
-                        format!("“{who}” takip ediliyor, kenar çubuğunda görünür")
+                        tf("“{who}” takip ediliyor, kenar çubuğunda görünür", &[("who", &who)])
                     });
                 }),
                 Err(e) => {
                     warn(format!("takip değiştirilemedi: {e:#}"));
-                    toast("İşlem tamamlanamadı");
+                    toast(t("İşlem tamamlanamadı"));
                 }
             }
         });
@@ -850,10 +845,7 @@ impl PagesCtl {
             if let Some(key) = blocked_key(st, &id, &name) {
                 post_pages(move |p| {
                     p.unhide_artist(key);
-                    toast_owned(format!(
-                        "“{}” yeniden çalınacak",
-                        crate::pages::safe_text(&name, 60)
-                    ));
+                    toast_owned(tf("“{name}” yeniden çalınacak", &[("name", &crate::pages::safe_text(&name, 60))]));
                 });
                 return;
             }
@@ -866,10 +858,7 @@ impl PagesCtl {
                     post_pages(move |p| {
                         // Kuyrukta sırada bekleyen şarkıları da düşer (çalan şarkı kalır).
                         p.send_quiet(AppCommand::DropHiddenArtistTracks);
-                        let text = format!(
-                            "“{}” artık çalınmayacak",
-                            crate::pages::safe_text(&row.name, 60)
-                        );
+                        let text = tf("“{name}” artık çalınmayacak", &[("name", &crate::pages::safe_text(&row.name, 60))]);
                         p.artist_hidden_with(row, &text);
                         p.reload_library_and_sidebar();
                     });
@@ -877,7 +866,7 @@ impl PagesCtl {
                 Ok(None) => {}
                 Err(e) => {
                     warn(format!("sanatçı engellenemedi: {e:#}"));
-                    toast("Sanatçı engellenemedi");
+                    toast(t("Sanatçı engellenemedi"));
                 }
             }
         });
@@ -889,17 +878,14 @@ impl PagesCtl {
         self.store(move |st| match artists::remove_auto(st, &id) {
             Ok(()) => post_pages(move |p| {
                 p.reload_library_and_sidebar();
-                let text = format!(
-                    "“{}” kenar çubuğundan kaldırıldı",
-                    crate::pages::safe_text(&name, 60)
-                );
+                let text = tf("“{name}” kenar çubuğundan kaldırıldı", &[("name", &crate::pages::safe_text(&name, 60))]);
                 with_shell(|sh| {
                     sh.show_undo_toast(&text, move || {
                         post_pages(move |p| {
                             p.store(move |st| {
                                 if let Err(e) = artists::restore_auto(st, &id) {
                                     warn(format!("sanatçı geri alınamadı: {e:#}"));
-                                    toast("Geri alınamadı");
+                                    toast(t("Geri alınamadı"));
                                 }
                                 post_pages(|p| p.reload_library_and_sidebar());
                             });
@@ -909,7 +895,7 @@ impl PagesCtl {
             }),
             Err(e) => {
                 warn(format!("sanatçı kaldırılamadı: {e:#}"));
-                toast("İşlem tamamlanamadı");
+                toast(t("İşlem tamamlanamadı"));
             }
         });
     }
@@ -917,21 +903,21 @@ impl PagesCtl {
     /// Sanatçı radyosu: sayfa açık olmasa da sanatçının ilk şarkısından başlatılır.
     fn artist_radio(&mut self, id: String) {
         let Some(meta) = self.meta.clone() else {
-            toast("Müzik servisine bağlanılamadı");
+            toast(t("Müzik servisine bağlanılamadı"));
             return;
         };
-        toast("Sanatçı radyosu hazırlanıyor");
+        toast(t("Sanatçı radyosu hazırlanıyor"));
         meta.clone().spawn(async move {
             let yt = meta.yt.clone();
             let res = guarded(async move { yt.artist(&id).await }).await;
             post_pages(move |p| match res {
                 Ok(a) => match a.top_tracks.into_iter().next() {
                     Some(t) => p.send(AppCommand::StartRadio(t)),
-                    None => toast("Sanatçı radyosu başlatılamadı"),
+                    None => toast(t("Sanatçı radyosu başlatılamadı")),
                 },
                 Err(e) => {
                     warn(format!("sanatçı radyosu başlatılamadı: {e}"));
-                    toast("Sanatçı radyosu başlatılamadı");
+                    toast(t("Sanatçı radyosu başlatılamadı"));
                 }
             });
         });

@@ -17,7 +17,7 @@ export component QueueDrawer inherits GlassPanel {
 
         HorizontalLayout {
             Text {
-                text: "Kuyruk";
+                text: @tr("Kuyruk");
                 font-family: Theme.font-display;
                 font-size: Theme.fs-20;
                 font-weight: 600;
@@ -26,7 +26,7 @@ export component QueueDrawer inherits GlassPanel {
             }
             IconButton {
                 icon: @image-url("../icons/x.svg");
-                label: "Kapat";
+                label: @tr("Kapat");
                 clicked => { AppState.queue-open = false; }
             }
         }

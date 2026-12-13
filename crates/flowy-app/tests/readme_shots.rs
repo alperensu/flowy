@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use flowy_app::audio_ui::{band_label, curve_path, format_db, preset_names};
+use flowy_app::i18n;
 use flowy_app::pages::detail::audience_text;
 use flowy_app::{
     AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, HomeState, NowPlayingView,
@@ -16,6 +17,7 @@ use flowy_app::{
     Shelf, SidebarItem, StatChip, Theme, TrackRow, UpdateState,
 };
 use flowy_audio::{EQ_BANDS, EQ_PRESETS};
+use i_slint_backend_testing::ElementQuery;
 use image::RgbaImage;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, update_timers_and_animations};
@@ -470,7 +472,9 @@ fn shelves() -> Vec<Shelf> {
                 mixes
                     .iter()
                     .enumerate()
-                    .map(|(i, (t, a, m))| card("playlist", i, t, a, mosaic(*m, 152), false))
+                    .map(|(i, (t, a, m))| {
+                        card("playlist", i, t, i18n::t(a), mosaic(*m, 152), false)
+                    })
                     .collect(),
             ),
         },
@@ -480,7 +484,9 @@ fn shelves() -> Vec<Shelf> {
                 artists
                     .iter()
                     .enumerate()
-                    .map(|(i, (t, s))| card("artist", i, t, "Sanatçı", cover(*s, 152), true))
+                    .map(|(i, (t, s))| {
+                        card("artist", i, t, i18n::t("Sanatçı"), cover(*s, 152), true)
+                    })
                     .collect(),
             ),
         },
@@ -666,6 +672,69 @@ fn page(ui: &AppWindow, p: Page, route: &str) {
     let app = ui.global::<AppState>();
     app.set_route_id(route.into());
     app.set_page(p);
+}
+
+#[test]
+fn coklu_dil_bas_siz() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
+    window.set_size(PhysicalSize::new(W, H));
+    let ui = AppWindow::new().expect("pencere");
+    let settings = ui.global::<Settings>();
+    settings.set_motion_level(0);
+    settings.set_titlebar(true);
+    ui.show().expect("göster");
+    let app = ui.global::<AppState>();
+    app.set_core_ready(true);
+    app.set_library_pinned(2);
+    let home = ui.global::<HomeState>();
+    home.set_status(1);
+    let state = ui.global::<SettingsState>();
+    state.set_version("0.2.4".into());
+
+    let output = std::env::var("FLOWY_I18N_RENDER_DIR").ok();
+    for (index, tag, label) in [
+        (2, "en", "Language"),
+        (8, "ja", "言語"),
+        (0, "de", "Sprache"),
+        (0, "ru", "Язык"),
+    ] {
+        i18n::select(tag).expect("paketlenen dil");
+        settings.set_japanese_font(tag == "ja");
+        state.set_language(index);
+        let mut sidebar = sidebar_items();
+        sidebar[0].title = i18n::t("Beğenilen şarkılar").into();
+        for item in &mut sidebar[1..] {
+            item.subtitle = i18n::t("Çalma listesi").into();
+        }
+        app.set_library(model(sidebar));
+        let mut shelves = shelves();
+        for (shelf, title) in shelves.iter_mut().zip([
+            "Son çalınanlar",
+            "Sana özel karışımlar",
+            "Sevdiğin sanatçılar",
+        ]) {
+            shelf.title = i18n::t(title).into();
+        }
+        home.set_shelves(model(shelves));
+        page(&ui, Page::Home, "");
+        if let Some(dir) = &output {
+            shoot(&window, dir, &format!("{tag}-home"));
+        }
+        page(&ui, Page::Settings, "");
+        assert!(
+            ElementQuery::from_root(&ui)
+                .match_descendants()
+                .match_accessible_label(label)
+                .find_first()
+                .is_some(),
+            "{tag}: {label}"
+        );
+        if let Some(dir) = &output {
+            shoot_tall(&window, dir, &format!("{tag}-settings"));
+        }
+    }
+    i18n::select("tr").expect("kaynak dili");
 }
 
 #[test]

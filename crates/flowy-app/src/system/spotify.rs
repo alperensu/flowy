@@ -448,7 +448,7 @@ fn apply_clipboard_text(ui: &AppWindow, arm: Arm, text: &str) {
         if !(state.get_open() && state.get_step() == 0) {
             // Not yalnız bağlantı adımında görünür: pencere kapalıyken ya da başka
             // adımdayken de geri bildirim ver.
-            flowy_app::bridge::post(|sh| sh.show_toast(NOT_DETECTED));
+            flowy_app::bridge::post(|sh| sh.show_toast(flowy_app::i18n::t(NOT_DETECTED)));
         }
         return;
     };

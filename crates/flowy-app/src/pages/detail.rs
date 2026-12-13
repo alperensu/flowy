@@ -1,5 +1,6 @@
 //! Sanatçı, albüm ve çalma listesi sayfalarının görünüm modelleri.
 
+use crate::i18n::{mark, t, tf, tn};
 use flowy_plugin_api::{Album, Artist, Playlist, Track};
 
 use super::home::ShelfVm;
@@ -114,17 +115,17 @@ impl ArtistStatsVm {
         // gösterilmez: "—" bir bilgi vermez. Yüklenirken iskelet olarak kalır.
         if self.spotify != Some(None) {
             audience.push(chip(
-                "Spotify · aylık dinleyici",
+                t("Spotify · aylık dinleyici"),
                 self.spotify.map(audience_text),
             ));
         }
         audience.push(chip(
-            "Flowy · bu ay (tüm dinleyiciler)",
+            t("Flowy · bu ay (tüm dinleyiciler)"),
             self.flowy_month
                 .map(|n| n.map_or_else(|| "—".into(), grouped_count)),
         ));
         let mut personal = vec![chip(
-            "Senin dinlemen · son 30 gün",
+            t("Senin dinlemen · son 30 gün"),
             self.personal
                 .as_ref()
                 .map(|p| grouped_count(p.plays_last_30_days)),
@@ -140,7 +141,7 @@ impl ArtistStatsVm {
                 ));
             }
             if let Some(d) = p.first_listen {
-                personal.push(chip("İlk dinlemen", Some(d.label())));
+                personal.push(chip(t("İlk dinlemen"), Some(d.label())));
             }
         }
         (audience, personal)
@@ -154,9 +155,9 @@ pub fn total_duration(tracks: &[Track]) -> String {
     if min == 0 {
         String::new()
     } else if min >= 60 {
-        format!("{} sa {} dk", min / 60, min % 60)
+        tf("{h} sa {m} dk", &[("h", &(min / 60)), ("m", &(min % 60))])
     } else {
-        format!("{min} dk")
+        tf("{n} dk", &[("n", &min)])
     }
 }
 
@@ -170,16 +171,16 @@ pub fn join_meta(parts: &[String]) -> String {
 }
 
 pub fn count_text(n: usize) -> String {
-    format!("{n} şarkı")
+    tn("{n} şarkı", n)
 }
 
 pub fn album_vm(a: &Album) -> DetailVm {
     let s = &a.summary;
     DetailVm {
         eyebrow: if a.tracks.len() <= 3 {
-            "Single".into()
+            t("Single").into()
         } else {
-            "Albüm".into()
+            t("Albüm").into()
         },
         title: s.title.clone(),
         subtitle: s
@@ -310,14 +311,17 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
             });
         }
     };
-    push("Albümler", a.albums.iter().map(album_card).collect());
-    push("Single'lar", a.singles.iter().map(album_card).collect());
+    push(mark("Albümler"), a.albums.iter().map(album_card).collect());
     push(
-        "Benzer sanatçılar",
+        mark("Single'lar"),
+        a.singles.iter().map(album_card).collect(),
+    );
+    push(
+        mark("Benzer sanatçılar"),
         a.related.iter().map(artist_card).collect(),
     );
     DetailVm {
-        eyebrow: "Sanatçı".into(),
+        eyebrow: t("Sanatçı").into(),
         title: a.summary.name.clone(),
         subtitle: String::new(),
         meta: String::new(),
@@ -332,7 +336,7 @@ pub fn artist_vm(a: &Artist) -> DetailVm {
 pub fn playlist_vm(p: &Playlist) -> DetailVm {
     let s = &p.summary;
     DetailVm {
-        eyebrow: "Çalma listesi".into(),
+        eyebrow: t("Çalma listesi").into(),
         title: s.title.clone(),
         subtitle: s.owner.clone().unwrap_or_default(),
         meta: join_meta(&[count_text(p.tracks.len()), total_duration(&p.tracks)]),
