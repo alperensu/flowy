@@ -11,8 +11,11 @@ struct Template {
     notes: [usize; 4],
     count: usize,
     norm: f32,
+    essential: [usize; 4],
+    essential_count: usize,
+    complexity_prior: f32,
     key_prior: f32,
-    resolves_here: [usize; 3],
+    resolves_here: [(usize, f32); 7],
 }
 
 impl Template {
@@ -24,9 +27,24 @@ impl Template {
         for (note, &step) in notes.iter_mut().zip(steps) {
             *note = (root + step) % 12;
         }
+        // 7'li akorlarda (m7b5 hariç) kök, üçlü ve yedili zorunludur; beşli atlanabilir.
+        let (essential, essential_count) = match chord.quality {
+            Quality::Dom7 | Quality::Maj7 | Quality::Min7 => ([notes[0], notes[1], notes[3], 0], 3),
+            _ => (notes, steps.len()),
+        };
+        // Karmaşık ve 7'li akorlar üçlülere göre belirgin kanıt gerektirir.
+        let complexity_prior = match chord.quality {
+            Quality::Maj | Quality::Min | Quality::None => 0.0,
+            Quality::Dom7 | Quality::Maj7 | Quality::Min7 => -0.30,
+            Quality::Dim => -0.25,
+            Quality::Sus2 | Quality::Sus4 => -0.30,
+            Quality::HalfDim7 => -0.40,
+            Quality::Aug => -0.50,
+        };
         let dominant = (root + 7) % 12;
         let leading = (root + 11) % 12;
-        let state_of = |root, quality| {
+        let subdominant = (root + 5) % 12;
+        let state_of = |root: usize, quality: Quality| -> usize {
             let index = Quality::DETECTABLE
                 .iter()
                 .position(|&q| q == quality)
@@ -37,34 +55,35 @@ impl Template {
             notes,
             count: steps.len(),
             norm: 1.0 / (steps.len() as f32).sqrt(),
+            essential,
+            essential_count,
+            complexity_prior,
             key_prior: key.map_or(0.0, |k| key_prior(chord, k)),
-            // Maj ve 7 kökünden beşli aşağı, dim yarım ses yukarı çözülür.
+            // Beşli aşağı (V/V7/ii), yarım ses yukarı (dim) ve plagal (IV/iv) çözülüşler.
             resolves_here: [
-                state_of(dominant, Quality::Maj),
-                state_of(dominant, Quality::Dom7),
-                state_of(leading, Quality::Dim),
+                (state_of(dominant, Quality::Maj), 0.95),
+                (state_of(dominant, Quality::Dom7), 0.95),
+                (state_of(leading, Quality::Dim), 0.80),
+                (state_of(dominant, Quality::Min), 0.50),
+                (state_of(dominant, Quality::Min7), 0.50),
+                (state_of(subdominant, Quality::Maj), 0.35),
+                (state_of(subdominant, Quality::Min), 0.35),
             ],
         }
     }
 
     fn emission(&self, frame: &Frame, bass_total: f32) -> f32 {
         let notes = &self.notes[..self.count];
-        let core = &notes[..3];
-        let core_sum: f32 = core.iter().map(|&n| frame.chroma[n]).sum();
-        let weakest = core.iter().map(|&n| frame.chroma[n]).fold(1.0, f32::min);
-        let mut sum = core_sum;
-        if let Some(&seventh) = notes.get(3) {
-            let energy = frame.chroma[seventh];
-            // Üçlüdeki zayıf bir üst armonik tek başına yedili kanıtı değildir.
-            if energy < 0.25 * core_sum / 3.0 || energy < 0.12 {
-                return f32::NEG_INFINITY;
-            }
-            sum += energy;
-        }
+        let sum: f32 = notes.iter().map(|&n| frame.chroma[n]).sum();
+        let weakest = self.essential[..self.essential_count]
+            .iter()
+            .map(|&n| frame.chroma[n])
+            .fold(1.0f32, f32::min);
         let bass_in_chord: f32 = notes.iter().map(|&n| frame.bass[n]).sum();
         BETA * (sum * self.norm - 0.65 * (0.24 - weakest).max(0.0)) + 0.92 * frame.bass[notes[0]]
             - 0.65 * (bass_total - bass_in_chord)
-            + 0.25 * self.key_prior
+            + self.complexity_prior
+            + 0.65 * self.key_prior
     }
 }
 
@@ -82,13 +101,26 @@ fn key_prior(chord: Chord, key: Key) -> f32 {
     {
         return 0.50;
     }
+    // Minör tonda armonik minör beşinci derece (V / V7) diatonik kadar temeldir.
+    if key.mode == Mode::Minor
+        && degree == 7
+        && matches!(chord.quality, Quality::Maj | Quality::Dom7)
+    {
+        return 0.50;
+    }
+    let tonicizable = match key.mode {
+        Mode::Major => [0, 2, 4, 5, 7, 9],
+        Mode::Minor => [0, 3, 5, 7, 8, 10],
+    };
     let secondary_dom = matches!(chord.quality, Quality::Maj | Quality::Dom7)
-        && scale.contains(&((degree + 5) % 12));
+        && tonicizable.contains(&((degree + 5) % 12));
     let borrowed_iv = key.mode == Mode::Major
         && degree == 5
         && matches!(chord.quality, Quality::Min | Quality::Min7);
+    let borrowed_bvii =
+        key.mode == Mode::Major && degree == 10 && chord.quality == Quality::Maj;
     let passing_dim = chord.quality == Quality::Dim && scale.contains(&((degree + 1) % 12));
-    if secondary_dom || borrowed_iv || passing_dim {
+    if secondary_dom || borrowed_iv || borrowed_bvii || passing_dim {
         return 0.30;
     }
     0.0
@@ -110,7 +142,7 @@ fn emissions(frame: &Frame, templates: &[Template]) -> [f32; STATES] {
 }
 
 /// Ortak geçiş ve birkaç armonik çözülüş istisnası sayesinde O(kare × durum).
-pub fn viterbi(frames: &[Frame], onset: &[bool], key: Option<Key>) -> Vec<u8> {
+pub fn viterbi(frames: &[Frame], onset: &[f32], key: Option<Key>) -> Vec<u8> {
     let Some(first) = frames.first() else {
         return Vec::new();
     };
@@ -125,16 +157,28 @@ pub fn viterbi(frames: &[Frame], onset: &[bool], key: Option<Key>) -> Vec<u8> {
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .expect("en az bir durum");
-        let penalty = if onset[t] { 4.1 } else { 4.9 };
+        // Ataksız karelerde yüksek geçiş cezası (~>=0.5 s kararlılık); güçlü atakta hızlı senkron.
+        let onset_strength = onset.get(t).copied().unwrap_or(0.0);
+        let onset_factor = if onset_strength.is_finite() {
+            (onset_strength / 0.85).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let penalty = 7.4 - 3.4 * onset_factor;
         let mut next = [0.0; STATES];
         for s in 0..STATES {
             let mut source = best;
             let mut score = best_score;
             let mut key_bonus = 0.0;
             if let Some(template) = templates.get(s) {
-                key_bonus = template.key_prior;
-                for p in template.resolves_here {
-                    let resolves = delta[p] + 0.55;
+                key_bonus = 1.2 * template.key_prior;
+                let res_scale = if key.is_none() || template.key_prior > 0.0 {
+                    1.0
+                } else {
+                    0.35
+                };
+                for &(p, bonus) in &template.resolves_here {
+                    let resolves = delta[p] + bonus * res_scale;
                     if resolves > score {
                         (source, score) = (p, resolves);
                     }
@@ -231,7 +275,7 @@ mod tests {
         };
         let mut frames: Vec<_> = (0..10).map(|_| frame([0, 4, 7])).collect();
         frames[5] = frame([0, 4, 9]);
-        assert!(viterbi(&frames, &[false; 10], None).iter().all(|&s| s == 0));
+        assert!(viterbi(&frames, &[0.0; 10], None).iter().all(|&s| s == 0));
     }
 
     #[test]
@@ -260,7 +304,7 @@ mod tests {
         weak.chroma[7] = 0.57;
         weak.chroma[11] = 0.14;
         weak.bass[0] = 1.0;
-        let path = viterbi(&[weak], &[false], None);
+        let path = viterbi(&[weak], &[0.0], None);
         assert_eq!(
             Chord::from_template_index(usize::from(path[0])),
             Chord::new(PitchClass::new(0), Quality::Maj)
@@ -274,10 +318,68 @@ mod tests {
             strong.chroma[pc] = 0.5;
         }
         strong.bass[0] = 1.0;
-        let path = viterbi(&[strong], &[false], None);
+        let path = viterbi(&[strong], &[0.0], None);
         assert_eq!(
             Chord::from_template_index(usize::from(path[0])),
             Chord::new(PitchClass::new(0), Quality::Maj7)
+        );
+    }
+
+    #[test]
+    fn shell_seventh_and_single_dropout_frame_are_recognized() {
+        // Omitted-5th G7 voicing (G, B, F) with G bass.
+        let mut shell = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        for pc in [7, 11, 5] {
+            shell.chroma[pc] = 1.0 / 3.0f32.sqrt();
+        }
+        shell.bass[7] = 1.0;
+        let path = viterbi(&[shell], &[0.0], None);
+        assert_eq!(
+            Chord::from_template_index(usize::from(path[0])),
+            Chord::new(PitchClass::new(7), Quality::Dom7)
+        );
+
+        // Full Cmaj7 run with a single frame missing B stays Cmaj7 (no -inf cliff).
+        let mut cmaj7 = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        for pc in [0, 4, 7, 11] {
+            cmaj7.chroma[pc] = 0.5;
+        }
+        cmaj7.bass[0] = 1.0;
+        let mut c_triad = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        for pc in [0, 4, 7] {
+            c_triad.chroma[pc] = 1.0 / 3.0f32.sqrt();
+        }
+        c_triad.bass[0] = 1.0;
+        let mut frames = Vec::new();
+        for i in 0..8 {
+            frames.push(if i == 4 {
+                Frame {
+                    chroma: c_triad.chroma,
+                    bass: c_triad.bass,
+                    silent: false,
+                }
+            } else {
+                Frame {
+                    chroma: cmaj7.chroma,
+                    bass: cmaj7.bass,
+                    silent: false,
+                }
+            });
+        }
+        let path = viterbi(&frames, &[0.0; 8], None);
+        let want = Chord::new(PitchClass::new(0), Quality::Maj7);
+        assert!(
+            path.iter()
+                .all(|&s| Chord::from_template_index(usize::from(s)) == want)
         );
     }
 

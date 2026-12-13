@@ -317,7 +317,7 @@ impl Spectrum {
                 0.0
             };
             let register_weight = match low_pitch {
-                Some(p) if p > 53.0 => (1.0 - (p - 53.0) * 0.07).clamp(0.65, 1.0),
+                Some(p) if p > 53.0 => (1.0 - (p - 53.0) * 0.11).clamp(0.45, 1.0),
                 Some(_) => 1.0,
                 None => 0.0,
             };
