@@ -2696,10 +2696,20 @@ impl PagesCtl {
     pub(super) fn after_profile_import(&mut self) {
         self.load_liked();
         self.send(AppCommand::RefreshLiked);
-        if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string()) {
+        if self.route == (Page::Playlist, super::LIKED_ROUTE.to_string())
+            || self.is_smart_playlist_route()
+        {
             self.reload_detail();
         }
         self.reload_library_and_sidebar();
+    }
+
+    fn is_smart_playlist_route(&self) -> bool {
+        self.route.0 == Page::Playlist
+            && matches!(
+                PlaylistRoute::parse(&self.route.1),
+                Some(PlaylistRoute::Smart(_))
+            )
     }
 
     pub(super) fn reload_library_and_sidebar(&mut self) {
@@ -4670,6 +4680,8 @@ impl PagesCtl {
                         // (kaydırma konumu korunur).
                         self.remove_detail_row(key);
                     }
+                } else if self.is_smart_playlist_route() {
+                    self.reload_detail();
                 }
                 if self.route.0 == Page::Library {
                     let id = self.route.1.clone();
@@ -5024,7 +5036,12 @@ impl PagesCtl {
                                 {
                                     warn(format!("ziyaretler temizlenemedi: {e:#}"));
                                 }
-                                post_pages(|p| p.reload_library_and_sidebar());
+                                post_pages(|p| {
+                                    p.reload_library_and_sidebar();
+                                    if p.is_smart_playlist_route() {
+                                        p.reload_detail();
+                                    }
+                                });
                             });
                         });
                         toast(t("Dinleme istatistikleri temizlendi"))

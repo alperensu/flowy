@@ -243,6 +243,8 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;
     "#,
+    // 12: speed up latest play lookups for smart playlists.
+    "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
 /// Columns added outside the numbered migrations, each only when missing. Branches that add a
@@ -348,7 +350,6 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len());
-        assert_eq!(v, 12);
         conn.execute(
             "INSERT INTO yt_playlist_removed (playlist_id, provider, video_id) VALUES (1, 'p', 'v')",
             [],
@@ -423,14 +424,14 @@ mod tests {
 
     /// Schema version of the released 0.2.3 (migrations 0..=10; 10 adds `yt_playlist_removed`).
     const RELEASED_0_2_3: usize = 11;
-    /// 0.2.6 adds exactly one numbered migration: 11 adds `blocked_tracks`.
+    /// 0.2.6 adds migration 11 (`blocked_tracks`); migration 12 adds the plays lookup index.
     const RELEASE_0_2_6: usize = RELEASED_0_2_3 + 1;
 
     #[test]
     fn a_0_2_3_database_upgrades_to_0_2_6_with_blocked_tracks_and_sidebar_order() {
-        // The sole new numbered migration adds blocked_tracks. Sidebar order still comes
-        // from ensure_columns.
-        assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6);
+        // The 0.2.6 migration adds blocked_tracks; the current migration adds the plays index.
+        // Sidebar order still comes from ensure_columns.
+        assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6 + 1);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
         {
@@ -460,7 +461,7 @@ mod tests {
         let v: usize = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, RELEASE_0_2_6);
+        assert_eq!(v, MIGRATIONS.len());
         assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
         let removed: i64 = conn
             .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
@@ -478,5 +479,13 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM blocked_tracks", [], |r| r.get(0))
             .unwrap();
         assert_eq!(blocked, 1);
+        let plays_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'plays_track'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(plays_index, 1);
     }
 }

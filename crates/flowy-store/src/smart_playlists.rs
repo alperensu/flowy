@@ -11,8 +11,10 @@ const DAY_MS: i64 = 86_400_000;
 
 fn track_from_history_row(row: &Row<'_>) -> rusqlite::Result<Track> {
     let track_json: Option<String> = row.get(7)?;
-    if let Some(json) = track_json {
-        return track_from_json(json);
+    if let Some(json) = track_json
+        && let Ok(track) = track_from_json(json)
+    {
+        return Ok(track);
     }
 
     let album_id: Option<String> = row.get(4)?;
@@ -44,8 +46,8 @@ fn track_from_history_row(row: &Row<'_>) -> rusqlite::Result<Track> {
 impl Store {
     /// Most-played tracks in the last 30 days, ordered by counted listens.
     pub fn recent_favorites(&self) -> anyhow::Result<Vec<Track>> {
-        let now = self.now().saturating_mul(1000);
-        let since = now.saturating_sub(30 * DAY_MS);
+        let now_ms = self.now().saturating_add(1).saturating_mul(1000) - 1;
+        let since = now_ms.saturating_sub(30 * DAY_MS);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "WITH ranked AS (
@@ -53,6 +55,8 @@ impl Store {
                  FROM listen_events
                  WHERE counted = 1 AND started_at >= ?1 AND started_at <= ?2
                  GROUP BY provider, track_id
+                 ORDER BY play_count DESC, latest DESC, provider, track_id
+                 LIMIT 50
              )
              SELECT e.provider, e.track_id, e.title, e.artists_json, e.album_id,
                     e.album_name, e.duration_ms,
@@ -66,16 +70,16 @@ impl Store {
                  ORDER BY x.started_at DESC, x.id DESC LIMIT 1
              )
              ORDER BY r.play_count DESC, r.latest DESC, r.provider, r.track_id
-             LIMIT 50",
+             ",
         )?;
-        let rows = stmt.query_map(params![since, now], track_from_history_row)?;
+        let rows = stmt.query_map(params![since, now_ms], track_from_history_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Liked tracks not listened to in the last 90 days, newest likes first.
     pub fn forgotten_likes(&self) -> anyhow::Result<Vec<Track>> {
-        let now = self.now().saturating_mul(1000);
-        let since = now.saturating_sub(90 * DAY_MS);
+        let now_ms = self.now().saturating_add(1).saturating_mul(1000) - 1;
+        let since = now_ms.saturating_sub(90 * DAY_MS);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT json FROM liked l
@@ -87,14 +91,14 @@ impl Store {
              ORDER BY l.liked_at DESC, l.seq DESC
              LIMIT 100",
         )?;
-        let rows = stmt.query_map(params![since, now], |row| track_from_json(row.get(0)?))?;
+        let rows = stmt.query_map(params![since, now_ms], |row| track_from_json(row.get(0)?))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Tracks whose first recorded listen was in the last 14 days, newest discoveries first.
     pub fn new_discoveries(&self) -> anyhow::Result<Vec<Track>> {
-        let now = self.now().saturating_mul(1000);
-        let since = now.saturating_sub(14 * DAY_MS);
+        let now_ms = self.now().saturating_add(1).saturating_mul(1000) - 1;
+        let since = now_ms.saturating_sub(14 * DAY_MS);
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "WITH first_plays AS (
@@ -102,6 +106,8 @@ impl Store {
                  FROM listen_events
                  GROUP BY provider, track_id
                  HAVING MIN(started_at) >= ?1 AND MIN(started_at) <= ?2
+                 ORDER BY first_played DESC, provider, track_id
+                 LIMIT 50
              )
              SELECT e.provider, e.track_id, e.title, e.artists_json, e.album_id,
                     e.album_name, e.duration_ms,
@@ -115,9 +121,9 @@ impl Store {
                  ORDER BY x.started_at DESC, x.id DESC LIMIT 1
              )
              ORDER BY f.first_played DESC, f.provider, f.track_id
-             LIMIT 50",
+             ",
         )?;
-        let rows = stmt.query_map(params![since, now], track_from_history_row)?;
+        let rows = stmt.query_map(params![since, now_ms], track_from_history_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
@@ -208,5 +214,40 @@ mod tests {
             ids(store.new_discoveries().unwrap()),
             ["newer-new", "older-new"]
         );
+    }
+
+    #[test]
+    fn malformed_play_json_falls_back_to_listen_event_metadata() {
+        let store = store();
+        listen(&store, "bad-json", 1, 30_000);
+        store
+            .conn()
+            .execute(
+                "INSERT INTO plays (provider, id, json, at) VALUES ('test', 'bad-json', '{', ?1)",
+                [NOW * 1000],
+            )
+            .unwrap();
+
+        let tracks = store.recent_favorites().unwrap();
+        assert_eq!(ids(tracks.clone()), ["bad-json"]);
+        assert_eq!(tracks[0].title, "Track bad-json");
+    }
+
+    #[test]
+    fn listens_in_the_current_second_are_included_in_smart_playlists() {
+        let store = store();
+        let event = ListenEvent::from_track(
+            &track("current-second"),
+            30_000,
+            NOW * 1000 + 500,
+            EndedReason::Stopped,
+            0,
+        );
+        assert!(store.record_listen(event).unwrap());
+        store.like(&track("current-second")).unwrap();
+
+        assert_eq!(ids(store.recent_favorites().unwrap()), ["current-second"]);
+        assert_eq!(ids(store.new_discoveries().unwrap()), ["current-second"]);
+        assert!(store.forgotten_likes().unwrap().is_empty());
     }
 }
