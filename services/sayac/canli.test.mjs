@@ -604,8 +604,8 @@ test('HIGH 1: fetch KV yazımı yapmaz; 1 mesaj + 5 bağlan/kapat saldırısı i
     const sonSinir = c.durum.yazimlar.filter((k) => k === 'sinir').length;
     await new OturumDO(c.ctx, env).webSocketClose(misafir, 1000, '');
     assert.equal(c.durum.yazimlar.filter((k) => k === 'sinir').length, sonSinir);
-    // Tüm yazılan KV anahtarları bütçelenen 5 anahtar (+ 1 alarm = OTURUM_DO_TEMIZLIK_YAZIM) içinde kalır.
-    const bilinenAnahtarlar = new Set(['bitis', 'durum', 'istek', 'misafir_istek', 'sinir']);
+    // Tüm yazılan KV anahtarları bütçelenen 6 anahtar (+ 1 alarm = OTURUM_DO_TEMIZLIK_YAZIM) içinde kalır.
+    const bilinenAnahtarlar = new Set(['bitis', 'durum', 'istek', 'misafir_istek', 'sinir', 'ortak']);
     assert.ok(c.durum.yazimlar.every((k) => bilinenAnahtarlar.has(k)));
     assert.equal(bilinenAnahtarlar.size + 1, OTURUM_DO_TEMIZLIK_YAZIM);
     assert.ok(OTURUM_GUNLUK_OTURUM * OTURUM_DO_YAZIM_PAYI <= DO_GUNLUK_YAZIM_BUTCESI);

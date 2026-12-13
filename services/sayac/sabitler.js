@@ -34,8 +34,8 @@ export const ISTEK_KAYIT_ADIMI = 50;
 // Küresel DO ücretsiz plan bütçeleri (100 bin/gün sınırının altında %20 güvenlik payı).
 export const DO_GUNLUK_ISTEK_BUTCESI = 80_000;
 export const DO_GUNLUK_YAZIM_BUTCESI = 80_000;
-// En kötü durum DO depolama temizliği: bitis + durum + istek + misafir_istek + sinir + alarm (6 yazım).
-export const OTURUM_DO_TEMIZLIK_YAZIM = 6;
+// En kötü durum DO depolama temizliği: bitis + durum + istek + misafir_istek + sinir + ortak + alarm (7 yazım).
+export const OTURUM_DO_TEMIZLIK_YAZIM = 7;
 // Oturum başına en kötü durum DO isteği: ev sahibi + konuk + alarm + en çok 2 kesme 429 + önceki gün devri alarm/kapanış.
 export const OTURUM_DO_ISTEK_PAYI = OTURUM_GUNLUK_ISTEK + OTURUM_MISAFIR_GUNLUK_ISTEK + 3 + (2 + MISAFIR_SINIRI);
 // Oturum başına en kötü durum DO SQLite satır yazımı:

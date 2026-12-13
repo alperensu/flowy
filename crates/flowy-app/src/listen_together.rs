@@ -30,16 +30,22 @@ const LIVE_HEARTBEAT: Duration = Duration::from_secs(5 * 60);
 const SEEK_MS: u64 = 3_000;
 /// Değişim bu kadar süre kararlı kalınca gönderilir: hızlı atlamalar tek mesajda birleşir.
 const SETTLE: Duration = Duration::from_millis(750);
-/// Dakikada en çok bu kadar durum mesajı (sunucu sınırı CANLI_HIZ = 30).
+/// Dakikada en çok bu kadar durum mesajı (sunucu sınırı CANLI_HIZ = 30). Parça ve
+/// çal/duraklat değişimleri için ayrılmış pay daha yüksektir: takılma düzeltmeleri bir
+/// duraklatmayı geciktiremez.
 const PUBLISH_PER_MIN: usize = 12;
+const PUBLISH_PER_MIN_MAJOR: usize = 20;
 /// Oturum ömrü boyunca gönderilen istek sayısı (bağlantılar dahil; sunucu bütçesi 400).
 /// Yumuşak sınırdan sonra yalnız parça ve çal/duraklat değişimleri gider; sert sınırda hiçbiri.
 const PUBLISH_SOFT_BUDGET: u32 = 300;
 const PUBLISH_HARD_BUDGET: u32 = 380;
 const SESSION_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
-/// Sunucu `hos_geldin.durum`u yalnız ev sahibi bağlıyken gönderir; ev sahibi her değişimi
-/// yayınladığı için durum oturum ömrü boyunca geçerlidir.
-const JOIN_SAMPLE_AGE_MS: u64 = SESSION_LIFETIME.as_millis() as u64;
+/// `hos_geldin.durum` bundan eskiyse yok sayılır. Misafir varken ev sahibi en geç
+/// `LIVE_HEARTBEAT`'te bir yayınlar; misafir yokken hiç yazmadığı için kayıtlı durum eskiyebilir,
+/// o zaman davet örneği kullanılır ve yeni misafir bildirimiyle taze durum hemen gelir.
+const JOIN_SAMPLE_AGE_MS: u64 = LIVE_HEARTBEAT.as_millis() as u64 + 60_000;
+/// Ev sahibinden canlı akış bu kadar süre gelmezse (ayrıldı, bağlantı yok) konuk oturumdan çıkar.
+const HOST_GONE: Duration = Duration::from_secs(120);
 /// Konuk, kendi çalmasını canlı örnekle bu aralıkta yeniden denetler (sızıntı kendini düzeltir).
 const RECHECK: Duration = Duration::from_secs(5);
 /// Konuğun engellenen denetim bildirimini tekrarlama aralığı (sürüklemede yağmur olmasın).
@@ -252,7 +258,12 @@ impl Publisher {
         {
             self.recent.pop_front();
         }
-        if self.recent.len() >= PUBLISH_PER_MIN {
+        let cap = if change == Change::Major {
+            PUBLISH_PER_MIN_MAJOR
+        } else {
+            PUBLISH_PER_MIN
+        };
+        if self.recent.len() >= cap {
             return false;
         }
         let budget = if change == Change::Major {
@@ -543,6 +554,11 @@ struct Guest {
     advertised: Option<Option<u32>>,
     /// Ev sahibinin ortak kuyruğu açık mı? `None`: sunucu bildirmedi (öneri gönderilmez).
     shared: Option<bool>,
+    /// Canlı akışta ev sahibi var mı (çalma denetimi yalnız o zaman kilitlenir)?
+    host_live: bool,
+    /// Canlı akış bir kez kuruldu mu ve ev sahibi ne zamandan beri yok?
+    was_live: bool,
+    host_lost: Option<Instant>,
 }
 
 impl Guest {
@@ -564,7 +580,35 @@ impl Guest {
             ended: false,
             advertised: None,
             shared: None,
+            host_live: false,
+            was_live: false,
+            host_lost: None,
         }
+    }
+
+    fn host_present(&mut self, present: bool, now: Instant) {
+        if present {
+            self.was_live = true;
+            self.host_lost = None;
+        } else if self.host_live || self.host_lost.is_none() {
+            self.host_lost.get_or_insert(now);
+        }
+        self.host_live = present;
+    }
+
+    /// Ev sahibi canlı akıştan `HOST_GONE` süredir yok: oturum fiilen bitti.
+    fn host_gone(&self, now: Instant) -> bool {
+        self.was_live
+            && !self.host_live
+            && self
+                .host_lost
+                .is_some_and(|at| now.saturating_duration_since(at) >= HOST_GONE)
+    }
+
+    /// Çalma denetimi yalnız canlı ev sahibi akışı varken kilitlidir; yedek (Discord anlık
+    /// görüntüsü) kipinde konuk 0.2.9'daki gibi serbesttir.
+    fn locks_controls(&self) -> bool {
+        self.host_live && self.connection.kip() == Kip::Canli
     }
 
     /// Konuğun Discord etkinliği: aynı oturumun partisi (katıl düğmesi yok) ve kişi sayısı.
@@ -614,6 +658,7 @@ impl Guest {
                     ortak,
                 }) => {
                     self.set_shared(ortak);
+                    self.host_present(durum.is_some(), now);
                     if let Some(d) = durum
                         && simdi.saturating_sub(d.zaman) < JOIN_SAMPLE_AGE_MS
                     {
@@ -631,16 +676,25 @@ impl Guest {
                 Olay::Cerceve(Cerceve::Misafir { adet }) => self.guests = Some(adet),
                 Olay::Bitti => {
                     self.connection.koptu();
-                    self.ended = true;
+                    self.host_present(false, now);
+                    self.set_shared(None);
+                    // Canlı akış hiç kurulmadıysa (ör. ev sahibinin oturum oluşturması başarısız)
+                    // 0.2.9'daki gibi Discord anlık görüntüsüyle devam edilir; kurulduysa oturum bitti.
+                    if self.was_live {
+                        self.ended = true;
+                    }
                 }
                 Olay::Cerceve(Cerceve::Durum(d)) => {
                     self.connection.basarili();
+                    self.host_present(true, now);
                     let simdi = d.simdi;
                     self.latest = Some(Sample::from_live(d, now, simdi));
                     self.applied_sample = None;
                 }
                 Olay::Koptu | Olay::Cerceve(Cerceve::Ev { .. }) => {
                     self.connection.koptu();
+                    self.host_present(false, now);
+                    self.set_shared(None);
                     if self.latest.as_ref().is_some_and(|sample| sample.live) {
                         self.latest = None;
                     }
@@ -849,6 +903,30 @@ fn follow_step(local: &Local, guest: &mut Guest, can_resolve: bool, now: Instant
             return FollowAction::Idle;
         }
     }
+    // Paylaşılan albüm/listede konuk parçanın sonunda kendiliğinden bir sonrakine geçti; ev
+    // sahibinin yeni parça bildirimi gecikmeli gelir. Eski parçayı yeniden yükleme, bekle.
+    if !guest.initial
+        && let Some(source) = &guest.source
+        && let Some(index) = source
+            .tracks
+            .iter()
+            .position(|t| t.id == sample.playback.track)
+        && let (Some(next), Some(current)) = (source.tracks.get(index + 1), local.track.as_ref())
+        && current.provider == "ytmusic"
+        && current.id == next.id
+        && matches!(
+            local.state,
+            Some(PlaybackState::Playing | PlaybackState::Paused)
+        )
+        && source.tracks[index].duration_ms.is_some_and(|d| {
+            sample
+                .position_at(now, Some(d))
+                .saturating_add(END_SLACK_MS)
+                >= d
+        })
+    {
+        return FollowAction::Idle;
+    }
     if can_resolve && !guest.resolving {
         return match guest.retry.step(&sample.playback.track, now) {
             LoadStep::GiveUp => FollowAction::GiveUp,
@@ -1043,15 +1121,15 @@ impl Together {
             ui.global::<AppState>()
                 .set_listen_together(invite.label().into());
             self.guest = Some(Guest::new(invite, self.revision, now));
-            FOLLOWING.store(true, Ordering::Release);
         }
         if let Some(guest) = &mut self.guest {
             guest.poll_events(now);
-            if guest.ended {
+            if guest.ended || guest.host_gone(now) {
                 self.leave(ui);
                 toast(t("Birlikte dinleme oturumu sona erdi"));
                 return;
             }
+            FOLLOWING.store(guest.locks_controls(), Ordering::Release);
             guest.advertise(integration.as_deref());
             guest.show_status(ui);
             if self.follow(meta, now) {
@@ -1367,25 +1445,48 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
     )
 }
 
+#[derive(Debug, PartialEq)]
+enum GuestCommand<'a> {
+    Pass,
+    Block,
+    /// Ortak kuyruk açık: "kuyruğa ekle" ev sahibine öneri olur (yerel kuyruğa eklenmez).
+    Suggest(&'a Track),
+    SuggestMany,
+}
+
+fn guest_decision(cmd: &AppCommand, following: bool, shared: bool) -> GuestCommand<'_> {
+    if !following || !blocked_for_guest(cmd) {
+        return GuestCommand::Pass;
+    }
+    match cmd {
+        AppCommand::AddNext(track) | AppCommand::AddLast(track) if shared => {
+            GuestCommand::Suggest(track)
+        }
+        AppCommand::AddNextMany(_) | AppCommand::AddLastMany(_) if shared => {
+            GuestCommand::SuggestMany
+        }
+        _ => GuestCommand::Block,
+    }
+}
+
 /// Komut gönderilmeden önce çağrılır: konuk izlerken çalmayı değiştiren komutu yutar, kısa bir
 /// bildirim gösterir ve `true` döner. Herhangi bir iş parçacığından çağrılabilir.
 pub fn guest_blocks(cmd: &AppCommand) -> bool {
-    if !FOLLOWING.load(Ordering::Acquire) || !blocked_for_guest(cmd) {
-        return false;
-    }
-    // Ortak kuyruk açıkken "kuyruğa ekle" ev sahibine öneri olur (yerel kuyruğa eklenmez).
-    if SHARED.load(Ordering::Acquire) {
-        match cmd {
-            AppCommand::AddNext(track) | AppCommand::AddLast(track) => {
-                toast(suggest(track));
-                return true;
-            }
-            AppCommand::AddNextMany(_) | AppCommand::AddLastMany(_) => {
-                toast(t("Ortak kuyruğa şarkılar tek tek önerilir"));
-                return true;
-            }
-            _ => {}
+    match guest_decision(
+        cmd,
+        FOLLOWING.load(Ordering::Acquire),
+        SHARED.load(Ordering::Acquire),
+    ) {
+        GuestCommand::Pass => return false,
+        GuestCommand::Suggest(track) => {
+            toast(suggest(track));
+            return true;
         }
+        GuestCommand::SuggestMany => {
+            toast(t("Ortak kuyruğa şarkılar tek tek önerilir"));
+            return true;
+        }
+        GuestCommand::Block => {}
     }
     let now = Instant::now();
     let mut last = LAST_BLOCK_TOAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -2000,11 +2101,13 @@ mod tests {
         let mut old_last: Option<(Playback, Instant)> = None;
         let mut old_sent = 1u32;
         let mut old_budget_hit = None;
+        let mut old_per_minute = std::collections::BTreeMap::<u64, u32>::new();
         for (at, state, _) in &timeline {
             let now = t0 + *at;
             if publish_due(old_last.as_ref().map(|(p, t)| (p, *t)), state, now) {
                 old_last = Some((state.clone(), now));
                 old_sent += 1;
+                *old_per_minute.entry(at.as_secs() / 60).or_default() += 1;
                 if old_sent == 400 && old_budget_hit.is_none() {
                     old_budget_hit = Some(*at);
                 }
@@ -2023,8 +2126,9 @@ mod tests {
         }
         let new_sent = publisher.spent;
         let busiest = per_minute.values().copied().max().unwrap_or(0);
+        let old_busiest = old_per_minute.values().copied().max().unwrap_or(0);
         println!(
-            "6 sa ev sahibi istekleri: eski={old_sent} (400 bütçesi {:?} sonra doldu), yeni={new_sent}, en yoğun dakika={busiest}",
+            "6 sa ev sahibi istekleri: eski={old_sent} (400 bütçesi {:?} sonra doldu, en yoğun dakika={old_busiest}), yeni={new_sent}, en yoğun dakika={busiest}",
             old_budget_hit
                 .map(|d| d.as_secs() / 60)
                 .map(|m| format!("{m} dk"))
@@ -2201,41 +2305,53 @@ mod tests {
         ] {
             assert!(!blocked_for_guest(&cmd), "{cmd:?}");
         }
-        // İzleme yokken hiçbir şey engellenmez.
-        FOLLOWING.store(false, Ordering::Release);
-        assert!(!guest_blocks(&AppCommand::TogglePlay));
-        assert!(!guest_blocks(&AppCommand::AddLast(track.clone())));
+        // İzleme yokken (ya da yedek kipte) hiçbir şey engellenmez.
+        assert_eq!(
+            guest_decision(&AppCommand::TogglePlay, false, true),
+            GuestCommand::Pass
+        );
+        assert_eq!(
+            guest_decision(&AppCommand::AddLast(track.clone()), false, true),
+            GuestCommand::Pass
+        );
+        assert_eq!(
+            guest_decision(&AppCommand::TogglePlay, true, false),
+            GuestCommand::Block
+        );
+        // Ortak kuyruk açıkken "kuyruğa ekle" öneri olur; çalma denetimi yine engelli.
+        let add = AppCommand::AddLast(track.clone());
+        assert_eq!(
+            guest_decision(&add, true, true),
+            GuestCommand::Suggest(&track)
+        );
+        assert_eq!(guest_decision(&add, true, false), GuestCommand::Block);
+        assert_eq!(
+            guest_decision(&AppCommand::AddNextMany(vec![track.clone()]), true, true),
+            GuestCommand::SuggestMany
+        );
+        assert_eq!(
+            guest_decision(&AppCommand::Seek(5), true, true),
+            GuestCommand::Block
+        );
 
-        // Ortak kuyruk açıkken konuğun "kuyruğa ekle"si ev sahibine öneri çerçevesi olur;
-        // yerel kuyruğa gitmez. (Statikler tek testte sırayla denenir.)
+        // Öneri çerçevesi tam iki alan; YouTube Music dışı parça gönderilmez; dakikalık sınır.
+        // (Yalnız bu test GUEST_OUTBOX/SUGGEST_TIMES kullanır; FOLLOWING değiştirilmez.)
         let (tx, rx) = crossbeam_channel::bounded(1);
         *GUEST_OUTBOX.lock().unwrap() = Some(tx);
-        FOLLOWING.store(true, Ordering::Release);
-        SHARED.store(true, Ordering::Release);
         SUGGEST_TIMES.lock().unwrap().clear();
-        assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
-        let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
-        assert_eq!(frame["tip"], "ekle");
-        assert_eq!(frame["sarki"], "dQw4w9WgXcQ");
-        assert_eq!(frame.as_object().unwrap().len(), 2);
-        // Çoklu ekleme ve YouTube Music dışı parça öneri olmaz ama yine yerel kuyruğa da gitmez.
-        assert!(guest_blocks(&AppCommand::AddLastMany(vec![track.clone()])));
         let mut local_track = track.clone();
         local_track.provider = "local".into();
-        assert!(guest_blocks(&AppCommand::AddNext(local_track)));
+        suggest(&local_track);
         assert!(rx.try_recv().is_err());
-        // Çalma denetimi ortak kuyrukta da ev sahibinde kalır.
-        assert!(guest_blocks(&AppCommand::TogglePlay));
-        // Konuk tarafı dakikalık öneri sınırı.
-        SUGGEST_TIMES.lock().unwrap().clear();
         for _ in 0..SUGGEST_PER_MIN {
-            assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
-            assert!(rx.try_recv().is_ok());
+            suggest(&track);
+            let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+            assert_eq!(frame["tip"], "ekle");
+            assert_eq!(frame["sarki"], "dQw4w9WgXcQ");
+            assert_eq!(frame.as_object().unwrap().len(), 2);
         }
-        assert!(guest_blocks(&AppCommand::AddLast(track.clone())));
+        suggest(&track);
         assert!(rx.try_recv().is_err(), "sınır aşılınca gönderilmez");
-        FOLLOWING.store(false, Ordering::Release);
-        SHARED.store(false, Ordering::Release);
         *GUEST_OUTBOX.lock().unwrap() = None;
     }
 
@@ -2264,5 +2380,72 @@ mod tests {
             suggested.insert(format!("{i:011}"));
         }
         assert!(!ok(true, "ddddddddddd", &suggested, 0), "oturum üst sınırı");
+    }
+
+    #[test]
+    fn guest_controls_lock_only_with_a_live_host_and_leave_after_it_is_gone() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut guest = test_guest("dQw4w9WgXcQ", 0, true, false, t0);
+        // Canlı akış yokken (yedek kip) denetim serbest; hiç kurulmadıysa oturum bitmez.
+        assert!(!guest.locks_controls());
+        guest.connection.koptu();
+        guest.host_present(false, at(0));
+        assert!(!guest.host_gone(at(1_000)));
+        // Ev sahibi canlı: kilitli.
+        guest.connection.basarili();
+        guest.host_present(true, at(0));
+        assert!(guest.locks_controls());
+        // Ev sahibi ayrıldı (ev_kapandi): kilit hemen kalkar, HOST_GONE sonra oturum biter.
+        guest.connection.koptu();
+        guest.host_present(false, at(10));
+        assert!(!guest.locks_controls());
+        guest.host_present(false, at(60));
+        assert!(!guest.host_gone(at(10 + HOST_GONE.as_secs() - 1)));
+        assert!(guest.host_gone(at(10 + HOST_GONE.as_secs())));
+        // Ev sahibi dönerse sayaç sıfırlanır.
+        guest.connection.basarili();
+        guest.host_present(true, at(200));
+        assert!(!guest.host_gone(at(10_000)));
+    }
+
+    #[test]
+    fn shared_context_guest_that_moved_to_the_next_track_is_not_reloaded() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let source = || Source {
+            kind: QueueSource::Single,
+            tracks: vec![
+                yt_track("aaaaaaaaaaa", Some(180_000)),
+                yt_track("bbbbbbbbbbb", Some(200_000)),
+            ],
+            seed: None,
+            index: 0,
+        };
+        let mut local = Local::default();
+        local.on_event(&now_playing_event(
+            Some(yt_track("bbbbbbbbbbb", Some(200_000))),
+            PlaybackState::Playing,
+        ));
+        local.on_event(&CoreEvent::Position {
+            ms: 1_000,
+            duration_ms: Some(200_000),
+        });
+        // Ev sahibinin son örneği A'nın sonunu gösteriyor; konuk kendiliğinden B'ye geçti: bekle.
+        let mut guest = test_guest("aaaaaaaaaaa", 179_000, true, true, t0);
+        guest.initial = false;
+        guest.source = Some(source());
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(2_000)),
+            FollowAction::Idle
+        );
+        // Ev sahibi A'nın ortasındaysa konuk gerçekten ileride: A yeniden yüklenir.
+        let mut guest = test_guest("aaaaaaaaaaa", 60_000, true, true, t0);
+        guest.initial = false;
+        guest.source = Some(source());
+        assert_eq!(
+            follow_step(&local, &mut guest, true, at(0)),
+            FollowAction::Load
+        );
     }
 }
