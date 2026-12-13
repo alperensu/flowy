@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use flowy_plugin_api::Track;
-use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 
 use crate::shuffle::shuffle_spread;
 use crate::smart::{ARTIST_SPACING, artist_keys};
@@ -33,6 +33,54 @@ pub enum QueueSource {
     Search,
     Radio,
     Single,
+}
+
+impl QueueSource {
+    /// Public YouTube Music sources that another account can resolve.
+    pub fn from_shared_id(id: &str) -> Option<Self> {
+        if id.len() > 40
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return None;
+        }
+        if id
+            .strip_prefix("MPREb_")
+            .is_some_and(|rest| !rest.is_empty())
+        {
+            Some(Self::Album(id.into()))
+        } else if ["PL", "OLAK5uy_"]
+            .iter()
+            .any(|prefix| id.strip_prefix(prefix).is_some_and(|rest| !rest.is_empty()))
+        {
+            Some(Self::Playlist(id.into()))
+        } else {
+            None
+        }
+    }
+
+    fn shared_id(&self) -> Option<&str> {
+        let (Self::Album(id) | Self::Playlist(id)) = self else {
+            return None;
+        };
+        (Self::from_shared_id(id).as_ref() == Some(self)).then_some(id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContext {
+    pub id: String,
+    pub seed: Option<u64>,
+    pub index: u32,
+}
+
+// The lower bits record the track that was at the front when the order was shuffled.
+const SHARE_PIVOT_BITS: u32 = 12;
+const SHARE_MAX_TRACKS: usize = 1 << SHARE_PIVOT_BITS;
+
+fn share_pivot(seed: u64) -> usize {
+    (seed as usize) & (SHARE_MAX_TRACKS - 1)
 }
 
 /// `provider:id`, the key used for history and liked lookups.
@@ -76,6 +124,8 @@ pub struct Queue {
     history: Vec<(Track, Option<usize>, bool)>,
     repeat: RepeatMode,
     shuffle: bool,
+    share_seed: Option<u64>,
+    context_edited: bool,
     recent: HashSet<String>,
     source: Option<QueueSource>,
     rng: StdRng,
@@ -121,6 +171,8 @@ impl Queue {
             history: vec![],
             repeat: RepeatMode::Off,
             shuffle: false,
+            share_seed: None,
+            context_edited: false,
             recent: HashSet::new(),
             source: None,
             rng,
@@ -147,12 +199,55 @@ impl Queue {
         self.cur.as_ref()
     }
 
+    pub(crate) fn shared_context(&self) -> Option<SharedContext> {
+        let id = self.source.as_ref()?.shared_id()?;
+        if self.context_edited
+            || !self.manual.is_empty()
+            || !self.removed.is_empty()
+            || self.smart_active()
+            || self.repeat != RepeatMode::Off
+            || (self.shuffle && self.share_seed.is_none())
+        {
+            return None;
+        }
+        Some(SharedContext {
+            id: id.into(),
+            seed: self.share_seed,
+            index: u32::try_from(self.cur_idx?).ok()?,
+        })
+    }
+
     /// Replaces the context and makes `tracks[start]` current. Manually added tracks are kept.
     pub fn set_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        self.set_context_order(tracks, start, source, None);
+    }
+
+    pub(crate) fn set_shared_context(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        seed: Option<u64>,
+    ) {
+        self.manual.clear();
+        self.repeat = RepeatMode::Off;
+        self.shuffle = seed.is_some();
+        self.set_context_order(tracks, start, source, seed);
+    }
+
+    fn set_context_order(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        seed: Option<u64>,
+    ) {
         self.touch();
         self.history.clear();
         self.drop_recommendations();
         self.removed.clear();
+        self.context_edited = false;
+        self.share_seed = None;
         self.cur_rec = false;
         self.cur_purged = false;
         self.source = Some(source);
@@ -170,11 +265,12 @@ impl Queue {
         self.cur = Some(self.tracks[start].clone());
 
         self.cur_idx = Some(start);
-        self.rebuild_order(Some(start));
+        self.rebuild_order(Some(start), seed);
     }
 
-    fn rebuild_order(&mut self, first: Option<usize>) {
+    fn rebuild_order(&mut self, first: Option<usize>, seed: Option<u64>) {
         self.drop_recommendations();
+        self.share_seed = None;
         let n = self.tracks.len();
         if !self.shuffle {
             self.order = (0..n).filter(|i| !self.removed.contains(i)).collect();
@@ -190,6 +286,32 @@ impl Queue {
             .iter()
             .map(|t| t.artists.first().map(|a| a.name.clone()))
             .collect();
+        if n <= SHARE_MAX_TRACKS
+            && let Some(start) = first
+            && self
+                .source
+                .as_ref()
+                .and_then(QueueSource::shared_id)
+                .is_some()
+        {
+            let seed = seed
+                .filter(|seed| share_pivot(*seed) < n)
+                .unwrap_or_else(|| {
+                    let random = self.rng.random_range(0..1u64 << 20);
+                    (random << SHARE_PIVOT_BITS) | start as u64
+                });
+            let pivot = share_pivot(seed);
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut order = shuffle_spread(&ids, &artists, &HashSet::new(), &mut rng);
+            order.retain(|&i| i != pivot && !self.removed.contains(&i));
+            if !self.removed.contains(&pivot) {
+                order.insert(0, pivot);
+            }
+            self.order = order;
+            self.next_ctx = self.pos_of(start).map_or(0, |pos| pos + 1);
+            self.share_seed = Some(seed);
+            return;
+        }
         let mut perm = shuffle_spread(&ids, &artists, &self.recent, &mut self.rng);
         perm.retain(|i| !self.removed.contains(i));
         match first {
@@ -506,6 +628,7 @@ impl Queue {
     /// `items` must be in ascending index order.
     fn restore_upcoming(&mut self, items: &[RemovedUpcoming]) {
         self.touch();
+        self.context_edited = true;
         for item in items {
             if self.upcoming_ids().contains(&item.id) {
                 continue;
@@ -534,6 +657,7 @@ impl Queue {
             return;
         }
         self.touch();
+        self.context_edited = true;
         let m = self.manual.len();
         // Either a manual track or an index into `tracks`.
         let (manual_track, ctx_idx): (Option<(u64, Track)>, Option<usize>) = if from < m {
@@ -590,6 +714,7 @@ impl Queue {
             return;
         }
         self.touch();
+        self.context_edited = true;
 
         #[allow(clippy::large_enum_variant)] // short-lived local, boxing would only add allocations
         enum Entry {
@@ -1212,7 +1337,7 @@ impl Queue {
             return;
         }
         self.touch();
-        self.rebuild_order(self.cur_idx);
+        self.rebuild_order(self.cur_idx, None);
         if !on && self.cur_idx.is_none() {
             self.next_ctx = resume
                 .and_then(|r| self.pos_of(r))

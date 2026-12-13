@@ -800,7 +800,7 @@ fn relaunch_software() -> bool {
     };
     let mut args =
         flowy_app::restart::relaunch_args(std::env::args().skip(1), std::process::id(), false);
-    args.push(SOFTWARE_FALLBACK_FLAG.into());
+    args.insert(0, SOFTWARE_FALLBACK_FLAG.into());
     flowy_app::restart::spawn(&exe, args).is_ok()
 }
 
@@ -950,9 +950,51 @@ fn probe_home_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn open_deep_link(link: flowy_integrations::deep_link::DeepLink) {
+    with_pages(|p| p.open_deep_link(link));
+}
+
+/// Birlikte dinleme daveti gelince pencereyi gösterir (tepsideyse geri getirir) ve öne alır.
+fn activate_window() {
+    #[cfg(windows)]
+    system::show_main_window();
+}
+
+/// Discord "Katıl" Flowy kapalıyken uygulamayı başlatabilsin diye `discord-<kimlik>` protokolünü
+/// ayarlara göre eşitler (etkinse yazar, kapalıysa siler; yalnız kurulu kopyada). Özel veri
+/// klasöründe (geliştirme/test) kayıt defterine dokunulmaz.
+#[cfg(windows)]
+fn apply_discord_launch(enabled: bool, app_id: &str, previous: Option<&str>) {
+    if std::env::var_os("FLOWY_DATA_DIR").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Err(e) = system::sync_discord_launch(enabled, app_id, previous) {
+        warn(format!("Discord başlatma komutu eşitlenemedi: {e}"));
+    }
+}
+
+/// Açılışta mevcut ayara göre eşitler; ayarlar değiştikçe bağlantı kaydı (connections) yeniden eşitler.
+#[cfg(windows)]
+fn register_discord_launch(store: &Store) {
+    use flowy_integrations::{DEFAULT_DISCORD_APP_ID, keys, resolve_discord_app_id};
+    let app_id = resolve_discord_app_id(
+        &store
+            .get::<String>(keys::DISCORD_APP_ID)
+            .unwrap_or_default(),
+        DEFAULT_DISCORD_APP_ID,
+    );
+    apply_discord_launch(flowy_integrations::discord_enabled(store), &app_id, None);
+    flowy_app::connections::set_discord_launch_sync(apply_discord_launch);
+}
+
 fn main() {
     #[cfg(windows)]
     harden_dll_search();
+    // Protokol bağlantısı yalnız izin listesindeki bayraklarla birleşebilir (bkz. `launch`).
+    let deep_link = match flowy_app::launch::parse_args(std::env::args_os().skip(1)) {
+        flowy_app::launch::Launch::Run(link) => link,
+        flowy_app::launch::Launch::Reject => return,
+    };
     if cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--probe-yt-library") {
         #[cfg(debug_assertions)]
         probe_yt_library();
@@ -985,11 +1027,16 @@ fn main() {
         // Yeniden başlatılan süreç "var olan örneği öne getirip çık" yoluna hiç girmez: eski
         // sürecin bitmesini bekler ve kilidi aldıktan sonra açılır.
         let can_start = match flowy_app::restart::parse_restart_pid(std::env::args()) {
-            Some(old_pid) => system::handover_after_restart(old_pid, custom_dir),
-            None => system::single_instance(custom_dir),
+            Some(old_pid) => {
+                system::handover_after_restart(old_pid, custom_dir, deep_link.as_ref())
+            }
+            None => system::single_instance(custom_dir, deep_link.as_ref()),
         };
         if !can_start {
             return;
+        }
+        if !custom_dir && let Err(e) = system::register_portable_protocol() {
+            warn(format!("Flowy bağlantı protokolü kaydedilemedi: {e}"));
         }
     }
     let fallback_run = std::env::args().any(|a| a == SOFTWARE_FALLBACK_FLAG);
@@ -1006,6 +1053,10 @@ fn main() {
             )
         }
     };
+    #[cfg(windows)]
+    if !store_error {
+        register_discord_launch(&store);
+    }
     let light_pref: bool = store.get(keys::LIGHT_MODE).unwrap_or(false);
     let gl_failed: bool = store.get(keys::GL_FAILED).unwrap_or(false);
     let light = light_pref || gl_failed || fallback_run;
@@ -1134,6 +1185,7 @@ fn main() {
         prefs.perf.image_cache.ui_bytes(),
         store.counter_enabled(),
     );
+    flowy_app::listen_together::install(&ui, activate_window);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
         with_pages(|p| p.set_data_dir(dir));
@@ -1167,6 +1219,9 @@ fn main() {
     with_pages(|p| p.show_game_config(&flowy_app::game::config()));
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
+    if let Some(link) = deep_link {
+        open_deep_link(link);
+    }
     #[cfg(feature = "perf-probe")]
     perf_probe::start(&ui);
     let _ = store_tx.send(Box::new(|st: &Store| {
@@ -1299,6 +1354,7 @@ fn main() {
     drop(heartbeat);
     flowy_app::diag::disarm();
     flowy_app::mini_player::flush_position();
+    flowy_app::listen_together::shutdown();
     #[cfg(windows)]
     {
         system::save_window(&store);

@@ -60,6 +60,13 @@ where
         if a.as_ref() == RESUME_FLAG {
             continue;
         }
+        // Protokol bağlantısı yeniden başlatmada taşınmaz: yeni süreç aynı sayfayı yeniden açmaz.
+        if a.as_ref()
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case("flowy:"))
+        {
+            continue;
+        }
         out.push(a.as_ref().to_string());
     }
     out.push(RESTART_FLAG.to_string());
@@ -280,6 +287,13 @@ mod tests {
             false,
         );
         assert_eq!(a, ["--x", "--y", "--yeniden-baslat", "99"]);
+        // Bağlantıyla açılan süreç yeniden başlatılırken bağlantı düşer, bayraklar kalır.
+        let a = relaunch_args(
+            ["flowy://sarki/dQw4w9WgXcQ", "--software-fallback"],
+            99,
+            false,
+        );
+        assert_eq!(a, ["--software-fallback", "--yeniden-baslat", "99"]);
         assert_eq!(parse_restart_pid(&a), Some(99));
         assert_eq!(
             relaunch_args(Vec::<String>::new(), 5, true),

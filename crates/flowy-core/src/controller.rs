@@ -866,6 +866,7 @@ impl Controller {
             manual: self.queue.manual_len(),
             revision: self.queue_revision,
             recommended: self.queue.upcoming_recommended(),
+            shared_context: self.queue.shared_context(),
         });
     }
 
@@ -942,6 +943,8 @@ impl Controller {
             cmd,
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
+                | AppCommand::PlayTrackAt { .. }
+                | AppCommand::PlaySharedContext { .. }
                 | AppCommand::Next
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
@@ -963,17 +966,41 @@ impl Controller {
             | AppCommand::Preview(t)
                 if self.is_blocked(&t) =>
             {
-                self.toast("Bu şarkı çalma engeli listesinde")
+                self.toast(t("Bu şarkı çalma engeli listesinde"))
             }
-            AppCommand::PlayTrack(t) => {
-                self.restored_awaiting_play = false;
-                self.preview = None;
-                self.finish_listen(EndedReason::Skipped);
-                self.radio_epoch += 1;
-                self.queue.set_context(vec![t], 0, QueueSource::Single);
-                self.smart_context_changed();
-                self.skips = 0;
-                self.enter_current(true);
+            AppCommand::PlayTrack(t) => self.play_single(t, 0, true),
+            AppCommand::PlayTrackAt { track, ms, playing } => self.play_single(track, ms, playing),
+            AppCommand::PlaySharedContext {
+                tracks,
+                start,
+                source,
+                seed,
+                ms,
+                playing,
+            } => {
+                if start < tracks.len() {
+                    self.prepare_play_context();
+                    self.queue.set_shared_context(tracks, start, source, seed);
+                    self.queue.set_smart(false);
+                    self.smart_reset();
+                    self.enter_current_at(true, playing, ms);
+                }
+            }
+            AppCommand::SyncTrack { key, ms, playing } => {
+                if self
+                    .queue
+                    .current()
+                    .is_some_and(|track| track_key(track) == key)
+                {
+                    if let Some(ms) = ms {
+                        self.seek(ms);
+                    }
+                    if (playing && self.state != PlaybackState::Playing)
+                        || (!playing && self.state == PlaybackState::Playing)
+                    {
+                        self.on_command(AppCommand::TogglePlay);
+                    }
+                }
             }
             AppCommand::AddNext(t) => {
                 self.queue.add_next(t);
@@ -2354,6 +2381,25 @@ impl Controller {
     }
 
     fn enter_current_with(&mut self, load: bool, autoplay: bool) {
+        self.enter_current_at(load, autoplay, 0);
+    }
+
+    fn play_single(&mut self, track: Track, ms: u64, playing: bool) {
+        self.prepare_play_context();
+        self.queue.set_context(vec![track], 0, QueueSource::Single);
+        self.smart_context_changed();
+        self.enter_current_at(true, playing, ms);
+    }
+
+    fn prepare_play_context(&mut self) {
+        self.restored_awaiting_play = false;
+        self.preview = None;
+        self.finish_listen(EndedReason::Skipped);
+        self.radio_epoch += 1;
+        self.skips = 0;
+    }
+
+    fn enter_current_at(&mut self, load: bool, autoplay: bool, start_ms: u64) {
         let Some(track) = self.queue.current().cloned() else {
             return;
         };
@@ -2384,7 +2430,7 @@ impl Controller {
         });
         self.track_gen += 1;
         self.load_gen += 1;
-        self.position_ms = 0;
+        self.position_ms = start_ms;
         self.pending_seek = None;
         self.last_pos = 0;
         self.listened_ms = 0;
@@ -2416,7 +2462,7 @@ impl Controller {
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
         if load {
-            self.start_load(track, 0, autoplay);
+            self.start_load(track, start_ms, autoplay);
         }
         self.smart_refill();
     }

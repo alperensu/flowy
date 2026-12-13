@@ -198,6 +198,10 @@ export global AppState {
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
     in-out property <int> queue-manual;
     in-out property <bool> queue-open;
+    in-out property <string> listen-together;
+    in-out property <string> listen-together-status;
+    in-out property <string> listen-together-hint;
+    callback leave-listen-together();
     in-out property <[bool]> queue-selected;
     in-out property <int> queue-selected-count;
 

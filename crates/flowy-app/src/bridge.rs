@@ -1023,6 +1023,7 @@ impl Shell {
                 manual,
                 revision,
                 recommended,
+                ..
             } => {
                 self.queue_size = tracks.len();
                 self.queue_revision = revision;

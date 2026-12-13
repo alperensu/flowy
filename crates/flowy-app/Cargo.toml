@@ -19,6 +19,7 @@ perf-probe = []
 [dependencies]
 anyhow.workspace = true
 crossbeam-channel.workspace = true
+tungstenite.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-chords = { path = "../flowy-chords" }
 flowy-core = { path = "../flowy-core" }
@@ -32,6 +33,8 @@ flowy-ytmusic = { path = "../flowy-ytmusic" }
 image.workspace = true
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 keyring.workspace = true
+rand.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 slint.workspace = true

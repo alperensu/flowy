@@ -67,7 +67,9 @@ export component AppWindow inherits Window {
     animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
     property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
-    property <length> top-h: root.height - root.bar-h - 2 * root.inset - root.top-y;
+    property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
+        ? (AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
+    property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
     property <length> content-x: root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
     // Pencere açıkken sayfa alanları orta tuş kaydırmasını sahiplenmez (yalnız pencerenin kendi listeleri).
@@ -466,6 +468,58 @@ export component AppWindow inherits Window {
             animate opacity { duration: Motion.panels; easing: Motion.ease; }
         }
 
+        if root.together-h > 0px: listen_together_bar := Rectangle {
+            x: root.inset;
+            y: root.height - root.bar-h - root.inset - root.together-h;
+            width: root.width - 2 * root.inset;
+            height: root.together-h - 6px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.35);
+            background: Theme.bg;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 6px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: AppState.listen-together;
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    if AppState.listen-together-status != "": Text {
+                        text: AppState.listen-together-status;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    if AppState.listen-together-hint != "": Text {
+                        text: AppState.listen-together-hint;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                }
+                PillButton {
+                    text: "Ayrıl";
+                    clicked => { AppState.leave-listen-together(); }
+                }
+            }
+        }
+
         PlayerBar {
             visible: !NowState.fullscreen;
             x: root.inset;
@@ -495,7 +549,7 @@ export component AppWindow inherits Window {
 
         Toast {
             x: (root.width - self.width) / 2;
-            y: root.height - (NowState.fullscreen ? 0px : root.bar-h) - root.inset - self.height
+            y: root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height
                 - Theme.sp-4 - (AppState.toast-shown ? self.height : 0px);
             text: AppState.toast-undo-text;
             shown: AppState.toast-undo-shown && !DialogState.open && !FeedbackState.open && !PaletteState.open && !ImportState.open;
@@ -573,12 +627,12 @@ export component AppWindow inherits Window {
         if UpdateState.banner && !NowState.fullscreen: UpdateBanner {
             width: min(440px, root.width - 2 * root.inset);
             x: root.width - self.width - root.inset;
-            y: root.height - root.bar-h - root.inset - self.height - Theme.sp-8;
+            y: root.height - root.bar-h - root.together-h - root.inset - self.height - Theme.sp-8;
         }
 
         Toast {
             x: (root.width - self.width) / 2;
-            y: root.height - (NowState.fullscreen ? 0px : root.bar-h) - root.inset - self.height - Theme.sp-4;
+            y: root.height - (NowState.fullscreen ? 0px : root.bar-h + root.together-h) - root.inset - self.height - Theme.sp-4;
             text: AppState.toast-text;
             shown: AppState.toast-shown;
             serial: AppState.toast-serial;

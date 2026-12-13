@@ -16,12 +16,23 @@
   "ratelimits": [
     { "name": "SINIR", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
     { "name": "SINIR_YAZ", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
-    { "name": "SINIR_GERI", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } }
+    { "name": "SINIR_GERI", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } },
+    // Birlikte dinle (IP başına okuma 90/60 sn, yazma 30/60 sn; oturum başına bağlantı 30/60 sn).
+    { "name": "SINIR_OTURUM_OKU", "namespace_id": "1004", "simple": { "limit": 90, "period": 60 } },
+    { "name": "SINIR_OTURUM_YAZ", "namespace_id": "1005", "simple": { "limit": 30, "period": 60 } },
+    { "name": "SINIR_OTURUM_KIMLIK", "namespace_id": "1006", "simple": { "limit": 30, "period": 60 } }
   ],
-  "triggers": { "crons": ["0 3 * * 1"] },
+  // Birlikte dinle canlı katmanı: oturum başına bir Durable Object (WebSocket Hibernation, SQLite sınıfı).
+  "durable_objects": { "bindings": [{ "name": "OTURUM", "class_name": "OturumDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OturumDO"] }],
+  // Cron: "0 3 * * 1" haftalık temizlik (eski geçmiş, geri bildirim, günlük kota satırları);
+  // "* * * * *" dakikalık yönlendirici (oturumZamanlandi): D1 taraması yalnız her 15 dakikada, bütçe budaması 00:00 UTC'de.
+  "triggers": { "crons": ["0 3 * * 1", "* * * * *"] },
   "observability": { "enabled": false },
-  // Gizli değer yok; DISCORD_WEBHOOK `wrangler secret put` ile verilir. YEREL_GELISTIRME burada tanımlanmaz.
+  // Gizli değerler `wrangler secret put` ile verilir: DISCORD_WEBHOOK (isteğe bağlı), IP_TUZU (zorunlu). YEREL_GELISTIRME burada tanımlanmaz.
   "vars": {
+    "OTURUM_YAZIM_BUTCESI": "30000",
+    "OTURUM_YENI_IP_GUNLUK": "4",
     "GUNLUK_YAZIM_BUTCESI": "60000",
     "GUNLUK_SINIR": "2000",
     "GUNLUK_YENI_SARKI": "2000",

@@ -36,7 +36,7 @@ pub fn set_integrations(i: Option<Arc<Integrations>>) {
     *INTEGRATIONS.lock().unwrap_or_else(|e| e.into_inner()) = i;
 }
 
-fn integrations() -> Option<Arc<Integrations>> {
+pub(crate) fn integrations() -> Option<Arc<Integrations>> {
     INTEGRATIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -135,6 +135,9 @@ fn reload(tx: &Sender<StoreJob>, weak: &Weak<AppWindow>, sync_id: bool) {
         let custom: String = st.get(keys::DISCORD_APP_ID).unwrap_or_default();
         let avail = valid_app_id(&resolve_discord_app_id(&custom, DEFAULT_DISCORD_APP_ID));
         let d_on = flowy_integrations::discord_enabled(st);
+        let together = st
+            .get::<bool>(keys::DISCORD_LISTEN_TOGETHER)
+            .unwrap_or(true);
         let d_paused = st
             .get::<bool>(keys::DISCORD_SHOW_WHEN_PAUSED)
             .unwrap_or(false);
@@ -145,8 +148,10 @@ fn reload(tx: &Sender<StoreJob>, weak: &Weak<AppWindow>, sync_id: bool) {
         let lf_key: String = st.get(keys::LASTFM_API_KEY).unwrap_or_default();
         ui_do(&weak, move |ui| {
             let c = ui.global::<ConnectionsState>();
+            crate::listen_together::settings_loaded();
             c.set_discord_available(avail);
             c.set_discord_on(d_on);
+            c.set_discord_listen_together(together);
             c.set_discord_paused(d_paused);
             if sync_id {
                 c.set_discord_id(custom.trim().into());
@@ -197,6 +202,25 @@ fn refresh_status(ui: &AppWindow) {
     c.set_lf_status(msg.into());
 }
 
+/// Discord başlatma kaydını (`discord-<kimlik>`) ayarlara göre eşitleyen kanca (etkin, kimlik,
+/// önceki kimlik). Bin tarafı (sistem katmanı) uygulama başında kurar.
+static DISCORD_LAUNCH_SYNC: std::sync::OnceLock<fn(bool, &str, Option<&str>)> =
+    std::sync::OnceLock::new();
+
+pub fn set_discord_launch_sync(f: fn(bool, &str, Option<&str>)) {
+    let _ = DISCORD_LAUNCH_SYNC.set(f);
+}
+
+/// Ayar yazıldıktan sonra (store iş parçacığında) kaydı eşitler.
+fn sync_discord_launch(st: &Store, previous: Option<&str>) {
+    let Some(sync) = DISCORD_LAUNCH_SYNC.get() else {
+        return;
+    };
+    let custom: String = st.get(keys::DISCORD_APP_ID).unwrap_or_default();
+    let app_id = resolve_discord_app_id(&custom, DEFAULT_DISCORD_APP_ID);
+    sync(flowy_integrations::discord_enabled(st), &app_id, previous);
+}
+
 pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
     let c = ui.global::<ConnectionsState>();
     let weak = ui.as_weak();
@@ -211,7 +235,24 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
     {
         let (tx, weak) = (tx.clone(), weak.clone());
         c.on_set_discord(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<ConnectionsState>().set_discord_on(on);
+                crate::listen_together::check_permission(&ui);
+            }
             let _ = tx.send(flag_job(keys::DISCORD_ENABLED, on));
+            let _ = tx.send(Box::new(|st: &Store| sync_discord_launch(st, None)));
+            reload(&tx, &weak, false);
+        });
+    }
+    {
+        let (tx, weak) = (tx.clone(), weak.clone());
+        c.on_set_discord_listen_together(move |on| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<ConnectionsState>()
+                    .set_discord_listen_together(on);
+                crate::listen_together::check_permission(&ui);
+            }
+            let _ = tx.send(flag_job(keys::DISCORD_LISTEN_TOGETHER, on));
             reload(&tx, &weak, false);
         });
     }
@@ -225,9 +266,14 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
                 Ok(id) => {
                     c.set_discord_id_error("".into());
                     let _ = tx.send(Box::new(move |st: &Store| {
+                        let previous_custom: String =
+                            st.get(keys::DISCORD_APP_ID).unwrap_or_default();
+                        let previous =
+                            resolve_discord_app_id(&previous_custom, DEFAULT_DISCORD_APP_ID);
                         if let Err(e) = st.set(keys::DISCORD_APP_ID, &id) {
                             crate::warn(format!("Discord kimliği kaydedilemedi: {e:#}"));
                         }
+                        sync_discord_launch(st, Some(&previous));
                         if let Some(i) = integrations() {
                             i.refresh();
                         }

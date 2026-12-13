@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "main": "worker.test.mjs",
-  "scripts": { "test": "node --test services/sayac" }
+  "scripts": { "test": "node --test services/sayac/worker.test.mjs services/sayac/canli.test.mjs" }
 }

@@ -13,6 +13,8 @@ pub mod drag;
 pub mod game;
 pub mod i18n;
 pub mod images;
+pub mod launch;
+pub mod listen_together;
 pub mod meta;
 pub mod mini_player;
 pub mod motion;

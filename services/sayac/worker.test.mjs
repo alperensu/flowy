@@ -4,8 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
   GUNLUK_COKME, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, UPSERT as UPSERT_SQL, ayBul, cokmeDogrula, COKME_ONAY, discordKacir, discordGovdesi, geriBildirimAciklamasi, geriBildirimDogrula, geriBildirimEmbed,
-  handle, temizle,
+  handle, oturumZamanlandi, temizle,
 } from './worker.js';
+import {
+  DO_GUNLUK_ISTEK_BUTCESI, DO_GUNLUK_YAZIM_BUTCESI, GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI,
+  MALIYET_YENI, OTURUM_DO_ISTEK_PAYI, OTURUM_DO_YAZIM_PAYI, OTURUM_GUNLUK_OTURUM, OTURUM_MEZAR_SURESI,
+  OTURUM_OMUR, OTURUM_YENI_IP_GUNLUK, UPSERT as UPSERT_SQL,
+} from './sabitler.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
 const URL_BASE = 'https://sayac.test';
@@ -13,7 +18,7 @@ const URL_BASE = 'https://sayac.test';
 // Wrangler gibi her migration dosyasını bir işlemde ve bir kez uygula.
 function semayiYukselt(db) {
   db.exec('CREATE TABLE IF NOT EXISTS d1_migrations (name TEXT PRIMARY KEY)');
-  for (const ad of ['0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql', '0004_cokme.sql']) {
+  for (const ad of readdirSync(new URL('./migrations/', import.meta.url)).sort()) {
     if (db.prepare('SELECT 1 FROM d1_migrations WHERE name = ?').get(ad)) continue;
     db.exec('BEGIN');
     try {
@@ -76,6 +81,79 @@ const ARALIK = new Date('2026-12-31T23:59:59Z');
 const OCAK = new Date('2027-01-01T00:00:00Z');
 
 const JSON_BASLIK = { 'Content-Type': 'application/json' };
+
+test('uygulama bağlantısı üç hedefi açar, CSP nonce ve indirme yedeği içerir', async () => {
+  for (const [tur, id] of [['sarki', 'dQw4w9WgXcQ'], ['sanatci', ID], ['album', 'MPREb_a-b_12']]) {
+    const r = await handle(new Request(URL_BASE + '/ac?t=' + tur + '&id=' + id), {});
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('Content-Type'), 'text/html; charset=utf-8');
+    assert.equal(r.headers.get('Referrer-Policy'), 'no-referrer');
+    const csp = r.headers.get('Content-Security-Policy');
+    const nonce = /script-src 'nonce-([a-f0-9]{32})'/.exec(csp)[1];
+    const html = await r.text();
+    assert.ok(csp.startsWith("default-src 'none';"));
+    assert.ok(!csp.includes('unsafe-inline'));
+    assert.ok(html.includes('<script nonce="' + nonce + '">'));
+    assert.ok(html.includes('location.href = "flowy://' + tur + '/' + id + '"'));
+    assert.ok(html.includes('1500'));
+    assert.ok(html.includes("Flowy'yi indir"));
+    assert.ok(html.includes('https://github.com/alperensu/flowy/releases/latest'));
+  }
+  for (const query of [
+    't=album&id=MPREb_x%0A', 't=sarki&id=dQw4w9WgXcQ%22',
+    't=sarki&t=sanatci&id=dQw4w9WgXcQ', 't=sanatci&id=dQw4w9WgXcQ',
+    't=https&id=dQw4w9WgXcQ',
+  ]) {
+    const r = await handle(new Request(URL_BASE + '/ac?' + query), {});
+    assert.equal(r.status, 400);
+  }
+  assert.equal((await handle(new Request(URL_BASE + '/ac', { method: 'POST' }), {})).status, 405);
+});
+
+const OTURUM = 'a'.repeat(32);
+const OTURUM_ANAHTAR = 'c'.repeat(32);
+const OTURUM_DURUM = { track: 'dQw4w9WgXcQ', position: 4200, playing: true, timestamp: ARALIK.getTime() };
+const KONUK = 'e'.repeat(32);
+// Oturum oluşturan istek konuk anahtarını taşır (yalnız ilk yazımda saklanır; sonraki yayınlarda yok sayılır).
+const konukli = (body) => (body && typeof body === 'object' && !('end' in body) && !('konuk' in body) ? { konuk: KONUK, ...body } : body);
+const oturumIstek = (id = OTURUM, body, token = OTURUM_ANAHTAR) => new Request(
+  URL_BASE + '/v1/oturum/' + id, body === undefined ? {} : {
+    method: 'POST',
+    body: typeof body === 'string' ? body : JSON.stringify(konukli(body)),
+    headers: { ...JSON_BASLIK, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+  },
+);
+
+
+
+const konukIstek = (id = OTURUM) => new Request(URL_BASE + '/v1/oturum/' + id, { headers: { Authorization: 'Bearer ' + KONUK } });
+const OTURUM_BUTCE = 'oturum:2026-12-31';
+const ozetIstek = (id, body, token, ip) => {
+  const r = oturumIstek(id, body, token);
+  if (ip) r.headers.set('CF-Connecting-IP', ip);
+  return r;
+};
+
+
+
+
+
+
+test('oturum bağlamaları ve bütçe değişkenleri wrangler.jsonc ile tutarlı', () => {
+  const cfg = wranglerOku();
+  const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
+  assert.deepEqual(sinirlar.SINIR_OTURUM_OKU, ['1004', 90, 60]);
+  assert.deepEqual(sinirlar.SINIR_OTURUM_YAZ, ['1005', 30, 60]);
+  assert.deepEqual(sinirlar.SINIR_OTURUM_KIMLIK, ['1006', 30, 60]);
+  const kimlikler = cfg.ratelimits.map((r) => r.namespace_id);
+  assert.equal(new Set(kimlikler).size, kimlikler.length, 'namespace_id benzersiz');
+  assert.equal(cfg.vars.OTURUM_YAZIM_BUTCESI, '30000');
+  assert.equal(cfg.vars.OTURUM_YENI_IP_GUNLUK, String(OTURUM_YENI_IP_GUNLUK));
+  // Oturum bütçesi + sayaç bütçesi D1 ücretsiz planının günlük 100 bin satır yazımını aşmaz.
+  assert.ok(Number(cfg.vars.OTURUM_YAZIM_BUTCESI) + Number(cfg.vars.GUNLUK_YAZIM_BUTCESI) <= 100_000);
+});
+
+
 const post = (govde, ek = {}) =>
   new Request(`${URL_BASE}/v1/dinleme`, {
     method: 'POST',
@@ -95,7 +173,7 @@ test('üç sütunlu D1 şeması mevcut sayaçları koruyarak bir kez yükseltili
   env.GUNLUK_SINIR = '1';
   assert.equal((await handle(post({ sanatci: ID }), env, ARALIK)).status, 204);
   assert.equal(adet(env.DB, ID, '2026-12'), 18);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, 4);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM d1_migrations').get().n, readdirSync(new URL('./migrations/', import.meta.url)).length);
 });
 
 test('ay sunucu saatinden UTC olarak türetilir', () => {
@@ -577,7 +655,10 @@ test('yazma ve geri bildirim ayrı bağlamalar kullanır; wrangler.jsonc düşü
   assert.deepEqual(anahtarlar, ['yaz/yaz:5.6.7.8', 'geri/geri:5.6.7.8', 'geri/cokme:5.6.7.8']);
   const cfg = wranglerOku();
   const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
-  assert.deepEqual(sinirlar, { SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60] });
+  // Çökme raporu dalı kendi vars/bağlamalarını ekleyebilir: yalnız bu dalın temel üçlüsü sabitlenir.
+  for (const [ad, beklenen] of Object.entries({
+    SINIR: ['1001', 30, 60], SINIR_YAZ: ['1002', 10, 60], SINIR_GERI: ['1003', 3, 60],
+  })) assert.deepEqual(sinirlar[ad], beklenen, ad);
 });
 
 function wranglerOku() {
@@ -591,12 +672,17 @@ test('wrangler.jsonc: D1, cron, observability kapalı, gizli değer ve YEREL_GEL
   assert.equal(cfg.d1_databases[0].database_name, 'flowy-sayac');
   assert.equal(cfg.d1_databases[0].migrations_dir, 'migrations');
   assert.equal(cfg.observability.enabled, false);
-  assert.equal(cfg.triggers.crons.length, 1);
+  assert.deepEqual(cfg.triggers.crons, ['0 3 * * 1', '* * * * *']);
   assert.equal('YEREL_GELISTIRME' in cfg.vars, false);
   assert.equal(JSON.stringify(cfg).includes('DISCORD_WEBHOOK'), false);
-  assert.deepEqual(readdirSync(new URL('./migrations/', import.meta.url)).sort(), [
-    '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql', '0004_cokme.sql',
+  // 0004 numarası oyun-cokme dalındaki 0004_cokme.sql'e aittir; bu dalın dosyası 0005'tir.
+  const dosyalar = readdirSync(new URL('./migrations/', import.meta.url)).sort();
+  assert.deepEqual(dosyalar.slice(0, 3), [
+    '0001_sanatci_gunluk.sql', '0002_geri_bildirim_ve_sarki.sql', '0003_butce_ve_sanatci_kotasi.sql',
   ]);
+  assert.ok(dosyalar.includes('0005_birlikte_dinle.sql'));
+  assert.ok(!dosyalar.includes('0004_birlikte_dinle.sql'));
+  assert.equal(new Set(dosyalar.map((d) => d.slice(0, 4))).size, dosyalar.length, 'migration numaraları benzersiz');
   assert.equal(cfg.vars.GUNLUK_COKME, '300');
 });
 
@@ -856,3 +942,97 @@ test('cron 14 günden eski çökme raporlarını budar', async () => {
   await temizle(env, ARALIK);
   assert.deepEqual(cokmeSatirlari(env.DB).map((r) => r.ilk_satir), ['b']);
 });
+const OTURUM_IP = (ip) => ozetIstek(OTURUM, OTURUM_DURUM, OTURUM_ANAHTAR, ip);
+const sayaclar = (db, onek) => db.sqlite.prepare("SELECT COUNT(*) AS n FROM butce WHERE anahtar LIKE ?").get(onek + '%').n;
+
+test('MEDIUM 4: dakikalık cron ara dakikalarda D1 taramaz; 15 dk oturum (24 sa mezarlı), 00:00 UTC bütçe budar', async () => {
+  const db = sahteDb();
+  let sorgu = 0;
+  const izliDb = {
+    sqlite: db.sqlite,
+    prepare(sql) { sorgu += 1; return db.prepare(sql); },
+    batch(ifadeler) { return db.batch(ifadeler); },
+  };
+  const env = yerelEnv(izliDb);
+  const simdi = Date.parse('2026-12-31T00:00:00Z');
+  // Biri yeni bitmiş (mezar süresi içinde), biri 24 saatten uzun süredir bitmiş iki oturum.
+  db.sqlite.prepare(
+    'INSERT INTO dinleme_oturumu (id, anahtar, sarki, konum, caliyor, zaman, bitis, okuma, konuk, acilis, gun, gun_yazim) VALUES (?, ?, NULL, 0, 0, ?, ?, 0, ?, ?, ?, 0)',
+  ).run('1'.repeat(32), 'a', simdi - 10_000, simdi - 1000, 'b', simdi - 10_000, '2026-12-30');
+  db.sqlite.prepare(
+    'INSERT INTO dinleme_oturumu (id, anahtar, sarki, konum, caliyor, zaman, bitis, okuma, konuk, acilis, gun, gun_yazim) VALUES (?, ?, NULL, 0, 0, ?, ?, 0, ?, ?, ?, 0)',
+  ).run('2'.repeat(32), 'a', simdi - OTURUM_MEZAR_SURESI - 10_000, simdi - OTURUM_MEZAR_SURESI - 1000, 'b', simdi - OTURUM_MEZAR_SURESI - 10_000, '2026-12-29');
+  db.sqlite.exec(
+    "INSERT INTO butce (anahtar, adet, gun) VALUES ('yeniip:abc:2026-12-30', 1, '2026-12-30'), " +
+    "('do_oturum:2026-12-30', 2, '2026-12-30'), ('yeniip:abc:2026-12-31', 1, '2026-12-31')",
+  );
+  // Haftalık cron oturumZamanlandi tarafından işlenmez.
+  assert.equal(await oturumZamanlandi({ cron: '0 3 * * 1', scheduledTime: simdi }, env), false);
+  // Ara dakika (:07): sıfır D1 sorgusu.
+  assert.equal(await oturumZamanlandi({ cron: '* * * * *', scheduledTime: Date.parse('2026-12-31T00:07:00Z') }, env), true);
+  assert.equal(sorgu, 0);
+  // 15. dakika (:15): yalnız dinleme_oturumu indeksli budanır (mezar süresi dolan silinir), butce taranmaz.
+  assert.equal(await oturumZamanlandi({ cron: '* * * * *', scheduledTime: Date.parse('2026-12-31T00:15:00Z') }, env), true);
+  assert.equal(sorgu, 1);
+  assert.deepEqual(
+    db.sqlite.prepare('SELECT id FROM dinleme_oturumu').all().map((r) => r.id),
+    ['1'.repeat(32)],
+  );
+  assert.equal(sayaclar(db, 'yeniip:'), 2);
+  assert.equal(sayaclar(db, 'do_oturum:'), 1);
+  // Gün başı (00:00 UTC): dünün yeniip/ipyaz/do_oturum bütçe satırları budanır, bugününki kalır.
+  assert.equal(await oturumZamanlandi({ cron: '* * * * *', scheduledTime: simdi }, env), true);
+  assert.deepEqual(
+    db.sqlite.prepare('SELECT anahtar FROM butce ORDER BY anahtar').all().map((r) => r.anahtar),
+    ['yeniip:abc:2026-12-31'],
+  );
+  const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN DELETE FROM dinleme_oturumu WHERE bitis <= 100').all();
+  assert.ok(plan.some((r) => String(r.detail).includes('dinleme_oturumu_bitis')), JSON.stringify(plan));
+});
+
+test('MEDIUM 4 & HIGH 1: oturum D1 yazım maliyeti ve küresel DO istek/yazım üst sınırları ücretsiz planın altındadır', async () => {
+  assert.ok(MALIYET_YENI >= 9);
+  assert.ok(OTURUM_GUNLUK_OTURUM * OTURUM_DO_ISTEK_PAYI <= DO_GUNLUK_ISTEK_BUTCESI);
+  assert.ok(DO_GUNLUK_ISTEK_BUTCESI < 100_000);
+  assert.ok(OTURUM_GUNLUK_OTURUM * OTURUM_DO_YAZIM_PAYI <= DO_GUNLUK_YAZIM_BUTCESI);
+  assert.ok(DO_GUNLUK_YAZIM_BUTCESI < 100_000);
+  const env = yerelEnv();
+  const istek = new Request(`${URL_BASE}/v1/oturum/${OTURUM}`, {
+    method: 'POST',
+    headers: { ...JSON_BASLIK, Authorization: 'Bearer ' + OTURUM_ANAHTAR, 'CF-Connecting-IP': '198.51.100.5' },
+    body: JSON.stringify({ konuk: KONUK }),
+  });
+  assert.equal((await handle(istek, env, ARALIK)).status, 204);
+  assert.equal(butceSatiri(env.DB, OTURUM_BUTCE), MALIYET_YENI);
+  assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), 1);
+});
+
+test('MEDIUM 2: IP başına günlük yeni oturum sınırı düşük (3-5), küresel DO oturum kotası ~150-200; az sayıda IP kotayı tüketemez', async () => {
+  assert.ok(OTURUM_YENI_IP_GUNLUK >= 3 && OTURUM_YENI_IP_GUNLUK <= 5);
+  assert.ok(OTURUM_GUNLUK_OTURUM >= 150 && OTURUM_GUNLUK_OTURUM <= 200);
+  assert.ok(Math.ceil(OTURUM_GUNLUK_OTURUM / OTURUM_YENI_IP_GUNLUK) >= 30);
+  const env = yerelEnv();
+  const ac = (n, ip) => handle(new Request(`${URL_BASE}/v1/oturum/${String(n).padStart(32, 'a')}`, {
+    method: 'POST',
+    headers: { ...JSON_BASLIK, Authorization: 'Bearer ' + OTURUM_ANAHTAR, 'CF-Connecting-IP': ip },
+    body: JSON.stringify({ konuk: KONUK }),
+  }), env, ARALIK);
+  for (let i = 1; i <= OTURUM_YENI_IP_GUNLUK; i++) {
+    assert.equal((await ac(i, '203.0.113.10')).status, 204);
+  }
+  const asim = await ac(OTURUM_YENI_IP_GUNLUK + 1, '203.0.113.10');
+  assert.equal(asim.status, 429);
+  assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), OTURUM_YENI_IP_GUNLUK);
+  // Başka bir IP küresel kotadan oturum açmaya devam edebilir.
+  assert.equal((await ac(99, '203.0.113.11')).status, 204);
+  assert.equal(butceSatiri(env.DB, 'do_oturum:2026-12-31'), OTURUM_YENI_IP_GUNLUK + 1);
+});
+
+
+
+
+
+
+
+
+

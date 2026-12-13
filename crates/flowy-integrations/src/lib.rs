@@ -3,6 +3,7 @@
 //! ([`keys`]) yazar, [`Integrations`] eylemlerini çağırır ve [`Integrations::status`]
 //! değerini gösterir; ayrıntılar README.md içindedir.
 
+pub mod deep_link;
 mod discord;
 mod http;
 mod lastfm;
@@ -13,7 +14,7 @@ mod sender;
 mod service;
 mod tracker;
 
-pub use discord::{Activity, valid_app_id};
+pub use discord::{Activity, Party, valid_app_id};
 pub use http::{HttpClient, HttpError, HttpRequest, HttpResponse, ReqwestClient};
 pub use lastfm::{AuthRequest as LastfmAuthRequest, api_sig as lastfm_api_sig};
 pub use model::{Scrobble, ScrobbleTrack, backoff_secs};
@@ -41,6 +42,7 @@ pub mod keys {
     pub const DISCORD_APP_ID: &str = "discord.app_id";
     /// bool, varsayılan false: duraklatılmışken etkinlik gösterilsin mi.
     pub const DISCORD_SHOW_WHEN_PAUSED: &str = "discord.show_when_paused";
+    pub const DISCORD_LISTEN_TOGETHER: &str = "discord.listen_together";
 }
 
 /// Flowy'nin yerleşik Discord uygulama kimliği (Discord Developer Portal'daki Flowy uygulaması;

@@ -48,3 +48,20 @@ node --test services/sayac
 ```
 
 İstemci adresi `crates/flowy-import/src/counter.rs` içindeki tek sabittedir (`flowy-sayac.alperensu.workers.dev`).
+
+## Birlikte dinle ve uygulama köprüsü (dal discord-birlikte)
+
+Kendi başına bir blok: `worker.js` dosya sonundaki "BİRLİKTE DİNLE" bölümü, `migrations/0005_birlikte_dinle.sql`
+(0004 numarası oyun-cokme dalındaki `0004_cokme.sql` içindir) ve `wrangler.jsonc` içindeki `SINIR_OTURUM_*`
+bağlamaları (namespace 1004/1005/1006), `OTURUM_*` değişkenleri ile dakikalık cron.
+
+- `GET /ac?t=sarki|sanatci|album&id=…`: Flowy'yi `flowy://` ile açan köprü sayfası (sıkı CSP, nonce).
+- `POST /v1/oturum/<id>` (ev sahibi, `Authorization: Bearer <anahtar>`, gövde `{"konuk":"<32 hex>"}`): oturumu kaydeder
+  (D1 `dinleme_oturumu`: yalnız anahtar ve konuk özetleri, bitiş). Yeni kimlik IP başına günde en çok 20 kez açılır.
+  Aynı anahtarla tekrar 204; farklı anahtar 403.
+- `GET /v1/oturum/<id>/canli` (WebSocket yükseltmesi, `Authorization: Bearer <anahtar>`): Worker önce D1'de
+  yetkiyi denetler (anahtarsız/yanlış istek Durable Object'e ulaşmaz), rolü (ev sahibi ya da konuk) `X-Rol` ile
+  `OturumDO`'ya verir. Canlı durum protokolü ve sınırları `worker.js` içindeki blok başlığında.
+  Eski HTTP yoklama uçları (GET durum, GET dinleyen) kaldırıldı.
+- Wrangler: `durable_objects` bağlaması `OTURUM` (sınıf `OturumDO`), `migrations` v1 `new_sqlite_classes`.
+  Durable Object'in D1 migration dosyası yoktur; D1 migration'ları değişmedi.

@@ -258,9 +258,21 @@ impl ArtCache {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SongLinkToken {
+    revision: u64,
+    route_gen: u64,
+    search_gen: u64,
+    suggest_gen: u64,
+}
+
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
+    pending_song_link: Option<String>,
+    song_link_revision: u64,
+    /// Bağlantıyla açılan şarkı: (arama sırası, parça). O aramanın ilk satırı olur.
+    pinned_search_track: Option<(u64, Track)>,
     /// Ağ istemcisi (YtMusic/Meta) kurulamadı; sayfalar hata + "Yeniden dene" gösterir.
     meta_failed: bool,
     /// Arka ucu yeniden kurmayı dener (main.rs'den verilir).
@@ -747,6 +759,9 @@ impl PagesCtl {
         Self {
             ui,
             meta: None,
+            pending_song_link: None,
+            song_link_revision: 0,
+            pinned_search_track: None,
             meta_failed: false,
             core_retry: None,
             handle: None,
@@ -995,6 +1010,10 @@ impl PagesCtl {
         self.meta.clone()
     }
 
+    pub(crate) fn listen_together_meta(&self) -> Option<Meta> {
+        self.handle.as_ref().and(self.meta.as_ref()).cloned()
+    }
+
     fn core_retry_soon(&self) {
         if self.meta_failed {
             slint::Timer::single_shot(Duration::ZERO, || {
@@ -1044,6 +1063,7 @@ impl PagesCtl {
         self.meta = Some(meta);
         // Ağ hazır olmadan açılmış sayfa varsa şimdi yükle.
         self.route_changed();
+        self.load_song_link();
     }
 
     /// Arka uç kurulamadı (main.rs). Açık sayfa hata durumuna geçer.
@@ -1085,6 +1105,109 @@ impl PagesCtl {
             ));
         }
         self.handle = Some(h);
+    }
+
+    fn cancel_song_link(&mut self) {
+        self.song_link_revision = self.song_link_revision.wrapping_add(1);
+        self.pending_song_link = None;
+    }
+
+    fn song_link_token(&self) -> SongLinkToken {
+        SongLinkToken {
+            revision: self.song_link_revision,
+            route_gen: self.route_gen,
+            search_gen: self.search_gen,
+            suggest_gen: self.suggest_gen,
+        }
+    }
+
+    fn song_link_valid(&self, token: SongLinkToken) -> bool {
+        self.route.0 == Page::Search && self.song_link_token() == token
+    }
+
+    /// `flowy://` bağlantısı. Hiçbir bağlantı çalmayı başlatmaz, kuyruğu değiştirmez ve
+    /// birlikte dinlemeden çıkarmaz: şarkı bağlantısı, şarkıyı ilk satır olarak Arama
+    /// sayfasında açar ve satıra odaklanır; çalmayı kullanıcı başlatır.
+    pub fn open_deep_link(&mut self, link: flowy_integrations::deep_link::DeepLink) {
+        use flowy_integrations::deep_link::Kind;
+        self.cancel_song_link();
+        self.pinned_search_track = None;
+        match link.kind {
+            Kind::Artist => self.navigate(Page::Artist, &link.id),
+            Kind::Album => self.navigate(Page::Album, &link.id),
+            Kind::Song => {
+                self.navigate(Page::Search, "");
+                self.pending_song_link = Some(link.id);
+                self.load_song_link();
+            }
+        }
+    }
+
+    fn load_song_link(&mut self) {
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        if self.route.0 != Page::Search {
+            return;
+        }
+        let Some(id) = self.pending_song_link.take() else {
+            return;
+        };
+        let token = self.song_link_token();
+        let yt = meta.yt.clone();
+        meta.spawn(async move {
+            let track = crate::meta::guarded(async move { yt.track_by_video_id(&id).await }).await;
+            post_pages(move |p| {
+                if !p.song_link_valid(token) {
+                    return;
+                }
+                match track {
+                    Ok(track) => p.show_linked_song(track),
+                    Err(_) => toast("Bağlantıdaki şarkı açılamadı"),
+                }
+            });
+        });
+    }
+
+    /// Çözülen şarkıyı hemen ilk satır yapar (çalmaz). Ardından metin araması zengin kaydı getirirse
+    /// o kayıt bu satırın yerine geçer; arama hata verirse ya da sorgu boşsa şarkı görünmeye devam eder.
+    fn show_linked_song(&mut self, track: Track) {
+        let query = linked_song_query(&track);
+        self.search_submit(query.clone().into());
+        self.pinned_search_track = Some((self.search_gen, track.clone()));
+        self.show_search_results(
+            flowy_plugin_api::SearchResults {
+                tracks: vec![track],
+                albums: Vec::new(),
+                artists: Vec::new(),
+                playlists: Vec::new(),
+            },
+            true,
+        );
+    }
+
+    /// Arama sonuçlarını (ya da tek bir çözülen şarkıyı) arayüze basar.
+    fn show_search_results(&mut self, r: flowy_plugin_api::SearchResults, focus_first: bool) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<SearchState>();
+        let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
+        self.decorate_rows(&mut tabs.tracks);
+        self.lists.insert("search", r.tracks);
+        s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
+        s.set_tab(tabs.first_tab());
+        s.set_status(if tabs.is_empty() { 3 } else { 2 });
+        self.search_more_pages = 0;
+        s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
+        s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
+        s.set_tracks(vec_model(tabs.tracks));
+        s.set_artists(vec_model(tabs.artists));
+        s.set_albums(vec_model(tabs.albums));
+        s.set_playlists(vec_model(tabs.playlists));
+        if focus_first {
+            // Bağlantıdaki şarkı ilk satırda; satıra odaklan (çalmak için Enter/tıklama).
+            ui.global::<crate::Pages>()
+                .invoke_request_focus("search".into(), 0);
+        }
     }
 
     pub fn set_data_dir(&mut self, dir: PathBuf) {
@@ -1312,6 +1435,11 @@ impl PagesCtl {
 
     // --- Yönlendirme ---
 
+    fn bump_route(&mut self) {
+        self.route_gen += 1;
+        self.cancel_song_link();
+    }
+
     /// `AppState.page/route-id` değişti: sayfanın verisini yükler.
     pub fn route_changed(&mut self) {
         crate::diag::note_action("sayfa değişti");
@@ -1331,7 +1459,7 @@ impl PagesCtl {
             if prev.0 != route.0 || matches!(route.0, Page::Album | Page::Artist | Page::Playlist) {
                 self.release_page_art(prev.0, route.0);
             }
-            self.route_gen += 1;
+            self.bump_route();
             if let Some(t) = &self.thumbs {
                 t.bump();
             }
@@ -2108,12 +2236,13 @@ impl PagesCtl {
     }
 
     fn search_edited(&mut self, text: SharedString) {
+        self.cancel_song_link();
         self.suggest_gen += 1;
         let Some(key) = debounce_key(&text) else {
             // Boş sorguda istek yok; sonuçlar kapanır, son aramalar görünür.
-            self.search_timer.stop();
             self.search_gen += 1;
             if let Some(ui) = self.ui() {
+                self.search_timer.stop();
                 let s = ui.global::<SearchState>();
                 s.set_suggestions(vec_model(Vec::new()));
                 s.set_status(0);
@@ -2121,6 +2250,9 @@ impl PagesCtl {
             self.load_recent_searches();
             return;
         };
+        if self.ui().is_none() {
+            return;
+        }
         let seq = self.suggest_gen;
         self.search_timer
             .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
@@ -2157,9 +2289,12 @@ impl PagesCtl {
 
     fn search_submit(&mut self, text: SharedString) {
         let Some(q) = debounce_key(&text) else { return };
-        let Some(ui) = self.ui() else { return };
-        // Bekleyen öneriler geçersiz.
+        // Yeni arama bekleyen şarkı bağlantısı çözümünü ve önerileri geçersiz kılar.
+        self.cancel_song_link();
+        self.pinned_search_track = None;
         self.suggest_gen += 1;
+        self.search_gen += 1;
+        let Some(ui) = self.ui() else { return };
         self.search_timer.stop();
         let s = ui.global::<SearchState>();
         s.set_text(q.as_str().into());
@@ -2178,7 +2313,6 @@ impl PagesCtl {
             }
         });
         self.load_recent_searches();
-        self.search_gen += 1;
         let seq = self.search_gen;
         let tx = self.store_tx.clone();
         meta.clone().spawn(async move {
@@ -2202,30 +2336,37 @@ impl PagesCtl {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         match res {
-            Ok(r) => {
-                let mut tabs = search_tabs(&r, |t| self.liked.contains(&track_key(t)));
-                self.decorate_rows(&mut tabs.tracks);
-                self.lists.insert("search", r.tracks);
-                s.set_tab_counts(vec_model(tabs.counts().iter().map(|&n| n as i32).collect()));
-                s.set_tab(tabs.first_tab());
-                s.set_status(if tabs.is_empty() { 3 } else { 2 });
-                self.search_more_pages = 0;
-                s.set_more_status(if tabs.tracks.is_empty() { 0 } else { 1 });
-                s.set_has_album(tabs.tracks.iter().any(|t| !t.album.is_empty()));
-                s.set_tracks(vec_model(tabs.tracks));
-                s.set_artists(vec_model(tabs.artists));
-                s.set_albums(vec_model(tabs.albums));
-                s.set_playlists(vec_model(tabs.playlists));
+            Ok(mut r) => {
+                let pinned = self
+                    .pinned_search_track
+                    .take_if(|(pin_seq, _)| *pin_seq == seq)
+                    .map(|(_, t)| t);
+                let focus_first = pinned.is_some();
+                if let Some(pin) = pinned {
+                    pin_first(&mut r.tracks, pin);
+                }
+                self.show_search_results(r, focus_first);
             }
             Err(e) => {
                 warn(format!("arama başarısız: {e}"));
-                s.set_status(4);
+                if self
+                    .pinned_search_track
+                    .as_ref()
+                    .is_some_and(|(pin_seq, _)| *pin_seq == seq)
+                {
+                    // Bağlantıdaki şarkı zaten gösteriliyor: arama hatası onu silmez.
+                    s.set_status(2);
+                    s.set_more_status(0);
+                } else {
+                    s.set_status(4);
+                }
             }
         }
     }
 
     /// Şarkılar sekmesi: ek sayfaları ister. Var olan sıra korunur, yeni şarkılar sona eklenir.
     fn search_more(&mut self) {
+        self.cancel_song_link();
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<SearchState>();
         if s.get_status() != 2 || s.get_more_status() == 2 {
@@ -4406,6 +4547,7 @@ impl PagesCtl {
 
     /// Çekirdek olayı (Shell uyguladıktan sonra). `with_shell` çağrılmaz.
     pub fn on_core_event(&mut self, ev: &CoreEvent) {
+        crate::listen_together::core_event(ev);
         match ev {
             CoreEvent::NowPlaying(np) => {
                 let key = np.track.as_ref().map(track_key).unwrap_or_default();
@@ -5779,6 +5921,149 @@ fn wire_game_settings(st: &SettingsState<'_>) {
             })
         })
     });
+}
+
+/// Bağlantıdaki şarkıyı bulduran arama metni: "başlık sanatçı".
+fn linked_song_query(track: &Track) -> String {
+    let artist = track.artists.first().map_or("", |a| a.name.as_str());
+    format!("{} {artist}", track.title).trim().to_string()
+}
+
+/// Bağlantıdaki parça listenin ilk satırı olur. Aramada aynı parça varsa o (daha zengin: albüm,
+/// süre, sanatçı kimlikleri) kayıt korunur ve öne alınır; yoksa çözülen kayıt eklenir.
+fn pin_first(tracks: &mut Vec<Track>, pin: Track) {
+    match tracks
+        .iter()
+        .position(|t| t.provider == pin.provider && t.id == pin.id)
+    {
+        Some(i) => {
+            let rich = tracks.remove(i);
+            tracks.insert(0, rich);
+        }
+        None => tracks.insert(0, pin),
+    }
+}
+
+#[cfg(test)]
+mod linked_song_tests {
+    use super::*;
+
+    fn track(id: &str, title: &str, artist: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: title.into(),
+            artists: vec![flowy_plugin_api::ArtistRef {
+                id: None,
+                name: artist.into(),
+            }],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn linked_song_is_pinned_first_without_duplicates_and_never_plays() {
+        let mut list = vec![
+            track("aaaaaaaaaaa", "Başka", "X"),
+            track("dQw4w9WgXcQ", "Şarkı", "Sanatçı"),
+            track("bbbbbbbbbbb", "Diğer", "Y"),
+        ];
+        pin_first(&mut list, track("dQw4w9WgXcQ", "Şarkı", "Sanatçı"));
+        let ids: Vec<_> = list.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["dQw4w9WgXcQ", "aaaaaaaaaaa", "bbbbbbbbbbb"]);
+        pin_first(&mut list, track("zzzzzzzzzzz", "Yeni", "Z"));
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[0].id, "zzzzzzzzzzz");
+        assert_eq!(linked_song_query(&list[0]), "Yeni Z");
+        let mut bare = list[0].clone();
+        bare.artists.clear();
+        assert_eq!(linked_song_query(&bare), "Yeni");
+    }
+
+    #[test]
+    fn search_entry_for_the_linked_song_is_kept_richer_than_the_resolved_one() {
+        let stub = track("dQw4w9WgXcQ", "Şarkı", "Sanatçı");
+        let mut rich = stub.clone();
+        rich.album = Some(flowy_plugin_api::AlbumRef {
+            id: "MPREb_albüm".into(),
+            name: "Albüm".into(),
+        });
+        rich.duration_ms = Some(213_000);
+        let mut list = vec![track("aaaaaaaaaaa", "Başka", "X"), rich];
+        pin_first(&mut list, stub);
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            list[0].album.as_ref().map(|a| a.name.as_str()),
+            Some("Albüm")
+        );
+        assert_eq!(list[0].duration_ms, Some(213_000));
+    }
+
+    fn ctl_on_search() -> PagesCtl {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut p = PagesCtl::new(slint::Weak::default(), tx, PathBuf::new(), 0);
+        p.route = (Page::Search, String::new());
+        p
+    }
+
+    #[test]
+    fn late_song_link_is_rejected_after_user_search_edit_or_more() {
+        let mut p = ctl_on_search();
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token = p.song_link_token();
+        assert!(p.song_link_valid(token));
+
+        // Şarkı bağlantısı çözülürken kullanıcı başka arama gönderdi.
+        p.search_submit("yeni sorgu".into());
+        assert!(!p.song_link_valid(token));
+        assert!(p.pending_song_link.is_none());
+
+        // Arama kutusuna yeni metin yazılması da eski bağlantıyı geçersiz kılar.
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token2 = p.song_link_token();
+        assert!(p.song_link_valid(token2));
+        p.search_edited("beethoven".into());
+        assert!(!p.song_link_valid(token2));
+        assert!(p.pending_song_link.is_none());
+
+        // Kutunun temizlenmesi de geçersiz kılar.
+        let token3 = p.song_link_token();
+        p.search_edited("".into());
+        assert!(!p.song_link_valid(token3));
+
+        // "Daha fazla göster" etkileşimi de bekleyen bağlantıyı iptal eder.
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token4 = p.song_link_token();
+        p.search_more();
+        assert!(!p.song_link_valid(token4));
+        assert!(p.pending_song_link.is_none());
+    }
+
+    #[test]
+    fn late_song_link_is_rejected_after_navigation_even_when_returning_to_search() {
+        let mut p = ctl_on_search();
+        p.pending_song_link = Some("dQw4w9WgXcQ".into());
+        let token = p.song_link_token();
+
+        p.route = (Page::Home, String::new());
+        p.bump_route();
+        assert!(!p.song_link_valid(token));
+        assert!(p.pending_song_link.is_none());
+
+        p.route = (Page::Search, String::new());
+        p.bump_route();
+        assert!(!p.song_link_valid(token));
+
+        // Yeni bir deep link isteği önceki bağlantıyı geçersiz kılar.
+        let token2 = p.song_link_token();
+        assert!(p.song_link_valid(token2));
+        p.cancel_song_link();
+        assert!(!p.song_link_valid(token2));
+    }
 }
 
 #[cfg(test)]
