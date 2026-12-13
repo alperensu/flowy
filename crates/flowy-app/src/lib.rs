@@ -60,6 +60,8 @@ pub mod keys {
     pub const COMPACT: &str = "appearance.compact";
     /// `u8` 0..=2: kapak köşeleri (keskin, yumuşak, yuvarlak).
     pub const COVER_ROUND: &str = "appearance.cover_round";
+    /// `bool`, varsayılan açık: son ve sık dinlenen sanatçılar kenar çubuğunda görünür.
+    pub const SIDEBAR_ARTISTS: &str = crate::pages::sidebar_artists::SHOW_KEY;
     /// `"flowy" | "windows"`, varsayılan Flowy üst barı; yeniden başlatınca uygulanır.
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
@@ -107,6 +109,7 @@ pub mod keys {
         TEXT_SCALE,
         COMPACT,
         COVER_ROUND,
+        SIDEBAR_ARTISTS,
         TITLEBAR,
         PRELOAD,
         RESTORE_QUEUE,
@@ -122,6 +125,8 @@ pub mod keys {
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
         flowy_store::STATS_ENABLED_KEY,
+        // Sanatçı sayfası ziyaretleri de istatistiktir.
+        crate::pages::sidebar_artists::VISITS_KEY,
         // Oyun modu seçimi ve indirme seçeneği; kullanıcının listeleri korunur.
         crate::game::keys::MODE,
         crate::game::keys::PAUSE_DOWNLOADS,

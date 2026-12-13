@@ -204,6 +204,8 @@ fn side_item(kind: &str, title: &str, sub: &str, art: Image, pinned: bool) -> Si
         art_url: SharedString::new(),
         pinned,
         menu_id: "1".into(),
+        section: if pinned { 0 } else { 2 },
+        auto: false,
     }
 }
 
@@ -495,6 +497,13 @@ fn visual_pack_screens() {
             1,
             "çalar {width}px: karıştır"
         );
+        // Karıştır düğmesi de işaretli durumu bildirir (kapalıyken `Some(false)`).
+        assert!(
+            by_type(&ui, "ShuffleButton")
+                .iter()
+                .all(|m| m.accessible_checked().is_some()),
+            "çalar {width}px: karıştır erişilebilirlik"
+        );
     }
 
     // --- 4: aktarma, yapıştırılan şarkılar: liste adı eşleştirmeden önce sorulur ---
@@ -532,6 +541,7 @@ fn visual_pack_screens() {
         icon: icon.into(),
         group,
         danger,
+        ..Default::default()
     };
     menu.set_entries(model(vec![
         entry("Sabitlemeyi kaldır", "pin-off", 0, false),
@@ -546,5 +556,97 @@ fn visual_pack_screens() {
     assert!(
         !by_label(&ui, "Yeniden adlandır").is_empty(),
         "menüde yeniden adlandır"
+    );
+    // --- 6: kenar çubuğu satırı bağlam menüsü (simge, kısayol, ayraç, alt menü) ---
+    // Gerçek yerel liste menüsü (kurucu `card_menu_model`), elle kurulmuş giriş değil.
+    let (real, real_subs) = flowy_app::pages::controller::local_menu_for_visual_tests();
+    let conv = |e: &flowy_app::pages::controller::VisualMenuEntry| MenuEntry {
+        label: e.label.as_str().into(),
+        action: e.action,
+        enabled: e.enabled,
+        icon: e.icon.as_str().into(),
+        group: e.group,
+        shortcut: e.shortcut.as_str().into(),
+        submenu: e.submenu,
+        active: e.active,
+        danger: e.danger,
+    };
+    let move_at = real
+        .iter()
+        .position(|e| e.label == "Klasöre taşı")
+        .expect("menüde Klasöre taşı");
+    menu.set_title("16. Çalma Listem".into());
+    menu.set_icons(true);
+    menu.set_entries(model(real.iter().map(conv).collect()));
+    let subs = model(real_subs[move_at].iter().map(conv).collect());
+    ui.set_scene(6);
+    app.set_route_id("local:16. Çalma Listem".into());
+    // Normal ve dar kenar çubuğu, menü imleçte (alt menü kapalı).
+    for (w, name) in [(232.0f32, "kenar-menu-genis"), (68.0, "kenar-menu-dar")] {
+        ui.set_side_w(w);
+        menu.set_sub_open(-1);
+        menu.set_x(w + 20.0);
+        menu.set_y(160.0);
+        menu.set_open(true);
+        window.set_size(PhysicalSize::new(800, 700));
+        render(&window, 800, 700, name);
+        assert!(!by_label(&ui, "Yeniden adlandır").is_empty(), "{name}");
+        assert!(!by_label(&ui, "Sıraya ekle").is_empty(), "{name}");
+    }
+    // Alt menü sağa açılır.
+    ui.set_side_w(232.0);
+    menu.set_x(200.0);
+    menu.set_y(160.0);
+    menu.set_sub_y(460.0);
+    menu.set_sub_entries(subs.clone());
+    menu.set_sub_open(move_at as i32);
+    render(&window, 800, 700, "kenar-menu-alt-sag");
+    let main = rect(&by_label(&ui, "Klasöre taşı")[0]);
+    let sub = rect(&by_label(&ui, "Arşiv")[0]);
+    assert!(
+        sub.0 > main.2 - 4.0,
+        "alt menü ana menünün sağında: {main:?} {sub:?}"
+    );
+    // Pencere kenarında alt menü sola döner ve pencerede kalır.
+    window.set_size(PhysicalSize::new(600, 700));
+    menu.set_x(300.0);
+    render(&window, 600, 700, "kenar-menu-alt-sol");
+    let main = rect(&by_label(&ui, "Klasöre taşı")[0]);
+    let sub = rect(&by_label(&ui, "Arşiv")[0]);
+    assert!(sub.2 <= 600.0, "alt menü pencere dışına taşıyor: {sub:?}");
+    assert!(
+        sub.2 <= main.0 + 4.0,
+        "alt menü solda açılmalı: {main:?} {sub:?}"
+    );
+    // Uzun alt menü (15'ten çok giriş): üstte arama kutusu, liste kayar.
+    let many: Vec<MenuEntry> = (0..24)
+        .map(|i| MenuEntry {
+            label: format!("Çalma listesi {i}").into(),
+            action: 1200 + i,
+            enabled: true,
+            icon: "list-music".into(),
+            group: 1,
+            ..Default::default()
+        })
+        .collect();
+    menu.set_sub_entries(model(many));
+    menu.set_sub_search(true);
+    render(&window, 600, 700, "kenar-menu-alt-arama");
+    assert!(
+        !by_label(&ui, "Listelerde ara").is_empty(),
+        "uzun alt menüde arama kutusu"
+    );
+    menu.set_sub_search(false);
+    // Çok yüksek menü alçak pencerede pencere içinde kalır.
+    menu.set_sub_open(-1);
+    menu.set_y(500.0);
+    window.set_size(PhysicalSize::new(600, 420));
+    render(&window, 600, 420, "kenar-menu-alcak");
+    let panels = by_type(&ui, "MenuPanel");
+    assert!(!panels.is_empty(), "menü paneli yok");
+    let panel = rect(&panels[0]);
+    assert!(
+        panel.1 >= 0.0 && panel.3 <= 420.0,
+        "menü alçak pencerede taşıyor: {panel:?}"
     );
 }

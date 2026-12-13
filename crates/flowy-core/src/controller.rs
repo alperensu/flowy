@@ -28,8 +28,8 @@ use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 use crate::smart::{
-    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, filter_recommendations,
-    local_playlist_id, pick_seeds, smart_status,
+    POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, artist_hidden,
+    filter_recommendations, hidden_artist_set, local_playlist_id, pick_seeds, smart_status,
 };
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
 
@@ -805,6 +805,14 @@ impl Controller {
         if start >= tracks.len() {
             return;
         }
+        // Tracks of artists the user blocked ("Bu sanatçıyı çalma") are skipped everywhere,
+        // the start track included: a blocked start moves on to the next allowed track. An
+        // explicit single-track pick is `PlayTrack`, not this.
+        let (tracks, start) = self.without_hidden_artists(tracks, Some(start));
+        if tracks.is_empty() {
+            self.toast("Çalınacak şarkı yok: sanatçılar engelli");
+            return;
+        }
         // The user chose something new: a running preview is not restored.
         self.restored_awaiting_play = false;
         self.preview = None;
@@ -865,12 +873,14 @@ impl Controller {
                 self.queue_mutated();
             }
             AppCommand::AddNextMany(tracks) => {
+                let tracks = self.without_hidden_artists(tracks, None).0;
                 if !tracks.is_empty() {
                     self.queue.add_next_many(tracks);
                     self.queue_mutated();
                 }
             }
             AppCommand::AddLastMany(tracks) => {
+                let tracks = self.without_hidden_artists(tracks, None).0;
                 if !tracks.is_empty() {
                     self.queue.add_last_many(tracks);
                     self.queue_mutated();
@@ -947,6 +957,9 @@ impl Controller {
             AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
+            AppCommand::StartRadio(seed) if artist_hidden(&seed, &self.hidden_set()) => {
+                self.toast("Bu sanatçı engelli: radyo başlatılmadı");
+            }
             AppCommand::StartRadio(seed) => {
                 self.restored_awaiting_play = false;
                 self.preview = None;
@@ -1114,6 +1127,7 @@ impl Controller {
                 self.queue.clear_upcoming();
                 self.queue_mutated();
             }
+            AppCommand::DropHiddenArtistTracks => self.drop_hidden_artist_tracks(),
             AppCommand::DownloadTrack(t) => self.with_downloads(|d| d.download_track(&t)),
             AppCommand::DownloadCollection {
                 kind,
@@ -1465,13 +1479,7 @@ impl Controller {
             .store
             .played_since(now_unix() - RECENT_WINDOW_SECS)
             .unwrap_or_default();
-        let hidden: HashSet<String> = self
-            .store
-            .hidden_artists()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|h| h.key)
-            .collect();
+        let hidden = self.hidden_set();
         if self.rec_seen.len() > REC_SEEN_MAX {
             self.rec_seen.clear();
         }
@@ -1523,6 +1531,53 @@ impl Controller {
                 self.queue_mutated();
             }
             Err(_) => self.toast("Listeye eklenemedi"),
+        }
+    }
+
+    /// Hidden artists as an [`artist_hidden`] set (id key and name key of each).
+    fn hidden_set(&self) -> HashSet<String> {
+        hidden_artist_set(&self.store.hidden_artists().unwrap_or_default())
+    }
+
+    /// Drops the tracks of hidden artists from a batch, whatever its length. `start` is the
+    /// index the batch is meant to begin at; the returned index is the first allowed track at
+    /// or after it (wrapping to the front when only earlier ones are left; 0 without one).
+    fn without_hidden_artists(
+        &self,
+        tracks: Vec<Track>,
+        start: Option<usize>,
+    ) -> (Vec<Track>, usize) {
+        let hidden = self.hidden_set();
+        if hidden.is_empty() {
+            return (tracks, start.unwrap_or(0));
+        }
+        let from = start.unwrap_or(0);
+        let mut new_start = None;
+        let mut out = Vec::with_capacity(tracks.len());
+        for (i, t) in tracks.into_iter().enumerate() {
+            if artist_hidden(&t, &hidden) {
+                continue;
+            }
+            if i >= from && new_start.is_none() {
+                new_start = Some(out.len());
+            }
+            out.push(t);
+        }
+        (out, new_start.unwrap_or(0))
+    }
+
+    /// "Bu sanatçıyı çalma" took effect: upcoming tracks and pooled recommendations by hidden
+    /// artists leave the queue.
+    fn drop_hidden_artist_tracks(&mut self) {
+        let hidden = self.hidden_set();
+        if hidden.is_empty() {
+            return;
+        }
+        self.rec_pool.retain(|t| !artist_hidden(t, &hidden));
+        // Upcoming, already played and history entries all go: Repeat All / Repeat One must not
+        // bring a blocked artist back. The playing track finishes once.
+        if self.queue.purge_where(|t| artist_hidden(t, &hidden)) > 0 {
+            self.queue_mutated();
         }
     }
 
@@ -2996,7 +3051,10 @@ impl Controller {
                 _ if epoch != self.radio_epoch => {}
                 Ok(mut tracks) if !tracks.is_empty() => {
                     let seed_key = track_key(&seed);
-                    tracks.retain(|t| track_key(t) != seed_key);
+                    // Artists the user blocked ("Bu sanatçıyı çalma") never come out of a radio;
+                    // the seed itself is the user's own choice and stays.
+                    let hidden = self.hidden_set();
+                    tracks.retain(|t| track_key(t) != seed_key && !artist_hidden(t, &hidden));
                     tracks.insert(0, seed);
                     // A late result is not a user action: the sleep-timer stop stays in force for
                     // the whole call (the latch is never lifted, even for a fully cached seed).

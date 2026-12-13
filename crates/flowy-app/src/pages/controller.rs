@@ -8,6 +8,56 @@
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
+mod menu_ctl;
+
+/// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
+/// menüsü). Klasör "Arşiv" içinde, indirme boşta, paylaşma bağlantısı var.
+#[doc(hidden)]
+pub fn local_menu_for_visual_tests() -> (Vec<VisualMenuEntry>, Vec<Vec<VisualMenuEntry>>) {
+    let m = menu_ctl::card_menu_model(&menu_ctl::CardFacts {
+        kind: "local".into(),
+        dl: menu_ctl::DlFact::Idle,
+        in_folder: true,
+        yt_linked: true,
+        pinned: true,
+        lists: vec![(2, "Yol".into()), (3, "Spor".into())],
+        folders: vec![(1, "Arşiv".into())],
+        link: Some("https://music.youtube.com/playlist?list=PL1".into()),
+        ..Default::default()
+    });
+    let plain = |e: &MenuEntry| VisualMenuEntry {
+        label: e.label.to_string(),
+        action: e.action,
+        icon: e.icon.to_string(),
+        group: e.group,
+        shortcut: e.shortcut.to_string(),
+        submenu: e.submenu,
+        active: e.active,
+        danger: e.danger,
+        enabled: e.enabled,
+    };
+    (
+        m.entries.iter().map(plain).collect(),
+        m.subs
+            .iter()
+            .map(|s| s.iter().map(plain).collect())
+            .collect(),
+    )
+}
+
+/// `MenuEntry`nin düz kopyası (görsel testin kendi Slint türüne çevrilir).
+#[doc(hidden)]
+pub struct VisualMenuEntry {
+    pub label: String,
+    pub action: i32,
+    pub icon: String,
+    pub group: i32,
+    pub shortcut: String,
+    pub submenu: bool,
+    pub active: bool,
+    pub danger: bool,
+    pub enabled: bool,
+}
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -73,13 +123,6 @@ const DETAIL_CACHE: usize = 6;
 /// Ana sayfa bu süreden eskiyse sayfaya dönüldüğünde yenilenir.
 const HOME_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// Kart menüsü eylemleri (şarkı eylemleri `MenuAction`).
-const CARD_PIN: i32 = 100;
-const CARD_RENAME: i32 = 101;
-const CARD_MOVE: i32 = 102;
-const CARD_DELETE: i32 = 103;
-/// Ana sayfa kartı: sanatçıyı ana sayfada gizle ("İlgilenmiyorum").
-const CARD_HIDE_ARTIST: i32 = 104;
 /// İlk açılış seçicisinde gösterilen en çok arama sonucu ve seçilebilecek sanatçı.
 const SEED_RESULTS: usize = 6;
 const SEED_PICK_LIMIT: usize = 10;
@@ -89,9 +132,6 @@ const HOME_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60
 /// Liste seçici: 200 + dizin; 199 yeni liste.
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
-/// Klasör seçici: 300 + dizin; 299 klasörden çıkar.
-const FOLDER_NONE: i32 = 299;
-const FOLDER_BASE: i32 = 300;
 
 #[derive(Clone)]
 enum MenuCtx {
@@ -100,14 +140,10 @@ enum MenuCtx {
         list: String,
         index: usize,
     },
-    Card(CardItem),
+    Card(CardItem, Box<menu_ctl::CardSubs>),
     PickPlaylist {
         tracks: Vec<Track>,
         lists: Vec<(i64, String)>,
-    },
-    PickFolder {
-        playlist: i64,
-        folders: Vec<(i64, String)>,
     },
     /// Başlıktaki İndir düğmesinin menüsü (iniyorken / indirilmişken).
     Download {
@@ -127,6 +163,8 @@ enum DialogCtx {
         add: Vec<Track>,
     },
     NewFolder,
+    /// Klasör oluştur ve bu listeyi içine taşı (kenar çubuğu menüsü).
+    NewFolderFor(i64),
     Rename(i64),
     Delete(i64),
     RemoveDuplicates {
@@ -239,6 +277,8 @@ pub struct PagesCtl {
     liked: HashSet<String>,
     route: (Page, String),
     route_gen: u64,
+    /// Ziyareti yazılan son sayfa açılışı (`route_gen`).
+    visit_gen: u64,
     search_gen: u64,
     /// "Daha fazla göster" ile alınan ek sayfa sayısı (son aramaya ait).
     search_more_pages: usize,
@@ -305,6 +345,10 @@ pub struct PagesCtl {
     /// Ağ yanıtı (başarılı ya da hatalı) işlenen son detay isteği.
     detail_net_done: u64,
     menu: Option<MenuCtx>,
+    /// Her menü açılışında/kapanışında artar: geç gelen Store sonucu eski menüyü açmasın.
+    menu_gen: u64,
+    /// Açık menünün alt menüleri (ana giriş sırasıyla).
+    menu_subs: Vec<Vec<MenuEntry>>,
     dialog: Option<DialogCtx>,
     prompt_timer: slint::Timer,
     session_start: std::time::Instant,
@@ -709,6 +753,7 @@ impl PagesCtl {
             liked: HashSet::new(),
             route: (Page::Home, String::new()),
             route_gen: 0,
+            visit_gen: u64::MAX,
             search_gen: 0,
             search_more_pages: 0,
             suggest_gen: 0,
@@ -750,6 +795,8 @@ impl PagesCtl {
             detail_net_down: false,
             detail_net_done: 0,
             menu: None,
+            menu_gen: 0,
+            menu_subs: Vec::new(),
             dialog: None,
             prompt_timer: slint::Timer::default(),
             session_start: std::time::Instant::now(),
@@ -1906,16 +1953,23 @@ impl PagesCtl {
     }
 
     fn artist_hidden(&mut self, row: flowy_store::HiddenArtist) {
+        let text = format!(
+            "“{}” ana sayfada gösterilmeyecek",
+            super::safe_text(&row.name, 60)
+        );
+        self.artist_hidden_with(row, &text);
+    }
+
+    /// Sanatçı gizlendi (ana sayfa, akıllı karıştırma, radyo): bildirim metni çağırandan,
+    /// "Geri al" gizlemeyi kaldırır.
+    fn artist_hidden_with(&mut self, row: flowy_store::HiddenArtist, text: &str) {
         self.invalidate_home_taste();
         self.home_hidden.retain(|h| h.key != row.key);
         self.home_hidden.insert(0, row.clone());
         self.rerender_home();
         self.load_hidden_artists();
         let key = row.key.clone();
-        let text = format!(
-            "“{}” ana sayfada gösterilmeyecek",
-            super::safe_text(&row.name, 60)
-        );
+        let text = text.to_string();
         with_shell(|sh| {
             sh.show_undo_toast(&text, move || {
                 // Bildirim Shell ödünç alınmışken çalışır; geri alma sonraki turda.
@@ -1932,6 +1986,7 @@ impl PagesCtl {
                 p.home_hidden.retain(|h| !gone.contains(&h.key));
                 p.rerender_home();
                 p.load_hidden_artists();
+                p.reload_library_and_sidebar();
             }),
             Err(e) => {
                 warn(format!("gizleme kaldırılamadı: {e:#}"));
@@ -2693,6 +2748,29 @@ impl PagesCtl {
         self.show_detail(page, &id, vm);
     }
 
+    /// Sanatçı sayfası ziyareti kenar çubuğundaki otomatik sanatçılara girer. Gizli oturumda
+    /// ve her sayfa açılışında yalnız bir kez sayılır.
+    fn record_artist_visit(&mut self, id: &str, name: &str, art_url: &str) {
+        if self.visit_gen == self.route_gen {
+            return;
+        }
+        self.visit_gen = self.route_gen;
+        let private = self
+            .ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_private_session());
+        if private || id.is_empty() {
+            return;
+        }
+        let (id, name, art) = (id.to_string(), name.to_string(), art_url.to_string());
+        self.store(move |st| {
+            if let Err(e) = super::sidebar_artists::visit(st, &id, &name, &art) {
+                warn(format!("sanatçı ziyareti yazılamadı: {e:#}"));
+                return;
+            }
+            post_pages(|p| p.reload_library_and_sidebar());
+        });
+    }
+
     fn show_detail(&mut self, page: Page, id: &str, vm: DetailVm) {
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<DetailState>();
@@ -2713,14 +2791,14 @@ impl PagesCtl {
                 .map(PlaylistRoute::source)
                 .unwrap_or(QueueSource::Playlist(id.to_string())),
         });
-        // Sabitleme: albüm, sanatçı, yerel liste, beğenilenler (uzak listeler sabitlenmez).
+        // Sabitleme: albüm, sanatçı, yerel liste (uzak listeler sabitlenmez).
         let pin_kind = match (page, &route) {
             (Page::Album, _) => Some((PinKind::Album, id.to_string())),
             (Page::Artist, _) => Some((PinKind::Artist, id.to_string())),
             (Page::Playlist, Some(PlaylistRoute::Local(n))) => {
                 Some((PinKind::Playlist, n.to_string()))
             }
-            (Page::Playlist, Some(PlaylistRoute::Liked)) => Some((PinKind::Liked, String::new())),
+            // Beğenilenler kenar çubuğunda hep ilk satırdır: sabitlenmez.
             _ => None,
         };
         self.detail_pin = pin_kind.map(|(k, key)| {
@@ -2777,6 +2855,7 @@ impl PagesCtl {
         d.set_shelves(shelves_model(vm.shelves));
         d.set_status(1);
         if page == Page::Artist {
+            self.record_artist_visit(id, &artist_title, &vm.art_url);
             let top_titles: Vec<String> = vm.tracks.iter().map(|t| t.title.clone()).collect();
             self.start_artist_stats(id, artist_title, vm.artist_subscribers, top_titles);
         }
@@ -3235,20 +3314,41 @@ impl PagesCtl {
     // --- Bağlam menüsü ---
 
     fn open_menu(&mut self, ctx: MenuCtx, title: String, entries: Vec<MenuEntry>, x: f32, y: f32) {
+        self.open_menu_with_subs(ctx, title, entries, Vec::new(), x, y);
+    }
+
+    /// `subs[i]`: ana giriş `i`nin alt menüsü (alt menüsü olmayanda boş).
+    fn open_menu_with_subs(
+        &mut self,
+        ctx: MenuCtx,
+        title: String,
+        entries: Vec<MenuEntry>,
+        subs: Vec<Vec<MenuEntry>>,
+        x: f32,
+        y: f32,
+    ) {
         let Some(ui) = self.ui() else { return };
+        self.menu_gen += 1;
         let m = ui.global::<MenuState>();
         m.set_title(super::ui_text(&title));
+        m.set_icons(entries.iter().any(|e| !e.icon.is_empty()));
         m.set_entries(vec_model(entries));
+        m.invoke_close_sub();
         m.set_x(x);
         m.set_y(y);
         m.set_open(true);
         self.menu = Some(ctx);
+        self.menu_subs = subs;
     }
 
     fn close_menu(&mut self) {
         self.menu = None;
+        self.menu_gen += 1;
+        self.menu_subs.clear();
         if let Some(ui) = self.ui() {
-            ui.global::<MenuState>().set_open(false);
+            let m = ui.global::<MenuState>();
+            m.set_open(false);
+            m.invoke_close_sub();
         }
     }
 
@@ -3280,50 +3380,6 @@ impl PagesCtl {
             x,
             y,
         );
-    }
-
-    fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
-        let e = |label: &str, action: i32, icon: &str, group: i32| MenuEntry {
-            label: label.into(),
-            action,
-            enabled: true,
-            icon: icon.into(),
-            group,
-            danger: action == CARD_DELETE,
-        };
-        let entries = match card.kind.as_str() {
-            "local" => {
-                let pinned = card.pinned;
-                vec![
-                    if pinned {
-                        e("Sabitlemeyi kaldır", CARD_PIN, "pin-off", 0)
-                    } else {
-                        e("Sabitle", CARD_PIN, "pin", 0)
-                    },
-                    e("Yeniden adlandır", CARD_RENAME, "pencil", 0),
-                    e("Klasöre taşı", CARD_MOVE, "folder", 0),
-                    e("Sil", CARD_DELETE, "trash-2", 1),
-                ]
-            }
-            "album" | "artist" if card.pinned => {
-                vec![e("Sabitlemeyi kaldır", CARD_PIN, "pin-off", 0)]
-            }
-            _ => Vec::new(),
-        };
-        let mut entries = entries;
-        if self.route.0 == Page::Home
-            && matches!(card.kind.as_str(), "track" | "album" | "artist")
-            && self
-                .home_card_artists
-                .contains_key(&format!("{}|{}", card.kind, card.id))
-        {
-            entries.push(e("İlgilenmiyorum", CARD_HIDE_ARTIST, "x", 1));
-        }
-        if entries.is_empty() {
-            return;
-        }
-        let title = card.title.to_string();
-        self.open_menu(MenuCtx::Card(card), title, entries, x, y);
     }
 
     fn menu_activate(&mut self, action: i32) {
@@ -3391,26 +3447,7 @@ impl PagesCtl {
                     });
                 }
             }
-            MenuCtx::PickFolder { playlist, folders } => {
-                let target = if action == FOLDER_NONE {
-                    Some(None)
-                } else {
-                    usize::try_from(action - FOLDER_BASE)
-                        .ok()
-                        .and_then(|i| folders.get(i))
-                        .map(|(id, _)| Some(*id))
-                };
-                if let Some(folder) = target {
-                    self.store(move |st| match st.move_playlist(playlist, folder) {
-                        Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
-                        Err(e) => {
-                            warn(format!("liste taşınamadı: {e:#}"));
-                            toast("Liste taşınamadı");
-                        }
-                    });
-                }
-            }
-            MenuCtx::Card(card) => self.card_action(card, action, x, y),
+            MenuCtx::Card(card, subs) => self.card_action(card, *subs, action, x, y),
             MenuCtx::Download { target, tracks } => self.dl_menu_action(target, tracks, action),
         }
     }
@@ -3431,6 +3468,7 @@ impl PagesCtl {
                     icon: "plus".into(),
                     group: 0,
                     danger: false,
+                    ..Default::default()
                 }];
                 entries.extend(lists.iter().enumerate().map(|(i, (_, n))| MenuEntry {
                     label: n.as_str().into(),
@@ -3439,6 +3477,7 @@ impl PagesCtl {
                     icon: "list-music".into(),
                     group: 1,
                     danger: false,
+                    ..Default::default()
                 }));
                 p.open_menu(
                     MenuCtx::PickPlaylist { tracks, lists },
@@ -3449,117 +3488,6 @@ impl PagesCtl {
                 );
             });
         });
-    }
-
-    fn card_action(&mut self, card: CardItem, action: i32, x: f32, y: f32) {
-        let id = card.id.to_string();
-        let local_id: Option<i64> = (card.kind.as_str() == "local")
-            .then(|| id.parse().ok())
-            .flatten();
-        match action {
-            CARD_HIDE_ARTIST => self.hide_card_artist(&card),
-            CARD_PIN => {
-                let kind = match card.kind.as_str() {
-                    "local" => PinKind::Playlist,
-                    "album" => PinKind::Album,
-                    "artist" => PinKind::Artist,
-                    _ => return,
-                };
-                let want = !card.pinned;
-                self.store(move |st| match st.set_pinned(kind, &id, want) {
-                    Ok(()) => post_pages(move |p| {
-                        p.reload_library_and_sidebar();
-                        // Aynı öğenin sayfası açıksa başlıktaki raptiye de güncellenir.
-                        let shown = p
-                            .detail_pin
-                            .as_ref()
-                            .is_some_and(|(k, key, _)| *k == kind && *key == id);
-                        if shown && let Some(ui) = p.ui() {
-                            ui.global::<DetailState>().set_pinned(want);
-                        }
-                    }),
-                    Err(e) => {
-                        warn(format!("sabitlenemedi: {e:#}"));
-                        toast(pin_error_text(st, want));
-                    }
-                });
-            }
-            CARD_RENAME => {
-                if let Some(n) = local_id {
-                    let title = card.title.to_string();
-                    self.open_dialog(
-                        DialogCtx::Rename(n),
-                        "Listeyi yeniden adlandır",
-                        "",
-                        true,
-                        &title,
-                        "Kaydet",
-                        false,
-                    );
-                }
-            }
-            CARD_MOVE => {
-                if let Some(n) = local_id {
-                    self.store(move |st| {
-                        let folders: Vec<(i64, String)> = st
-                            .folders()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|f| (f.id, f.name))
-                            .collect();
-                        post_pages(move |p| {
-                            if folders.is_empty() {
-                                toast("Önce Kütüphane'den bir klasör oluştur");
-                                return;
-                            }
-                            let mut entries = vec![MenuEntry {
-                                label: "Klasör dışına".into(),
-                                action: FOLDER_NONE,
-                                enabled: true,
-                                icon: "library-big".into(),
-                                group: 0,
-                                danger: false,
-                            }];
-                            entries.extend(folders.iter().enumerate().map(|(i, (_, name))| {
-                                MenuEntry {
-                                    label: name.as_str().into(),
-                                    action: FOLDER_BASE + i as i32,
-                                    enabled: true,
-                                    icon: "folder".into(),
-                                    group: 1,
-                                    danger: false,
-                                }
-                            }));
-                            p.open_menu(
-                                MenuCtx::PickFolder {
-                                    playlist: n,
-                                    folders,
-                                },
-                                "Klasöre taşı".into(),
-                                entries,
-                                x,
-                                y,
-                            );
-                        });
-                    });
-                }
-            }
-            CARD_DELETE => {
-                if let Some(n) = local_id {
-                    let body = format!("“{}” kalıcı olarak silinecek.", card.title);
-                    self.open_dialog(
-                        DialogCtx::Delete(n),
-                        "Liste silinsin mi?",
-                        &body,
-                        false,
-                        "",
-                        "Sil",
-                        true,
-                    );
-                }
-            }
-            _ => {}
-        }
     }
 
     // --- İletişim kutusu ---
@@ -3937,7 +3865,10 @@ impl PagesCtl {
         let name = clean_name(&text);
         let needs_name = matches!(
             ctx,
-            DialogCtx::NewPlaylist { .. } | DialogCtx::NewFolder | DialogCtx::Rename(_)
+            DialogCtx::NewPlaylist { .. }
+                | DialogCtx::NewFolder
+                | DialogCtx::NewFolderFor(_)
+                | DialogCtx::Rename(_)
         );
         if needs_name && name.is_none() {
             // Boş ad: kutu açık kalır.
@@ -3958,6 +3889,9 @@ impl PagesCtl {
                     }
                 }),
                 DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
+                DialogCtx::NewFolderFor(n) => st
+                    .create_folder(&name, None)
+                    .and_then(|folder| st.move_playlist(n, Some(folder))),
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
                 DialogCtx::ClearStats
@@ -4552,6 +4486,8 @@ impl PagesCtl {
                 p.show_game_config(&shown);
                 p.set_crash_pref(crate::reports::CrashPref::Ask, false);
                 apply_ui_prefs(&ui, &prefs);
+                // Kenar çubuğu sanatçıları ayarı varsayılana (açık) döndü.
+                p.reload_library_and_sidebar();
                 // Akor paneli varsayılana (kapalı) döndü: çekirdekteki çözümleme durur, panel
                 // ve oturum enstrüman seçimi ayarlarla eşleşir.
                 p.chords.reset_to_prefs();
@@ -4598,7 +4534,21 @@ impl PagesCtl {
             .name("flowy-clear-stats".into())
             .spawn(
                 move || match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-                    Ok(true) => toast("Dinleme istatistikleri temizlendi"),
+                    Ok(true) => {
+                        // Sanatçı sayfası ziyaretleri de istatistiktir: kenar çubuğu
+                        // sanatçıları geçmişle birlikte sıfırlanır.
+                        post_pages(|p| {
+                            p.store(|st| {
+                                if let Err(e) =
+                                    st.remove_settings(&[crate::pages::sidebar_artists::VISITS_KEY])
+                                {
+                                    warn(format!("ziyaretler temizlenemedi: {e:#}"));
+                                }
+                                post_pages(|p| p.reload_library_and_sidebar());
+                            });
+                        });
+                        toast("Dinleme istatistikleri temizlendi")
+                    }
                     _ => {
                         warn("istatistikler temizlenemedi".to_string());
                         toast("Dinleme istatistikleri temizlenemedi");
@@ -5031,6 +4981,13 @@ fn wire(ui: &AppWindow) {
     let m = ui.global::<MenuState>();
     m.on_activate(|a| with_pages(|p| p.menu_activate(a)));
     m.on_close(|| with_pages(|p| p.close_menu()));
+    m.on_open_sub(|i| with_pages(|p| p.menu_open_sub(i)));
+    m.on_sub_filter(|t| with_pages(|p| p.menu_sub_filter(t.as_str())));
+    m.on_key(|text| {
+        let mut done = false;
+        with_pages(|p| done = p.menu_key(text.as_str()));
+        done
+    });
 
     let dl = ui.global::<DialogState>();
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
@@ -5255,6 +5212,16 @@ fn wire(ui: &AppWindow) {
                 ui.global::<Settings>().set_cover_round(r);
             }
             p.persist(keys::COVER_ROUND, r as u8);
+        })
+    });
+    st.on_set_sidebar_artists(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_sidebar_artists(on);
+            }
+            p.persist(keys::SIDEBAR_ARTISTS, on);
+            // Kaydedilmesi ve kenar çubuğunun yeniden okunması aynı Store sırasındadır.
+            p.reload_library_and_sidebar();
         })
     });
     st.on_set_smart_shuffle(|on| {

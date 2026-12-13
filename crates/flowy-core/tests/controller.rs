@@ -561,6 +561,230 @@ fn radio_replaces_the_context_starting_with_the_seed() {
     }
 }
 
+/// Radio seeded by someone else, its tracks all by "Artist" (no channel id): nothing follows
+/// the seed when "Artist" is blocked.
+fn assert_blocked_radio_is_empty(r: &Rig) {
+    r.handle
+        .send(AppCommand::StartRadio(common::track_by("seed", "Other")));
+    r.sink.wait_for(
+        "load seed",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("seed.m4a")),
+    );
+    // The queue lists what follows the playing track: every radio track is by the blocked
+    // artist, so nothing follows the seed.
+    let end = Instant::now() + Duration::from_millis(800);
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        if let Ok(CoreEvent::QueueChanged { tracks, .. }) = r.events.recv_timeout(left) {
+            assert!(
+                tracks.is_empty(),
+                "blocked artist's radio tracks are dropped: {:?}",
+                tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn radio_leaves_out_artists_the_user_blocked() {
+    let r = rig();
+    // "Bu sanatçıyı çalma" from a card without a channel id: stored under the name key.
+    r.store.hide_artist(None, "Artist").unwrap();
+    assert_blocked_radio_is_empty(&r);
+}
+
+#[test]
+fn radio_catches_an_artist_blocked_by_id_when_the_track_has_no_id() {
+    let r = rig();
+    // Blocked from the sidebar (id key); the radio's tracks carry no artist id.
+    r.store.hide_artist(Some("UC1"), "Artist").unwrap();
+    assert_blocked_radio_is_empty(&r);
+}
+
+fn upcoming_ids(r: &Rig, what: &str, pred: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let e = r.wait_event(what, |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, .. }
+            if pred(&tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>()))
+    });
+    match e {
+        CoreEvent::QueueChanged { tracks, .. } => tracks.into_iter().map(|t| t.id).collect(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn playing_a_collection_skips_tracks_of_blocked_artists() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track("a"),
+            common::track_by("b", "Bad"),
+            common::track("c"),
+        ],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    assert_eq!(upcoming_ids(&r, "queue", |_| true), ["c"]);
+    // Batches added to the queue are filtered too.
+    r.handle.send(AppCommand::AddLastMany(vec![
+        common::track_by("d", "Bad"),
+        common::track("e"),
+    ]));
+    assert_eq!(
+        upcoming_ids(&r, "queue with e", |t| t.len() == 2),
+        ["e", "c"]
+    );
+}
+
+#[test]
+fn blocking_an_artist_drops_their_upcoming_tracks_but_not_the_playing_one() {
+    let r = rig();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track_by("a", "Bad"),
+            common::track_by("b", "Bad"),
+            common::track("c"),
+        ],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    assert_eq!(upcoming_ids(&r, "full queue", |t| t.len() == 2), ["b", "c"]);
+    r.store.hide_artist(Some("UC9"), "Bad").unwrap();
+    r.handle.send(AppCommand::DropHiddenArtistTracks);
+    assert_eq!(upcoming_ids(&r, "pruned queue", |t| t.len() == 1), ["c"]);
+}
+
+fn loaded_ids(r: &Rig) -> Vec<String> {
+    r.sink
+        .loads()
+        .iter()
+        .map(|u| {
+            u.rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(".m4a")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_blocked_start_track_moves_on_to_the_next_allowed_one() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track_by("a", "Bad"),
+            common::track_by("b", "Bad"),
+            common::track("c"),
+            common::track("d"),
+        ],
+        start: 0,
+        source: QueueSource::Album("x".into()),
+    });
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("c.m4a")),
+    );
+    assert_eq!(upcoming_ids(&r, "queue", |_| true), ["d"]);
+    assert_eq!(loaded_ids(&r), ["c"]);
+}
+
+#[test]
+fn shuffle_never_starts_on_a_blocked_track() {
+    for start in 0..3 {
+        let r = rig();
+        r.store.hide_artist(None, "Bad").unwrap();
+        r.handle.send(AppCommand::SetShuffle(true));
+        r.handle.send(AppCommand::PlayContext {
+            tracks: vec![
+                common::track_by("a", "Bad"),
+                common::track_by("b", "Bad"),
+                common::track_by("c", "Bad"),
+                common::track("ok"),
+            ],
+            start,
+            source: QueueSource::Playlist("p".into()),
+        });
+        r.sink.wait_for(
+            "load ok",
+            |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("ok.m4a")),
+        );
+        assert_eq!(loaded_ids(&r), ["ok"]);
+    }
+}
+
+#[test]
+fn a_collection_of_only_blocked_artists_plays_nothing() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![common::track_by("a", "Bad"), common::track_by("b", "Bad")],
+        start: 0,
+        source: QueueSource::Album("x".into()),
+    });
+    r.wait_event("toast", |e| matches!(e, CoreEvent::Toast(_)));
+    assert!(loaded_ids(&r).is_empty());
+}
+
+#[test]
+fn a_single_track_collection_is_filtered_when_queued() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.play(&["a"]);
+    r.handle
+        .send(AppCommand::AddLastMany(vec![common::track_by("x", "Bad")]));
+    r.handle
+        .send(AppCommand::AddNextMany(vec![common::track_by("y", "Bad")]));
+    // The queue stays empty; a track added on its own (an explicit pick) still goes in.
+    r.handle
+        .send(AppCommand::AddLast(common::track_by("z", "Bad")));
+    assert_eq!(upcoming_ids(&r, "z only", |t| !t.is_empty()), ["z"]);
+}
+
+#[test]
+fn radio_does_not_start_from_a_blocked_artist() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle
+        .send(AppCommand::StartRadio(common::track_by("seed", "Bad")));
+    r.wait_event("toast", |e| matches!(e, CoreEvent::Toast(_)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(loaded_ids(&r).is_empty());
+}
+
+#[test]
+fn repeat_all_does_not_replay_an_artist_blocked_meanwhile() {
+    let r = rig();
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track_by("a", "Bad"),
+            common::track("b"),
+            common::track("c"),
+        ],
+        start: 0,
+        source: QueueSource::Album("x".into()),
+    });
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
+    );
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::DropHiddenArtistTracks);
+    // The playing track finishes once; then b, c and round again to b, never a.
+    for n in 2..=4 {
+        r.handle.send(AppCommand::Next);
+        let end = Instant::now() + Duration::from_secs(5);
+        while loaded_ids(&r).len() < n && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let ids = loaded_ids(&r);
+    assert_eq!(ids, ["a", "b", "c", "b"]);
+}
+
 #[test]
 fn state_events_reach_now_playing() {
     let r = rig();

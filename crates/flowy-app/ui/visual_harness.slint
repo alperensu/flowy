@@ -12,7 +12,7 @@ export { Settings }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
 // (şarkı tablosu, sanatçı başlığı, kenar çubuğu, çalar çubuğu, aktarma, menü) başsız çizim için.
-// `scene`: 0 liste sayfası, 1 sanatçı, 2 kenar çubuğu, 3 çalar çubuğu, 4 aktarma, 5 menü + boş durum.
+// `scene`: 6 kenar çubuğu + açık bağlam menüsü. 0 liste sayfası, 1 sanatçı, 2 kenar çubuğu, 3 çalar çubuğu, 4 aktarma, 5 menü + boş durum.
 export component VisualHarness inherits Window {
     in property <int> scene;
     in property <length> side-w: 232px;
@@ -34,6 +34,17 @@ export component VisualHarness inherits Window {
         PlayerBar { narrow: root.width < 900px; }
     }
     if root.scene == 4: ImportDialog { }
+    if root.scene == 6: Rectangle {
+        HorizontalLayout {
+            padding: 12px;
+            Sidebar {
+                width: root.side-w;
+                compact: root.side-w < 100px;
+            }
+            Rectangle { }
+        }
+        ContextMenu { }
+    }
     if root.scene == 5: Rectangle {
         EmptyState {
             icon: @image-url("icons/music.svg");

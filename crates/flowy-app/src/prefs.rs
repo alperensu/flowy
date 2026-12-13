@@ -377,6 +377,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "zemin bulanıklık arka plan",
     ),
     e(
+        "sidebar-artists",
+        0,
+        "Kenar çubuğunda son ve sık dinlenen sanatçıları göster",
+        "sanatçı kitaplık kenar çubuğu otomatik sık son dinlenen takip",
+    ),
+    e(
         "text-scale",
         0,
         "Yazı boyutu",

@@ -48,6 +48,10 @@ export struct SidebarItem {
     pinned: bool,
     // Bağlam menüsü için kart kimliği (yerel listede sayı, albüm/sanatçıda anahtar).
     menu-id: string,
+    // Bölüm: 0 beğenilenler ve sabitlenenler, 1 sanatçılar (takip edilen, otomatik), 2 listeler.
+    section: int,
+    // Otomatik sanatçı (son ve sık dinlenen).
+    auto: bool,
 }
 
 export struct QueueItem {
@@ -134,6 +138,12 @@ export struct MenuEntry {
     group: int,
     // Yıkıcı eylem (sil, listeden çıkar): kırmızımsı gösterilir.
     danger: bool,
+    // Sağda soluk gösterilen kısayol ipucu ("Q", "Del"); menü açıkken o tuş girişi çalıştırır.
+    shortcut: string,
+    // Alt menü (▸) açar: giriş `MenuState.open-sub` ile yandan açılır.
+    submenu: bool,
+    // Etkin durum (sabitlendi, takip ediliyor, indirildi): simge vurgu renginde.
+    active: bool,
 }
 
 // Hızlı arama paleti satırı.
@@ -513,8 +523,31 @@ export global MenuState {
     in-out property <[MenuEntry]> entries;
     // Menü klavyeyle açıldı: ilk etkin giriş odak alır.
     in-out property <bool> keyboard;
+    // Menüde simgeli giriş var (simgesiz girişlerin metni aynı hizadan başlar).
+    in-out property <bool> icons;
+    // Açık alt menü: ana girişin sırası (-1 kapalı), girişleri ve açan satırın pencere y'si.
+    in-out property <int> sub-open: -1;
+    in-out property <[MenuEntry]> sub-entries;
+    in-out property <length> sub-y;
+    // Alt menü uzun (15'ten çok giriş): üstünde arama kutusu var; yazarken kısayol tuşları
+    // devre dışıdır (`typing`).
+    in-out property <bool> sub-search;
+    in-out property <bool> typing;
+    // Alt menüyü kapatır (arama durumu da sıfırlanır).
+    public function close-sub() {
+        self.sub-open = -1;
+        self.sub-entries = [];
+        self.sub-search = false;
+        self.typing = false;
+    }
     callback activate(int);
+    // Alt menü arama kutusundaki metin değişti (girişler süzülür).
+    callback sub-filter(string);
     callback close();
+    // Ana girişin alt menüsünü doldurur (`sub-open`, `sub-entries`).
+    callback open-sub(int);
+    // Girişin kısayol tuşu basıldı: çalıştırıldıysa `true`.
+    callback key(string) -> bool;
 }
 
 export global DialogState {
@@ -622,6 +655,8 @@ export global SettingsState {
     in-out property <bool> restore-queue: true;
     // Oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içersin mi.
     in-out property <bool> smart-shuffle: true;
+    // Kenar çubuğunda son ve sık dinlenen sanatçılar.
+    in-out property <bool> sidebar-artists: true;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -659,6 +694,7 @@ export global SettingsState {
     callback set-cover-round(int);
     callback set-restore-queue(bool);
     callback set-smart-shuffle(bool);
+    callback set-sidebar-artists(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);

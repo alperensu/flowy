@@ -298,3 +298,39 @@ fn sidebar_order_is_saved_and_new_playlists_show_first() {
         "B"
     );
 }
+
+#[test]
+fn sidebar_section_reorder_keeps_pinned_playlists_in_their_slots() {
+    let t = Arc::new(AtomicI64::new(100));
+    let clock = t.clone();
+    let s = Store::open_in_memory()
+        .unwrap()
+        .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    let id = |name: &str, at: i64| {
+        t.store(at, Ordering::SeqCst);
+        s.create_playlist(name, None).unwrap()
+    };
+    let (a, b, c, d) = (id("A", 100), id("B", 200), id("C", 300), id("D", 400));
+    let names = |s: &Store| -> Vec<String> {
+        s.sidebar_playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    };
+    assert_eq!(names(&s), ["D", "C", "B", "A"]);
+    // C is pinned; the unpinned section (D, B, A) is dragged: A to the top.
+    let before = s.reorder_sidebar_section(&[a, d, b]).unwrap();
+    assert_eq!(before, [d, c, b, a]);
+    // C kept its second slot, the others took the new order.
+    assert_eq!(names(&s), ["A", "C", "D", "B"]);
+    // Unpinning C later returns it to where it was, not to the top.
+    s.set_sidebar_order(&before).unwrap();
+    assert_eq!(names(&s), ["D", "C", "B", "A"]);
+    // Unknown ids are ignored and a playlist created later still shows first.
+    s.reorder_sidebar_section(&[999, b, d]).unwrap();
+    assert_eq!(names(&s), ["B", "C", "D", "A"]);
+    t.store(500, Ordering::SeqCst);
+    s.create_playlist("E", None).unwrap();
+    assert_eq!(names(&s), ["E", "B", "C", "D", "A"]);
+}

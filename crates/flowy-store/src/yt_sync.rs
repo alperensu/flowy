@@ -108,6 +108,19 @@ impl Store {
             .optional()?)
     }
 
+    /// YouTube playlist id a local playlist was created from (a profile transfer or a list
+    /// import), if any.
+    pub fn yt_id_of_playlist(&self, playlist_id: i64) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT yt_id FROM yt_playlist_map WHERE playlist_id = ?1 LIMIT 1",
+                params![playlist_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// YouTube playlist ids that an unfinished transfer completed within the last
     /// `max_age_secs` and whose local playlist still exists; the next run skips them.
     pub fn yt_import_done(&self, max_age_secs: i64) -> anyhow::Result<HashSet<String>> {
@@ -423,6 +436,22 @@ mod tests {
             ["1", "2", "3"]
         );
         assert_eq!(st.playlists().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn playlist_knows_the_youtube_list_it_came_from() {
+        let st = Store::open_in_memory().unwrap();
+        let from_yt = st
+            .merge_yt_playlist("PL1", "Konser", 300, &[track("1")], true)
+            .unwrap();
+        let own = st.create_playlist("Kendi listem", None).unwrap();
+        assert_eq!(
+            st.yt_id_of_playlist(from_yt.playlist_id)
+                .unwrap()
+                .as_deref(),
+            Some("PL1")
+        );
+        assert_eq!(st.yt_id_of_playlist(own).unwrap(), None);
     }
 
     #[test]

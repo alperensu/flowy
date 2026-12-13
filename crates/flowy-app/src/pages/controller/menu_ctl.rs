@@ -1,0 +1,1465 @@
+//! Bağlam menüsü (sağ tık, Menü tuşu, Shift+F10): kenar çubuğu satırları ve kartlar tek
+//! kurucudan menü alır. Menü modeli saf (`card_menu_model`, birim testli); okumalar `Store`
+//! iş parçacığında yapılır, menü ancak o okuma bitince ve hâlâ güncelse açılır (`menu_gen`).
+//!
+//! Kural (controller.rs): burada `with_shell` yalnız arayüz geri çağrılarından ya da
+//! `post_pages` içinden çağrılır.
+
+use flowy_core::{AppCommand, CollectionKind, DownloadState, QueueSource, track_key};
+use flowy_plugin_api::{MetadataProvider, Track};
+use flowy_store::{PinKind, hidden_artist_key};
+use slint::{ComponentHandle, Model};
+
+use super::dl_ctl::{DL_REMOVE, DlTarget};
+use super::drag_ctl::Add;
+use super::{
+    DialogCtx, MenuCtx, PagesCtl, local_route, pin_error_text, post_pages, toast, toast_owned,
+    vec_model,
+};
+use crate::bridge::with_shell;
+use crate::meta::guarded;
+use crate::pages::downloads::ButtonState;
+use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
+use crate::pages::share;
+use crate::pages::sidebar_artists as artists;
+use crate::{AppState, CardItem, MenuEntry, MenuState, Page, Pages, warn};
+
+/// Kart menüsü eylemleri (şarkı eylemleri `MenuAction`, liste seçici 200.., klasör 300..,
+/// indirme 400..).
+pub(super) const CARD_PIN: i32 = 100;
+pub(super) const CARD_RENAME: i32 = 101;
+/// Alt menü: klasöre taşı.
+pub(super) const CARD_MOVE: i32 = 102;
+pub(super) const CARD_DELETE: i32 = 103;
+/// Ana sayfa kartı: sanatçıyı ana sayfada gizle ("İlgilenmiyorum").
+pub(super) const CARD_HIDE_ARTIST: i32 = 104;
+const CARD_PLAY: i32 = 105;
+const CARD_SHUFFLE: i32 = 106;
+const CARD_NEXT: i32 = 107;
+const CARD_QUEUE: i32 = 108;
+const CARD_DOWNLOAD: i32 = 109;
+const CARD_DL_REMOVE: i32 = 110;
+const CARD_DL_RESUME: i32 = 111;
+const CARD_NEW_LIST: i32 = 112;
+const CARD_NEW_FOLDER: i32 = 113;
+/// Alt menü: başka bir çalma listesine ekle.
+const CARD_ADD_TO: i32 = 114;
+const CARD_GO: i32 = 115;
+const CARD_FOLLOW: i32 = 116;
+const CARD_BLOCK_ARTIST: i32 = 117;
+const CARD_RADIO: i32 = 118;
+const CARD_REMOVE_AUTO: i32 = 119;
+/// Alt menü: paylaş.
+const CARD_SHARE: i32 = 120;
+const CARD_COPY_LINK: i32 = 121;
+const CARD_OPEN_WEB: i32 = 122;
+/// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
+/// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
+const CARD_LIST_NEW: i32 = 999_998;
+const CARD_LIST_BASE: i32 = 1_000_000;
+const CARD_FOLDER_NONE: i32 = 1_999_997;
+const CARD_FOLDER_NEW: i32 = 1_999_998;
+const CARD_FOLDER_BASE: i32 = 2_000_000;
+/// Eylem aralığı genişliği (aralıklar çakışmasın diye sabit); pratikte sınırsız: hiçbir liste
+/// sessizce kesilmez.
+const SUB_MAX: usize = 900_000;
+/// Alt menüde aynı anda çizilen en çok giriş; fazlası "aramayla bul" satırıyla bildirilir ve
+/// arama tüm girişlerde çalışır.
+const SUB_VIEW_MAX: usize = 150;
+/// Alt menüde bu kadardan çok giriş varsa üstünde arama kutusu açılır.
+pub(super) const SUB_SEARCH_MIN: usize = 15;
+
+/// Kart menüsünün alt menü verisi ve bağlantısı (eylem anında gerekir).
+#[derive(Clone, Default)]
+pub(super) struct CardSubs {
+    pub lists: Vec<(i64, String)>,
+    pub folders: Vec<(i64, String)>,
+    pub link: Option<String>,
+}
+
+/// İndirme girişinin durumu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum DlFact {
+    /// İndirilecek bir şey yok (boş liste, sanatçı): giriş gösterilmez.
+    #[default]
+    Hidden,
+    Idle,
+    /// İniyor: yüzde.
+    Active(i32),
+    Done,
+    Paused,
+    Failed,
+}
+
+/// Menüyü kurmak için gereken olgular.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CardFacts {
+    /// "local" | "liked" | "album" | "artist" | başka (ana sayfa kartı).
+    pub kind: String,
+    pub pinned: bool,
+    /// Yerel liste ya da beğenilenler boş.
+    pub empty: bool,
+    pub dl: DlFact,
+    /// Başka çalma listeleri ("Başka bir çalma listesine ekle").
+    pub lists: Vec<(i64, String)>,
+    pub folders: Vec<(i64, String)>,
+    pub in_folder: bool,
+    /// Yerel liste bir YouTube listesinden geldi: "Sil" yerine "Kitaplıktan kaldır".
+    pub yt_linked: bool,
+    /// Paylaşılabilir bağlantı (yoksa Paylaş gösterilmez).
+    pub link: Option<String>,
+    pub followed: bool,
+    /// Sanatçı engelli ("Bu sanatçıyı çalma" açık).
+    pub blocked: bool,
+    /// Kenar çubuğundaki otomatik sanatçı satırı.
+    pub auto: bool,
+    /// Ana sayfa kartı: "İlgilenmiyorum".
+    pub home_hide: bool,
+}
+
+pub(super) struct MenuModel {
+    pub entries: Vec<MenuEntry>,
+    /// Her ana girişin alt menüsü (alt menüsü olmayanda boş).
+    pub subs: Vec<Vec<MenuEntry>>,
+}
+
+fn it(label: &str, action: i32, icon: &str, group: i32) -> MenuEntry {
+    MenuEntry {
+        label: label.into(),
+        action,
+        enabled: true,
+        icon: icon.into(),
+        group,
+        ..Default::default()
+    }
+}
+
+trait EntryExt {
+    fn key(self, k: &str) -> Self;
+    fn danger(self) -> Self;
+    fn active(self) -> Self;
+    fn off(self) -> Self;
+}
+
+impl EntryExt for MenuEntry {
+    fn key(mut self, k: &str) -> Self {
+        self.shortcut = k.into();
+        self
+    }
+    fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+    fn active(mut self) -> Self {
+        self.active = true;
+        self
+    }
+    fn off(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+}
+
+#[derive(Default)]
+struct Builder {
+    entries: Vec<MenuEntry>,
+    subs: Vec<Vec<MenuEntry>>,
+}
+
+impl Builder {
+    fn push(&mut self, e: MenuEntry) {
+        self.entries.push(e);
+        self.subs.push(Vec::new());
+    }
+
+    /// Alt menülü giriş (`▸`); alt menü boşsa hiç eklenmez.
+    fn push_sub(&mut self, mut e: MenuEntry, sub: Vec<MenuEntry>) {
+        if sub.is_empty() {
+            return;
+        }
+        e.submenu = true;
+        self.entries.push(e);
+        self.subs.push(sub);
+    }
+
+    fn finish(self) -> MenuModel {
+        MenuModel {
+            entries: self.entries,
+            subs: self.subs,
+        }
+    }
+}
+
+fn dl_entry(d: &DlFact, group: i32) -> Option<MenuEntry> {
+    Some(match d {
+        DlFact::Hidden => return None,
+        DlFact::Idle => it("İndir", CARD_DOWNLOAD, "download", group),
+        DlFact::Active(pct) => it(
+            &format!("İndiriliyor… %{pct}"),
+            CARD_DOWNLOAD,
+            "download",
+            group,
+        )
+        .active()
+        .off(),
+        DlFact::Done => it(
+            "İndirildi: kaldır",
+            CARD_DL_REMOVE,
+            "circle-check-fill",
+            group,
+        )
+        .active(),
+        DlFact::Paused => it("İndirmeyi sürdür", CARD_DL_RESUME, "download", group),
+        DlFact::Failed => it("İndirmeyi yeniden dene", CARD_DL_RESUME, "download", group),
+    })
+}
+
+fn add_to_sub(f: &CardFacts) -> Vec<MenuEntry> {
+    let mut v = vec![it("Yeni çalma listesi…", CARD_LIST_NEW, "plus", 0)];
+    v.extend(
+        f.lists
+            .iter()
+            .take(SUB_MAX)
+            .enumerate()
+            .map(|(i, (_, n))| it(n, CARD_LIST_BASE + i as i32, "list-music", 1)),
+    );
+    v
+}
+
+fn move_sub(f: &CardFacts) -> Vec<MenuEntry> {
+    let mut v = Vec::new();
+    if f.in_folder {
+        v.push(it("Klasör dışına", CARD_FOLDER_NONE, "library-big", 0));
+    }
+    v.extend(
+        f.folders
+            .iter()
+            .take(SUB_MAX)
+            .enumerate()
+            .map(|(i, (_, n))| it(n, CARD_FOLDER_BASE + i as i32, "folder", 1)),
+    );
+    v.push(it("Yeni klasör…", CARD_FOLDER_NEW, "folder-plus", 2));
+    v
+}
+
+fn share_sub(f: &CardFacts) -> Vec<MenuEntry> {
+    if f.link.is_none() {
+        return Vec::new();
+    }
+    vec![
+        it("Bağlantıyı kopyala", CARD_COPY_LINK, "link", 0),
+        it("YouTube Music'te aç", CARD_OPEN_WEB, "external-link", 0),
+    ]
+}
+
+fn pin_entry(pinned: bool, label_on: &str, label_off: &str, group: i32) -> MenuEntry {
+    if pinned {
+        it(label_off, CARD_PIN, "pin-fill", group).active()
+    } else {
+        it(label_on, CARD_PIN, "pin", group)
+    }
+}
+
+/// Oynat, Karıştır, Sıradakine ekle, Sıraya ekle.
+fn play_group(b: &mut Builder, group: i32) {
+    b.push(it("Oynat", CARD_PLAY, "play", group));
+    b.push(it("Karıştır", CARD_SHUFFLE, "shuffle", group));
+    b.push(it("Sıradakine ekle", CARD_NEXT, "skip-forward", group));
+    b.push(it("Sıraya ekle", CARD_QUEUE, "list-plus", group).key("Q"));
+}
+
+/// Kart ve kenar çubuğu satırı menüsü. Hiçbir giriş ölü değildir: eylemi olmayan gösterilmez.
+pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
+    let mut b = Builder::default();
+    match f.kind.as_str() {
+        "local" => {
+            if !f.empty {
+                play_group(&mut b, 0);
+            }
+            b.push(it("Yeniden adlandır", CARD_RENAME, "pencil", 1));
+            if let Some(d) = dl_entry(&f.dl, 1) {
+                b.push(d);
+            }
+            let delete = if f.yt_linked {
+                "Kitaplıktan kaldır"
+            } else {
+                "Sil"
+            };
+            b.push(it(delete, CARD_DELETE, "trash-2", 1).key("Del").danger());
+            b.push(it("Çalma listesi oluştur", CARD_NEW_LIST, "plus", 2));
+            b.push(it("Yeni klasör", CARD_NEW_FOLDER, "folder-plus", 2));
+            b.push_sub(it("Klasöre taşı", CARD_MOVE, "folder", 3), move_sub(f));
+            if !f.empty {
+                b.push_sub(
+                    it(
+                        "Başka bir çalma listesine ekle",
+                        CARD_ADD_TO,
+                        "list-plus",
+                        3,
+                    )
+                    .key("P"),
+                    add_to_sub(f),
+                );
+            }
+            b.push(pin_entry(f.pinned, "Sabitle", "Sabitlemeyi kaldır", 4));
+            b.push_sub(
+                it("Paylaş", CARD_SHARE, "share-2", 5).key("S"),
+                share_sub(f),
+            );
+        }
+        "liked" => {
+            if !f.empty {
+                play_group(&mut b, 0);
+            }
+            if let Some(d) = dl_entry(&f.dl, 1) {
+                b.push(d);
+            }
+            if !f.empty {
+                b.push_sub(
+                    it(
+                        "Başka bir çalma listesine ekle",
+                        CARD_ADD_TO,
+                        "list-plus",
+                        2,
+                    )
+                    .key("P"),
+                    add_to_sub(f),
+                );
+            }
+        }
+        "album" => {
+            play_group(&mut b, 0);
+            b.push(it("Albüme git", CARD_GO, "disc-album", 1));
+            if let Some(d) = dl_entry(&f.dl, 1) {
+                b.push(d);
+            }
+            b.push_sub(
+                it(
+                    "Başka bir çalma listesine ekle",
+                    CARD_ADD_TO,
+                    "list-plus",
+                    2,
+                )
+                .key("P"),
+                add_to_sub(f),
+            );
+            b.push(pin_entry(f.pinned, "Sabitle", "Sabitlemeyi kaldır", 3));
+            b.push_sub(
+                it("Paylaş", CARD_SHARE, "share-2", 4).key("S"),
+                share_sub(f),
+            );
+        }
+        "artist" => {
+            b.push(
+                if f.followed {
+                    it("Takibi bırak", CARD_FOLLOW, "circle-check-fill", 0).active()
+                } else if f.blocked {
+                    // Engelli sanatçı takip edilmez: önce engel kalkmalı.
+                    it("Takip et (engelli)", CARD_FOLLOW, "user-plus", 0).off()
+                } else {
+                    it("Takip et", CARD_FOLLOW, "user-plus", 0)
+                }
+                .key("F"),
+            );
+            let block = if f.blocked {
+                "Bu sanatçıyı yeniden çal"
+            } else {
+                "Bu sanatçıyı çalma"
+            };
+            b.push(it(block, CARD_BLOCK_ARTIST, "ban", 0));
+            b.push(it("Sanatçı sayfasına git", CARD_GO, "user-round", 1));
+            b.push(pin_entry(
+                f.pinned,
+                "Sanatçıyı sabitle",
+                "Sabitlemeyi kaldır",
+                1,
+            ));
+            // Engelli sanatçının radyosu onun şarkısıyla başlardı: giriş gösterilmez.
+            if !f.blocked {
+                b.push(it("Sanatçı radyosuna git", CARD_RADIO, "radio", 1).key("R"));
+            }
+            if f.auto {
+                b.push(it("Kitaplıktan kaldır", CARD_REMOVE_AUTO, "x", 2));
+            }
+            b.push_sub(
+                it("Paylaş", CARD_SHARE, "share-2", 3).key("S"),
+                share_sub(f),
+            );
+        }
+        _ => {}
+    }
+    if f.home_hide && f.kind != "artist" {
+        b.push(it("İlgilenmiyorum", CARD_HIDE_ARTIST, "x", 9));
+    }
+    b.finish()
+}
+
+/// Tuş (`e.text`) giriş kısayoluyla eşleşiyor mu ("Q": büyük küçük fark etmez, "Del").
+pub(super) fn shortcut_matches(shortcut: &str, text: &str) -> bool {
+    if shortcut.is_empty() || text.is_empty() {
+        return false;
+    }
+    if shortcut == "Del" {
+        return text == "\u{7f}";
+    }
+    shortcut.chars().count() == 1 && shortcut.to_lowercase() == text.to_lowercase()
+}
+
+/// Etiketinde `query` geçen girişler (büyük/küçük harf ve Türkçe i/İ farkı gözetmez).
+fn filter_entries(entries: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
+    let q = fold(query);
+    if q.is_empty() {
+        return entries.to_vec();
+    }
+    entries
+        .iter()
+        .filter(|e| fold(&e.label).contains(&q))
+        .cloned()
+        .collect()
+}
+
+/// Alt menüde görünen girişler: süzülmüş liste, en çok [`SUB_VIEW_MAX`] satır; fazlası için
+/// etkin olmayan bir "aramayla bul" satırı eklenir (sessiz kesilme yok).
+fn view_entries(all: &[MenuEntry], query: &str) -> Vec<MenuEntry> {
+    let mut v = filter_entries(all, query);
+    if v.len() > SUB_VIEW_MAX {
+        let more = v.len() - SUB_VIEW_MAX;
+        v.truncate(SUB_VIEW_MAX);
+        v.push(it(&format!("… {more} giriş daha: aramayla bul"), 0, "", 9).off());
+    }
+    v
+}
+
+fn fold(s: &str) -> String {
+    s.trim()
+        .chars()
+        .flat_map(|c| match c {
+            'İ' | 'I' | 'ı' => Some('i'),
+            c => c.to_lowercase().next(),
+        })
+        .collect()
+}
+
+fn download_fact(state: ButtonState, progress: f32) -> DlFact {
+    match state {
+        ButtonState::Idle => DlFact::Idle,
+        ButtonState::Active => DlFact::Active((progress * 100.0).round() as i32),
+        ButtonState::Done => DlFact::Done,
+        ButtonState::Paused => DlFact::Paused,
+        ButtonState::Failed => DlFact::Failed,
+    }
+}
+
+/// Store iş parçacığında okunan olgular.
+struct Read {
+    facts: CardFacts,
+    /// İndirme durumu için kartın şarkı anahtarları (yerel liste, beğenilenler).
+    keys: Option<Vec<String>>,
+}
+
+impl PagesCtl {
+    /// Kart / kenar çubuğu satırı menüsü: bilgiler Store'dan okunur, menü hazır olunca açılır.
+    pub(super) fn card_menu(&mut self, card: CardItem, x: f32, y: f32) {
+        let kind = card.kind.to_string();
+        let (id, title, pinned) = (card.id.to_string(), card.title.to_string(), card.pinned);
+        let art = card.art_url.to_string();
+        let home_hide = self.route.0 == Page::Home
+            && matches!(kind.as_str(), "track" | "album" | "artist")
+            && self.home_card_artists.contains_key(&format!("{kind}|{id}"));
+        let auto = kind == "artist" && self.sidebar_auto_artist(&id);
+        self.menu_gen += 1;
+        let gen_ = self.menu_gen;
+        self.store(move |st| {
+            let read = read_facts(st, &kind, &id, &title, pinned);
+            post_pages(move |p| {
+                if p.menu_gen != gen_ {
+                    return;
+                }
+                let mut f = read.facts;
+                f.home_hide = home_hide;
+                f.auto = auto;
+                if let Some(keys) = &read.keys {
+                    let vm = p.dl.tracker.button(keys.iter().map(String::as_str));
+                    f.dl = if keys.is_empty() {
+                        DlFact::Hidden
+                    } else {
+                        download_fact(vm.state, vm.progress)
+                    };
+                }
+                let model = card_menu_model(&f);
+                if model.entries.is_empty() {
+                    return;
+                }
+                let subs = CardSubs {
+                    lists: f.lists.clone(),
+                    folders: f.folders.clone(),
+                    link: f.link.clone(),
+                };
+                let item = CardItem {
+                    kind: kind.as_str().into(),
+                    id: id.as_str().into(),
+                    title: title.as_str().into(),
+                    art_url: art.as_str().into(),
+                    pinned: f.pinned,
+                    round: kind == "artist",
+                    ..Default::default()
+                };
+                p.open_menu_with_subs(
+                    MenuCtx::Card(item, Box::new(subs)),
+                    title,
+                    model.entries,
+                    model.subs,
+                    x,
+                    y,
+                );
+            });
+        });
+    }
+
+    /// Kenar çubuğunda bu sanatçı otomatik (takipsiz, sabitsiz) satır mı.
+    fn sidebar_auto_artist(&self, id: &str) -> bool {
+        let Some(ui) = self.ui() else { return false };
+        ui.global::<AppState>()
+            .get_library()
+            .iter()
+            .any(|it| it.kind == "artist" && it.id == id && it.auto)
+    }
+
+    /// Alt menüyü doldurur (`MenuState.open-sub`).
+    pub(super) fn menu_open_sub(&mut self, index: i32) {
+        let Some(ui) = self.ui() else { return };
+        let m = ui.global::<MenuState>();
+        let sub = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.menu_subs.get(i))
+            .filter(|s| !s.is_empty());
+        match sub {
+            Some(sub) => {
+                m.set_typing(false);
+                m.set_sub_search(sub.len() > SUB_SEARCH_MIN);
+                m.set_sub_entries(vec_model(view_entries(sub, "")));
+                m.set_sub_open(index);
+            }
+            None => m.invoke_close_sub(),
+        }
+    }
+
+    /// Alt menü arama kutusu: girişler etikette geçen metne göre süzülür (eylem numaraları
+    /// değişmez, seçim doğru girişe gider).
+    pub(super) fn menu_sub_filter(&mut self, text: &str) {
+        let Some(ui) = self.ui() else { return };
+        let m = ui.global::<MenuState>();
+        let Some(all) = usize::try_from(m.get_sub_open())
+            .ok()
+            .and_then(|i| self.menu_subs.get(i))
+        else {
+            return;
+        };
+        m.set_sub_entries(vec_model(view_entries(all, text)));
+    }
+
+    /// Menü açıkken bir tuşa basıldı: kısayolu olan etkin giriş çalışır (alt menülü giriş
+    /// açılır). Çalıştıysa `true`.
+    pub(super) fn menu_key(&mut self, text: &str) -> bool {
+        let Some(ui) = self.ui() else { return false };
+        let m = ui.global::<MenuState>();
+        if !m.get_open() {
+            return false;
+        }
+        // Açık alt menüdeki giriş önce, sonra ana menü.
+        for e in m.get_sub_entries().iter() {
+            if e.enabled && shortcut_matches(&e.shortcut, text) {
+                self.menu_activate(e.action);
+                return true;
+            }
+        }
+        for (i, e) in m.get_entries().iter().enumerate() {
+            if e.enabled && shortcut_matches(&e.shortcut, text) {
+                if e.submenu {
+                    self.menu_open_sub(i as i32);
+                    ui.global::<Pages>()
+                        .invoke_request_focus("submenu".into(), 0);
+                } else {
+                    self.menu_activate(e.action);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Kart menüsünden seçilen eylem.
+    pub(super) fn card_action(
+        &mut self,
+        card: CardItem,
+        subs: CardSubs,
+        action: i32,
+        _x: f32,
+        _y: f32,
+    ) {
+        let id = card.id.to_string();
+        let kind = card.kind.to_string();
+        let title = card.title.to_string();
+        let local_id: Option<i64> = (kind == "local").then(|| id.parse().ok()).flatten();
+        // Oynatma bağlamı ve indirme hedefi (liste / beğenilenler / albüm).
+        let source = match (kind.as_str(), local_id) {
+            ("local", Some(n)) => Some(QueueSource::Playlist(local_route(n))),
+            ("liked", _) => Some(QueueSource::Liked),
+            ("album", _) => Some(QueueSource::Album(id.clone())),
+            _ => None,
+        };
+        let target = match (kind.as_str(), local_id) {
+            ("local", Some(n)) => Some((CollectionKind::Playlist, local_route(n))),
+            ("liked", _) => Some((CollectionKind::Liked, crate::pages::LIKED_ROUTE.to_string())),
+            ("album", _) => Some((CollectionKind::Album, id.clone())),
+            _ => None,
+        }
+        .map(|(kind, id)| DlTarget { kind, id, title });
+        match action {
+            CARD_HIDE_ARTIST => self.hide_card_artist(&card),
+            CARD_PLAY | CARD_SHUFFLE => {
+                if let Some(source) = source {
+                    let shuffle = action == CARD_SHUFFLE;
+                    self.resolve_card(card, Add::Play { shuffle, source });
+                }
+            }
+            CARD_NEXT => self.resolve_card(card, Add::Player),
+            CARD_QUEUE => self.resolve_card(card, Add::Queue),
+            CARD_DOWNLOAD => {
+                if let Some(target) = target {
+                    self.resolve_card(card, Add::Download(target));
+                }
+            }
+            CARD_DL_REMOVE => {
+                if let Some(target) = target {
+                    self.resolve_card(card, Add::DlRemove(target));
+                }
+            }
+            CARD_DL_RESUME => self.resolve_card(card, Add::DlResume),
+            CARD_NEW_LIST => self.new_playlist_dialog(Vec::new()),
+            CARD_NEW_FOLDER => self.open_dialog(
+                DialogCtx::NewFolder,
+                "Yeni klasör",
+                "",
+                true,
+                "",
+                "Oluştur",
+                false,
+            ),
+            CARD_LIST_NEW => self.resolve_card(card, Add::NewList),
+            a if (CARD_LIST_BASE..CARD_LIST_BASE + SUB_MAX as i32).contains(&a) => {
+                if let Some((pid, name)) = subs.lists.get((a - CARD_LIST_BASE) as usize).cloned() {
+                    self.resolve_card(card, Add::Playlist(pid, name));
+                }
+            }
+            CARD_FOLDER_NEW => {
+                if let Some(n) = local_id {
+                    self.open_dialog(
+                        DialogCtx::NewFolderFor(n),
+                        "Yeni klasör",
+                        "",
+                        true,
+                        "",
+                        "Oluştur ve taşı",
+                        false,
+                    );
+                }
+            }
+            CARD_FOLDER_NONE => self.move_to_folder(local_id, None),
+            a if (CARD_FOLDER_BASE..CARD_FOLDER_BASE + SUB_MAX as i32).contains(&a) => {
+                if let Some((fid, _)) = subs.folders.get((a - CARD_FOLDER_BASE) as usize) {
+                    self.move_to_folder(local_id, Some(*fid));
+                }
+            }
+            CARD_PIN => self.card_pin(&card),
+            CARD_RENAME => {
+                if let Some(n) = local_id {
+                    self.open_dialog(
+                        DialogCtx::Rename(n),
+                        "Listeyi yeniden adlandır",
+                        "",
+                        true,
+                        &card.title,
+                        "Kaydet",
+                        false,
+                    );
+                }
+            }
+            CARD_DELETE => {
+                if let Some(n) = local_id {
+                    let body = format!(
+                        "“{}” kalıcı olarak silinecek.",
+                        crate::pages::safe_text(&card.title, 60)
+                    );
+                    self.open_dialog(
+                        DialogCtx::Delete(n),
+                        "Liste silinsin mi?",
+                        &body,
+                        false,
+                        "",
+                        "Sil",
+                        true,
+                    );
+                }
+            }
+            CARD_GO => match kind.as_str() {
+                "album" => self.navigate(Page::Album, &id),
+                "artist" => self.navigate(Page::Artist, &id),
+                _ => {}
+            },
+            CARD_FOLLOW => self.toggle_follow(&card),
+            CARD_BLOCK_ARTIST => self.toggle_block(&card),
+            CARD_RADIO => self.artist_radio(id),
+            CARD_REMOVE_AUTO => self.remove_auto_artist(&card),
+            CARD_COPY_LINK => match subs.link {
+                Some(url) if share::copy_text(&url) => toast("Bağlantı kopyalandı"),
+                _ => toast("Bağlantı kopyalanamadı"),
+            },
+            CARD_OPEN_WEB => {
+                if let Some(url) = subs.link {
+                    // ShellExecute kısa sürer ama arayüz iş parçacığını tutmasın.
+                    std::thread::spawn(move || {
+                        if !share::open_url(&url) {
+                            post_pages(|_| toast("Tarayıcı açılamadı"));
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn move_to_folder(&mut self, playlist: Option<i64>, folder: Option<i64>) {
+        let Some(playlist) = playlist else { return };
+        self.store(move |st| match st.move_playlist(playlist, folder) {
+            Ok(()) => post_pages(|p| p.reload_library_and_sidebar()),
+            Err(e) => {
+                warn(format!("liste taşınamadı: {e:#}"));
+                toast("Liste taşınamadı");
+            }
+        });
+    }
+
+    /// Sabitle / sabitlemeyi kaldır. Albüm ve sanatçı sabitlenirken adı ve görseli kenar
+    /// çubuğu için önbelleğe yazılır.
+    fn card_pin(&mut self, card: &CardItem) {
+        let id = card.id.to_string();
+        let kind = match card.kind.as_str() {
+            "local" => PinKind::Playlist,
+            "album" => PinKind::Album,
+            "artist" => PinKind::Artist,
+            _ => return,
+        };
+        let want = !card.pinned;
+        let title = card.title.to_string();
+        let art = card.art_url.to_string();
+        self.store(move |st| match st.set_pinned(kind, &id, want) {
+            Ok(()) => {
+                if want && matches!(kind, PinKind::Album | PinKind::Artist) {
+                    let art_url = if art.is_empty() && kind == PinKind::Artist {
+                        artists::visits(st)
+                            .into_iter()
+                            .find(|v| v.id == id)
+                            .map(|v| v.art_url)
+                            .unwrap_or_default()
+                    } else {
+                        art
+                    };
+                    let meta = PinMeta {
+                        title,
+                        subtitle: String::new(),
+                        art_url,
+                    };
+                    if let Ok(j) = serde_json::to_string(&meta) {
+                        // ~100 yıl: önbellek temizlenene kadar kalır.
+                        let _ = st.cache_put_scoped(
+                            PIN_META_SCOPE,
+                            &pin_meta_key(kind, &id),
+                            &j,
+                            3_153_600_000,
+                        );
+                    }
+                }
+                post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    // Aynı öğenin sayfası açıksa başlıktaki raptiye de güncellenir.
+                    let shown = p
+                        .detail_pin
+                        .as_ref()
+                        .is_some_and(|(k, key, _)| *k == kind && *key == id);
+                    if shown && let Some(ui) = p.ui() {
+                        ui.global::<crate::DetailState>().set_pinned(want);
+                    }
+                });
+                toast(if want {
+                    "Sabitlendi"
+                } else {
+                    "Sabitleme kaldırıldı"
+                });
+            }
+            Err(e) => {
+                warn(format!("sabitlenemedi: {e:#}"));
+                toast(pin_error_text(st, want));
+            }
+        });
+    }
+
+    fn toggle_follow(&mut self, card: &CardItem) {
+        let (id, name) = (card.id.to_string(), card.title.to_string());
+        self.store(move |st| {
+            let was = artists::is_followed(st, &id);
+            if !was && blocked_key(st, &id, &name).is_some() {
+                // Engelli sanatçı kenar çubuğunda görünmez: takibi sessizce yutma.
+                let who = crate::pages::safe_text(&name, 60);
+                post_pages(move |_| {
+                    toast_owned(format!(
+                        "“{who}” engelli: takip için önce “Bu sanatçıyı yeniden çal” deyin"
+                    ));
+                });
+                return;
+            }
+            let res = if was {
+                artists::unfollow(st, &id)
+            } else {
+                artists::follow(st, &id, &name, "")
+            };
+            match res {
+                Ok(()) => post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    let who = crate::pages::safe_text(&name, 60);
+                    toast_owned(if was {
+                        format!("“{who}” takipten çıkarıldı")
+                    } else {
+                        format!("“{who}” takip ediliyor, kenar çubuğunda görünür")
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("takip değiştirilemedi: {e:#}"));
+                    toast("İşlem tamamlanamadı");
+                }
+            }
+        });
+    }
+
+    /// "Bu sanatçıyı çalma": ana sayfa, akıllı karıştırma ve radyo onu bir daha getirmez.
+    /// Açıkken aynı giriş engeli kaldırır.
+    fn toggle_block(&mut self, card: &CardItem) {
+        let (id, name) = (card.id.to_string(), card.title.to_string());
+        self.store(move |st| {
+            // Kayıt kimlikle ya da yalnız adla tutulmuş olabilir: bulunan anahtar açılır.
+            if let Some(key) = blocked_key(st, &id, &name) {
+                post_pages(move |p| {
+                    p.unhide_artist(key);
+                    toast_owned(format!(
+                        "“{}” yeniden çalınacak",
+                        crate::pages::safe_text(&name, 60)
+                    ));
+                });
+                return;
+            }
+            match st.hide_artist(Some(&id), &name) {
+                Ok(Some(row)) => {
+                    // Engellenen sanatçı takipte ve sabitte kalmaz (kenar çubuğunda çelişki
+                    // olmasın).
+                    let _ = artists::unfollow(st, &id);
+                    let _ = st.set_pinned(PinKind::Artist, &id, false);
+                    post_pages(move |p| {
+                        // Kuyrukta sırada bekleyen şarkıları da düşer (çalan şarkı kalır).
+                        p.send_quiet(AppCommand::DropHiddenArtistTracks);
+                        let text = format!(
+                            "“{}” artık çalınmayacak",
+                            crate::pages::safe_text(&row.name, 60)
+                        );
+                        p.artist_hidden_with(row, &text);
+                        p.reload_library_and_sidebar();
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    warn(format!("sanatçı engellenemedi: {e:#}"));
+                    toast("Sanatçı engellenemedi");
+                }
+            }
+        });
+    }
+
+    /// Otomatik sanatçıyı kenar çubuğundan kalıcı kaldırır; "Geri al" ile döner.
+    fn remove_auto_artist(&mut self, card: &CardItem) {
+        let (id, name) = (card.id.to_string(), card.title.to_string());
+        self.store(move |st| match artists::remove_auto(st, &id) {
+            Ok(()) => post_pages(move |p| {
+                p.reload_library_and_sidebar();
+                let text = format!(
+                    "“{}” kenar çubuğundan kaldırıldı",
+                    crate::pages::safe_text(&name, 60)
+                );
+                with_shell(|sh| {
+                    sh.show_undo_toast(&text, move || {
+                        post_pages(move |p| {
+                            p.store(move |st| {
+                                if let Err(e) = artists::restore_auto(st, &id) {
+                                    warn(format!("sanatçı geri alınamadı: {e:#}"));
+                                    toast("Geri alınamadı");
+                                }
+                                post_pages(|p| p.reload_library_and_sidebar());
+                            });
+                        });
+                    })
+                });
+            }),
+            Err(e) => {
+                warn(format!("sanatçı kaldırılamadı: {e:#}"));
+                toast("İşlem tamamlanamadı");
+            }
+        });
+    }
+
+    /// Sanatçı radyosu: sayfa açık olmasa da sanatçının ilk şarkısından başlatılır.
+    fn artist_radio(&mut self, id: String) {
+        let Some(meta) = self.meta.clone() else {
+            toast("Müzik servisine bağlanılamadı");
+            return;
+        };
+        toast("Sanatçı radyosu hazırlanıyor");
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.artist(&id).await }).await;
+            post_pages(move |p| match res {
+                Ok(a) => match a.top_tracks.into_iter().next() {
+                    Some(t) => p.send(AppCommand::StartRadio(t)),
+                    None => toast("Sanatçı radyosu başlatılamadı"),
+                },
+                Err(e) => {
+                    warn(format!("sanatçı radyosu başlatılamadı: {e}"));
+                    toast("Sanatçı radyosu başlatılamadı");
+                }
+            });
+        });
+    }
+
+    /// İndirme sürdürme: duraklatılmış ya da başarısız şarkıları yeniden başlatır.
+    pub(super) fn resume_downloads_of(&mut self, tracks: &[Track]) {
+        for t in tracks {
+            if matches!(
+                self.dl.tracker.state(&track_key(t)),
+                Some(DownloadState::Paused | DownloadState::Failed)
+            ) {
+                self.send_quiet(AppCommand::ResumeDownloads(Some(t.clone())));
+            }
+        }
+    }
+
+    /// İndirilenlerden kaldırma (başlıktaki menüyle aynı yol).
+    pub(super) fn remove_download_of(&mut self, target: DlTarget, tracks: Vec<Track>) {
+        self.dl_menu_action(target, tracks, DL_REMOVE);
+    }
+}
+
+/// Sanatçıyı engelleyen kayıt anahtarı (kimlik ya da ad anahtarıyla); engelli değilse `None`.
+fn blocked_key(st: &flowy_store::Store, id: &str, name: &str) -> Option<String> {
+    [
+        hidden_artist_key(Some(id), name),
+        hidden_artist_key(None, name),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|k| st.hidden_artist(k).ok().flatten().is_some())
+}
+
+/// Sanatçı engelli mi.
+fn is_blocked(st: &flowy_store::Store, id: &str, name: &str) -> bool {
+    blocked_key(st, id, name).is_some()
+}
+
+/// Store iş parçacığında: kartın türüne göre menünün olguları.
+fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: bool) -> Read {
+    let pins = st.pinned().unwrap_or_default();
+    let is_pinned = |k: PinKind, key: &str| pins.iter().any(|(pk, pkey)| *pk == k && pkey == key);
+    let mut f = CardFacts {
+        kind: kind.to_string(),
+        pinned: hint,
+        ..Default::default()
+    };
+    let mut keys = None;
+    let lists = |skip: Option<i64>| -> Vec<(i64, String)> {
+        st.playlists_sorted(flowy_store::LibrarySort::Recent)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| Some(p.id) != skip)
+            .map(|p| (p.id, p.name))
+            .collect()
+    };
+    match kind {
+        "local" => {
+            if let Ok(n) = id.parse::<i64>() {
+                f.pinned = is_pinned(PinKind::Playlist, id);
+                let tracks = st.playlist_tracks(n).unwrap_or_default();
+                f.empty = tracks.is_empty();
+                keys = Some(tracks.iter().map(track_key).collect());
+                f.lists = lists(Some(n));
+                f.folders = st
+                    .folders()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|fo| (fo.id, fo.name))
+                    .collect();
+                f.in_folder = st
+                    .playlists()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|p| p.id == n && p.folder.is_some());
+                if let Ok(Some(yt)) = st.yt_id_of_playlist(n) {
+                    f.link = share::playlist_url(&yt);
+                    f.yt_linked = true;
+                }
+            }
+        }
+        "liked" => {
+            let tracks = st.liked().unwrap_or_default();
+            f.empty = tracks.is_empty();
+            keys = Some(tracks.iter().map(track_key).collect());
+            f.lists = lists(None);
+        }
+        "album" => {
+            f.pinned = is_pinned(PinKind::Album, id);
+            f.link = share::album_url(id);
+            f.dl = if st.download_collection_exists(CollectionKind::Album, id) {
+                DlFact::Done
+            } else {
+                DlFact::Idle
+            };
+            f.lists = lists(None);
+        }
+        "artist" => {
+            f.pinned = is_pinned(PinKind::Artist, id);
+            f.link = share::artist_url(id);
+            f.followed = artists::is_followed(st, id);
+            f.blocked = is_blocked(st, id, name);
+        }
+        _ => {}
+    }
+    Read { facts: f, keys }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base(kind: &str) -> CardFacts {
+        CardFacts {
+            kind: kind.into(),
+            lists: vec![(2, "Yol".into()), (3, "Spor".into())],
+            folders: vec![(1, "Arşiv".into())],
+            ..Default::default()
+        }
+    }
+
+    fn labels(m: &MenuModel) -> Vec<String> {
+        m.entries.iter().map(|e| e.label.to_string()).collect()
+    }
+
+    fn sub_labels(m: &MenuModel, action: i32) -> Vec<String> {
+        let i = m.entries.iter().position(|e| e.action == action).unwrap();
+        m.subs[i].iter().map(|e| e.label.to_string()).collect()
+    }
+
+    /// Her menüde: alt menü yalnız `submenu` girişinde, eylemler benzersiz, gruplar sıralı.
+    fn assert_consistent(m: &MenuModel) {
+        assert_eq!(m.entries.len(), m.subs.len());
+        let mut seen = std::collections::HashSet::new();
+        for (e, sub) in m.entries.iter().zip(&m.subs) {
+            assert!(!e.label.is_empty());
+            assert_eq!(e.submenu, !sub.is_empty(), "{}", e.label);
+            assert!(seen.insert(e.action), "çift eylem: {}", e.label);
+            for s in sub {
+                assert!(!s.submenu, "iç içe alt menü yok: {}", s.label);
+                assert!(seen.insert(s.action), "çift eylem: {}", s.label);
+            }
+        }
+        let g: Vec<i32> = m.entries.iter().map(|e| e.group).collect();
+        assert!(g.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı: {g:?}");
+    }
+
+    #[test]
+    fn local_playlist_menu_has_every_real_action_in_reference_order() {
+        let m = card_menu_model(&CardFacts {
+            dl: DlFact::Idle,
+            ..base("local")
+        });
+        assert_consistent(&m);
+        assert_eq!(
+            labels(&m),
+            [
+                "Oynat",
+                "Karıştır",
+                "Sıradakine ekle",
+                "Sıraya ekle",
+                "Yeniden adlandır",
+                "İndir",
+                "Sil",
+                "Çalma listesi oluştur",
+                "Yeni klasör",
+                "Klasöre taşı",
+                "Başka bir çalma listesine ekle",
+                "Sabitle",
+            ]
+        );
+        let shortcuts: Vec<(String, String)> = m
+            .entries
+            .iter()
+            .filter(|e| !e.shortcut.is_empty())
+            .map(|e| (e.label.to_string(), e.shortcut.to_string()))
+            .collect();
+        assert_eq!(
+            shortcuts,
+            [
+                ("Sıraya ekle".to_string(), "Q".to_string()),
+                ("Sil".to_string(), "Del".to_string()),
+                (
+                    "Başka bir çalma listesine ekle".to_string(),
+                    "P".to_string()
+                ),
+            ]
+        );
+        assert_eq!(sub_labels(&m, CARD_MOVE), ["Arşiv", "Yeni klasör…"]);
+        assert_eq!(
+            sub_labels(&m, CARD_ADD_TO),
+            ["Yeni çalma listesi…", "Yol", "Spor"]
+        );
+        // Paylaşılacak bağlantı yok: Paylaş gösterilmez; sil kırmızı.
+        assert!(!labels(&m).contains(&"Paylaş".to_string()));
+        assert!(
+            m.entries
+                .iter()
+                .find(|e| e.action == CARD_DELETE)
+                .unwrap()
+                .danger
+        );
+    }
+
+    #[test]
+    fn local_menu_states_pinned_empty_folder_and_youtube_origin() {
+        let mut f = base("local");
+        f.pinned = true;
+        f.empty = true;
+        f.in_folder = true;
+        f.yt_linked = true;
+        f.link = Some("https://music.youtube.com/playlist?list=PL1".into());
+        let m = card_menu_model(&f);
+        assert_consistent(&m);
+        let l = labels(&m);
+        // Boş listede çalma, kuyruk, indirme ve "başka listeye ekle" yok.
+        for gone in [
+            "Oynat",
+            "Karıştır",
+            "Sıraya ekle",
+            "İndir",
+            "Başka bir çalma listesine ekle",
+        ] {
+            assert!(!l.contains(&gone.to_string()), "{gone}");
+        }
+        assert!(l.contains(&"Kitaplıktan kaldır".to_string()));
+        let pin = m.entries.iter().find(|e| e.action == CARD_PIN).unwrap();
+        assert_eq!(pin.label.as_str(), "Sabitlemeyi kaldır");
+        assert_eq!(pin.icon.as_str(), "pin-fill");
+        assert!(pin.active);
+        assert_eq!(
+            sub_labels(&m, CARD_MOVE),
+            ["Klasör dışına", "Arşiv", "Yeni klasör…"]
+        );
+        assert_eq!(
+            sub_labels(&m, CARD_SHARE),
+            ["Bağlantıyı kopyala", "YouTube Music'te aç"]
+        );
+    }
+
+    #[test]
+    fn download_entry_follows_the_collection_state() {
+        let entry = |d: DlFact| {
+            card_menu_model(&CardFacts {
+                dl: d,
+                ..base("liked")
+            })
+            .entries
+            .into_iter()
+            .find(|e| e.icon.contains("download") || e.icon.contains("circle"))
+        };
+        assert_eq!(entry(DlFact::Idle).unwrap().label.as_str(), "İndir");
+        let a = entry(DlFact::Active(42)).unwrap();
+        assert_eq!(a.label.as_str(), "İndiriliyor… %42");
+        assert!(!a.enabled, "ilerleme satırı basılamaz");
+        let d = entry(DlFact::Done).unwrap();
+        assert_eq!(d.action, CARD_DL_REMOVE);
+        assert!(d.active);
+        assert_eq!(entry(DlFact::Paused).unwrap().action, CARD_DL_RESUME);
+        assert_eq!(
+            entry(DlFact::Failed).unwrap().label.as_str(),
+            "İndirmeyi yeniden dene"
+        );
+        assert!(entry(DlFact::Hidden).is_none());
+    }
+
+    #[test]
+    fn liked_menu_has_no_pin_rename_delete_or_folder_actions() {
+        let m = card_menu_model(&CardFacts {
+            dl: DlFact::Idle,
+            ..base("liked")
+        });
+        assert_consistent(&m);
+        assert_eq!(
+            labels(&m),
+            [
+                "Oynat",
+                "Karıştır",
+                "Sıradakine ekle",
+                "Sıraya ekle",
+                "İndir",
+                "Başka bir çalma listesine ekle"
+            ]
+        );
+        for e in &m.entries {
+            assert!(!matches!(
+                e.action,
+                CARD_PIN | CARD_RENAME | CARD_DELETE | CARD_MOVE
+            ));
+        }
+        // Boş beğenilenlerde gösterilecek bir şey kalmaz: menü açılmaz.
+        let empty = card_menu_model(&CardFacts {
+            empty: true,
+            ..base("liked")
+        });
+        assert!(empty.entries.is_empty());
+    }
+
+    #[test]
+    fn album_menu_offers_page_download_pin_and_share() {
+        let mut f = base("album");
+        f.link = Some("https://music.youtube.com/browse/MPREb_1".into());
+        f.dl = DlFact::Done;
+        let m = card_menu_model(&f);
+        assert_consistent(&m);
+        let l = labels(&m);
+        for want in ["Albüme git", "İndirildi: kaldır", "Sabitle", "Paylaş"] {
+            assert!(l.contains(&want.to_string()), "{want}");
+        }
+    }
+
+    #[test]
+    fn artist_menu_follows_the_reference_structure() {
+        let mut f = base("artist");
+        f.link = Some("https://music.youtube.com/channel/UC1".into());
+        let m = card_menu_model(&f);
+        assert_consistent(&m);
+        assert_eq!(
+            labels(&m),
+            [
+                "Takip et",
+                "Bu sanatçıyı çalma",
+                "Sanatçı sayfasına git",
+                "Sanatçıyı sabitle",
+                "Sanatçı radyosuna git",
+                "Paylaş"
+            ]
+        );
+        let key = |label: &str| {
+            m.entries
+                .iter()
+                .find(|e| e.label.as_str() == label)
+                .map(|e| e.shortcut.to_string())
+                .unwrap()
+        };
+        assert_eq!(key("Takip et"), "F");
+        assert_eq!(key("Sanatçı radyosuna git"), "R");
+        assert_eq!(key("Paylaş"), "S");
+        // Takipte, engelli, sabitli, otomatik satır.
+        f.followed = true;
+        f.blocked = true;
+        f.pinned = true;
+        f.auto = true;
+        let m = card_menu_model(&f);
+        assert_consistent(&m);
+        let l = labels(&m);
+        for want in [
+            "Takibi bırak",
+            "Bu sanatçıyı yeniden çal",
+            "Sabitlemeyi kaldır",
+            "Kitaplıktan kaldır",
+        ] {
+            assert!(l.contains(&want.to_string()), "{want}");
+        }
+        let follow = m.entries.iter().find(|e| e.action == CARD_FOLLOW).unwrap();
+        assert!(follow.active);
+        assert_eq!(follow.icon.as_str(), "circle-check-fill");
+        // Bağlantısı olmayan sanatçıda Paylaş yok.
+        f.link = None;
+        assert!(!labels(&card_menu_model(&f)).contains(&"Paylaş".to_string()));
+    }
+
+    #[test]
+    fn home_cards_keep_only_the_not_interested_entry() {
+        let m = card_menu_model(&CardFacts {
+            kind: "track".into(),
+            home_hide: true,
+            ..Default::default()
+        });
+        assert_eq!(labels(&m), ["İlgilenmiyorum"]);
+        // Başka sayfadaki şarkı kartında menü yok.
+        assert!(
+            card_menu_model(&CardFacts {
+                kind: "track".into(),
+                ..Default::default()
+            })
+            .entries
+            .is_empty()
+        );
+        // Albüm kartında ana sayfa girişi menünün sonuna eklenir.
+        let mut f = base("album");
+        f.home_hide = true;
+        let m = card_menu_model(&f);
+        assert_eq!(m.entries.last().unwrap().action, CARD_HIDE_ARTIST);
+        assert_consistent(&m);
+    }
+
+    #[test]
+    fn shortcuts_match_keys_case_insensitively_and_delete() {
+        assert!(shortcut_matches("Q", "q"));
+        assert!(shortcut_matches("Q", "Q"));
+        assert!(!shortcut_matches("Q", "w"));
+        assert!(!shortcut_matches("", "q"));
+        assert!(shortcut_matches("Del", "\u{7f}"));
+        assert!(!shortcut_matches("Del", "d"));
+        assert!(!shortcut_matches("Q", ""));
+    }
+
+    #[test]
+    fn blocked_artist_has_no_radio_entry() {
+        let mut f = base("artist");
+        f.blocked = true;
+        let m = card_menu_model(&f);
+        assert_consistent(&m);
+        assert!(m.entries.iter().all(|e| e.action != CARD_RADIO));
+        assert!(labels(&m).contains(&"Bu sanatçıyı yeniden çal".to_string()));
+    }
+
+    #[test]
+    fn sub_menu_filter_ignores_case_and_turkish_dotted_i() {
+        let entries: Vec<MenuEntry> = ["Işık", "ilk Liste", "Yol", "İkinci"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| it(n, CARD_LIST_BASE + i as i32, "list-music", 1))
+            .collect();
+        let got = |q: &str| -> Vec<i32> {
+            filter_entries(&entries, q)
+                .iter()
+                .map(|e| e.action - CARD_LIST_BASE)
+                .collect()
+        };
+        assert_eq!(got(""), [0, 1, 2, 3]);
+        assert_eq!(got("  "), [0, 1, 2, 3]);
+        assert_eq!(got("YOL"), [2]);
+        // i / İ / ı / I tek harf sayılır.
+        assert_eq!(got("ik"), [0, 3]);
+        assert!(got("yok").is_empty());
+        // Süzülen girişler eylem numarasını korur: seçim doğru listeye gider.
+        assert_eq!(
+            filter_entries(&entries, "yol")[0].action,
+            CARD_LIST_BASE + 2
+        );
+    }
+
+    #[test]
+    fn action_ranges_do_not_overlap() {
+        let sub = SUB_MAX as i32;
+        let ranges = [
+            (CARD_LIST_BASE, CARD_LIST_BASE + sub),
+            (CARD_FOLDER_BASE, CARD_FOLDER_BASE + sub),
+        ];
+        let single = [CARD_LIST_NEW, CARD_FOLDER_NONE, CARD_FOLDER_NEW];
+        for (a, b) in ranges {
+            for s in single {
+                assert!(!(a..b).contains(&s), "{s} aralıkta: {a}..{b}");
+            }
+        }
+        assert!(ranges[0].1 <= ranges[1].0 || ranges[1].1 <= ranges[0].0);
+        // Uzun liste kesilmez ve arama eşiğini aşar.
+        let f = CardFacts {
+            kind: "liked".into(),
+            lists: (0..600).map(|i| (i, format!("L{i}"))).collect(),
+            ..Default::default()
+        };
+        assert_eq!(add_to_sub(&f).len(), 601);
+        assert!(add_to_sub(&f).len() > SUB_SEARCH_MIN);
+    }
+
+    #[test]
+    fn long_sub_menu_shows_a_hint_and_search_covers_every_entry() {
+        let f = CardFacts {
+            kind: "liked".into(),
+            lists: (0..2500).map(|i| (i, format!("L{i}"))).collect(),
+            ..Default::default()
+        };
+        let all = add_to_sub(&f);
+        assert_eq!(all.len(), 2501);
+        let shown = view_entries(&all, "");
+        assert_eq!(shown.len(), SUB_VIEW_MAX + 1);
+        let hint = shown.last().unwrap();
+        assert!(!hint.enabled && hint.label.contains("aramayla bul"));
+        // 2400. listeye yalnız aramayla ulaşılır; eylem numarası değişmez.
+        let found = view_entries(&all, "L2400");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].action, CARD_LIST_BASE + 2400);
+    }
+
+    /// Menünün sunduğu her eylem `card_action` içinde bir işleyiciye bağlı: modeldeki her
+    /// `CARD_*` sabiti, alt menü açan üst girişler (arayüz açar) dışında, `card_action`
+    /// gövdesinde de geçer. Ölü giriş eklenirse bu test kırılır.
+    #[test]
+    fn every_menu_action_is_wired_to_a_handler() {
+        let src = include_str!("menu_ctl.rs");
+        let model_src = section(
+            src,
+            "pub(super) fn card_menu_model",
+            "pub(super) fn shortcut_matches",
+        );
+        let sub_src = section(src, "fn dl_entry", "/// Kart ve kenar çubuğu satırı menüsü");
+        let handler = section(src, "pub(super) fn card_action", "fn move_to_folder");
+        // Alt menü açan üst girişler arayüzde açılır (`menu_open_sub`), eylem çalışmaz.
+        let openers = ["CARD_MOVE", "CARD_ADD_TO", "CARD_SHARE"];
+        let mut seen = std::collections::BTreeSet::new();
+        for text in [model_src, sub_src] {
+            for name in consts_in(text) {
+                if !openers.contains(&name.as_str()) {
+                    seen.insert(name);
+                }
+            }
+        }
+        assert!(seen.len() >= 20, "beklenenden az eylem: {seen:?}");
+        for name in &seen {
+            assert!(handler.contains(name.as_str()), "{name} için işleyici yok");
+        }
+        // Seçici dizin aralıkları da işleyicide.
+        for base in ["CARD_LIST_BASE", "CARD_FOLDER_BASE"] {
+            assert!(handler.contains(base), "{base}");
+        }
+    }
+
+    fn section<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+        let a = src.find(from).expect(from);
+        let b = a + src[a..].find(to).expect(to);
+        &src[a..b]
+    }
+
+    fn consts_in(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = text;
+        while let Some(i) = rest.find("CARD_") {
+            let tail = &rest[i..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()))
+                .unwrap_or(tail.len());
+            out.push(tail[..end].to_string());
+            rest = &tail[end..];
+        }
+        out
+    }
+}

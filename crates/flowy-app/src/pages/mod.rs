@@ -17,6 +17,8 @@ mod profile_sync;
 mod prompts;
 pub mod search;
 pub mod settings;
+pub mod share;
+pub mod sidebar_artists;
 
 use std::collections::HashSet;
 
@@ -458,6 +460,7 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
             a,
             MenuAction::RemoveFromPlaylist | MenuAction::RemoveDownload
         ),
+        ..Default::default()
     };
     let mut v = vec![
         entry(MenuAction::AddLast, "Sıraya ekle", true, "list-plus", 0),
