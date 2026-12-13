@@ -2,6 +2,34 @@
 // Bağlamalar: DB (D1, flowy-sayac), SINIR / SINIR_YAZ / SINIR_GERI (Rate Limiting: okuma, yazma, geri bildirim).
 // Hiçbir kimlik (IP, kullanıcı aracısı, hesap) saklanmaz ya da loglanmaz.
 
+import {
+  GUNLUK_GERI_BILDIRIM,
+  GUNLUK_YAZIM_BUTCESI,
+  MALIYET_SANATCI,
+  MALIYET_SARKI,
+  MALIYET_GERI,
+  DISCORD_SAATLIK,
+  GUNLUK_SINIR,
+  GUNLUK_YENI_SARKI,
+  GUNLUK_YENI_SANATCI,
+  OKU,
+  OTURUM_OMUR,
+  OTURUM_YAZIM_BUTCESI,
+  OTURUM_YENI_IP_GUNLUK,
+  MALIYET_YAYIN,
+  MALIYET_OKUMA,
+  MALIYET_YENI,
+  MISAFIR_SINIRI,
+  CANLI_MESAJ_AZAMI,
+  CANLI_HIZ,
+  KONUM_KAYIT_ARALIK,
+  OTURUM_GUNLUK_ISTEK,
+  seam,
+  UPSERT,
+  SARKI_UPSERT,
+  HARCA,
+} from './sabitler.js';
+
 const KANAL = /^UC[A-Za-z0-9_-]{22}$/;
 const SARKI = /^[A-Za-z0-9_-]{11}$/;
 const sarkiKimligi = (id) => typeof id === 'string' && id.length === 11 && SARKI.test(id);
@@ -11,15 +39,9 @@ const GERI_GOVDE_SINIRI = 12 * 1024;
 const SURUM = /^[0-9A-Za-z.+_-]{1,20}$/;
 const METIN_SINIRI = 2000;
 // Günlük toplam geri bildirim üst sınırı (kötüye kullanıma karşı). `env.GUNLUK_GERI_BILDIRIM` ile değişir.
-export const GUNLUK_GERI_BILDIRIM = 500;
 // D1 ücretsiz planı günde 100 bin satır yazımına izin verir; bunun altında kalan küresel bütçe.
-export const GUNLUK_YAZIM_BUTCESI = 60000;
 // Ücretlendirilen yazım maliyeti (satır + indeks + bütçe satırı) isteğe göre.
-export const MALIYET_SANATCI = 2;
-export const MALIYET_SARKI = 5;
-export const MALIYET_GERI = 3;
 // Discord'a saatte en çok bu kadar geri bildirim iletilir (fazlası yalnız saklanır).
-export const DISCORD_SAATLIK = 20;
 const DISCORD_METIN = 1000;
 // Her kova kendi bağlamasını kullanır (sınırlar bağlama başına tanımlanır).
 const KOVA_BAGLAMA = { oku: 'SINIR', yaz: 'SINIR_YAZ', geri: 'SINIR_GERI' };
@@ -28,42 +50,15 @@ const sayi = (deger, varsayilan) => (Number(deger) > 0 ? Math.floor(Number(deger
 
 // Sanatçı başına günlük artış sınırı (istemciden bağımsız sezgisel koruma). Sınır aşılınca
 // istek yine 204 döner ama sayaç artmaz. `env.GUNLUK_SINIR` ile değiştirilebilir.
-export const GUNLUK_SINIR = 2000;
-export const GUNLUK_YENI_SARKI = 2000;
-export const GUNLUK_YENI_SANATCI = 2000;
 
 // Atomik UPSERT: aynı (sanatçı, ay) satırı hem aylık toplamı hem bugünkü adedi tutar.
 // SQLite'ta SET sağ tarafı güncelleme öncesi değerleri okur.
 // Yeni (sanatçı, ay) satırı kotası: mevcut satırlar kotayı kullanmaz, tetikleyici yeni satırı sayar.
 // Günlük sınır dolunca DO UPDATE çalışmaz (satır yeniden yazılmaz).
-export const UPSERT =
-  'INSERT INTO dinleme (sanatci, ay, adet, gun, gun_adet) SELECT ?1, ?2, 1, ?3, 1 ' +
-  'WHERE EXISTS (SELECT 1 FROM dinleme WHERE sanatci = ?1 AND ay = ?2) ' +
-  'OR COALESCE((SELECT adet FROM yeni_sanatci_gunluk WHERE gun = ?3), 0) < ?5 ' +
-  'ON CONFLICT(sanatci, ay) DO UPDATE SET ' +
-  'adet = adet + 1, ' +
-  'gun_adet = CASE WHEN gun != ?3 THEN 1 ELSE gun_adet + 1 END, ' +
-  'gun = ?3 ' +
-  'WHERE gun != ?3 OR gun_adet < ?4';
 // Mevcut şarkılar yeni satır kotasını kullanmaz. INSERT tetikleyicisi kotayı aynı işlemde tüketir.
-export const SARKI_UPSERT =
-  'INSERT INTO sarki_dinleme (sarki, toplam, ay, ay_adet, gun, gun_adet) SELECT ?1, 1, ?2, 1, ?3, 1 ' +
-  'WHERE EXISTS (SELECT 1 FROM sarki_dinleme WHERE sarki = ?1) ' +
-  'OR COALESCE((SELECT adet FROM yeni_sarki_gunluk WHERE gun = ?3), 0) < ?5 ' +
-  'ON CONFLICT(sarki) DO UPDATE SET ' +
-  'toplam = toplam + CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END, ' +
-  'ay_adet = CASE WHEN ay != ?2 THEN (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) ' +
-  'ELSE ay_adet + (CASE WHEN gun != ?3 OR gun_adet < ?4 THEN 1 ELSE 0 END) END, ' +
-  'gun_adet = CASE WHEN gun != ?3 THEN 1 WHEN gun_adet < ?4 THEN gun_adet + 1 ELSE gun_adet END, ' +
-  'gun = ?3, ay = ?2 ' +
-  'WHERE gun != ?3 OR gun_adet < ?4';
 
 // Küresel atomik bütçe: tek koşullu artış, değişen satır yoksa bütçe dolmuştur.
-export const HARCA =
-  'INSERT INTO butce (anahtar, adet, gun) SELECT ?1, ?2, ?4 WHERE ?2 <= ?3 ' +
-  'ON CONFLICT(anahtar) DO UPDATE SET adet = adet + ?2 WHERE adet + ?2 <= ?3';
 
-export const OKU = 'SELECT adet FROM dinleme WHERE sanatci = ?1 AND ay = ?2';
 
 /** Ay her zaman sunucu saatinden türetilir (UTC, YYYY-MM); istemciden ay kabul edilmez. */
 export function ayBul(simdi = new Date()) {
@@ -412,17 +407,8 @@ const OTURUM_KOVA_BAGLAMA = {
 };
 const OTURUM_ID = /^[a-f0-9]{32}$/;
 /** Oluşturulmasından itibaren bir oturumun en uzun ömrü. */
-export const OTURUM_OMUR = 6 * 3_600_000;
-export const OTURUM_YAZIM_BUTCESI = 30000;
-export const OTURUM_YENI_IP_GUNLUK = 20;
-export const MALIYET_YAYIN = 3;
-export const MALIYET_OKUMA = 2;
-export const MALIYET_YENI = 4;
-export const MISAFIR_SINIRI = 20;
-export const CANLI_MESAJ_AZAMI = 384;
-export const CANLI_HIZ = 30;
 /** Konumun sunucuda yeniden yazılması için en uzun aralık (ms); parça/durum değişimi bunu beklemez. */
-export const KONUM_KAYIT_ARALIK = 60_000;
+/** Oturum başına günlük DO istek bütçesi (bağlantı + ev sahibi mesajı, 20:1 indirimi yok: üst sınır). Tüm oturumların kotanın %2'si (2000/100000). */
 const AZAMI_KONUM = 86_400_000;
 const OTURUM_GOVDE = 384;
 const OTURUM_BASLIK = { 'Cache-Control': 'no-store' };
@@ -432,13 +418,6 @@ const INDIR_URL = 'https://github.com/alperensu/flowy/releases/latest';
  * Çalışma zamanına bağlı nesneler için dikişler. Node testlerinde WebSocketPair ve 101 yanıtı yoktur;
  * testler bu nesneyi değiştirir. Üretimde varsayılanlar kullanılır.
  */
-export const seam = {
-  ciftYarat: () => new globalThis.WebSocketPair(),
-  yukseltmeYaniti: (istemci) => new Response(null, { status: 101, webSocket: istemci }),
-  otomatikYanit: (ctx) => ctx.setWebSocketAutoResponse(
-    new globalThis.WebSocketRequestResponsePair('ping', 'pong'),
-  ),
-};
 
 function uygulamaAc(url) {
   const tur = url.searchParams.get('t');
@@ -661,7 +640,32 @@ export class OturumDO {
     this.env = env;
     this.durum = null;
     this.yuklendi = false;
+    this.sayac = null;
     seam.otomatikYanit(ctx);
+  }
+
+  /** Günlük istek sayacı: gün değişince sıfırlanır. Dönüş: harcanabildiyse true. */
+  async istekHarca() {
+    const gun = gunBul(new Date());
+    if (!this.sayac) this.sayac = (await this.ctx.storage.get('istek')) ?? { gun, adet: 0 };
+    if (this.sayac.gun !== gun) this.sayac = { gun, adet: 0 };
+    if (this.sayac.adet >= OTURUM_GUNLUK_ISTEK) return false;
+    this.sayac.adet += 1;
+    // Her artış yazılır: hibernasyonla her mesaj ayrı uyandığında seyrek yazım kotayı aşıp kaçırırdı.
+    // Yazım üst sınırı oturum başına OTURUM_GUNLUK_ISTEK satır/gün (kotanın %2'si).
+    await this.ctx.storage.put('istek', { ...this.sayac });
+    return true;
+  }
+
+  /** Bütçe dolunca tüm soketleri kapatır (kota aşımı ana sınırı: yeni bağlantı ve mesaj reddedilir). */
+  butceKapat(kod, neden) {
+    for (const soket of this.ctx.getWebSockets()) {
+      try {
+        soket.close(kod, neden);
+      } catch {
+        // Zaten kapalı soket: yok say.
+      }
+    }
   }
 
   async durumYukle() {
@@ -677,6 +681,10 @@ export class OturumDO {
       return yanit(400, { hata: 'Geçersiz istek' }, OTURUM_BASLIK);
     }
     const simdi = Date.now();
+    if (!(await this.istekHarca())) {
+      this.butceKapat(4029, 'günlük kota');
+      return yanit(429, { hata: 'Günlük istek sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
+    }
     const kayitliBitis = await this.ctx.storage.get('bitis');
     const bitis = kayitliBitis ?? bitisIstek;
     if (simdi >= bitis) return yanit(410, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
@@ -702,6 +710,10 @@ export class OturumDO {
     const ek = ws.deserializeAttachment() ?? {};
     if (typeof mesaj !== 'string' || mesaj.length > CANLI_MESAJ_AZAMI) {
       ws.close(1009, 'boyut');
+      return;
+    }
+    if (!(await this.istekHarca())) {
+      this.butceKapat(4029, 'günlük kota');
       return;
     }
     const simdi = Date.now();

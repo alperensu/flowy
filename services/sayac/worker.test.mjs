@@ -3,9 +3,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, {
-  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, MALIYET_OKUMA, MALIYET_YAYIN, MALIYET_YENI, OTURUM_OMUR, OTURUM_YENI_IP_GUNLUK,
-  UPSERT as UPSERT_SQL, ayBul, discordKacir, geriBildirimDogrula, handle, temizle,
+  ayBul, discordKacir, geriBildirimDogrula, handle, temizle,
 } from './worker.js';
+import {
+  GUNLUK_GERI_BILDIRIM, GUNLUK_YENI_SARKI, MALIYET_OKUMA, MALIYET_YAYIN, MALIYET_YENI, OTURUM_OMUR, OTURUM_YENI_IP_GUNLUK,
+  UPSERT as UPSERT_SQL,
+} from './sabitler.js';
 
 const ID = 'UCabcdefghijklmnopqrstuv';
 const URL_BASE = 'https://sayac.test';

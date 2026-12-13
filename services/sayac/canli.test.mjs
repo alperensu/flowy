@@ -3,7 +3,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  CANLI_HIZ, CANLI_MESAJ_AZAMI, MISAFIR_SINIRI, OTURUM_OMUR, OturumDO, canliDurumGecerli, handle, seam,
+  CANLI_HIZ, CANLI_MESAJ_AZAMI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_OMUR, seam,
+} from './sabitler.js';
+import {
+  OturumDO, canliDurumGecerli, gunBul, handle,
 } from './worker.js';
 
 // Canlı katman testleri: Worker yetki kapısı + Durable Object davranışı (Hibernation simülasyonu).
@@ -299,4 +302,37 @@ test('canliDurumGecerli: yalnız tam dört alan ve doğru türler geçer', () =>
   assert.equal(canliDurumGecerli({ ...iyi, tip: 'nabiz' }), false);
   assert.equal(canliDurumGecerli(null), false);
   assert.equal(canliDurumGecerli([]), false);
+});
+
+test('günlük DO istek bütçesi dolunca yeni bağlantı 429 alır ve açık soketler 4029 ile kapanır', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  await baglan(env, GUEST);
+  oturum(env).depo.set('istek', { gun: gunBul(new Date()), adet: OTURUM_GUNLUK_ISTEK });
+  const r = await baglan(env, GUEST);
+  assert.equal(r.status, 429);
+  assert.ok(soketler(env).every((s) => s.kapanis?.code === 4029));
+});
+
+test('bütçe dolu bir oturumda ev sahibi mesajı soketi 4029 ile kapatır', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  const [ev] = soketler(env);
+  oturum(env).depo.set('istek', { gun: gunBul(new Date()), adet: OTURUM_GUNLUK_ISTEK });
+  await mesajGonder(env, ev, durumMesaji());
+  assert.deepEqual(ev.kapanis, { code: 4029, reason: 'günlük kota' });
+});
+
+test('istek sayacı gün değişince sıfırlanır; her artış depolanır (hibernasyonda kota kaçmaz)', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  const [ev] = soketler(env);
+  oturum(env).depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
+  await mesajGonder(env, ev, durumMesaji());
+  assert.deepEqual(oturum(env).depo.get('istek'), { gun: gunBul(new Date()), adet: 1 });
+  await mesajGonder(env, ev, durumMesaji());
+  assert.equal(oturum(env).depo.get('istek').adet, 2);
 });
