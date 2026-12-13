@@ -340,6 +340,8 @@ fn handle(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESUL
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
+            // Tepsideki pencere görünmez: ortam hareketi ve ritim nabzı durur.
+            post(|| flowy_app::bridge::with_shell(|sh| sh.set_minimized(true)));
             post(first_time_notice);
             Some(LRESULT(0))
         }
@@ -442,6 +444,7 @@ pub(super) fn restore(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
+    post(|| flowy_app::bridge::with_shell(|sh| sh.set_minimized(false)));
 }
 
 fn run_hotkey(action: HotkeyAction) {
@@ -491,6 +494,7 @@ const ID_NEXT: usize = 2;
 const ID_PREV: usize = 3;
 const ID_SHOW: usize = 4;
 const ID_QUIT: usize = 5;
+const ID_MINI: usize = 6;
 
 fn show_menu(hwnd: HWND) {
     if MENU_OPEN.swap(true, Ordering::Relaxed) {
@@ -518,6 +522,7 @@ fn show_menu(hwnd: HWND) {
             let _ = AppendMenuW(menu, gray, ID_NEXT, w!("Sonraki"));
             let _ = AppendMenuW(menu, gray, ID_PREV, w!("Önceki"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, ID_MINI, w!("Mini oynatıcı"));
             let _ = AppendMenuW(menu, MF_STRING, ID_SHOW, w!("Flowy'yi göster"));
             let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Çıkış"));
             let mut at = POINT::default();
@@ -539,6 +544,12 @@ fn show_menu(hwnd: HWND) {
                 ID_TOGGLE => with_integration(|i| i.command(Action::Toggle)),
                 ID_NEXT => with_integration(|i| i.command(Action::Next)),
                 ID_PREV => with_integration(|i| i.command(Action::Previous)),
+                ID_MINI => post(|| {
+                    use slint::ComponentHandle;
+                    if let Some(ui) = crate::sh_ui() {
+                        ui.global::<flowy_app::AppState>().invoke_toggle_mini();
+                    }
+                }),
                 ID_SHOW => restore(hwnd),
                 ID_QUIT => {
                     let _ = slint::quit_event_loop();

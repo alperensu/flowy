@@ -67,7 +67,7 @@ component StatusDot inherits Rectangle {
         width: 10px;
         height: 10px;
         border-radius: 5px;
-        background: root.level == 2 ? #7fd29a : root.level == 1 ? #e6b980 : root.level == 3 ? #e8806f : #ffffff40;
+        background: root.level == 2 ? #7fd29a : root.level == 1 ? #e6b980 : root.level == 3 ? #e8806f : Theme.text.with-alpha(0.251);
         animate background { duration: Motion.base; easing: Motion.ease; }
     }
 }
@@ -85,9 +85,9 @@ component SecretField inherits Rectangle {
     width: 240px;
     height: 34px;
     border-radius: 17px;
-    background: input.has-focus ? #ffffff1a : #ffffff10;
+    background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
     border-width: 1px;
-    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+    border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     Text {
@@ -106,7 +106,7 @@ component SecretField inherits Rectangle {
         height: 100%;
         font-size: Theme.fs-13;
         color: Theme.text;
-        selection-background-color: #e6b98066;
+        selection-background-color: Theme.accent.with-alpha(0.40);
         selection-foreground-color: Theme.text;
         vertical-alignment: center;
         single-line: true;

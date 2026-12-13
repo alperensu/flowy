@@ -111,6 +111,7 @@ pub fn clear_dir(dir: &Path) -> u64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiPrefs {
     pub perf: PerfSettings,
+    pub(crate) display: crate::display_prefs::DisplayPrefs,
     pub follow_system: bool,
     pub accent: String,
     pub text_scale: u32,
@@ -151,6 +152,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
     };
     UiPrefs {
         perf,
+        display: crate::display_prefs::DisplayPrefs::load(st),
         follow_system: st.get(keys::MOTION_FOLLOW_SYSTEM).unwrap_or(true),
         accent: st
             .get::<String>(keys::ACCENT)
@@ -189,6 +191,7 @@ pub fn apply_motion(ui: &AppWindow, stored: u8, follow_system: bool) {
 /// Tercihleri Slint global'lerine yazar (`Settings` görünür değerler, `SettingsState` denetimler).
 /// Pencere zemini ve hafif mod burada değişmez: yalnız açılışta uygulanır.
 pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
+    p.display.apply(ui);
     apply_motion(ui, p.perf.motion, p.follow_system);
     let g = ui.global::<Settings>();
     g.set_transparency(p.perf.transparency);

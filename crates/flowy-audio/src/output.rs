@@ -124,6 +124,57 @@ impl OutputShared {
     }
 }
 
+/// Seconds the heard level takes to fall by a factor of e once the signal stops.
+const LEVEL_RELEASE_SECS: f32 = 0.12;
+
+/// Envelope follower behind the output level: instant attack, exponential release. One update
+/// per audio callback; the result is published as `f32` bits in an atomic (no lock, no
+/// allocation), so the UI thread can sample it at any rate.
+pub struct LevelMeter {
+    shared: Arc<AtomicU32>,
+    env: f32,
+}
+
+impl LevelMeter {
+    pub fn new(shared: Arc<AtomicU32>) -> Self {
+        Self { shared, env: 0.0 }
+    }
+
+    /// `sum_sq` is the sum of squares of `samples` values spanning `frames` frames at `rate`.
+    pub fn push(&mut self, sum_sq: f32, samples: usize, frames: usize, rate: u32) {
+        let rms = if samples == 0 {
+            0.0
+        } else {
+            (sum_sq / samples as f32).sqrt()
+        };
+        let decay = (-(frames as f32) / (rate.max(1) as f32 * LEVEL_RELEASE_SECS)).exp();
+        self.env = if rms.is_finite() && rms > self.env * decay {
+            rms
+        } else {
+            self.env * decay
+        };
+        if self.env < 1e-5 {
+            self.env = 0.0;
+        }
+        self.shared.store(self.env.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Silence (paused or stopped): the level falls like any quiet block.
+    pub fn silent(&mut self, frames: usize, rate: u32) {
+        self.push(0.0, 1, frames, rate);
+    }
+}
+
+/// Reads a level published by [`LevelMeter`] (linear RMS, 0.0 = silence, 1.0 = full scale).
+pub fn read_level(shared: &AtomicU32) -> f32 {
+    let v = f32::from_bits(shared.load(Ordering::Relaxed));
+    if v.is_finite() {
+        v.clamp(0.0, 4.0)
+    } else {
+        0.0
+    }
+}
+
 pub struct Output {
     _stream: cpal::Stream,
     pub producer: rtrb::Producer<f32>,
@@ -132,6 +183,28 @@ pub struct Output {
     pub channels: usize,
     capacity: usize,
     gen_sent: u32,
+    /// Host id of the device this stream really plays on; `None` for the system default
+    /// (including a preferred device that could not be opened).
+    pub device_id: Option<String>,
+    /// Heard level published by the callback (see [`LevelMeter`]).
+    pub level: Arc<AtomicU32>,
+}
+
+/// Stable host IDs and display names for output devices only.
+pub fn output_devices() -> anyhow::Result<Vec<(String, String)>> {
+    let host = cpal::default_host();
+    let mut devices: Vec<_> = host
+        .output_devices()?
+        .filter_map(|device| {
+            Some((
+                device.id().ok()?.to_string(),
+                device.description().ok()?.name().to_owned(),
+            ))
+        })
+        .collect();
+    devices.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+    devices.dedup();
+    Ok(devices)
 }
 
 #[derive(Default)]
@@ -178,14 +251,17 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
     shared: &OutputShared,
     volume: &mut f32,
     track_ended: bool,
-) {
+) -> f32 {
     let channels = channels.max(1);
     let total_frames = data.len() / channels;
     let silence = convert_sample(0.0);
     data.fill(silence);
     if total_frames == 0 {
-        return;
+        return 0.0;
     }
+    // Sum of squares of the samples read, before the volume: the level meter follows the
+    // signal, so the pulse does not vanish at low volume.
+    let mut sum_sq = 0.0f32;
 
     let target = f32::from_bits(shared.volume.load(Ordering::Relaxed));
     let step = (target - *volume) / total_frames as f32;
@@ -200,6 +276,7 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
         for frame in data[..available_samples].chunks_exact_mut(channels) {
             *volume += step;
             for (output, sample) in frame.iter_mut().zip(samples.by_ref()) {
+                sum_sq += *sample * *sample;
                 let sample = *sample * *volume;
                 *output = convert_sample(sample);
             }
@@ -214,6 +291,7 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
             .fetch_add((total_frames - read_frames) as u64, Ordering::Relaxed);
     }
     *volume = target;
+    sum_sq
 }
 
 fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
@@ -224,6 +302,8 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     consumer: rtrb::Consumer<f32>,
     shared: Arc<OutputShared>,
     volume_linear: f32,
+    rate: u32,
+    level: Arc<AtomicU32>,
 ) -> anyhow::Result<cpal::Stream> {
     // Never divide by zero inside the real-time callback.
     let channels = channels.max(1);
@@ -234,6 +314,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let mut volume = volume_linear;
     let mut boosted = false;
     let mut prefill = Prefill::default();
+    let mut meter = LevelMeter::new(level);
     device
         .build_output_stream(
             config,
@@ -261,11 +342,14 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     let queued_frames = consumer.slots() / channels;
                     prefill.allows_playback(queued_frames, required_frames, track_ended)
                 };
+                let samples = data.len();
+                let frames = (samples / channels).max(1);
                 if !ready {
                     data.fill(convert_sample(0.0));
+                    meter.silent(frames, rate);
                     return;
                 }
-                render_frames(
+                let sum_sq = render_frames(
                     data,
                     channels,
                     &mut consumer,
@@ -273,6 +357,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     &mut volume,
                     track_ended,
                 );
+                meter.push(sum_sq, samples, frames, rate);
             },
             move |error: cpal::Error| match error.kind() {
                 ErrorKind::Xrun => {
@@ -325,6 +410,7 @@ fn build_config(
     supported: cpal::SupportedStreamConfig,
     playing: bool,
     volume_linear: f32,
+    level: Arc<AtomicU32>,
 ) -> anyhow::Result<Built> {
     let sample_format = supported.sample_format();
     let buffer_size = *supported.buffer_size();
@@ -343,6 +429,8 @@ fn build_config(
                 consumer,
                 shared.clone(),
                 volume_linear,
+                rate,
+                level.clone(),
             )?
         };
     }
@@ -419,6 +507,7 @@ fn open_fallback(
     device: &cpal::Device,
     playing: bool,
     volume_linear: f32,
+    level: Arc<AtomicU32>,
 ) -> anyhow::Result<Built> {
     let supported = device
         .supported_output_configs()
@@ -463,7 +552,7 @@ fn open_fallback(
         if !chosen.contains(&index) {
             continue;
         }
-        match build_config(device, candidate, playing, volume_linear) {
+        match build_config(device, candidate, playing, volume_linear, level.clone()) {
             Ok(built) => return Ok(built),
             Err(error) => last_error = Some(error),
         }
@@ -498,12 +587,37 @@ pub fn sanitize_device_name(name: &str) -> String {
 }
 
 impl Output {
-    /// Opens the default output device, using its native format or a supported PCM fallback.
-    pub fn open(playing: bool, volume_linear: f32) -> anyhow::Result<Output> {
+    /// Tries the preferred output first, falling back to the system default.
+    pub fn open(
+        preferred: Option<&str>,
+        playing: bool,
+        volume_linear: f32,
+        level: Arc<AtomicU32>,
+    ) -> anyhow::Result<Output> {
         let host = cpal::default_host();
+        if let Some(id) = preferred
+            && let Some(device) = id
+                .parse()
+                .ok()
+                .and_then(|parsed| host.device_by_id(&parsed))
+            && let Ok(mut output) = Self::open_device(device, playing, volume_linear, level.clone())
+        {
+            output.device_id = Some(id.to_owned());
+            return Ok(output);
+        }
+
         let device = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?;
+        Self::open_device(device, playing, volume_linear, level)
+    }
+
+    fn open_device(
+        device: cpal::Device,
+        playing: bool,
+        volume_linear: f32,
+        level: Arc<AtomicU32>,
+    ) -> anyhow::Result<Self> {
         let device_name = sanitize_device_name(
             &device
                 .description()
@@ -514,7 +628,7 @@ impl Output {
             .default_output_config()
             .context("default output config")
             .and_then(|native| {
-                build_config(&device, native, playing, volume_linear)
+                build_config(&device, native, playing, volume_linear, level.clone())
                     .context("build native output config")
             });
         let (built, selected) = match native_result {
@@ -523,7 +637,7 @@ impl Output {
                 // The first error's detail stays in the message even when the fallback
                 // cannot even enumerate configs (an unmappable device format fails both).
                 let built =
-                    open_fallback(&device, playing, volume_linear).map_err(|fallback_error| {
+                    open_fallback(&device, playing, volume_linear, level.clone()).map_err(|fallback_error| {
                         anyhow!(
                             "native output config failed ({native_error:#}); fallback failed ({fallback_error:#})"
                         )
@@ -548,6 +662,8 @@ impl Output {
             channels: built.channels,
             capacity: built.capacity,
             gen_sent: 0,
+            device_id: None,
+            level,
         })
     }
 
@@ -594,6 +710,35 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_meter_attacks_instantly_and_releases_smoothly() {
+        let shared = Arc::new(AtomicU32::new(0));
+        let mut m = LevelMeter::new(shared.clone());
+        // A block of constant 0.5 samples: RMS 0.5.
+        m.push(0.25 * 480.0, 480, 240, 48_000);
+        assert!((read_level(&shared) - 0.5).abs() < 1e-6);
+        // Silence decays, never jumps to zero at once.
+        m.silent(480, 48_000);
+        let after = read_level(&shared);
+        assert!(after > 0.1 && after < 0.5, "{after}");
+        for _ in 0..400 {
+            m.silent(480, 48_000);
+        }
+        assert_eq!(read_level(&shared), 0.0);
+        // A quieter block never lowers the envelope faster than the release.
+        m.push(0.25 * 480.0, 480, 240, 48_000);
+        m.push(0.0001, 480, 240, 48_000);
+        assert!(read_level(&shared) > 0.3);
+    }
+
+    #[test]
+    fn level_reader_rejects_garbage() {
+        let shared = AtomicU32::new(f32::NAN.to_bits());
+        assert_eq!(read_level(&shared), 0.0);
+        shared.store(1000f32.to_bits(), Ordering::Relaxed);
+        assert_eq!(read_level(&shared), 4.0);
+    }
 
     #[test]
     fn ring_holds_at_least_200_ms_for_any_format() {

@@ -156,6 +156,9 @@ export struct PaletteItem {
 }
 
 export global AppState {
+    in-out property <bool> mini-open;
+    callback toggle-mini();
+
     // Klavye odağını kök kısayol alanına geri verme isteği (sayaç; app.slint izler).
     // Odaklı öğe yok olacaksa (menü/palet/iletişim kutusu kapanışı, rota, kaybolan düğme)
     // artırılır; yoksa odak hiçbir yerde kalmaz ve Ctrl+K/Esc çalışmaz.
@@ -210,6 +213,13 @@ export global AppState {
 
     // Pencere simge durumunda: kısa efektler iptal edilir (Rust günceller).
     in-out property <bool> window-minimized;
+    // Gerçek çıkış düzeyi (0..1) ve ortam hareketi saati (saniye): Rust yalnız pencere
+    // görünürken, müzik çalarken ve hareket Dengeli ya da üstündeyken yazar. Başka zaman
+    // değişmezler: boştaki uygulama yeniden çizilmez (animation-tick() kullanılmaz).
+    in-out property <float> audio-level: 0;
+    in-out property <float> ambient-phase: 0;
+    // Rust: gerçek çıkış düzeyini 0..1 olarak okur (kilitsiz atomik; çalarken ~30 Hz çağrılır).
+    callback sample-level() -> float;
     in-out property <bool> toast-undo-shown;
     in-out property <string> toast-undo-text;
     callback toast-undo();
@@ -400,6 +410,7 @@ export global DownloadsState {
 }
 
 export global DetailState {
+    callback export-menu(length, length);
     // "album" | "artist" | "playlist" | "liked"
     in-out property <string> kind;
     in-out property <int> status: 0;
@@ -461,6 +472,7 @@ export global DetailState {
 }
 
 export global NowState {
+    in-out property <bool> lyrics-visible: true;
     // 0 yükleniyor, 1 senkron, 2 düz, 3 bulunamadı
     in-out property <int> lyrics-kind: 3;
     in-out property <string> message;
@@ -619,6 +631,21 @@ export global AudioState {
 }
 
 export global SettingsState {
+    in-out property <int> theme-mode;
+    in-out property <int> transition-style;
+    in-out property <bool> stagger-rows: true;
+    in-out property <bool> ambient-background: true;
+    in-out property <bool> lyrics-default: true;
+    in-out property <int> lyric-size: 1;
+    in-out property <bool> lyric-highlight: true;
+    in-out property <bool> seasonal-effects: true;
+    in-out property <bool> rhythm-pulse: true;
+    callback display-changed();
+    callback transfer-settings(bool);
+    in-out property <[string]> output-options: ["Varsayılan aygıt"];
+    in-out property <int> output-index;
+    callback select-output(int);
+
     in-out property <float> crossfade: 0;
     in-out property <string> crossfade-text: "Kapalı";
     in-out property <bool> normalize;

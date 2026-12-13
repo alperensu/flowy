@@ -5,7 +5,7 @@ import { Theme, Motion } from "../theme.slint";
 // 0 olur ve dolgu neredeyse opak çizilir.
 export component GlassPanel inherits Rectangle {
     in property <bool> elevated: false;
-    background: Theme.transparency ? @linear-gradient(180deg, #ffffff17 0%, #ffffff0b 60%, #ffffff08 100%) : Theme.glass-fill;
+    background: Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
     border-width: 1px;
     border-color: Theme.glass-border;
     border-radius: Theme.r-panel;
@@ -20,7 +20,7 @@ export component GlassPanel inherits Rectangle {
         y: 1px;
         width: root.width - 2 * Theme.r-panel;
         height: 1px;
-        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff38 30%, #ffffff38 70%, #ffffff00 100%);
+        background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.220) 30%, Theme.text.with-alpha(0.220) 70%, #ffffff00 100%);
         opacity: Theme.transparency ? 1 : 0.5;
     }
 }

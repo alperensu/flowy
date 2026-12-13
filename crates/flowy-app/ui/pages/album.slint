@@ -24,19 +24,23 @@ export component DetailHeader inherits Rectangle {
     property <length> w-pin: DetailState.can-pin ? 36px : 0px;
     // ⋯ düğmesi: yerel listede liste menüsü, sanatçı sayfasında sanatçı menüsü.
     property <bool> has-more: DetailState.local || (DetailState.kind == "artist" && DetailState.artist-id != "");
+    // Çalma listesi dışa aktarma düğmesi: yalnız çalma listesi sayfasında.
+    property <bool> has-export: AppState.page == Page.playlist;
+    property <length> w-exp: root.has-export ? 36px : 0px;
     property <length> w-more: root.has-more ? 36px : 0px;
-    property <int> shown: 2 + (DetailState.dl-visible ? 1 : 0) + (DetailState.can-radio ? 1 : 0) + (DetailState.can-pin ? 1 : 0) + (root.has-more ? 1 : 0);
+    property <int> shown: 2 + (DetailState.dl-visible ? 1 : 0) + (DetailState.can-radio ? 1 : 0) + (DetailState.can-pin ? 1 : 0) + (root.has-export ? 1 : 0) + (root.has-more ? 1 : 0);
     // Yalnız simge: etiketli düğmeler tek satıra gerçekten sığmıyorsa (sabit eşik yok).
-    property <bool> tight: max(root.w-play, 124px) + root.w-shuf + root.w-dl + root.w-radio + root.w-pin + root.w-more + (root.shown - 1) * root.gap > root.avail;
+    property <bool> tight: max(root.w-play, 124px) + root.w-shuf + root.w-dl + root.w-radio + root.w-pin + root.w-exp + root.w-more + (root.shown - 1) * root.gap > root.avail;
     // Sığmayan düğme alt satıra iner (ölçülen genişliklerle akış).
     property <FlowPos> p1: Flow.place(0px, 0, play.width, root.avail, root.gap);
     property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, shuf.width, root.avail, root.gap);
     property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, dl.width, root.avail, root.gap);
     property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, radio.width, root.avail, root.gap);
     property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, pin.width, root.avail, root.gap);
-    property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, more.width, root.avail, root.gap);
+    property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, exp.width, root.avail, root.gap);
+    property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, more.width, root.avail, root.gap);
     property <length> row-h: 36px;
-    property <length> actions-h: (root.p6.row + 1) * root.row-h + root.p6.row * root.gap;
+    property <length> actions-h: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap;
     // Eylem satırı sarılırsa başlık da onunla büyür.
     height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
 
@@ -76,7 +80,7 @@ export component DetailHeader inherits Rectangle {
             height: root.art;
             border-radius: DetailState.kind == "artist" ? root.art / 2 : Theme.r-cover-l;
             clip: true;
-            background: #ffffff0d;
+            background: Theme.text.with-alpha(0.051);
             drop-shadow-blur: Theme.lite ? 0px : 24px;
             drop-shadow-offset-y: Theme.lite ? 0px : 8px;
             drop-shadow-color: #00000060;
@@ -217,14 +221,25 @@ export component DetailHeader inherits Rectangle {
                     accessible-label: DetailState.can-pin ? (DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle") : "";
                     clicked => { DetailState.toggle-pin(); }
                 }
+                // Çalma listesi dışa aktarımı (M3U8 / JSON menüsü).
+                exp := ActionButton {
+                    visible: root.has-export;
+                    x: root.p6.x;
+                    y: root.p6.row * (root.row-h + root.gap);
+                    width: root.has-export ? root.fit(self.natural) : 0px;
+                    enabled: root.has-export;
+                    icon: @image-url("../icons/ellipsis.svg");
+                    accessible-label: root.has-export ? "Çalma listesi seçenekleri" : "";
+                    clicked => { DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
                 // Diğer: sabitle, yeniden adlandır, klasöre taşı, sil (kütüphane kartı menüsü).
                 // Yeniden adlandırma ayrıca başlığa çift tıkla; ayrı kalem/çöp düğmeleri dar
                 // sayfada satırı taşırdığı için bu menüde toplandı. Sanatçı sayfasında ⋯ sanatçı
                 // menüsünü (kenar çubuğuyla aynı), yerel listede liste menüsünü açar.
                 more := ActionButton {
                     visible: root.has-more;
-                    x: root.p6.x;
-                    y: root.p6.row * (root.row-h + root.gap);
+                    x: root.p7.x;
+                    y: root.p7.row * (root.row-h + root.gap);
                     width: root.has-more ? root.fit(self.natural) : 0px;
                     enabled: root.has-more;
                     icon: @image-url("../icons/ellipsis.svg");

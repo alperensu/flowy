@@ -1,6 +1,6 @@
 use flowy_plugin_api::LyricsLine;
 
-const STEP_MS: i64 = 500;
+const STEP_MS: i64 = 100;
 pub(super) const MAX_OFFSET_MS: i64 = i32::MAX as i64 / STEP_MS * STEP_MS;
 
 pub(super) fn step_offset(offset: i64, direction: i32) -> i64 {
@@ -55,8 +55,8 @@ mod tests {
         assert_eq!(lyric_seek_position(1000, -500), 500);
         assert_eq!(lyric_seek_position(100, -500), 0);
         assert_eq!(lyric_seek_position(u64::MAX, 500), i32::MAX);
-        assert_eq!(step_offset(0, -1), -500);
-        assert_eq!(step_offset(-500, 1), 0);
+        assert_eq!(step_offset(0, -1), -100);
+        assert_eq!(step_offset(-100, 1), 0);
         assert_eq!(offset_label(-1500), "−1,5 sn");
     }
 }

@@ -488,7 +488,7 @@ impl Shell {
     fn apply_accent(&self) {
         let c = self.prefs.accent_fixed.unwrap_or(self.cover_accent);
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<Theme>().set_accent(rgb(c));
+            ui.global::<Theme>().set_source_accent(rgb(c));
         }
     }
 

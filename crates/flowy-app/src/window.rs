@@ -48,6 +48,34 @@ pub fn win32_hwnd(window: &slint::Window) -> Option<windows::Win32::Foundation::
     })?
 }
 
+/// Ana pencereyi öne getirir: tepsiye küçültülmüşse gösterir, simge durumundaysa geri yükler.
+#[cfg(windows)]
+pub fn show_main(window: &slint::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
+    let Some(hwnd) = win32_hwnd(window) else {
+        return;
+    };
+    // SAFETY: HWND bu sürecin ana penceresi, UI iş parçacığında.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+    // `SW_SHOW` boyutu değiştirmediği için `Resized` gelmez: tepsiye gizlenirken yazılan
+    // "simge durumunda" bayrağı burada sıfırlanmazsa animasyonlar ve zemin zamanlayıcıları durur.
+    crate::bridge::with_shell(|sh| sh.set_minimized(false));
+}
+
+#[cfg(not(windows))]
+pub fn show_main(window: &slint::Window) {
+    window.set_minimized(false);
+    crate::bridge::with_shell(|sh| sh.set_minimized(false));
+}
+
 /// Zemin efektini uygular. Pencere arka planı (Slint `Settings.backdrop-active`) gösterimden
 /// önce saydam yapılmış olmalıdır.
 pub fn apply_backdrop(window: &slint::Window, kind: Backdrop) -> BackdropResult {

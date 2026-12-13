@@ -65,8 +65,8 @@ export component AccountButton inherits Rectangle {
     border-radius: 16px;
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.glass-border;
-    background: !root.enabled ? #ffffff08 : root.primary ? (hit.has-hover ? #ffffff : Theme.text) :
-        hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : #ffffff0a;
+    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (hit.has-hover ? Theme.inverse-hover : Theme.text) :
+        hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : Theme.text.with-alpha(0.039);
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -224,7 +224,7 @@ export component AccountLibraryDialog inherits Rectangle {
             height: min(560px, root.height - 48px);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: #1c1d23fa;
+            background: Theme.surface;
 
             TouchArea { }
 
@@ -254,7 +254,7 @@ export component AccountLibraryDialog inherits Rectangle {
                     label: "Beğenilenleri aktar, " + AccountLibraryState.liked-count + " şarkı";
                     checked: AccountLibraryState.liked-checked;
                     enabled: root.idle;
-                    fill: #ffffff08;
+                    fill: Theme.text.with-alpha(0.031);
                     selected: root.idle && root.focus-index == root.liked-index;
                     toggled => { AccountLibraryState.toggle-liked(); }
                 }
@@ -284,7 +284,7 @@ export component AccountLibraryDialog inherits Rectangle {
                             label: row.title + " listesini aktar";
                             checked: row.checked;
                             enabled: root.idle;
-                            fill: Math.mod(i, 2) == 0 ? #ffffff08 : transparent;
+                            fill: Math.mod(i, 2) == 0 ? Theme.text.with-alpha(0.031) : transparent;
                             selected: root.idle && root.focus-index == i + root.rows-base;
                             toggled => { AccountLibraryState.toggle-row(i); }
                         }

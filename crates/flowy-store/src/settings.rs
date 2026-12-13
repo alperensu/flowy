@@ -60,6 +60,29 @@ impl Store {
         Ok(())
     }
 
+    /// Replaces a whole group of settings atomically: every key of `scope` is deleted, then
+    /// `entries` are written. A key in `scope` without an entry ends up unset (its default).
+    pub fn replace_settings(
+        &self,
+        scope: &[&str],
+        entries: &[(&str, serde_json::Value)],
+    ) -> anyhow::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        for k in scope {
+            tx.execute("DELETE FROM settings WHERE key = ?1", params![k])?;
+        }
+        for (k, v) in entries {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![k, serde_json::to_string(v)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Stored value size in bytes (checked before decoding large values), `None` if missing.
     pub fn setting_len(&self, key: &str) -> Option<usize> {
         self.conn()

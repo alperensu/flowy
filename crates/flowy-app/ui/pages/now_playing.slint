@@ -1,3 +1,4 @@
+import { PillButton } from "../components/buttons.slint";
 import { Theme, Motion } from "../theme.slint";
 import { NowState, AppState, Page } from "../state.slint";
 import { EmptyState, SkeletonBar } from "../components/page_parts.slint";
@@ -29,12 +30,18 @@ export component NowPlayingPage inherits Rectangle {
             alignment: center;
             spacing: Theme.sp-16;
 
+            PillButton {
+                text: NowState.lyrics-visible ? "Sözleri gizle" : "Sözleri göster";
+                clicked => { NowState.lyrics-visible = !NowState.lyrics-visible; }
+            }
+
             Rectangle {
                 width: root.cover;
                 height: root.cover;
                 border-radius: Theme.r-cover-l;
                 clip: true;
-                background: #ffffff0d;
+                background: Theme.text.with-alpha(0.051);
+                transform-scale: Motion.pulse ? 1 + 0.025 * AppState.audio-level : 1;
                 drop-shadow-blur: Theme.lite ? 0px : 40px;
                 drop-shadow-offset-y: Theme.lite ? 0px : 16px;
                 drop-shadow-color: #00000080;
@@ -113,7 +120,7 @@ export component NowPlayingPage inherits Rectangle {
             }
         }
 
-        LyricsPanel {
+        if NowState.lyrics-visible: LyricsPanel {
             horizontal-stretch: 1;
             // Ortalı yerleşimde tercih edilen genişlik verilmezse sütun daralıp kaybolur.
             preferred-width: 600px;

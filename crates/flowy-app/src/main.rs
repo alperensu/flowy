@@ -469,6 +469,7 @@ fn start_core(
                 cache: media.as_ref().map(|m| m.audio_cache()),
                 position_interval_ms: 100,
                 near_end_ms: 15_000,
+                output_device: store.get(flowy_app::audio_ui::OUTPUT_DEVICE_KEY),
             };
             let (audio, player_events) = match AudioEngine::start(config) {
                 Ok(v) => v,
@@ -478,6 +479,7 @@ fn start_core(
                     return;
                 }
             };
+            flowy_app::pulse::set_source(audio.level_source());
             let store_for_core = store.clone();
             let (handle, events) = match media {
                 Some(media) => Controller::new_with_media(
@@ -1044,10 +1046,12 @@ fn main() {
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
     settings.set_backdrop_active(!light && !switched);
     apply_ui_prefs(&ui, &prefs);
+    let _display_watch = flowy_app::display_prefs::watch(&ui);
     ui.global::<AppState>().set_volume(volume);
 
     Shell::install(&ui);
     flowy_app::audio_ui::install(&ui);
+    flowy_app::pulse::install(&ui);
     with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, light)));
     let (loader, thumbs) = ImageLoader::spawn(
         dirs.images.clone(),
@@ -1063,6 +1067,8 @@ fn main() {
         persist(&store_tx, keys::PRELOAD, "on");
     }
     wire_callbacks(&ui, &store_tx);
+    flowy_app::mini_player::install(&ui, &store, store_tx.clone());
+    let _output_watch = flowy_app::audio_ui::watch_outputs(&ui, &store, store_tx.clone());
     PagesCtl::install(
         &ui,
         store_tx.clone(),
@@ -1207,6 +1213,8 @@ fn main() {
         let store = store.clone();
         ui.window().on_close_requested(move || {
             save_queue(&store);
+            // Ana pencere kapanınca mini oynatıcı arkada uygulamayı canlı tutmasın.
+            flowy_app::mini_player::close();
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -1225,6 +1233,8 @@ fn main() {
         dump_dir: flowy_app::diag::local_dump_dir(),
     });
     let run = ui.run();
+    // Mini oynatıcı konumu kapanışta yazılır (donma izleyicisi hâlâ açıkken).
+    flowy_app::mini_player::flush_position();
     // Kapanış işleri (çekirdeği bekleme, güncelleme) donma sayılmaz.
     drop(heartbeat);
     flowy_app::diag::disarm();

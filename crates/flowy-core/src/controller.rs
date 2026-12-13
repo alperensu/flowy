@@ -1053,6 +1053,22 @@ impl Controller {
                 curve.preamp_db = db;
                 self.set_custom_curve(curve);
             }
+            AppCommand::SetOutputDevice(device) => {
+                self.sink.send(PlayerCommand::SetOutputDevice(device));
+            }
+            AppCommand::ReloadAudioSettings => {
+                self.eq_save_at = None;
+                self.eq = EqSettings::default();
+                self.sleep_fade_secs = SLEEP_FADE_DEFAULT_SECS;
+                self.skip_silence = false;
+                self.restore_audio_settings();
+                // The engine always gets the full state: a flat curve and "off" are values too.
+                self.sink
+                    .send(PlayerCommand::SetEqualizer(self.eq.params()));
+                self.sink
+                    .send(PlayerCommand::SetSkipSilence(self.skip_silence));
+                self.emit_audio_settings();
+            }
             AppCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 self.sink.send(PlayerCommand::SetSkipSilence(on));
@@ -2696,6 +2712,9 @@ impl Controller {
             }
             PlayerEvent::Buffering(on) => self.buffering = on,
             PlayerEvent::DeviceChanged => {}
+            PlayerEvent::DeviceFallback => {
+                self.toast("Seçili ses aygıtı açılamadı; Windows varsayılan çıkışı kullanılıyor");
+            }
             PlayerEvent::FadeFinished => {
                 // The minutes fade reached silence and the engine paused: the timer is done.
                 if self.sleep.is_minutes() && self.sleep.is_fading() {

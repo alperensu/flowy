@@ -1,0 +1,176 @@
+//! Boştaki uygulama kare kare yeniden çizilmez; ortam hareketi yalnız görünür ve çalarken işler.
+//! Yalnız test platformu, hiçbir masaüstü penceresi açılmaz.
+use std::rc::Rc;
+use std::time::Duration;
+
+use flowy_app::{AppState, AppWindow, HomeState, Page, Settings};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::{ComponentHandle, PhysicalSize, Rgb8Pixel};
+
+struct TestPlatform {
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Platform for TestPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+}
+
+fn frame(window: &MinimalSoftwareWindow) -> bool {
+    let mut pixels = vec![Rgb8Pixel::default(); 1280 * 800];
+    window.draw_if_needed(|r| {
+        r.render(&mut pixels, 1280);
+    })
+}
+
+/// 80 ms bekler (en az iki 33 ms tik) ve zamanlayıcıları ilerletir.
+fn advance() {
+    std::thread::sleep(Duration::from_millis(80));
+    slint::platform::update_timers_and_animations();
+}
+
+/// Sonlu geçişler (sayfa solması vb.) bitene dek çizer; hiç bitmezse sürekli yeniden çizim var demektir.
+fn settle_frames(window: &MinimalSoftwareWindow) {
+    for _ in 0..40 {
+        advance();
+        if !frame(window) {
+            return;
+        }
+    }
+    panic!("hareket hiç bitmedi: sürekli yeniden çizim");
+}
+
+#[test]
+fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform {
+        window: window.clone(),
+    }))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(1280, 800));
+    let a = ui.global::<AppState>();
+    let g = ui.global::<Settings>();
+    g.set_motion_level(2);
+    g.set_ambient_background(true);
+    // Kar, bayram parıltısı ve ritim nabzı açık: en pahalı hâl.
+    g.set_seasonal_effect(1);
+    g.set_rhythm_pulse(true);
+    a.set_page(Page::Home);
+    // Yüklenmiş ana sayfa (yükleniyor iskeleti bilerek canlıdır).
+    ui.global::<HomeState>().set_status(1);
+    a.on_sample_level(|| 0.6);
+    let mut now = a.get_now();
+    now.playing = false;
+    a.set_now(now.clone());
+    assert!(frame(&window), "ilk çizim");
+
+    // Açılış geçişleri (sayfa solması vb.) bitene dek bekle; sonra boşta çizim kalmamalı.
+    settle_frames(&window);
+    // Duraklatılmış: zaman geçer, hiçbir şey yeniden çizilmez.
+    for _ in 0..4 {
+        advance();
+        assert!(!frame(&window), "boştaki uygulama yeniden çizildi");
+    }
+    assert_eq!(a.get_ambient_phase(), 0.0);
+    assert_eq!(a.get_audio_level(), 0.0);
+    // Karşılama boş durumu da (eskiden "nefes" alırdı) boşta durur.
+    ui.global::<HomeState>().set_status(3);
+    settle_frames(&window);
+    for _ in 0..3 {
+        advance();
+        assert!(!frame(&window), "boş durum boştayken yeniden çizildi");
+    }
+    ui.global::<HomeState>().set_status(1);
+    settle_frames(&window);
+
+    // Çalıyor ve görünür: saat ilerler, düzey örneklenir, pencere yeniden çizilir.
+    now.playing = true;
+    a.set_now(now.clone());
+    // Zamanlayıcı bu değişiklikten sonra başlar: bir çizimle değerlendirilir, sonra 33 ms tikler.
+    advance();
+    let _ = frame(&window);
+    advance();
+    advance();
+    assert!(a.get_ambient_phase() > 0.0);
+    assert!((a.get_audio_level() - 0.6).abs() < 1e-6);
+    assert!(frame(&window), "çalarken ortam hareketi çizilmedi");
+
+    // Küçültülmüş ya da tepsiye gizlenmiş: durur ve düzey 0'a iner.
+    a.set_window_minimized(true);
+    advance();
+    assert_eq!(a.get_audio_level(), 0.0);
+    settle_frames(&window);
+    let phase = a.get_ambient_phase();
+    for _ in 0..3 {
+        advance();
+        assert!(!frame(&window), "küçültülmüşken yeniden çizildi");
+    }
+    assert_eq!(a.get_ambient_phase(), phase);
+
+    // Geri gelince sürer; hareket Kapalı olunca yeniden durur.
+    a.set_window_minimized(false);
+    advance();
+    let _ = frame(&window);
+    advance();
+    advance();
+    assert!(a.get_ambient_phase() > phase);
+    g.set_motion_level(0);
+    advance();
+    settle_frames(&window);
+    let phase = a.get_ambient_phase();
+    for _ in 0..3 {
+        advance();
+        assert!(!frame(&window), "Hareket Kapalı iken yeniden çizildi");
+    }
+    assert_eq!(a.get_ambient_phase(), phase);
+    assert_eq!(a.get_audio_level(), 0.0);
+
+    // Ritim nabzı kapalıyken saat işler ama düzey okunmaz (0 kalır).
+    g.set_motion_level(2);
+    g.set_rhythm_pulse(false);
+    advance();
+    assert_eq!(a.get_audio_level(), 0.0);
+}
+
+#[test]
+fn hot_paths_do_not_read_the_animation_clock() {
+    // Arka plan, kar, bayram parıltısı ve çalar çubuğu sürekli saat okumaz.
+    for (name, src) in [
+        ("background", include_str!("../ui/shell/background.slint")),
+        ("player_bar", include_str!("../ui/shell/player_bar.slint")),
+        ("sidebar", include_str!("../ui/shell/sidebar.slint")),
+        (
+            "page_parts (boş durum nefesi)",
+            &include_str!("../ui/components/page_parts.slint")
+                .lines()
+                .filter(|l| l.contains("breath") || l.contains("property <float> ph"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    ] {
+        assert!(!src.contains("animation-tick"), "{name}");
+    }
+}
+
+#[test]
+fn opening_main_from_the_mini_player_clears_the_minimized_flag() {
+    // Tepsiye gizlenmiş pencere `SW_SHOW` ile döner ve `Resized` üretmez: bayrağı `show_main` sıfırlar.
+    let src = include_str!("../src/window.rs");
+    let show_main = src.split("pub fn show_main").skip(1);
+    assert_eq!(show_main.clone().count(), 2);
+    for body in show_main {
+        let body = body.split("\n}\n").next().unwrap();
+        assert!(body.contains("set_minimized(false)"), "{body}");
+    }
+    assert!(src.matches("sh.set_minimized(false)").count() >= 2);
+}
+
+#[test]
+fn mini_player_is_always_on_top_from_its_first_show() {
+    assert!(include_str!("../ui/shell/mini_player.slint").contains("always-on-top: true"));
+    assert!(!include_str!("../src/mini_player.rs").contains("set_window_level"));
+}

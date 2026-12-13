@@ -8,17 +8,21 @@ pub mod backend;
 pub mod bridge;
 pub mod connections;
 pub mod diag;
+pub mod display_prefs;
 pub mod drag;
 pub mod game;
 pub mod images;
 pub mod meta;
+pub mod mini_player;
 pub mod motion;
 pub mod pages;
 pub mod prefs;
+pub mod pulse;
 pub mod reports;
 pub mod restart;
 mod selection;
 pub mod titlebar;
+mod transfer;
 pub mod update;
 pub mod window;
 
@@ -98,6 +102,7 @@ pub mod keys {
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
     pub const RESETTABLE: &[&str] = &[
+        crate::display_prefs::KEY,
         LIGHT_MODE,
         TRANSPARENCY,
         BACKDROP,

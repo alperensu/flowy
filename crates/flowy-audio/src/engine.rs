@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -75,6 +75,7 @@ pub enum PlayerCommand {
         id: u64,
     },
     SetVolume(f32),
+    SetOutputDevice(Option<String>),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
     /// Equalizer curve; flat means bypass. Changes are smoothed.
@@ -153,6 +154,8 @@ pub enum PlayerEvent {
         at_ms: u64,
     },
     DeviceChanged,
+    /// The chosen output device could not be opened; the system default plays instead.
+    DeviceFallback,
     /// Playback of the current track failed; the engine is stopped.
     Error(String),
     /// The preload `id` was refused (a crossfade is running, or the end-of-track stop is
@@ -184,6 +187,7 @@ pub struct EngineConfig {
     pub cache: Option<Arc<AudioCache>>,
     pub position_interval_ms: u32,
     pub near_end_ms: u32,
+    pub output_device: Option<String>,
 }
 
 impl Default for EngineConfig {
@@ -193,6 +197,7 @@ impl Default for EngineConfig {
             cache: None,
             position_interval_ms: 100,
             near_end_ms: 15_000,
+            output_device: None,
         }
     }
 }
@@ -200,11 +205,23 @@ impl Default for EngineConfig {
 #[derive(Clone)]
 pub struct AudioHandle {
     tx: Sender<PlayerCommand>,
+    level: Arc<AtomicU32>,
 }
 
 impl AudioHandle {
     pub fn send(&self, cmd: PlayerCommand) {
         let _ = self.tx.send(cmd);
+    }
+
+    /// Lock-free source of the level the listener hears (see [`AudioHandle::level`]).
+    pub fn level_source(&self) -> Arc<AtomicU32> {
+        self.level.clone()
+    }
+
+    /// Linear RMS of what is playing right now (about 0.0 to 0.5 for loud music, measured per
+    /// output callback with a short release). Never blocks; 0.0 when paused.
+    pub fn level(&self) -> f32 {
+        crate::output::read_level(&self.level)
     }
 }
 
@@ -216,13 +233,20 @@ impl AudioEngine {
         let (cmd_tx, cmd_rx) = unbounded();
         let (ev_tx, ev_rx) = unbounded();
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<anyhow::Result<()>>(1);
+        let level = Arc::new(AtomicU32::new(0));
+        let level_for_thread = level.clone();
         std::thread::Builder::new()
             .name("flowy-audio".into())
             .spawn(move || {
                 // The mixer thread feeds the output ring: keep it ahead of UI and decoder work.
                 crate::realtime::boost_current_thread();
                 // The cpal stream is created on, and never leaves, this thread.
-                let out = match Output::open(false, 1.0) {
+                let out = match Output::open(
+                    config.output_device.as_deref(),
+                    false,
+                    1.0,
+                    level_for_thread,
+                ) {
                     Ok(o) => {
                         let _ = ready_tx.send(Ok(()));
                         o
@@ -237,8 +261,13 @@ impl AudioEngine {
         ready_rx
             .recv()
             .map_err(|_| anyhow::anyhow!("audio thread died during start"))??;
-        Ok((AudioHandle { tx: cmd_tx }, ev_rx))
+        Ok((AudioHandle { tx: cmd_tx, level }, ev_rx))
     }
+}
+
+/// A device request changes the stream only when the device really in use differs from it.
+fn needs_reopen(opened: Option<&str>, preferred: &Option<String>) -> bool {
+    opened != preferred.as_deref()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -276,6 +305,16 @@ struct Engine {
     /// Tests only: no output device; positions are reported as if nothing were queued.
     headless: bool,
     device_retry_at: Option<Instant>,
+    device_resume_ms: Option<u64>,
+    /// The preferred device the listener was last told could not be opened (one notice each).
+    fallback_told: Option<String>,
+    /// The output the user asked for (`None`: system default).
+    output_device: Option<String>,
+    /// The output the stream really plays on (`None`: system default, also when the preferred
+    /// device could not be opened). Differs from `output_device` while the preferred device is
+    /// missing, so it is adopted as soon as it shows up.
+    opened_device: Option<String>,
+    level: Arc<AtomicU32>,
     mixer: Mixer<TrackSource>,
     buf: Vec<f32>,
     state: PlaybackState,
@@ -336,6 +375,9 @@ impl Engine {
         let mixer = Mixer::new(rate, ch);
         let eq = Equalizer::new(rate, ch);
         Engine {
+            output_device: cfg.output_device.clone(),
+            opened_device: out.as_ref().and_then(|o| o.device_id.clone()),
+            level: out.as_ref().map_or_else(Arc::default, |o| o.level.clone()),
             cfg,
             client: shared_client(),
             cmd_rx,
@@ -348,6 +390,8 @@ impl Engine {
             out,
             headless: false,
             device_retry_at: None,
+            device_resume_ms: None,
+            fallback_told: None,
             mixer,
             buf: Vec::new(),
             state: PlaybackState::Stopped,
@@ -383,7 +427,23 @@ impl Engine {
         let _ = self.ev_tx.send(e);
     }
 
+    /// Tells the listener once when the chosen output could not be opened and the system default
+    /// plays instead.
+    fn note_device_fallback(&mut self) {
+        let Some(wanted) = self.output_device.clone() else {
+            self.fallback_told = None;
+            return;
+        };
+        if self.opened_device.as_deref() == Some(wanted.as_str()) {
+            self.fallback_told = None;
+        } else if self.out.is_some() && self.fallback_told.as_deref() != Some(wanted.as_str()) {
+            self.fallback_told = Some(wanted);
+            self.emit(PlayerEvent::DeviceFallback);
+        }
+    }
+
     fn run(mut self) {
+        self.note_device_fallback();
         loop {
             let mut idle = true;
             loop {
@@ -525,6 +585,7 @@ impl Engine {
     }
 
     fn load(&mut self, stream: AudioStream, key: Option<CacheKey>, start_ms: u64, autoplay: bool) {
+        self.device_resume_ms = None;
         self.emit(PlayerEvent::LoadStarted);
         let reader = self.take_prime(&stream, &key).and_then(|p| p.reader);
         self.mixer.set_current(None);
@@ -662,6 +723,19 @@ impl Engine {
 
     fn handle(&mut self, cmd: PlayerCommand) {
         match cmd {
+            PlayerCommand::SetOutputDevice(preferred) => {
+                // Compared with the device really in use: a preferred device that was missing at
+                // start (so the default was opened) is adopted when it is announced later.
+                let reopen =
+                    !self.headless && needs_reopen(self.opened_device.as_deref(), &preferred);
+                if self.output_device != preferred {
+                    self.fallback_told = None;
+                }
+                self.output_device = preferred;
+                if reopen {
+                    self.reopen_device(false);
+                }
+            }
             PlayerCommand::Load {
                 stream,
                 start_ms,
@@ -760,6 +834,7 @@ impl Engine {
                 }
             }
             PlayerCommand::Stop => {
+                self.device_resume_ms = None;
                 self.mixer.set_current(None);
                 self.clear_preload();
                 self.current_token = 0;
@@ -816,6 +891,7 @@ impl Engine {
     }
 
     fn seek(&mut self, ms: u64, id: Option<u64>) {
+        self.device_resume_ms = None;
         self.seek_gen += 1;
         if self.loading_current {
             self.load_start_ms = ms;
@@ -928,23 +1004,35 @@ impl Engine {
         if !failed && !due {
             return;
         }
-        let heard = self.heard_position();
+        self.reopen_device(failed);
+    }
+
+    fn reopen_device(&mut self, failed: bool) {
+        let heard = self.heard_position().map(|h| h.0).or(self.device_resume_ms);
         if failed {
             self.emit(PlayerEvent::DeviceChanged);
             self.out = None;
         }
-        match Output::open(self.state == PlaybackState::Playing, self.output_gain()) {
+        match Output::open(
+            self.output_device.as_deref(),
+            self.state == PlaybackState::Playing,
+            self.output_gain(),
+            self.level.clone(),
+        ) {
             Ok(out) => {
                 let (rate, ch) = (out.rate, out.channels);
+                self.opened_device = out.device_id.clone();
                 self.out = Some(out);
+                self.note_device_fallback();
                 self.device_retry_at = None;
+                self.device_resume_ms = None;
                 self.produced = 0;
                 self.report_pending_ends();
                 self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
                 if let Some(s) = self.mixer.current_mut() {
-                    let p = heard.map(|h| h.0).unwrap_or_else(|| s.position_ms());
+                    let p = heard.unwrap_or_else(|| s.position_ms());
                     s.reconfigure(rate, ch, p);
                 }
                 if let Some(s) = self.mixer.next_mut() {
@@ -954,7 +1042,10 @@ impl Engine {
             }
             Err(e) => {
                 self.emit(PlayerEvent::Error(format!("{DEVICE_ERROR_PREFIX}: {e}")));
-                self.device_retry_at = Some(Instant::now() + DEVICE_RETRY);
+                if self.out.is_none() {
+                    self.device_resume_ms = heard;
+                    self.device_retry_at = Some(Instant::now() + DEVICE_RETRY);
+                }
             }
         }
     }
@@ -1181,9 +1272,39 @@ mod test_common;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_preferred_device_is_adopted_when_it_appears() {
+        // Started on the default because "bt" was unplugged: the stream plays on `None`.
+        assert!(needs_reopen(None, &Some("bt".into())));
+        // Already on it, or the default asked for the default: nothing to do.
+        assert!(!needs_reopen(Some("bt"), &Some("bt".into())));
+        assert!(!needs_reopen(None, &None));
+        // Back to the default from a named device.
+        assert!(needs_reopen(Some("bt"), &None));
+        assert!(needs_reopen(Some("bt"), &Some("usb".into())));
+    }
+
     use super::*;
     use crate::decoder::SourceOptions;
     use test_common::{Behavior, fixture, serve, stream};
+
+    #[test]
+    fn changing_output_device_resets_fallback_notice_without_reopening() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut engine =
+            Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        engine.headless = true;
+        engine.output_device = Some("broken".into());
+        engine.fallback_told = Some("broken".into());
+
+        engine.handle(PlayerCommand::SetOutputDevice(None));
+        assert_eq!(engine.fallback_told, None);
+
+        engine.fallback_told = Some("broken".into());
+        engine.handle(PlayerCommand::SetOutputDevice(Some("broken".into())));
+        assert_eq!(engine.fallback_told, None);
+    }
 
     #[test]
     fn unprimed_next_at_the_boundary_is_a_preload_failure() {

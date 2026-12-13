@@ -1,3 +1,4 @@
+import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { SettingsState, AppState, UpdateState, FeedbackState, AudioState } from "../state.slint";
@@ -37,9 +38,9 @@ component PresetCard inherits Rectangle {
     preferred-width: 0px;
     horizontal-stretch: 1;
     border-radius: 14px;
-    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? #ffffff0f : #ffffff08);
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.text.with-alpha(0.031));
     border-width: root.selected ? 1.5px : 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? #ffffff26 : #ffffff12);
+    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.text.with-alpha(0.071));
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
     drop-shadow-blur: root.hot ? 18px : 0px;
     drop-shadow-offset-y: root.hot ? 6px : 0px;
@@ -61,9 +62,9 @@ component PresetCard inherits Rectangle {
             height: 58px;
             border-radius: 9px;
             clip: true;
-            background: root.glass ? @linear-gradient(135deg, Theme.accent.with-alpha(0.22) 0%, #ffffff0a 55%, #ffffff05 100%) : #ffffff0a;
+            background: root.glass ? @linear-gradient(135deg, Theme.accent.with-alpha(0.22) 0%, Theme.text.with-alpha(0.039) 55%, Theme.text.with-alpha(0.020) 100%) : Theme.text.with-alpha(0.039);
             border-width: 1px;
-            border-color: #ffffff10;
+            border-color: Theme.text.with-alpha(0.063);
 
             if root.level >= 3: Rectangle {
                 width: 70px;
@@ -92,9 +93,9 @@ component PresetCard inherits Rectangle {
                 width: 30px;
                 height: 22px;
                 border-radius: 6px;
-                background: root.level == 0 ? #ffffff1c : #ffffff2e;
+                background: root.level == 0 ? Theme.text.with-alpha(0.110) : Theme.text.with-alpha(0.180);
                 border-width: 1px;
-                border-color: #ffffff22;
+                border-color: Theme.text.with-alpha(0.133);
                 drop-shadow-blur: root.level >= 2 ? 8px : 0px;
                 drop-shadow-color: #00000050;
             }
@@ -118,7 +119,7 @@ component PresetCard inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 border-radius: 8px;
                 border-width: root.selected ? 0px : 1.5px;
-                border-color: #ffffff40;
+                border-color: Theme.text.with-alpha(0.251);
                 background: root.selected ? Theme.accent : transparent;
                 animate background { duration: Motion.fast; easing: Motion.ease; }
                 Rectangle {
@@ -170,7 +171,7 @@ component NavItem inherits Rectangle {
     callback step(int);
     height: 36px;
     border-radius: 8px;
-    background: root.selected ? #ffffff14 : (ta.has-hover ? #ffffff0a : transparent);
+    background: root.selected ? Theme.text.with-alpha(0.078) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
@@ -218,9 +219,9 @@ component WideRow inherits Rectangle {
 
     height: body.preferred-height + 28px;
     border-radius: 10px;
-    background: root.hit ? Theme.accent.with-alpha(0.08) : #ffffff08;
+    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
     border-width: 1px;
-    border-color: root.hit ? Theme.accent.with-alpha(0.55) : #ffffff0d;
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     body := VerticalLayout {
@@ -270,7 +271,7 @@ component PresetGrid inherits Rectangle {
         height: root.tile-h;
         property <bool> on: AudioState.preset-index == i;
         border-radius: self.height / 2;
-        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : #ffffff0f);
+        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
         animate background { duration: Motion.fast; easing: Motion.ease; }
         accessible-role: button;
         accessible-label: name;
@@ -761,6 +762,28 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Görünüm (0) ---
+                    if SettingsState.shown("seasonal-effects", 0): Row {
+                        sid: "seasonal-effects";
+                        eyebrow: root.eyebrow(0);
+                        label: "Özel gün efektleri";
+                        hint: "Yılbaşında çalar çubuğunda kar, millî bayramlarda logoda hafif bir parıltı.";
+                        Toggle {
+                            label: "Özel gün efektleri";
+                            on: SettingsState.seasonal-effects;
+                            toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("theme-mode", 0): Row {
+                        sid: "theme-mode";
+                        eyebrow: root.eyebrow(0);
+                        label: "Tema";
+                        hint: "Koyu, açık veya Windows uygulama temasını izle.";
+                        for item[i] in ["Koyu", "Açık", "Sistem"]: Chip {
+                            text: item;
+                            selected: SettingsState.theme-mode == i;
+                            clicked => { SettingsState.theme-mode = i; SettingsState.display-changed(); }
+                        }
+                    }
                     if SettingsState.shown("accent", 0): Row {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
@@ -929,6 +952,50 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Hareket (1) ---
+                    if SettingsState.shown("ambient-background", 1): Row {
+                        sid: "ambient-background";
+                        eyebrow: root.eyebrow(1);
+                        label: "Arka plan canlılığı";
+                        hint: "Arka plan ışığı ve kapak geçişleri yumuşak hareket eder.";
+                        Toggle {
+                            label: "Arka plan canlılığı";
+                            on: SettingsState.ambient-background;
+                            toggled(v) => { SettingsState.ambient-background = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("rhythm-pulse", 1): Row {
+                        sid: "rhythm-pulse";
+                        eyebrow: root.eyebrow(1);
+                        label: "Ritim nabzı";
+                        hint: "Kapak ve arka plan ışıması ile ses dalgaları müziğin gerçek şiddetiyle hafifçe atar.";
+                        Toggle {
+                            label: "Ritim nabzı";
+                            on: SettingsState.rhythm-pulse;
+                            toggled(v) => { SettingsState.rhythm-pulse = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("stagger-rows", 1): Row {
+                        sid: "stagger-rows";
+                        eyebrow: root.eyebrow(1);
+                        label: "Kademeli liste girişi";
+                        hint: "Kartlar ve satırlar kısa aralıklarla belirir.";
+                        Toggle {
+                            label: "Kademeli liste girişi";
+                            on: SettingsState.stagger-rows;
+                            toggled(v) => { SettingsState.stagger-rows = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("transition-style", 1): Row {
+                        sid: "transition-style";
+                        eyebrow: root.eyebrow(1);
+                        label: "Sayfa geçişi stili";
+                        hint: "Sayfalar arasında geçiş biçimi.";
+                        for item[i] in ["Kaydır", "Solma", "Yok"]: Chip {
+                            text: item;
+                            selected: SettingsState.transition-style == i;
+                            clicked => { SettingsState.transition-style = i; SettingsState.display-changed(); }
+                        }
+                    }
                     if SettingsState.shown("motion-level", 1): Row {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
@@ -1047,6 +1114,18 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Ses (3) ---
+                    if SettingsState.shown("output-device", 3): Row {
+                        sid: "output-device";
+                        eyebrow: root.eyebrow(3);
+                        label: "Çıkış aygıtı";
+                        hint: "Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer.";
+                        ComboBox {
+                            width: 225px;
+                            model: SettingsState.output-options;
+                            current-index <=> SettingsState.output-index;
+                            selected => { SettingsState.select-output(self.current-index); }
+                        }
+                    }
                     if AudioState.band-labels.length > 0 && SettingsState.shown("eq-enabled", 3): Row {
                         sid: "eq-enabled";
                         eyebrow: root.eyebrow(3);
@@ -1075,7 +1154,7 @@ export component SettingsPage inherits Rectangle {
                             min-height: 56px;
                             preferred-height: 56px;
                             border-radius: 8px;
-                            background: #ffffff08;
+                            background: Theme.text.with-alpha(0.031);
                             opacity: AudioState.eq-enabled ? 1 : 0.4;
                             animate opacity { duration: Motion.base; easing: Motion.ease; }
                             Path {
@@ -1411,9 +1490,9 @@ export component SettingsPage inherits Rectangle {
                     }
                     if !root.searching && SettingsState.category == 7 && UpdateState.notes != "": Rectangle {
                         border-radius: 10px;
-                        background: #ffffff08;
+                        background: Theme.text.with-alpha(0.031);
                         border-width: 1px;
-                        border-color: #ffffff0d;
+                        border-color: Theme.text.with-alpha(0.051);
                         height: notes.preferred-height;
                         notes := VerticalLayout {
                             padding: 16px;
@@ -1449,6 +1528,20 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Gelişmiş (8) ---
+                    if SettingsState.shown("transfer-settings", 8): Row {
+                        sid: "transfer-settings";
+                        eyebrow: root.eyebrow(8);
+                        label: "Ayarları taşı";
+                        hint: "Görünüm, hareket, ses, gizlilik, oyun modu, önbellek ve tepsi tercihlerini JSON dosyasına kaydet veya yükle. Yüklerken dosyada olmayan tercihler varsayılana döner; otomatik güncelleme ayarı değişmez.";
+                        PillButton {
+                            text: "Dışa aktar";
+                            clicked => { SettingsState.transfer-settings(true); }
+                        }
+                        PillButton {
+                            text: "İçe aktar";
+                            clicked => { SettingsState.transfer-settings(false); }
+                        }
+                    }
                     if SettingsState.shown("render", 8): Row {
                         sid: "render";
                         eyebrow: root.eyebrow(8);
@@ -1599,6 +1692,39 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Sözler (11) ---
+                    if SettingsState.shown("lyric-highlight", 11): Row {
+                        sid: "lyric-highlight";
+                        eyebrow: root.eyebrow(11);
+                        label: "Senkron vurgu animasyonu";
+                        hint: "Çalan satırın vurgusu yumuşak değişir.";
+                        Toggle {
+                            label: "Senkron vurgu animasyonu";
+                            on: SettingsState.lyric-highlight;
+                            toggled(v) => { SettingsState.lyric-highlight = v; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("lyric-size", 11): Row {
+                        sid: "lyric-size";
+                        eyebrow: root.eyebrow(11);
+                        label: "Sözlerin yazı boyutu";
+                        hint: "Panel ve tam ekran sözlerinin yazı boyutu.";
+                        for item[i] in ["Küçük", "Orta", "Büyük"]: Chip {
+                            text: item;
+                            selected: SettingsState.lyric-size == i;
+                            clicked => { SettingsState.lyric-size = i; SettingsState.display-changed(); }
+                        }
+                    }
+                    if SettingsState.shown("lyrics-default", 11): Row {
+                        sid: "lyrics-default";
+                        eyebrow: root.eyebrow(11);
+                        label: "Sözler varsayılan açık";
+                        hint: "Şimdi Çalıyor açıldığında sözler sütununu göster.";
+                        Toggle {
+                            label: "Sözler varsayılan açık";
+                            on: SettingsState.lyrics-default;
+                            toggled(v) => { SettingsState.lyrics-default = v; SettingsState.display-changed(); }
+                        }
+                    }
                     if SettingsState.shown("chords-panel", 11): Row {
                         sid: "chords-panel";
                         eyebrow: root.eyebrow(11);

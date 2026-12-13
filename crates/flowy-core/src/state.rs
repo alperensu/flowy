@@ -79,6 +79,10 @@ pub enum AppCommand {
     SetEqPreamp(f32),
     /// Trim silence at the start and the end of tracks (default off). Persisted.
     SetSkipSilence(bool),
+    /// The persisted audio settings were replaced behind the core's back (settings import):
+    /// read them again, apply them to the engine and tell the UI.
+    ReloadAudioSettings,
+    SetOutputDevice(Option<String>),
     /// Asks for a `CoreEvent::AudioSettings` with the current values (send once at startup).
     RequestAudioSettings,
     /// Sets the shuffle mode (off, shuffle, smart shuffle). Smart shuffle works in any queue

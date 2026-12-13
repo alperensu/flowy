@@ -111,7 +111,7 @@ component DownloadRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: root.item.kind == "track" ? 6px : Theme.r-cover-s;
             clip: true;
-            background: #ffffff0d;
+            background: Theme.text.with-alpha(0.051);
             Image {
                 source: root.item.art;
                 width: 100%;
@@ -169,7 +169,7 @@ component DownloadRow inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 y: (parent.height - self.height) / 2;
-                colorize: #e89a8c;
+                colorize: Theme.danger;
             }
         }
         IconButton {

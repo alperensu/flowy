@@ -135,6 +135,10 @@ const PICK_BASE: i32 = 200;
 
 #[derive(Clone)]
 enum MenuCtx {
+    PlaylistExport {
+        title: String,
+        tracks: Vec<Track>,
+    },
     Track {
         track: Track,
         list: String,
@@ -1331,7 +1335,13 @@ impl PagesCtl {
                     self.load_detail(route.0, &route.1);
                 }
             }
-            Page::NowPlaying => self.request_now_art(),
+            Page::NowPlaying => {
+                if !same {
+                    ui.global::<NowState>()
+                        .set_lyrics_visible(ui.global::<SettingsState>().get_lyrics_default());
+                }
+                self.request_now_art();
+            }
             Page::Settings => {
                 self.refresh_cache_size();
                 self.refresh_dl_settings();
@@ -3382,6 +3392,66 @@ impl PagesCtl {
         );
     }
 
+    fn playlist_export_menu(&mut self, x: f32, y: f32) {
+        if self.route.0 != Page::Playlist {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let detail = ui.global::<DetailState>();
+        if detail.get_status() != 1 {
+            return;
+        }
+        let Some(tracks) = self.lists.get("detail").cloned() else {
+            return;
+        };
+        let title = detail.get_title().to_string();
+        let entries = ["M3U8 olarak dışa aktar", "JSON olarak dışa aktar"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| MenuEntry {
+                label: label.into(),
+                action: i as i32,
+                icon: "download".into(),
+                group: 0,
+                enabled: true,
+                danger: false,
+                ..Default::default()
+            })
+            .collect();
+        self.open_menu(
+            MenuCtx::PlaylistExport { title, tracks },
+            "Çalma listesi".into(),
+            entries,
+            x,
+            y,
+        );
+    }
+
+    fn export_playlist(title: String, tracks: Vec<Track>, format: crate::transfer::PlaylistFormat) {
+        crate::transfer::select_file(
+            true,
+            format.extension(),
+            "Flowy - Çalma listesi",
+            move |path| {
+                let result = path.and_then(|path| {
+                    path.map(|p| crate::transfer::export_playlist(&p, &title, &tracks, format))
+                        .transpose()
+                });
+                match result {
+                    Ok(Some(0)) => toast("Çalma listesi dışa aktarıldı"),
+                    Ok(Some(skipped)) => toast_owned(format!(
+                        "Çalma listesi dışa aktarıldı; bağlantısı olmayan {skipped} şarkı atlandı"
+                    )),
+                    Ok(None) => {}
+                    Err(e) => {
+                        warn(format!("liste dışa aktarımı: {e:#}"));
+                        toast("Çalma listesi dışa aktarılamadı");
+                    }
+                }
+            },
+        );
+    }
+
     fn menu_activate(&mut self, action: i32) {
         let Some(ctx) = self.menu.clone() else { return };
         let (x, y) = self
@@ -3448,6 +3518,11 @@ impl PagesCtl {
                 }
             }
             MenuCtx::Card(card, subs) => self.card_action(card, *subs, action, x, y),
+            MenuCtx::PlaylistExport { title, tracks } => match action {
+                0 => Self::export_playlist(title, tracks, crate::transfer::PlaylistFormat::M3u8),
+                1 => Self::export_playlist(title, tracks, crate::transfer::PlaylistFormat::Json),
+                _ => {}
+            },
             MenuCtx::Download { target, tracks } => self.dl_menu_action(target, tracks, action),
         }
     }
@@ -4331,6 +4406,88 @@ impl PagesCtl {
 
     // --- Ayarlar ---
 
+    fn transfer_settings(&self, export: bool) {
+        let tx = self.store_tx.clone();
+        crate::transfer::select_file(export, "json", "Flowy - Ayarlar", move |choice| {
+            let path = match choice {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(e) => {
+                    warn(e);
+                    toast("Dosya seçici açılamadı");
+                    return;
+                }
+            };
+            let _ = tx.send(Box::new(move |st| {
+                let result = if export {
+                    crate::transfer::export_settings(&path, st)
+                } else {
+                    crate::transfer::import_settings(&path, st)
+                };
+                if let Err(e) = result {
+                    let message = format!("ayar dosyası: {e:#}");
+                    warn(if export {
+                        message
+                    } else {
+                        crate::transfer::sanitize_log_message(&message)
+                    });
+                    toast(if export {
+                        "Ayarlar dışa aktarılamadı"
+                    } else {
+                        "Ayarlar içe aktarılamadı. Dosyayı kontrol et."
+                    });
+                } else if export {
+                    toast("Ayarlar dışa aktarıldı");
+                } else {
+                    let prefs = load_ui_prefs(st);
+                    let crossfade = st.get(CROSSFADE_KEY).unwrap_or(0);
+                    let normalize = st.get(NORMALIZE_KEY).unwrap_or(false);
+                    let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
+                    let hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
+                    let flowy_bar = crate::titlebar::uses_flowy_bar(
+                        st.get::<String>(keys::TITLEBAR).as_deref(),
+                    );
+                    post_pages(move |p| {
+                        let Some(ui) = p.ui() else { return };
+                        apply_ui_prefs(&ui, &prefs);
+                        p.art.set_limit(prefs.perf.image_cache.ui_bytes());
+                        with_shell(|sh| {
+                            sh.set_image_disk_limit(prefs.perf.image_cache.disk_bytes());
+                            sh.set_prefs(shell_prefs(
+                                &prefs,
+                                ui.global::<Settings>().get_light_mode(),
+                            ));
+                        });
+                        p.set_backdrop_live(&ui, prefs.perf.backdrop);
+                        p.set_titlebar_live(&ui, i32::from(!flowy_bar));
+                        let s = ui.global::<SettingsState>();
+                        s.set_crossfade(crossfade as f32 / 1000.0);
+                        s.set_crossfade_text(crossfade_label(crossfade).into());
+                        s.set_normalize(normalize);
+                        p.send(AppCommand::SetCrossfadeMs(crossfade));
+                        p.send(AppCommand::SetNormalize(normalize));
+                        p.send(AppCommand::SetPreload(
+                            prefs.perf.effective_preload_mode(crate::game::engaged()),
+                        ));
+                        p.publish_chords();
+                        p.request_chords();
+                        // Ses (ekolayzer, sessizliği atla, uyku solması) çekirdekte durur; ana
+                        // sayfa, gizlilik ve oyun modu anahtarları kullanıldıkça depodan
+                        // okunur, sayfa değerleri de şimdi tazelenir.
+                        p.send(AppCommand::ReloadAudioSettings);
+                        // Tepsi, genel kısayollar ve önbellek sınırı açılışta okunduğu için
+                        // içe aktarmada ayrıca uygulanır (medya denetimleri yeniden başlatınca).
+                        crate::window::set_close_to_tray(close_to_tray);
+                        crate::window::set_global_hotkeys(hotkeys);
+                        p.send(AppCommand::EnforceCacheLimit);
+                        p.load_settings();
+                        toast("Ayarlar içe aktarıldı");
+                    });
+                }
+            }));
+        });
+    }
+
     fn load_settings(&self) {
         self.refresh_cache_size();
         self.store(move |st| {
@@ -4769,6 +4926,8 @@ fn wire(ui: &AppWindow) {
             }
         })
     });
+    ui.global::<DetailState>()
+        .on_export_menu(|x, y| with_pages(|p| p.playlist_export_menu(x, y)));
     pg.on_card_menu(|card, x, y| with_pages(|p| p.card_menu(card, x, y)));
 
     let h = ui.global::<HomeState>();
@@ -5157,6 +5316,18 @@ fn wire(ui: &AppWindow) {
         .collect();
     st.set_preset_memory(std::rc::Rc::new(slint::VecModel::from(hints)).into());
     st.on_set_preset(|i| with_pages(|p| p.apply_preset(Preset::from_index(i))));
+    st.on_transfer_settings(|export| with_pages(|p| p.transfer_settings(export)));
+    st.on_display_changed(|| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let prefs = crate::display_prefs::DisplayPrefs::from_ui(&ui);
+                let visible = ui.global::<NowState>().get_lyrics_visible();
+                prefs.apply(&ui);
+                ui.global::<NowState>().set_lyrics_visible(visible);
+                p.persist(crate::display_prefs::KEY, prefs);
+            }
+        })
+    });
     st.on_set_motion_level(|i| with_pages(|p| p.set_motion_level(i.clamp(0, 3) as u8)));
     st.on_set_motion_system(|on| {
         with_pages(|p| {

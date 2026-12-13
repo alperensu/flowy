@@ -17,7 +17,7 @@ component MenuItemRow inherits Rectangle {
     // Alt menüde üstte arama kutusu var: Tab/ok döngüsüne -1 (kutu) katılır.
     in property <bool> searchable: false;
     property <bool> enabled: root.entry.enabled;
-    property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? #ff8a80 : Theme.text;
+    property <color> fg: !root.enabled ? Theme.text-3 : root.entry.danger ? Theme.danger : Theme.text;
     callback clicked;
     callback hovered;
     // Sağ ok: alt menüyü açıp ilk girişine geçer. Sol ok (alt menüde): ana menüye döner.
@@ -27,7 +27,7 @@ component MenuItemRow inherits Rectangle {
     callback focused;
     height: 34px;
     border-radius: 8px;
-    background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? #ff5a5024 : Theme.pressed) : transparent;
+    background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.entry.label + (root.entry.shortcut != "" ? ", kısayol " + root.entry.shortcut : "") + (root.entry.submenu ? ", alt menü" : "");
@@ -195,7 +195,7 @@ component MenuPanel inherits Rectangle {
     callback close-sub-key();
 
     border-radius: 12px;
-    background: #202127f5;
+    background: Theme.popup;
     border-width: 1px;
     border-color: Theme.glass-border;
     drop-shadow-blur: 24px;
@@ -286,7 +286,7 @@ component MenuPanel inherits Rectangle {
                         x: 8px;
                         width: parent.width - 16px;
                         height: 1px;
-                        background: #ffffff14;
+                        background: Theme.text.with-alpha(0.078);
                     }
                 }
                 MenuItemRow {
@@ -444,7 +444,7 @@ export component Dialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             border-radius: Theme.r-panel;
-            background: #1c1d23fa;
+            background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
             drop-shadow-blur: 32px;
@@ -571,7 +571,7 @@ export component FeedbackDialog inherits Rectangle {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             border-radius: Theme.r-panel;
-            background: #1c1d23fa;
+            background: Theme.surface;
             border-width: 1px;
             border-color: Theme.glass-border;
             drop-shadow-blur: 32px;

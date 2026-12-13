@@ -1,0 +1,84 @@
+import { Theme } from "../theme.slint";
+import { IconButton, PlayButton } from "../components/buttons.slint";
+import { Slider } from "../components/slider.slint";
+
+export component MiniPlayer inherits Window {
+    title: "Flowy · Mini oynatıcı";
+    width: 320px;
+    height: 126px;
+    // İlk gösterimden itibaren üstte (winit çağrısı pencere kurulmadan önce işe yaramıyordu).
+    always-on-top: true;
+    background: Theme.bg;
+    default-font-family: Theme.font-text;
+    in property <string> track-title: "Şu an bir şey çalmıyor";
+    in property <string> artist;
+    in property <image> cover;
+    in property <bool> has-track;
+    in property <bool> is-playing;
+    in property <bool> seekable;
+    in property <float> progress;
+    callback previous();
+    callback toggle-play();
+    callback next();
+    callback seek(float);
+    callback open-main();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: Theme.r-cover-s;
+                clip: true;
+                background: Theme.hover;
+                Image {
+                    source: @image-url("../icons/music.svg");
+                    width: 20px;
+                    height: 20px;
+                    colorize: Theme.text-2;
+                }
+                Image { source: root.cover; width: 100%; height: 100%; image-fit: ImageFit.cover; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text { text: root.track-title; font-size: Theme.fs-15; color: Theme.text; overflow: elide; }
+                Text { text: root.artist; font-size: Theme.fs-12; color: Theme.text-2; overflow: elide; }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            IconButton {
+                icon: @image-url("../icons/skip-back-fill.svg");
+                label: "Önceki";
+                enabled: root.has-track;
+                clicked => { root.previous(); }
+            }
+            PlayButton {
+                playing: root.is-playing;
+                enabled: root.has-track;
+                clicked => { root.toggle-play(); }
+            }
+            IconButton {
+                icon: @image-url("../icons/skip-forward-fill.svg");
+                label: "Sonraki";
+                enabled: root.has-track;
+                clicked => { root.next(); }
+            }
+            IconButton {
+                icon: @image-url("../icons/house.svg");
+                label: "Flowy'yi aç";
+                clicked => { root.open-main(); }
+            }
+        }
+        Slider {
+            label: "Şarkı konumu";
+            value: root.progress;
+            enabled: root.seekable;
+            released(v) => { root.seek(v); }
+        }
+    }
+}
