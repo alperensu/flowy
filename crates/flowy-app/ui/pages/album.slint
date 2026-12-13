@@ -1,17 +1,47 @@
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState } from "../state.slint";
-import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip } from "../components/page_parts.slint";
+import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { LikedTile } from "../components/cards.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
-    // Eylem düğmeleri yalnız simge: kapak yanındaki kalan genişlik tam etiketlere yetmiyorsa.
-    in property <bool> tight: root.compact;
     property <length> art: root.compact ? 140px : 192px;
-    height: root.art + 2 * Theme.sp-24;
+    // Eylem düğmelerine ayrılan genişlik (kapağın yanındaki sütun).
+    property <length> avail: max(0px, root.width - root.art - Theme.sp-24);
+    property <length> gap: Theme.sp-8;
+    // Öğe genişliğini mevcut genişliğe kıs (dar pencerede taşmasın; metin kırpılır).
+    pure function fit(w: length) -> length {
+        return root.avail > 0px ? min(w, root.avail) : w;
+    }
+    // Etiketli düğmelerin ölçülen doğal genişlikleri (gizli olan 0).
+    property <length> w-play: max(play.natural, 112px);
+    property <length> w-shuf: Flow.labelled(probe-shuffle.preferred-width);
+    property <length> w-dl: DetailState.dl-visible ? (DetailState.dl-label == "" ? 36px : Flow.labelled(probe-dl.preferred-width)) : 0px;
+    property <length> w-radio: DetailState.can-radio ? Flow.labelled(probe-radio.preferred-width) : 0px;
+    property <length> w-pin: DetailState.can-pin ? 36px : 0px;
+    property <length> w-more: DetailState.local ? 36px : 0px;
+    property <int> shown: 2 + (DetailState.dl-visible ? 1 : 0) + (DetailState.can-radio ? 1 : 0) + (DetailState.can-pin ? 1 : 0) + (DetailState.local ? 1 : 0);
+    // Yalnız simge: etiketli düğmeler tek satıra gerçekten sığmıyorsa (sabit eşik yok).
+    property <bool> tight: max(root.w-play, 124px) + root.w-shuf + root.w-dl + root.w-radio + root.w-pin + root.w-more + (root.shown - 1) * root.gap > root.avail;
+    // Sığmayan düğme alt satıra iner (ölçülen genişliklerle akış).
+    property <FlowPos> p1: Flow.place(0px, 0, play.width, root.avail, root.gap);
+    property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, shuf.width, root.avail, root.gap);
+    property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, dl.width, root.avail, root.gap);
+    property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, radio.width, root.avail, root.gap);
+    property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, pin.width, root.avail, root.gap);
+    property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, more.width, root.avail, root.gap);
+    property <length> row-h: 36px;
+    property <length> actions-h: (root.p6.row + 1) * root.row-h + root.p6.row * root.gap;
+    // Eylem satırı sarılırsa başlık da onunla büyür.
+    height: 2 * Theme.sp-24 + max(root.art, info.preferred-height);
+
+    // Genişlik ölçümü için gizli metinler (düğmelerle aynı yazı tipi).
+    probe-shuffle := Text { text: "Karıştır"; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-dl := Text { text: DetailState.dl-label; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
+    probe-radio := Text { text: "Sanatçı radyosu"; font-size: Theme.fs-13; font-weight: 600; visible: false; accessible-role: none; }
 
     HorizontalLayout {
         padding-top: Theme.sp-24;
@@ -49,7 +79,7 @@ export component DetailHeader inherits Rectangle {
             }
         }
 
-        VerticalLayout {
+        info := VerticalLayout {
             alignment: end;
             spacing: 2px;
             Text {
@@ -99,29 +129,37 @@ export component DetailHeader inherits Rectangle {
                 overflow: elide;
             }
             Rectangle { height: Theme.sp-12; }
-            HorizontalLayout {
-                spacing: Theme.sp-8;
-                alignment: start;
-                ActionButton {
+            Rectangle {
+                height: root.actions-h;
+                play := ActionButton {
                     // Sayfanın kaynağı çalıyorsa düğme duraklat/devam eder (baştan başlatmaz).
                     property <bool> pausable: DetailState.source-active && AppState.now.playing;
+                    x: root.p1.x;
+                    y: root.p1.row * (root.row-h + root.gap);
+                    width: root.fit(root.w-play);
                     icon: self.pausable ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
                     text: self.pausable ? "Duraklat" : DetailState.source-active ? "Devam et" : "Çal";
                     primary: true;
-                    // Metin değişince yandaki düğmeler kaymasın (dar sayfada yer açmak için daha kısa).
-                    min-width: root.tight ? 96px : 124px;
                     // Liste boşalsa da çalan kaynak duraklatılıp sürdürülebilir.
                     enabled: DetailState.tracks.length > 0 || DetailState.source-active;
                     clicked => { DetailState.play-all(); }
                 }
-                ActionButton {
+                shuf := ActionButton {
+                    x: root.p2.x;
+                    y: root.p2.row * (root.row-h + root.gap);
+                    width: root.fit(self.natural);
                     icon: @image-url("../icons/shuffle.svg");
                     text: root.tight ? "" : "Karıştır";
                     accessible-label: "Karıştırarak çal";
                     enabled: DetailState.tracks.length > 1;
                     clicked => { DetailState.shuffle-all(); }
                 }
-                if DetailState.dl-visible: ActionButton {
+                dl := ActionButton {
+                    visible: DetailState.dl-visible;
+                    x: root.p3.x;
+                    y: root.p3.row * (root.row-h + root.gap);
+                    width: DetailState.dl-visible ? root.fit(self.natural) : 0px;
+                    enabled: DetailState.dl-visible;
                     icon: DetailState.dl-state == 2 ? @image-url("../icons/circle-check.svg")
                         : DetailState.dl-state == 3 ? @image-url("../icons/pause.svg")
                         : DetailState.dl-state == 4 ? @image-url("../icons/circle-alert.svg")
@@ -129,32 +167,44 @@ export component DetailHeader inherits Rectangle {
                     // İniyorsa simge yerine ilerleme halkası.
                     ring: DetailState.dl-state == 1 ? DetailState.dl-progress : -1;
                     text: root.tight && (DetailState.dl-state == 0 || DetailState.dl-state == 2) ? "" : DetailState.dl-label;
-                    accessible-label: DetailState.dl-label;
+                    accessible-label: DetailState.dl-visible ? (DetailState.dl-label) : "";
                     active: DetailState.dl-state == 2;
-                    // Metin değişince yandaki düğmeler kaymasın.
-                    min-width: root.tight ? 0px : 148px;
                     clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
-                if DetailState.can-radio: ActionButton {
+                radio := ActionButton {
+                    visible: DetailState.can-radio;
+                    x: root.p4.x;
+                    y: root.p4.row * (root.row-h + root.gap);
+                    width: DetailState.can-radio ? root.fit(self.natural) : 0px;
+                    enabled: DetailState.can-radio;
                     icon: @image-url("../icons/radio.svg");
                     text: root.tight ? "" : "Sanatçı radyosu";
-                    accessible-label: "Sanatçı radyosu";
+                    accessible-label: DetailState.can-radio ? ("Sanatçı radyosu") : "";
                     clicked => { DetailState.radio(); }
                 }
-                if DetailState.can-pin: ActionButton {
+                pin := ActionButton {
+                    visible: DetailState.can-pin;
+                    x: root.p5.x;
+                    y: root.p5.row * (root.row-h + root.gap);
+                    width: DetailState.can-pin ? root.fit(self.natural) : 0px;
+                    enabled: DetailState.can-pin;
                     icon: DetailState.pinned ? @image-url("../icons/pin-off.svg") : @image-url("../icons/pin.svg");
                     text: "";
                     active: DetailState.pinned;
-                    accessible-label: DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle";
+                    accessible-label: DetailState.can-pin ? (DetailState.pinned ? "Sabitlemeyi kaldır" : "Kenar çubuğuna sabitle") : "";
                     clicked => { DetailState.toggle-pin(); }
                 }
                 // Diğer: sabitle, yeniden adlandır, klasöre taşı, sil (kütüphane kartı menüsü).
-                // Yeniden adlandırma ayrıca başlığa çift tıkla; ayrı kalem/çöp düğmeleri dar
-                // sayfada satırı taşırdığı için bu menüde toplandı.
-                if DetailState.local: ActionButton {
+                // Yeniden adlandırma ayrıca başlığa çift tıkla.
+                more := ActionButton {
+                    visible: DetailState.local;
+                    x: root.p6.x;
+                    y: root.p6.row * (root.row-h + root.gap);
+                    width: DetailState.local ? root.fit(self.natural) : 0px;
+                    enabled: DetailState.local;
                     icon: @image-url("../icons/ellipsis.svg");
                     text: "";
-                    accessible-label: "Diğer seçenekler";
+                    accessible-label: DetailState.local ? "Diğer seçenekler" : "";
                     clicked => {
                         MenuState.keyboard = self.via-key;
                         DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
@@ -165,43 +215,102 @@ export component DetailHeader inherits Rectangle {
     }
 }
 
-component LocalPlaylistActions inherits VerticalLayout {
-    spacing: Theme.sp-8;
-    padding-bottom: Theme.sp-8;
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: Theme.sp-8;
-        Text {
-            text: "Sırala";
-            font-size: Theme.fs-12;
-            color: Theme.text-2;
-            vertical-alignment: center;
-        }
-        for field[i] in ["Eklenme tarihi", "Ad", "Sanatçı", "Albüm", "Süre"]: Chip {
-            text: field;
-            selected: DetailState.sort-field == i;
-            clicked => { DetailState.change-sort(i, DetailState.sort-descending); }
-        }
-        Chip {
-            text: DetailState.sort-descending ? "↓ Azalan" : "↑ Artan";
-            clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
-        }
+component LocalPlaylistActions inherits Rectangle {
+    property <length> gap: Theme.sp-8;
+    property <length> avail: root.width;
+    property <length> row-h: 32px;
+    pure function fit(w: length) -> length {
+        return root.avail > 0px ? min(w, root.avail) : w;
     }
+    property <length> w-count: DetailState.selected-count > 0 ? root.fit(count.preferred-width) : 0px;
+    // Çipler tek satırda akar; yalnız genişlik gerçekten yetmezse alt satıra iner.
+    property <FlowPos> p0: Flow.place(0px, 0, root.fit(lbl.preferred-width), root.avail, root.gap);
+    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, c1.width, root.avail, root.gap);
+    property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, c2.width, root.avail, root.gap);
+    property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, c3.width, root.avail, root.gap);
+    property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, c4.width, root.avail, root.gap);
+    property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, c5.width, root.avail, root.gap);
+    property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, dir.width, root.avail, root.gap);
+    property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, dup.width, root.avail, root.gap);
+    property <FlowPos> p8: Flow.place(root.p7.end, root.p7.row, root.w-count, root.avail, root.gap);
+    height: (root.p8.row + 1) * root.row-h + root.p8.row * root.gap + Theme.sp-8;
 
-    HorizontalLayout {
-        alignment: start;
-        spacing: Theme.sp-12;
-        Chip {
-            text: "Yinelenenleri bul";
-            clicked => { DetailState.find-duplicates(); }
-        }
-        if DetailState.selected-count > 0: Text {
-            text: DetailState.selected-count + " şarkı seçili";
-            font-size: Theme.fs-12;
-            color: Theme.text-2;
-            vertical-alignment: center;
-        }
+    lbl := Text {
+        x: root.p0.x;
+        y: root.p0.row * (root.row-h + root.gap);
+        width: root.fit(self.preferred-width);
+        overflow: elide;
+        height: root.row-h;
+        text: "Sırala";
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+    c1 := Chip {
+        x: root.p1.x;
+        y: root.p1.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Eklenme tarihi";
+        selected: DetailState.sort-field == 0;
+        clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
+    }
+    c2 := Chip {
+        x: root.p2.x;
+        y: root.p2.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Ad";
+        selected: DetailState.sort-field == 1;
+        clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
+    }
+    c3 := Chip {
+        x: root.p3.x;
+        y: root.p3.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Sanatçı";
+        selected: DetailState.sort-field == 2;
+        clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
+    }
+    c4 := Chip {
+        x: root.p4.x;
+        y: root.p4.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Albüm";
+        selected: DetailState.sort-field == 3;
+        clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
+    }
+    c5 := Chip {
+        x: root.p5.x;
+        y: root.p5.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Süre";
+        selected: DetailState.sort-field == 4;
+        clicked => { DetailState.change-sort(4, DetailState.sort-descending); }
+    }
+    dir := Chip {
+        x: root.p6.x;
+        y: root.p6.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: DetailState.sort-descending ? "↓ Azalan" : "↑ Artan";
+        clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
+    }
+    dup := Chip {
+        x: root.p7.x;
+        y: root.p7.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: "Yinelenenleri bul";
+        clicked => { DetailState.find-duplicates(); }
+    }
+    count := Text {
+        visible: DetailState.selected-count > 0;
+        x: root.p8.x;
+        y: root.p8.row * (root.row-h + root.gap);
+        width: root.w-count;
+        overflow: elide;
+        height: root.row-h;
+        text: DetailState.selected-count + " şarkı seçili";
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        vertical-alignment: center;
     }
 }
 
@@ -231,7 +340,6 @@ export component TrackListPage inherits Rectangle {
         padding-top: Theme.sp-16;
         DetailHeader {
             compact: root.compact;
-            tight: root.compact || root.width < 1000px;
         }
         if DetailState.local: LocalPlaylistActions {}
         EmptyState {
@@ -256,7 +364,6 @@ export component TrackListPage inherits Rectangle {
             padding-right: Theme.sp-16;
             if i == 0: DetailHeader {
                 compact: root.compact;
-                tight: root.compact || root.width < 1000px;
             }
             if i == 0 && DetailState.local: LocalPlaylistActions {}
             if i == 0: TableHeader {

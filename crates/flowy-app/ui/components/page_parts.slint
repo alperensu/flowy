@@ -39,6 +39,33 @@ export component SectionTitle inherits Text {
     overflow: elide;
 }
 
+// Satır sarmalı dizilim (Slint'te flex-wrap yok): her öğenin ölçülen genişliği sırayla yerleştirilir;
+// öğe yalnız kalan genişliğe sığmazsa alt satıra iner. Genişliği 0 olan öğe gizli sayılır.
+export struct FlowPos {
+    x: length,
+    row: int,
+    end: length,
+}
+
+export global Flow {
+    pure public function place(prev-end: length, prev-row: int, w: length, avail: length, gap: length) -> FlowPos {
+        if (w <= 0px) {
+            return { x: prev-end, row: prev-row, end: prev-end };
+        }
+        if (prev-end > 0px && prev-end + gap + w > avail) {
+            return { x: 0px, row: prev-row + 1, end: w };
+        }
+        if (prev-end > 0px) {
+            return { x: prev-end + gap, row: prev-row, end: prev-end + gap + w };
+        }
+        return { x: 0px, row: prev-row, end: w };
+    }
+    // Etiketli düğmenin doğal genişliği (ActionButton: 16 + simge 18 + 8 + metin + 16).
+    pure public function labelled(text-w: length) -> length {
+        return 2 * Theme.sp-16 + 18px + Theme.sp-8 + text-w;
+    }
+}
+
 // Simgeli metin düğmesi (sayfa eylemleri). `primary`: açık dolgu (Çal).
 export component ActionButton inherits Rectangle {
     in property <image> icon;
@@ -52,6 +79,8 @@ export component ActionButton inherits Rectangle {
     out property <bool> via-key: false;
     callback clicked;
 
+    // İçeriğin doğal genişliği (iç boşluk dahil); satır dizilimi bunu ölçer.
+    out property <length> natural: row.preferred-width;
     height: 36px;
     min-width: row.preferred-width;
     border-radius: 18px;
@@ -95,6 +124,7 @@ export component ActionButton inherits Rectangle {
             font-weight: 600;
             color: root.primary ? Theme.bg : Theme.text;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -123,6 +153,7 @@ export component Chip inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
+    out property <length> natural: label.preferred-width + 28px;
     height: 32px;
     min-width: label.preferred-width + 28px;
     border-radius: 16px;
@@ -137,6 +168,7 @@ export component Chip inherits Rectangle {
         text: root.text;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
         font-size: Theme.fs-13;
         font-weight: root.selected ? 600 : 400;
         color: root.selected ? Theme.bg : Theme.text;
