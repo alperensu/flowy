@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark-tr.svg">
-  <img alt="Flowy: Windows için reklamsız müzik. Hesap yok, telemetri yok." src="assets/readme/banner-light-tr.svg" width="100%">
+  <img alt="Flowy: Windows için reklamsız müzik. Hesap gerekmez." src="assets/readme/banner-light-tr.svg" width="100%">
 </picture>
 
 [English](README.md) · **Türkçe** · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [Português (BR)](docs/i18n/README.pt-BR.md) · [Français](docs/i18n/README.fr.md) · [Русский](docs/i18n/README.ru.md) · [日本語](docs/i18n/README.ja.md)
@@ -33,7 +33,7 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi bilgisayarınızda tutar.
 ## Neden Flowy
 
 - **Reklam yok, hesap yok.** Flowy müzik kataloğunu YouTube Music'ten alır ve yerel bir pencerede çalar. Kaydolacak ya da ödeyecek bir şey yok. Giriş yapmak isteğe bağlıdır; örneğin YouTube Music'teki beğendiklerinizi ve çalma listelerinizi taşımak için.
-- **Verileriniz sizde kalır.** Geçmişiniz, kütüphaneniz ve ayarlarınız yerel bir veritabanındadır. Analiz ve telemetri yok; isteğe bağlı tek dinlenme sayacı [Gizlilik](#gizlilik) bölümünde anlatılıyor.
+- **Verileriniz sizde kalır.** Geçmişiniz, kütüphaneniz ve ayarlarınız yerel bir veritabanındadır. Analiz ya da izleme yok. Müzik istekleri dışında bilgisayarınızdan çıkan her şey isteğe bağlıdır: anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır ([Gizlilik](#gizlilik)).
 - **Gerçek bir masaüstü uygulaması.** Rust ve [Slint](https://slint.dev); içinde tarayıcı motoru yok. Oyun çalışırken müziği sürdüren bir oyun modu, performans ön ayarları ve OpenGL'in açılmadığı bilgisayarlar için yazılımla çizim yedeği var.
 - **Dinlemek için yapıldı.** 10 bantlı ekolayzır, şarkılar arası geçiş, eşzamanlı sözler, yerelde akor tanıma, akıllı karıştırma, çevrimdışı indirme ve hızlı arama paleti hazır gelir.
 
@@ -193,7 +193,7 @@ Uygulamada **F1** ya da **Ctrl+/** ile bu liste açılır.
 
 ## Gizlilik
 
-- Verileriniz için Flowy'nin kendi sunucusu yok; hesap, analiz ya da telemetri yok.
+- Verileriniz için Flowy'nin kendi sunucusu yok, hesap gerekmez. Analiz ya da izleme yok: müzik istekleri dışında bilgisayarınızdan çıkan her şey isteğe bağlıdır, anonim bir dinlenme sayacı ve çökme raporları; ikisi de siz evet demeden kapalıdır.
 - Dinleme geçmişi, kütüphane ve ayarlar yalnız bilgisayarınızda tutulur: veritabanı `%APPDATA%\Flowy`, önbellekler `%LOCALAPPDATA%\Flowy` altında.
 - Dinleme geçmişini Ayarlar > Gizlilik bölümünden silebilirsiniz; uygulamayı kaldırmak veri klasörlerine dokunmaz.
 

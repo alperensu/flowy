@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/banner-dark.svg">
-  <img alt="Flowy: ad-free music for Windows. No account, no telemetry." src="assets/readme/banner-light.svg" width="100%">
+  <img alt="Flowy: ad-free music for Windows. No account needed." src="assets/readme/banner-light.svg" width="100%">
 </picture>
 
 **English** · [Türkçe](README.tr.md) · [Español](docs/i18n/README.es.md) · [Deutsch](docs/i18n/README.de.md) · [Português (BR)](docs/i18n/README.pt-BR.md) · [Français](docs/i18n/README.fr.md) · [Русский](docs/i18n/README.ru.md) · [日本語](docs/i18n/README.ja.md)
@@ -33,7 +33,7 @@ Open source, written in Rust, and it keeps everything on your own computer.
 ## Why Flowy
 
 - **No ads, no account.** Flowy takes its catalogue from YouTube Music and plays it in a native window. There is nothing to sign up for and nothing to pay for. Signing in is optional, for example to bring your YouTube Music liked songs and playlists across.
-- **Your data stays with you.** Your history, library and settings live in a local database. There is no analytics and no telemetry, and the one opt-in play counter is described in [Privacy](#privacy).
+- **Your data stays with you.** Your history, library and settings live in a local database. No analytics or tracking. The only things that ever leave your computer besides the music requests are opt-in: an anonymous play counter and crash reports, both off until you say yes (details in [Privacy](#privacy)).
 - **A real desktop app.** Rust and [Slint](https://slint.dev), with no browser engine inside. It has a game mode that keeps the music playing while a game runs, performance presets, and a software-rendering fallback for machines where OpenGL cannot start.
 - **Made for listening.** A 10-band equalizer, crossfade, synced lyrics, local chord detection, a smart shuffle, offline downloads and a quick search palette are built in.
 
@@ -193,7 +193,7 @@ Press **F1** or **Ctrl+/** inside the app to see this list.
 
 ## Privacy
 
-- Flowy has no server of its own for your data: no account, no analytics, no telemetry.
+- Flowy has no server of its own for your data and needs no account. No analytics or tracking: the only things that ever leave your computer besides the music requests are opt-in, an anonymous play counter and crash reports, both off until you say yes.
 - Your listening history, library and settings stay on your computer: the database in `%APPDATA%\Flowy`, caches in `%LOCALAPPDATA%\Flowy`.
 - You can delete your listening history in Settings > Privacy, and uninstalling does not touch your data folders.
 
