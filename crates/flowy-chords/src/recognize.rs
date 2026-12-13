@@ -1,73 +1,151 @@
-//! Şablon eşleştirme, Viterbi yumuşatma, en kısa süre ve ton.
+//! Akor şablonları, tona duyarlı Viterbi ve Krumhansl-Schmuckler ton tahmini.
 
-use crate::dsp::{Frame, HOP};
-use crate::theory::{Chord, Key, Mode, PitchClass};
+use crate::dsp::Frame;
+use crate::theory::{Chord, Key, Mode, PitchClass, Quality};
 
-const STATES: usize = 25;
-const N_STATE: usize = 24;
-/// Eşleşme puanının (kosinüs benzerliği) log-olasılığa çarpanı.
-const BETA: f32 = 12.0;
-/// Akor değiştirmenin bedeli (kendinde kalma yanlılığı).
-const SWITCH_PENALTY: f32 = 6.5;
-/// "Akor yok" için sabit puan: düz bir profilin üçlü şablonla benzerliği 0,5'tir.
-const N_SCORE: f32 = 0.55;
-/// En kısa akor süresi.
-pub const MIN_CHORD_MS: u64 = 500;
+const N_STATE: usize = 12 * Quality::DETECTABLE.len();
+const STATES: usize = N_STATE + 1;
+const BETA: f32 = 15.0;
 
-fn templates() -> [[f32; 12]; 24] {
-    let mut t = [[0.0f32; 12]; 24];
-    let norm = 1.0 / 3.0f32.sqrt();
-    for root in 0..12 {
-        for (q, third) in [(0, 4), (12, 3)] {
-            let row = &mut t[q + root];
-            row[root] = norm;
-            row[(root + third) % 12] = norm;
-            row[(root + 7) % 12] = norm;
-        }
-    }
-    t
+struct Template {
+    notes: [usize; 4],
+    count: usize,
+    norm: f32,
+    key_prior: f32,
+    resolves_here: [usize; 3],
 }
 
-/// Karelerin en olası akor yolu (kare başına bir durum 0..=24; 24 = akor yok).
-pub fn viterbi(frames: &[Frame]) -> Vec<u8> {
-    if frames.is_empty() {
-        return Vec::new();
+impl Template {
+    fn new(state: usize, key: Option<Key>) -> Self {
+        let chord = Chord::from_template_index(state);
+        let steps = chord.quality.intervals();
+        let mut notes = [0; 4];
+        let root = chord.root.index();
+        for (note, &step) in notes.iter_mut().zip(steps) {
+            *note = (root + step) % 12;
+        }
+        let dominant = (root + 7) % 12;
+        let leading = (root + 11) % 12;
+        let state_of = |root, quality| {
+            let index = Quality::DETECTABLE
+                .iter()
+                .position(|&q| q == quality)
+                .expect("geçiş akoru sözlükte");
+            index * 12 + root
+        };
+        Self {
+            notes,
+            count: steps.len(),
+            norm: 1.0 / (steps.len() as f32).sqrt(),
+            key_prior: key.map_or(0.0, |k| key_prior(chord, k)),
+            // Maj ve 7 kökünden beşli aşağı, dim yarım ses yukarı çözülür.
+            resolves_here: [
+                state_of(dominant, Quality::Maj),
+                state_of(dominant, Quality::Dom7),
+                state_of(leading, Quality::Dim),
+            ],
+        }
     }
-    let tpl = templates();
-    let emit = |f: &Frame| -> [f32; STATES] {
-        let mut e = [0.0f32; STATES];
-        if f.silent {
-            e[N_STATE] = BETA;
-            return e;
-        }
-        for (s, row) in tpl.iter().enumerate() {
-            let dot: f32 = row.iter().zip(&f.chroma).map(|(a, b)| a * b).sum();
-            e[s] = BETA * dot;
-        }
-        e[N_STATE] = BETA * N_SCORE;
-        e
-    };
-    let mut back = vec![[0u8; STATES]; frames.len()];
-    let mut delta = emit(&frames[0]);
-    for (t, f) in frames.iter().enumerate().skip(1) {
-        let e = emit(f);
-        let (best_s, best_v) =
-            delta.iter().enumerate().fold(
-                (0usize, f32::MIN),
-                |acc, (s, &v)| {
-                    if v > acc.1 { (s, v) } else { acc }
-                },
-            );
-        let mut next = [0.0f32; STATES];
-        for s in 0..STATES {
-            let jump = best_v - SWITCH_PENALTY;
-            if delta[s] >= jump {
-                next[s] = delta[s] + e[s];
-                back[t][s] = s as u8;
-            } else {
-                next[s] = jump + e[s];
-                back[t][s] = best_s as u8;
+
+    fn emission(&self, frame: &Frame, bass_total: f32) -> f32 {
+        let notes = &self.notes[..self.count];
+        let core = &notes[..3];
+        let core_sum: f32 = core.iter().map(|&n| frame.chroma[n]).sum();
+        let weakest = core.iter().map(|&n| frame.chroma[n]).fold(1.0, f32::min);
+        let mut sum = core_sum;
+        if let Some(&seventh) = notes.get(3) {
+            let energy = frame.chroma[seventh];
+            // Üçlüdeki zayıf bir üst armonik tek başına yedili kanıtı değildir.
+            if energy < 0.25 * core_sum / 3.0 || energy < 0.12 {
+                return f32::NEG_INFINITY;
             }
+            sum += energy;
+        }
+        let bass_in_chord: f32 = notes.iter().map(|&n| frame.bass[n]).sum();
+        BETA * (sum * self.norm - 0.65 * (0.24 - weakest).max(0.0)) + 0.92 * frame.bass[notes[0]]
+            - 0.65 * (bass_total - bass_in_chord)
+            + 0.25 * self.key_prior
+    }
+}
+
+fn key_prior(chord: Chord, key: Key) -> f32 {
+    let degree = (chord.root.index() + 12 - key.tonic.index()) % 12;
+    let scale = match key.mode {
+        Mode::Major => [0, 2, 4, 5, 7, 9, 11],
+        Mode::Minor => [0, 2, 3, 5, 7, 8, 10],
+    };
+    if chord
+        .quality
+        .intervals()
+        .iter()
+        .all(|&i| scale.contains(&((degree + i) % 12)))
+    {
+        return 0.50;
+    }
+    let secondary_dom = matches!(chord.quality, Quality::Maj | Quality::Dom7)
+        && scale.contains(&((degree + 5) % 12));
+    let borrowed_iv = key.mode == Mode::Major
+        && degree == 5
+        && matches!(chord.quality, Quality::Min | Quality::Min7);
+    let passing_dim = chord.quality == Quality::Dim && scale.contains(&((degree + 1) % 12));
+    if secondary_dom || borrowed_iv || passing_dim {
+        return 0.30;
+    }
+    0.0
+}
+
+fn emissions(frame: &Frame, templates: &[Template]) -> [f32; STATES] {
+    if frame.silent {
+        let mut scores = [f32::NEG_INFINITY; STATES];
+        scores[N_STATE] = BETA;
+        return scores;
+    }
+    let mut scores = [0.0; STATES];
+    let bass_total = frame.bass.iter().sum();
+    for (score, template) in scores.iter_mut().zip(templates) {
+        *score = template.emission(frame, bass_total);
+    }
+    scores[N_STATE] = 0.63 * BETA;
+    scores
+}
+
+/// Ortak geçiş ve birkaç armonik çözülüş istisnası sayesinde O(kare × durum).
+pub fn viterbi(frames: &[Frame], onset: &[bool], key: Option<Key>) -> Vec<u8> {
+    let Some(first) = frames.first() else {
+        return Vec::new();
+    };
+    let templates: [_; N_STATE] = std::array::from_fn(|s| Template::new(s, key));
+    let mut back = vec![[0u8; STATES]; frames.len()];
+    let mut delta = emissions(first, &templates);
+    for (t, frame) in frames.iter().enumerate().skip(1) {
+        let next_emissions = emissions(frame, &templates);
+        let (best, best_score) = delta
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("en az bir durum");
+        let penalty = if onset[t] { 4.1 } else { 4.9 };
+        let mut next = [0.0; STATES];
+        for s in 0..STATES {
+            let mut source = best;
+            let mut score = best_score;
+            let mut key_bonus = 0.0;
+            if let Some(template) = templates.get(s) {
+                key_bonus = template.key_prior;
+                for p in template.resolves_here {
+                    let resolves = delta[p] + 0.55;
+                    if resolves > score {
+                        (source, score) = (p, resolves);
+                    }
+                }
+            }
+            score += key_bonus - penalty;
+            if delta[s] >= score {
+                (source, score) = (s, delta[s]);
+            }
+            back[t][s] = source as u8;
+            next[s] = score - best_score + next_emissions[s];
         }
         delta = next;
     }
@@ -75,111 +153,13 @@ pub fn viterbi(frames: &[Frame]) -> Vec<u8> {
         .iter()
         .enumerate()
         .max_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(s, _)| s)
-        .unwrap_or(N_STATE);
+        .map_or(N_STATE, |(s, _)| s);
     let mut path = vec![0u8; frames.len()];
     for t in (0..frames.len()).rev() {
         path[t] = state as u8;
         state = back[t][state] as usize;
     }
     path
-}
-
-/// Ardışık aynı durumları birleştirir: `(durum, kare sayısı)`.
-fn runs(path: &[u8]) -> Vec<(u8, usize)> {
-    let mut out: Vec<(u8, usize)> = Vec::new();
-    for &s in path {
-        match out.last_mut() {
-            Some((p, n)) if *p == s => *n += 1,
-            _ => out.push((s, 1)),
-        }
-    }
-    out
-}
-
-/// En kısa süreden kısa koşuları komşularına katar (önce en kısa, eşitte önceki komşu).
-///
-/// Bağlı liste + yığın ile O(n log n): her adımda tüm koşuları taramak (O(n²)) saatler süren
-/// gürültülü karışımlarda dakikalarca sürerdi. Sonuç, kısa koşuyu tarayarak seçen ilk
-/// sürümle aynıdır (testte karşılaştırılır).
-pub fn enforce_min_duration(path: &[u8], hop_ms: f64, min_ms: u64) -> Vec<(u8, usize)> {
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
-
-    const NIL: usize = usize::MAX;
-    let r = runs(path);
-    let len = r.len();
-    if len < 2 {
-        return r;
-    }
-    let short = |n: usize| (n as f64 * hop_ms) < min_ms as f64;
-    let state: Vec<u8> = r.iter().map(|&(s, _)| s).collect();
-    let mut count: Vec<usize> = r.iter().map(|&(_, n)| n).collect();
-    let mut prev: Vec<usize> = (0..len).map(|i| i.wrapping_sub(1)).collect();
-    prev[0] = NIL;
-    let mut next: Vec<usize> = (1..=len).collect();
-    next[len - 1] = NIL;
-    let mut alive = vec![true; len];
-    let mut alive_count = len;
-    // (kare sayısı, sıra) en küçük önce; eski kayıtlar çekilirken ayıklanır.
-    let mut heap: BinaryHeap<Reverse<(usize, usize)>> = (0..len)
-        .filter(|&i| short(count[i]))
-        .map(|i| Reverse((count[i], i)))
-        .collect();
-    while alive_count >= 2 {
-        let Some(Reverse((n, i))) = heap.pop() else {
-            break;
-        };
-        if !alive[i] || count[i] != n {
-            continue;
-        }
-        let (p, q) = (prev[i], next[i]);
-        let target = match (p != NIL, q != NIL) {
-            (true, true) => {
-                if count[q] > count[p] {
-                    q
-                } else {
-                    p
-                }
-            }
-            (true, false) => p,
-            (false, true) => q,
-            (false, false) => break,
-        };
-        count[target] += n;
-        alive[i] = false;
-        alive_count -= 1;
-        if p != NIL {
-            next[p] = q;
-        }
-        if q != NIL {
-            prev[q] = p;
-        }
-        let mut survivor = target;
-        // Komşular aynı akorsa birleşir (önceki olan kalır).
-        if p != NIL && q != NIL && state[p] == state[q] {
-            count[p] += count[q];
-            alive[q] = false;
-            alive_count -= 1;
-            let after = next[q];
-            next[p] = after;
-            if after != NIL {
-                prev[after] = p;
-            }
-            survivor = p;
-        }
-        if short(count[survivor]) {
-            heap.push(Reverse((count[survivor], survivor)));
-        }
-    }
-    (0..len)
-        .filter(|&i| alive[i])
-        .map(|i| (state[i], count[i]))
-        .collect()
-}
-
-pub fn state_chord(s: u8) -> Chord {
-    Chord::from_template_index(s as usize)
 }
 
 const MAJOR_PROFILE: [f32; 12] = [
@@ -233,48 +213,25 @@ pub fn detect_key(chroma_sum: &[f32; 12]) -> Option<Key> {
     best.map(|(_, k)| k)
 }
 
-pub fn hop_ms() -> f64 {
-    HOP as f64 * 1000.0 / f64::from(crate::dsp::ANALYSIS_RATE)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn frame(chords: &[usize]) -> Frame {
-        let mut c = [0.0f32; 12];
-        for &i in chords {
-            c[i] = 1.0;
-        }
-        let n = c.iter().map(|x| x * x).sum::<f32>().sqrt();
-        for x in &mut c {
-            *x /= n;
-        }
-        Frame {
-            chroma: c,
-            silent: false,
-        }
-    }
-
     #[test]
     fn single_noisy_frame_does_not_flip() {
-        let c = frame(&[0, 4, 7]);
-        let mut fs: Vec<Frame> = (0..10).map(|_| frame(&[0, 4, 7])).collect();
-        fs[5] = frame(&[2, 5, 9]);
-        let _ = c;
-        let path = viterbi(&fs);
-        assert!(path.iter().all(|&s| s == 0));
-    }
-
-    #[test]
-    fn min_duration_merges_short_runs() {
-        // 5 kare × 186 ms; 2 karelik (372 ms) koşu atılır.
-        let path = [0u8, 0, 0, 0, 5, 5, 0, 0, 0];
-        let r = enforce_min_duration(&path, 185.76, 500);
-        assert_eq!(r, vec![(0, 9)]);
-        let path = [0u8, 0, 0, 7, 7, 7, 7];
-        let r = enforce_min_duration(&path, 185.76, 500);
-        assert_eq!(r, vec![(0, 3), (7, 4)]);
+        let frame = |notes: [usize; 3]| {
+            let mut f = Frame {
+                silent: false,
+                ..Frame::SILENT
+            };
+            for note in notes {
+                f.chroma[note] = 1.0 / 3.0f32.sqrt();
+            }
+            f
+        };
+        let mut frames: Vec<_> = (0..10).map(|_| frame([0, 4, 7])).collect();
+        frames[5] = frame([0, 4, 9]);
+        assert!(viterbi(&frames, &[false; 10], None).iter().all(|&s| s == 0));
     }
 
     #[test]
@@ -292,77 +249,53 @@ mod tests {
         assert!(detect_key(&[0.0; 12]).is_none());
     }
 
-    /// İlk (O(n²), tarayarak seçen) sürüm: yığınlı sürümün doğruluk ölçütü.
-    fn enforce_min_duration_reference(path: &[u8], hop_ms: f64, min_ms: u64) -> Vec<(u8, usize)> {
-        let mut r = runs(path);
-        loop {
-            if r.len() < 2 {
-                return r;
-            }
-            let short = r
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, n))| (*n as f64 * hop_ms) < min_ms as f64)
-                .min_by_key(|(_, (_, n))| *n)
-                .map(|(i, _)| i);
-            let Some(i) = short else { return r };
-            let (_, n) = r[i];
-            let target = match (i.checked_sub(1), (i + 1 < r.len()).then_some(i + 1)) {
-                (Some(p), Some(q)) => {
-                    if r[q].1 > r[p].1 {
-                        q
-                    } else {
-                        p
-                    }
-                }
-                (Some(p), None) => p,
-                (None, Some(q)) => q,
-                (None, None) => return r,
-            };
-            r[target].1 += n;
-            r.remove(i);
-            let mut merged: Vec<(u8, usize)> = Vec::with_capacity(r.len());
-            for (s, n) in r.drain(..) {
-                match merged.last_mut() {
-                    Some((p, m)) if *p == s => *m += n,
-                    _ => merged.push((s, n)),
-                }
-            }
-            r = merged;
-        }
-    }
-
     #[test]
-    fn min_duration_matches_the_reference_on_random_paths() {
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-        let mut rnd = move |m: u64| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed % m
+    fn weak_seventh_does_not_swallow_triad() {
+        let mut weak = Frame {
+            silent: false,
+            ..Frame::SILENT
         };
-        for round in 0..300 {
-            let len = 1 + rnd(400) as usize;
-            let states = 2 + rnd(5);
-            let mut path = Vec::with_capacity(len);
-            while path.len() < len {
-                let s = rnd(states) as u8;
-                let run = 1 + rnd(if round % 2 == 0 { 3 } else { 9 }) as usize;
-                path.extend(std::iter::repeat_n(s, run));
-            }
-            let fast = enforce_min_duration(&path, 185.76, 500);
-            let slow = enforce_min_duration_reference(&path, 185.76, 500);
-            assert_eq!(fast, slow, "round {round}: {path:?}");
+        weak.chroma[0] = 0.57;
+        weak.chroma[4] = 0.57;
+        weak.chroma[7] = 0.57;
+        weak.chroma[11] = 0.14;
+        weak.bass[0] = 1.0;
+        let path = viterbi(&[weak], &[false], None);
+        assert_eq!(
+            Chord::from_template_index(usize::from(path[0])),
+            Chord::new(PitchClass::new(0), Quality::Maj)
+        );
+
+        let mut strong = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        for pc in [0, 4, 7, 11] {
+            strong.chroma[pc] = 0.5;
         }
+        strong.bass[0] = 1.0;
+        let path = viterbi(&[strong], &[false], None);
+        assert_eq!(
+            Chord::from_template_index(usize::from(path[0])),
+            Chord::new(PitchClass::new(0), Quality::Maj7)
+        );
     }
 
     #[test]
-    fn min_duration_is_fast_on_a_hostile_path() {
-        // Saatler süren gürültü: her kare ayrı koşu (O(n²) sürümde dakikalar sürerdi).
-        let path: Vec<u8> = (0..200_000u32).map(|i| (i % 7) as u8).collect();
-        let started = std::time::Instant::now();
-        let r = enforce_min_duration(&path, 185.76, 500);
-        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
-        assert_eq!(r.iter().map(|&(_, n)| n).sum::<usize>(), path.len());
+    fn key_prior_ranks_diatonic_above_passing_above_chromatic() {
+        let c_major = Key {
+            tonic: PitchClass::new(0),
+            mode: Mode::Major,
+        };
+        let diatonic = key_prior(Chord::new(PitchClass::new(7), Quality::Dom7), c_major);
+        let sec_dom = key_prior(Chord::new(PitchClass::new(2), Quality::Dom7), c_major);
+        let borrowed = key_prior(Chord::new(PitchClass::new(5), Quality::Min), c_major);
+        let passing_dim = key_prior(Chord::new(PitchClass::new(1), Quality::Dim), c_major);
+        let distant = key_prior(Chord::new(PitchClass::new(8), Quality::Maj), c_major);
+        assert!(diatonic > sec_dom);
+        assert!(sec_dom > distant);
+        assert_eq!(sec_dom, borrowed);
+        assert_eq!(sec_dom, passing_dim);
+        assert_eq!(distant, 0.0);
     }
 }

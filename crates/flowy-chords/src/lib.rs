@@ -1,9 +1,7 @@
 //! Yerel akor tanıma: ses kaydından akor dizisi ve ton çıkarır (ağ yok, telifli içerik yok).
 //!
-//! Hat: tek kanallı PCM → ~11 kHz'e indirme → STFT → pitch-class (chroma) profili → 24
-//! majör/minör akor şablonuyla eşleştirme (+ "N", akor yok) → Viterbi yumuşatma → en az 0,5 sn
-//! süre → Krumhansl profilleriyle ton. Sonuç [`Analysis`] olarak döner; [`display`] ve
-//! [`voicings`] çıktıyı gösterime (transpoze, kapo, diyagram) çevirir.
+//! Akort telafili STFT, bas ve armoni kroması, on akor niteliği ve Viterbi çözümleme.
+//! Sonuç [`Analysis`] olarak döner. [`display`] ve [`voicings`] gösterimi üretir.
 
 mod analyzer;
 mod dsp;
@@ -18,7 +16,7 @@ pub use analyzer::{ChordAnalyzer, analyze};
 pub use theory::{Analysis, Chord, ChordSegment, Key, Mode, PitchClass, Quality};
 
 /// Kayıt biçimi değişince artar; eski kayıtlar yeniden hesaplanır.
-pub const ANALYSIS_VERSION: u32 = 1;
+pub const ANALYSIS_VERSION: u32 = 2;
 
 /// Kayıt için JSON.
 pub fn to_json(a: &Analysis) -> Option<String> {
