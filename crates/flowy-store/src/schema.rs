@@ -243,8 +243,6 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;
     "#,
-    // 12: speed up latest play lookups for smart playlists.
-    "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
 /// Columns added outside the numbered migrations, each only when missing. Branches that add a
@@ -260,6 +258,13 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
+];
+
+/// Indexes created outside the numbered migrations. An index changes no data, so it does not
+/// claim a `user_version`: a database opened by this build stays readable by older releases.
+const ENSURED_INDEXES: &[&str] = &[
+    // Latest play lookup for smart playlists (`smart_playlists.rs`).
+    "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
@@ -292,6 +297,9 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
     }
     ensure_columns(&tx)?;
+    for sql in ENSURED_INDEXES {
+        tx.execute_batch(sql)?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -350,6 +358,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len());
+        assert_eq!(v, 12);
         conn.execute(
             "INSERT INTO yt_playlist_removed (playlist_id, provider, video_id) VALUES (1, 'p', 'v')",
             [],
@@ -424,14 +433,14 @@ mod tests {
 
     /// Schema version of the released 0.2.3 (migrations 0..=10; 10 adds `yt_playlist_removed`).
     const RELEASED_0_2_3: usize = 11;
-    /// 0.2.6 adds migration 11 (`blocked_tracks`); migration 12 adds the plays lookup index.
+    /// 0.2.6 adds exactly one numbered migration: 11 adds `blocked_tracks`.
     const RELEASE_0_2_6: usize = RELEASED_0_2_3 + 1;
 
     #[test]
     fn a_0_2_3_database_upgrades_to_0_2_6_with_blocked_tracks_and_sidebar_order() {
-        // The 0.2.6 migration adds blocked_tracks; the current migration adds the plays index.
-        // Sidebar order still comes from ensure_columns.
-        assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6 + 1);
+        // The sole new numbered migration adds blocked_tracks. Sidebar order still comes
+        // from ensure_columns; the plays index from ENSURED_INDEXES.
+        assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
         {
