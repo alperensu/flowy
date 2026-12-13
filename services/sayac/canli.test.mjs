@@ -281,7 +281,7 @@ test('yeni ev sahibi eskisini değiştirir: eski soket 4001 ile kapanır, yalnı
   assert.equal(oturum(env).ctx.getWebSockets('host').length, 1);
 });
 
-test('ev sahibi ayrılınca misafirlere ev_kapandi gider; misafir ayrılması bildirilmez', async () => {
+test('ev sahibi ayrılınca misafirlere ev_kapandi gider; ayrılan misafire kendi ayrılışı gönderilmez', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
@@ -707,4 +707,39 @@ test('LOW 3: X-Bitis küçük saat sapmasını (OTURUM_SAAT_SAPMA) kabul eder, �
   } finally {
     seam.simdi = oncekiSimdi;
   }
+});
+
+test('misafir sayısı: katılma ve ayrılmada ev sahibine ve misafirlere gider; yeni ev sahibi güncel sayıyı alır; istek harcamaz', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  const ev = soketler(env)[0];
+  assert.equal(sonGiden(ev, 'misafir').adet, 0);
+  const evSayac = ev.deserializeAttachment().istek.adet;
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.1' });
+  const m1 = soketler(env)[1];
+  assert.equal(sonGiden(ev, 'misafir').adet, 1);
+  assert.equal(sonGiden(m1, 'misafir').adet, 1);
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.2' });
+  const m2 = soketler(env)[2];
+  assert.equal(sonGiden(ev, 'misafir').adet, 2);
+  assert.equal(sonGiden(m1, 'misafir').adet, 2);
+  // Misafir bildirimleri ev sahibi bütçesine yazılmaz (giden mesaj ücretsiz).
+  assert.equal(ev.deserializeAttachment().istek.adet, evSayac);
+  const yazimOnce = oturum(env).durum.yazimlar.length;
+  m1.__durum = 2;
+  await new OturumDO(oturum(env).ctx, env).webSocketClose(m1, 1000, 'ayrıldı');
+  assert.equal(sonGiden(ev, 'misafir').adet, 1);
+  assert.equal(sonGiden(m2, 'misafir').adet, 1);
+  assert.equal(sonGiden(m1, 'misafir').adet, 2, 'ayrılan misafire bildirim gitmez');
+  // Hata ile düşen misafir de sayıdan çıkar.
+  m2.__durum = 2;
+  await new OturumDO(oturum(env).ctx, env).webSocketError(m2);
+  assert.equal(sonGiden(ev, 'misafir').adet, 0);
+  assert.ok(oturum(env).durum.yazimlar.length - yazimOnce <= 2, 'yalnız sinirSakla yazabilir');
+  // Yeniden bağlanan ev sahibi güncel sayıyı ilk çerçevelerde alır.
+  await baglan(env, GUEST, { 'CF-Connecting-IP': '198.51.100.3' });
+  await baglan(env, HOST);
+  const yeniEv = soketler(env).at(-1);
+  assert.equal(sonGiden(yeniEv, 'misafir').adet, 1);
 });

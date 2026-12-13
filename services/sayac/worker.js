@@ -538,6 +538,7 @@ export default {
 //   sunucu -> istemci: {"tip":"hos_geldin","rol","durum"|null,"simdi"}
 //                      {"tip":"durum","sarki","konum","caliyor","zaman","simdi"}  (zaman = sunucu alım anı)
 //                      {"tip":"ev","kod":"ev_kapandi"} | {"tip":"hata","kod":"biçim"}
+//                      {"tip":"misafir","adet"}  (misafir katılınca/ayrılınca herkese; ev sahibine bağlanınca)
 //   ev sahibi -> sunucu: {"tip":"durum","sarki","konum","caliyor"}   (değişimde ve en çok 60 sn'de bir)
 //   ping/pong: "ping" metni otomatik yanıtlanır ("pong"); DO'ya ulaşmaz.
 //   Kapanış kodları: 1000 gün devri, 1009 boyut, 1008 hız/yetki, 4001 yeni ev sahibi tarafından değiştirildi, 4003 süre doldu, 4029 kota.
@@ -903,6 +904,22 @@ export class OturumDO {
     }
   }
 
+  /** Açık misafir sayısı; `haric` (kapanmakta olan soket) sayılmaz. */
+  misafirSay(haric = undefined) {
+    return this.ctx.getWebSockets('misafir').filter((ws) => ws !== haric && ws.readyState === 1).length;
+  }
+
+  /**
+   * Misafir sayısını ev sahibine ve misafirlere bildirir ({"tip":"misafir","adet"}). Giden mesajlar
+   * ücretsizdir; depolama yazımı ve istek harcaması yoktur. Eski istemciler bilinmeyen türü yok sayar.
+   */
+  misafirBildir(haric = undefined) {
+    const metin = JSON.stringify({ tip: 'misafir', adet: this.misafirSay(haric) });
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws !== haric && ws.readyState === 1) this.guvenliGonder(ws, metin);
+    }
+  }
+
   /** Tüm misafirlere güvenli yayın: bozuk soket düşürülür, kalanlara teslim sürer. */
   misafirlereYayinla(metin) {
     for (const misafir of this.ctx.getWebSockets('misafir')) {
@@ -1201,6 +1218,9 @@ export class OturumDO {
     this.guvenliGonder(sunucu, JSON.stringify({
       tip: 'hos_geldin', rol, durum: evVar ? this.durum : null, simdi: seam.simdi(),
     }));
+    // Misafir katılınca herkes yeni sayıyı alır; yeni (ya da yeniden bağlanan) ev sahibi yalnız kendisi.
+    if (rol === 'misafir') this.misafirBildir();
+    else this.guvenliGonder(sunucu, JSON.stringify({ tip: 'misafir', adet: this.misafirSay() }));
     return seam.yukseltmeYaniti(istemci);
   }
 
@@ -1280,7 +1300,10 @@ export class OturumDO {
     // Hibernatable soketlerde kapanış el sıkışmasını tamamlamak için her dalda ws.close() çağrılır.
     this.guvenliKapat(ws, gecerliKod, typeof reason === 'string' ? reason : '');
     this.sinirSakla(ws, ek);
-    if (ek.rol !== 'host') return;
+    if (ek.rol !== 'host') {
+      this.misafirBildir(ws);
+      return;
+    }
     if (this.ctx.getWebSockets('host').some((s) => s !== ws && s.readyState === 1)) return;
     this.misafirlereYayinla(JSON.stringify({ tip: 'ev', kod: 'ev_kapandi' }));
   }
@@ -1289,6 +1312,7 @@ export class OturumDO {
     const ek = ws.deserializeAttachment() ?? {};
     this.guvenliKapat(ws, 1011, 'hata');
     this.sinirSakla(ws, ek);
+    if (ek.rol === 'misafir') this.misafirBildir(ws);
   }
 
   async alarm() {

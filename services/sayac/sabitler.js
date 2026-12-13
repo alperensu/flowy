@@ -24,6 +24,8 @@ export const MISAFIR_IP_SINIRI = 2;
 export const CANLI_MESAJ_AZAMI = 384;
 export const CANLI_HIZ = 30;
 export const CANLI_BAGLANTI_IP_HIZ = 6;
+// Ortak kuyruk: misafir başına dakikada en çok bu kadar "ekle" önerisi; aşan soket 1008 ile kapanır.
+export const EKLE_HIZ = 10;
 export const KONUM_KAYIT_ARALIK = 60_000;
 // Oturum ömrü (6 sa) başına rol bazlı DO istek üst sınırları (UTC gece yarısında sıfırlanmaz).
 export const OTURUM_GUNLUK_ISTEK = 400;
