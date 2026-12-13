@@ -219,7 +219,7 @@ msgstr "Sugestão de embaralhamento inteligente"
 
 #: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
 msgid "Akıllı liste"
-msgstr ""
+msgstr "Playlist inteligente"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
@@ -1017,7 +1017,7 @@ msgstr "Não foi possível salvar a configuração de idioma."
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Dinledikçe burası dolacak."
-msgstr ""
+msgstr "Vai se preencher conforme você ouve."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Dinleme geçmişi"
@@ -3203,7 +3203,7 @@ msgstr "Fim"
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Son 30 günün favorileri"
-msgstr ""
+msgstr "Favoritas dos últimos 30 dias"
 
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Son aramalar"
@@ -3599,7 +3599,7 @@ msgstr "Ukulele"
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Unutulan beğeniler"
-msgstr ""
+msgstr "Curtidas esquecidas"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Uygulama kimliği"
@@ -3767,7 +3767,7 @@ msgstr "Tamanho do texto"
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Yeni keşifler"
-msgstr ""
+msgstr "Novas descobertas"
 
 #: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Yeni klasör"
