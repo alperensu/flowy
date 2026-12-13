@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementQuery};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
@@ -30,9 +30,14 @@ fn rect(h: &ElementHandle) -> (f32, f32, f32, f32) {
 fn one(ui: &VisualHarness, label: &str) -> (f32, f32, f32, f32) {
     let v = ElementQuery::from_root(ui)
         .match_descendants()
-        .match_accessible_label(label)
-        .find_all();
-    assert!(!v.is_empty(), "öğe yok: {label}");
+        .match_accessible_role(AccessibleRole::Button)
+        .find_all()
+        .into_iter()
+        .filter(|e| e.accessible_label().as_deref() == Some(label))
+        .collect::<Vec<_>>();
+    // Koşum birden çok sayfa örneği taşır (hepsi aynı DetailState'i okur); ilk düğme gerçek
+    // düğmedir, gizli `probe-*` metinleri artık düğme rolünde değil.
+    assert!(!v.is_empty(), "düğme yok: {label}");
     rect(&v[0])
 }
 
@@ -130,8 +135,72 @@ fn header_rows_flow_by_measured_width() {
         }
         assert!(dup.2 <= width as f32, "{ctx}: sıralama satırı taşıyor");
         // Etiketli ve yalnız simge kipi: genişlik yetiyorsa etiket kalır (1012 ve üstü).
-        if width >= 800 {
+        if width >= 640 {
             assert!(shuf.2 - shuf.0 > 60.0, "{ctx}: gereksiz yalnız simge kipi");
         }
+        if width <= 536 {
+            assert!(
+                shuf.2 - shuf.0 < 60.0,
+                "{ctx}: yalnız simge kipi bekleniyordu"
+            );
+        }
+        // 640 ve altında çipler sarılır.
+        if width <= 640 {
+            assert!(dup.1 > first.1 + 1.0, "{ctx}: çipler sarılmalıydı");
+        }
+    }
+
+    // Çok dar pencere + uzun indirme etiketi + radyo: hiçbir düğme taşmaz, gizli düğme yok sayılır.
+    d.set_can_radio(true);
+    d.set_dl_state(1);
+    d.set_dl_progress(0.3);
+    d.set_dl_label("İndiriliyor (42/153)".into());
+    let width = 380u32;
+    window.set_size(PhysicalSize::new(width, 640));
+    render(&window, width, 640, "");
+    render(&window, width, 640, "liste-duzen-380-uzun-etiket");
+    for label in [
+        "Çal",
+        "Karıştırarak çal",
+        "İndiriliyor (42/153)",
+        "Sanatçı radyosu",
+        "Kenar çubuğuna sabitle",
+        "Diğer seçenekler",
+        "Yinelenenleri bul",
+    ] {
+        let r = one(&ui, label);
+        assert!(
+            r.2 <= width as f32 + 0.5,
+            "380px: {label} taşıyor ({})",
+            r.2
+        );
+    }
+    // Gizli düğmeler erişilebilirlik ağacından çıkar (etiketsiz, devre dışı). Parça satırlarında
+    // da simge düğmeleri var: yalnız başlığın ActionButton'larını say.
+    let count = |label: &str| {
+        ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all()
+            .iter()
+            .filter(|e| {
+                e.accessible_label().as_deref() == Some(label)
+                    && e.type_name().is_some_and(|t| t == "ActionButton")
+            })
+            .count()
+    };
+    assert!(count("Diğer seçenekler") > 0, "Diğer düğmesi yok");
+    d.set_local(false);
+    d.set_can_pin(false);
+    d.set_can_radio(false);
+    d.set_dl_visible(false);
+    render(&window, width, 640, "");
+    for label in [
+        "Diğer seçenekler",
+        "Kenar çubuğuna sabitle",
+        "Sanatçı radyosu",
+        "İndiriliyor (42/153)",
+    ] {
+        assert_eq!(count(label), 0, "gizli düğme hâlâ erişilebilir: {label}");
     }
 }

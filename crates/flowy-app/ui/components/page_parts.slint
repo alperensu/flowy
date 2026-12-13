@@ -124,6 +124,7 @@ export component ActionButton inherits Rectangle {
             font-weight: 600;
             color: root.primary ? Theme.bg : Theme.text;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -167,6 +168,7 @@ export component Chip inherits Rectangle {
         text: root.text;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
         font-size: Theme.fs-13;
         font-weight: root.selected ? 600 : 400;
         color: root.selected ? Theme.bg : Theme.text;
