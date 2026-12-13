@@ -1148,8 +1148,13 @@ impl Engine {
                 let underruns = out.shared.take_underruns();
                 let xruns = out.shared.take_xruns();
                 if underruns != 0 || xruns != 0 {
+                    let xrun = if xruns != 0 {
+                        format!(", xrun={xruns}")
+                    } else {
+                        String::new()
+                    };
                     eprintln!(
-                        "[uyarı] flowy-audio: son 60 sn ses sayaçları underrun_kare={underruns}, xrun={xruns}"
+                        "[uyarı] flowy-audio: son pencere ses sayaçları underrun_kare={underruns}{xrun}"
                     );
                 }
             }

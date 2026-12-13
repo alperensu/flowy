@@ -21,7 +21,7 @@ pub const MIN_RATE: u32 = 8_000;
 pub const MAX_RATE: u32 = 384_000;
 /// Widest device accepted. Up to `STANDARD_CHANNELS` the usual mapping applies; wider devices
 /// (pro interfaces, virtual devices) get stereo on the first two channels and silence elsewhere.
-pub const MAX_CHANNELS: usize = 32;
+pub const MAX_CHANNELS: usize = 64;
 /// Channel count up to which the regular layouts are used (and preferred by the fallback).
 pub const STANDARD_CHANNELS: usize = 8;
 /// Hard cap of the ring in samples (32 MiB of `f32`), whatever the device reports.
@@ -29,7 +29,7 @@ const MAX_RING_SAMPLES: u64 = 8 * 1024 * 1024;
 /// `Output::flush` waits this long for the callback to acknowledge.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 /// At most this many fallback configs are tried per open.
-const MAX_FALLBACK_CANDIDATES: usize = 6;
+const MAX_FALLBACK_CANDIDATES: usize = 12;
 
 /// Checks a device config; returns `(rate, channels)` or an error for an unusable one
 /// (0 or out-of-range rate, 0 or more than `MAX_CHANNELS` channels).
@@ -66,6 +66,22 @@ pub fn ring_capacity_with(rate: u32, channels: usize, device_period_frames: Opti
         frames = frames.max(period * 2 + rate * RING_MARGIN_MS / 1000);
     }
     (frames.min(MAX_RING_SAMPLES / channels) * channels) as usize
+}
+
+/// Frames the ring must hold before audio starts: at least `PREFILL_MS`, and one device
+/// period when that is longer, but never more than the ring minus one period (so the
+/// producer can always reach it). `device_period_frames` is clamped like in `ring_capacity_with`.
+fn prefill_frames(rate: u32, channels: usize, device_period_frames: Option<u32>) -> usize {
+    let rate64 = rate.clamp(MIN_RATE, MAX_RATE) as u64;
+    let base = rate as u64 * PREFILL_MS as u64 / 1000;
+    let Some(period) = device_period_frames else {
+        return base as usize;
+    };
+    let period = (period as u64).min(rate64);
+    let ring_frames = ring_capacity_with(rate, channels, Some(period as u32)) as u64
+        / channels.clamp(1, MAX_CHANNELS) as u64;
+    base.max(period)
+        .min(ring_frames.saturating_sub(period).max(1)) as usize
 }
 
 pub struct OutputShared {
@@ -204,14 +220,13 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     channels: usize,
-    rate: u32,
+    required_frames: usize,
     consumer: rtrb::Consumer<f32>,
     shared: Arc<OutputShared>,
     volume_linear: f32,
 ) -> anyhow::Result<cpal::Stream> {
     // Never divide by zero inside the real-time callback.
     let channels = channels.max(1);
-    let required_frames = (rate as u64 * PREFILL_MS as u64 / 1000) as usize;
     let mut consumer = consumer;
     let cb_shared = shared.clone();
     let err_shared = shared;
@@ -223,6 +238,13 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
+                // The MMCSS registration is a one-off blocking system call, made exactly once
+                // per stream thread on the very first callback, whatever the prefill state
+                // (a stream opened with a full ring never sees a "not ready" callback).
+                if !boosted {
+                    boosted = true;
+                    crate::realtime::boost_current_thread();
+                }
                 let gen_now = cb_shared.flush_gen.load(Ordering::Acquire);
                 if gen_now != last_gen {
                     if let Ok(chunk) = consumer.read_chunk(consumer.slots()) {
@@ -241,14 +263,6 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 };
                 if !ready {
                     data.fill(convert_sample(0.0));
-                    // The MMCSS registration is a one-off blocking system call. It is made
-                    // only from a callback that outputs silence anyway (after open or a
-                    // flush the first callbacks always wait for the prefill), never from one
-                    // that is playing audio.
-                    if !boosted {
-                        boosted = true;
-                        crate::realtime::boost_current_thread();
-                    }
                     return;
                 }
                 render_frames(
@@ -292,11 +306,14 @@ fn describe_buffer(size: &cpal::SupportedBufferSize) -> String {
     }
 }
 
-/// Device buffer period in frames when cpal reports one (its lower bound: the size used for
-/// the default buffer); `None` when unknown or zero.
+/// Device buffer period in frames when cpal reports one: the larger of the known bounds
+/// (offload endpoints report a small minimum but buffer at the maximum); `None` when unknown
+/// or zero.
 fn device_period(size: &cpal::SupportedBufferSize) -> Option<u32> {
     match size {
-        cpal::SupportedBufferSize::Range { min, .. } if *min > 0 => Some(*min),
+        cpal::SupportedBufferSize::Range { min, max } => {
+            Some((*min).max(*max)).filter(|period| *period > 0)
+        }
         _ => None,
     }
 }
@@ -322,7 +339,7 @@ fn build_config(
                 device,
                 config,
                 channels,
-                rate,
+                prefill_frames(rate, channels, device_period(&buffer_size)),
                 consumer,
                 shared.clone(),
                 volume_linear,
@@ -372,6 +389,31 @@ fn pick_fallback_rate(min: u32, max: u32) -> Option<u32> {
     )
 }
 
+/// Picks up to `cap` indexes of the sorted `(wide, format_rank)` list: the head of the list,
+/// except that the first `I16` config and the first wide config are always included when
+/// they exist, so a run of failing `F32` configs cannot starve them. Ascending order.
+fn select_candidates(keys: &[(bool, u8)], cap: usize) -> Vec<usize> {
+    let mut chosen: Vec<usize> = [
+        keys.iter().position(|k| k.1 == 1),
+        keys.iter().position(|k| k.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    chosen.dedup();
+    chosen.truncate(cap);
+    for index in 0..keys.len() {
+        if chosen.len() >= cap {
+            break;
+        }
+        if !chosen.contains(&index) {
+            chosen.push(index);
+        }
+    }
+    chosen.sort_unstable();
+    chosen
+}
+
 /// Tries the supported PCM configs (F32 before I16, stereo and 48 kHz first) until one opens.
 fn open_fallback(
     device: &cpal::Device,
@@ -414,8 +456,13 @@ fn open_fallback(
     if candidates.is_empty() {
         return Err(anyhow!("no usable fallback output config"));
     }
+    let keys: Vec<(bool, u8)> = candidates.iter().map(|c| (c.0, c.1)).collect();
+    let chosen = select_candidates(&keys, MAX_FALLBACK_CANDIDATES);
     let mut last_error = None;
-    for (_, _, _, _, _, candidate) in candidates.into_iter().take(MAX_FALLBACK_CANDIDATES) {
+    for (index, (_, _, _, _, _, candidate)) in candidates.into_iter().enumerate() {
+        if !chosen.contains(&index) {
+            continue;
+        }
         match build_config(device, candidate, playing, volume_linear) {
             Ok(built) => return Ok(built),
             Err(error) => last_error = Some(error),
@@ -432,7 +479,20 @@ pub fn sanitize_device_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .take(64)
-        .map(|c| if c.is_control() || c == '"' { '?' } else { c })
+        .map(|c| {
+            if c.is_control()
+                || c == '"'
+                || matches!(
+                    c,
+                    '\u{2028}' | '\u{2029}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+                )
+            {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect();
     format!("\"{cleaned}\"")
 }
@@ -642,7 +702,8 @@ mod tests {
         assert!(validate_config(48_000, 9).is_ok());
         assert_eq!(validate_config(48_000, 10).unwrap(), (48_000, 10));
         assert_eq!(validate_config(48_000, 32).unwrap(), (48_000, 32));
-        assert!(validate_config(48_000, 33).is_err());
+        assert_eq!(validate_config(48_000, 64).unwrap(), (48_000, 64));
+        assert!(validate_config(48_000, 65).is_err());
         assert!(validate_config(48_000, u16::MAX).is_err());
     }
 
@@ -716,7 +777,46 @@ mod tests {
     }
 
     #[test]
+    fn prefill_follows_the_device_period() {
+        // Unknown or short period: 120 ms.
+        assert_eq!(prefill_frames(48_000, 2, None), 5_760);
+        assert_eq!(prefill_frames(48_000, 2, Some(480)), 5_760);
+        // 500 ms period: one period (ring is 1.1 s, so 24 000 fits under ring - period).
+        assert_eq!(prefill_frames(48_000, 2, Some(24_000)), 24_000);
+        // Never above ring minus one period, even for absurd periods.
+        for period in [1u32, 480, 24_000, 48_000, u32::MAX] {
+            let required = prefill_frames(48_000, 2, Some(period));
+            let p = (period as usize).min(48_000);
+            let ring = ring_capacity_with(48_000, 2, Some(period)) / 2;
+            assert!(
+                required >= 1 && required <= ring - p,
+                "{period}: {required}"
+            );
+        }
+    }
+
+    #[test]
+    fn fallback_selection_keeps_i16_and_wide_candidates() {
+        // 14 failing F32 configs, then an I16, then wide F32 and wide I16 ones.
+        let mut keys = vec![(false, 0u8); 14];
+        keys.push((false, 1));
+        keys.push((true, 0));
+        keys.push((true, 1));
+        let chosen = select_candidates(&keys, 12);
+        assert_eq!(chosen.len(), 12);
+        assert!(chosen.contains(&14), "{chosen:?}");
+        assert!(chosen.contains(&15), "{chosen:?}");
+        assert_eq!(&chosen[..10], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        // Short lists are taken whole; no duplicates.
+        assert_eq!(select_candidates(&keys[..3], 12), vec![0, 1, 2]);
+        assert_eq!(select_candidates(&[(true, 1)], 12), vec![0]);
+        assert!(select_candidates(&[], 12).is_empty());
+    }
+
+    #[test]
     fn device_name_is_sanitized_for_the_log() {
+        let s = sanitize_device_name("a\u{2028}b\u{2029}c\u{202E}d\u{2066}e\u{200B}f\u{FEFF}g");
+        assert_eq!(s, "\"a?b?c?d?e?f?g\"");
         assert_eq!(
             sanitize_device_name("Hoparlör (Realtek)"),
             "\"Hoparlör (Realtek)\""
