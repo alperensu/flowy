@@ -166,14 +166,25 @@ component LibraryRowBody inherits Rectangle {
             overflow: elide;
         }
         HorizontalLayout {
-            spacing: 4px;
-            if root.item.pinned: Image {
+            spacing: 0px;
+            Rectangle {
+                width: root.item.pinned ? 16px : 0px;
+                height: 14px;
                 y: (parent.height - self.height) / 2;
-                width: 12px;
-                height: 12px;
-                source: @image-url("../icons/pin.svg");
-                colorize: Theme.accent;
-                accessible-role: none;
+                opacity: root.item.pinned ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate width, opacity { duration: Motion.quick(Motion.sidebar); easing: Motion.ease; }
+                Image {
+                    x: 0px;
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    source: @image-url("../icons/pin.svg");
+                    colorize: Theme.accent;
+                    transform-scale: Animations.jelly ? (root.item.pinned ? 1.0 : 0.5) : 1.0;
+                    animate transform-scale { duration: Motion.sidebar; easing: Motion.spring; }
+                    accessible-role: none;
+                }
             }
             Text {
                 text: root.item.subtitle;

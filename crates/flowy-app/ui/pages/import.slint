@@ -4,6 +4,7 @@ import { Pages } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { JellyPopup } from "../components/jelly_popup.slint";
 import { TextField, Chip, ActionButton } from "../components/page_parts.slint";
 
 // Çalma listesi aktarma (Rust: src/pages/import.rs). Bağlantı → eşleştirme → gözden geçirme.
@@ -314,6 +315,7 @@ component NoneRow inherits Rectangle {
     height: 40px;
     border-radius: 10px;
     background: root.selected ? Theme.text.with-alpha(0.071) : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: AccessibleRole.radio-button;
     accessible-checked: root.selected;
     accessible-label: @tr("Hiçbiri");
@@ -334,6 +336,7 @@ component NoneRow inherits Rectangle {
             font-size: Theme.fs-13;
             font-weight: root.selected ? 600 : 400;
             color: root.selected ? Theme.text : Theme.text-2;
+            animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
         }
         Text {
@@ -358,6 +361,7 @@ component UncertainCard inherits Rectangle {
     background: Theme.text.with-alpha(0.031);
     border-width: 1px;
     border-color: root.item.picked == -1 ? Theme.text.with-alpha(0.078) : Theme.accent.with-alpha(0.20);
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
 
     col := VerticalLayout {
         padding: Theme.sp-8;
@@ -417,6 +421,7 @@ component MatchedRow inherits Rectangle {
     height: 52px;
     border-radius: 10px;
     background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: list-item;
     accessible-label: root.c.title + ", " + root.c.artist;
     ta := TouchArea { }
@@ -548,11 +553,13 @@ component StepDot inherits HorizontalLayout {
         y: (parent.height - self.height) / 2;
         border-radius: 10px;
         background: root.on ? Theme.text : (root.past ? Theme.text.with-alpha(0.180) : Theme.text.with-alpha(0.059));
+        animate background { duration: Motion.base; easing: Motion.ease; }
         Text {
             text: root.n + 1;
             font-size: Theme.fs-12;
             font-weight: 600;
             color: root.on ? Theme.bg : (root.past ? Theme.text : Theme.text-3);
+            animate color { duration: Motion.base; easing: Motion.ease; }
         }
     }
     Text {
@@ -560,6 +567,7 @@ component StepDot inherits HorizontalLayout {
         font-size: Theme.fs-12;
         font-weight: root.on ? 600 : 400;
         color: root.on ? Theme.text : Theme.text-3;
+        animate color { duration: Motion.base; easing: Motion.ease; }
         vertical-alignment: center;
     }
 }
@@ -567,7 +575,10 @@ component StepDot inherits HorizontalLayout {
 // Aktarma penceresi: ortada cam modal. Esc eşleştirmede iptal eder, bağlantı adımında kapatır;
 // sonuç adımında emeği silmemek için hiçbir şey yapmaz (kapatma yalnız X ve onayla).
 export component ImportDialog inherits Rectangle {
-    background: #00000080;
+    property <bool> shown: Animations.menus-ms == 0;
+    init => { root.shown = true; }
+    background: root.shown ? #00000080 : #00000000;
+    animate background { duration: Motion.menus; easing: Motion.ease; }
     property <bool> small: root.width < 1000px;
     // Eşleşenler tablosunun ilk sütunu: panel içi genişlikten sabit alanlar düşülür.
     property <length> col1: max(120px, (min(780px, root.width - 48px) - 2 * Theme.sp-24 - 172px - 16px) * 0.56);
@@ -1225,14 +1236,17 @@ export component ImportDialog inherits Rectangle {
 
             // Kapatma onayı: panelin üstünde, sonuçları korumak için varsayılan "Vazgeç".
             if ImportState.confirm-close && ImportState.step == 2: Rectangle {
-                background: #000000a0;
+                property <bool> shown: Animations.menus-ms == 0;
+                init => { self.shown = true; }
+                background: self.shown ? #000000a0 : #00000000;
+                animate background { duration: Motion.menus; easing: Motion.ease; }
                 border-radius: panel.border-radius;
                 TouchArea { }
-                Rectangle {
+                JellyPopup {
                     width: min(380px, parent.width - 32px);
                     height: confirm-col.preferred-height;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
+                    x: (parent.width - self.width) / 2 + self.offset-x;
+                    y: (parent.height - self.height) / 2 + self.offset-y;
                     background: Theme.popup;
                     border-radius: 14px;
                     border-width: 1px;

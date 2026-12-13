@@ -28,11 +28,16 @@ component ArtistSegment inherits Text {
             }
         }
     }
-    if seg-ta.has-hover: Rectangle {
+    Rectangle {
+        x: 0px;
         y: parent.height - 2px;
         height: 1px;
-        width: 100%;
+        width: seg-ta.has-hover ? parent.width : 0px;
+        opacity: seg-ta.has-hover ? 1 : 0;
+        visible: self.opacity > 0.01;
         background: root.hover-color;
+        animate width { duration: Motion.fast; easing: seg-ta.has-hover ? Motion.enter : Motion.exit; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
     }
     KeyFocus {
         radius: 4px;

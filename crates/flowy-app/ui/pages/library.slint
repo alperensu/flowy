@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { LibraryState, DownloadsState, DownloadItem, Pages } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton } from "../components/page_parts.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -141,35 +141,51 @@ component DownloadRow inherits Rectangle {
         }
         Rectangle {
             width: 24px;
-            if root.item.state == 1: ProgressRing {
+            ProgressRing {
                 width: 18px;
                 height: 18px;
                 y: (parent.height - self.height) / 2;
-                progress: root.item.progress;
-                indeterminate: root.item.progress <= 0.001;
+                progress: root.item.state == 1 ? root.item.progress : 0;
+                indeterminate: root.item.state == 1 && root.item.progress <= 0.001;
                 tint: Theme.accent;
+                opacity: root.item.state == 1 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.item.state == 1 ? 1.0 : 0.4) : 1.0;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
             }
-            if root.item.state == 2: Image {
+            Image {
                 source: @image-url("../icons/circle-check.svg");
                 width: 18px;
                 height: 18px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.accent;
+                opacity: root.item.state == 2 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                transform-scale: Animations.jelly ? (root.item.state == 2 ? 1.0 : 0.4) : 1.0;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
-            if root.item.state == 3: Image {
+            Image {
                 source: @image-url("../icons/pause.svg");
                 width: 16px;
                 height: 16px;
                 x: 1px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.text-2;
+                opacity: root.item.state == 3 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
-            if root.item.state == 4: Image {
+            Image {
                 source: @image-url("../icons/circle-alert.svg");
                 width: 18px;
                 height: 18px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.danger;
+                opacity: root.item.state == 4 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
             }
         }
         IconButton {

@@ -433,6 +433,7 @@ export component PillButton inherits Rectangle {
     transform-scale: ta.pressed ? 0.96 : 1.0;
     animate transform-scale { duration: ta.pressed ? Motion.quick(Motion.buttons) : Motion.buttons; easing: ta.pressed ? Motion.ease : Motion.spring; }
     opacity: root.enabled ? 1 : 0.45;
+    animate opacity, border-color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     accessible-role: button;
     accessible-enabled: root.enabled;
     accessible-label: root.text;
@@ -444,6 +445,7 @@ export component PillButton inherits Rectangle {
         font-size: Theme.fs-13;
         font-weight: 600;
         color: root.primary ? Theme.bg : Theme.text;
+        animate color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
 
     ta := TouchArea {

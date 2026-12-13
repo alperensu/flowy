@@ -1,5 +1,5 @@
 import { ListView as StdListView, ScrollView } from "std-widgets.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 
 // Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
 // fare, Esc, tekerlek ve odak olayları pencere düzeyinde izlenir; hız eğrisi, ölü bölge ve
@@ -203,6 +203,11 @@ export component AutoScrollMarker inherits Rectangle {
     border-width: 1.5px;
     border-color: Theme.glass-border;
     accessible-role: none;
+    opacity: AutoScroll.active ? 1 : 0;
+    visible: self.opacity > 0.01;
+    transform-scale: Animations.jelly ? (AutoScroll.active ? 1.0 : 0.85) : 1.0;
+    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    animate transform-scale { duration: Motion.fast; easing: Motion.spring; }
 
     Image {
         source: @image-url("../icons/chevron-up.svg");
@@ -211,6 +216,7 @@ export component AutoScrollMarker inherits Rectangle {
         width: 14px;
         height: 14px;
         colorize: AutoScroll.dir < 0 ? Theme.accent : Theme.text-2;
+        animate colorize { duration: Motion.fast; easing: Motion.ease; }
     }
     Rectangle {
         x: (parent.width - self.width) / 2;
@@ -227,5 +233,6 @@ export component AutoScrollMarker inherits Rectangle {
         width: 14px;
         height: 14px;
         colorize: AutoScroll.dir > 0 ? Theme.accent : Theme.text-2;
+        animate colorize { duration: Motion.fast; easing: Motion.ease; }
     }
 }

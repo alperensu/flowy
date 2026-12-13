@@ -268,39 +268,56 @@ export component PlayerBar inherits GlassPanel {
         // Sağ: uyku, sözler, kuyruk, ses
         HorizontalLayout {
             width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 174px : 148px) : root.width * 0.28;
+            animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
             spacing: Theme.sp-4;
             padding-top: 24px;
             padding-bottom: 24px;
 
-            if AppState.sleep-active: HorizontalLayout {
-                spacing: Theme.sp-4;
-                padding-right: Theme.sp-8;
-                accessible-role: AccessibleRole.text;
-                accessible-label: @tr("Uyku zamanlayıcısı ") + AppState.sleep-text;
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        width: 16px;
-                        height: 16px;
-                        source: @image-url("../icons/moon.svg");
-                        colorize: Theme.accent;
+            HorizontalLayout {
+                spacing: 0px;
+                Rectangle {
+                    width: AppState.sleep-active ? sleep-row.preferred-width : 0px;
+                    height: 32px;
+                    opacity: AppState.sleep-active ? 1 : 0;
+                    visible: self.opacity > 0.01;
+                    clip: self.opacity < 0.99;
+                    animate width { duration: Motion.controls; easing: Motion.ease; }
+                    animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                    sleep-row := HorizontalLayout {
+                        spacing: Theme.sp-4;
+                        padding-right: Theme.sp-8 + Theme.sp-4;
+                        height: 32px;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: @tr("Uyku zamanlayıcısı ") + AppState.sleep-text;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 16px;
+                                height: 16px;
+                                source: @image-url("../icons/moon.svg");
+                                colorize: Theme.accent;
+                                transform-scale: Animations.jelly ? (AppState.sleep-active ? 1.0 : 0.8) : 1.0;
+                                animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
+                                transform-rotation: AppState.sleep-active && Motion.ambient && !Theme.lite ? sin(AppState.ambient-phase * 1.2 * 1rad) * 6deg : 0deg;
+                            }
+                        }
+                        if !root.narrow && AppState.sleep-text != "": Text {
+                            text: AppState.sleep-text;
+                            font-family: Theme.font-text;
+                            font-size: Theme.fs-12;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
                     }
                 }
-                if !root.narrow && AppState.sleep-text != "": Text {
-                    text: AppState.sleep-text;
-                    font-family: Theme.font-text;
-                    font-size: Theme.fs-12;
-                    color: Theme.text-2;
-                    vertical-alignment: center;
-                }
-            }
 
-            IconButton {
-                icon: @image-url("../icons/picture-in-picture.svg");
-                active: AppState.mini-open;
-                label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
-                clicked => { AppState.toggle-mini(); }
+                IconButton {
+                    icon: @image-url("../icons/picture-in-picture.svg");
+                    active: AppState.mini-open;
+                    label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+                    clicked => { AppState.toggle-mini(); }
+                }
             }
             IconButton {
                 icon: @image-url("../icons/mic-vocal.svg");

@@ -421,7 +421,10 @@ export component Dialog inherits Rectangle {
     out property <length> panel-y: box.y;
     out property <length> panel-width: box.width;
     out property <length> panel-height: box.height;
-    background: #00000080;
+    property <bool> shown: Animations.menus-ms == 0;
+    init => { root.shown = true; }
+    background: root.shown ? #00000080 : #00000000;
+    animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { DialogState.cancel(); }
     }
@@ -506,12 +509,18 @@ export component Dialog inherits Rectangle {
                                 border-width: 1px;
                                 border-color: DialogState.checked ? Theme.accent : Theme.glass-border;
                                 background: DialogState.checked ? Theme.accent : transparent;
-                                if DialogState.checked: Text {
+                                animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                                Text {
                                     text: "✓";
                                     color: Theme.bg;
                                     font-size: Theme.fs-13;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
+                                    opacity: DialogState.checked ? 1 : 0;
+                                    visible: self.opacity > 0.01;
+                                    transform-scale: Animations.jelly ? (DialogState.checked ? 1.0 : 0.5) : 1.0;
+                                    animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                                    animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                                 }
                             }
                         }

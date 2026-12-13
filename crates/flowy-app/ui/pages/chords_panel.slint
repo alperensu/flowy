@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { NowState } from "../state.slint";
 import { Chip } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -20,6 +20,7 @@ component ChordStrip inherits Rectangle {
 
     Rectangle {
         x: root.width * 0.12 - root.idx * root.slot;
+        animate x { duration: Motion.lyric; easing: Motion.spring; }
         width: max(root.slot * NowState.chord-strip.length, 1px);
         height: root.height;
 
@@ -40,6 +41,8 @@ component ChordStrip inherits Rectangle {
             );
             color: self.d == 0 ? Theme.text.mix(Theme.accent, 0.82) : Theme.text;
             opacity: self.d == 0 ? 1 : (self.d == 1 ? 0.7 : (self.d == 2 ? 0.5 : (self.d == 3 ? 0.3 : 0)));
+            animate font-size { duration: Motion.lyric; easing: Motion.spring; }
+            animate color, opacity { duration: Motion.lyric; easing: Motion.ease; }
         }
     }
 }
@@ -73,15 +76,25 @@ component FretDiagram inherits Rectangle {
     }
     for f[i] in root.frets: Rectangle {
         property <length> cx: root.x0 + i * root.bw / max(1, root.n - 1);
-        if f > 0: Rectangle {
+        property <int> val: f;
+        property <int> last-pos: 1;
+        init => { if self.val > 0 { self.last-pos = self.val; } }
+        changed val => { if self.val > 0 { self.last-pos = self.val; } }
+        Rectangle {
             x: parent.cx - 10px;
-            y: root.y0 + (f - root.base) * root.rh + root.rh / 2 - 10px;
+            y: root.y0 + ((f > 0 ? f : parent.last-pos) - root.base) * root.rh + root.rh / 2 - 10px;
             width: 20px;
             height: 20px;
             border-radius: 10px;
             background: Theme.accent;
+            opacity: f > 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            transform-scale: Animations.jelly ? (f > 0 ? 1.0 : 0.7) : 1.0;
+            animate y { duration: Motion.lyric; easing: Motion.spring; }
+            animate opacity { duration: Motion.quick(Motion.lyric); easing: Motion.ease; }
+            animate transform-scale { duration: Motion.quick(Motion.lyric); easing: Motion.spring; }
         }
-        if f == 0: Rectangle {
+        Rectangle {
             x: parent.cx - 6px;
             y: root.y0 - 20px;
             width: 12px;
@@ -89,8 +102,11 @@ component FretDiagram inherits Rectangle {
             border-radius: 6px;
             border-width: 1.5px;
             border-color: Theme.text;
+            opacity: f == 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.quick(Motion.lyric); easing: Motion.ease; }
         }
-        if f < 0: Text {
+        Text {
             x: parent.cx - 8px;
             y: root.y0 - 26px;
             width: 16px;
@@ -98,6 +114,9 @@ component FretDiagram inherits Rectangle {
             font-size: Theme.fs-15;
             color: Theme.text-2;
             horizontal-alignment: center;
+            opacity: f < 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.quick(Motion.lyric); easing: Motion.ease; }
         }
     }
     if root.base > 1: Text {
@@ -155,20 +174,24 @@ component PianoDiagram inherits Rectangle {
 
     for pc[i] in [0, 2, 4, 5, 7, 9, 11]: Rectangle {
         x: i * root.kw;
+        y: NowState.chord-keys[pc] ? 2px : 0px;
         width: root.kw - 2px;
         height: 120px;
         border-bottom-left-radius: 4px;
         border-bottom-right-radius: 4px;
         background: NowState.chord-keys[pc] ? (pc == NowState.chord-root-pc ? Theme.accent : Theme.accent.mix(#ffffff, 0.45)) : #f2f1ee;
+        animate y, background { duration: Motion.quick(Motion.lyric); easing: Motion.ease; }
     }
     for pc[i] in [1, 3, 6, 8, 10]: Rectangle {
         property <int> after: [0, 1, 3, 4, 5][i];
         x: (self.after + 1) * root.kw - 8px;
+        y: NowState.chord-keys[pc] ? 2px : 0px;
         width: 15px;
         height: 74px;
         border-bottom-left-radius: 3px;
         border-bottom-right-radius: 3px;
         background: NowState.chord-keys[pc] ? (pc == NowState.chord-root-pc ? Theme.accent : Theme.accent.mix(#000000, 0.25)) : #16171c;
+        animate y, background { duration: Motion.quick(Motion.lyric); easing: Motion.ease; }
     }
 }
 
