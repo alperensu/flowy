@@ -541,6 +541,9 @@ export global FeedbackState {
     in-out property <bool> open;
     in-out property <int> rating: 0;
     in-out property <string> text;
+    // Metnin karakter üst sınırı (sunucu: geri bildirim metni). Açılışta Rust
+    // `FEEDBACK_TEXT_MAX` ile eşitler; bu değer yalnız açılmadan önceki varsayılandır.
+    in-out property <int> text-max: 2000;
     // "Flowy deneyimin nasıl?" sorusu olarak açıldı: "Daha sonra" ve "Bir daha sorma" görünür.
     in-out property <bool> prompt;
     // Çevrimdışı: gönder düğmesi kapalı.

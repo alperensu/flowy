@@ -3812,6 +3812,7 @@ impl PagesCtl {
         let f = ui.global::<FeedbackState>();
         f.set_rating(0);
         f.set_text(SharedString::new());
+        f.set_text_max(flowy_import::counter::FEEDBACK_TEXT_MAX as i32);
         f.set_sending(false);
         f.set_prompt(prompt);
         self.feedback_form.open(prompt);

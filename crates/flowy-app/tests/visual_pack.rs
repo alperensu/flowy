@@ -11,10 +11,10 @@ use std::rc::Rc;
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use image::RgbaImage;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
-    SharedString, VecModel,
+    Color, ComponentHandle, Image, LogicalPosition, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel,
+    SharedPixelBuffer, SharedString, VecModel,
 };
 
 // Koşum build.rs'te ayrıca derlenir (üretim ikilisine girmez).
@@ -546,5 +546,60 @@ fn visual_pack_screens() {
     assert!(
         !by_label(&ui, "Yeniden adlandır").is_empty(),
         "menüde yeniden adlandır"
+    );
+
+    // --- 6: geri bildirim penceresi, 600 karakterlik uzun metin: sarmalı, sonu görünür ---
+    // Metnin sonunda işaret cümlesi var. Kutu 6 satır olduğundan sonu görmek için kutuya tıklanıp
+    // aşağı ok ile imleç sona taşınır (kullanıcı yazarken de aynı kaydırma olur).
+    const TAIL: &str = " Son: bu cümle görünmeli.";
+    let body: String = "Uygulamayı kullanırken çalma listelerimde bazı şarkılar görünmüyor, \
+        arama sonuçlarında da aynı sanatçı iki kez çıkıyor ve ses kısılınca ekolayzer ayarları \
+        sıfırlanıyor. "
+        .repeat(8);
+    let message: String = body
+        .chars()
+        .take(600 - TAIL.chars().count())
+        .chain(TAIL.chars())
+        .collect();
+    assert_eq!(
+        message.chars().count(),
+        600,
+        "test metni 600 karakter olmalı"
+    );
+    let f = ui.global::<FeedbackState>();
+    f.set_open(true);
+    f.set_prompt(false);
+    f.set_rating(4);
+    f.set_offline(false);
+    f.set_sending(false);
+    f.set_text_max(2000);
+    f.set_text(message.as_str().into());
+    ui.set_scene(6);
+    window.set_size(PhysicalSize::new(1012, 720));
+    render(&window, 1012, 720, "");
+    // Kutuya tıkla (odak ve imleç), sonra aşağı ok: imleç son satıra iner ve kutu kayar.
+    let field = by_type(&ui, "TextInput");
+    assert_eq!(field.len(), 1, "geri bildirim: tek metin alanı");
+    let (x0, y0, x1, y1) = rect(&field[0]);
+    let at = LogicalPosition::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button,
+    });
+    for _ in 0..40 {
+        let text: SharedString = Key::DownArrow.into();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    render(&window, 1012, 720, "gorsel-geri-bildirim");
+    assert_eq!(
+        ui.global::<FeedbackState>().get_text().chars().count(),
+        600,
+        "geri bildirim metni 600 karakter kalmalı (sınır 2000)"
     );
 }

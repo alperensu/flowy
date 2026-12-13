@@ -3,6 +3,7 @@ import { MenuState, DialogState, FeedbackState, Pages, MenuEntry } from "../stat
 import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
+import { ScrollView } from "std-widgets.slint";
 
 component MenuItemRow inherits Rectangle {
     in property <MenuEntry> entry;
@@ -317,6 +318,92 @@ export component Dialog inherits Rectangle {
     }
 }
 
+// Geri bildirim metin alanı: sarmalı, kaydırmalı, 6 satır yüksekliğinde. Yazı imleci her zaman
+// görünür kalır. Sınır aşılırsa yazım reddedilir (son geçerli metne döner). Enter yeni satır,
+// Ctrl+Enter gönderir.
+component FeedbackTextArea inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <int> max-chars;
+    // Son sınır içindeki metin: aşan yazımda buraya dönülür.
+    property <string> ok-text;
+    callback submit();
+    public function focus-input() {
+        input.focus();
+    }
+    height: 156px;
+    border-radius: 14px;
+    background: input.has-focus ? #ffffff1a : #ffffff10;
+    border-width: 1px;
+    border-color: input.has-focus ? #ffffff3d : Theme.glass-border;
+    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    changed text => {
+        if root.text == "" {
+            root.ok-text = "";
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Return && e.modifiers.control && !e.modifiers.alt {
+                root.submit();
+                return accept;
+            }
+            reject
+        }
+
+        if root.text == "": Text {
+            x: 18px;
+            y: 12px;
+            width: root.width - 36px;
+            text: root.placeholder;
+            font-size: Theme.fs-15;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+
+        scroll := ScrollView {
+            x: 14px;
+            y: 12px;
+            width: root.width - 28px;
+            height: root.height - 24px;
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: input.preferred-height;
+
+            input := TextInput {
+                x: 4px;
+                width: scroll.visible-width - 20px;
+                height: self.preferred-height;
+                text <=> root.text;
+                font-size: Theme.fs-15;
+                color: Theme.text;
+                selection-background-color: #e6b98066;
+                selection-foreground-color: Theme.text;
+                wrap: word-wrap;
+                single-line: false;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.placeholder;
+                edited => {
+                    if self.text.character-count > root.max-chars {
+                        self.text = root.ok-text;
+                    } else {
+                        root.ok-text = self.text;
+                    }
+                }
+                cursor-position-changed(cpos) => {
+                    // Yazı imleci görünüm dışına çıkarsa kaydırma imleci izler (satır 22px).
+                    if cpos.y + scroll.content-y < 0px {
+                        scroll.content-y = -cpos.y;
+                    } else if cpos.y + scroll.content-y > scroll.visible-height - 22px {
+                        scroll.content-y = min(0px, scroll.visible-height - cpos.y - 22px);
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Geri bildirim: 1-5 yıldız ve isteğe bağlı kısa metin. Esc vazgeçer.
 export component FeedbackDialog inherits Rectangle {
     background: #00000080;
@@ -407,9 +494,30 @@ export component FeedbackDialog inherits Rectangle {
                         }
                     }
                 }
-                TextField {
+                FeedbackTextArea {
                     placeholder: "Eklemek istediklerin (isteğe bağlı)";
                     text <=> FeedbackState.text;
+                    max-chars: FeedbackState.text-max;
+                    submit => {
+                        if FeedbackState.can-send(FeedbackState.rating, FeedbackState.offline, FeedbackState.sending)
+                            && FeedbackState.text.character-count <= FeedbackState.text-max {
+                            FeedbackState.submit();
+                        }
+                    }
+                }
+                // Karakter sayacı: sunucu sınırı; sınıra yaklaşınca uyarı, dolunca hata rengi.
+                HorizontalLayout {
+                    alignment: end;
+                    Text {
+                        text: FeedbackState.text.character-count + " / " + FeedbackState.text-max;
+                        font-size: Theme.fs-13;
+                        color: FeedbackState.text.character-count >= FeedbackState.text-max
+                            ? #ff8a80
+                            : FeedbackState.text.character-count >= FeedbackState.text-max * 0.9
+                                ? #ffb454
+                                : Theme.text-3;
+                        accessible-label: "Karakter sayacı: " + FeedbackState.text.character-count + " / " + FeedbackState.text-max;
+                    }
                 }
                 if FeedbackState.offline: Text {
                     text: "Çevrimdışısın. Bağlantı gelince geri bildirim gönderebilirsin.";
