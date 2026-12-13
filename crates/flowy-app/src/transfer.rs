@@ -117,6 +117,9 @@ const ENTRIES: &[(&str, Rule)] = &[
     (crate::update::AUTO_KEY, Rule::Bool),
     (keys::CLOSE_TO_TRAY, Rule::Bool),
     (keys::GLOBAL_HOTKEYS, Rule::Bool),
+    (crate::pages::sidebar_artists::SHOW_KEY, Rule::Bool),
+    (keys::SMART_SHUFFLE, Rule::Bool),
+    (keys::CRASH_REPORTS, Rule::Bool),
     (
         flowy_store::CACHE_MAX_BYTES_KEY,
         Rule::Int(0, CACHE_MAX_IMPORT_BYTES),
@@ -431,6 +434,10 @@ mod tests {
     #[test]
     fn every_resettable_key_is_exported() {
         for key in keys::RESETTABLE {
+            // Ziyaret kaydı bir istatistiktir; ayar dosyasına girmez (istatistik olarak sıfırlanır).
+            if *key == crate::pages::sidebar_artists::VISITS_KEY {
+                continue;
+            }
             assert!(
                 ENTRIES.iter().any(|(k, _)| k == key),
                 "{key} dışa aktarılan tercihlerde yok"

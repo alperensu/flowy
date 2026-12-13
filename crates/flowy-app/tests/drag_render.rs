@@ -185,7 +185,8 @@ fn drag_states_render_cleanly() {
         app.set_page(Page::Search);
         settle(&window, w, h);
         let side = find(&ui, "LibraryRow");
-        assert!(side.len() >= 6, "kenar çubuğu satırları: {side:?}");
+        // İstatistikler girişi kenar çubuğuna bir satır ekledi: 1280x800'de beş satır görünür.
+        assert!(side.len() >= 5, "kenar çubuğu satırları: {side:?}");
         let target = side[1]; // Gece (0: beğenilenler)
         drag(&ui, "track", "search", 2, SONGS[2].0, SONGS[2].1, 1);
         point(&ui, target.0 + 60.0, target.1 + target.3 / 2.0);

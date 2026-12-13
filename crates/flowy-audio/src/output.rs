@@ -294,6 +294,7 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
     sum_sq
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,

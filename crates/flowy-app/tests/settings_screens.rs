@@ -112,7 +112,6 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
     detail.set_meta("3 şarkı · 9 dk".into());
     detail.set_local(true);
     detail.set_can_pin(true);
-    detail.set_can_smart(true);
     detail.set_tracks(model(
         (1..=3)
             .map(|i| TrackRow {

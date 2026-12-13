@@ -657,7 +657,7 @@ fn set_now(ui: &AppWindow, style: u32, song: usize, playing: bool) {
     app.set_bg_a(backdrop(style));
     app.set_bg_b(backdrop(style));
     app.set_has_bg(true);
-    ui.global::<Theme>().set_accent(accent_of(style));
+    ui.global::<Theme>().set_source_accent(accent_of(style));
     ui.global::<Pages>()
         .set_playing_key(format!("k{song}").into());
 }

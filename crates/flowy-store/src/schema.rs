@@ -348,7 +348,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, MIGRATIONS.len());
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
         conn.execute(
             "INSERT INTO yt_playlist_removed (playlist_id, provider, video_id) VALUES (1, 'p', 'v')",
             [],
@@ -423,12 +423,14 @@ mod tests {
 
     /// Schema version of the released 0.2.3 (migrations 0..=10; 10 adds `yt_playlist_removed`).
     const RELEASED_0_2_3: usize = 11;
+    /// 0.2.6 adds exactly one numbered migration: 11 adds `blocked_tracks`.
+    const RELEASE_0_2_6: usize = RELEASED_0_2_3 + 1;
 
     #[test]
     fn a_0_2_3_database_upgrades_without_a_new_numbered_migration() {
         // 0.2.4 adds no numbered migration: `sidebar_order` comes from `ensure_columns`. A
         // renumbered or duplicated migration would change this count.
-        assert_eq!(MIGRATIONS.len(), RELEASED_0_2_3);
+        assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
         {
@@ -458,7 +460,7 @@ mod tests {
         let v: usize = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, RELEASED_0_2_3);
+        assert_eq!(v, RELEASE_0_2_6);
         assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
         let removed: i64 = conn
             .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
