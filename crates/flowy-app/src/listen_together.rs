@@ -1,5 +1,7 @@
 //! Discord davetleri ve anlık oynatma eşitlemesi. Ağ çağrıları arayüzü bekletmez.
 
+mod live;
+
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -48,7 +50,7 @@ const PUBLISH_RETRY_MAX: Duration = Duration::from_secs(60);
 /// Discord gizli sırrı (join secret) en çok bu kadar karakter olabilir.
 const SECRET_MAX: usize = 128;
 const MAX_POSITION: u64 = 86_400_000;
-const DRIFT_MS: u64 = 2_000;
+const DRIFT_MS: u64 = 1_500;
 /// Konuğun şarkıyı yüklemesi için her denemeden sonra beklenen süreler; en çok 3 deneme.
 const LOAD_WAITS: [Duration; 3] = [
     Duration::from_secs(8),
@@ -1122,7 +1124,12 @@ mod tests {
         assert_eq!(remote.position_at(300, Some(7_000)), 7_000);
         remote.playback.playing = false;
         assert_eq!(remote.position_at(300, None), 6_000);
-        assert_eq!(correction(4_000, 6_000), None);
+        assert_eq!(correction(4_600, 6_000), None, "1,4 sn sapma tolere edilir");
+        assert_eq!(
+            correction(4_000, 6_000),
+            Some(6_000),
+            "2 sn sapma düzeltilir (eşik 1,5 sn)"
+        );
         assert_eq!(correction(8_001, 6_000), Some(6_000));
     }
 

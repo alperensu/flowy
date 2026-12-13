@@ -19,6 +19,7 @@ perf-probe = []
 [dependencies]
 anyhow.workspace = true
 crossbeam-channel.workspace = true
+tungstenite.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-chords = { path = "../flowy-chords" }
 flowy-core = { path = "../flowy-core" }
