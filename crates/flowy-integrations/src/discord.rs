@@ -15,11 +15,18 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+/// Birlikte dinleme partisi. Ev sahibi katılma jetonunu ("Birlikte dinle" düğmesi) taşır;
+/// konukta jeton yoktur. `size` (üye, üst sınır) varsa Discord'da parti boyutu ve "Birlikte
+/// dinleniyor" görünür (biri katılmadan ev sahibinde yoktur).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {
     pub id: String,
-    pub join: String,
+    pub join: Option<String>,
+    pub size: Option<(u32, u32)>,
 }
+
+/// Birlikte dinlerken durum satırına eklenen ek (Discord metni; düğme etiketleri gibi Türkçe).
+pub const TOGETHER_SUFFIX: &str = " · Birlikte dinleniyor";
 
 #[derive(Default)]
 pub struct PresenceEvents {
@@ -165,7 +172,12 @@ pub fn activity_json(a: &Activity) -> Value {
     // göstermez ve düğmelerle `secrets` birlikte gönderilemez; bu yüzden birlikte dinleme daveti
     // aktarma sayfası üzerinden açılan bir bağlantı düğmesidir.
     let mut buttons = Vec::new();
-    if let Some(url) = a.party.as_ref().and_then(|p| join_button_url(&p.join)) {
+    if let Some(url) = a
+        .party
+        .as_ref()
+        .and_then(|p| p.join.as_deref())
+        .and_then(join_button_url)
+    {
         buttons.push(json!({ "label": "Birlikte dinle", "url": url }));
     } else {
         buttons.push(json!({ "label": "Flowy'yi indir", "url": DOWNLOAD_URL }));
@@ -178,8 +190,32 @@ pub fn activity_json(a: &Activity) -> Value {
         buttons.push(json!({ "label": "Şarkıyı dinle", "url": u }));
     }
     act["buttons"] = json!(buttons);
-    if !a.artists.trim().is_empty() {
-        act["state"] = json!(clip(&a.artists));
+    // Parti boyutu yalnız `party.id` ile gider; `secrets` asla gönderilmez (düğmelerle birlikte
+    // reddedilir). Boyut, üye listesinde "(2 / 21)" gibi görünür.
+    let together = a.party.as_ref().and_then(|p| {
+        let (size, max) = p.size?;
+        let valid = !p.id.is_empty() && p.id.len() <= 128 && size >= 1 && size <= max;
+        valid.then(|| json!({ "id": p.id, "size": [size, max] }))
+    });
+    let state = if together.is_some() {
+        let artists = a.artists.trim();
+        if artists.is_empty() {
+            TOGETHER_SUFFIX.trim_start_matches(" · ").to_owned()
+        } else {
+            let room = MAX_TEXT_CHARS - TOGETHER_SUFFIX.chars().count();
+            format!(
+                "{}{TOGETHER_SUFFIX}",
+                artists.chars().take(room).collect::<String>()
+            )
+        }
+    } else {
+        a.artists.clone()
+    };
+    if let Some(party) = together {
+        act["party"] = party;
+    }
+    if !state.trim().is_empty() {
+        act["state"] = json!(clip(&state));
         if let Some(url) = &a.state_url {
             act["state_url"] = json!(url);
         }
@@ -914,13 +950,15 @@ mod tests {
         let secret = "s2.a1.b2.dQw4w9WgXcQ.0.1.1....Deniz".to_string();
         a.party = Some(Party {
             id: id.clone(),
-            join: secret.clone(),
+            join: Some(secret.clone()),
+            size: None,
         });
         let v = activity_json(&a);
         assert_eq!(v["details_url"].as_str(), a.details_url.as_deref());
         assert_eq!(v["state_url"].as_str(), a.state_url.as_deref());
         assert_eq!(v["assets"]["large_url"].as_str(), a.album_url.as_deref());
-        // Discord düğme + secrets birlikteliğini reddeder: parti varken secrets/party gönderilmez.
+        // Discord düğme + secrets birlikteliğini reddeder: secrets hiç gönderilmez; kimse
+        // katılmadan parti boyutu da yoktur.
         assert!(v.get("party").is_none() && v.get("secrets").is_none());
         let b = v["buttons"].as_array().unwrap();
         assert_eq!(b.len(), 2);
@@ -938,7 +976,8 @@ mod tests {
         let mut bad = a.clone();
         bad.party = Some(Party {
             id: id.clone(),
-            join: "s2.ç".into(),
+            join: Some("s2.ç".into()),
+            size: None,
         });
         assert_eq!(activity_json(&bad)["buttons"][0]["label"], "Flowy'yi indir");
         // İzleme adresi yoksa tek düğme.
@@ -958,6 +997,53 @@ mod tests {
         assert!(!small.contains("/master/"));
         assert!(v.get("party").is_none() && v.get("secrets").is_none());
         assert_eq!(v["buttons"][0]["label"], "Flowy'yi indir");
+    }
+
+    #[test]
+    fn together_party_shows_size_and_state_without_secrets() {
+        let mut a = act();
+        let secret = "s2.a1.b2.dQw4w9WgXcQ.0.1.1....Deniz".to_string();
+        // Ev sahibi, bir misafirle: katıl düğmesi kalır, parti boyutu ve durum eki görünür.
+        a.party = Some(Party {
+            id: "0".repeat(32),
+            join: Some(secret),
+            size: Some((2, 21)),
+        });
+        let v = activity_json(&a);
+        assert!(v.get("secrets").is_none());
+        assert_eq!(v["party"]["id"], "0".repeat(32));
+        assert_eq!(v["party"]["size"], json!([2, 21]));
+        assert_eq!(v["state"], format!("Sanatçı{TOGETHER_SUFFIX}"));
+        assert_eq!(v["buttons"][0]["label"], "Birlikte dinle");
+        // Konuk: katıl düğmesi yok, parti ve durum eki var.
+        a.party = Some(Party {
+            id: "0".repeat(32),
+            join: None,
+            size: Some((3, 21)),
+        });
+        let v = activity_json(&a);
+        assert_eq!(v["party"]["size"], json!([3, 21]));
+        assert_eq!(v["buttons"][0]["label"], "Flowy'yi indir");
+        assert!(v["state"].as_str().unwrap().ends_with(TOGETHER_SUFFIX));
+        // Uzun sanatçı adı kırpılır, ek korunur; 128 karakteri aşmaz.
+        a.artists = "x".repeat(300);
+        let v = activity_json(&a);
+        let state = v["state"].as_str().unwrap();
+        assert!(state.chars().count() <= MAX_TEXT_CHARS);
+        assert!(state.ends_with(TOGETHER_SUFFIX));
+        // Sanatçı yoksa yalnız ek (en az 2 karakter).
+        a.artists = String::new();
+        assert_eq!(activity_json(&a)["state"], "Birlikte dinleniyor");
+        // Geçersiz boyut: parti gönderilmez, durum değişmez.
+        a.artists = "Sanatçı".into();
+        a.party = Some(Party {
+            id: "0".repeat(32),
+            join: None,
+            size: Some((5, 2)),
+        });
+        let v = activity_json(&a);
+        assert!(v.get("party").is_none());
+        assert_eq!(v["state"], "Sanatçı");
     }
 
     #[test]
