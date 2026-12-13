@@ -11,9 +11,28 @@ pub const ANALYSIS_RATE: u32 = 11_025;
 pub const FFT_SIZE: usize = 4096;
 pub const HOP: usize = 2048;
 
+pub(crate) const MIN_SAMPLE_RATE: u32 = 4_000;
+pub(crate) const MAX_SAMPLE_RATE: u32 = 384_000;
+
 const PHASES: usize = 128;
 /// Süzgecin yarı genişliği (çıkış örneği cinsinden).
 const HALF_WIDTH: usize = 8;
+const MAX_HALF: usize = 512;
+const MAX_SAMPLE_ABS: f32 = 1e4;
+const MAX_ONSETS: usize = 100_000;
+const MIN_FREQ_HZ: f32 = 65.0;
+/// 65–87 Hz kick davulu geçici bileşenlerini bastırma tavanı (kesirli MIDI).
+const KICK_CEIL_PITCH: f32 = 41.0;
+
+/// Sonlu olmayan (`NaN`/`Inf`) veya aşırı büyük PCM örneklerini güvenli aralığa çeker.
+#[inline]
+fn sanitize_sample(x: f32) -> f32 {
+    if x.is_finite() {
+        x.clamp(-MAX_SAMPLE_ABS, MAX_SAMPLE_ABS)
+    } else {
+        0.0
+    }
+}
 
 /// Pencereli sinc süzgeçle akışlı indirme (parça parça beslenir, bellek sınırlı).
 pub struct Resampler {
@@ -29,12 +48,16 @@ pub struct Resampler {
 
 impl Resampler {
     pub fn new(input_rate: u32) -> Resampler {
-        let ratio = f64::from(input_rate.max(1)) / f64::from(ANALYSIS_RATE);
-        let half = (HALF_WIDTH as f64 * ratio.max(1.0)).ceil() as usize;
-        let taps = 2 * half;
+        let clamped_rate = input_rate.clamp(MIN_SAMPLE_RATE, MAX_SAMPLE_RATE);
+        let ratio = f64::from(clamped_rate) / f64::from(ANALYSIS_RATE);
+        let half = ((HALF_WIDTH as f64) * ratio.max(1.0))
+            .ceil()
+            .clamp(HALF_WIDTH as f64, MAX_HALF as f64) as usize;
+        let taps = half.checked_mul(2).expect("resampler taps overflow");
+        let table_len = PHASES.checked_mul(taps).expect("resampler table overflow");
         // Kesim: çıktının Nyquist'inin biraz altı (girdi örneği biriminde).
         let fc = (0.45 / ratio.max(1.0)) as f32;
-        let mut table = vec![0.0f32; PHASES * taps];
+        let mut table = vec![0.0f32; table_len];
         for p in 0..PHASES {
             let frac = p as f32 / PHASES as f32;
             let row = &mut table[p * taps..(p + 1) * taps];
@@ -56,7 +79,7 @@ impl Resampler {
                 *w = s * win;
                 sum += *w;
             }
-            if sum.abs() > 1e-9 {
+            if sum.is_finite() && sum.abs() > 1e-9 {
                 for w in row.iter_mut() {
                     *w /= sum;
                 }
@@ -74,11 +97,16 @@ impl Resampler {
 
     /// `input`u ekler; hazır çıktı örneklerini `out`a yazar.
     pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        self.buf.extend_from_slice(input);
+        self.buf.extend(input.iter().map(|&x| sanitize_sample(x)));
+        if !self.pos.is_finite() || self.pos < 0.0 {
+            self.pos = 0.0;
+        }
         loop {
             let c = self.pos.floor() as usize;
             // c + half dahil olmak üzere girdi gerekir; başta `half - 1` örnek geriye bakılır.
-            if c + self.half >= self.buf.len() {
+            if c.checked_add(self.half)
+                .is_none_or(|end| end >= self.buf.len())
+            {
                 break;
             }
             let frac = self.pos - c as f64;
@@ -87,12 +115,16 @@ impl Resampler {
             let mut acc = 0.0f32;
             for (t, w) in row.iter().enumerate() {
                 // İndis c - half + 1 + t; başlangıçtan önceki örnekler sıfır sayılır.
-                let idx = (c + t) as isize - self.half as isize + 1;
-                if idx >= 0 {
-                    acc += w * self.buf[idx as usize];
+                if let Some(sample) = c
+                    .checked_add(t)
+                    .and_then(|v| v.checked_add(1))
+                    .and_then(|v| v.checked_sub(self.half))
+                    .and_then(|idx| self.buf.get(idx).copied())
+                {
+                    acc += w * sample;
                 }
             }
-            out.push(acc);
+            out.push(if acc.is_finite() { acc } else { 0.0 });
             self.pos += self.ratio;
         }
         // Artık gerekmeyen girdiyi at.
@@ -130,19 +162,91 @@ struct Peak {
 pub struct Spectrum(Box<[Peak]>);
 
 impl Spectrum {
+    #[cfg(test)]
     pub fn frame(&self, tuning: f32) -> Frame {
-        let strongest = self.0.iter().map(|p| p.fundamental).fold(0.0, f32::max);
+        self.frame_with_context(tuning, None, None, false, false)
+    }
+
+    pub(crate) fn frame_with_context(
+        &self,
+        tuning: f32,
+        prev: Option<&Spectrum>,
+        next: Option<&Spectrum>,
+        is_onset: bool,
+        next_is_onset: bool,
+    ) -> Frame {
+        let strongest = self
+            .0
+            .iter()
+            .map(|p| p.fundamental)
+            .filter(|f| f.is_finite())
+            .fold(0.0f32, f32::max);
+        let is_valid_bass_peak = |p: &Peak| -> bool {
+            if !p.pitch.is_finite() || !p.fundamental.is_finite() || p.fundamental <= 0.0 {
+                return false;
+            }
+            if p.pitch >= KICK_CEIL_PITCH {
+                return true;
+            }
+            Self::is_sustained_low(p, prev, next, is_onset, next_is_onset)
+        };
         let lowest = self
             .0
             .iter()
-            .find(|p| p.pitch < 58.0 && p.fundamental >= 0.13 * strongest);
-        self.fold(tuning, lowest.map(|p| p.pitch))
+            .find(|p| p.pitch < 58.0 && p.fundamental >= 0.13 * strongest && is_valid_bass_peak(p));
+        self.fold(tuning, lowest.map(|p| p.pitch), is_valid_bass_peak)
     }
 
-    fn fold(&self, tuning: f32, low_pitch: Option<f32>) -> Frame {
+    fn is_sustained_low(
+        peak: &Peak,
+        prev: Option<&Spectrum>,
+        next: Option<&Spectrum>,
+        is_onset: bool,
+        next_is_onset: bool,
+    ) -> bool {
+        if prev.is_none() && next.is_none() {
+            return true;
+        }
+        let matches = |spec: &Spectrum, min_ratio: f32| {
+            let min_amp = peak.fundamental * min_ratio;
+            spec.0.iter().any(|q| {
+                q.pitch.is_finite()
+                    && q.fundamental.is_finite()
+                    && (q.pitch - peak.pitch).abs() <= 0.55
+                    && q.fundamental >= min_amp
+            })
+        };
+        if is_onset {
+            if let Some(n) = next {
+                matches(n, 0.35)
+            } else {
+                prev.is_some_and(|p| matches(p, 0.35))
+            }
+        } else if next_is_onset {
+            if let Some(p) = prev {
+                matches(p, 0.30)
+            } else {
+                next.is_some_and(|n| matches(n, 0.30))
+            }
+        } else {
+            prev.is_some_and(|p| matches(p, 0.30)) || next.is_some_and(|n| matches(n, 0.30))
+        }
+    }
+
+    fn fold<F>(&self, tuning: f32, low_pitch: Option<f32>, is_valid_bass_peak: F) -> Frame
+    where
+        F: Fn(&Peak) -> bool,
+    {
+        let tuning = if tuning.is_finite() { tuning } else { 0.0 };
         let mut frame = Frame::SILENT;
         for peak in self.0.iter() {
+            if !peak.pitch.is_finite() || !peak.fundamental.is_finite() || peak.fundamental <= 0.0 {
+                continue;
+            }
             let tuned = peak.pitch - tuning;
+            if !tuned.is_finite() {
+                continue;
+            }
             let nearest = tuned.round();
             let pc = (nearest as i32).rem_euclid(12) as usize;
             // Yumuşak genlik sıkıştırması ve perde sınıfı başına baskın kanıt.
@@ -150,29 +254,46 @@ impl Spectrum {
             let low = if peak.pitch < 45.0 { 0.78 } else { 1.0 };
             let high = if peak.pitch > 83.0 { 0.80 } else { 1.0 };
             let amp = peak.fundamental;
-            let weight = amp / (1.0 + 4.0 * amp) * low * high;
+            let denom = 1.0 + 4.0 * amp;
+            if !denom.is_finite() || denom <= 0.0 {
+                continue;
+            }
+            let weight = amp / denom * low * high;
             let distance = (tuned - nearest).abs();
-            frame.chroma[pc] = frame.chroma[pc].max(weight * (1.0 - distance));
+            let contrib = weight * (1.0 - distance);
+            if contrib.is_finite() && contrib > 0.0 {
+                frame.chroma[pc] = frame.chroma[pc].max(contrib);
+            }
             if let Some(lowest) = low_pitch {
                 let relative = peak.pitch - lowest;
-                if (0.0..12.0).contains(&relative) && peak.pitch < 58.0 {
-                    let bass_weight = amp / (1.0 + relative * 0.42);
-                    frame.bass[pc] = frame.bass[pc].max(bass_weight);
+                if (0.0..12.0).contains(&relative) && peak.pitch < 58.0 && is_valid_bass_peak(peak)
+                {
+                    let bass_denom = 1.0 + relative * 0.42;
+                    let bass_weight = amp / bass_denom;
+                    if bass_weight.is_finite() && bass_weight > 0.0 {
+                        frame.bass[pc] = frame.bass[pc].max(bass_weight);
+                    }
                 }
             }
         }
         let norm = frame.chroma.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if norm > 1e-6 {
+        if norm.is_finite() && norm > 1e-6 {
             for v in &mut frame.chroma {
-                *v /= norm;
+                let scaled = *v / norm;
+                *v = if scaled.is_finite() { scaled } else { 0.0 };
             }
             frame.silent = false;
+        } else {
+            frame.chroma = [0.0; 12];
         }
         let bass_sum = frame.bass.iter().sum::<f32>();
-        if bass_sum > 1e-6 {
+        if bass_sum.is_finite() && bass_sum > 1e-6 {
             for v in &mut frame.bass {
-                *v /= bass_sum;
+                let scaled = *v / bass_sum;
+                *v = if scaled.is_finite() { scaled } else { 0.0 };
             }
+        } else {
+            frame.bass = [0.0; 12];
         }
         frame
     }
@@ -188,15 +309,28 @@ pub struct Tuning {
 
 impl Tuning {
     fn add(&mut self, pitch: f32, weight: f32) {
+        if !pitch.is_finite() || !weight.is_finite() || weight <= 0.0 {
+            return;
+        }
         let (sin, cos) = ((pitch - pitch.round()) * std::f32::consts::TAU).sin_cos();
-        self.x += weight * cos;
-        self.y += weight * sin;
-        self.weight += weight;
+        let dx = weight * cos;
+        let dy = weight * sin;
+        if dx.is_finite() && dy.is_finite() {
+            self.x += dx;
+            self.y += dy;
+            self.weight += weight;
+        }
     }
 
     pub fn offset(&self) -> f32 {
-        if self.x.hypot(self.y) > 0.28 * self.weight {
-            self.y.atan2(self.x) / std::f32::consts::TAU
+        if self.weight.is_finite()
+            && self.weight > 0.0
+            && self.x.is_finite()
+            && self.y.is_finite()
+            && self.x.hypot(self.y) > 0.28 * self.weight
+        {
+            let offset = self.y.atan2(self.x) / std::f32::consts::TAU;
+            if offset.is_finite() { offset } else { 0.0 }
         } else {
             0.0
         }
@@ -221,7 +355,8 @@ impl Onsets {
     pub fn push(&mut self, samples: &[f32]) {
         const BLOCK: usize = ANALYSIS_RATE as usize / 100;
         const REFRACTORY: u64 = ANALYSIS_RATE as u64 * 55 / 1000;
-        for &x in samples {
+        for &raw in samples {
+            let x = sanitize_sample(raw);
             // Birinci fark düşük bas döngülerini bastırır, geniş bantlı atağı öne çıkarır.
             let diff = x - self.previous;
             self.previous = x;
@@ -231,10 +366,21 @@ impl Onsets {
             if self.in_block != BLOCK {
                 continue;
             }
-            self.samples_read += BLOCK as u64;
-            let power = self.sum / BLOCK as f32;
+            self.samples_read = self.samples_read.saturating_add(BLOCK as u64);
+            let raw_power = self.sum / BLOCK as f32;
+            let raw_level = self.level_sum / BLOCK as f32;
+            let power = if raw_power.is_finite() {
+                raw_power
+            } else {
+                0.0
+            };
+            let level = if raw_level.is_finite() {
+                raw_level
+            } else {
+                0.0
+            };
             self.history[self.block] = power;
-            self.levels[self.block] = self.level_sum / BLOCK as f32;
+            self.levels[self.block] = level;
             let before =
                 (self.history[(self.block + 1) % 4] + self.history[(self.block + 2) % 4]) * 0.5;
             let after = (power + self.history[(self.block + 3) % 4]) * 0.5;
@@ -247,12 +393,13 @@ impl Onsets {
             let release = level_after < 0.25 * level_before
                 && level_before > 0.00006
                 && level_after < 0.00006;
-            if self.samples_read >= 4 * BLOCK as u64
+            if self.samples.len() < MAX_ONSETS
+                && self.samples_read >= 4 * BLOCK as u64
                 && (rise || release)
                 && self
                     .samples
                     .last()
-                    .is_none_or(|&last| at - last >= REFRACTORY)
+                    .is_none_or(|&last| at.saturating_sub(last) >= REFRACTORY)
             {
                 self.samples.push(at);
             }
@@ -296,7 +443,7 @@ impl Stft {
             .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / FFT_SIZE as f32).cos())
             .collect();
         let scratch = vec![Complex::new(0.0, 0.0); fft.get_inplace_scratch_len()];
-        let min_bin = (36.0 / HZ_PER_BIN).floor() as usize;
+        let min_bin = ((MIN_FREQ_HZ / HZ_PER_BIN).floor() as usize).max(1);
         let max_bin = (2350.0 / HZ_PER_BIN).floor() as usize;
         Stft {
             fft,
@@ -311,40 +458,62 @@ impl Stft {
     }
 
     pub fn spectrum(&mut self, samples: &[f32], tuning: &mut Tuning) -> Spectrum {
-        debug_assert_eq!(samples.len(), FFT_SIZE);
-        let center = (FFT_SIZE - HOP) / 2;
-        let energy: f32 = samples[center..center + HOP].iter().map(|x| x * x).sum();
-        if energy < SILENCE_RMS.powi(2) * HOP as f32 {
+        if samples.len() < FFT_SIZE {
             return Spectrum(Box::new([]));
         }
-        for ((c, &x), &w) in self.spec.iter_mut().zip(samples).zip(&self.window) {
-            *c = Complex::new(x * w, 0.0);
+        let samples = &samples[..FFT_SIZE];
+        let center = (FFT_SIZE - HOP) / 2;
+        let energy: f32 = samples[center..center + HOP]
+            .iter()
+            .map(|&raw| {
+                let x = sanitize_sample(raw);
+                x * x
+            })
+            .sum();
+        if !energy.is_finite() || energy < SILENCE_RMS.powi(2) * HOP as f32 {
+            return Spectrum(Box::new([]));
+        }
+        for ((c, &raw), &w) in self.spec.iter_mut().zip(samples).zip(&self.window) {
+            *c = Complex::new(sanitize_sample(raw) * w, 0.0);
         }
         self.fft
             .process_with_scratch(&mut self.spec, &mut self.scratch);
         for (p, c) in self.power.iter_mut().zip(&self.spec) {
-            *p = c.norm_sqr();
+            let sq = c.norm_sqr();
+            *p = if sq.is_finite() { sq } else { 0.0 };
         }
         let peak = self.power[self.min_bin..=self.max_bin]
             .iter()
             .copied()
-            .fold(0.0, f32::max);
+            .filter(|p| p.is_finite())
+            .fold(0.0f32, f32::max);
+        if !peak.is_finite() || peak <= 0.0 {
+            return Spectrum(Box::new([]));
+        }
         let floor = (peak * 0.025f32.powi(2)).max(0.01);
         self.peaks.clear();
         for k in self.min_bin..=self.max_bin {
             let (a, l, r) = (self.power[k], self.power[k - 1], self.power[k + 1]);
-            if a < floor || a <= l || a < r {
+            if !a.is_finite() || !l.is_finite() || !r.is_finite() || a < floor || a <= l || a < r {
                 continue;
             }
             let (ll, lc, lr) = ((l + 1e-9).ln(), a.ln(), (r + 1e-9).ln());
             let denom = ll - 2.0 * lc + lr;
-            let delta = if denom < -1e-9 {
-                (0.5 * (ll - lr) / denom).clamp(-0.5, 0.5)
+            let delta = if denom.is_finite() && denom < -1e-9 {
+                let d = 0.5 * (ll - lr) / denom;
+                if d.is_finite() {
+                    d.clamp(-0.5, 0.5)
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
             let pitch = 69.0 + 12.0 * ((k as f32 + delta) * (HZ_PER_BIN / 440.0)).log2();
             let amp = a.sqrt() * (4.0 / FFT_SIZE as f32) * (-0.125 * (ll - lr) * delta).exp();
+            if !pitch.is_finite() || !amp.is_finite() || amp <= 0.0 {
+                continue;
+            }
             self.peaks.push(Peak {
                 pitch,
                 amp,
@@ -373,8 +542,13 @@ impl Stft {
                 }
             }
             let fundamental = (p.amp - explained).max(0.045 * p.amp);
+            let fundamental = if fundamental.is_finite() {
+                fundamental
+            } else {
+                0.0
+            };
             self.peaks[i].fundamental = fundamental;
-            if (48.0..=83.0).contains(&p.pitch) {
+            if (48.0..=83.0).contains(&p.pitch) && fundamental > 0.0 {
                 tuning.add(p.pitch, fundamental.min(0.20));
             }
         }
@@ -471,5 +645,67 @@ mod tests {
                 .frame(0.0)
                 .silent
         );
+    }
+
+    #[test]
+    fn non_finite_and_extreme_samples_produce_finite_output() {
+        let mut st = Stft::new();
+        let mut tuning = Tuning::default();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30] {
+            let samples = vec![bad; FFT_SIZE];
+            let frame = st.spectrum(&samples, &mut tuning).frame(0.0);
+            assert!(frame.chroma.iter().all(|v| v.is_finite()));
+            assert!(frame.bass.iter().all(|v| v.is_finite()));
+        }
+        assert!(tuning.offset().is_finite());
+
+        let bad_buf: Vec<f32> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30]
+            .into_iter()
+            .cycle()
+            .take(512)
+            .collect();
+        let mut rs = Resampler::new(44_100);
+        let mut out = Vec::new();
+        rs.push(&bad_buf, &mut out);
+        assert!(out.iter().all(|v| v.is_finite()));
+
+        let mut onsets = Onsets::default();
+        onsets.push(&bad_buf);
+    }
+
+    #[test]
+    fn extreme_sample_rates_are_bounded() {
+        for rate in [0u32, 1, 100, u32::MAX] {
+            let mut rs = Resampler::new(rate);
+            let mut out = Vec::new();
+            rs.push(&[0.25; 256], &mut out);
+            assert!(out.len() <= 2048);
+            assert!(out.iter().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn kick_transient_is_suppressed_while_sustained_bass_is_kept() {
+        let mut st = Stft::new();
+        let mut tuning = Tuning::default();
+        // 50 Hz sub-kick (below 65 Hz cutoff) does not produce bass.
+        let sub_kick = sine(ANALYSIS_RATE, 50.0, 0.5);
+        let sub_spec = st.spectrum(&sub_kick[..FFT_SIZE], &mut tuning);
+        assert!(sub_spec.frame(0.0).bass.iter().all(|&v| v == 0.0));
+
+        // 73.4 Hz (D2) transient on a single onset frame with silent neighbors is suppressed.
+        let silent = st.spectrum(&vec![0.0; FFT_SIZE], &mut tuning);
+        let kick_73 = sine(ANALYSIS_RATE, 73.42, 0.5);
+        let kick_spec = st.spectrum(&kick_73[..FFT_SIZE], &mut tuning);
+        let suppressed =
+            kick_spec.frame_with_context(0.0, Some(&silent), Some(&silent), true, false);
+        assert!(suppressed.bass.iter().all(|&v| v == 0.0));
+
+        // Sustained C2 (65.41 Hz) across adjacent frames is retained in bass.
+        let c2 = sine(ANALYSIS_RATE, 65.41, 0.5);
+        let c2_a = st.spectrum(&c2[..FFT_SIZE], &mut tuning);
+        let c2_b = st.spectrum(&c2[..FFT_SIZE], &mut tuning);
+        let kept = c2_a.frame_with_context(0.0, Some(&silent), Some(&c2_b), true, false);
+        assert!(kept.bass[0] > 0.9);
     }
 }

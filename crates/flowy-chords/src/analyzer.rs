@@ -1,11 +1,20 @@
 //! Akışlı çözümleyici. PCM parça parça verilir, bellek ve iş kare sayısıyla sınırlıdır.
 
-use crate::dsp::{ANALYSIS_RATE, FFT_SIZE, Frame, HOP, Onsets, Resampler, Spectrum, Stft, Tuning};
+use crate::dsp::{
+    ANALYSIS_RATE, FFT_SIZE, Frame, HOP, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, Onsets, Resampler,
+    Spectrum, Stft, Tuning,
+};
 use crate::recognize::{detect_key, viterbi};
 use crate::theory::{Analysis, Chord, ChordSegment, PitchClass};
 
+const INPUT_CHUNK: usize = 4096;
+/// En fazla çözümlenecek süre (saniye): uzun/güvensiz kayıtlarda bellek üst sınırı.
+const MAX_ANALYSIS_SECS: u64 = 30 * 60;
+const MAX_FRAMES: usize = ((MAX_ANALYSIS_SECS * ANALYSIS_RATE as u64) / HOP as u64) as usize;
+
 pub struct ChordAnalyzer {
     input_rate: u32,
+    valid_rate: bool,
     resampler: Resampler,
     stft: Stft,
     resampled: Vec<f32>,
@@ -14,15 +23,18 @@ pub struct ChordAnalyzer {
     tuning: Tuning,
     onsets: Onsets,
     input_samples: u64,
-    output_samples: usize,
+    output_samples: u64,
 }
 
 impl ChordAnalyzer {
     /// `sample_rate` tek kanallı PCM'in örnekleme hızıdır.
     pub fn new(sample_rate: u32) -> ChordAnalyzer {
+        let valid_rate = (MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate);
+        let effective_rate = sample_rate.clamp(MIN_SAMPLE_RATE, MAX_SAMPLE_RATE);
         ChordAnalyzer {
-            input_rate: sample_rate.max(1),
-            resampler: Resampler::new(sample_rate),
+            input_rate: effective_rate,
+            valid_rate,
+            resampler: Resampler::new(effective_rate),
             stft: Stft::new(),
             resampled: Vec::new(),
             // İlk Hann penceresinin merkezi t=0. Pencere süresi zaman eksenine eklenmez.
@@ -37,46 +49,76 @@ impl ChordAnalyzer {
 
     /// Şimdiye dek çözülen süre (ms).
     pub fn processed_ms(&self) -> u64 {
-        self.input_samples * 1000 / u64::from(self.input_rate)
+        if !self.valid_rate {
+            return 0;
+        }
+        (u128::from(self.input_samples) * 1000 / u128::from(self.input_rate)) as u64
     }
 
     pub fn push(&mut self, mono: &[f32]) {
-        self.input_samples += mono.len() as u64;
-        self.resampled.clear();
-        self.resampler.push(mono, &mut self.resampled);
-        self.output_samples += self.resampled.len();
-        self.onsets.push(&self.resampled);
-        self.pending.extend_from_slice(&self.resampled);
-        let mut consumed = 0;
-        while self.pending.len() - consumed >= FFT_SIZE {
-            let window = &self.pending[consumed..consumed + FFT_SIZE];
-            self.spectra
-                .push(self.stft.spectrum(window, &mut self.tuning));
-            consumed += HOP;
+        if !self.valid_rate {
+            return;
         }
-        self.pending.drain(..consumed);
+        self.input_samples = self.input_samples.saturating_add(mono.len() as u64);
+        if self.spectra.len() >= MAX_FRAMES {
+            return;
+        }
+        for chunk in mono.chunks(INPUT_CHUNK) {
+            if self.spectra.len() >= MAX_FRAMES {
+                break;
+            }
+            self.resampled.clear();
+            self.resampler.push(chunk, &mut self.resampled);
+            self.output_samples = self
+                .output_samples
+                .saturating_add(self.resampled.len() as u64);
+            self.onsets.push(&self.resampled);
+            self.pending.extend_from_slice(&self.resampled);
+            let mut consumed = 0;
+            while self.pending.len().saturating_sub(consumed) >= FFT_SIZE {
+                if self.spectra.len() >= MAX_FRAMES {
+                    break;
+                }
+                let window = &self.pending[consumed..consumed + FFT_SIZE];
+                self.spectra
+                    .push(self.stft.spectrum(window, &mut self.tuning));
+                consumed += HOP;
+            }
+            if self.spectra.len() >= MAX_FRAMES {
+                self.pending.clear();
+                self.resampled.clear();
+                break;
+            }
+            self.pending.drain(..consumed);
+        }
     }
 
     pub fn finish(mut self) -> Analysis {
-        while self.spectra.len() * HOP < self.output_samples {
+        if !self.valid_rate {
+            return Analysis {
+                segments: Vec::new(),
+                key: None,
+                duration_ms: 0,
+            };
+        }
+        while self.spectra.len() < MAX_FRAMES
+            && (self.spectra.len() as u64).saturating_mul(HOP as u64) < self.output_samples
+        {
             self.pending.resize(FFT_SIZE, 0.0);
             self.spectra
                 .push(self.stft.spectrum(&self.pending, &mut self.tuning));
             self.pending.drain(..HOP);
         }
+        self.pending = Vec::new();
+        self.resampled = Vec::new();
         let duration_ms = self.processed_ms();
         let tuning = self.tuning.offset();
-        let frames: Vec<_> = self.spectra.iter().map(|s| s.frame(tuning)).collect();
-        let mut sum = [0.0f32; 12];
-        for f in &frames {
-            for (s, c) in sum.iter_mut().zip(&f.chroma) {
-                *s += c;
-            }
-        }
-        let key = detect_key(&sum);
-        let anchors: Vec<_> = (0..frames.len())
+        let frame_count = self.spectra.len();
+        let anchors: Vec<_> = (0..frame_count)
             .map(|i| {
-                let midpoint = (i * HOP).saturating_sub(HOP / 2) as u64;
+                let midpoint = (i as u64)
+                    .saturating_mul(HOP as u64)
+                    .saturating_sub(HOP as u64 / 2);
                 onset_near(midpoint, &self.onsets.samples)
             })
             .collect();
@@ -84,10 +126,33 @@ impl ChordAnalyzer {
             .iter()
             .enumerate()
             .map(|(i, anchor)| {
-                let midpoint = (i * HOP).saturating_sub(HOP / 2) as u64;
+                let midpoint = (i as u64)
+                    .saturating_mul(HOP as u64)
+                    .saturating_sub(HOP as u64 / 2);
                 anchor.is_some_and(|s| s.abs_diff(midpoint) <= HOP as u64 / 2)
             })
             .collect();
+        self.onsets.samples = Vec::new();
+        let spectra = std::mem::take(&mut self.spectra);
+        let frames: Vec<_> = (0..spectra.len())
+            .map(|i| {
+                let prev = i.checked_sub(1).and_then(|j| spectra.get(j));
+                let next = spectra.get(i + 1);
+                let is_onset = nearby_onsets.get(i).copied().unwrap_or(false);
+                let next_is_onset = nearby_onsets.get(i + 1).copied().unwrap_or(false);
+                spectra[i].frame_with_context(tuning, prev, next, is_onset, next_is_onset)
+            })
+            .collect();
+        drop(spectra);
+        let mut sum = [0.0f32; 12];
+        for f in &frames {
+            for (s, c) in sum.iter_mut().zip(&f.chroma) {
+                if c.is_finite() {
+                    *s += c;
+                }
+            }
+        }
+        let key = detect_key(&sum);
         let path = viterbi(&frames, &nearby_onsets, key);
         let segments = segments(&path, &frames, &anchors, duration_ms);
         Analysis {
@@ -112,8 +177,8 @@ fn onset_near(midpoint: u64, onsets: &[u64]) -> Option<u64> {
 }
 
 fn samples_to_ms(samples: u64) -> u64 {
-    let rate = u64::from(ANALYSIS_RATE);
-    (samples * 1000 + rate / 2) / rate
+    let rate = u128::from(ANALYSIS_RATE);
+    ((u128::from(samples) * 1000 + rate / 2) / rate) as u64
 }
 
 fn segments(
@@ -148,7 +213,9 @@ fn segments(
         let end_ms = if next == labels.len() {
             duration_ms
         } else {
-            let midpoint = (next * HOP - HOP / 2) as u64;
+            let midpoint = (next as u64)
+                .saturating_mul(HOP as u64)
+                .saturating_sub(HOP as u64 / 2);
             anchors[next]
                 .map(samples_to_ms)
                 .filter(|&ms| ms > start_ms)
@@ -184,18 +251,65 @@ fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
         return;
     }
     let mut bass = [0.0f32; 12];
+    let mut bass_frames = 0usize;
     for frame in frames {
-        for (total, observed) in bass.iter_mut().zip(frame.bass) {
-            *total += observed;
+        let frame_total: f32 = frame
+            .bass
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .sum();
+        if frame_total > 1e-6 {
+            bass_frames += 1;
+            for (total, observed) in bass.iter_mut().zip(frame.bass) {
+                if observed.is_finite() && observed > 0.0 {
+                    *total += observed;
+                }
+            }
         }
     }
-    let preferred = |profile: &[f32; 12], n: usize| {
+    let is_chord_tone = |pc: usize| {
         chord
             .quality
             .intervals()
             .iter()
-            .map(|&step| (chord.root.index() + step) % 12)
-            .find(|&pc| profile[pc] >= 0.66 * n as f32)
+            .any(|&step| (chord.root.index() + step) % 12 == pc)
+    };
+    let preferred = |profile: &[f32; 12], n: usize, allow_out_of_chord: bool| {
+        if n == 0 {
+            return None;
+        }
+        let nf = n as f32;
+        let mut best_pc = 0usize;
+        let mut best_val = 0.0f32;
+        let mut second_val = 0.0f32;
+        for (pc, &raw) in profile.iter().enumerate() {
+            let v = if raw.is_finite() && raw > 0.0 {
+                raw
+            } else {
+                0.0
+            };
+            if v > best_val {
+                second_val = best_val;
+                best_val = v;
+                best_pc = pc;
+            } else if v > second_val {
+                second_val = v;
+            }
+        }
+        if best_val <= 0.0 {
+            return None;
+        }
+        if is_chord_tone(best_pc) {
+            if best_val >= 0.66 * nf || (best_val >= 0.50 * nf && best_val >= 2.0 * second_val) {
+                return Some(best_pc);
+            }
+            return None;
+        }
+        if allow_out_of_chord && best_val >= 0.72 * nf && best_val >= 2.5 * second_val {
+            return Some(best_pc);
+        }
+        None
     };
     let annotate = |pc: Option<usize>| Chord {
         bass: pc
@@ -203,13 +317,13 @@ fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
             .map(|pc| PitchClass::new(pc as i32)),
         ..chord
     };
-    let whole = annotate(preferred(&bass, frames.len()));
+    let whole = annotate(preferred(&bass, bass_frames, bass_frames >= 2));
     let from = labels.len();
     let mut current = None;
     let mut start = 0;
     for (i, pair) in frames.windows(2).enumerate() {
-        let Some(pc) =
-            preferred(&pair[0].bass, 1).filter(|p| Some(*p) == preferred(&pair[1].bass, 1))
+        let Some(pc) = preferred(&pair[0].bass, 1, true)
+            .filter(|p| Some(*p) == preferred(&pair[1].bass, 1, true))
         else {
             continue;
         };
@@ -230,4 +344,101 @@ pub fn analyze(mono: &[f32], sample_rate: u32) -> Analysis {
         a.push(chunk);
     }
     a.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theory::Quality;
+
+    fn frame_with_bass(pc: Option<usize>, strength: f32) -> Frame {
+        let mut f = Frame {
+            silent: false,
+            ..Frame::SILENT
+        };
+        if let Some(p) = pc {
+            f.bass[p] = strength;
+        }
+        f
+    }
+
+    #[test]
+    fn invalid_sample_rates_return_empty_without_upsampling() {
+        for rate in [0u32, 1, 500, u32::MAX] {
+            let mut analyzer = ChordAnalyzer::new(rate);
+            analyzer.push(&[0.5; 4096]);
+            assert_eq!(analyzer.processed_ms(), 0);
+            let analysis = analyzer.finish();
+            assert!(analysis.segments.is_empty());
+            assert_eq!(analysis.duration_ms, 0);
+        }
+    }
+
+    #[test]
+    fn nan_and_inf_pcm_do_not_panic_or_poison() {
+        let bad: Vec<f32> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30]
+            .into_iter()
+            .cycle()
+            .take(44_100)
+            .collect();
+        let analysis = analyze(&bad, 44_100);
+        assert_eq!(analysis.duration_ms, 1000);
+        assert!(!analysis.segments.is_empty());
+    }
+
+    #[test]
+    fn out_of_chord_slash_bass_is_detected_when_stable() {
+        let cases = [
+            (Chord::new(PitchClass::new(2), Quality::Maj), 0, "D/C"),
+            (Chord::new(PitchClass::new(9), Quality::Min), 7, "Am/G"),
+            (Chord::new(PitchClass::new(0), Quality::Maj), 10, "C/A#"),
+            (Chord::new(PitchClass::new(5), Quality::Maj), 7, "F/G"),
+        ];
+        for (chord, bass_pc, want) in cases {
+            let frames: Vec<Frame> = (0..4)
+                .map(|_| frame_with_bass(Some(bass_pc), 0.95))
+                .collect();
+            let mut labels = Vec::new();
+            label_bass_run(chord, &frames, &mut labels);
+            assert_eq!(labels.len(), 4);
+            assert!(
+                labels.iter().all(|c| c.name() == want),
+                "{want}: {labels:?}"
+            );
+        }
+
+        // Single-frame out-of-chord bass with no other bass frames must not trigger slash.
+        let single_bleed = vec![
+            frame_with_bass(None, 0.0),
+            frame_with_bass(Some(7), 0.95),
+            frame_with_bass(None, 0.0),
+            frame_with_bass(None, 0.0),
+        ];
+        let mut labels = Vec::new();
+        label_bass_run(
+            Chord::new(PitchClass::new(5), Quality::Maj),
+            &single_bleed,
+            &mut labels,
+        );
+        assert!(labels.iter().all(|c| c.name() == "F"));
+    }
+
+    #[test]
+    fn whole_fallback_counts_only_frames_with_bass() {
+        // 60% bass frames (E in C major), 40% bassless rest frames -> still C/E.
+        let frames = vec![
+            frame_with_bass(Some(4), 0.9),
+            frame_with_bass(None, 0.0),
+            frame_with_bass(Some(4), 0.9),
+            frame_with_bass(None, 0.0),
+            frame_with_bass(Some(4), 0.9),
+        ];
+        let mut labels = Vec::new();
+        label_bass_run(
+            Chord::new(PitchClass::new(0), Quality::Maj),
+            &frames,
+            &mut labels,
+        );
+        assert!(labels.iter().all(|c| c.name() == "C/E"), "{labels:?}");
+    }
 }
