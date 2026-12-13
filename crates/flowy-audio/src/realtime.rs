@@ -81,6 +81,8 @@ mod win {
         THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_TIME_CRITICAL,
     };
 
+    const PRO_AUDIO_TASK: [u16; 10] = [80, 114, 111, 32, 65, 117, 100, 105, 111, 0];
+
     pub fn raise_producer() -> bool {
         // SAFETY: GetCurrentThread sahte tutamak döndürür; kapatılması gerekmez.
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
@@ -92,11 +94,10 @@ mod win {
     }
 
     pub fn register_pro_audio() -> bool {
-        let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
         let mut index = 0u32;
-        // SAFETY: `task` NUL ile biter ve çağrı süresince yaşar; `index` yerel değişkendir.
+        // SAFETY: `PRO_AUDIO_TASK` NUL ile biter ve statik olarak yaşar; `index` yerel değişkendir.
         // Dönen tutamak iş parçacığı bitince sistem tarafından bırakılır.
-        let handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(PRO_AUDIO_TASK.as_ptr(), &mut index) };
         !handle.is_null()
     }
 

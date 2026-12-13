@@ -980,6 +980,7 @@ impl TrackSource {
         g.failure = None;
         g.skipped_frames = 0;
         g.trim.restart(ms);
+        let fmt = fmt.or_else(|| g.seek.as_ref().and_then(|seek| seek.fmt));
         g.seek = Some(SeekReq { ms, fmt });
         self.pipe.cv.notify_all();
     }

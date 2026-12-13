@@ -307,6 +307,7 @@ struct Engine {
     /// there (0: none).
     ends: VecDeque<(u64, u64)>,
     last_position: Instant,
+    last_audio_stats_log: Instant,
     near_end_sent: bool,
     buffering: bool,
 }
@@ -372,6 +373,7 @@ impl Engine {
             produced: 0,
             ends: VecDeque::new(),
             last_position: Instant::now(),
+            last_audio_stats_log: Instant::now(),
             near_end_sent: false,
             buffering: false,
         }
@@ -1009,6 +1011,10 @@ impl Engine {
         let written = res.samples / ch;
         self.eq.process(&mut self.buf[..res.samples]);
         out.write(&self.buf[..res.samples]);
+        out.shared.track_ended.store(
+            self.mixer.current().is_none() && !self.mixer.has_next(),
+            Ordering::Relaxed,
+        );
         self.produced += written as u64;
         let queued_ms = out.queued_frames() * 1000 / out.rate as u64;
         if res.starved && self.state == PlaybackState::Playing && queued_ms < 100 {
@@ -1129,6 +1135,20 @@ impl Engine {
     }
 
     fn emit_periodic(&mut self) {
+        if self.state == PlaybackState::Playing
+            && self.last_audio_stats_log.elapsed() >= Duration::from_secs(60)
+        {
+            if let Some(out) = &self.out {
+                let underruns = out.shared.underrun_frames.load(Ordering::Relaxed);
+                let xruns = out.shared.xrun_count.load(Ordering::Relaxed);
+                if underruns != 0 || xruns != 0 {
+                    eprintln!(
+                        "[uyarı] flowy-audio: ses sayaçları underrun_frame={underruns}, xrun={xruns}"
+                    );
+                }
+            }
+            self.last_audio_stats_log = Instant::now();
+        }
         if self.state == PlaybackState::Playing
             && self.last_position.elapsed()
                 >= Duration::from_millis(self.cfg.position_interval_ms as u64)
