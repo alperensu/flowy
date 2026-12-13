@@ -414,6 +414,9 @@ impl LyricsProvider for YtMusic {
         if track.provider != PROVIDER_ID {
             return Ok(None);
         }
+        if track.id.trim().is_empty() {
+            return Ok(None);
+        }
 
         let details = match self.run(self.query().music_details(&track.id)).await {
             Ok(details) => details,
@@ -423,6 +426,9 @@ impl LyricsProvider for YtMusic {
         let Some(lyrics_id) = details.lyrics_id.as_deref() else {
             return Ok(None);
         };
+        if lyrics_id.trim().is_empty() {
+            return Ok(None);
+        }
         let lyrics = match self.run(self.query().music_lyrics(lyrics_id)).await {
             Ok(lyrics) => lyrics,
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),

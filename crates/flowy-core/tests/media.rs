@@ -4,6 +4,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,9 @@ use flowy_core::{
     AppCommand, CollectionKind, Controller, ControllerHandle, CoreEvent, DownloadManager,
     DownloadState, MediaCache, MediaOptions, OFFLINE_SKIP_MESSAGE, QueueSource,
 };
-use flowy_plugin_api::{AudioCodec, AudioStream, ErrorKind};
+use flowy_plugin_api::{
+    AudioCodec, AudioStream, ErrorKind, Lyrics, LyricsProvider, ProviderResult, Track,
+};
 use flowy_store::Store;
 use tiny_http::{Header, Response, Server};
 
@@ -32,6 +35,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with_lyrics(Arc::new(FakeLyrics))
+}
+
+fn rig_with_lyrics(lyrics: Arc<dyn LyricsProvider>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_in_memory().unwrap();
     let media = MediaCache::open(dir.path().join("audio-cache"), store.clone()).unwrap();
@@ -42,7 +49,7 @@ fn rig() -> Rig {
     let (handle, events) = Controller::new_with_media(
         Arc::new(FakeMeta),
         audio.clone(),
-        Arc::new(FakeLyrics),
+        lyrics,
         sink.clone(),
         player_rx,
         store.clone(),
@@ -62,6 +69,20 @@ fn rig() -> Rig {
         store,
         media,
         _dir: dir,
+    }
+}
+
+struct RecordingLyrics(Arc<Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl LyricsProvider for RecordingLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
+        self.0.lock().unwrap().push(track.id.clone());
+        Ok(None)
     }
 }
 
@@ -267,8 +288,10 @@ fn url_only_preload_mode_does_not_prefetch_audio() {
 
 #[test]
 fn offline_skips_uncached_tracks_to_the_next_cached_one() {
-    let r = rig();
+    let lyric_calls = Arc::new(Mutex::new(Vec::new()));
+    let r = rig_with_lyrics(Arc::new(RecordingLyrics(lyric_calls.clone())));
     r.cache_track("z", &[3u8; 2000]);
+    r.cache_track("w", &[4u8; 2000]);
     for id in ["x", "y"] {
         r.audio.fail(id, ErrorKind::Network);
     }
@@ -287,6 +310,18 @@ fn offline_skips_uncached_tracks_to_the_next_cached_one() {
     );
     // "y" was skipped without a network attempt.
     assert_eq!(r.audio.calls_for("y"), 0);
+
+    r.handle.send(AppCommand::PlayTrack(track("w")));
+    r.wait_event("offline track w", |e| {
+        matches!(e, CoreEvent::NowPlaying(now) if now.track.as_ref().is_some_and(|t| t.id == "w"))
+    });
+    r.wait_event("offline track lyrics reset", |e| {
+        matches!(e, CoreEvent::Lyrics(None))
+    });
+    r.wait_event("offline track lyrics result", |e| {
+        matches!(e, CoreEvent::Lyrics(None))
+    });
+    assert_eq!(*lyric_calls.lock().unwrap(), ["x"]);
 }
 
 #[test]

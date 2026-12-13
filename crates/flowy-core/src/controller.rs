@@ -49,7 +49,7 @@ const OFFLINE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 /// The "disk full" notice is shown at most this often.
 const DISK_FULL_NOTICE_EVERY: Duration = Duration::from_secs(600);
-const LYRICS_TIMEOUT: Duration = Duration::from_secs(12);
+const LYRICS_TIMEOUT: Duration = Duration::from_secs(25);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 const RECENT_WINDOW_SECS: i64 = 7 * 24 * 3600;
 /// After a smart-shuffle batch that brought nothing, wait this long before asking again.
@@ -2844,9 +2844,16 @@ impl Controller {
     }
 
     fn spawn_lyrics(&self, track: Track) {
+        let epoch = self.track_gen;
+        if self.known_offline() {
+            let _ = self.internal_tx.send(Internal::Lyrics {
+                epoch,
+                lyrics: None,
+            });
+            return;
+        }
         let p = self.lyrics.clone();
         let tx = self.internal_tx.clone();
-        let epoch = self.track_gen;
         tokio::spawn(async move {
             let lyrics =
                 guarded(async move { with_timeout(LYRICS_TIMEOUT, p.lyrics(&track)).await })
