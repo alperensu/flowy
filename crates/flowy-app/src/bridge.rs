@@ -233,10 +233,6 @@ impl PositionThrottle {
 const TOAST_MS: u64 = 3000;
 
 /// Zemin çapraz geçiş süresi (background.slint `Motion.slow` ile aynı).
-fn bg_fade() -> Duration {
-    crate::motion::slow(crate::motion::current())
-}
-
 /// Kaydedilen kuyruğun en çok şarkı sayısı.
 pub const SAVED_QUEUE_MAX: usize = 500;
 
@@ -1265,14 +1261,17 @@ impl Shell {
             self.cover_pending = Some((key, img, accent));
             return;
         }
+        let fade = self.ui.upgrade().map_or(Duration::ZERO, |ui| {
+            Duration::from_millis(ui.global::<crate::Animations>().get_song_ms() as u64)
+        });
         if let Some(at) = self.cover_flip_at {
             let elapsed = at.elapsed();
-            if elapsed < bg_fade() {
+            if elapsed < fade {
                 self.cover_pending = Some((key, img, accent));
                 if !self.minimized && !self.quiet {
                     self.cover_timer.start(
                         slint::TimerMode::SingleShot,
-                        bg_fade().saturating_sub(elapsed),
+                        fade.saturating_sub(elapsed),
                         || {
                             with_shell(|sh| {
                                 if let Some((key, img, accent)) = sh.cover_pending.take()
@@ -1304,15 +1303,18 @@ impl Shell {
             self.bg_pending = Some((key, img));
             return;
         }
+        let fade = self.ui.upgrade().map_or(Duration::ZERO, |ui| {
+            Duration::from_millis(ui.global::<crate::Animations>().get_background_ms() as u64)
+        });
         if let Some(at) = self.bg_flip_at {
             let elapsed = at.elapsed();
-            if elapsed < bg_fade() {
+            if elapsed < fade {
                 self.bg_pending = Some((key, img));
                 // Küçültülmüşken zamanlayıcı kurulmaz: pencere geri gelince uygulanır.
                 if !self.minimized && !self.quiet {
                     self.bg_timer.start(
                         slint::TimerMode::SingleShot,
-                        bg_fade().saturating_sub(elapsed),
+                        fade.saturating_sub(elapsed),
                         || {
                             with_shell(|sh| {
                                 // Bekleyen zemin başka bir şarkıya aitse atılır.

@@ -1,7 +1,5 @@
-//! Hareket seviyesi: Slint `Motion` global'iyle aynı süre tablosu. Rust tarafındaki
-//! zamanlayıcılar (zemin çapraz geçişi, sayfa kapağı bırakma) animasyonla aynı süreyi bekler.
+//! Etkin hareket seviyesi ve sürükleme yönünü yumuşatan sönümlü yay.
 
-use std::cell::Cell;
 use std::time::Duration;
 
 /// 0 Kapalı, 1 Sade, 2 Dengeli, 3 Gösterişli.
@@ -11,7 +9,7 @@ pub const LEVEL_BALANCED: u8 = 2;
 pub const LEVEL_RICH: u8 = 3;
 
 /// Kayıtlı seviye, Windows animasyonları kapalıyken ve izleniyorsa en çok "Sade" olur.
-/// Yazılım çiziminde (hafif mod) seçilen hazır ayar ne olursa olsun "Kapalı"dır.
+/// Yazılım çiziminde hareket en çok "Sade" olur.
 pub fn effective_level(
     stored: u8,
     follow_system: bool,
@@ -19,7 +17,7 @@ pub fn effective_level(
     light: bool,
 ) -> u8 {
     if light {
-        return LEVEL_OFF;
+        return stored.min(LEVEL_CALM);
     }
     let l = stored.min(LEVEL_RICH);
     if follow_system && !system_animations {
@@ -29,37 +27,31 @@ pub fn effective_level(
     }
 }
 
-/// Üzerine gelme, basma (Slint `Motion.fast`).
-pub fn fast(level: u8) -> Duration {
-    ms(level, [0, 90, 120, 140])
+/// İşaretçinin hızından beslenen, sönümlü harmonik yay. Kapalı çözüm, geciken
+/// karelerde de kararlıdır. Küçük değerler sıfıra oturur ve görseli uyandırmaz.
+#[derive(Debug, Default)]
+pub(crate) struct Spring {
+    value: f32,
+    velocity: f32,
 }
 
-/// Sayfa, panel (Slint `Motion.base`).
-pub fn base(level: u8) -> Duration {
-    ms(level, [0, 160, 220, 280])
-}
-
-/// Zemin, kapak geçişi (Slint `Motion.slow`).
-pub fn slow(level: u8) -> Duration {
-    ms(level, [0, 240, 420, 600])
-}
-
-fn ms(level: u8, table: [u64; 4]) -> Duration {
-    Duration::from_millis(table[usize::from(level.min(LEVEL_RICH))])
-}
-
-thread_local! {
-    /// UI iş parçacığındaki etkin seviye (zamanlayıcılar okur).
-    static LEVEL: Cell<u8> = const { Cell::new(LEVEL_BALANCED) };
-}
-
-/// Etkin seviyeyi kaydeder (UI iş parçacığı). Slint tarafına ayrıca `Settings.motion-level` yazılır.
-pub fn set_current(level: u8) {
-    LEVEL.with(|l| l.set(level.min(LEVEL_RICH)));
-}
-
-pub fn current() -> u8 {
-    LEVEL.with(|l| l.get())
+impl Spring {
+    pub(crate) fn advance(&mut self, target: f32, dt: Duration) -> f32 {
+        let t = dt.as_secs_f32();
+        let (decay, frequency) = (19.0, 29.0);
+        let displacement = self.value - target;
+        let b = (self.velocity + decay * displacement) / frequency;
+        let (sin, cos) = (frequency * t).sin_cos();
+        let envelope = (-decay * t).exp();
+        let wave = displacement * cos + b * sin;
+        self.value = target + envelope * wave;
+        self.velocity = envelope * (frequency * (b * cos - displacement * sin) - decay * wave);
+        if (self.value - target).abs() < 0.006 && self.velocity.abs() < 0.12 {
+            self.value = target;
+            self.velocity = 0.0;
+        }
+        self.value
+    }
 }
 
 /// Windows "Animasyonları göster" (Erişilebilirlik → Görsel efektler) açık mı.
@@ -91,19 +83,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn level_zero_has_no_duration() {
-        assert_eq!(fast(0), Duration::ZERO);
-        assert_eq!(base(0), Duration::ZERO);
-        assert_eq!(slow(0), Duration::ZERO);
-    }
-
-    #[test]
-    fn tables_match_slint() {
-        assert_eq!(fast(1).as_millis(), 90);
-        assert_eq!(base(2).as_millis(), 220);
-        assert_eq!(slow(3).as_millis(), 600);
-        // Aralık dışı seviye en üst seviyeye kırpılır.
-        assert_eq!(slow(9).as_millis(), 600);
+    fn spring_overshoots_within_limits_then_settles() {
+        let mut spring = Spring::default();
+        let frame = Duration::from_millis(8);
+        let peak = (0..60)
+            .map(|_| spring.advance(1.0, frame))
+            .fold(0.0_f32, f32::max);
+        assert!((1.05..1.18).contains(&peak), "{peak}");
+        assert_eq!(spring.advance(1.0, frame), 1.0);
+        for _ in 0..60 {
+            assert!(spring.advance(0.0, frame).abs() <= 1.0);
+        }
+        assert_eq!(spring.advance(0.0, frame), 0.0);
+        assert_eq!(spring.advance(-1.0, Duration::from_secs(1)), -1.0);
     }
 
     #[test]
@@ -116,9 +108,12 @@ mod tests {
     }
 
     #[test]
-    fn light_render_forces_motion_off() {
+    fn light_render_caps_at_calm() {
         for stored in 0..=3 {
-            assert_eq!(effective_level(stored, false, true, true), LEVEL_OFF);
+            assert_eq!(
+                effective_level(stored, false, true, true),
+                stored.min(LEVEL_CALM)
+            );
         }
     }
 }

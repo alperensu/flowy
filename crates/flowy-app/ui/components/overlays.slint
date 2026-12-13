@@ -1,4 +1,5 @@
-import { Theme, Motion } from "../theme.slint";
+import { JellyPopup } from "jelly_popup.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { MenuState, DialogState, FeedbackState, Pages, MenuEntry } from "../state.slint";
 import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
@@ -29,7 +30,7 @@ component MenuItemRow inherits Rectangle {
     height: 34px;
     border-radius: 8px;
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Motion.quick(Motion.menus); easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.entry.label + (root.entry.shortcut != "" ? ", kısayol " + root.entry.shortcut : "") + (root.entry.submenu ? ", alt menü" : "");
     accessible-enabled: root.enabled;
@@ -176,7 +177,7 @@ component MenuItemRow inherits Rectangle {
 }
 
 // Menü paneli: başlık, giriş satırları, gruplar arasında ayırıcı. Uzun listede kayar.
-component MenuPanel inherits Rectangle {
+component MenuPanel inherits JellyPopup {
     in property <[MenuEntry]> entries;
     in property <string> group: "menu";
     in property <string> title;
@@ -203,12 +204,7 @@ component MenuPanel inherits Rectangle {
     drop-shadow-offset-y: 8px;
     drop-shadow-color: #00000080;
     // Açılış: hafif büyüyerek belirir (hareket kapalıyken anında).
-    property <bool> shown: false;
-    init => { self.shown = true; }
-    opacity: self.shown ? 1 : 0;
-    transform-scale: self.shown ? 1 : 0.96;
-    animate opacity { duration: Motion.fast; easing: Motion.ease; }
-    animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+
 
     TouchArea { }
 
@@ -312,6 +308,10 @@ component MenuPanel inherits Rectangle {
 // Bağlam menüsü: imlecin olduğu yerde açılır, pencereden taşmaz. Opak (toast gibi), blur yok.
 // Alt menü (▸) ana panelin yanında açılır; pencere kenarında sola döner.
 export component ContextMenu inherits Rectangle {
+    out property <length> panel-x: main.x;
+    out property <length> panel-y: main.y;
+    out property <length> panel-width: main.width;
+    out property <length> panel-height: main.height;
     // Dışarı tıklayınca (sağ tık dahil) kapanır.
     TouchArea {
         clicked => { MenuState.close(); }
@@ -359,8 +359,10 @@ export component ContextMenu inherits Rectangle {
     }
 
     main := MenuPanel {
-        x: root.px;
-        y: root.py;
+        x: root.px + self.offset-x;
+        y: root.py + self.offset-y;
+        origin-x: MenuState.x - root.px;
+        origin-y: MenuState.y - root.py;
         width: root.w;
         bound: root.height;
         title: MenuState.title;
@@ -415,6 +417,10 @@ export component ContextMenu inherits Rectangle {
 
 // Onay / ad girişi iletişim kutusu. Enter onaylar, Esc vazgeçer.
 export component Dialog inherits Rectangle {
+    out property <length> panel-x: box.x;
+    out property <length> panel-y: box.y;
+    out property <length> panel-width: box.width;
+    out property <length> panel-height: box.height;
     background: #00000080;
     TouchArea {
         clicked => { DialogState.cancel(); }
@@ -439,11 +445,21 @@ export component Dialog inherits Rectangle {
             reject
         }
 
-        box := Rectangle {
+        box := JellyPopup {
             width: min(420px, root.width - 64px);
+            property <length> initial-x: self.width / 2;
+            property <length> initial-y: self.height / 2;
+            init => {
+                if Animations.pointer-origin {
+                    self.initial-x = Animations.pointer-x - (root.width - self.width) / 2;
+                    self.initial-y = Animations.pointer-y - (root.height - self.height) / 2;
+                }
+            }
+            origin-x: self.initial-x;
+            origin-y: self.initial-y;
             height: col.preferred-height;
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
+            x: (root.width - self.width) / 2 + self.offset-x;
+            y: (root.height - self.height) / 2 + self.offset-y;
             border-radius: Theme.r-panel;
             background: Theme.surface;
             border-width: 1px;
@@ -664,7 +680,7 @@ export component FeedbackDialog inherits Rectangle {
             reject
         }
 
-        box := Rectangle {
+        box := JellyPopup {
             width: min(440px, root.width - 64px);
             height: col.preferred-height;
             x: (root.width - self.width) / 2;

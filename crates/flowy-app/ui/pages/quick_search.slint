@@ -92,7 +92,7 @@ export component QuickSearch inherits Rectangle {
     property <bool> shown: false;
     init => { root.shown = true; }
     background: root.shown ? #0000007a : #00000000;
-    animate background { duration: Motion.base; easing: Motion.ease; }
+    animate background { duration: Motion.menus; easing: Motion.ease; }
     TouchArea {
         clicked => { PaletteState.close(); }
     }
@@ -105,12 +105,12 @@ export component QuickSearch inherits Rectangle {
             }
             if e.text == Key.DownArrow {
                 PaletteState.move(1);
-                list.ensure-row-visible(max(0, PaletteState.selected), Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
+                list.ensure-row-visible(max(0, PaletteState.selected), Motion.menus > 0ms ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 return accept;
             }
             if e.text == Key.UpArrow {
                 PaletteState.move(-1);
-                list.ensure-row-visible(max(0, PaletteState.selected), Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant);
+                list.ensure-row-visible(max(0, PaletteState.selected), Motion.menus > 0ms ? ScrollBehavior.smooth : ScrollBehavior.instant);
                 return accept;
             }
             if e.text == Key.Return {
@@ -128,8 +128,8 @@ export component QuickSearch inherits Rectangle {
             y: max(40px, root.height * 0.14);
             opacity: root.shown ? 1 : 0;
             transform-scale: root.shown ? 1 : 0.97;
-            animate opacity { duration: Motion.base; easing: Motion.enter; }
-            animate transform-scale { duration: Motion.base; easing: Motion.spring; }
+            animate opacity { duration: Motion.menus; easing: Motion.enter; }
+            animate transform-scale { duration: Motion.menus; easing: Motion.spring; }
 
             // Panelin içindeki tıklamalar karartmaya geçmesin.
             TouchArea { }

@@ -1292,7 +1292,10 @@ impl PagesCtl {
             self.strip_page_art(prev);
             return;
         }
-        let wait = crate::motion::fast(crate::motion::current()) + PAGE_FADE_MARGIN;
+        let fade = self
+            .ui()
+            .map_or(0, |ui| ui.global::<crate::Animations>().get_pages_ms());
+        let wait = Duration::from_millis((f64::from(fade) * 0.38).ceil() as u64) + PAGE_FADE_MARGIN;
         slint::Timer::single_shot(wait, move || {
             with_pages(|p| {
                 let shared = detail(prev) && detail(p.route.0);

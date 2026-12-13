@@ -16,12 +16,13 @@ export component PageSlot inherits Rectangle {
             opacity: 1;
             y: 0px;
             in {
-                animate opacity, y { duration: Settings.transition-style == 2 ? 0ms : Motion.base; easing: Motion.enter; }
+                animate opacity { duration: Motion.pages; easing: Motion.enter; }
+                animate y { duration: Motion.pages; easing: Motion.spring; }
             }
             out {
-                animate opacity { duration: Settings.transition-style == 2 ? 0ms : Motion.fast; easing: Motion.exit; }
+                animate opacity { duration: Motion.quick(Motion.pages); easing: Motion.exit; }
                 // Yalnız sönüş bitince başlangıç konumuna atlar (animasyon değil, gecikme).
-                animate y { delay: Settings.transition-style == 2 ? 0ms : Motion.fast; duration: 0ms; }
+                animate y { delay: Motion.quick(Motion.pages); duration: 0ms; }
             }
         }
     ]

@@ -25,10 +25,10 @@ component BarTip inherits Rectangle {
         shown when root.show: {
             opacity: 1;
             in {
-                animate opacity { delay: Motion.level == 0 ? 0ms : 550ms; duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { delay: Motion.buttons == 0ms ? 0ms : 550ms; duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
             }
             out {
-                animate opacity { duration: Motion.fast; easing: Motion.ease; }
+                animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
             }
         }
     ]
@@ -55,11 +55,11 @@ component BarButton inherits Rectangle {
     height: Settings.tb-btn-h;
     border-radius: self.height / 2;
     background: root.kind == 2 && root.hot ? (root.down ? root.danger.darker(15%) : root.danger) : (root.down ? Theme.pressed : (root.hot ? Theme.hover : transparent));
-    animate background { duration: Motion.base; easing: Motion.ease; }
+    animate background { duration: Motion.buttons; easing: Motion.ease; }
     transform-scale: root.down ? 0.94 : 1.0;
-    animate transform-scale { duration: Motion.fast; easing: Motion.spring; }
+    animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.spring; }
     opacity: root.enabled ? 1 : 0.35;
-    animate opacity { duration: Motion.base; easing: Motion.ease; }
+    animate opacity { duration: Motion.buttons; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -92,7 +92,7 @@ component BarButton inherits Rectangle {
             stroke-width: root.stroke;
             opacity: Settings.maximized ? 0 : 1;
             transform-scale: Settings.maximized ? 0.7 : 1.0;
-            animate opacity, transform-scale { duration: Motion.base; easing: Motion.spring; }
+            animate opacity, transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             MoveTo { x: 0.5; y: 0.5; }
             LineTo { x: 9.5; y: 0.5; }
             LineTo { x: 9.5; y: 9.5; }
@@ -108,7 +108,7 @@ component BarButton inherits Rectangle {
             stroke-width: root.stroke;
             opacity: Settings.maximized ? 1 : 0;
             transform-scale: Settings.maximized ? 1.0 : 1.3;
-            animate opacity, transform-scale { duration: Motion.base; easing: Motion.spring; }
+            animate opacity, transform-scale { duration: Motion.buttons; easing: Motion.spring; }
             MoveTo { x: 0.5; y: 2.5; }
             LineTo { x: 7.5; y: 2.5; }
             LineTo { x: 7.5; y: 9.5; }
@@ -129,8 +129,8 @@ component BarButton inherits Rectangle {
         viewbox-height: 10;
         stroke: root.ink;
         stroke-width: root.stroke;
-        transform-rotation: root.hot && Motion.level >= 2 ? 90deg : 0deg;
-        animate transform-rotation { duration: Motion.base; easing: Motion.spring; }
+        transform-rotation: root.hot && Motion.ambient && Motion.buttons > 0ms ? 90deg : 0deg;
+        animate transform-rotation { duration: Motion.buttons; easing: Motion.spring; }
         MoveTo { x: 0.5; y: 0.5; }
         LineTo { x: 9.5; y: 9.5; }
         MoveTo { x: 9.5; y: 0.5; }
@@ -147,9 +147,9 @@ component BarButton inherits Rectangle {
         stroke-width: 1.5px;
         stroke-line-cap: round;
         stroke-line-join: round;
-        x: (root.width - self.width) / 2 + (root.down && Motion.level > 0 ? -1px : 0px);
+        x: (root.width - self.width) / 2 + (root.down && Motion.buttons > 0ms ? -1px : 0px);
         y: (root.height - self.height) / 2;
-        animate x { duration: Motion.fast; easing: Motion.ease; }
+        animate x { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         MoveTo { x: 6.5; y: 1; }
         LineTo { x: 2.5; y: 5; }
         LineTo { x: 6.5; y: 9; }
@@ -163,9 +163,9 @@ component BarButton inherits Rectangle {
         stroke-width: 1.5px;
         stroke-line-cap: round;
         stroke-line-join: round;
-        x: (root.width - self.width) / 2 + (root.down && Motion.level > 0 ? 1px : 0px);
+        x: (root.width - self.width) / 2 + (root.down && Motion.buttons > 0ms ? 1px : 0px);
         y: (root.height - self.height) / 2;
-        animate x { duration: Motion.fast; easing: Motion.ease; }
+        animate x { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
         MoveTo { x: 3.5; y: 1; }
         LineTo { x: 7.5; y: 5; }
         LineTo { x: 3.5; y: 9; }

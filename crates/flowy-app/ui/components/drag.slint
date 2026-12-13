@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Animations } from "../theme.slint";
 import { CardItem } from "../state.slint";
 
 // Sürükle-bırak durumu (Slint'te yerel sürükle-bırak yok). Mantık Rust'ta (`src/drag.rs`):
@@ -12,6 +12,15 @@ export global Drag {
     in-out property <length> y;
     // İmleç kuyruk çekmecesinin üstünde (sayfa hedefleri o zaman sahiplenmez).
     in-out property <bool> over-queue;
+    in-out property <float> lean;
+    in-out property <float> stretch;
+    in-out property <length> target-x;
+    in-out property <length> target-y;
+    in-out property <length> destination-x;
+    in-out property <length> destination-y;
+    // Son görüntü, bırakma mantığı temizlendikten sonra ayrı bir katmanda tamamlanır.
+    in-out property <int> departure; // 0 yok, 1 hedefe, 2 kaynağa
+    out property <bool> visible: self.active || (self.departure != 0 && Animations.drag-ms > 0);
 
     // Kaynak (basışta satır/kart yazar; Rust her bırakmada sıfırlar).
     in-out property <bool> armed;
@@ -69,12 +78,14 @@ export global Drag {
         self.arm("card", "", -1, card.title, card.subtitle, card.art);
         self.card = card;
     }
-    public function claim(owner: string, target: string, id: string, name: string, gap: int) {
+    public function claim(owner: string, target: string, id: string, name: string, gap: int, x: length, y: length) {
         self.owner = owner;
         self.target = target;
         self.target-id = id;
         self.target-name = name;
         self.gap = gap;
+        self.target-x = x;
+        self.target-y = y;
     }
     public function release(owner: string) {
         if self.owner == owner {
@@ -126,12 +137,18 @@ export component DropZone inherits Rectangle {
     // Sürükleme başlarken imleç zaten alanın üstündeyse de sahiplenir.
     init => {
         if root.key != "" {
-            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap,
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + (root.row-index < 0 ? root.height / 2
+                    : root.gap == root.row-index ? 0px : root.height));
         }
     }
     changed key => {
         if root.key != "" {
-            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap,
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + (root.row-index < 0 ? root.height / 2
+                    : root.gap == root.row-index ? 0px : root.height));
         } else {
             Drag.release(root.owner);
         }
@@ -140,16 +157,28 @@ export component DropZone inherits Rectangle {
     property <int> beat: Drag.beat;
     changed beat => {
         if root.key != "" {
-            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap);
+            Drag.claim(root.owner, root.target, root.target-id, root.target-name, root.gap,
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + (root.row-index < 0 ? root.height / 2
+                    : root.gap == root.row-index ? 0px : root.height));
         }
     }
     accessible-role: none;
     border-radius: root.radius;
     property <bool> lit: root.highlight && root.over && Drag.owner == root.owner;
-    background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
-    border-width: root.lit ? 1.5px : 0px;
-    border-color: Theme.accent;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    Rectangle {
+        property <bool> swell: root.lit && Animations.jelly && Animations.drag-ms > 0;
+        border-radius: root.radius;
+        background: root.lit ? Theme.accent.transparentize(0.86) : transparent;
+        border-width: root.lit ? 1.5px : 0px;
+        border-color: root.lit ? Theme.accent : transparent;
+        x: self.swell ? -3px : 0px;
+        y: self.swell ? -3px : 0px;
+        width: root.width - 2 * self.x;
+        height: root.height - 2 * self.y;
+        animate x, y { duration: Motion.drag; easing: Motion.spring; }
+        animate background, border-color { duration: Motion.quick(Motion.drag); easing: Motion.ease; }
+    }
 }
 
 // Aralık kipinde satırların açılan boşluğu ve bırakma çizgisi.
@@ -158,23 +187,70 @@ export global DragGap {
 }
 
 export component DropLine inherits Rectangle {
+    property <bool> grown: Motion.drag == 0ms;
+    Timer {
+        interval: 16ms;
+        running: !root.grown && Motion.drag > 0ms;
+        triggered => { root.grown = true; }
+    }
     height: 2px;
-    border-radius: 1px;
-    background: Theme.accent;
+    Rectangle {
+        width: parent.width * (root.grown ? 1 : 0.35);
+        height: root.grown ? 3px : 1px;
+        border-radius: self.height / 2;
+        background: Theme.accent;
+        animate width, height { duration: Motion.drag; easing: Motion.spring; }
+    }
+    accessible-role: none;
+}
+
+export component DropSplash inherits Rectangle {
+    property <float> spread: Drag.departure == 1 ? 1 : 0;
+    animate spread { duration: Drag.departure == 1 ? Motion.drag : 0ms; easing: Motion.enter; }
+    width: 60px * self.spread;
+    height: 32px * self.spread;
+    border-radius: self.height / 2;
+    border-width: 2px;
+    border-color: Theme.accent;
+    opacity: Animations.jelly && Drag.departure == 1 ? 0.8 * (1 - self.spread) : 0;
     accessible-role: none;
 }
 
 // İmleci izleyen hayalet: kapak, başlık, adet ve hedefe göre ne olacağı.
 export component DragGhost inherits Rectangle {
+    in property <length> viewport-width;
+    in property <length> viewport-height;
     property <string> hint: Drag.target == "playlist" ? "Listeye ekle: " + Drag.target-name
         : Drag.target == "liked" ? "Beğenilenlere ekle"
         : Drag.target == "queue" ? "Sıradakilerin sonuna ekle"
         : Drag.target == "player" ? "Sıradaki olarak çal"
         : Drag.target == "gap" ? "Buraya taşı" : "";
-    property <bool> shown: Drag.active;
-    width: 260px;
-    height: Drag.target != "" ? 66px : 48px;
-    animate height { duration: Motion.fast; easing: Motion.ease; }
+    property <bool> ready;
+    property <bool> dragging: Drag.active;
+    changed dragging => { if self.dragging { self.ready = false; } }
+    Timer {
+        interval: 16ms;
+        running: root.dragging && root.jelly && !root.ready;
+        triggered => { root.ready = true; }
+    }
+    property <bool> jelly: Animations.jelly && Animations.drag-ms > 0;
+    property <bool> targeted: Drag.target != "" || Drag.departure == 1;
+    property <float> travel: Drag.departure != 0 ? 1 : 0;
+    animate travel { duration: Drag.departure == 0 ? 0ms : Motion.drag;
+        easing: Drag.departure == 2 ? Motion.spring : Motion.squash; }
+    property <length> start-x: max(4px, min(Drag.x + 14px + (root.jelly ? Drag.lean * 7px : 0px), root.viewport-width - root.width - 4px));
+    property <length> start-y: max(4px, min(Drag.y + 14px + (root.jelly ? Drag.stretch * 5px : 0px), root.viewport-height - root.height - 4px));
+    x: root.start-x + (Drag.destination-x - root.width / 2 - root.start-x) * root.travel;
+    y: root.start-y + (Drag.destination-y - root.height / 2 - root.start-y) * root.travel;
+    width: !root.jelly ? 260px : Drag.departure == 1 ? 284px
+        : !root.ready ? 244px : root.targeted ? 280px : 268px;
+    height: Drag.departure == 1 && root.jelly ? 24px : !root.ready && root.jelly ? 41px
+        : (root.targeted ? 66px : 48px) + (root.jelly ? Drag.stretch * 5px : 0px);
+    animate width, height { duration: Motion.drag; easing: Motion.spring; }
+    transform-scale: !root.jelly ? 1 : Drag.departure == 1 ? 0.35 : Drag.departure == 2 ? 0.74
+        : !root.ready ? 1.0 : root.targeted ? 1.10 : 1.045;
+    animate transform-scale { duration: Motion.drag; easing: Motion.spring; }
+    transform-rotation: root.jelly && Drag.departure == 0 ? (Drag.lean * 6 + Drag.stretch * 2) * 1deg : 0deg;
     border-radius: 10px;
     background: #1c1d23f2;
     border-width: 1px;
@@ -182,7 +258,8 @@ export component DragGhost inherits Rectangle {
     drop-shadow-blur: Theme.lite ? 0px : 18px;
     drop-shadow-offset-y: Theme.lite ? 0px : 6px;
     drop-shadow-color: #00000090;
-    opacity: root.shown ? 0.97 : 0;
+    opacity: Drag.departure != 0 ? 0 : 0.97;
+    animate opacity { duration: Drag.departure != 0 ? Motion.drag : 0ms; easing: Motion.squash; }
     accessible-role: none;
     clip: true;
 

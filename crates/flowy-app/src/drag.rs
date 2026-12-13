@@ -13,6 +13,7 @@
 //! Sürüklerken imleç kaydırılabilir bir alanın üst ya da alt kenarına yaklaşınca alan kayar:
 //! `AutoScroll.drag-*` her karede yazılır, `autoscroll.slint` sarmalayıcıları kendini kaydırır.
 
+use crate::motion::Spring;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,7 +24,7 @@ use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use slint::winit_030::winit::keyboard::{Key, NamedKey};
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use crate::{AppWindow, AutoScroll, Drag};
+use crate::{Animations, AppWindow, AutoScroll, Drag};
 
 /// Basıştan sonra sürüklemenin başladığı uzaklık (mantıksal piksel).
 pub const THRESHOLD: f64 = 4.0;
@@ -245,6 +246,11 @@ struct Inner {
     machine: Machine,
     weak: slint::Weak<AppWindow>,
     timer: Timer,
+    visual_timer: Timer,
+    origin: (f64, f64),
+    last_point: (f32, f32),
+    lean: Spring,
+    stretch: Spring,
     cursor: (f64, f64),
     /// Sol (asıl) fare tuşu şu an fiziksel olarak basılı mı. Fare yakalama başka bir pencereye
     /// geçerse bırakma olayı Flowy'ye hiç ulaşmayabilir; kare zamanlayıcısı bununla doğrular.
@@ -286,6 +292,11 @@ impl Driver {
             machine: Machine::new(),
             weak: ui.as_weak(),
             timer: Timer::default(),
+            visual_timer: Timer::default(),
+            origin: (0.0, 0.0),
+            last_point: (0.0, 0.0),
+            lean: Spring::default(),
+            stretch: Spring::default(),
             cursor: (0.0, 0.0),
             button_down: primary_button_down,
             up_frames: 0,
@@ -323,6 +334,29 @@ impl Driver {
         let mut inner = self.0.borrow_mut();
         // Olay işlenirken Slint özelliklerine dokunulmaz: etkiler sonraki turda uygulanır.
         let mut later: Option<fn(&Driver)> = None;
+        let origin = match event {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => Some(Some(inner.cursor)),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                Some(None)
+            }
+            _ => None,
+        };
+        if let Some(origin) = origin {
+            let weak = inner.weak.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    let a = ui.global::<Animations>();
+                    if let Some((x, y)) = origin {
+                        a.set_pointer_x(x as f32);
+                        a.set_pointer_y(y as f32);
+                    }
+                    a.set_pointer_origin(origin.is_some());
+                }
+            });
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let PhysicalPosition { x, y } = *position;
@@ -340,6 +374,7 @@ impl Driver {
                         if inner.machine.press(left, at) {
                             later = Some(Driver::reset);
                         } else if left {
+                            inner.origin = at;
                             // Yeni basış: önceki sürüklemenin tıklama bastırması bitti.
                             later = Some(Driver::clear_swallow);
                         }
@@ -416,6 +451,16 @@ impl Driver {
             self.reset();
             return;
         }
+        {
+            let mut inner = self.0.borrow_mut();
+            inner.visual_timer.stop();
+            inner.last_point = (at.0 as f32, at.1 as f32);
+            inner.lean = Spring::default();
+            inner.stretch = Spring::default();
+        }
+        d.set_departure(0);
+        d.set_lean(0.0);
+        d.set_stretch(0.0);
         d.set_active(true);
         // Bu basışın bırakması (Esc ile iptal edilse de) kaynakta tıklama sayılmaz.
         d.set_swallow_click(true);
@@ -437,6 +482,7 @@ impl Driver {
             return;
         }
         let (x, y) = self.track_cursor(&ui);
+        self.steer(&ui, x, y);
         let auto = ui.global::<AutoScroll>();
         auto.set_drag_x(x);
         auto.set_drag_y(y);
@@ -444,6 +490,62 @@ impl Driver {
         auto.set_drag_active(true);
         auto.set_drag_tick(auto.get_drag_tick().wrapping_add(1));
         self.retarget(&ui);
+    }
+
+    fn steer(&self, ui: &AppWindow, x: f32, y: f32) {
+        let a = ui.global::<Animations>();
+        let d = ui.global::<Drag>();
+        let mut inner = self.0.borrow_mut();
+        let dx = x - inner.last_point.0;
+        let dy = y - inner.last_point.1;
+        inner.last_point = (x, y);
+        if !a.get_jelly() || a.get_drag_ms() == 0 {
+            inner.lean = Spring::default();
+            inner.stretch = Spring::default();
+            d.set_lean(0.0);
+            d.set_stretch(0.0);
+            return;
+        }
+        let dt = FRAME.mul_f32(a.get_speed() as f32 / 100.0);
+        let lean = inner.lean.advance((dx / 24.0).clamp(-1.0, 1.0), dt);
+        let stretch = inner.stretch.advance((dy / 24.0).clamp(-1.0, 1.0), dt);
+        if d.get_lean() != lean {
+            d.set_lean(lean);
+        }
+        if d.get_stretch() != stretch {
+            d.set_stretch(stretch);
+        }
+    }
+
+    fn departure(&self, ui: &AppWindow, dropped: bool) {
+        let d = ui.global::<Drag>();
+        let ms = ui.global::<Animations>().get_drag_ms();
+        if ms == 0 || !d.get_active() || d.get_departure() != 0 {
+            return;
+        }
+        let (x, y) = if dropped {
+            // Geniş hedeflerde bırakma noktasına yakın bir noktaya çek.
+            (
+                d.get_target_x().clamp(d.get_x() - 55.0, d.get_x() + 55.0),
+                d.get_target_y().clamp(d.get_y() - 44.0, d.get_y() + 44.0),
+            )
+        } else {
+            let origin = self.0.borrow().origin;
+            (origin.0 as f32, origin.1 as f32)
+        };
+        d.set_destination_x(x);
+        d.set_destination_y(y);
+        d.set_departure(if dropped { 1 } else { 2 });
+        let weak = ui.as_weak();
+        self.0.borrow().visual_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(ms as u64),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<Drag>().set_departure(0);
+                }
+            },
+        );
     }
 
     /// Sürükleme sürerken sol tuş art arda [`LOST_FRAMES`] karedir fiziksel olarak kalkıksa
@@ -499,6 +601,7 @@ impl Driver {
                 self.retarget(&ui);
                 // Değişiklik işleyicileri (alanların yeniden sahiplenmesi) şimdi çalışsın.
                 slint::platform::update_timers_and_animations();
+                self.departure(&ui, !d.get_target().is_empty());
                 d.invoke_dropped();
             }
         }
@@ -526,6 +629,7 @@ impl Driver {
         self.0.borrow().timer.stop();
         let Some(ui) = self.ui() else { return };
         let d = ui.global::<Drag>();
+        self.departure(&ui, false);
         d.set_active(false);
         d.set_armed(false);
         d.set_owner("".into());

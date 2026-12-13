@@ -174,3 +174,61 @@ fn mini_player_is_always_on_top_from_its_first_show() {
     assert!(include_str!("../ui/shell/mini_player.slint").contains("always-on-top: true"));
     assert!(!include_str!("../src/mini_player.rs").contains("set_window_level"));
 }
+
+#[cfg(windows)]
+#[test]
+fn idle_cpu_samples_with_and_without_jelly() {
+    use flowy_app::Animations;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+    fn cpu() -> Duration {
+        let (mut created, mut exited, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        // SAFETY: Handle is the current process pseudo-handle and all output pointers are valid.
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        assert_ne!(ok, 0);
+        let ticks = |f: FILETIME| u64::from(f.dwHighDateTime) << 32 | u64::from(f.dwLowDateTime);
+        Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+    }
+
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(TestPlatform {
+        window: window.clone(),
+    }))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(1280, 800));
+    ui.global::<HomeState>().set_status(1);
+    let a = ui.global::<Animations>();
+    let mut pixels = vec![Rgb8Pixel::default(); 1280 * 800];
+
+    for enabled in [false, true] {
+        a.set_enabled(enabled);
+        settle_frames(&window);
+        let start = cpu();
+        for _ in 0..25 {
+            advance();
+            assert!(!window.draw_if_needed(|r| {
+                r.render(&mut pixels, 1280);
+            }));
+        }
+        println!(
+            "Jöle açık={enabled}, 25 boşta örnek, işlemci={:?}",
+            cpu() - start
+        );
+    }
+}

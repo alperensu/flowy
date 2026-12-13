@@ -2,16 +2,21 @@
 //! durumu `Drag` global'ına doğrudan yazılır; bırakma alanlarının vurgusu, açılan aralık ve
 //! hayalet çizilir, yerleşim ölçülür. `FLOWY_RENDER_DIR` verilirse her durumun PNG'si oraya yazılır.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use flowy_app::{
-    AppState, AppWindow, CardItem, DetailState, Drag, LibraryState, Page, Pages, QueueItem,
-    SearchState, Settings, SidebarItem, TrackRow,
+    Animations, AppState, AppWindow, CardItem, DetailState, Drag, LibraryState, NowPlayingView,
+    Page, Pages, QueueItem, SearchState, Settings, SidebarItem, TrackRow,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, update_timers_and_animations};
-use slint::{ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, VecModel};
+use slint::{
+    ComponentHandle, Image, ModelRc, PhysicalSize, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
+    VecModel,
+};
 
 struct TestPlatform(Rc<MinimalSoftwareWindow>);
 
@@ -402,4 +407,215 @@ fn drag_states_render_cleanly() {
     // Bırakma alanları sürükleme bitince kaybolur: hedef kalmaz.
     settle(&window, 1920, 1080);
     assert_eq!(ui.global::<Drag>().get_target().as_str(), "");
+}
+
+struct FrameClock {
+    window: Rc<MinimalSoftwareWindow>,
+    time: Rc<Cell<Duration>>,
+}
+
+impl Platform for FrameClock {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+
+    fn duration_since_start(&self) -> Duration {
+        self.time.get()
+    }
+}
+
+fn mock_cover(tint: [u8; 3]) -> Image {
+    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(100, 100);
+    for (i, p) in pixels.make_mut_slice().iter_mut().enumerate() {
+        let shade = ((i % 100 + i / 100) / 5) as u8;
+        *p = Rgba8Pixel {
+            r: tint[0].saturating_add(shade),
+            g: tint[1].saturating_add(shade),
+            b: tint[2].saturating_add(shade),
+            a: 255,
+        };
+    }
+    Image::from_rgba8(pixels)
+}
+
+#[test]
+fn jelly_frames_1280() {
+    let (w, h) = (1280, 800);
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let time = Rc::new(Cell::new(Duration::ZERO));
+    slint::platform::set_platform(Box::new(FrameClock {
+        window: window.clone(),
+        time: time.clone(),
+    }))
+    .expect("platform");
+    let ui = AppWindow::new().expect("pencere");
+    ui.show().expect("göster");
+    window.set_size(PhysicalSize::new(w, h));
+    let app = ui.global::<AppState>();
+    let settings = ui.global::<Settings>();
+    let a = ui.global::<Animations>();
+    settings.set_motion_level(2);
+    a.set_pages(false);
+    app.set_page(Page::NowPlaying);
+    ui.global::<flowy_app::NowState>().set_lyrics_visible(false);
+
+    let shot = |ms, name| {
+        time.set(time.get() + Duration::from_millis(ms));
+        update_timers_and_animations();
+        render(&window, w, h, name);
+    };
+    let show_song = |i: usize, color| {
+        let (title, artist) = SONGS[i];
+        app.set_now(NowPlayingView {
+            has_track: true,
+            track_key: format!("demo-{i}").into(),
+            title: title.into(),
+            artist: artist.into(),
+            ..Default::default()
+        });
+        app.set_cover(mock_cover(color));
+        app.set_has_cover(true);
+    };
+    show_song(0, [46, 95, 170]);
+    shot(0, "");
+    shot(450, "jole-once-sarki-1280");
+    show_song(1, [170, 60, 88]);
+    shot(0, "");
+    shot(56, "jole-sonra-sarki-ara-1280");
+    shot(370, "");
+    shot(50, "jole-sonra-sarki-1280");
+    app.set_page(Page::Search);
+    app.set_library(model(vec![SidebarItem {
+        kind: "playlist".into(),
+        id: "local:1".into(),
+        title: "Gece".into(),
+        subtitle: "12 şarkı".into(),
+        ..Default::default()
+    }]));
+    let search = ui.global::<SearchState>();
+    search.set_text("gece".into());
+    search.set_result_query("gece".into());
+    search.set_status(2);
+    search.set_tracks(model(rows()));
+    search.set_has_album(true);
+    search.set_tab_counts(model(vec![10, 0, 0, 0]));
+    shot(0, "");
+    shot(20, "");
+    shot(450, "");
+
+    point(&ui, 730.0, 338.0);
+    drag(&ui, "track", "search", 2, SONGS[2].0, SONGS[2].1, 1);
+    shot(0, "");
+    shot(26, "jole-sonra-kaldirma-1280");
+    let d = ui.global::<Drag>();
+    let pickup = find(&ui, "DragGhost")[0];
+    assert!(pickup.2 > 240.0 && pickup.2 < 285.0, "{pickup:?}");
+    point(&ui, 843.0, 402.0);
+    d.set_lean(0.81);
+    d.set_stretch(0.46);
+    shot(0, "");
+    shot(65, "jole-sonra-hareket-1280");
+    let (x, y, _, height) = find(&ui, "LibraryRow")[0];
+    point(&ui, x + 70.0, y + height / 2.0);
+    shot(0, "");
+    shot(140, "jole-sonra-hedef-1280");
+    assert_eq!(d.get_target().as_str(), "playlist");
+    d.set_destination_x(x + 100.0);
+    d.set_destination_y(y + height / 2.0);
+    d.set_departure(1);
+    d.set_active(false);
+    shot(0, "");
+    shot(48, "jole-sonra-birakma-1280");
+    assert!(d.get_visible());
+    a.set_drag(false);
+    assert!(!d.get_visible());
+}
+
+#[test]
+fn animation_options_gate_the_live_properties_individually() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().expect("pencere");
+    let a = ui.global::<Animations>();
+    let g = ui.global::<Settings>();
+    macro_rules! gate {
+        ($set:ident, $ms:ident) => {{
+            let original = a.$ms();
+            assert!(original > 0, stringify!($ms));
+            a.$set(false);
+            assert_eq!(a.$ms(), 0, stringify!($ms));
+            a.$set(true);
+            assert_eq!(a.$ms(), original, stringify!($ms));
+        }};
+    }
+    gate!(set_drag, get_drag_ms);
+    gate!(set_song, get_song_ms);
+    gate!(set_buttons, get_buttons_ms);
+    gate!(set_likes, get_likes_ms);
+    gate!(set_controls, get_controls_ms);
+    gate!(set_cards, get_cards_ms);
+    gate!(set_menus, get_menus_ms);
+    gate!(set_toasts, get_toasts_ms);
+    gate!(set_panels, get_panels_ms);
+    gate!(set_pages, get_pages_ms);
+    gate!(set_sidebar, get_sidebar_ms);
+
+    for (initial, disabled, feature) in [
+        (
+            a.get_list_ms(),
+            {
+                g.set_stagger_rows(false);
+                a.get_list_ms()
+            },
+            "liste",
+        ),
+        (
+            a.get_background_ms(),
+            {
+                g.set_ambient_background(false);
+                a.get_background_ms()
+            },
+            "zemin",
+        ),
+        (
+            a.get_lyric_ms(),
+            {
+                g.set_lyric_highlight(false);
+                a.get_lyric_ms()
+            },
+            "söz",
+        ),
+    ] {
+        assert!(initial > 0 && disabled == 0, "{feature}");
+    }
+    assert!(a.get_pulse());
+    g.set_rhythm_pulse(false);
+    assert!(!a.get_pulse());
+    g.set_seasonal_effect(1);
+    assert!(a.get_snowfall());
+    a.set_snow(false);
+    assert!(!a.get_snowfall());
+    g.set_seasonal_effect(2);
+    assert!(a.get_holiday_glow());
+    a.set_holiday(false);
+    assert!(!a.get_holiday_glow());
+    let normal = a.get_drag_ms();
+    a.set_speed(150);
+    assert!(a.get_drag_ms() < normal);
+    a.set_speed(75);
+    assert!(a.get_drag_ms() > normal && a.get_drag_ms() <= 450);
+    a.set_style(1);
+    assert!(!a.get_jelly() && a.get_drag_ms() > 0);
+    a.set_style(2);
+    assert_eq!(a.get_drag_ms(), 0);
+    a.set_style(0);
+    a.set_enabled(false);
+    assert_eq!(a.get_base_ms(), 0);
+    a.set_enabled(true);
+    g.set_motion_level(0);
+    assert_eq!(a.get_base_ms(), 0);
+    g.set_motion_level(1);
+    assert!(!a.get_jelly() && a.get_drag_ms() > 0);
+    g.set_motion_level(3);
+    g.set_light_mode(true);
+    assert!(!a.get_jelly() && a.get_base_ms() > 0);
 }

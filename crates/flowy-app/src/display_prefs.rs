@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::time::Duration;
 
-use crate::{AppWindow, NowState, Settings, SettingsState};
+use crate::{Animations, AppWindow, NowState, Settings, SettingsState};
 use flowy_store::Store;
 
 pub(crate) const KEY: &str = "ui.display_prefs";
@@ -36,6 +36,94 @@ pub(crate) enum LyricSize {
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AnimationPrefs {
+    enabled: bool,
+    style: u8,
+    speed: u8,
+    drag: bool,
+    song: bool,
+    buttons: bool,
+    likes: bool,
+    controls: bool,
+    cards: bool,
+    menus: bool,
+    toasts: bool,
+    panels: bool,
+    pages: bool,
+    sidebar: bool,
+    snow: bool,
+    holiday: bool,
+}
+
+impl Default for AnimationPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            style: 0,
+            speed: 100,
+            drag: true,
+            song: true,
+            buttons: true,
+            likes: true,
+            controls: true,
+            cards: true,
+            menus: true,
+            toasts: true,
+            panels: true,
+            pages: true,
+            sidebar: true,
+            snow: true,
+            holiday: true,
+        }
+    }
+}
+
+impl AnimationPrefs {
+    fn from_ui(ui: &AppWindow) -> Self {
+        let a = ui.global::<Animations>();
+        Self {
+            enabled: a.get_enabled(),
+            style: a.get_style().clamp(0, 2) as u8,
+            speed: a.get_speed().clamp(75, 150) as u8,
+            drag: a.get_drag(),
+            song: a.get_song(),
+            buttons: a.get_buttons(),
+            likes: a.get_likes(),
+            controls: a.get_controls(),
+            cards: a.get_cards(),
+            menus: a.get_menus(),
+            toasts: a.get_toasts(),
+            panels: a.get_panels(),
+            pages: a.get_pages(),
+            sidebar: a.get_sidebar(),
+            snow: a.get_snow(),
+            holiday: a.get_holiday(),
+        }
+    }
+
+    fn apply(self, ui: &AppWindow) {
+        let a = ui.global::<Animations>();
+        a.set_enabled(self.enabled);
+        a.set_style(i32::from(self.style.min(2)));
+        a.set_speed(i32::from(self.speed.clamp(75, 150)));
+        a.set_drag(self.drag);
+        a.set_song(self.song);
+        a.set_buttons(self.buttons);
+        a.set_likes(self.likes);
+        a.set_controls(self.controls);
+        a.set_cards(self.cards);
+        a.set_menus(self.menus);
+        a.set_toasts(self.toasts);
+        a.set_panels(self.panels);
+        a.set_pages(self.pages);
+        a.set_sidebar(self.sidebar);
+        a.set_snow(self.snow);
+        a.set_holiday(self.holiday);
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct DisplayPrefs {
     pub theme: ThemeMode,
@@ -48,6 +136,7 @@ pub(crate) struct DisplayPrefs {
     pub seasonal: bool,
     /// Kapak ve zemin ışıması ile ses dalgaları gerçek ses düzeyiyle atar.
     pub pulse: bool,
+    pub(crate) animations: AnimationPrefs,
 }
 
 impl Default for DisplayPrefs {
@@ -62,6 +151,7 @@ impl Default for DisplayPrefs {
             lyric_highlight: true,
             seasonal: true,
             pulse: true,
+            animations: AnimationPrefs::default(),
         }
     }
 }
@@ -93,6 +183,7 @@ impl DisplayPrefs {
             lyric_highlight: field(v, "lyric_highlight", d.lyric_highlight),
             seasonal: field(v, "seasonal", d.seasonal),
             pulse: field(v, "pulse", d.pulse),
+            animations: field(v, "animations", d.animations),
         }
     }
 
@@ -130,12 +221,14 @@ impl DisplayPrefs {
             lyric_highlight: s.get_lyric_highlight(),
             seasonal: s.get_seasonal_effects(),
             pulse: s.get_rhythm_pulse(),
+            animations: AnimationPrefs::from_ui(ui),
         }
     }
 
     pub fn apply(self, ui: &AppWindow) {
         let s = ui.global::<SettingsState>();
         let g = ui.global::<Settings>();
+        self.animations.apply(ui);
         s.set_theme_mode(self.theme as i32);
         s.set_transition_style(self.transition as i32);
         s.set_stagger_rows(self.stagger);
@@ -249,7 +342,25 @@ fn windows_light_theme() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::seasonal_effect;
+    use super::{AnimationPrefs, DisplayPrefs, KEY, seasonal_effect};
+
+    #[test]
+    fn animation_options_survive_existing_settings_storage() {
+        let db = tempfile::tempdir().unwrap();
+        let store = flowy_store::Store::open(&db.path().join("library.sqlite")).unwrap();
+        store
+            .set(KEY, &serde_json::json!({ "stagger": false }))
+            .unwrap();
+        let mut legacy = DisplayPrefs::load(&store);
+        assert_eq!(legacy.animations, AnimationPrefs::default());
+        assert!(!legacy.stagger);
+        legacy.animations.drag = false;
+        legacy.animations.enabled = false;
+        legacy.animations.speed = 140;
+        legacy.animations.style = 1;
+        store.set(KEY, &legacy).unwrap();
+        assert_eq!(DisplayPrefs::load(&store), legacy);
+    }
 
     #[test]
     fn local_dates_include_both_snow_boundaries_and_national_days() {

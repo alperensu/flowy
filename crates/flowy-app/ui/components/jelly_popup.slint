@@ -1,0 +1,48 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+
+// Kaynak noktasına yakın başlar. Klavyeyle açılan ortalı pencerelerde kaynak panelin ortasıdır.
+export component JellyPopup inherits Rectangle {
+    in property <length> origin-x: self.width / 2;
+    in property <length> origin-y: self.height / 2;
+    property <bool> entered: Animations.menus-ms == 0;
+    Timer {
+        interval: 16ms;
+        running: !root.entered && Animations.menus-ms > 0;
+        triggered => { root.entered = true; }
+    }
+    out property <length> offset-x: root.entered || !Animations.jelly ? 0px : (clamp(root.origin-x, 0px, root.width) - root.width / 2) * 0.30;
+    out property <length> offset-y: root.entered || !Animations.jelly ? 0px : (clamp(root.origin-y, 0px, root.height) - root.height / 2) * 0.30;
+    opacity: root.entered ? 1 : 0;
+    transform-scale: root.entered || !Animations.jelly ? 1 : 0.76;
+    animate opacity { duration: Motion.menus; easing: Motion.enter; }
+    animate transform-scale, offset-x, offset-y { duration: Motion.menus; easing: Motion.spring; }
+}
+
+// Pasif kapanış izi; kapatılan içerik odağı ve işaretçi olaylarını hemen bırakır.
+export component PopupExit inherits Rectangle {
+    in property <bool> open;
+    in property <length> panel-x;
+    in property <length> panel-y;
+    in property <length> panel-width;
+    in property <length> panel-height;
+    property <length> last-x;
+    property <length> last-y;
+    property <length> last-width;
+    property <length> last-height;
+    changed panel-x => { if root.open { root.last-x = root.panel-x; } }
+    changed panel-y => { if root.open { root.last-y = root.panel-y; } }
+    changed panel-width => { if root.open { root.last-width = root.panel-width; } }
+    changed panel-height => { if root.open { root.last-height = root.panel-height; } }
+    property <float> closing: root.open ? 0 : 1;
+    animate closing { duration: root.open || root.last-width == 0px ? 0ms : Motion.quick(Motion.menus); easing: Motion.ease; }
+    visible: !root.open && root.closing < 1 && Animations.menus-ms > 0;
+    accessible-role: none;
+    width: root.last-width;
+    height: root.last-height * (Animations.jelly ? 1 - 0.65 * root.closing : 1);
+    x: root.last-x;
+    y: root.last-y + (root.last-height - root.height) / 2;
+    transform-scale: Animations.jelly ? 1 - 0.15 * root.closing : 1;
+    opacity: (1 - root.closing) * 0.72;
+    border-radius: Theme.r-panel;
+    background: Theme.popup;
+}

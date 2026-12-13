@@ -17,7 +17,7 @@ export component Background inherits Rectangle {
     // pencere boyunda degrade çizmek kaydırmayı yavaşlatır.
     if !Theme.lite && !Theme.light: layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
-        animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
+        animate opacity { duration: Motion.background; easing: Motion.ease; }
 
         Image {
             source: root.a;
@@ -32,7 +32,7 @@ export component Background inherits Rectangle {
             height: 100%;
             image-fit: ImageFit.cover;
             opacity: root.show-b ? 1 : 0;
-            animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
+            animate opacity { duration: Motion.background; easing: Motion.ease; }
         }
 
         // Okunabilirlik örtüsü: üstte hafif, alta (çalar çubuğunun arkası) doğru koyulaşır.
@@ -48,12 +48,14 @@ export component Background inherits Rectangle {
         // Işık, ritim nabzında (Motion.pulse) müziğin şiddetiyle hafifçe parlar. Kayma saati
         // `AppState.ambient-phase`tir: yalnız pencere görünürken ve müzik çalarken ilerler
         // (app.slint), boştaki uygulama kare kare yeniden çizilmez.
-        background: @radial-gradient(circle, Theme.accent.transparentize(0.88 - (Motion.pulse ? 0.10 * AppState.audio-level : 0)) 0%, transparent 60%);
+        property <color> ink: Theme.accent;
+        animate ink { duration: Motion.background; easing: Motion.ease; }
+        background: @radial-gradient(circle, self.ink.transparentize(0.88 - (Motion.pulse ? 0.10 * AppState.audio-level : 0)) 0%, transparent 60%);
         x: -self.side * (0.45 + (Motion.ambient ? sin(AppState.ambient-phase / 5 * 1rad) * 0.025 : 0));
         y: -self.side * 0.55;
         width: self.side;
         height: self.side;
         opacity: root.has-image ? 0.6 : 1;
-        animate opacity { duration: Settings.ambient-background ? Motion.slow : 0ms; easing: Motion.ease; }
+        animate opacity { duration: Motion.background; easing: Motion.ease; }
     }
 }

@@ -1,3 +1,4 @@
+import { JellyPopup } from "../components/jelly_popup.slint";
 import { AutoScrollView } from "../components/autoscroll.slint";
 import { Theme } from "../theme.slint";
 import { KeyFocus } from "../components/focus.slint";
@@ -218,8 +219,10 @@ export component AccountLibraryDialog inherits Rectangle {
             reject
         }
 
-        GlassPanel {
-            elevated: true;
+        JellyPopup {
+            border-radius: Theme.r-panel;
+            border-width: 1px;
+            border-color: Theme.glass-border;
             width: min(620px, root.width - 48px);
             height: min(560px, root.height - 48px);
             x: (root.width - self.width) / 2;

@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use crate::bridge::with_shell;
-use crate::{AppState, AppWindow, MiniPlayer, Settings, StoreJob, Theme, warn};
+use crate::{Animations, AppState, AppWindow, MiniPlayer, Settings, StoreJob, Theme, warn};
 use flowy_core::AppCommand;
 use flowy_store::Store;
 
@@ -50,6 +50,13 @@ fn sync(mini: &MiniPlayer, main: &AppWindow) {
     appearance.set_light_theme(g.get_light_theme());
     appearance.set_light_mode(g.get_light_mode());
     appearance.set_motion_level(g.get_motion_level());
+    let options = main.global::<Animations>();
+    let mini_options = mini.global::<Animations>();
+    mini_options.set_enabled(options.get_enabled());
+    mini_options.set_style(options.get_style());
+    mini_options.set_speed(options.get_speed());
+    mini_options.set_buttons(options.get_buttons());
+    mini_options.set_controls(options.get_controls());
     appearance.set_text_scale(g.get_text_scale());
     mini.global::<Theme>()
         .set_source_accent(main.global::<Theme>().get_source_accent());

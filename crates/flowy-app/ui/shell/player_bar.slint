@@ -1,11 +1,11 @@
 import { NowState } from "../state.slint";
-import { Theme, Motion, Settings } from "../theme.slint";
+import { Theme, Motion, Settings, Animations } from "../theme.slint";
 import { AppState, Page, SettingsState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
-import { IconButton, PlayButton, ModeButton, ShuffleButton, SmartBadge } from "../components/buttons.slint";
+import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
 import { KeyFocus } from "../components/focus.slint";
-import { ArtistLinks } from "../components/artist_links.slint";
+import { SongCover, SongIdentity } from "../components/song_motion.slint";
 
 component TimeLabel inherits Text {
     width: 44px;
@@ -18,13 +18,14 @@ component TimeLabel inherits Text {
 // Alt çalar çubuğu: her zaman görünür, gerçek CoreEvent'lerle beslenir.
 export component PlayerBar inherits GlassPanel {
     in property <bool> narrow;
+    property <image> empty-cover;
     property <bool> has: AppState.now.has-track;
     property <float> progress: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
 
     height: 80px;
     elevated: true;
 
-    if Theme.seasonal && Settings.seasonal-effect == 1 && !AppState.window-minimized: Rectangle {
+    if Animations.snowfall && !AppState.window-minimized: Rectangle {
         clip: true;
         width: 100%;
         height: 100%;
@@ -53,96 +54,22 @@ export component PlayerBar inherits GlassPanel {
             padding-top: Theme.sp-12;
             padding-bottom: Theme.sp-12;
 
-            Rectangle {
+            SongCover {
                 width: 56px;
                 height: 56px;
                 border-radius: Theme.r-cover-s;
-                clip: true;
+                clip: !Theme.lite;
                 background: Theme.text.with-alpha(0.059);
                 transform-scale: Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
-
-                Image {
-                    source: @image-url("../icons/music-2.svg");
-                    width: 22px;
-                    height: 22px;
-                    colorize: Theme.text-3;
-                    visible: !AppState.has-cover;
-                }
-                // Kapak değişimi: eski kapak küçülüp sola kayarak söner, yeni kapak ölçekle gelir.
-                // İki katman sırayla kullanılır.
-                property <image> cur: AppState.cover;
-                property <image> cov-a: AppState.cover;
-                property <image> cov-b;
-                property <bool> on-b: false;
-                changed cur => {
-                    if self.on-b {
-                        self.cov-a = self.cur;
-                    } else {
-                        self.cov-b = self.cur;
-                    }
-                    self.on-b = !self.on-b;
-                }
-                Image {
-                    source: parent.cov-a;
-                    width: 100%;
-                    height: 100%;
-                    image-fit: ImageFit.cover;
-                    x: parent.on-b ? -10px : 0px;
-                    opacity: AppState.has-cover && !parent.on-b ? 1 : 0;
-                    transform-scale: parent.on-b ? 0.82 : 1.0;
-                    animate x, opacity, transform-scale { duration: Motion.slow; easing: Motion.spring; }
-                }
-                Image {
-                    source: parent.cov-b;
-                    width: 100%;
-                    height: 100%;
-                    image-fit: ImageFit.cover;
-                    x: parent.on-b ? 0px : -10px;
-                    opacity: AppState.has-cover && parent.on-b ? 1 : 0;
-                    transform-scale: parent.on-b ? 1.0 : 0.82;
-                    animate x, opacity, transform-scale { duration: Motion.slow; easing: Motion.spring; }
-                }
+                art: AppState.has-cover ? AppState.cover : root.empty-cover;
+                placeholder: true;
             }
 
-            VerticalLayout {
-                alignment: center;
-                spacing: 2px;
-                horizontal-stretch: 1;
-                min-width: 60px;
-
-                Text {
-                    text: root.has ? AppState.now.title : "Çalan şarkı yok";
-                    font-family: Theme.font-text;
-                    font-size: Theme.fs-15;
-                    font-weight: 600;
-                    color: root.has ? Theme.text : Theme.text-2;
-                    overflow: elide;
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: AppState.now.recommended ? Theme.sp-4 : 0px;
-                    animate spacing { duration: Motion.base; easing: Motion.ease; }
-                    SmartBadge {
-                        width: AppState.now.recommended ? 14px : 0px;
-                        height: 14px;
-                        opacity: AppState.now.recommended ? 1 : 0;
-                        visible: self.opacity > 0.01;
-                        animate width, opacity { duration: Motion.base; easing: Motion.ease; }
-                        font-size: 14px;
-                        icon-only: true;
-                        tip: "Akıllı karıştırma önerisi";
-                    }
-                    ArtistLinks {
-                        artists: AppState.now.artists;
-                        fallback: root.has ? AppState.now.artist : "Bir şarkı seçtiğinde burada görünür";
-                        font-family: Theme.font-text;
-                        font-size: Theme.fs-13;
-                    }
-                }
+            SongIdentity {
+                width: max(60px, parent.width - 56px - identity-action.width - 2 * Theme.sp-12);
             }
 
-            VerticalLayout {
+            identity-action := VerticalLayout {
                 alignment: center;
                 width: AppState.now.recommended ? 56px : 32px;
                 animate width { duration: Motion.base; easing: Motion.ease; }
@@ -162,9 +89,9 @@ export component PlayerBar inherits GlassPanel {
                         property <bool> bursting: false;
                         property <float> p: 0;
                         // Küçültülünce patlama iptal edilir: temizleme zamanlayıcısı arkada çalışmaz.
-                        property <bool> minimized: AppState.window-minimized;
-                        changed minimized => {
-                            if self.minimized {
+                        property <bool> burst-enabled: !AppState.window-minimized && Animations.likes-ms > 0;
+                        changed burst-enabled => {
+                            if !self.burst-enabled {
                                 self.bursting = false;
                             }
                         }
@@ -172,7 +99,7 @@ export component PlayerBar inherits GlassPanel {
                             burst when self.bursting: {
                                 p: 1;
                                 in {
-                                    animate p { duration: Motion.slow; easing: Motion.exit; }
+                                    animate p { duration: Motion.likes; easing: Motion.ease; }
                                 }
                                 out {
                                     animate p { duration: 0ms; }
@@ -180,11 +107,11 @@ export component PlayerBar inherits GlassPanel {
                             }
                         ]
                         Timer {
-                            interval: 700ms;
-                            running: like.bursting && !like.minimized;
+                            interval: max(1ms, Motion.likes);
+                            running: like.bursting && like.burst-enabled;
                             triggered => { like.bursting = false; }
                         }
-                        Rectangle {
+                        if Animations.jelly: Rectangle {
                             width: 30px;
                             height: 30px;
                             border-radius: 15px;
@@ -193,7 +120,7 @@ export component PlayerBar inherits GlassPanel {
                             opacity: like.p > 0 && like.p < 1 ? 1 - like.p : 0;
                             transform-scale: 0.4 + like.p * 1.1;
                         }
-                        for i in 6: Rectangle {
+                        for i in (Animations.jelly ? 6 : 0): Rectangle {
                             property <angle> a: i * 60deg + 30deg;
                             property <length> r: 8px + like.p * 14px;
                             width: 4px;
@@ -210,9 +137,10 @@ export component PlayerBar inherits GlassPanel {
                             enabled: root.has && !AppState.now.recommended;
                             tab-stop: !AppState.now.recommended;
                             label: AppState.now.liked ? "Beğeniyi kaldır" : "Beğen";
-                            transform-scale: like.p > 0 && like.p < 1 ? 1 + 0.35 * sin(like.p * 180deg) : 1;
+                            transform-scale: 1 + (Animations.jelly ? 0.35 : 0.10) * sin(like.p * 180deg);
+                            transform-rotation: Animations.jelly ? 22deg * (1 - like.p) * sin(like.p * 900deg) : 0deg;
                             clicked => {
-                                if !AppState.now.liked && Motion.level > 0 && !AppState.window-minimized {
+                                if !AppState.now.liked && like.burst-enabled {
                                     like.bursting = true;
                                 }
                                 AppState.toggle-like();
@@ -428,6 +356,7 @@ export component PlayerBar inherits GlassPanel {
                 key-step: Settings.volume-step;
                 fill: Theme.text-2;
                 label: "Ses";
+                wobble: true;
                 moved(v) => { AppState.set-volume(v); }
                 released(v) => { AppState.commit-volume(v); }
                 }

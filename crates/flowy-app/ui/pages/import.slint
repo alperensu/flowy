@@ -977,6 +977,12 @@ export component ImportDialog inherits Rectangle {
                         alignment: center;
                         bar := Rectangle {
                             width: min(420px, panel.width - 2 * Theme.sp-32 - 2 * Theme.sp-24);
+            property <bool> entered: Motion.menus == 0ms;
+            init => { self.entered = true; }
+            opacity: self.entered ? 1 : 0;
+            transform-scale: self.entered ? 1 : 0.86;
+            animate opacity { duration: Motion.menus; easing: Motion.enter; }
+            animate transform-scale { duration: Motion.menus; easing: Motion.spring; }
                             height: 6px;
                             border-radius: 3px;
                             background: Theme.track;
