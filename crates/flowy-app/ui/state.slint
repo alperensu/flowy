@@ -1,6 +1,6 @@
 // Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
 
-export enum Page { home, search, library, artist, album, playlist, now-playing, settings }
+export enum Page { home, search, library, artist, album, playlist, now-playing, settings, statistics }
 
 // Sanatçı bağlantısı: kimliği boşsa düz metin kalır.
 export struct ArtistLink {
@@ -646,6 +646,26 @@ export global SettingsState {
     in-out property <int> output-index;
     callback select-output(int);
 
+    in property <[HiddenArtistRow]> blocked-tracks;
+    callback unblock-track(int);
+    in property <bool> close-to-tray;
+    in property <bool> global-hotkeys;
+    in property <bool> startup;
+    in property <bool> startup-supported;
+    in property <bool> media-controls: true;
+    in property <bool> media-controls-supported;
+    in property <bool> auto-radio;
+    in property <bool> audio-prefetch: true;
+    in-out property <int> audio-cache-index: 2;
+    in property <string> audio-cache-used: "?";
+    callback set-close-to-tray(bool);
+    callback set-global-hotkeys(bool);
+    callback set-startup(bool);
+    callback set-media-controls(bool);
+    callback set-auto-radio(bool);
+    callback set-audio-prefetch(bool);
+    callback set-audio-cache-index(int);
+    callback clear-audio-cache();
     in-out property <float> crossfade: 0;
     in-out property <string> crossfade-text: "Kapalı";
     in-out property <bool> normalize;

@@ -234,6 +234,15 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (playlist_id, provider, video_id)
     ) WITHOUT ROWID;
     ",
+    // 11: blocked tracks (the "Çalma engeli listesi" setting).
+    r#"
+    CREATE TABLE blocked_tracks (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (provider, id)
+    ) WITHOUT ROWID;
+    "#,
 ];
 
 /// Columns added outside the numbered migrations, each only when missing. Branches that add a

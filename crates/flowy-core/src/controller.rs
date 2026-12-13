@@ -73,6 +73,8 @@ const EXPIRY_BACKOFF: [Duration; 3] = [
 const EXPIRY_RESET_MS: u64 = 30_000;
 
 /// Prefetch of upcoming tracks starts after this much playback of the current one.
+pub const AUTO_RADIO_KEY: &str = "player.auto_radio";
+
 const PREFETCH_AFTER_MS: u64 = 4000;
 /// Resolved stream URLs kept in memory (never on disk) for the next track change.
 const MEMO_MAX: usize = 8;
@@ -172,6 +174,7 @@ enum Internal {
     Radio {
         epoch: u64,
         seed: Track,
+        automatic: bool,
         result: ProviderResult<Vec<Track>>,
     },
     /// One smart-shuffle batch: the provider answer for each seed.
@@ -249,6 +252,8 @@ pub struct Controller {
     preload_seq: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
+    auto_radio: bool,
+    blocked_tracks: std::collections::HashSet<String>,
     /// Smart shuffle: fetched, filtered recommendations not yet in the queue (memory only).
     rec_pool: VecDeque<Track>,
     /// Every recommendation offered this session (never offered twice).
@@ -520,6 +525,16 @@ impl Controller {
                     });
                 }));
         }
+        let blocked_tracks = match store.blocked_tracks() {
+            Ok(tracks) => tracks.iter().map(track_key).collect(),
+            Err(_) => {
+                let _ = ev_tx.send(CoreEvent::Toast(
+                    "Çalma engelleri listesi yüklenemedi".into(),
+                ));
+                HashSet::new()
+            }
+        };
+        let auto_radio = store.get(AUTO_RADIO_KEY).unwrap_or(false);
         let core = Controller {
             queue_revision: 0,
             queue_undos: VecDeque::new(),
@@ -564,6 +579,8 @@ impl Controller {
             preload_epoch: 0,
             preload_seq: 0,
             radio_epoch: 0,
+            auto_radio,
+            blocked_tracks,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
             rec_epoch: 0,
@@ -801,6 +818,22 @@ impl Controller {
 
     /// Replaces the queue context and starts the start track. Does not touch the sleep-timer
     /// latch: only a user command (see `on_command`) clears it.
+    fn playable_context(&self, tracks: Vec<Track>, start: usize) -> Option<(Vec<Track>, usize)> {
+        if start >= tracks.len() {
+            return None;
+        }
+        let adjusted = tracks[..start]
+            .iter()
+            .filter(|t| !self.is_blocked(t))
+            .count();
+        let playable: Vec<_> = tracks.into_iter().filter(|t| !self.is_blocked(t)).collect();
+        (adjusted < playable.len()).then_some((playable, adjusted))
+    }
+
+    fn is_blocked(&self, track: &Track) -> bool {
+        !self.blocked_tracks.is_empty() && self.blocked_tracks.contains(&track_key(track))
+    }
+
     fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
         if start >= tracks.len() {
             return;
@@ -813,6 +846,17 @@ impl Controller {
             self.toast("Çalınacak şarkı yok: sanatçılar engelli");
             return;
         }
+        // The clicked row itself is blocked: say so, then continue with the next playable one
+        // (not for a radio result: the user clicked nothing).
+        if !matches!(source, QueueSource::Radio)
+            && tracks.get(start).is_some_and(|t| self.is_blocked(t))
+        {
+            self.toast("Bu şarkı çalma engeli listesinde; sıradakine geçildi");
+        }
+        let Some((tracks, start)) = self.playable_context(tracks, start) else {
+            self.toast("Sırada çalınabilir şarkı yok");
+            return;
+        };
         // The user chose something new: a running preview is not restored.
         self.restored_awaiting_play = false;
         self.preview = None;
@@ -854,6 +898,14 @@ impl Controller {
                 start,
                 source,
             } => self.play_context(tracks, start, source),
+            AppCommand::PlayTrack(t)
+            | AppCommand::AddNext(t)
+            | AppCommand::AddLast(t)
+            | AppCommand::Preview(t)
+                if self.is_blocked(&t) =>
+            {
+                self.toast("Bu şarkı çalma engeli listesinde")
+            }
             AppCommand::PlayTrack(t) => {
                 self.restored_awaiting_play = false;
                 self.preview = None;
@@ -963,7 +1015,7 @@ impl Controller {
             AppCommand::StartRadio(seed) => {
                 self.restored_awaiting_play = false;
                 self.preview = None;
-                self.start_radio(seed)
+                self.start_radio(seed, false)
             }
             AppCommand::Preview(t) => {
                 self.queue_undos.clear();
@@ -1174,6 +1226,82 @@ impl Controller {
                     m.clear();
                 }
             }
+            AppCommand::UpdateCacheAndReport { clear, reply } => {
+                if let Some(m) = &self.media {
+                    if clear {
+                        m.clear();
+                    } else {
+                        m.enforce_limit();
+                    }
+                }
+                let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
+            }
+            AppCommand::SetAutoRadio(on) => self.auto_radio = on,
+            AppCommand::TrackBlockChanged { track, blocked } => {
+                let key = track_key(&track);
+                if !blocked {
+                    self.blocked_tracks.remove(&key);
+                    return;
+                }
+                self.blocked_tracks.insert(key.clone());
+                self.rec_pool.retain(|t| track_key(t) != key);
+                // A removed row group holding this track must not bring it back on "Geri al".
+                let dropped: Vec<u64> = self
+                    .queue_undos
+                    .iter()
+                    .filter(|u| u.2.iter().any(|i| track_key(&i.track) == key))
+                    .map(|u| u.0)
+                    .collect();
+                self.queue_undos.retain(|u| !dropped.contains(&u.0));
+                for op_id in dropped {
+                    self.emit(CoreEvent::QueueRemoveRejected { op_id });
+                }
+                if let Some(snap) = &mut self.preview
+                    && snap.queue.prune_track(&key)
+                {
+                    snap.queue.clear_current();
+                    snap.queue.skip();
+                    snap.position_ms = 0;
+                }
+                let current_blocked = self.queue.prune_track(&key);
+                let audible = self
+                    .heard_successor
+                    .or(self.incoming)
+                    .and_then(|id| self.preload_track(id))
+                    .is_some_and(|track| track_key(track) == key);
+                if current_blocked {
+                    self.radio_epoch += 1;
+                    let autoplay = self.state == PlaybackState::Playing;
+                    self.sink.send(PlayerCommand::Stop);
+                    self.finish_listen(EndedReason::Skipped);
+                    self.reset_preload();
+                    self.queue.clear_current();
+                    if self.queue.skip().is_some() {
+                        self.enter_current_with(true, autoplay);
+                    } else {
+                        self.track_gen += 1;
+                        self.load_gen += 1;
+                        self.engine_ready = false;
+                        self.pending_play = false;
+                        self.paused_resolve = false;
+                        self.state = PlaybackState::Stopped;
+                        self.emit_now_playing();
+                    }
+                } else if audible {
+                    self.sink.send(PlayerCommand::Stop);
+                    self.engine_ready = false;
+                    self.load_gen += 1;
+                    self.reset_preload();
+                    if let Some(track) = self.queue.current().cloned() {
+                        self.start_load(
+                            track,
+                            self.position_ms,
+                            self.state == PlaybackState::Playing,
+                        );
+                    }
+                }
+                self.queue_mutated();
+            }
             // Handled by the run loop.
             AppCommand::Shutdown => {}
         }
@@ -1269,6 +1397,14 @@ impl Controller {
         // switch the saved shuffle mode back on without ordering them again.
         let shuffle = self.queue.shuffle();
         self.queue.set_shuffle_flag(false);
+        let position_ms = if self.is_blocked(&tracks[start]) {
+            0
+        } else {
+            position_ms
+        };
+        let Some((tracks, start)) = self.playable_context(tracks, start) else {
+            return;
+        };
         self.queue.set_context(tracks, start, source);
         self.queue.set_shuffle_flag(shuffle);
         self.smart_context_changed();
@@ -1501,7 +1637,7 @@ impl Controller {
         }
         let mut fresh = filter_recommendations(
             batches,
-            &[&context, &blocked, &recent],
+            &[&context, &blocked, &recent, &self.blocked_tracks],
             &hidden,
             &mut self.rec_seen,
         );
@@ -1610,7 +1746,7 @@ impl Controller {
         self.smart_refill();
     }
 
-    fn start_radio(&mut self, seed: Track) {
+    fn start_radio(&mut self, seed: Track, automatic: bool) {
         self.radio_epoch += 1;
         let epoch = self.radio_epoch;
         let meta = self.meta.clone();
@@ -1622,6 +1758,7 @@ impl Controller {
             let _ = tx.send(Internal::Radio {
                 epoch,
                 seed,
+                automatic,
                 result,
             });
         });
@@ -2862,7 +2999,10 @@ impl Controller {
         // A different preload the engine still holds in its next slot (the old successor's own
         // successor): `enter_current` forgets it, so the engine is told to drop it.
         let stale_slot = self.preload_slot.filter(|id| Some(*id) != successor);
-        let moved_on = successor.and_then(|id| self.preload_track(id)).cloned();
+        let moved_on = successor
+            .and_then(|id| self.preload_track(id))
+            .filter(|t| !self.is_blocked(t))
+            .cloned();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
             if let Some(t) = moved_on {
@@ -2904,6 +3044,13 @@ impl Controller {
             // End of the queue: the engine stops by itself.
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
+            if self.auto_radio
+                && !self.sleep_stopped
+                && self.preview.is_none()
+                && let Some(seed) = self.queue.current().cloned()
+            {
+                self.start_radio(seed, true);
+            }
             return;
         }
         self.queue.next();
@@ -2921,7 +3068,7 @@ impl Controller {
                 autoplay,
                 result,
             } => {
-                if epoch != self.load_gen {
+                if epoch != self.load_gen || self.is_blocked(&track) {
                     return;
                 }
                 if let Err(e) = &result {
@@ -3065,16 +3212,30 @@ impl Controller {
             Internal::Radio {
                 epoch,
                 seed,
+                automatic,
                 result,
             } => match result {
-                _ if epoch != self.radio_epoch => {}
+                _ if epoch != self.radio_epoch
+                    || (automatic
+                        && (!self.auto_radio
+                            || self.sleep_stopped
+                            || self.state != PlaybackState::Stopped)) => {}
                 Ok(mut tracks) if !tracks.is_empty() => {
                     let seed_key = track_key(&seed);
                     // Artists the user blocked ("Bu sanatçıyı çalma") never come out of a radio;
-                    // the seed itself is the user's own choice and stays.
+                    // the seed itself is the user's own choice and stays (it is not added to an
+                    // automatic continuation, which only plays what has not been heard yet).
                     let hidden = self.hidden_set();
                     tracks.retain(|t| track_key(t) != seed_key && !artist_hidden(t, &hidden));
-                    tracks.insert(0, seed);
+                    if automatic {
+                        let played = self.queue.context_keys();
+                        tracks.retain(|track| !played.contains(&track_key(track)));
+                    } else {
+                        tracks.insert(0, seed);
+                    }
+                    if tracks.is_empty() {
+                        return;
+                    }
                     // A late result is not a user action: the sleep-timer stop stays in force for
                     // the whole call (the latch is never lifted, even for a fully cached seed).
                     self.play_context(tracks, 0, QueueSource::Radio);

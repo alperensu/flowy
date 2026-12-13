@@ -100,8 +100,8 @@ fn weekday_of_day(day: i64) -> usize {
 }
 
 /// `YYYY-MM-DD HH:MM` in the event's local time.
-pub(crate) fn format_local(ms: i64, utc_offset_min: i32) -> String {
-    let local = ms + utc_offset_min as i64 * 60_000;
+pub fn format_local(ms: i64, utc_offset_min: i32) -> String {
+    let local = ms.saturating_add(utc_offset_min as i64 * 60_000);
     let day = local.div_euclid(MS_PER_DAY);
     let rem = local.rem_euclid(MS_PER_DAY);
     let (y, m, d) = civil_from_days(day);

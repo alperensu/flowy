@@ -104,6 +104,10 @@ export global ImportState {
     callback spotify-dialog(bool);
     callback close();
     callback edited(string);
+    in property <[string]> export-lists;
+    in-out property <int> export-pick;
+    callback pick-export();
+    callback select-export(int);
     callback submit();
     callback cancel();
     callback restart();
@@ -131,6 +135,44 @@ component Radio inherits Rectangle {
         border-radius: 3px;
         background: Theme.bg;
         opacity: root.on ? 1 : 0;
+    }
+}
+
+// Dosyadaki bir listenin seçim satırı (std ComboBox yerine: özel temaya uyar, dar pencerede sıkışmaz).
+component ExportListRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected;
+    callback clicked;
+    height: 40px;
+    border-radius: Theme.r-card;
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        spacing: Theme.sp-12;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Radio { on: root.selected; }
+        }
+        Text {
+            text: root.name;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -558,7 +600,7 @@ export component ImportDialog inherits Rectangle {
         panel := GlassPanel {
             elevated: true;
             width: min(780px, root.width - 48px);
-            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(500px, root.height - 48px);
+            height: ImportState.step == 2 ? min(720px, root.height - 48px) : min(ImportState.export-lists.length > 0 ? 720px : 500px, root.height - 48px);
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
@@ -629,13 +671,23 @@ export component ImportDialog inherits Rectangle {
                 if ImportState.step == 0: VerticalLayout {
                     vertical-stretch: 1;
                     spacing: Theme.sp-16;
+                    // Gövde kaydırılır (dar pencerede ya da uzun dosya listesinde); düğmeler altta sabit kalır.
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: body.preferred-height;
+                        body := VerticalLayout {
+                            spacing: Theme.sp-16;
+                            alignment: start;
 
                     HorizontalLayout {
                         spacing: Theme.sp-8;
                         field := TextField {
                             horizontal-stretch: 1;
+                            // Uzun yer tutucu düğmenin altına taşmasın: alan içeriğinden değil artan yerden genişler.
+                            min-width: 0px;
+                            preferred-width: 0px;
                             icon: @image-url("../icons/list-music.svg");
-                            placeholder: "Spotify veya YouTube liste bağlantısı ya da Spotify şarkı bağlantıları";
+                            placeholder: "Liste bağlantısı ya da Spotify şarkı bağlantıları";
                             text <=> ImportState.text;
                             edited(t) => { ImportState.edited(t); }
                             accepted(t) => { ImportState.submit(); }
@@ -807,7 +859,52 @@ export component ImportDialog inherits Rectangle {
                         }
                     }
 
-                    Rectangle { vertical-stretch: 1; }
+                    ActionButton {
+                        icon: @image-url("../icons/import.svg");
+                        text: "Spotify veri dosyandan aktar (ZIP/JSON)";
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.pick-export(); }
+                    }
+                    // Dosyadan okunan listeler: seçim ve yeni listenin adı, ayrı bir panelde.
+                    if ImportState.export-lists.length > 0: Rectangle {
+                        border-radius: Theme.r-card;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        background: Theme.hover;
+                        VerticalLayout {
+                            padding: Theme.sp-12;
+                            spacing: Theme.sp-8;
+                            if ImportState.export-lists.length > 1: Text {
+                                text: "Dosyadaki listeler";
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                            }
+                            if ImportState.export-lists.length > 1: Flickable {
+                                height: min(ImportState.export-lists.length * 40px, 160px);
+                                content-height: ImportState.export-lists.length * 40px;
+                                VerticalLayout {
+                                    alignment: start;
+                                    for name[i] in ImportState.export-lists: ExportListRow {
+                                        name: name;
+                                        selected: ImportState.export-pick == i;
+                                        clicked => { ImportState.select-export(i); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "Yeni listenin adı";
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                            }
+                            TextField {
+                                placeholder: "Yeni listenin adı";
+                                text <=> ImportState.name;
+                            }
+                        }
+                    }
+
+                        }
+                    }
 
                     HorizontalLayout {
                         spacing: Theme.sp-8;

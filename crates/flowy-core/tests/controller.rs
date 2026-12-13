@@ -2384,6 +2384,39 @@ fn playing_a_new_context_keeps_the_chosen_shuffle_mode() {
 }
 
 #[test]
+fn blocking_current_track_skips_duplicates_and_back_history() {
+    let r = rig();
+    r.play(&["a", "b", "a", "c"]);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+    r.handle.send(AppCommand::TrackBlockChanged {
+        track: track("a"),
+        blocked: true,
+    });
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/b.m4a")),
+    );
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load c",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/c.m4a")),
+    );
+    r.handle.send(AppCommand::Prev);
+    r.wait_event(
+        "b again",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+    r.handle.send(AppCommand::Preview(track("a")));
+    r.wait_event(
+        "blocked preview",
+        |e| matches!(e, CoreEvent::Toast(text) if text.contains("engel")),
+    );
+}
+
+#[test]
 fn quick_cycle_commands_each_take_one_step() {
     let r = rig();
     for _ in 0..3 {
@@ -2523,5 +2556,21 @@ fn outside_a_private_session_the_taste_seeds_are_used() {
             .iter()
             .any(|s| s == "liked-song" || s == "history-song"),
         "{asked:?}"
+    );
+}
+
+#[test]
+fn auto_radio_starts_after_a_single_track_queue_ends() {
+    let r = rig();
+    r.handle.send(AppCommand::SetAutoRadio(true));
+    r.play(&["a"]);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.sink.wait_for(
+        "automatic radio",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a-r1.m4a")),
     );
 }

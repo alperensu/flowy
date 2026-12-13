@@ -1514,7 +1514,21 @@ pub fn read_spotify_export(
         if meta.len() > opts.limits.max_archive_bytes {
             return Err(ExportError::TooLarge("en fazla 1 GiB"));
         }
-        read_zip(path, &mut acc)?;
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or(ExportError::NotAnExport)?;
+            let kind = classify(name).ok_or(ExportError::NotAnExport)?;
+            let file = File::open(path).map_err(|_| ExportError::Io)?;
+            acc.process_file(kind, name, meta.len(), file);
+        } else {
+            read_zip(path, &mut acc)?;
+        }
     }
     if let Some(e) = acc.abort.take() {
         return Err(e);
@@ -1720,6 +1734,15 @@ mod tests {
             &AtomicBool::new(false),
             &|_| {},
         )
+    }
+
+    #[test]
+    fn standalone_account_json_is_supported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("StreamingHistory0.json");
+        std::fs::write(&file, BASIC).unwrap();
+        let export = run(&file).unwrap();
+        assert_eq!(export.listens.len(), 3);
     }
 
     fn make_zip(dir: &Path, name: &str, entries: &[(&str, &[u8])]) -> PathBuf {

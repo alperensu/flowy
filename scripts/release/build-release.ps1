@@ -131,6 +131,9 @@ $config = [ordered]@{
         languages     = @('Turkish', 'English')
         installerIcon = $icon
         compression   = 'lzma'
+        # Kaldırınca "Windows ile başlat" Run girdisi (yalnız Flowy'nin kendi yolunu gösteriyorsa,
+        # yükseltmede değil) silinir; cargo-packager 0.11'de kanca alanı yok, özel şablon var.
+        template      = (Join-Path $PSScriptRoot 'installer.nsi')
     }
 }
 $configPath = Join-Path $work 'packager.json'

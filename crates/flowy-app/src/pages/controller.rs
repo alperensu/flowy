@@ -9,6 +9,7 @@ mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
 mod menu_ctl;
+mod statistics;
 
 /// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
 /// menüsü). Klasör "Arşiv" içinde, indirme boşta, paylaşma bağlantısı var.
@@ -133,6 +134,8 @@ const HOME_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
 
+const AUDIO_CACHE_PRESETS: [u64; 5] = [1 << 28, 1 << 30, 2 << 30, 5 << 30, 10 << 30];
+
 #[derive(Clone)]
 enum MenuCtx {
     PlaylistExport {
@@ -177,6 +180,7 @@ enum DialogCtx {
         snapshot: Vec<i64>,
     },
     ClearStats,
+    ClearAudioCache,
     ResetSettings,
     CounterConsent,
     DeleteDownloads,
@@ -262,6 +266,8 @@ pub struct PagesCtl {
     core_retry: Option<std::rc::Rc<dyn Fn()>>,
     handle: Option<ControllerHandle>,
     store_tx: Sender<StoreJob>,
+    blocked_tracks: Vec<Track>,
+    statistics: statistics::Statistics,
     images_dir: PathBuf,
     /// Veritabanı klasörü ("Veri klasörünü aç").
     data_dir: Option<PathBuf>,
@@ -721,6 +727,7 @@ impl PagesCtl {
         super::import::install(ui);
         crate::connections::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
+        statistics::install(ui);
         with_pages(|p| {
             p.load_liked();
             p.load_downloads();
@@ -743,6 +750,8 @@ impl PagesCtl {
             core_retry: None,
             handle: None,
             store_tx,
+            blocked_tracks: Vec::new(),
+            statistics: statistics::Statistics::default(),
             images_dir,
             data_dir: None,
             thumbs: None,
@@ -1232,6 +1241,7 @@ impl PagesCtl {
             |r, i| r.art = i,
         );
         super::import::apply_art(&ui, url, img);
+        statistics::apply_art(&ui, url, img);
     }
 
     /// Kapanan sayfanın modellerindeki kapakları bırakır: modeller globaldir ve sayfa
@@ -1258,6 +1268,7 @@ impl PagesCtl {
                 d.set_art(Image::default());
                 d.set_has_art(false);
             }
+            Page::Statistics => statistics::strip_art(&ui),
             Page::NowPlaying => {
                 // 800 px kapak (~2,5 MB) sayfa kapanınca bırakılır; dönünce yeniden istenir.
                 let n = ui.global::<NowState>();
@@ -1342,8 +1353,9 @@ impl PagesCtl {
                 }
                 self.request_now_art();
             }
+            Page::Statistics => self.load_statistics(),
             Page::Settings => {
-                self.refresh_cache_size();
+                self.load_settings();
                 self.refresh_dl_settings();
             }
         }
@@ -2002,6 +2014,55 @@ impl PagesCtl {
                 warn(format!("gizleme kaldırılamadı: {e:#}"));
                 toast("Gizleme kaldırılamadı");
             }
+        });
+    }
+
+    fn set_track_block(&self, track: Track, blocked: bool) {
+        self.store(move |st| {
+            let result = if blocked {
+                st.block_track(&track)
+            } else {
+                st.unblock_track(&track.provider, &track.id)
+            };
+            match result {
+                Ok(()) => post_pages(move |p| {
+                    p.send(AppCommand::TrackBlockChanged { track, blocked });
+                    p.load_blocked_tracks();
+                    toast(if blocked {
+                        "Şarkı çalma engeli listesine eklendi"
+                    } else {
+                        "Çalma engeli kaldırıldı"
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("çalma engeli değiştirilemedi: {e:#}"));
+                    toast("Çalma engeli değiştirilemedi");
+                }
+            }
+        });
+    }
+
+    fn load_blocked_tracks(&self) {
+        self.store(|st| match st.blocked_tracks() {
+            Ok(rows) => post_pages(move |p| {
+                let Some(ui) = p.ui() else { return };
+                ui.global::<SettingsState>().set_blocked_tracks(vec_model(
+                    rows.iter()
+                        .map(|t| HiddenArtistRow {
+                            name: super::ui_text(&t.title),
+                            key: super::ui_text(
+                                &t.artists
+                                    .iter()
+                                    .map(|a| a.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            ),
+                        })
+                        .collect(),
+                ));
+                p.blocked_tracks = rows;
+            }),
+            Err(e) => warn(format!("çalma engeli listesi okunamadı: {e:#}")),
         });
     }
 
@@ -3484,6 +3545,7 @@ impl PagesCtl {
                     }
                     Some(MenuEffect::Navigate(page, id)) => self.navigate(page, &id),
                     Some(MenuEffect::PickPlaylist) => self.pick_playlist(vec![track], x, y),
+                    Some(MenuEffect::BlockTrack) => self.set_track_block(track, true),
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
@@ -3906,6 +3968,11 @@ impl PagesCtl {
                 self.remove_playlist_rows(id, found, Some(snapshot));
                 return;
             }
+            DialogCtx::ClearAudioCache => {
+                self.dialog_close();
+                self.update_audio_cache(true);
+                return;
+            }
             DialogCtx::ClearStats => {
                 self.dialog_close();
                 self.clear_stats();
@@ -3970,6 +4037,7 @@ impl PagesCtl {
                 DialogCtx::Rename(n) => st.rename_playlist(n, &name),
                 DialogCtx::Delete(n) => st.delete_playlist(n),
                 DialogCtx::ClearStats
+                | DialogCtx::ClearAudioCache
                 | DialogCtx::CounterConsent
                 | DialogCtx::ResetSettings
                 | DialogCtx::DeleteDownloads
@@ -4488,6 +4556,27 @@ impl PagesCtl {
         });
     }
 
+    fn update_audio_cache(&self, clear: bool) {
+        let Some(h) = self.handle.clone() else {
+            toast("Oynatıcı henüz hazır değil");
+            return;
+        };
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        h.send(AppCommand::UpdateCacheAndReport { clear, reply: tx });
+        std::thread::spawn(move || {
+            if let Ok(bytes) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                post_pages(move |p| {
+                    if let Some(ui) = p.ui() {
+                        ui.global::<SettingsState>()
+                            .set_audio_cache_used(format_bytes(bytes).into());
+                    }
+                });
+            } else {
+                toast("Ses önbelleği güncellenemedi");
+            }
+        });
+    }
+
     fn load_settings(&self) {
         self.refresh_cache_size();
         self.store(move |st| {
@@ -4499,6 +4588,21 @@ impl PagesCtl {
             let light: bool = st.get(keys::LIGHT_MODE).unwrap_or(false);
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let stats = st.stats_enabled();
+            let auto_radio = st.get(flowy_core::AUTO_RADIO_KEY).unwrap_or(false);
+            let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
+            let global_hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
+            let prefetch = st
+                .get::<String>(flowy_store::CACHE_PREFETCH_KEY)
+                .is_none_or(|v| v != "off");
+            let limit = st
+                .get(flowy_store::CACHE_MAX_BYTES_KEY)
+                .unwrap_or(flowy_store::CACHE_MAX_BYTES_DEFAULT);
+            let cached_bytes = st.audio_cache_usage().cached_bytes;
+            let index = AUDIO_CACHE_PRESETS
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, n)| n.abs_diff(limit))
+                .map_or(2, |(i, _)| i as i32);
             let home_generic: bool = st.get(keys::HOME_SHOW_GENERIC).unwrap_or(false);
             let home_personal: bool = st.get(keys::HOME_PERSONALIZE).unwrap_or(true);
             post_pages(move |p| {
@@ -4511,12 +4615,19 @@ impl PagesCtl {
                 s.set_light_mode(light);
                 s.set_gl_failed(gl_failed);
                 s.set_stats(stats);
+                s.set_auto_radio(auto_radio);
+                s.set_close_to_tray(close_to_tray);
+                s.set_global_hotkeys(global_hotkeys);
+                s.set_audio_prefetch(prefetch);
+                s.set_audio_cache_index(index);
+                s.set_audio_cache_used(format_bytes(cached_bytes).into());
                 s.set_home_generic(home_generic);
                 s.set_home_personalize(home_personal);
                 s.set_version(env!("CARGO_PKG_VERSION").into());
             });
         });
         self.load_hidden_artists();
+        self.load_blocked_tracks();
     }
 
     /// Hazır ayarı uygular: alt ayarları yazar, kaydeder ve hepsini hemen uygular (pencere
@@ -5187,6 +5298,82 @@ fn wire(ui: &AppWindow) {
             p.persist(CROSSFADE_KEY, ms);
         })
     });
+    st.on_set_close_to_tray(|on| {
+        with_pages(|p| {
+            crate::window::set_close_to_tray(on);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_close_to_tray(on);
+            }
+            p.persist(keys::CLOSE_TO_TRAY, on);
+        })
+    });
+    st.on_set_global_hotkeys(|on| {
+        with_pages(|p| {
+            crate::window::set_global_hotkeys(on);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_global_hotkeys(on);
+            }
+            p.persist(keys::GLOBAL_HOTKEYS, on);
+        })
+    });
+    st.on_set_auto_radio(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_auto_radio(on);
+            }
+            p.persist(flowy_core::AUTO_RADIO_KEY, on);
+            p.send(AppCommand::SetAutoRadio(on));
+        })
+    });
+    st.on_set_audio_prefetch(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_audio_prefetch(on);
+            }
+            // Açarken elle ayarlanmış "next2" korunur; yalnız "off" ya da yok ise "next" yazılır.
+            p.store(move |st| {
+                let current = st.get::<String>(flowy_store::CACHE_PREFETCH_KEY);
+                let value = match (on, current.as_deref()) {
+                    (false, _) => "off",
+                    (true, Some("next2")) => "next2",
+                    (true, _) => "next",
+                };
+                if let Err(e) = st.set(flowy_store::CACHE_PREFETCH_KEY, &value) {
+                    warn(format!("ayar kaydedilemedi (cache.prefetch): {e:#}"));
+                }
+            });
+        })
+    });
+    st.on_set_audio_cache_index(|i| {
+        with_pages(|p| {
+            let Some(bytes) = AUDIO_CACHE_PRESETS.get(i as usize).copied() else {
+                return;
+            };
+            p.store(
+                move |store| match store.set(flowy_store::CACHE_MAX_BYTES_KEY, &bytes) {
+                    Ok(()) => post_pages(|p| p.update_audio_cache(false)),
+                    Err(err) => {
+                        warn(format!("ses önbelleği sınırı kaydedilemedi: {err:#}"));
+                        toast("Ses önbelleği sınırı kaydedilemedi");
+                        post_pages(|p| p.load_settings());
+                    }
+                },
+            );
+        })
+    });
+    st.on_clear_audio_cache(|| {
+        with_pages(|p| {
+            p.open_dialog(
+                DialogCtx::ClearAudioCache,
+                "Ses önbelleği temizlensin mi?",
+                "Geçici ses dosyaları kaldırılacak. İndirilen şarkılar korunur.",
+                false,
+                "",
+                "Temizle",
+                true,
+            )
+        })
+    });
     st.on_set_normalize(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -5299,6 +5486,13 @@ fn wire(ui: &AppWindow) {
             p.persist(keys::HOME_PERSONALIZE, on);
             // Zevk profili değişir: sonraki girişte ağdan yeniden kurulur.
             p.invalidate_home_taste();
+        })
+    });
+    st.on_unblock_track(|i| {
+        with_pages(|p| {
+            if let Some(track) = p.blocked_tracks.get(i as usize).cloned() {
+                p.set_track_block(track, false);
+            }
         })
     });
     st.on_unhide_artist(|key| with_pages(|p| p.unhide_artist(key.to_string())));

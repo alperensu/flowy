@@ -7,13 +7,14 @@ mod region;
 mod shell;
 mod single;
 mod spotify;
+mod startup;
 mod taskbar;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crossbeam_channel::Sender;
-use flowy_app::{AppWindow, StoreJob, keys, warn, window::win32_hwnd};
+use flowy_app::{AppWindow, SettingsState, StoreJob, keys, warn, window::win32_hwnd};
 use flowy_audio::PlaybackState;
 use flowy_core::{AppCommand, ControllerHandle, CoreEvent, NowPlaying, track_key};
 use flowy_store::Store;
@@ -54,6 +55,7 @@ enum Action {
 #[derive(Default)]
 struct Integration {
     media: Option<MediaControls>,
+    media_enabled: bool,
     taskbar: Option<Taskbar>,
     shell: Option<Shell>,
     persist: Option<Sender<StoreJob>>,
@@ -96,6 +98,7 @@ pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
     INTEGRATION.with_borrow_mut(|slot| {
         *slot = Some(Integration {
             images,
+            media_enabled: store.get(keys::MEDIA_CONTROLS).unwrap_or(true),
             persist: Some(tx.clone()),
             spotify_dismissed: store.get(keys::SPOTIFY_IMPORT_DISMISSED).unwrap_or(false),
             ..Integration::default()
@@ -156,6 +159,45 @@ fn persist_bool(tx: &Sender<StoreJob>, key: &'static str, value: bool) {
     }));
 }
 
+pub(super) fn bind_settings(ui: &AppWindow, isolated_data: bool) {
+    let settings = ui.global::<SettingsState>();
+    let installed = !isolated_data
+        && flowy_update::InstallKind::detect() == flowy_update::InstallKind::Installed;
+    settings.set_startup_supported(installed);
+    if installed {
+        settings.set_startup(startup::enabled());
+        let weak = ui.as_weak();
+        settings.on_set_startup(move |enabled| {
+            if let Err(err) = startup::set(enabled) {
+                warn(format!("Windows başlangıç ayarı değiştirilemedi: {err}"));
+                flowy_app::bridge::post(|sh| {
+                    sh.show_toast("Windows başlangıç ayarı değiştirilemedi")
+                });
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<SettingsState>().set_startup(startup::enabled());
+            }
+        });
+    }
+    with_integration(|integration| settings.set_media_controls(integration.media_enabled));
+    let weak = ui.as_weak();
+    settings.on_set_media_controls(move |on| {
+        with_integration(|integration| {
+            if integration.media.is_none() {
+                return;
+            }
+            integration.media_enabled = on;
+            integration.publish_now();
+            if let Some(tx) = &integration.persist {
+                persist_bool(tx, keys::MEDIA_CONTROLS, on);
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<SettingsState>().set_media_controls(on);
+            }
+        });
+    });
+}
+
 pub(super) fn attach(ui: &AppWindow) {
     let Some(hwnd) = win32_hwnd(ui.window()) else {
         warn("Windows medya denetimleri için pencere bulunamadı");
@@ -176,7 +218,11 @@ pub(super) fn attach(ui: &AppWindow) {
             }
         }
         match MediaControls::new(hwnd) {
-            Ok(media) => integration.media = Some(media),
+            Ok(media) => {
+                integration.media = Some(media);
+                ui.global::<SettingsState>()
+                    .set_media_controls_supported(true);
+            }
             Err(e) => warn(format!("Windows medya denetimleri başlatılamadı: {e}")),
         }
         match Taskbar::new(hwnd) {
@@ -335,12 +381,20 @@ impl Integration {
 
     fn publish_now(&mut self) {
         if let Some(media) = &mut self.media {
-            media.publish(self.now.as_ref(), &self.images);
+            let now = if self.media_enabled {
+                self.now.as_ref()
+            } else {
+                None
+            };
+            media.publish(now, &self.images);
         }
         self.publish_timeline(true);
     }
 
     fn publish_timeline(&mut self, force: bool) {
+        if !self.media_enabled {
+            return;
+        }
         let Some(media) = &mut self.media else { return };
         let Some(now) = &self.now else { return };
         media.timeline(

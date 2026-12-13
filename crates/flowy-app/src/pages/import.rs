@@ -12,8 +12,8 @@ use std::time::Duration;
 use flowy_import::link::{episode_id, spotify_link_tokens};
 use flowy_import::{
     FailKind, ImportError, ImportItem, ImportProgress, ImportResult, ImportSource, Importer,
-    MAX_TRACK_LINKS, MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, TrackLinks, parse_input,
-    parse_link, parse_track_links,
+    MAX_TRACK_LINKS, MatchOutcome, SHORT_LINK_MESSAGE, SourceKind, SourceTrack, TrackLinks,
+    parse_input, parse_link, parse_track_links,
 };
 use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -345,13 +345,17 @@ pub fn kind_label(k: SourceKind) -> &'static str {
         SourceKind::SpotifyAlbum => "Spotify albümü",
         SourceKind::YouTubePlaylist => "YouTube çalma listesi",
         SourceKind::SpotifyTracks => "Spotify şarkıları",
+        SourceKind::SpotifyExport => "Spotify veri dosyası",
     }
 }
 
 fn is_spotify(k: SourceKind) -> bool {
     matches!(
         k,
-        SourceKind::SpotifyPlaylist | SourceKind::SpotifyAlbum | SourceKind::SpotifyTracks
+        SourceKind::SpotifyPlaylist
+            | SourceKind::SpotifyAlbum
+            | SourceKind::SpotifyTracks
+            | SourceKind::SpotifyExport
     )
 }
 
@@ -1511,6 +1515,9 @@ struct ImportCtl {
     /// Koşan eşleştirmenin iptal tutamacı (kuşağıyla).
     abort: Option<(u64, tokio::task::AbortHandle)>,
     inspect_timer: slint::Timer,
+    export_lists: Vec<flowy_import::spotify_export::PlaylistForMatching>,
+    export_pick: usize,
+    export_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Bir önizleme çalındı: sonuçlardan ayrılınca kullanıcının kuyruğu geri yüklenir.
     previewing: bool,
     /// Eşleştirmede ad alanına yazılan kaynak adı; kullanıcı değiştirdiyse yeniden yazılmaz.
@@ -1642,6 +1649,9 @@ pub fn install(ui: &AppWindow) {
             importer: None,
             abort: None,
             inspect_timer: slint::Timer::default(),
+            export_lists: Vec::new(),
+            export_pick: 0,
+            export_cancel: None,
             previewing: false,
             auto_name: SharedString::new(),
             preview: PreviewTracker::default(),
@@ -1651,6 +1661,8 @@ pub fn install(ui: &AppWindow) {
     s.on_show(|u| show(&u));
     s.on_close(|| with_ctl(|c| c.close()));
     s.on_edited(|t| with_ctl(|c| c.edited(&t)));
+    s.on_pick_export(|| with_ctl(|c| c.pick_export()));
+    s.on_select_export(|i| with_ctl(|c| c.select_export(i as usize)));
     s.on_submit(|| with_ctl(|c| c.submit()));
     s.on_cancel(|| with_ctl(|c| c.cancel()));
     s.on_restart(|| with_ctl(|c| c.restart()));
@@ -1731,6 +1743,7 @@ impl ImportCtl {
         let Some(ui) = self.open(false) else { return };
         let s = ui.global::<ImportState>();
         if !input.text.is_empty() && self.flow.phase.step() == 0 {
+            self.clear_export();
             s.set_spotify_copied(false);
             s.set_spotify_episodes(0);
             s.set_text(input.text.as_str().into());
@@ -1754,6 +1767,7 @@ impl ImportCtl {
         let s = ui.global::<ImportState>();
         self.inspect_timer.stop();
         s.set_text(SharedString::new());
+        self.clear_export();
         let episodes = request.episodes;
         self.open(true);
         let has_tracks = self.flow.prefill_clipboard(request.input);
@@ -1854,11 +1868,151 @@ impl ImportCtl {
         });
     }
 
+    fn clear_export(&mut self) {
+        if let Some(cancel) = self.export_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.export_lists.clear();
+    }
+
+    fn pick_export(&mut self) {
+        use flowy_import::spotify_export::{
+            ExportError, ExportOptions, PlaylistForMatching, read_spotify_export,
+        };
+        let Some(ui) = self.ui() else { return };
+        if self.flow.phase.step() != 0 || self.flow.phase == Phase::Inspecting {
+            return;
+        }
+        self.clear_export();
+        self.inspect_timer.stop();
+        self.flow.reset();
+        self.flow.seq += 1;
+        let seq = self.flow.seq;
+        self.flow.phase = Phase::Inspecting;
+        ui.global::<ImportState>().set_text(SharedString::new());
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_cancel = Some(cancel.clone());
+        let opened = crate::window::pick_file(
+            ui.window(),
+            "Spotify veri dosyasını seç",
+            "Spotify verisi (*.zip, *.json)",
+            "*.zip;*.json",
+            move |path| {
+                let result = path.map_or(Err(ExportError::Cancelled), |path| {
+                    read_spotify_export(&path, &ExportOptions::default(), &cancel, &|_| {}).map(
+                        |export| {
+                            let warnings = export.summary.warnings.clone();
+                            let mut lists = export.playlists_for_matching();
+                            let liked = export.liked_for_matching();
+                            if !liked.is_empty() {
+                                lists.insert(
+                                    0,
+                                    PlaylistForMatching {
+                                        name: "Beğenilen Spotify şarkıları".into(),
+                                        description: None,
+                                        tracks: liked,
+                                    },
+                                );
+                            }
+                            let mut seen = std::collections::HashSet::new();
+                            let tracks = export
+                                .listens
+                                .into_iter()
+                                .rev()
+                                .filter_map(|listen| {
+                                    let artists: Vec<_> =
+                                        listen.artists.into_iter().map(|a| a.name).collect();
+                                    let key = (
+                                        listen.title.to_lowercase(),
+                                        artists.join(", ").to_lowercase(),
+                                    );
+                                    seen.insert(key).then_some(SourceTrack {
+                                        title: listen.title,
+                                        artists,
+                                        album: listen.album_name,
+                                        duration_ms: None,
+                                        isrc: None,
+                                        spotify_id: None,
+                                    })
+                                })
+                                .take(flowy_import::MAX_MATCH_TRACKS)
+                                .collect::<Vec<_>>();
+                            if !tracks.is_empty() {
+                                lists.push(PlaylistForMatching {
+                                    name: "Spotify dinleme geçmişi".into(),
+                                    description: None,
+                                    tracks,
+                                });
+                            }
+                            lists.retain(|list| !list.tracks.is_empty());
+                            (lists, warnings)
+                        },
+                    )
+                });
+                post_ctl(move |c| {
+                    if c.flow.seq != seq || c.flow.phase != Phase::Inspecting {
+                        return;
+                    }
+                    c.export_cancel = None;
+                    match result {
+                        Ok((lists, _)) if !lists.is_empty() => {
+                            c.export_lists = lists;
+                            c.select_export(0);
+                        }
+                        Ok((_, warnings)) => {
+                            // Atlanan dosya (ör. çok büyük) nedeni kullanıcıya gösterilir.
+                            let mut text = String::from("Dosyada aktarılabilir şarkı bulunamadı.");
+                            if let Some(first) = warnings.first() {
+                                text.push(' ');
+                                text.push_str(first);
+                                text.push('.');
+                            }
+                            c.flow.phase = Phase::Failed(text)
+                        }
+                        Err(ExportError::Cancelled) => c.flow.phase = Phase::Empty,
+                        Err(err) => c.flow.phase = Phase::Failed(err.to_string()),
+                    }
+                    c.render();
+                });
+            },
+        );
+        if !opened {
+            self.clear_export();
+            self.flow.phase = Phase::Failed("Dosya seçici açılamadı.".into());
+        }
+        self.render();
+    }
+
+    fn select_export(&mut self, index: usize) {
+        let Some(list) = self.export_lists.get(index) else {
+            return;
+        };
+        self.export_pick = index;
+        let source = ImportSource {
+            kind: SourceKind::SpotifyExport,
+            title: list.name.clone(),
+            owner: None,
+            track_count: u32::try_from(list.tracks.len()).ok(),
+        };
+        self.flow.phase = Phase::Inspected(source.clone());
+        self.flow.source = Some(source);
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<ImportState>();
+            let title = ui_text(&list.name);
+            if s.get_name().trim().is_empty() || s.get_name() == self.auto_name {
+                s.set_name(title.clone());
+            }
+            self.auto_name = title;
+        }
+        self.render();
+    }
+
     fn close(&mut self) {
         if self.flow.phase == Phase::Creating {
             return;
         }
         self.abort_running();
+        self.clear_export();
         self.inspect_timer.stop();
         self.flow.reset();
         self.end_preview();
@@ -1916,6 +2070,9 @@ impl ImportCtl {
 
     fn edited(&mut self, text: &str) {
         let change = self.flow.set_url(text);
+        if change != UrlChange::Unchanged {
+            self.clear_export();
+        }
         if change != UrlChange::Unchanged
             && let Some(ui) = self.ui()
         {
@@ -2039,14 +2196,57 @@ impl ImportCtl {
             s.set_tab(0);
         }
         self.render();
-        Self::run_job(meta, importer, seq, url);
+        let export = self
+            .export_lists
+            .get(self.export_pick)
+            .filter(|_| {
+                self.flow
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| s.kind == SourceKind::SpotifyExport)
+            })
+            .cloned();
+        Self::run_job_inner(meta, importer, seq, url, export);
     }
 
     /// Eşleştirme işini başlatır (ilk eşleştirme ve başarısızları yeniden deneme).
     fn run_job(meta: Meta, importer: Importer, seq: u64, url: String) {
+        Self::run_job_inner(meta, importer, seq, url, None);
+    }
+
+    fn run_job_inner(
+        meta: Meta,
+        importer: Importer,
+        seq: u64,
+        url: String,
+        export: Option<flowy_import::spotify_export::PlaylistForMatching>,
+    ) {
         meta.spawn(async move {
-            let (mut rx, handle) = importer.import(&url);
-            let abort = handle.abort_handle();
+            let (mut rx, abort, result): (
+                _,
+                _,
+                std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>,
+            ) = if let Some(list) = export {
+                let total = list.tracks.len();
+                let (rx, handle) = importer.match_tracks(list.tracks, Duration::from_secs(600));
+                let abort = handle.abort_handle();
+                let result = Box::pin(async move {
+                    handle.await.map(|r| {
+                        r.map(|batch| ImportResult {
+                            title: list.name,
+                            kind: SourceKind::SpotifyExport,
+                            items: batch.items,
+                            source_total: u32::try_from(total).ok(),
+                            truncated: total > flowy_import::MAX_MATCH_TRACKS,
+                            stopped: batch.stopped,
+                        })
+                    })
+                });
+                (rx, abort, result)
+            } else {
+                let (rx, handle) = importer.import(&url);
+                (rx, handle.abort_handle(), Box::pin(handle))
+            };
             post_ctl(move |c| {
                 if c.flow.seq == seq && matches!(c.flow.phase, Phase::Matching { .. }) {
                     c.abort = Some((seq, abort));
@@ -2081,7 +2281,7 @@ impl ImportCtl {
             if let Some(p) = th.flush(start.elapsed()) {
                 post(p);
             }
-            let r = match handle.await {
+            let r = match result.await {
                 Ok(r) => r,
                 Err(e) if e.is_cancelled() => Err(ImportError::Cancelled),
                 Err(_) => Err(ImportError::Network("aktarma görevi durdu".into())),
@@ -2341,6 +2541,13 @@ impl ImportCtl {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<ImportState>();
         let f = &self.flow;
+        s.set_export_lists(ModelRc::new(VecModel::from(
+            self.export_lists
+                .iter()
+                .map(|list| ui_text(&list.name))
+                .collect::<Vec<_>>(),
+        )));
+        s.set_export_pick(self.export_pick as i32);
         s.set_step(f.phase.step());
         s.set_inspecting(f.phase == Phase::Inspecting);
         s.set_creating(f.phase == Phase::Creating);
@@ -3315,6 +3522,9 @@ mod tests {
             importer: None,
             abort: None,
             inspect_timer: slint::Timer::default(),
+            export_lists: Vec::new(),
+            export_pick: 0,
+            export_cancel: None,
             previewing: true,
             auto_name: SharedString::new(),
             preview: PreviewTracker::default(),

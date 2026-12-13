@@ -401,6 +401,14 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.library, ""); }
         }
 
+        NavItem {
+            icon: @image-url("../icons/history.svg");
+            label: "İstatistikler";
+            compact: root.compact;
+            active: AppState.page == Page.statistics;
+            clicked => { AppState.navigate(Page.statistics, ""); }
+        }
+
         Rectangle { height: root.compact ? Theme.sp-8 : Theme.sp-16; }
 
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.

@@ -310,7 +310,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 13] = [
+pub const CATEGORIES: [&str; 14] = [
     "Görünüm",
     "Hareket",
     "Oynatma",
@@ -320,6 +320,7 @@ pub const CATEGORIES: [&str; 13] = [
     "Gizlilik",
     "Güncellemeler",
     "Gelişmiş",
+    "Sistem",
     "Bağlantılar",
     "Performans",
     "Sözler",
@@ -388,21 +389,70 @@ pub const ENTRIES: &[SettingEntry] = &[
     ),
     e(
         "lyrics-default",
-        11,
+        12,
         "Sözler varsayılan açık",
         "Şimdi Çalıyor açıldığında sözler sütununu göster.",
     ),
     e(
         "lyric-size",
-        11,
+        12,
         "Sözlerin yazı boyutu",
         "Panel ve tam ekran sözlerinin yazı boyutu.",
     ),
     e(
         "lyric-highlight",
-        11,
+        12,
         "Senkron vurgu animasyonu",
         "Çalan satırın vurgusu yumuşak değişir.",
+    ),
+    e(
+        "blocked-tracks",
+        6,
+        "Çalma engeli listesi",
+        "bir daha çalma engellenen şarkılar",
+    ),
+    e(
+        "close-to-tray",
+        9,
+        "Kapatınca tepsiye küçült",
+        "bildirim alanı pencere",
+    ),
+    e(
+        "global-hotkeys",
+        9,
+        "Genel medya kısayolları",
+        "klavye ctrl alt tuş",
+    ),
+    e(
+        "startup",
+        9,
+        "Windows ile başlat",
+        "başlangıç oturum açılış",
+    ),
+    e(
+        "media-controls",
+        9,
+        "Windows medya denetimleri",
+        "sistem oynatıcı",
+    ),
+    e(
+        "auto-radio",
+        2,
+        "Liste bitince benzer şarkılarla devam et",
+        "otomatik radyo",
+    ),
+    e(
+        "audio-prefetch",
+        4,
+        "Sıradaki şarkıyı önceden getir",
+        "ses ön getirme prefetch",
+    ),
+    e("audio-cache-limit", 4, "Ses önbelleği boyutu", "disk sınır"),
+    e(
+        "audio-cache-clear",
+        4,
+        "Ses önbelleğini temizle",
+        "önbellek temizle sil",
     ),
     e("accent", 0, "Vurgu rengi", "renk tema kapak palet"),
     e("transparency", 0, "Saydamlık efektleri", "cam bulanık blur"),
@@ -635,98 +685,98 @@ pub const ENTRIES: &[SettingEntry] = &[
     e("reset", 8, "Ayarları sıfırla", "sıfırla varsayılan"),
     e(
         "conn-discord",
-        9,
+        10,
         "Discord'da dinlediğimi göster",
         "discord etkinlik rich presence spotify gibi durum profil dinlediğim şarkı görünsün bağlantı",
     ),
     e(
         "conn-discord-paused",
-        9,
+        10,
         "Duraklatınca da göster",
         "discord etkinlik duraklat",
     ),
     e(
         "conn-discord-status",
-        9,
+        10,
         "Discord durumu",
         "discord bağlı açık değil etkinlik",
     ),
     e(
         "conn-discord-advanced",
-        9,
+        10,
         "Gelişmiş: kendi Discord uygulama kimliğin",
         "discord uygulama kimliği id application özel",
     ),
     e(
         "conn-lb",
-        9,
+        10,
         "ListenBrainz’e dinlediklerimi gönder",
         "listenbrainz scrobble dinleme bağlantı",
     ),
     e(
         "conn-lb-account",
-        9,
+        10,
         "ListenBrainz hesabı",
         "listenbrainz belirteç token bağla bağlantıyı kes",
     ),
     e(
         "conn-lf",
-        9,
+        10,
         "Last.fm’e dinlediklerimi gönder",
         "lastfm last.fm scrobble dinleme bağlantı",
     ),
     e(
         "conn-lf-account",
-        9,
+        10,
         "Last.fm hesabı",
         "lastfm last.fm api anahtarı gizli anahtar bağla bağlantıyı kes",
     ),
     e(
         "conn-private",
-        9,
+        10,
         "Gizli oturum (hiçbir şey gönderilmez)",
         "gizlilik özel oturum discord scrobble gönderme",
     ),
     e(
         "game-mode",
-        10,
+        11,
         "Oyun modu",
         "oyun game tam ekran performans kaynak otomatik her zaman açık kapalı durum algılandı",
     ),
     e(
         "game-downloads",
-        10,
+        11,
         "Oyun sırasında indirmeleri duraklat",
         "oyun indirme duraklat bekle",
     ),
     e(
         "game-list",
-        10,
+        11,
         "Oyun listesi",
         "oyun ekle exe program uygulama liste",
     ),
     e(
         "game-exclude",
-        10,
+        11,
         "Hariç tutulanlar",
         "oyun hariç tut dışla istisna exe liste",
     ),
     e(
         "chords-panel",
-        11,
+        12,
         "Enstrüman bölümü",
         "akor akorlar gitar ukulele piyano söz enstrüman tab kapo transpoze",
     ),
     e(
         "chords-instrument",
-        11,
+        12,
         "Varsayılan enstrüman",
         "akor gitar ukulele piyano diyagram",
     ),
-    e("about", 12, "Flowy hakkında", "sürüm lisans hakkında"),
+    e("about", 13, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        12,
+        13,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -832,8 +882,9 @@ mod tests {
         assert!(ids("oyun listesi").contains(&"game-list"));
         assert!(ids("hariç").contains(&"game-exclude"));
         assert!(ids("performans").contains(&"game-mode"));
-        assert_eq!(CATEGORIES[10], "Performans");
-        assert_eq!(CATEGORIES[12], "Hakkında");
+        assert_eq!(CATEGORIES[11], "Performans");
+        assert_eq!(CATEGORIES[13], "Hakkında");
+        assert_eq!(CATEGORIES[9], "Sistem");
     }
 
     #[test]
@@ -968,7 +1019,8 @@ mod tests {
         assert!(ids("  ").is_empty());
         assert!(ids("yokboyleayar").is_empty());
         // Her sözcük eşleşmeli.
-        assert_eq!(ids("önbellek temizle"), vec!["cache-clear"]);
+        let cache = ids("önbellek temizle");
+        assert!(cache.contains(&"cache-clear") && cache.contains(&"audio-cache-clear"));
         assert!(ids("akor").contains(&"chords-panel"));
         assert!(ids("enstrüman").contains(&"chords-panel"));
         assert!(ids("gitar").contains(&"chords-instrument"));
@@ -996,6 +1048,35 @@ mod tests {
         assert!(ids("sessizligi atla").contains(&"skip-silence"));
     }
 
+    /// Arayüzdeki her `shown("kimlik", kategori)` ve `eyebrow(kategori)` çağrısı, arama
+    /// tablosundaki kategoriyle aynı numarayı taşır (kategori sırası değişince kayma olmaz).
+    #[test]
+    fn slint_category_numbers_match_the_search_table() {
+        let mut checked = 0;
+        for src in [
+            include_str!("../ui/pages/settings.slint"),
+            include_str!("../ui/pages/settings_connections.slint"),
+        ] {
+            for part in src.split("SettingsState.shown(\"").skip(1) {
+                let (id, rest) = part.split_once('"').expect("kimlik");
+                let cat: usize = rest
+                    .trim_start_matches([',', ' '])
+                    .split(')')
+                    .next()
+                    .and_then(|n| n.trim().parse().ok())
+                    .unwrap_or_else(|| panic!("{id}: kategori okunamadı"));
+                let entry = ENTRIES.iter().find(|e| e.id == id).expect(id);
+                assert_eq!(entry.category, cat, "{id}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 60, "{checked}");
+        // Kategori adları arayüzdeki `cats` listesiyle aynı sırada.
+        let slint = include_str!("../ui/pages/settings.slint");
+        let list = CATEGORIES.map(|c| format!("\"{c}\"")).join(", ");
+        assert!(slint.contains(&format!("property <[string]> cats: [{list}];")));
+    }
+
     #[test]
     fn entries_are_unique_and_categorised() {
         let mut seen = std::collections::HashSet::new();
@@ -1004,7 +1085,10 @@ mod tests {
             assert!(e.category < CATEGORIES.len());
             assert!(!e.id.contains('|'));
         }
-        assert_eq!(hits_string(&search("oturum")), "|private|conn-private|");
+        assert_eq!(
+            hits_string(&search("oturum")),
+            "|startup|private|conn-private|"
+        );
     }
 
     #[test]
