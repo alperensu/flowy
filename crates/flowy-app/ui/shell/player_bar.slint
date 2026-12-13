@@ -103,11 +103,13 @@ export component PlayerBar inherits GlassPanel {
 
                 HorizontalLayout {
                     alignment: start;
-                    spacing: Theme.sp-4;
+                    spacing: AppState.now.recommended ? Theme.sp-4 : 0px;
+                    animate spacing { duration: Motion.base; easing: Motion.ease; }
                     SmartBadge {
                         width: AppState.now.recommended ? 14px : 0px;
                         height: 14px;
                         opacity: AppState.now.recommended ? 1 : 0;
+                        visible: self.opacity > 0.01;
                         animate width, opacity { duration: Motion.base; easing: Motion.ease; }
                         font-size: 14px;
                         icon-only: true;
@@ -129,12 +131,14 @@ export component PlayerBar inherits GlassPanel {
                 Rectangle {
                     width: parent.width;
                     height: 32px;
-                    clip: true;
+                    // Kırpma yok: ipuçları, beğeni patlaması ve üstüne gelince büyüme taşabilsin.
                     like := Rectangle {
                         x: (parent.width - self.width) / 2;
                         width: 32px;
                         height: 32px;
                         opacity: AppState.now.recommended ? 0 : 1;
+                        // Gizliyken tıklamayı yakalamaz, erişilebilirlik ağacında görünmez.
+                        visible: self.opacity > 0.01;
                         animate opacity { duration: Motion.base; easing: Motion.ease; }
                         // Beğenince: kalp hafifçe şişer, halka yayılır, 6 nokta saçılır.
                         property <bool> bursting: false;
@@ -203,6 +207,7 @@ export component PlayerBar inherits GlassPanel {
                         height: 28px;
                         y: 2px;
                         opacity: AppState.now.recommended ? 1 : 0;
+                        visible: self.opacity > 0.01;
                         animate x, opacity { duration: Motion.base; easing: Motion.ease; }
                         spacing: 0px;
                         rec-reject := IconButton {
@@ -223,8 +228,8 @@ export component PlayerBar inherits GlassPanel {
                             enabled: root.has && AppState.now.recommended;
                             tab-stop: AppState.now.recommended;
                             hover-scale: true;
-                            label: "Listeye ekle";
-                            tip: "Listeye ekle";
+                            label: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
+                            tip: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
                             clicked => { AppState.accept-current-recommendation(); }
                         }
                     }

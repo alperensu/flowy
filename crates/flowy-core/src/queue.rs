@@ -975,6 +975,34 @@ impl Queue {
         gone
     }
 
+    /// A rejected recommendation leaves no trace: not in the played history (Prev), not in
+    /// the play order (a wrapped Repeat All), and the playing copy loses its mark.
+    pub fn forget_rejected(&mut self, key: &str) {
+        self.history.retain(|(t, _, _)| track_key(t) != key);
+        let mut pos = 0;
+        let mut before_next = 0;
+        let next = self.next_ctx;
+        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
+        self.order.retain(|&i| {
+            let at = pos;
+            pos += 1;
+            if rec.contains(&ids[i]) && track_key(&tracks[i]) == key {
+                removed.insert(i);
+                if at < next {
+                    before_next += 1;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        self.next_ctx -= before_next;
+        if self.cur.as_ref().is_some_and(|c| track_key(c) == key) {
+            self.cur_rec = false;
+        }
+        self.touch();
+    }
+
     pub fn clear_upcoming(&mut self) {
         if self.upcoming_len() == 0 {
             return;

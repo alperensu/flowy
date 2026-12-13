@@ -923,7 +923,10 @@ impl Shell {
         if self.recommended
             && let Some(t) = self.track.clone()
         {
-            self.send(AppCommand::AcceptCurrentRecommendation(t));
+            self.send(AppCommand::AcceptCurrentRecommendation {
+                revision: self.queue_revision,
+                track: t,
+            });
         }
     }
 
@@ -931,7 +934,10 @@ impl Shell {
         if self.recommended
             && let Some(t) = self.track.clone()
         {
-            self.send(AppCommand::RejectCurrentRecommendation(t));
+            self.send(AppCommand::RejectCurrentRecommendation {
+                revision: self.queue_revision,
+                track: t,
+            });
         }
     }
 

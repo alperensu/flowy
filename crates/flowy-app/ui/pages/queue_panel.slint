@@ -218,8 +218,8 @@ component QueueRow inherits Rectangle {
                             icon-size: 16px;
                             enabled: true;
                             tab-stop: true;
-                            label: "Listeye ekle";
-                            tip: "Listeye ekle";
+                            label: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
+                            tip: AppState.now.can-add-rec ? "Listeye ekle" : "Beğenilenlere ekle";
                             hover-scale: true;
                             clicked => {
                                 if self.focused { kf.focus(); }

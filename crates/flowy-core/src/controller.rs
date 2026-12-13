@@ -57,6 +57,8 @@ const SMART_RETRY: Duration = Duration::from_secs(45);
 const SMART_MIN_INTERVAL: Duration = Duration::from_secs(2);
 /// The set of recommendations already seen this session is emptied past this size.
 const REC_SEEN_MAX: usize = 5000;
+/// Rejections kept in memory during a private session (the store keeps the same number).
+const REC_BLOCKED_MAX: usize = 5000;
 /// "Prev" restarts the current track when it is past this position.
 const PREV_RESTART_MS: u64 = 3000;
 /// Position jumps bigger than this (seeks) do not count as listening.
@@ -253,6 +255,8 @@ pub struct Controller {
     rec_pool: VecDeque<Track>,
     /// Every recommendation offered this session (never offered twice).
     rec_seen: HashSet<String>,
+    /// Rejections of a private session: never written to disk, forgotten when it ends.
+    rec_rejected_private: VecDeque<String>,
     /// Private plays used only to prevent repeats during the current private session.
     rec_private_recent: HashMap<String, i64>,
     /// Bumped when the smart-shuffle context changes (guards late batches).
@@ -568,6 +572,7 @@ impl Controller {
             radio_epoch: 0,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
+            rec_rejected_private: VecDeque::new(),
             rec_private_recent: HashMap::new(),
             rec_epoch: 0,
             rec_inflight: false,
@@ -835,7 +840,6 @@ impl Controller {
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
                 | AppCommand::Next
-                | AppCommand::RejectCurrentRecommendation(_)
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
                 | AppCommand::StartRadio(_)
@@ -948,9 +952,13 @@ impl Controller {
             AppCommand::AcceptRecommendation { revision, index } => {
                 self.accept_recommendation(revision, index);
             }
-            AppCommand::AcceptCurrentRecommendation(t) => self.accept_current_recommendation(t),
+            AppCommand::AcceptCurrentRecommendation { revision, track } => {
+                self.accept_current_recommendation(revision, track);
+            }
             AppCommand::RejectRecommendation(t) => self.reject_recommendation(t),
-            AppCommand::RejectCurrentRecommendation(t) => self.reject_current_recommendation(t),
+            AppCommand::RejectCurrentRecommendation { revision, track } => {
+                self.reject_current_recommendation(revision, track);
+            }
             AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
             AppCommand::StartRadio(seed) => {
@@ -1005,6 +1013,7 @@ impl Controller {
                 if self.private_session != on {
                     self.private_session = on;
                     self.rec_private_recent.clear();
+                    self.rec_rejected_private.clear();
                     if on {
                         if self.preview.is_none()
                             && let Some(track) = self.queue.current()
@@ -1467,7 +1476,8 @@ impl Controller {
         }
         let batches: Vec<Vec<Track>> = answers.into_iter().filter_map(Result::ok).collect();
         let context = self.queue.context_keys();
-        let blocked = self.store.blocked_recommendations().unwrap_or_default();
+        let mut blocked = self.store.blocked_recommendations().unwrap_or_default();
+        blocked.extend(self.rec_rejected_private.iter().cloned());
         let since = now_unix() - RECENT_WINDOW_SECS;
         let recent = if self.private_session {
             self.rec_private_recent.retain(|_, played| *played >= since);
@@ -1482,9 +1492,6 @@ impl Controller {
             .into_iter()
             .map(|h| h.key)
             .collect();
-        if self.rec_seen.len() > REC_SEEN_MAX {
-            self.rec_seen.clear();
-        }
         let (playlist, _) = self.queue.smart_context();
         let room = POOL_MAX.saturating_sub(self.rec_pool.len());
         let fresh = select_recommendations(
@@ -1495,7 +1502,9 @@ impl Controller {
             room,
         );
         let got = !fresh.is_empty();
-        self.rec_seen.extend(fresh.iter().map(track_key));
+        for t in &fresh {
+            self.note_rec_seen(track_key(t));
+        }
         self.rec_pool.extend(fresh);
         if self.queue.place_recommendations(&mut self.rec_pool) > 0 {
             self.queue_mutated();
@@ -1520,15 +1529,33 @@ impl Controller {
         self.accept_recommendation_track(t);
     }
 
-    fn accept_current_recommendation(&mut self, t: Track) {
-        if self.queue.current_recommended()
+    /// The player bar's accept: only for the track and queue state the user saw.
+    fn accept_current_recommendation(&mut self, revision: u64, t: Track) {
+        if !self.current_is_recommendation(&t) {
+            // Already adopted (double click) or no longer playing: nothing to do.
+            return;
+        }
+        if revision != self.queue_revision {
+            self.toast("Kuyruk değişti, tekrar dene");
+            return;
+        }
+        self.accept_recommendation_track(t);
+    }
+
+    fn current_is_recommendation(&self, t: &Track) -> bool {
+        self.queue.current_recommended()
             && self
                 .queue
                 .current()
-                .is_some_and(|current| track_key(current) == track_key(&t))
-        {
-            self.accept_recommendation_track(t);
+                .is_some_and(|current| track_key(current) == track_key(t))
+    }
+
+    /// Remembers a suggested track for this session; the set is bounded.
+    fn note_rec_seen(&mut self, key: String) {
+        if self.rec_seen.len() >= REC_SEEN_MAX {
+            self.rec_seen.clear();
         }
+        self.rec_seen.insert(key);
     }
 
     fn accept_recommendation_track(&mut self, t: Track) {
@@ -1565,6 +1592,7 @@ impl Controller {
         }
         self.queue.adopt_recommended(&key);
         self.rec_pool.retain(|p| track_key(p) != key);
+        self.note_rec_seen(key);
         self.toast(&format!("{name} listesine eklendi"));
         self.emit(CoreEvent::PlaylistChanged {
             playlist: playlist_key,
@@ -1580,6 +1608,7 @@ impl Controller {
         }
         self.queue.adopt_recommended(key);
         self.rec_pool.retain(|p| track_key(p) != key);
+        self.note_rec_seen(key.to_string());
         if self
             .queue
             .current()
@@ -1596,32 +1625,52 @@ impl Controller {
         self.queue_mutated();
     }
 
-    fn reject_current_recommendation(&mut self, t: Track) {
-        if !self.queue.current_recommended()
-            || !self
-                .queue
-                .current()
-                .is_some_and(|current| track_key(current) == track_key(&t))
-        {
+    /// The player bar's reject: only for the track and queue state the user saw.
+    fn reject_current_recommendation(&mut self, revision: u64, t: Track) {
+        if !self.current_is_recommendation(&t) {
+            return;
+        }
+        if revision != self.queue_revision {
+            self.toast("Kuyruk değişti, tekrar dene");
             return;
         }
         self.reject_recommendation(t);
-        self.finish_listen(EndedReason::Skipped);
-        self.skips = 0;
-        self.advance();
     }
 
+    /// "Bunu önerme". When the rejected track is the one playing it is skipped first (a skip
+    /// in the listening history), then blocked and removed, and playback advances once; it
+    /// never comes back through Prev, Repeat One or a wrapped order.
     fn reject_recommendation(&mut self, t: Track) {
         let key = track_key(&t);
-        if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
+        let playing = self.current_is_recommendation(&t);
+        if playing {
+            self.sleep_stopped = false;
+            self.finish_listen(EndedReason::Skipped);
+            self.skips = 0;
+        }
+        if self.private_session {
+            // Kept in memory only: nothing about a private session reaches the disk.
+            if !self.rec_rejected_private.contains(&key) {
+                if self.rec_rejected_private.len() >= REC_BLOCKED_MAX {
+                    self.rec_rejected_private.pop_front();
+                }
+                self.rec_rejected_private.push_back(key.clone());
+            }
+            self.toast("Bu öneri bu gizli oturumda gösterilmeyecek");
+        } else if let Err(e) = self.store.block_recommendation(&t.provider, &t.id) {
             eprintln!("[uyarı] flowy-core: öneri engeli kaydedilemedi: {e:#}");
             self.toast("Öneri engeli kaydedilemedi");
         } else {
             self.toast("Bu öneri bir daha gösterilmeyecek");
         }
-        self.rec_seen.insert(key.clone());
+        self.note_rec_seen(key.clone());
         self.rec_pool.retain(|p| track_key(p) != key);
         self.queue.remove_recommended_key(&key);
+        if playing {
+            self.advance();
+            self.queue.forget_rejected(&key);
+            self.emit_now_playing();
+        }
         self.queue_mutated();
         self.smart_refill();
     }

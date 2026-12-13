@@ -96,12 +96,20 @@ pub enum AppCommand {
         revision: u64,
         index: usize,
     },
-    /// Adds the currently playing recommendation to its local playlist or the liked list.
-    AcceptCurrentRecommendation(Track),
+    /// Adds the currently playing recommendation to its local playlist or, outside a local
+    /// playlist, to the liked list. Ignored if the queue is no longer at `revision`.
+    AcceptCurrentRecommendation {
+        revision: u64,
+        track: Track,
+    },
     /// "Bunu önerme": removes a recommended track from the queue and never suggests it again.
     RejectRecommendation(Track),
-    /// Rejects the currently playing recommendation, persists the block, and skips it.
-    RejectCurrentRecommendation(Track),
+    /// Rejects the currently playing recommendation, blocks it (in memory only during a
+    /// private session) and skips it. Ignored if the queue is no longer at `revision`.
+    RejectCurrentRecommendation {
+        revision: u64,
+        track: Track,
+    },
     RemoveUpcoming(usize),
     MoveUpcoming(usize, usize),
     /// Removes rows of the queue as of `revision`; `op_id` (chosen by the caller) names the
