@@ -16,7 +16,7 @@ pub use analyzer::{ChordAnalyzer, analyze};
 pub use theory::{Analysis, Chord, ChordSegment, Key, Mode, PitchClass, Quality};
 
 /// Kayıt biçimi değişince artar; eski kayıtlar yeniden hesaplanır.
-pub const ANALYSIS_VERSION: u32 = 2;
+pub const ANALYSIS_VERSION: u32 = 3;
 
 /// Kayıt için JSON.
 pub fn to_json(a: &Analysis) -> Option<String> {
