@@ -29,7 +29,7 @@ use flowy_app::{
 use flowy_audio::{AudioEngine, EngineConfig};
 use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions, QueueSource};
 use flowy_lrclib::LrcLib;
-use flowy_plugin_api::MetadataProvider;
+use flowy_plugin_api::{FallbackLyrics, MetadataProvider};
 use flowy_store::Store;
 use flowy_ytmusic::YtMusic;
 use slint::{ComponentHandle, SharedString};
@@ -486,7 +486,7 @@ fn start_core(
                 Some(media) => Controller::new_with_media(
                     yt.clone(),
                     yt.clone(),
-                    Arc::new(LrcLib::new()),
+                    Arc::new(FallbackLyrics(Arc::new(LrcLib::new()), yt.clone())),
                     Arc::new(audio),
                     player_events,
                     store_for_core,
@@ -500,7 +500,7 @@ fn start_core(
                 None => Controller::new(
                     yt.clone(),
                     yt.clone(),
-                    Arc::new(LrcLib::new()),
+                    Arc::new(FallbackLyrics(Arc::new(LrcLib::new()), yt.clone())),
                     audio,
                     player_events,
                     store_for_core,

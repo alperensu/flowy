@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use flowy_plugin_api::{
-    Album, Artist, ArtistSummary, ErrorKind, HomeShelf, MediaItem, MetadataProvider, Playlist,
-    ProviderError, ProviderResult, SearchResults, Track, with_timeout,
+    Album, Artist, ArtistSummary, ErrorKind, HomeShelf, Lyrics, LyricsProvider, MediaItem,
+    MetadataProvider, Playlist, ProviderError, ProviderResult, SearchResults, Track, with_timeout,
 };
 
 use rustypipe::model::{MusicSearchResult, TrackItem};
@@ -401,6 +401,44 @@ impl MetadataProvider for YtMusic {
             .run(self.query().music_radio_track(seed_track_id))
             .await?;
         Ok(r.items.iter().map(map_track).collect())
+    }
+}
+
+#[async_trait]
+impl LyricsProvider for YtMusic {
+    fn id(&self) -> &str {
+        PROVIDER_ID
+    }
+
+    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
+        if track.provider != PROVIDER_ID {
+            return Ok(None);
+        }
+
+        let details = match self.run(self.query().music_details(&track.id)).await {
+            Ok(details) => details,
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let Some(lyrics_id) = details.lyrics_id.as_deref() else {
+            return Ok(None);
+        };
+        let lyrics = match self.run(self.query().music_lyrics(lyrics_id)).await {
+            Ok(lyrics) => lyrics,
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let body = lyrics.body.trim();
+        if body.is_empty() {
+            return Ok(None);
+        }
+        let footer = lyrics.footer.trim();
+        let text = if footer.is_empty() {
+            body.to_owned()
+        } else {
+            format!("{body}\n\n{footer}")
+        };
+        Ok(Some(Lyrics::Plain(text)))
     }
 }
 
