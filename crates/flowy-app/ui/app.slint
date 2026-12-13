@@ -192,13 +192,26 @@ export component AppWindow inherits Window {
                 // Alt menü açıksa yalnız o kapanır ve odak ana menüdeki satırına döner.
                 if MenuState.sub-open >= 0 {
                     let p = MenuState.sub-open;
-                    MenuState.sub-open = -1;
-                    MenuState.sub-entries = [];
+                    MenuState.close-sub();
                     Pages.request-focus("menu", p);
                 } else {
                     MenuState.close();
                 }
                 return accept;
+            }
+            // Menü fareyle açıldıysa hiçbir satırda odak yoktur: ok/Tab tuşları klavye kipine
+            // geçirip ilk (Yukarı/Shift+Tab: son) satıra odak verir; kısayol tuşları (Q, P, R,
+            // S, F, Del) odaktan bağımsız çalışır. Alt menü arama kutusuna yazarken değil.
+            if MenuState.open && !MenuState.typing {
+                if !MenuState.keyboard
+                    && (e.text == Key.DownArrow || e.text == Key.UpArrow || e.text == Key.Tab || e.text == Key.Backtab) {
+                    MenuState.keyboard = true;
+                    Pages.request-focus("menu", (e.text == Key.UpArrow || e.text == Key.Backtab) ? MenuState.entries.length - 1 : 0);
+                    return accept;
+                }
+                if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && MenuState.key(e.text) {
+                    return accept;
+                }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
                 if NowState.fullscreen {

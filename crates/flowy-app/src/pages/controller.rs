@@ -10,6 +10,55 @@ mod dl_ctl;
 mod drag_ctl;
 mod menu_ctl;
 
+/// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
+/// menüsü). Klasör "Arşiv" içinde, indirme boşta, paylaşma bağlantısı var.
+#[doc(hidden)]
+pub fn local_menu_for_visual_tests() -> (Vec<VisualMenuEntry>, Vec<Vec<VisualMenuEntry>>) {
+    let m = menu_ctl::card_menu_model(&menu_ctl::CardFacts {
+        kind: "local".into(),
+        dl: menu_ctl::DlFact::Idle,
+        in_folder: true,
+        yt_linked: true,
+        pinned: true,
+        lists: vec![(2, "Yol".into()), (3, "Spor".into())],
+        folders: vec![(1, "Arşiv".into())],
+        link: Some("https://music.youtube.com/playlist?list=PL1".into()),
+        ..Default::default()
+    });
+    let plain = |e: &MenuEntry| VisualMenuEntry {
+        label: e.label.to_string(),
+        action: e.action,
+        icon: e.icon.to_string(),
+        group: e.group,
+        shortcut: e.shortcut.to_string(),
+        submenu: e.submenu,
+        active: e.active,
+        danger: e.danger,
+        enabled: e.enabled,
+    };
+    (
+        m.entries.iter().map(plain).collect(),
+        m.subs
+            .iter()
+            .map(|s| s.iter().map(plain).collect())
+            .collect(),
+    )
+}
+
+/// `MenuEntry`nin düz kopyası (görsel testin kendi Slint türüne çevrilir).
+#[doc(hidden)]
+pub struct VisualMenuEntry {
+    pub label: String,
+    pub action: i32,
+    pub icon: String,
+    pub group: i32,
+    pub shortcut: String,
+    pub submenu: bool,
+    pub active: bool,
+    pub danger: bool,
+    pub enabled: bool,
+}
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -3284,8 +3333,7 @@ impl PagesCtl {
         m.set_title(super::ui_text(&title));
         m.set_icons(entries.iter().any(|e| !e.icon.is_empty()));
         m.set_entries(vec_model(entries));
-        m.set_sub_open(-1);
-        m.set_sub_entries(vec_model(Vec::new()));
+        m.invoke_close_sub();
         m.set_x(x);
         m.set_y(y);
         m.set_open(true);
@@ -3300,7 +3348,7 @@ impl PagesCtl {
         if let Some(ui) = self.ui() {
             let m = ui.global::<MenuState>();
             m.set_open(false);
-            m.set_sub_open(-1);
+            m.invoke_close_sub();
         }
     }
 
@@ -4486,7 +4534,21 @@ impl PagesCtl {
             .name("flowy-clear-stats".into())
             .spawn(
                 move || match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-                    Ok(true) => toast("Dinleme istatistikleri temizlendi"),
+                    Ok(true) => {
+                        // Sanatçı sayfası ziyaretleri de istatistiktir: kenar çubuğu
+                        // sanatçıları geçmişle birlikte sıfırlanır.
+                        post_pages(|p| {
+                            p.store(|st| {
+                                if let Err(e) =
+                                    st.remove_settings(&[crate::pages::sidebar_artists::VISITS_KEY])
+                                {
+                                    warn(format!("ziyaretler temizlenemedi: {e:#}"));
+                                }
+                                post_pages(|p| p.reload_library_and_sidebar());
+                            });
+                        });
+                        toast("Dinleme istatistikleri temizlendi")
+                    }
                     _ => {
                         warn("istatistikler temizlenemedi".to_string());
                         toast("Dinleme istatistikleri temizlenemedi");
@@ -4920,6 +4982,7 @@ fn wire(ui: &AppWindow) {
     m.on_activate(|a| with_pages(|p| p.menu_activate(a)));
     m.on_close(|| with_pages(|p| p.close_menu()));
     m.on_open_sub(|i| with_pages(|p| p.menu_open_sub(i)));
+    m.on_sub_filter(|t| with_pages(|p| p.menu_sub_filter(t.as_str())));
     m.on_key(|text| {
         let mut done = false;
         with_pages(|p| done = p.menu_key(text.as_str()));

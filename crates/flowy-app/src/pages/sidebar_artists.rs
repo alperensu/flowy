@@ -16,11 +16,15 @@ use serde::{Deserialize, Serialize};
 
 /// `bool`, varsayılan açık: son ve sık dinlenen sanatçılar kenar çubuğunda görünür.
 pub const SHOW_KEY: &str = "sidebar.auto_artists";
-const VISITS_KEY: &str = "sidebar.artist_visits";
+/// Ziyaret kaydı: istatistik sayılır ("İstatistikleri temizle" ve ayarları sıfırlama siler).
+pub const VISITS_KEY: &str = "sidebar.artist_visits";
 const PREFS_KEY: &str = "sidebar.artist_prefs";
 /// Kenar çubuğundaki otomatik sanatçı sayısı üst sınırı.
 pub const AUTO_MAX: usize = 5;
 const VISITS_MAX: usize = 60;
+/// Takip edilen ve kaldırılan sanatçı sayısı üst sınırı (ayar satırı sınırsız büyümesin).
+const FOLLOWED_MAX: usize = 300;
+const REMOVED_MAX: usize = 500;
 const HISTORY_SCAN: usize = 200;
 
 /// Sanatçı sayfası ziyareti.
@@ -177,7 +181,11 @@ fn save_prefs(st: &Store, p: &ArtistPrefs) -> anyhow::Result<()> {
     st.set(PREFS_KEY, p)
 }
 
+/// Kayıtlı ziyaretler; dinleme istatistikleri kapalıyken okunmaz (boş döner).
 pub fn visits(st: &Store) -> Vec<ArtistVisit> {
+    if !st.stats_enabled() {
+        return Vec::new();
+    }
     st.get(VISITS_KEY).unwrap_or_default()
 }
 
@@ -197,6 +205,9 @@ pub fn is_followed(st: &Store, id: &str) -> bool {
 
 /// Takip eder; kaldırılmış işaretini de siler. Zaten takipteyse adı/görseli günceller.
 pub fn follow(st: &Store, id: &str, name: &str, art_url: &str) -> anyhow::Result<()> {
+    if id.is_empty() {
+        return Ok(());
+    }
     let mut p = prefs(st);
     p.removed.retain(|r| r != id);
     let art = if art_url.is_empty() {
@@ -221,6 +232,11 @@ pub fn follow(st: &Store, id: &str, name: &str, art_url: &str) -> anyhow::Result
             art_url: art,
         }),
     }
+    // Sınır aşılırsa en eski takipler düşer.
+    if p.followed.len() > FOLLOWED_MAX {
+        let extra = p.followed.len() - FOLLOWED_MAX;
+        p.followed.drain(..extra);
+    }
     save_prefs(st, &p)
 }
 
@@ -232,9 +248,16 @@ pub fn unfollow(st: &Store, id: &str) -> anyhow::Result<()> {
 
 /// Otomatik sanatçıyı kenar çubuğundan kalıcı kaldırır (geri alınabilir: [`restore_auto`]).
 pub fn remove_auto(st: &Store, id: &str) -> anyhow::Result<()> {
+    if id.is_empty() {
+        return Ok(());
+    }
     let mut p = prefs(st);
     if !p.removed.iter().any(|r| r == id) {
         p.removed.push(id.to_string());
+    }
+    if p.removed.len() > REMOVED_MAX {
+        let extra = p.removed.len() - REMOVED_MAX;
+        p.removed.drain(..extra);
     }
     save_prefs(st, &p)
 }
@@ -245,20 +268,23 @@ pub fn restore_auto(st: &Store, id: &str) -> anyhow::Result<()> {
     save_prefs(st, &p)
 }
 
+/// "Bu sanatçıyı çalma" kayıtları (kimlik ve ad anahtarlarıyla).
+pub fn hidden_set(st: &Store) -> HashSet<String> {
+    flowy_core::hidden_artist_set(&st.hidden_artists().unwrap_or_default())
+}
+
+/// Sanatçı engelli mi (`hidden`: [`hidden_set`]).
+pub fn is_hidden(hidden: &HashSet<String>, id: &str, name: &str) -> bool {
+    hidden_artist_key(Some(id), name).is_some_and(|k| hidden.contains(&k))
+        || hidden_artist_key(None, name).is_some_and(|k| hidden.contains(&k))
+}
+
 /// Görünürdeki sanatçı satırları: takip edilenler (eklenme sırasıyla), sonra otomatikler.
 /// `pinned`: sabitlenmiş sanatçı kimlikleri (zaten üstte).
 pub fn sidebar_artists(st: &Store, pinned: &HashSet<String>) -> (Vec<Followed>, Vec<AutoArtist>) {
     let p = prefs(st);
-    let hidden: HashSet<String> = st
-        .hidden_artists()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|h| h.key)
-        .collect();
-    let blocked = |id: &str, name: &str| {
-        hidden_artist_key(Some(id), name).is_some_and(|k| hidden.contains(&k))
-            || hidden_artist_key(None, name).is_some_and(|k| hidden.contains(&k))
-    };
+    let hidden = hidden_set(st);
+    let blocked = |id: &str, name: &str| is_hidden(&hidden, id, name);
     let followed: Vec<Followed> = p
         .followed
         .iter()
@@ -440,12 +466,65 @@ mod tests {
     }
 
     #[test]
-    fn visits_are_not_recorded_when_stats_are_off() {
+    fn visits_are_neither_recorded_nor_read_when_stats_are_off() {
         let st = Store::open_in_memory().unwrap();
         visit(&st, "a", "A", "").unwrap();
         assert_eq!(visits(&st).len(), 1);
         st.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
         visit(&st, "b", "B", "").unwrap();
-        assert_eq!(visits(&st).len(), 1);
+        // Kapalıyken okunmaz: kenar çubuğu eski ziyaretleri göstermez.
+        assert!(visits(&st).is_empty());
+        let (_, auto) = sidebar_artists(&st, &HashSet::new());
+        assert!(auto.is_empty());
+        st.set(flowy_store::STATS_ENABLED_KEY, &true).unwrap();
+        assert_eq!(visits(&st).len(), 1, "kapalıyken ikinci ziyaret yazılmadı");
+    }
+
+    #[test]
+    fn clearing_stats_or_resetting_settings_erases_the_visits() {
+        let st = Store::open_in_memory().unwrap();
+        visit(&st, "a", "A", "").unwrap();
+        assert!(crate::keys::RESETTABLE.contains(&VISITS_KEY));
+        st.remove_settings(crate::keys::RESETTABLE).unwrap();
+        assert!(visits(&st).is_empty());
+        visit(&st, "a", "A", "").unwrap();
+        st.remove_settings(&[VISITS_KEY]).unwrap();
+        assert!(visits(&st).is_empty());
+    }
+
+    #[test]
+    fn an_artist_blocked_by_id_is_also_caught_by_name() {
+        let st = Store::open_in_memory().unwrap();
+        st.hide_artist(Some("UC1"), "Ceza").unwrap();
+        let hidden = hidden_set(&st);
+        assert!(is_hidden(&hidden, "UC1", "Ceza"));
+        // Başka kanal kimliği ama aynı ad.
+        assert!(is_hidden(&hidden, "UC2", "  CEZA "));
+        assert!(!is_hidden(&hidden, "UC3", "Başkası"));
+    }
+
+    #[test]
+    fn followed_and_removed_lists_are_capped_and_empty_ids_ignored() {
+        let st = Store::open_in_memory().unwrap();
+        for i in 0..(FOLLOWED_MAX + 5) {
+            follow(&st, &format!("f{i}"), "F", "").unwrap();
+        }
+        for i in 0..(REMOVED_MAX + 5) {
+            remove_auto(&st, &format!("r{i}")).unwrap();
+        }
+        let p = prefs(&st);
+        assert_eq!(p.followed.len(), FOLLOWED_MAX);
+        assert_eq!(p.removed.len(), REMOVED_MAX);
+        // En eskiler düşer, en yeniler kalır.
+        assert_eq!(
+            p.followed.last().unwrap().id,
+            format!("f{}", FOLLOWED_MAX + 4)
+        );
+        assert!(p.removed.iter().all(|r| r != "r0"));
+        follow(&st, "", "Boş", "").unwrap();
+        remove_auto(&st, "").unwrap();
+        let q = prefs(&st);
+        assert_eq!(q.followed.len(), FOLLOWED_MAX);
+        assert_eq!(q.removed.len(), REMOVED_MAX);
     }
 }

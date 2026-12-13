@@ -1425,6 +1425,8 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     // Eski sürümlerde Beğenilenler sabitlenebilirdi: o kayıt yerini ve sabitleme hakkını
     // boşuna tutmasın (Beğenilenler her zaman en üsttedir).
     let _ = store.set_pinned(PinKind::Liked, "", false);
+    // "Bu sanatçıyı çalma": engelli sanatçı sabitli olsa da kenar çubuğunda görünmez.
+    let blocked = crate::pages::sidebar_artists::hidden_set(store);
     // Beğenilen şarkılar kitaplığın hep ilk satırıdır; sabitlenmez, kaldırılamaz, sıralanamaz.
     let liked = SidebarEntry {
         kind: "liked".into(),
@@ -1454,6 +1456,15 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
                             .cache_get_scoped(PIN_META_SCOPE, &pin_meta_key(kind, &key))
                             .and_then(|j| serde_json::from_str(&j).ok());
                         let album = kind == PinKind::Album;
+                        if !album
+                            && crate::pages::sidebar_artists::is_hidden(
+                                &blocked,
+                                &key,
+                                meta.as_ref().map_or("", |m| m.title.as_str()),
+                            )
+                        {
+                            return None;
+                        }
                         let art = meta
                             .as_ref()
                             .map(|m| side_art(&m.art_url))

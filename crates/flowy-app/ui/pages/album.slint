@@ -13,6 +13,27 @@ export component DetailHeader inherits Rectangle {
     property <length> art: root.compact ? 140px : 192px;
     height: root.art + 2 * Theme.sp-24;
 
+    // Sanatçı sayfası: kenar çubuğu/kartlarla aynı sanatçı menüsü (sağ tık ve ⋯ düğmesi).
+    function artist-menu(x: length, y: length, kbd: bool) {
+        MenuState.keyboard = kbd;
+        Pages.card-menu({
+            kind: "artist",
+            id: DetailState.artist-id,
+            title: DetailState.title,
+            subtitle: "",
+            round: true,
+            art-url: "",
+            pinned: DetailState.pinned,
+        }, x, y);
+    }
+    if DetailState.kind == "artist" && DetailState.artist-id != "": TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.artist-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+        }
+    }
+
     HorizontalLayout {
         padding-top: Theme.sp-24;
         padding-bottom: Theme.sp-24;
@@ -151,6 +172,14 @@ export component DetailHeader inherits Rectangle {
                 // Diğer: sabitle, yeniden adlandır, klasöre taşı, sil (kütüphane kartı menüsü).
                 // Yeniden adlandırma ayrıca başlığa çift tıkla; ayrı kalem/çöp düğmeleri dar
                 // sayfada satırı taşırdığı için bu menüde toplandı.
+                if DetailState.kind == "artist" && DetailState.artist-id != "": ActionButton {
+                    icon: @image-url("../icons/ellipsis.svg");
+                    text: "";
+                    accessible-label: "Diğer seçenekler";
+                    clicked => {
+                        root.artist-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.via-key);
+                    }
+                }
                 if DetailState.local: ActionButton {
                     icon: @image-url("../icons/ellipsis.svg");
                     text: "";

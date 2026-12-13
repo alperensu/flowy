@@ -125,6 +125,8 @@ pub mod keys {
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
         flowy_store::STATS_ENABLED_KEY,
+        // Sanatçı sayfası ziyaretleri de istatistiktir.
+        crate::pages::sidebar_artists::VISITS_KEY,
         // Oyun modu seçimi ve indirme seçeneği; kullanıcının listeleri korunur.
         crate::game::keys::MODE,
         crate::game::keys::PAUSE_DOWNLOADS,

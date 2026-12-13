@@ -832,20 +832,34 @@ impl Queue {
 
     /// Removes the recommendations from the upcoming list; returns how many went.
     pub fn remove_recommended(&mut self) -> usize {
-        self.remove_recommended_matching(|_| true)
+        self.remove_upcoming_matching(true, |_| true)
+    }
+
+    /// Removes every upcoming track (recommended or not) the predicate selects; the playing
+    /// track stays. Returns how many rows went.
+    pub fn remove_upcoming_where(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
+        self.remove_upcoming_matching(false, matches)
     }
 
     fn remove_recommended_matching(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
+        self.remove_upcoming_matching(true, matches)
+    }
+
+    fn remove_upcoming_matching(
+        &mut self,
+        only_recommended: bool,
+        matches: impl Fn(&Track) -> bool,
+    ) -> usize {
         let next = self.next_ctx.min(self.order.len());
         let before = self.upcoming_len();
         let mut pos = 0;
         let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
         self.manual
-            .retain(|(id, t)| !rec.contains(id) || !matches(t));
+            .retain(|(id, t)| (only_recommended && !rec.contains(id)) || !matches(t));
         self.order.retain(|&i| {
             let at = pos;
             pos += 1;
-            if at >= next && rec.contains(&ids[i]) && matches(&tracks[i]) {
+            if at >= next && (!only_recommended || rec.contains(&ids[i])) && matches(&tracks[i]) {
                 removed.insert(i);
                 false
             } else {

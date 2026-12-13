@@ -120,6 +120,9 @@ pub enum AppCommand {
         to: usize,
     },
     ClearUpcoming,
+    /// "Bu sanatçıyı çalma": drops the upcoming tracks (and pooled recommendations) of every
+    /// hidden artist from the queue; the playing track stays.
+    DropHiddenArtistTracks,
     /// Replies with the user's real queue (during a preview: the saved one), or `None` when
     /// nothing is queued. Used to save the queue on exit.
     SnapshotQueue(crossbeam_channel::Sender<Option<QueueSnapshot>>),

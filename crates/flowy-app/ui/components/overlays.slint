@@ -21,6 +21,8 @@ component MenuItemRow inherits Rectangle {
     // Sağ ok: alt menüyü açıp ilk girişine geçer. Sol ok (alt menüde): ana menüye döner.
     callback open-sub-key;
     callback close-sub-key;
+    // Satır klavye odağı aldı: panel onu görünür alana kaydırır.
+    callback focused;
     height: 34px;
     border-radius: 8px;
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.entry.danger ? #ff5a5024 : Theme.pressed) : transparent;
@@ -49,6 +51,7 @@ component MenuItemRow inherits Rectangle {
         if Pages.wants-focus(root.group, root.index) {
             Pages.focus-pending = false;
             kf.focus();
+            root.focused();
         }
     }
 
@@ -170,7 +173,11 @@ component MenuPanel inherits Rectangle {
     in property <int> sub-open: -1;
     // Pencere yüksekliği: panel ondan kısa kalır, uzun listede kayar.
     in property <length> bound;
-    height: min(list.preferred-height, root.bound - 16px);
+    // Uzun alt menü: üstte arama kutusu (giriş süzme Rust tarafında).
+    in property <bool> searchable: false;
+    property <length> head: root.searchable ? 48px : 0px;
+    height: min(list.preferred-height + root.head, root.bound - 16px);
+    callback search(string);
     callback chosen(int, MenuEntry, length);
     callback hovered(int, MenuEntry, length);
     callback open-sub-key(int, MenuEntry, length);
@@ -193,7 +200,51 @@ component MenuPanel inherits Rectangle {
 
     TouchArea { }
 
-    Flickable {
+    // Odaktaki satırı görünür alana kaydırır (`top`: satırın pencere y'si).
+    function reveal(top: length, h: length) {
+        let rel = top - fl.absolute-position.y;
+        if rel < 0px {
+            fl.content-y = min(0px, fl.content-y - rel);
+        } else if rel + h > fl.height {
+            fl.content-y = max(fl.height - list.preferred-height, fl.content-y - (rel + h - fl.height));
+        }
+    }
+
+    if root.searchable: FocusScope {
+        x: 8px;
+        y: 6px;
+        width: root.width - 16px;
+        height: 36px;
+        property <int> search-tick: Pages.focus-tick;
+        changed search-tick => { self.take-search-focus(); }
+        function take-search-focus() {
+            if Pages.wants-focus(root.group, -1) {
+                Pages.focus-pending = false;
+                tf.focus-input();
+            }
+        }
+        init => { self.take-search-focus(); }
+        // Aşağı/Yukarı/Tab/Enter: odak süzülmüş listenin ilk satırına geçer.
+        capture-key-pressed(e) => {
+            if e.text == Key.DownArrow || e.text == Key.Tab || e.text == Key.Return {
+                MenuState.keyboard = true;
+                Pages.request-focus(root.group, 0);
+                return accept;
+            }
+            reject
+        }
+        tf := TextField {
+            width: parent.width;
+            height: 36px;
+            placeholder: "Listelerde ara";
+            edited(t) => { root.search(t); }
+            changed has-focus => { MenuState.typing = self.has-focus; }
+        }
+    }
+
+    fl := Flickable {
+        y: root.head;
+        height: parent.height - root.head;
         content-width: self.width;
         content-height: list.preferred-height;
         list := VerticalLayout {
@@ -232,6 +283,7 @@ component MenuPanel inherits Rectangle {
                     hovered => { root.hovered(i, e, self.absolute-position.y); }
                     open-sub-key => { root.open-sub-key(i, e, self.absolute-position.y); }
                     close-sub-key => { root.close-sub-key(); }
+                    focused => { root.reveal(self.absolute-position.y, self.height); }
                 }
             }
         }
@@ -290,28 +342,29 @@ export component ContextMenu inherits Rectangle {
                     root.open-sub(i, y);
                 }
             } else if MenuState.sub-open >= 0 {
-                MenuState.sub-open = -1;
-                MenuState.sub-entries = [];
+                MenuState.close-sub();
             }
         }
         open-sub-key(i, e, y) => {
             root.open-sub(i, y);
-            Pages.request-focus("submenu", 0);
+            // Aramalı alt menüde odak arama kutusuna gider (-1), yoksa ilk girişe.
+            Pages.request-focus("submenu", MenuState.sub-search ? -1 : 0);
         }
     }
 
-    if MenuState.sub-open >= 0 && MenuState.sub-entries.length > 0: sub := MenuPanel {
+    if MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
         x: root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px;
         y: max(root.margin, min(MenuState.sub-y - 6px, root.height - self.height - root.margin));
         width: root.sub-w;
         bound: root.height;
         entries: MenuState.sub-entries;
         group: "submenu";
+        searchable: MenuState.sub-search;
+        search(t) => { MenuState.sub-filter(t); }
         chosen(i, e, y) => { MenuState.activate(e.action); }
         close-sub-key => {
             let p = MenuState.sub-open;
-            MenuState.sub-open = -1;
-            MenuState.sub-entries = [];
+            MenuState.close-sub();
             Pages.request-focus("menu", p);
         }
     }

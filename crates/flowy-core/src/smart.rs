@@ -179,6 +179,19 @@ pub fn frequent_tracks(history: &[Track], limit: usize) -> Vec<Track> {
     counts.into_iter().take(limit).map(|(_, _, t)| t).collect()
 }
 
+/// The `hidden` set for [`artist_hidden`]: every hidden artist under its stored key and under
+/// its name key, so a track that carries no channel id (or another one) is still caught.
+pub fn hidden_artist_set(rows: &[flowy_store::HiddenArtist]) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for h in rows {
+        set.insert(h.key.clone());
+        if let Some(k) = hidden_artist_key(None, &h.name) {
+            set.insert(k);
+        }
+    }
+    set
+}
+
 /// Whether one of the track's artists is hidden by the user ("Bunu önerme" for artists on the
 /// home page); `hidden` holds `hidden_artist_key` values.
 pub fn artist_hidden(t: &Track, hidden: &HashSet<String>) -> bool {

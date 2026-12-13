@@ -558,44 +558,27 @@ fn visual_pack_screens() {
         "menüde yeniden adlandır"
     );
     // --- 6: kenar çubuğu satırı bağlam menüsü (simge, kısayol, ayraç, alt menü) ---
-    let e = |label: &str, icon: &str, group: i32, key: &str, sub: bool, active: bool| MenuEntry {
-        label: label.into(),
-        action: 1,
-        enabled: true,
-        icon: icon.into(),
-        group,
-        shortcut: key.into(),
-        submenu: sub,
-        active,
-        danger: label == "Sil",
+    // Gerçek yerel liste menüsü (kurucu `card_menu_model`), elle kurulmuş giriş değil.
+    let (real, real_subs) = flowy_app::pages::controller::local_menu_for_visual_tests();
+    let conv = |e: &flowy_app::pages::controller::VisualMenuEntry| MenuEntry {
+        label: e.label.as_str().into(),
+        action: e.action,
+        enabled: e.enabled,
+        icon: e.icon.as_str().into(),
+        group: e.group,
+        shortcut: e.shortcut.as_str().into(),
+        submenu: e.submenu,
+        active: e.active,
+        danger: e.danger,
     };
+    let move_at = real
+        .iter()
+        .position(|e| e.label == "Klasöre taşı")
+        .expect("menüde Klasöre taşı");
     menu.set_title("16. Çalma Listem".into());
     menu.set_icons(true);
-    menu.set_entries(model(vec![
-        e("Oynat", "play", 0, "", false, false),
-        e("Karıştır", "shuffle", 0, "", false, false),
-        e("Sıradakine ekle", "skip-forward", 0, "", false, false),
-        e("Sıraya ekle", "list-plus", 0, "Q", false, false),
-        e("Yeniden adlandır", "pencil", 1, "", false, false),
-        e("İndir", "download", 1, "", false, false),
-        e("Sil", "trash-2", 1, "Del", false, false),
-        e("Klasöre taşı", "folder", 2, "", true, false),
-        e(
-            "Başka bir çalma listesine ekle",
-            "list-plus",
-            2,
-            "P",
-            true,
-            false,
-        ),
-        e("Sabitlemeyi kaldır", "pin-fill", 3, "", false, true),
-        e("Paylaş", "share-2", 4, "S", true, false),
-    ]));
-    let subs = model(vec![
-        e("Klasör dışına", "library-big", 0, "", false, false),
-        e("Arşiv", "folder", 1, "", false, false),
-        e("Yeni klasör…", "folder-plus", 2, "", false, false),
-    ]);
+    menu.set_entries(model(real.iter().map(conv).collect()));
+    let subs = model(real_subs[move_at].iter().map(conv).collect());
     ui.set_scene(6);
     app.set_route_id("local:16. Çalma Listem".into());
     // Normal ve dar kenar çubuğu, menü imleçte (alt menü kapalı).
@@ -616,7 +599,7 @@ fn visual_pack_screens() {
     menu.set_y(160.0);
     menu.set_sub_y(460.0);
     menu.set_sub_entries(subs.clone());
-    menu.set_sub_open(7);
+    menu.set_sub_open(move_at as i32);
     render(&window, 800, 700, "kenar-menu-alt-sag");
     let main = rect(&by_label(&ui, "Klasöre taşı")[0]);
     let sub = rect(&by_label(&ui, "Arşiv")[0]);
@@ -635,6 +618,25 @@ fn visual_pack_screens() {
         sub.2 <= main.0 + 4.0,
         "alt menü solda açılmalı: {main:?} {sub:?}"
     );
+    // Uzun alt menü (15'ten çok giriş): üstte arama kutusu, liste kayar.
+    let many: Vec<MenuEntry> = (0..24)
+        .map(|i| MenuEntry {
+            label: format!("Çalma listesi {i}").into(),
+            action: 1200 + i,
+            enabled: true,
+            icon: "list-music".into(),
+            group: 1,
+            ..Default::default()
+        })
+        .collect();
+    menu.set_sub_entries(model(many));
+    menu.set_sub_search(true);
+    render(&window, 600, 700, "kenar-menu-alt-arama");
+    assert!(
+        !by_label(&ui, "Listelerde ara").is_empty(),
+        "uzun alt menüde arama kutusu"
+    );
+    menu.set_sub_search(false);
     // Çok yüksek menü alçak pencerede pencere içinde kalır.
     menu.set_sub_open(-1);
     menu.set_y(500.0);

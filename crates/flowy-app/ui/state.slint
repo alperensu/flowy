@@ -529,7 +529,20 @@ export global MenuState {
     in-out property <int> sub-open: -1;
     in-out property <[MenuEntry]> sub-entries;
     in-out property <length> sub-y;
+    // Alt menü uzun (15'ten çok giriş): üstünde arama kutusu var; yazarken kısayol tuşları
+    // devre dışıdır (`typing`).
+    in-out property <bool> sub-search;
+    in-out property <bool> typing;
+    // Alt menüyü kapatır (arama durumu da sıfırlanır).
+    public function close-sub() {
+        self.sub-open = -1;
+        self.sub-entries = [];
+        self.sub-search = false;
+        self.typing = false;
+    }
     callback activate(int);
+    // Alt menü arama kutusundaki metin değişti (girişler süzülür).
+    callback sub-filter(string);
     callback close();
     // Ana girişin alt menüsünü doldurur (`sub-open`, `sub-entries`).
     callback open-sub(int);

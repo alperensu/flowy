@@ -481,22 +481,19 @@ impl PagesCtl {
         let n = tracks.len();
         match add {
             Add::Play { shuffle, source } => {
-                // "Karıştır" karıştırmayı açar ve rastgele şarkıdan başlar; "Oynat" kuyruk
-                // karıştırma kipine dokunmaz.
-                let start = if shuffle {
-                    let nanos = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.subsec_nanos() as usize)
-                        .unwrap_or(0);
-                    nanos % n
-                } else {
-                    0
-                };
-                for cmd in
-                    super::play_context_commands(tracks, start, source, shuffle.then_some(true))
-                {
-                    self.send(cmd);
-                }
+                // "Bu sanatçıyı çalma": engelli sanatçıların şarkıları başlangıçta da yer almaz.
+                self.store(move |st| {
+                    let hidden = crate::pages::sidebar_artists::hidden_set(st);
+                    let tracks: Vec<Track> = if hidden.is_empty() {
+                        tracks
+                    } else {
+                        tracks
+                            .into_iter()
+                            .filter(|t| !flowy_core::artist_hidden(t, &hidden))
+                            .collect()
+                    };
+                    post_pages(move |p| p.play_collection(tracks, shuffle, source));
+                });
             }
             Add::Download(t) => {
                 self.send(AppCommand::DownloadCollection {
@@ -580,6 +577,29 @@ impl PagesCtl {
                     });
                 });
             }
+        }
+    }
+
+    /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.
+    fn play_collection(&mut self, tracks: Vec<Track>, shuffle: bool, source: QueueSource) {
+        let n = tracks.len();
+        if n == 0 {
+            toast("Çalınacak şarkı yok");
+            return;
+        }
+        // "Karıştır" karıştırmayı açar ve rastgele şarkıdan başlar; "Oynat" kuyruk
+        // karıştırma kipine dokunmaz.
+        let start = if shuffle {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as usize)
+                .unwrap_or(0);
+            nanos % n
+        } else {
+            0
+        };
+        for cmd in super::play_context_commands(tracks, start, source, shuffle.then_some(true)) {
+            self.send(cmd);
         }
     }
 

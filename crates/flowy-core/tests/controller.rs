@@ -561,11 +561,9 @@ fn radio_replaces_the_context_starting_with_the_seed() {
     }
 }
 
-#[test]
-fn radio_leaves_out_artists_the_user_blocked() {
-    let r = rig();
-    // "Bu sanatçıyı çalma": the radio's tracks are all by "Artist", the seed is by someone else.
-    r.store.hide_artist(None, "Artist").unwrap();
+/// Radio seeded by someone else, its tracks all by "Artist" (no channel id): nothing follows
+/// the seed when "Artist" is blocked.
+fn assert_blocked_radio_is_empty(r: &Rig) {
     r.handle
         .send(AppCommand::StartRadio(common::track_by("seed", "Other")));
     r.sink.wait_for(
@@ -584,6 +582,76 @@ fn radio_leaves_out_artists_the_user_blocked() {
             );
         }
     }
+}
+
+#[test]
+fn radio_leaves_out_artists_the_user_blocked() {
+    let r = rig();
+    // "Bu sanatçıyı çalma" from a card without a channel id: stored under the name key.
+    r.store.hide_artist(None, "Artist").unwrap();
+    assert_blocked_radio_is_empty(&r);
+}
+
+#[test]
+fn radio_catches_an_artist_blocked_by_id_when_the_track_has_no_id() {
+    let r = rig();
+    // Blocked from the sidebar (id key); the radio's tracks carry no artist id.
+    r.store.hide_artist(Some("UC1"), "Artist").unwrap();
+    assert_blocked_radio_is_empty(&r);
+}
+
+fn upcoming_ids(r: &Rig, what: &str, pred: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let e = r.wait_event(what, |e| {
+        matches!(e, CoreEvent::QueueChanged { tracks, .. }
+            if pred(&tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>()))
+    });
+    match e {
+        CoreEvent::QueueChanged { tracks, .. } => tracks.into_iter().map(|t| t.id).collect(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn playing_a_collection_skips_tracks_of_blocked_artists() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track("a"),
+            common::track_by("b", "Bad"),
+            common::track("c"),
+        ],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    assert_eq!(upcoming_ids(&r, "queue", |_| true), ["c"]);
+    // Batches added to the queue are filtered too.
+    r.handle.send(AppCommand::AddLastMany(vec![
+        common::track_by("d", "Bad"),
+        common::track("e"),
+    ]));
+    assert_eq!(
+        upcoming_ids(&r, "queue with e", |t| t.len() == 2),
+        ["e", "c"]
+    );
+}
+
+#[test]
+fn blocking_an_artist_drops_their_upcoming_tracks_but_not_the_playing_one() {
+    let r = rig();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            common::track_by("a", "Bad"),
+            common::track_by("b", "Bad"),
+            common::track("c"),
+        ],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    assert_eq!(upcoming_ids(&r, "full queue", |t| t.len() == 2), ["b", "c"]);
+    r.store.hide_artist(Some("UC9"), "Bad").unwrap();
+    r.handle.send(AppCommand::DropHiddenArtistTracks);
+    assert_eq!(upcoming_ids(&r, "pruned queue", |t| t.len() == 1), ["c"]);
 }
 
 #[test]

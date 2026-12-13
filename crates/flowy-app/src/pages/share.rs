@@ -78,9 +78,17 @@ pub fn copy_text(_text: &str) -> bool {
     false
 }
 
-/// Bağlantıyı varsayılan tarayıcıda açar.
+/// Kabuğa verilebilir mi: yalnız `https://music.youtube.com/` altında, boşluk ya da denetim
+/// karakteri olmadan, makul uzunlukta.
+fn is_music_url(url: &str) -> bool {
+    url.len() <= 256
+        && url.starts_with("https://music.youtube.com/")
+        && url.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// Bağlantıyı varsayılan tarayıcıda açar; YouTube Music dışındaki adresi açmaz.
 pub fn open_url(url: &str) -> bool {
-    super::account_library::launch_browser(url)
+    is_music_url(url) && super::account_library::launch_browser(url)
 }
 
 #[cfg(test)]
@@ -108,5 +116,29 @@ mod tests {
             assert!(playlist_url(bad).is_none(), "{bad:?}");
         }
         assert!(artist_url(&"a".repeat(65)).is_none());
+    }
+
+    #[test]
+    fn only_music_youtube_links_reach_the_shell() {
+        assert!(is_music_url("https://music.youtube.com/channel/UC1"));
+        assert!(is_music_url("https://music.youtube.com/playlist?list=PL1"));
+        for bad in [
+            "",
+            "http://music.youtube.com/channel/UC1",
+            "https://music.youtube.com.evil.com/x",
+            "https://evil.com/https://music.youtube.com/",
+            "file://host/share/x.exe",
+            "calc.exe",
+            "https://music.youtube.com/a b",
+            "https://music.youtube.com/a\nb",
+            "https://music.youtube.com/\u{202e}x",
+        ] {
+            assert!(!is_music_url(bad), "{bad:?}");
+        }
+        assert!(!is_music_url(&format!(
+            "https://music.youtube.com/{}",
+            "a".repeat(300)
+        )));
+        assert!(!open_url("https://example.com/"));
     }
 }
