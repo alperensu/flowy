@@ -427,9 +427,9 @@ mod tests {
     const RELEASE_0_2_6: usize = RELEASED_0_2_3 + 1;
 
     #[test]
-    fn a_0_2_3_database_upgrades_without_a_new_numbered_migration() {
-        // 0.2.4 adds no numbered migration: `sidebar_order` comes from `ensure_columns`. A
-        // renumbered or duplicated migration would change this count.
+    fn a_0_2_3_database_upgrades_to_0_2_6_with_blocked_tracks_and_sidebar_order() {
+        // The sole new numbered migration adds blocked_tracks. Sidebar order still comes
+        // from ensure_columns.
         assert_eq!(MIGRATIONS.len(), RELEASE_0_2_6);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
@@ -466,8 +466,17 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM yt_playlist_removed", [], |r| r.get(0))
             .unwrap();
         assert_eq!(removed, 1);
+        conn.execute(
+            "INSERT INTO blocked_tracks (provider, id, json) VALUES ('p', 'v', '{}')",
+            [],
+        )
+        .unwrap();
         // Opening again changes nothing.
         migrate(&mut conn).unwrap();
         assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
+        let blocked: i64 = conn
+            .query_row("SELECT COUNT(*) FROM blocked_tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(blocked, 1);
     }
 }

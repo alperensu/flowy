@@ -228,9 +228,12 @@ export component DetailHeader inherits Rectangle {
                     y: root.p6.row * (root.row-h + root.gap);
                     width: root.has-export ? root.fit(self.natural) : 0px;
                     enabled: root.has-export;
-                    icon: @image-url("../icons/ellipsis.svg");
-                    accessible-label: root.has-export ? "Çalma listesi seçenekleri" : "";
-                    clicked => { DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    icon: @image-url("../icons/share-2.svg");
+                    accessible-label: root.has-export ? "Çalma listesini dışa aktar" : "";
+                    clicked => {
+                        MenuState.keyboard = self.via-key;
+                        DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    }
                 }
                 // Diğer: sabitle, yeniden adlandır, klasöre taşı, sil (kütüphane kartı menüsü).
                 // Yeniden adlandırma ayrıca başlığa çift tıkla; ayrı kalem/çöp düğmeleri dar

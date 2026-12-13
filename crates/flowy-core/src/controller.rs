@@ -896,22 +896,26 @@ impl Controller {
         // Tracks of artists the user blocked ("Bu sanatçıyı çalma") are skipped everywhere,
         // the start track included: a blocked start moves on to the next allowed track. An
         // explicit single-track pick is `PlayTrack`, not this.
-        let (tracks, start) = self.without_hidden_artists(tracks, Some(start));
+        let hidden = self.hidden_set();
+        let artist_blocked = artist_hidden(&tracks[start], &hidden);
+        let song_blocked = self.is_blocked(&tracks[start]);
+        let (tracks, start) = Self::without_hidden_artists(tracks, start, &hidden);
         if tracks.is_empty() {
             self.toast("Çalınacak şarkı yok: sanatçılar engelli");
             return;
-        }
-        // The clicked row itself is blocked: say so, then continue with the next playable one
-        // (not for a radio result: the user clicked nothing).
-        if !matches!(source, QueueSource::Radio)
-            && tracks.get(start).is_some_and(|t| self.is_blocked(t))
-        {
-            self.toast("Bu şarkı çalma engeli listesinde; sıradakine geçildi");
         }
         let Some((tracks, start)) = self.playable_context(tracks, start) else {
             self.toast("Sırada çalınabilir şarkı yok");
             return;
         };
+        // Only describe the user's original selection. A radio result has no clicked row.
+        if !matches!(source, QueueSource::Radio) {
+            if artist_blocked {
+                self.toast("Bu sanatçı engelli, sıradakine geçildi");
+            } else if song_blocked {
+                self.toast("Bu şarkı çalma engeli listesinde; sıradakine geçildi");
+            }
+        }
         // The user chose something new: a running preview is not restored.
         self.restored_awaiting_play = false;
         self.preview = None;
@@ -980,14 +984,14 @@ impl Controller {
                 self.queue_mutated();
             }
             AppCommand::AddNextMany(tracks) => {
-                let tracks = self.without_hidden_artists(tracks, None).0;
+                let tracks = Self::without_hidden_artists(tracks, 0, &self.hidden_set()).0;
                 if !tracks.is_empty() {
                     self.queue.add_next_many(tracks);
                     self.queue_mutated();
                 }
             }
             AppCommand::AddLastMany(tracks) => {
-                let tracks = self.without_hidden_artists(tracks, None).0;
+                let tracks = Self::without_hidden_artists(tracks, 0, &self.hidden_set()).0;
                 if !tracks.is_empty() {
                     self.queue.add_last_many(tracks);
                     self.queue_mutated();
@@ -1481,10 +1485,6 @@ impl Controller {
         if start >= tracks.len() || self.queue.current().is_some() || self.preview.is_some() {
             return;
         }
-        // The saved tracks are already in play order: build the context unshuffled, then
-        // switch the saved shuffle mode back on without ordering them again.
-        let shuffle = self.queue.shuffle();
-        self.queue.set_shuffle_flag(false);
         let position_ms = if self.is_blocked(&tracks[start]) {
             0
         } else {
@@ -1493,6 +1493,10 @@ impl Controller {
         let Some((tracks, start)) = self.playable_context(tracks, start) else {
             return;
         };
+        // The saved tracks are already in play order: build the context unshuffled, then
+        // switch the saved shuffle mode back on without ordering them again.
+        let shuffle = self.queue.shuffle();
+        self.queue.set_shuffle_flag(false);
         self.queue.set_context(tracks, start, source);
         self.queue.set_shuffle_flag(shuffle);
         self.smart_context_changed();
@@ -1824,24 +1828,22 @@ impl Controller {
 
     /// Drops the tracks of hidden artists from a batch, whatever its length. `start` is the
     /// index the batch is meant to begin at; the returned index is the first allowed track at
-    /// or after it (wrapping to the front when only earlier ones are left; 0 without one).
+    /// or after it (wrapping to the front when only earlier ones are left).
     fn without_hidden_artists(
-        &self,
         tracks: Vec<Track>,
-        start: Option<usize>,
+        start: usize,
+        hidden: &HashSet<String>,
     ) -> (Vec<Track>, usize) {
-        let hidden = self.hidden_set();
         if hidden.is_empty() {
-            return (tracks, start.unwrap_or(0));
+            return (tracks, start);
         }
-        let from = start.unwrap_or(0);
         let mut new_start = None;
         let mut out = Vec::with_capacity(tracks.len());
         for (i, t) in tracks.into_iter().enumerate() {
-            if artist_hidden(&t, &hidden) {
+            if artist_hidden(&t, hidden) {
                 continue;
             }
-            if i >= from && new_start.is_none() {
+            if i >= start && new_start.is_none() {
                 new_start = Some(out.len());
             }
             out.push(t);

@@ -569,6 +569,30 @@ mod tests {
     }
 
     #[test]
+    fn blocked_artists_never_enter_the_smart_recommendation_pool() {
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        store.hide_artist(Some("UC1"), "Blocked Artist").unwrap();
+        let hidden = hidden_artist_set(&store.hidden_artists().unwrap());
+        let radios = [vec![
+            tk("by-id", Some("UC1"), "Renamed Artist"),
+            tk("by-name", None, "blocked artist"),
+            tk("by-name-with-other-id", Some("UC2"), "Blocked Artist"),
+            tk("allowed", None, "Allowed Artist"),
+        ]];
+        for candidate in &radios[0] {
+            let radio = [vec![candidate.clone()]];
+            assert_eq!(
+                select_recommendations(&[], &radio, 1, &[], &HashSet::new(), 10).as_slice(),
+                std::slice::from_ref(candidate)
+            );
+        }
+        assert_eq!(
+            select_recommendations(&[], &radios, 1, &[], &hidden, 10),
+            [radios[0][3].clone()]
+        );
+    }
+
+    #[test]
     fn clustered_radios_reject_an_unrelated_head_item() {
         let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
         let radios = [

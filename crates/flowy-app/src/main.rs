@@ -1244,11 +1244,10 @@ fn main() {
         dump_dir: flowy_app::diag::local_dump_dir(),
     });
     let run = ui.run();
-    // Mini oynatıcı konumu kapanışta yazılır (donma izleyicisi hâlâ açıkken).
-    flowy_app::mini_player::flush_position();
-    // Kapanış işleri (çekirdeği bekleme, güncelleme) donma sayılmaz.
+    // Kapanış işleri (konum yazma, çekirdeği bekleme, güncelleme) donma sayılmaz.
     drop(heartbeat);
     flowy_app::diag::disarm();
+    flowy_app::mini_player::flush_position();
     #[cfg(windows)]
     {
         system::save_window(&store);

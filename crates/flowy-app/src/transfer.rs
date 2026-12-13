@@ -75,8 +75,8 @@ impl Rule {
 
 /// Dışa aktarılan her tercih: anahtar ve değer kuralı. Hesap bilgileri (jetonlar, kullanıcı
 /// adları, API anahtarları), konum/boyut, son kuyruk, ses düzeyi, pencere ve mini oynatıcı
-/// konumu ve çıkış aygıtı (makineye özel) bilerek yoktur; "Ayarları sıfırla"nın sildiği her
-/// anahtar buradadır (`every_resettable_key_is_exported` sınar).
+/// konumu, çıkış aygıtı (makineye özel) ve sanatçı ziyaret istatistikleri bilerek yoktur.
+/// Sıfırlanabilir her tercih buradadır (`every_resettable_key_is_exported` sınar).
 const ENTRIES: &[(&str, Rule)] = &[
     (display_prefs::KEY, Rule::Display),
     (keys::LIGHT_MODE, Rule::Bool),
@@ -434,10 +434,6 @@ mod tests {
     #[test]
     fn every_resettable_key_is_exported() {
         for key in keys::RESETTABLE {
-            // Ziyaret kaydı bir istatistiktir; ayar dosyasına girmez (istatistik olarak sıfırlanır).
-            if *key == crate::pages::sidebar_artists::VISITS_KEY {
-                continue;
-            }
             assert!(
                 ENTRIES.iter().any(|(k, _)| k == key),
                 "{key} dışa aktarılan tercihlerde yok"
@@ -462,6 +458,8 @@ mod tests {
     fn all_preferences_round_trip_and_import_replaces_everything() {
         let store = Store::open_in_memory().unwrap();
         store.set(keys::MOTION_LEVEL, &3).unwrap();
+        store.set(keys::SMART_SHUFFLE, &false).unwrap();
+        crate::pages::sidebar_artists::visit(&store, "a", "A", "").unwrap();
         store.set(keys::TEXT_SCALE, &110).unwrap();
         store.set(keys::HOME_PERSONALIZE, &false).unwrap();
         store.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
@@ -497,6 +495,12 @@ mod tests {
             !text.contains("gizli") && !text.contains("cihaz") && !text.contains("player.volume")
         );
         assert_eq!(json["settings"][keys::MOTION_LEVEL], 3);
+        assert_eq!(json["settings"][keys::SMART_SHUFFLE], false);
+        assert!(
+            json["settings"]
+                .get(crate::pages::sidebar_artists::VISITS_KEY)
+                .is_none()
+        );
 
         let other = Store::open_in_memory().unwrap();
         // Dosyada olmayan tercih (burada sleep.fade_secs yok) varsayılana döner.
@@ -510,6 +514,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&partial).unwrap()).unwrap();
         import_settings(&path, &other).unwrap();
         assert_eq!(other.get::<u8>(keys::MOTION_LEVEL), Some(3));
+        assert_eq!(other.get::<bool>(keys::SMART_SHUFFLE), Some(false));
         assert_eq!(other.get::<bool>(keys::HOME_PERSONALIZE), Some(false));
         assert_eq!(
             other.get::<bool>(flowy_store::STATS_ENABLED_KEY),

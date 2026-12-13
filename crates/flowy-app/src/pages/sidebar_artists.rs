@@ -484,8 +484,7 @@ mod tests {
     fn clearing_stats_or_resetting_settings_erases_the_visits() {
         let st = Store::open_in_memory().unwrap();
         visit(&st, "a", "A", "").unwrap();
-        assert!(crate::keys::RESETTABLE.contains(&VISITS_KEY));
-        st.remove_settings(crate::keys::RESETTABLE).unwrap();
+        crate::keys::reset_preferences(&st).unwrap();
         assert!(visits(&st).is_empty());
         visit(&st, "a", "A", "").unwrap();
         st.remove_settings(&[VISITS_KEY]).unwrap();

@@ -4745,7 +4745,7 @@ impl PagesCtl {
     /// Görünüm ve davranış ayarlarını varsayılana döndürür (kütüphane ve geçmiş korunur).
     fn reset_settings(&mut self) {
         self.store(|st| {
-            if let Err(e) = st.remove_settings(keys::RESETTABLE) {
+            if let Err(e) = keys::reset_preferences(st) {
                 warn(format!("ayarlar sıfırlanamadı: {e:#}"));
                 toast("Ayarlar sıfırlanamadı");
                 return;

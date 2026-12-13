@@ -691,6 +691,32 @@ fn a_blocked_start_track_moves_on_to_the_next_allowed_one() {
 }
 
 #[test]
+fn a_hidden_start_reports_the_artist_even_if_the_next_song_is_blocked() {
+    let store = Store::open_in_memory().unwrap();
+    let blocked_song = track_by("blocked-song", "Other Artist");
+    store.hide_artist(None, "Hidden Artist").unwrap();
+    store.block_track(&blocked_song).unwrap();
+    let r = rig_with_store(FakeAudio::new(), store);
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![
+            track_by("hidden-start", "Hidden Artist"),
+            blocked_song,
+            track_by("allowed", "Other Artist"),
+        ],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    let notice = r.wait_event("blocked selection notice", |e| {
+        matches!(e, CoreEvent::Toast(_))
+    });
+    assert!(matches!(notice, CoreEvent::Toast(t) if t == "Bu sanatçı engelli, sıradakine geçildi"));
+    r.wait_event(
+        "allowed track",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "allowed")),
+    );
+}
+
+#[test]
 fn shuffle_never_starts_on_a_blocked_track() {
     for start in 0..3 {
         let r = rig();
@@ -2038,6 +2064,26 @@ fn smart_shuffle_recommends_from_the_radio_without_playlist_tracks_or_duplicates
 }
 
 #[test]
+fn smart_shuffle_does_not_queue_recommendations_for_an_artist_hidden_by_id() {
+    let r = rig();
+    r.play(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    r.wait_event(
+        "playing context",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.is_some()),
+    );
+    // The mock provider returns this artist without a channel id in every radio answer.
+    r.store.hide_artist(Some("UC1"), "Artist").unwrap();
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    r.wait_event("filtered radio answers", |e| {
+        if let CoreEvent::QueueChanged { recommended, .. } = e {
+            assert!(recommended.iter().all(|flag| !flag));
+        }
+        matches!(e, CoreEvent::NowPlaying(n) if n.smart_status == flowy_core::SmartStatus::Unavailable)
+    });
+}
+
+#[test]
 fn smart_shuffle_works_in_every_context_and_follows_the_next_one() {
     for source in [
         QueueSource::Album("alb".into()),
@@ -2508,6 +2554,26 @@ fn a_restored_queue_is_not_shuffled_again_at_startup() {
         "shuffle still on",
         |e| matches!(e, CoreEvent::NowPlaying(n) if n.shuffle && n.track.is_some()),
     );
+}
+
+#[test]
+fn a_fully_blocked_saved_queue_leaves_shuffle_enabled() {
+    let store = saved_mode_store(1);
+    let blocked = track("blocked");
+    store.block_track(&blocked).unwrap();
+    let r = rig_with_store(FakeAudio::new(), store);
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![blocked],
+        start: 0,
+        source: QueueSource::Album("al".into()),
+        position_ms: 0,
+    });
+    r.play(&["a", "b", "c"]);
+    let now = r.wait_event(
+        "new context after failed restore",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.is_some()),
+    );
+    assert!(matches!(now, CoreEvent::NowPlaying(n) if n.shuffle));
 }
 
 #[test]

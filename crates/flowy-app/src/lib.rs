@@ -103,6 +103,7 @@ pub mod keys {
 
     /// "Ayarları sıfırla"nın sildiği anahtarlar (yalnız görünüm ve davranış; kütüphane,
     /// geçmiş, ses düzeyi, son kuyruk, güncelleme tercihi ve OpenGL hata bayrağı korunur).
+    /// Yalnız taşınabilir tercihler. Sanatçı ziyaretlerini sıfırlamaya ayrıca ekliyoruz.
     pub const RESETTABLE: &[&str] = &[
         crate::display_prefs::KEY,
         LIGHT_MODE,
@@ -132,12 +133,16 @@ pub mod keys {
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
         flowy_store::STATS_ENABLED_KEY,
-        // Sanatçı sayfası ziyaretleri de istatistiktir.
-        crate::pages::sidebar_artists::VISITS_KEY,
         // Oyun modu seçimi ve indirme seçeneği; kullanıcının listeleri korunur.
         crate::game::keys::MODE,
         crate::game::keys::PAUSE_DOWNLOADS,
     ];
+
+    pub(crate) fn reset_preferences(store: &flowy_store::Store) -> anyhow::Result<()> {
+        let mut keys = RESETTABLE.to_vec();
+        keys.push(crate::pages::sidebar_artists::VISITS_KEY);
+        store.remove_settings(&keys)
+    }
 }
 
 /// `Store` iş parçacığında sırayla çalışan iş.

@@ -1019,30 +1019,8 @@ impl Queue {
     /// order behind the cursor) and the playing one are dropped too, so Repeat All, Repeat One
     /// and "previous" never bring them back. The playing track itself keeps playing once.
     pub fn purge_where(&mut self, matches: impl Fn(&Track) -> bool) -> usize {
-        let mut gone = self.remove_upcoming_matching(false, &matches);
-        let next = self.next_ctx.min(self.order.len());
-        let mut kept_before = 0;
-        let mut dropped = Vec::new();
-        let mut pos = 0;
-        self.order.retain(|&i| {
-            let at = pos;
-            pos += 1;
-            if at < next && matches(&self.tracks[i]) {
-                dropped.push(i);
-                false
-            } else {
-                if at < next {
-                    kept_before += 1;
-                }
-                true
-            }
-        });
-        self.next_ctx = kept_before + (self.next_ctx - next);
-        gone += dropped.len();
-        self.removed.extend(dropped);
-        let h = self.history.len();
-        self.history.retain(|(t, _, _)| !matches(t));
-        gone += h - self.history.len();
+        let mut gone = self.remove_manual_matching(false, &matches);
+        gone += self.purge_order_and_history(false, &matches);
         if !self.cur_purged && self.cur.as_ref().is_some_and(&matches) {
             self.cur_purged = true;
             gone += 1;
@@ -1062,27 +1040,58 @@ impl Queue {
         only_recommended: bool,
         matches: impl Fn(&Track) -> bool,
     ) -> usize {
-        let next = self.next_ctx.min(self.order.len());
-        let before = self.upcoming_len();
-        let mut pos = 0;
-        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
+        let gone = self.remove_manual_matching(only_recommended, &matches)
+            + self.remove_order_matching(self.next_ctx, only_recommended, matches);
+        if gone > 0 {
+            self.touch();
+        }
+        gone
+    }
+
+    fn remove_manual_matching(
+        &mut self,
+        only_recommended: bool,
+        matches: impl Fn(&Track) -> bool,
+    ) -> usize {
+        let before = self.manual.len();
         self.manual
-            .retain(|(id, t)| (only_recommended && !rec.contains(id)) || !matches(t));
+            .retain(|(id, t)| (only_recommended && !self.rec.contains(id)) || !matches(t));
+        before - self.manual.len()
+    }
+
+    fn remove_order_matching(
+        &mut self,
+        from: usize,
+        only_recommended: bool,
+        matches: impl Fn(&Track) -> bool,
+    ) -> usize {
+        let before = self.order.len();
+        let mut pos = 0;
+        let mut removed_before_next = 0;
+        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
         self.order.retain(|&i| {
             let at = pos;
             pos += 1;
-            if at >= next && (!only_recommended || rec.contains(&ids[i])) && matches(&tracks[i]) {
+            if at >= from && (!only_recommended || rec.contains(&ids[i])) && matches(&tracks[i]) {
                 removed.insert(i);
+                removed_before_next += usize::from(at < self.next_ctx);
                 false
             } else {
                 true
             }
         });
-        let gone = before - self.upcoming_len();
-        if gone > 0 {
-            self.touch();
-        }
-        gone
+        self.next_ctx -= removed_before_next;
+        before - self.order.len()
+    }
+
+    fn purge_order_and_history(
+        &mut self,
+        only_recommended: bool,
+        matches: impl Fn(&Track) -> bool,
+    ) -> usize {
+        let before = self.history.len();
+        self.history.retain(|(t, _, _)| !matches(t));
+        before - self.history.len() + self.remove_order_matching(0, only_recommended, matches)
     }
 
     /// Recommendations leave the play order on a reshuffle or when shuffle goes off; the
@@ -1136,20 +1145,9 @@ impl Queue {
     /// Prunes a blocked identity from upcoming, repeat order and back history.
     /// Returns whether the current engine track also has this identity.
     pub(crate) fn prune_track(&mut self, key: &str) -> bool {
-        self.manual.retain(|(_, t)| track_key(t) != key);
-        self.history.retain(|(t, _, _)| track_key(t) != key);
-        let mut position = 0;
-        let mut removed_before = 0;
-        self.order.retain(|&index| {
-            let keep = track_key(&self.tracks[index]) != key;
-            if !keep {
-                self.removed.insert(index);
-                removed_before += usize::from(position < self.next_ctx);
-            }
-            position += 1;
-            keep
-        });
-        self.next_ctx -= removed_before;
+        let matches = |t: &Track| track_key(t) == key;
+        self.remove_manual_matching(false, matches);
+        self.purge_order_and_history(false, matches);
         self.touch();
         self.cur
             .as_ref()
@@ -1159,25 +1157,7 @@ impl Queue {
     /// A rejected recommendation leaves no trace: not in the played history (Prev), not in
     /// the play order (a wrapped Repeat All), and the playing copy loses its mark.
     pub fn forget_rejected(&mut self, key: &str) {
-        self.history.retain(|(t, _, _)| track_key(t) != key);
-        let mut pos = 0;
-        let mut before_next = 0;
-        let next = self.next_ctx;
-        let (rec, ids, tracks, removed) = (&self.rec, &self.ids, &self.tracks, &mut self.removed);
-        self.order.retain(|&i| {
-            let at = pos;
-            pos += 1;
-            if rec.contains(&ids[i]) && track_key(&tracks[i]) == key {
-                removed.insert(i);
-                if at < next {
-                    before_next += 1;
-                }
-                false
-            } else {
-                true
-            }
-        });
-        self.next_ctx -= before_next;
+        self.purge_order_and_history(true, |t| track_key(t) == key);
         if self.cur.as_ref().is_some_and(|c| track_key(c) == key) {
             self.cur_rec = false;
         }
