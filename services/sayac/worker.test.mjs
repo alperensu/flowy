@@ -142,7 +142,7 @@ test('oturum bağlamaları ve bütçe değişkenleri wrangler.jsonc ile tutarlı
   const sinirlar = Object.fromEntries(cfg.ratelimits.map((r) => [r.name, [r.namespace_id, r.simple.limit, r.simple.period]]));
   assert.deepEqual(sinirlar.SINIR_OTURUM_OKU, ['1004', 90, 60]);
   assert.deepEqual(sinirlar.SINIR_OTURUM_YAZ, ['1005', 30, 60]);
-  assert.deepEqual(sinirlar.SINIR_OTURUM_KIMLIK, ['1006', 12, 60]);
+  assert.deepEqual(sinirlar.SINIR_OTURUM_KIMLIK, ['1006', 30, 60]);
   const kimlikler = cfg.ratelimits.map((r) => r.namespace_id);
   assert.equal(new Set(kimlikler).size, kimlikler.length, 'namespace_id benzersiz');
   assert.equal(cfg.vars.OTURUM_YAZIM_BUTCESI, '30000');

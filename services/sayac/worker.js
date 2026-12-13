@@ -23,7 +23,7 @@ import {
   CANLI_MESAJ_AZAMI,
   CANLI_HIZ,
   KONUM_KAYIT_ARALIK,
-  OTURUM_GUNLUK_ISTEK,
+  OTURUM_GUNLUK_ISTEK, ISTEK_KAYIT_ADIMI,
   seam,
   UPSERT,
   SARKI_UPSERT,
@@ -376,17 +376,16 @@ export default {
 //  - Bir WebSocket bağlantısı kurmak 1 DO isteğidir. Gelen WebSocket mesajları 20:1 oranında faturalanır
 //    (100 mesaj = 5 istek); giden mesajlar ve gelen protokol ping'leri ücretsizdir. setWebSocketAutoResponse
 //    ile yanıtlanan ping/pong ne hibernasyonu uyandırır ne süre (duration) ücretlendirilir.
-//  - Ücretsiz DO istek kotası (100.000/gün) bu çalışmada belgeden doğrulanamadı; brief değeri olarak alınmıştır.
+//  - Ücretsiz DO istek kotası günde 100.000: https://developers.cloudflare.com/durable-objects/platform/pricing/
 //  - D1 satır yazımı ücretsiz plan: 100.000/gün (belge doğrulandı). Oluşturma başına en çok ~3 satır.
-//  - DO depolama yazımı (SQLite satırı): oturum başına durum değişimi anında, konum yalnız en çok 60 sn'de bir.
+//  - DO depolama yazımı (SQLite satırı): son durum en çok 60 sn'de bir yazılır (6 saatte en çok 360).
 // OTURUM BAŞINA GÜNLÜK BÜTÇE: OTURUM_GUNLUK_ISTEK = 2000 DO isteği/gün (bağlantı + her gelen mesaj; 20:1
-// indirimi sayılmaz, üst sınır). Dolunca 429 ve açık soketler 4029 ile kapanır. Kotanın %2'si (100.000):
-// kotayı doldurmak için 50 tam kötüye kullanılan oturum gerekir. Her artış D1 değil DO depolamasına yazılır
-// (oturum başına en çok 2000 satır/gün): hibernasyonla seyrek yazım kotayı kaçırırdı.
-// Normal kullanım: 1 ev sahibi nabız 1/dk = 72 istek/gün + konuk katılımları (her katılım 1 istek).
-// Oturumun ömrü 6 sa; kimlik başına bağlantı hız sınırı SINIR_OTURUM_KIMLIK (12/dk) ayrıca sınırlar.
+// indirimi sayılmaz). Dolunca 429 ve açık soketler 4029 ile kapanır. DO'ya ulaşan 429'lar da faturalanabilir.
+// Sayaç UTC günü başına en çok 40 SQLite satırı yazar; soket ekleri kesin sayıyı hibernasyonda taşır.
+// Normal kullanım: 1 ev sahibi, 6 saatte 360 nabız ≈ 18 faturalı mesaj isteği + bağlantılar ve alarm.
+// Oturumun ömrü 6 sa; kimlik başına bağlantı hız sınırı SINIR_OTURUM_KIMLIK (30/dk) ayrıca sınırlar.
 //
-// YETKİ: Ev sahibi anahtarı yalnızca oluşturma POST'unda, konuk anahtarı davet sırrında gelir. Worker,
+// YETKİ: Ev sahibi anahtarı oluşturma POST'unda ve WS yükseltmesinde, konuk anahtarı davet sırrında gelir. Worker,
 // WebSocket yükseltmesini D1'deki özet karşılaştırmasıyla doğrular; yetkisiz istek DO'ya hiç ulaşmaz.
 // Rol (host|misafir) Worker tarafından `X-Rol` başlığıyla verilir; istemci başlıkları DO'ya iletilmez.
 // Konuklar yalnızca okur; mesaj gönderemez.
@@ -397,7 +396,7 @@ export default {
 //                      {"tip":"ev","kod":"ev_kapandi"} | {"tip":"hata","kod":"yetkisiz"|"biçim"}
 //   ev sahibi -> sunucu: {"tip":"durum","sarki","konum","caliyor"}   (değişimde ve en çok 60 sn'de bir)
 //   ping/pong: "ping" metni otomatik yanıtlanır ("pong"); DO'ya ulaşmaz.
-//   Kapanış kodları: 1009 boyut, 1008 hız/yetki, 4001 yeni ev sahibi tarafından değiştirildi, 4003 süre doldu.
+//   Kapanış kodları: 1009 boyut, 1008 hız/yetki, 4001 yeni ev sahibi tarafından değiştirildi, 4003 süre doldu, 4029 kota.
 //
 // SINIRLAR: ömür OTURUM_OMUR (6 sa, oluşturulmadan itibaren); konuk üst sınırı MISAFIR_SINIRI (20);
 // ev sahibi mesaj hızı CANLI_HIZ (30/dk, çerçeve başına pencere); mesaj boyutu CANLI_MESAJ_AZAMI (384).
@@ -646,16 +645,36 @@ export class OturumDO {
     seam.otomatikYanit(ctx);
   }
 
-  /** Günlük istek sayacı: gün değişince sıfırlanır. Dönüş: harcanabildiyse true. */
-  async istekHarca() {
+  /** Günlük istek sayacı: eşzamanlı olayların arasına bekleme girmeden bir istek harcar. */
+  istekHarca() {
     const gun = gunBul(new Date());
-    if (!this.sayac) this.sayac = (await this.ctx.storage.get('istek')) ?? { gun, adet: 0 };
-    if (this.sayac.gun !== gun) this.sayac = { gun, adet: 0 };
-    if (this.sayac.adet >= OTURUM_GUNLUK_ISTEK) return false;
+    const soketler = this.ctx.getWebSockets().filter((ws) => ws.readyState === 1);
+    if (!this.sayac) {
+      const kayit = this.ctx.storage.kv.get('istek');
+      if (kayit?.gun === gun) {
+        // Eski kayıtlarda adet kesin değerdir. Yeni kayıtlarda SQLite üst sınırı,
+        // açık soketler ise o aralıkta harcanan kesin adedi taşır.
+        const ust = kayit.ust ?? kayit.adet;
+        const adetler = soketler.map((ws) => ws.deserializeAttachment()?.istek)
+          .filter((ek) => ek?.gun === gun && ek.ust === ust)
+          .map((ek) => ek.adet);
+        this.sayac = { gun, ust, adet: adetler.length ? Math.max(...adetler) : ust };
+      }
+    }
+    if (this.sayac?.gun !== gun) this.sayac = { gun, ust: 0, adet: 0 };
+    const { adet, ust } = this.sayac;
+    if (adet >= OTURUM_GUNLUK_ISTEK) return false;
+    if (adet === ust) {
+      const yeniUst = Math.min(adet + ISTEK_KAYIT_ADIMI, OTURUM_GUNLUK_ISTEK);
+      // Bir sonraki dilim kullanılmadan önce ayrılır. Soket kalmadan örnek kaybolursa
+      // son dilim harcanmış sayılır; kopup bağlanmak bütçeyi geri vermez.
+      this.ctx.storage.kv.put('istek', { gun, ust: yeniUst });
+      this.sayac.ust = yeniUst;
+    }
     this.sayac.adet += 1;
-    // Her artış yazılır: hibernasyonla her mesaj ayrı uyandığında seyrek yazım kotayı aşıp kaçırırdı.
-    // Yazım üst sınırı oturum başına OTURUM_GUNLUK_ISTEK satır/gün (kotanın %2'si).
-    await this.ctx.storage.put('istek', { ...this.sayac });
+    for (const ws of soketler) {
+      ws.serializeAttachment({ ...ws.deserializeAttachment(), istek: this.sayac });
+    }
     return true;
   }
 
@@ -670,9 +689,11 @@ export class OturumDO {
     }
   }
 
-  async durumYukle() {
+  durumYukle() {
     if (this.yuklendi) return;
-    this.durum = (await this.ctx.storage.get('durum')) ?? null;
+    const kayit = this.ctx.storage.kv.get('durum');
+    this.durum = this.ctx.getWebSockets('host').find((ws) => ws.readyState === 1)
+      ?.deserializeAttachment()?.durum ?? kayit ?? null;
     this.yuklendi = true;
   }
 
@@ -683,41 +704,45 @@ export class OturumDO {
       return yanit(400, { hata: 'Geçersiz istek' }, OTURUM_BASLIK);
     }
     const simdi = Date.now();
-    if (!(await this.istekHarca())) {
+    if (!this.istekHarca()) {
       this.butceKapat(4029, 'günlük kota');
       return yanit(429, { hata: 'Günlük istek sınırına ulaşıldı' }, { 'Retry-After': '3600', ...OTURUM_BASLIK });
     }
-    const kayitliBitis = await this.ctx.storage.get('bitis');
+    const kayitliBitis = this.ctx.storage.kv.get('bitis');
     const bitis = kayitliBitis ?? bitisIstek;
     if (simdi >= bitis) return yanit(410, { hata: 'Oturum sona erdi' }, OTURUM_BASLIK);
     if (kayitliBitis === undefined) {
-      await this.ctx.storage.put('bitis', bitis);
+      this.ctx.storage.kv.put('bitis', bitis);
       await this.ctx.storage.setAlarm(bitis);
     }
+    this.durumYukle();
     if (rol === 'host') {
       // Yeni ev sahibi eskisini değiştirir (yeniden bağlanma); eski soketin kapanışı konukları etkilemez.
       for (const eski of this.ctx.getWebSockets('host')) eski.close(4001, 'yenilendi');
     } else if (this.ctx.getWebSockets('misafir').length >= MISAFIR_SINIRI) {
       return yanit(503, { hata: 'dolu' }, OTURUM_BASLIK);
     }
-    await this.durumYukle();
     const [istemci, sunucu] = Object.values(seam.ciftYarat());
     this.ctx.acceptWebSocket(sunucu, [rol]);
-    sunucu.serializeAttachment({ rol, pencere: 0, adet: 0 });
-    sunucu.send(JSON.stringify({ tip: 'hos_geldin', rol, durum: this.durum, simdi }));
+    sunucu.serializeAttachment({
+      rol, pencere: 0, adet: 0, istek: this.sayac, ...(rol === 'host' ? { durum: this.durum } : {}),
+    });
+    const evVar = this.ctx.getWebSockets('host').some((ws) => ws.readyState === 1);
+    sunucu.send(JSON.stringify({ tip: 'hos_geldin', rol, durum: evVar ? this.durum : null, simdi: Date.now() }));
     return seam.yukseltmeYaniti(istemci);
   }
 
-  async webSocketMessage(ws, mesaj) {
-    const ek = ws.deserializeAttachment() ?? {};
+  webSocketMessage(ws, mesaj) {
+    if (ws.readyState !== 1) return;
+    if (!this.istekHarca()) {
+      this.butceKapat(4029, 'günlük kota');
+      return;
+    }
     if (typeof mesaj !== 'string' || mesaj.length > CANLI_MESAJ_AZAMI) {
       ws.close(1009, 'boyut');
       return;
     }
-    if (!(await this.istekHarca())) {
-      this.butceKapat(4029, 'günlük kota');
-      return;
-    }
+    const ek = ws.deserializeAttachment() ?? {};
     const simdi = Date.now();
     if (simdi - ek.pencere >= 60_000) {
       ek.pencere = simdi;
@@ -744,11 +769,11 @@ export class OturumDO {
       ws.send(JSON.stringify({ tip: 'hata', kod: 'biçim' }));
       return;
     }
-    await this.durumYukle();
+    this.durumYukle();
     const onceki = this.durum;
-    const degisti = !onceki || onceki.sarki !== veri.sarki || onceki.caliyor !== veri.caliyor;
-    // Parça/oynatma değişimi hemen yazılır; yalnız konum değişimi en çok KONUM_KAYIT_ARALIK'ta bir yazılır.
-    const yaz = degisti || !onceki || simdi - onceki.kayit >= KONUM_KAYIT_ARALIK;
+    // Her durum hemen yayınlanır; açık ev sahibinin eki son durumu hibernasyonda taşır.
+    // SQLite yazımı, parça ve oynatma değişimleri dahil, dakikada bir ile sınırlıdır.
+    const yaz = !onceki || simdi - onceki.kayit >= KONUM_KAYIT_ARALIK;
     const yeni = {
       sarki: veri.sarki,
       konum: veri.konum,
@@ -757,7 +782,8 @@ export class OturumDO {
       kayit: yaz ? simdi : onceki.kayit,
     };
     this.durum = yeni;
-    if (yaz) await this.ctx.storage.put('durum', yeni);
+    ws.serializeAttachment({ ...ws.deserializeAttachment(), durum: yeni });
+    if (yaz) this.ctx.storage.kv.put('durum', yeni);
     const giden = JSON.stringify({
       tip: 'durum', sarki: yeni.sarki, konum: yeni.konum, caliyor: yeni.caliyor, zaman: yeni.zaman, simdi,
     });
@@ -790,6 +816,7 @@ export class OturumDO {
     }
     await this.ctx.storage.deleteAll();
     this.durum = null;
+    this.sayac = null;
     this.yuklendi = true;
   }
 }

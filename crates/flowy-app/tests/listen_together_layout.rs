@@ -67,7 +67,15 @@ fn renders_settings_and_bar_at_supported_widths() {
         app.set_page(Page::Home);
         settings_state.set_searching(false);
         app.set_listen_together("Deniz Yılmaz ile birlikte dinliyorsun".into());
+        app.set_listen_together_status("Canlı eşitleme".into());
         update_timers_and_animations();
         render(&window, width, height, "birlikte-dinle");
+
+        app.set_listen_together_status(
+            "Discord ile eşitlendi — duraklatma ve atlama karşıya gitmez".into(),
+        );
+        app.set_listen_together_hint("Yeniden eşitlemek için Discord'dan tekrar katıl".into());
+        update_timers_and_animations();
+        render(&window, width, height, "birlikte-dinle-discord");
     }
 }

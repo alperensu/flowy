@@ -54,7 +54,8 @@ export component AppWindow inherits Window {
     animate side-w { duration: Motion.base; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
     property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
-    property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen ? 46px : 0px;
+    property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
+        ? (AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
     property <length> content-x: root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
@@ -402,7 +403,7 @@ export component AppWindow inherits Window {
             x: root.inset;
             y: root.height - root.bar-h - root.inset - root.together-h;
             width: root.width - 2 * root.inset;
-            height: 40px;
+            height: root.together-h - 6px;
             border-radius: 10px;
             border-width: 1px;
             border-color: Theme.accent.with-alpha(0.35);
@@ -413,16 +414,35 @@ export component AppWindow inherits Window {
                 padding-top: 4px;
                 padding-bottom: 4px;
                 spacing: 8px;
-                Text {
-                    text: AppState.listen-together;
-                    font-size: Theme.fs-13;
-                    font-weight: 600;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    overflow: elide;
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    accessible-role: text;
-                    accessible-label: AppState.listen-together;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: AppState.listen-together;
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    if AppState.listen-together-status != "": Text {
+                        text: AppState.listen-together-status;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    if AppState.listen-together-hint != "": Text {
+                        text: AppState.listen-together-hint;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
                 }
                 PillButton {
                     text: "Ayrıl";

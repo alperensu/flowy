@@ -23,6 +23,7 @@ export const CANLI_MESAJ_AZAMI = 384;
 export const CANLI_HIZ = 30;
 export const KONUM_KAYIT_ARALIK = 60_000;
 export const OTURUM_GUNLUK_ISTEK = 2000;
+export const ISTEK_KAYIT_ADIMI = 50;
 
 export const seam = {
   ciftYarat: () => new globalThis.WebSocketPair(),

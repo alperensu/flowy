@@ -107,6 +107,57 @@ fn play_context_loads_the_aac_stream_of_the_first_track() {
 }
 
 #[test]
+fn shared_shuffle_restores_upcoming_order_after_the_host_advances() {
+    let host = rig();
+    let tracks: Vec<_> = ["a", "b", "c", "d", "e"].into_iter().map(track).collect();
+    let source = QueueSource::Playlist("PLornek".into());
+    host.handle.send(AppCommand::SetShuffle(true));
+    host.handle.send(AppCommand::PlayContext {
+        tracks: tracks.clone(),
+        start: 3,
+        source: source.clone(),
+    });
+    host.wait_event(
+        "original playlist order",
+        |event| matches!(event, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == 4),
+    );
+    host.handle.send(AppCommand::Next);
+    let CoreEvent::QueueChanged {
+        tracks: upcoming,
+        shared_context: Some(shared),
+        ..
+    } = host.wait_event(
+        "host advance",
+        |event| matches!(event, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == 3),
+    )
+    else {
+        panic!("paylaşılabilir kaynak bekleniyordu");
+    };
+    assert_ne!(shared.index, 3);
+    assert!(shared.seed.is_some());
+
+    let guest = rig();
+    let start = shared.index as usize;
+    let expected_stream = format!("https://fake/{}.m4a", tracks[start].id);
+    guest.handle.send(AppCommand::PlaySharedContext {
+        tracks,
+        start,
+        source,
+        seed: shared.seed,
+        ms: 9_200,
+        playing: false,
+    });
+    guest.wait_event(
+        "matching guest queue",
+        |event| matches!(event, CoreEvent::QueueChanged { tracks, .. } if tracks == &upcoming),
+    );
+    assert!(matches!(
+        guest.sink.wait_for("guest load", |c| matches!(c, PlayerCommand::Load { .. })),
+        PlayerCommand::Load { stream, start_ms: 9_200, autoplay: false } if stream.url == expected_stream
+    ));
+}
+
+#[test]
 fn near_end_preloads_the_next_track() {
     let r = rig();
     r.play(&["a", "b"]);

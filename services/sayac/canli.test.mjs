@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import {
-  CANLI_HIZ, CANLI_MESAJ_AZAMI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_OMUR, seam,
+  CANLI_HIZ, CANLI_MESAJ_AZAMI, ISTEK_KAYIT_ADIMI, MISAFIR_SINIRI, OTURUM_GUNLUK_ISTEK, OTURUM_OMUR, seam,
 } from './sabitler.js';
 import {
   OturumDO, canliDurumGecerli, gunBul, handle,
@@ -51,6 +51,7 @@ function sahteDb() {
 function soket() {
   return {
     __acik: false,
+    get readyState() { return this.__acik ? 1 : 3; },
     __tags: [],
     __ek: null,
     giden: [],
@@ -66,11 +67,13 @@ function soket() {
 function calisma() {
   const depo = new Map();
   const soketler = [];
-  const durum = { alarm: null, oto: null };
+  const durum = { alarm: null, oto: null, yazimlar: [] };
   const ctx = {
     storage: {
-      get: async (k) => (depo.has(k) ? structuredClone(depo.get(k)) : undefined),
-      put: async (k, v) => { depo.set(k, structuredClone(v)); },
+      kv: {
+        get: (k) => structuredClone(depo.get(k)),
+        put: (k, v) => { durum.yazimlar.push(k); depo.set(k, structuredClone(v)); },
+      },
       setAlarm: async (t) => { durum.alarm = t; },
       deleteAll: async () => { depo.clear(); durum.alarm = null; },
     },
@@ -219,12 +222,26 @@ test('ev sahibi hız sınırı: dakikada en çok 30 çerçeve; 31. çerçeve 100
   assert.deepEqual(ev.kapanis, { code: 1008, reason: 'hız' });
 });
 
-test('misafir sınırı: 20 misafir kabul edilir, 21. 503 ile reddedilir (DO kabul etmeden)', async () => {
+test('bir dakikada ev sahibi ve 20 misafir kabul edilir; 21. misafir 503 alır, 31. bağlantı 429 alır', async () => {
   const env = kur();
+  const config = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+  const { ratelimits } = JSON.parse(config.replace(/^\s*\/\/.*$/gm, ''));
+  const { limit, period } = ratelimits.find((rule) => rule.name === 'SINIR_OTURUM_KIMLIK').simple;
+  assert.equal(period, 60);
+  let deneme = 0;
+  env.SINIR_OTURUM_KIMLIK = {
+    async limit({ key }) {
+      assert.equal(key, `oturumKimlik:${OTURUM}`);
+      return { success: ++deneme <= limit };
+    },
+  };
   await oturumAc(env);
+  assert.equal((await baglan(env, HOST)).status, 101);
   for (let i = 0; i < MISAFIR_SINIRI; i++) assert.equal((await baglan(env, GUEST)).status, 101);
   assert.equal((await baglan(env, GUEST)).status, 503);
   assert.equal(soketler(env).filter((s) => s.__tags.includes('misafir')).length, MISAFIR_SINIRI);
+  for (let i = deneme; i < limit; i++) assert.equal((await baglan(env, GUEST)).status, 503);
+  assert.equal((await baglan(env, GUEST)).status, 429);
 });
 
 test('yeni ev sahibi eskisini değiştirir: eski soket 4001 ile kapanır, yalnız yeni ev sahibi açık kalır', async () => {
@@ -253,19 +270,20 @@ test('ev sahibi ayrılınca misafirlere ev_kapandi gider; misafir ayrılması bi
   assert.equal(misafir.giden.length, onceki);
 });
 
-test('hibernasyon: her çağrı yeni örnekle çalışır; durum depolamadan geri gelir (hos_geldin)', async () => {
+test('hibernasyon: yeni misafir son yayını soket ekinden alır; durum SQLite yazımları sınırlıdır', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
   const [ev] = soketler(env);
   await mesajGonder(env, ev, durumMesaji(VIDEO, 5000, true));
   assert.equal(oturum(env).depo.get('durum').konum, 5000);
-  // Konum değişimi (aynı parça, aynı oynatma) 60 sn'den kısa sürede depolanmaz.
-  await mesajGonder(env, ev, durumMesaji(VIDEO, 9000, true));
+  // Duraklatma hemen yayılır; SQLite'a bir dakika dolmadan yazılmaz.
+  await mesajGonder(env, ev, durumMesaji(VIDEO, 9000, false));
   assert.equal(oturum(env).depo.get('durum').konum, 5000);
   await baglan(env, GUEST);
   const misafir = soketler(env).at(-1);
-  assert.equal(sonGiden(misafir, 'hos_geldin').durum.konum, 5000);
+  assert.equal(sonGiden(misafir, 'hos_geldin').durum.konum, 9000);
+  assert.equal(sonGiden(misafir, 'hos_geldin').durum.caliyor, false);
   assert.equal(sonGiden(misafir, 'hos_geldin').durum.sarki, VIDEO);
 });
 
@@ -325,14 +343,33 @@ test('bütçe dolu bir oturumda ev sahibi mesajı soketi 4029 ile kapatır', asy
   assert.deepEqual(ev.kapanis, { code: 4029, reason: 'günlük kota' });
 });
 
-test('istek sayacı gün değişince sıfırlanır; her artış depolanır (hibernasyonda kota kaçmaz)', async () => {
+test('istek sayacı gün değişiminde sıfırlanır ve her olayda yeniden uyanan örnekte tam sayıyı korur', async () => {
   const env = kur();
   await oturumAc(env);
   await baglan(env, HOST);
   const [ev] = soketler(env);
   oturum(env).depo.set('istek', { gun: '1999-01-01', adet: OTURUM_GUNLUK_ISTEK });
-  await mesajGonder(env, ev, durumMesaji());
-  assert.deepEqual(oturum(env).depo.get('istek'), { gun: gunBul(new Date()), adet: 1 });
-  await mesajGonder(env, ev, durumMesaji());
-  assert.equal(oturum(env).depo.get('istek').adet, 2);
+  await baglan(env, GUEST);
+  const misafir = soketler(env).at(-1);
+  const c = oturum(env);
+  assert.deepEqual(c.depo.get('istek'), { gun: gunBul(new Date()), ust: ISTEK_KAYIT_ADIMI });
+  assert.equal(ev.deserializeAttachment().istek.adet, 1);
+  for (let adet = 1; adet < OTURUM_GUNLUK_ISTEK; ++adet) {
+    assert.equal(new OturumDO(c.ctx, env).istekHarca(), true);
+  }
+  assert.equal(ev.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
+  assert.equal(misafir.deserializeAttachment().istek.adet, OTURUM_GUNLUK_ISTEK);
+  assert.equal((await baglan(env, GUEST)).status, 429);
+  assert.equal(c.durum.yazimlar.filter((key) => key === 'istek').length,
+    1 + OTURUM_GUNLUK_ISTEK / ISTEK_KAYIT_ADIMI);
+});
+
+test('açık soket kalmadan örnek kaybolursa ayrılan istekler yeniden harcanamaz', async () => {
+  const env = kur();
+  await oturumAc(env);
+  await baglan(env, HOST);
+  const [ev] = soketler(env);
+  ev.close(1000, '');
+  await baglan(env, HOST);
+  assert.equal(soketler(env).at(-1).deserializeAttachment().istek.adet, ISTEK_KAYIT_ADIMI + 1);
 });

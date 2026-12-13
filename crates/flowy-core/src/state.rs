@@ -6,7 +6,7 @@ use flowy_audio::{EqSettings, PlaybackState};
 use flowy_plugin_api::{Lyrics, Track};
 use flowy_store::{CollectionKind, DownloadState};
 
-use crate::queue::{QueueSource, RepeatMode};
+use crate::queue::{QueueSource, RepeatMode, SharedContext};
 use crate::sleep::SleepTimer;
 
 /// The queue as saved on exit: current track first, then the upcoming ones in play order.
@@ -37,6 +37,15 @@ pub enum AppCommand {
     /// Starts a single track with the position and playback state of a shared session.
     PlayTrackAt {
         track: Track,
+        ms: u64,
+        playing: bool,
+    },
+    /// Starts a remotely shared context at the specified source index and position.
+    PlaySharedContext {
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        seed: Option<u64>,
         ms: u64,
         playing: bool,
     },
@@ -218,6 +227,7 @@ pub enum CoreEvent {
         revision: u64,
         /// Row for row: is the upcoming track a smart-shuffle recommendation?
         recommended: Vec<bool>,
+        shared_context: Option<SharedContext>,
     },
     /// Tracks were added to a local playlist outside the playlist page (a recommendation was
     /// accepted); `playlist` is its key, e.g. `local:3`.

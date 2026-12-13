@@ -3,15 +3,13 @@
 //! Saf mantık (jeton, konum, geri çekilme, sapma, çerçeve ayrıştırma) bu dosyada test edilir; ağ
 //! iş parçacığı yalnızca çerçeve taşır. Tel protokolü `services/sayac/worker.js` içindeki blok
 //! başlığında belgelidir ve taşıma bağımsızdır (kendi röleye geçişte yalnız `canli_adres` değişir).
-//!
-//! Bu modül henüz `listen_together` ilişkisine bağlanmadı: eski HTTP yoklama yolu hâlâ çalışır.
-#![allow(dead_code)] // Bağlama adımı (relay'in HTTP yoklamasının yerine geçmesi) sonraki adımda.
 
-use std::net::TcpStream;
-use std::time::Duration;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, bounded};
 use flowy_integrations::deep_link::RELAY_ORIGIN;
+use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use tungstenite::{
     Message, WebSocket, client::IntoClientRequest, http::HeaderValue, http::header::AUTHORIZATION,
@@ -22,12 +20,14 @@ use super::{DRIFT_MS, MAX_POSITION, display_name, valid_session};
 
 /// Discord gizli sırrının (join secret) en çok karakter sayısı.
 pub(super) const JETON_AZAMI: usize = 128;
-/// Ev sahibinin "ping" aralığı; sunucu bunu otomatik "pong" ile yanıtlar (faturalanmaz, uyandırmaz).
+/// Ping aralığı; sunucu bunu otomatik "pong" ile yanıtlar (faturalanmaz, uyandırmaz).
 const PING_ARALIK: Duration = Duration::from_secs(30);
 /// Çerçeve gelmeden geçebilecek en uzun süre; ardından yeniden bağlanılır.
 const SESSIZLIK_AZAMI: Duration = Duration::from_secs(90);
 /// Okuma zaman aşımı: bloke okumadan çıkıp durdurma ve ping kontrolü yapabilmek için kısa.
-const OKUMA_ZAMAN_ASIMI: Duration = Duration::from_secs(5);
+const OKUMA_ZAMAN_ASIMI: Duration = Duration::from_millis(150);
+const BAGLANTI_ZAMAN_ASIMI: Duration = Duration::from_secs(4);
+const CERCEVE_AZAMI: usize = 1024;
 const GERI_CEKILME_TAVAN_SN: u64 = 60;
 
 /// Canlı uç noktanın tabanı tek yerde: `RELAY_ORIGIN` (https) → `wss`. Kendi sunucumuza geçişte yalnız
@@ -291,12 +291,18 @@ pub(super) struct Durum {
 
 pub(super) fn cerceve_oku(metin: &str) -> Option<Cerceve> {
     let cerceve: Cerceve = serde_json::from_str(metin).ok()?;
+    let gecerli = |d: &Durum, simdi| {
+        flowy_core::is_video_id(&d.sarki)
+            && d.konum <= MAX_POSITION
+            && d.zaman > 0
+            && d.zaman <= simdi
+    };
     match &cerceve {
-        Cerceve::Durum(d) | Cerceve::HosGeldin { durum: Some(d), .. }
-            if !flowy_core::is_video_id(&d.sarki) =>
-        {
-            None
-        }
+        Cerceve::Durum(d) if !gecerli(d, d.simdi) => None,
+        Cerceve::HosGeldin {
+            durum: Some(d),
+            simdi,
+        } if !gecerli(d, *simdi) => None,
         _ => Some(cerceve),
     }
 }
@@ -329,72 +335,159 @@ pub(super) enum Olay {
 }
 
 /// Kimlik doğrulamalı WebSocket açar; kimlik başlıkta gider (URL'de değil).
-pub(super) fn baglan(adres: &str, anahtar: &str) -> Option<WebSocket<MaybeTlsStream<TcpStream>>> {
+fn baglan(adres: &str, anahtar: &str) -> Option<WebSocket<MaybeTlsStream<TcpStream>>> {
     let mut istek = adres.into_client_request().ok()?;
     let deger = HeaderValue::from_str(&format!("Bearer {anahtar}")).ok()?;
     istek.headers_mut().insert(AUTHORIZATION, deger);
-    let (soket, _) = tungstenite::connect(istek).ok()?;
-    // Bilinmeyen TLS türü (özellik birleşimiyle gelebilir) okuma zaman aşımı kuramaz: kapalı başarısızlık.
-    let ayarlandi = match soket.get_ref() {
-        MaybeTlsStream::Plain(akis) => akis.set_read_timeout(Some(OKUMA_ZAMAN_ASIMI)).is_ok(),
-        MaybeTlsStream::Rustls(akis) => akis
-            .get_ref()
-            .set_read_timeout(Some(OKUMA_ZAMAN_ASIMI))
-            .is_ok(),
-        _ => false,
+    let uri = istek.uri();
+    let port = uri.port_u16().unwrap_or(443);
+    let adresler = (uri.host()?, port).to_socket_addrs().ok()?;
+    let bitis = Instant::now() + BAGLANTI_ZAMAN_ASIMI;
+    let akis = adresler.into_iter().find_map(|adres| {
+        let kalan = bitis.checked_duration_since(Instant::now())?;
+        TcpStream::connect_timeout(&adres, kalan).ok()
+    })?;
+    akis.set_read_timeout(Some(BAGLANTI_ZAMAN_ASIMI)).ok()?;
+    akis.set_write_timeout(Some(BAGLANTI_ZAMAN_ASIMI)).ok()?;
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(CERCEVE_AZAMI))
+        .max_frame_size(Some(CERCEVE_AZAMI));
+    let (soket, _) = tungstenite::client_tls_with_config(istek, akis, Some(config), None).ok()?;
+    let akis = match soket.get_ref() {
+        MaybeTlsStream::Plain(akis) => akis,
+        MaybeTlsStream::Rustls(akis) => akis.get_ref(),
+        _ => return None,
     };
-    ayarlandi.then_some(soket)
+    akis.set_read_timeout(Some(OKUMA_ZAMAN_ASIMI)).ok()?;
+    Some(soket)
 }
 
 fn durduruldu(dur: &Receiver<()>) -> bool {
     !matches!(dur.try_recv(), Err(TryRecvError::Empty))
 }
 
-/// Canlı istemci iş parçacığı: bağlan, oku, ev sahibiyse ping gönder; kopunca geri çekilmeyle yeniden dene.
-/// `dur` kapanınca (ya da gönderici düşünce) sessizce biter.
-pub(super) fn istemci(adres: String, anahtar: String, olaylar: Sender<Olay>, dur: Receiver<()>) {
+pub(super) struct Kanal {
+    _dur: Sender<()>,
+    pub olaylar: Receiver<Olay>,
+    pub yayin: Sender<String>,
+}
+
+impl Kanal {
+    pub(super) fn baslat(oturum: String, anahtar: String, konuk: Option<String>) -> Option<Self> {
+        let (dur, durdu) = bounded(1);
+        let (olay, olaylar) = bounded(32);
+        let (yayin, yayinlar) = bounded(1);
+        std::thread::Builder::new()
+            .name("flowy-birlikte-dinle".into())
+            .spawn(move || istemci(oturum, anahtar, konuk, olay, durdu, yayinlar))
+            .ok()?;
+        Some(Self {
+            _dur: dur,
+            olaylar,
+            yayin,
+        })
+    }
+}
+
+fn oturum_ac(client: &Client, oturum: &str, anahtar: &str, konuk: &str) -> bool {
+    client
+        .post(format!("{RELAY_ORIGIN}/v1/oturum/{oturum}"))
+        .bearer_auth(anahtar)
+        .json(&serde_json::json!({ "konuk": konuk }))
+        .send()
+        .is_ok_and(|r| r.status() == reqwest::StatusCode::NO_CONTENT)
+}
+
+/// Canlı istemci iş parçacığı. Kanal düştüğünde soketi kapatır.
+fn istemci(
+    oturum: String,
+    anahtar: String,
+    mut konuk: Option<String>,
+    olaylar: Sender<Olay>,
+    dur: Receiver<()>,
+    yayin: Receiver<String>,
+) {
+    let adres = canli_adres(&oturum);
+    let client = konuk.as_ref().and_then(|_| {
+        Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(BAGLANTI_ZAMAN_ASIMI)
+            .build()
+            .ok()
+    });
     let mut baglanti = Baglanti::yeni();
     loop {
         if durduruldu(&dur) {
             return;
         }
-        let Some(mut soket) = baglan(&adres, &anahtar) else {
+        if let Some(anahtar_konuk) = &konuk
+            && client
+                .as_ref()
+                .is_some_and(|c| oturum_ac(c, &oturum, &anahtar, anahtar_konuk))
+        {
+            konuk = None;
+        }
+        let Some(mut soket) = (konuk.is_none() && !durduruldu(&dur))
+            .then(|| baglan(&adres, &anahtar))
+            .flatten()
+        else {
             let bekleme = baglanti.koptu();
             if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
                 return;
             }
             continue;
         };
-        baglanti.basarili();
-        let _ = olaylar.send(Olay::Bagli);
-        let mut son_cerceve = std::time::Instant::now();
-        let mut son_ping = std::time::Instant::now();
+        let mut hazir = false;
+        let mut son_cerceve = Instant::now();
+        let mut son_ping = son_cerceve;
         loop {
             if durduruldu(&dur) {
                 let _ = soket.close(None);
                 return;
             }
-            if son_ping.elapsed() >= PING_ARALIK {
+            if hazir
+                && let Ok(metin) = yayin.try_recv()
+                && soket.send(Message::Text(metin.into())).is_err()
+            {
+                break;
+            }
+            if hazir && son_ping.elapsed() >= PING_ARALIK {
                 if soket.send(Message::Text("ping".into())).is_err() {
                     break;
                 }
-                son_ping = std::time::Instant::now();
+                son_ping = Instant::now();
             }
-            if son_cerceve.elapsed() >= SESSIZLIK_AZAMI {
+            if son_cerceve.elapsed() >= SESSIZLIK_AZAMI
+                || (!hazir && son_ping.elapsed() >= BAGLANTI_ZAMAN_ASIMI)
+            {
                 break;
             }
             match soket.read() {
                 Ok(Message::Text(metin)) => {
-                    son_cerceve = std::time::Instant::now();
+                    son_cerceve = Instant::now();
                     if let Some(cerceve) = cerceve_oku(metin.as_str()) {
-                        let _ = olaylar.send(Olay::Cerceve(cerceve));
+                        if !hazir {
+                            if !matches!(cerceve, Cerceve::HosGeldin { .. }) {
+                                continue;
+                            }
+                            hazir = true;
+                            baglanti.basarili();
+                            yayin.try_iter().for_each(drop);
+                            if olaylar.try_send(Olay::Bagli).is_err() {
+                                break;
+                            }
+                        }
+                        if olaylar.try_send(Olay::Cerceve(cerceve)).is_err() {
+                            break;
+                        }
                     }
                 }
                 Ok(Message::Close(_))
                 | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     break;
                 }
-                Ok(_) => son_cerceve = std::time::Instant::now(),
+                Ok(_) => son_cerceve = Instant::now(),
                 Err(tungstenite::Error::Io(e))
                     if matches!(
                         e.kind(),
@@ -403,7 +496,13 @@ pub(super) fn istemci(adres: String, anahtar: String, olaylar: Sender<Olay>, dur
                 Err(_) => break,
             }
         }
-        let _ = olaylar.send(Olay::Koptu);
+        if hazir {
+            // UI kuyruğu doluysa da kopma sırasını koru; durdurma hemen çıkabilsin.
+            crossbeam_channel::select! {
+                send(olaylar, Olay::Koptu) -> sonuc => if sonuc.is_err() { return; },
+                recv(dur) -> _ => return,
+            }
+        }
         let bekleme = baglanti.koptu();
         if !matches!(dur.recv_timeout(bekleme), Err(RecvTimeoutError::Timeout)) {
             return;

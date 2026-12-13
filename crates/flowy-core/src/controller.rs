@@ -743,6 +743,7 @@ impl Controller {
             manual: self.queue.manual_len(),
             revision: self.queue_revision,
             recommended: self.queue.upcoming_recommended(),
+            shared_context: self.queue.shared_context(),
         });
     }
 
@@ -771,6 +772,7 @@ impl Controller {
             AppCommand::PlayContext { .. }
                 | AppCommand::PlayTrack(_)
                 | AppCommand::PlayTrackAt { .. }
+                | AppCommand::PlaySharedContext { .. }
                 | AppCommand::Next
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
@@ -788,6 +790,22 @@ impl Controller {
             } => self.play_context(tracks, start, source),
             AppCommand::PlayTrack(t) => self.play_single(t, 0, true),
             AppCommand::PlayTrackAt { track, ms, playing } => self.play_single(track, ms, playing),
+            AppCommand::PlaySharedContext {
+                tracks,
+                start,
+                source,
+                seed,
+                ms,
+                playing,
+            } => {
+                if start < tracks.len() {
+                    self.prepare_play_context();
+                    self.queue.set_shared_context(tracks, start, source, seed);
+                    self.queue.set_smart(false);
+                    self.smart_reset();
+                    self.enter_current_at(true, playing, ms);
+                }
+            }
             AppCommand::SyncTrack { key, ms, playing } => {
                 if self
                     .queue
@@ -1683,14 +1701,18 @@ impl Controller {
     }
 
     fn play_single(&mut self, track: Track, ms: u64, playing: bool) {
+        self.prepare_play_context();
+        self.queue.set_context(vec![track], 0, QueueSource::Single);
+        self.smart_context_changed();
+        self.enter_current_at(true, playing, ms);
+    }
+
+    fn prepare_play_context(&mut self) {
         self.restored_awaiting_play = false;
         self.preview = None;
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
-        self.queue.set_context(vec![track], 0, QueueSource::Single);
-        self.smart_context_changed();
         self.skips = 0;
-        self.enter_current_at(true, playing, ms);
     }
 
     fn enter_current_at(&mut self, load: bool, autoplay: bool, start_ms: u64) {
