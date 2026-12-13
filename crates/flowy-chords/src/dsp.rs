@@ -231,18 +231,18 @@ impl Spectrum {
         };
         if is_onset {
             if let Some(n) = next {
-                matches(n, 0.35)
+                matches(n, 0.25)
             } else {
-                prev.is_some_and(|p| matches(p, 0.35))
+                prev.is_some_and(|p| matches(p, 0.25))
             }
         } else if next_is_onset {
             if let Some(p) = prev {
-                matches(p, 0.30)
+                matches(p, 0.22)
             } else {
-                next.is_some_and(|n| matches(n, 0.30))
+                next.is_some_and(|n| matches(n, 0.22))
             }
         } else {
-            prev.is_some_and(|p| matches(p, 0.30)) || next.is_some_and(|n| matches(n, 0.30))
+            prev.is_some_and(|p| matches(p, 0.22)) || next.is_some_and(|n| matches(n, 0.22))
         }
     }
 
@@ -280,7 +280,7 @@ impl Spectrum {
             let high = if peak.pitch > 83.0 { 0.80 } else { 1.0 };
             let amp = peak.fundamental;
             let rel = (amp * inv_strongest).clamp(0.0, 1.0);
-            let weight = (1.0 + 6.0 * rel).ln() * low * high;
+            let weight = (1.0 + 4.5 * rel).ln() * low * high;
             let distance = (tuned - nearest).abs();
             let contrib = weight * (1.0 - distance);
             if contrib.is_finite() && contrib > 0.0 {
@@ -290,7 +290,7 @@ impl Spectrum {
                 let relative = peak.pitch - lowest;
                 if (0.0..12.0).contains(&relative) && peak.pitch < 58.0 && is_valid_bass_peak(peak)
                 {
-                    let bass_denom = 1.0 + relative * 0.65;
+                    let bass_denom = 1.0 + relative * 0.75;
                     let bass_weight = amp / bass_denom;
                     if bass_weight.is_finite() && bass_weight > 0.0 {
                         frame.bass[pc] = frame.bass[pc].max(bass_weight);
@@ -373,10 +373,11 @@ impl Tuning {
 }
 
 /// Üç bantlı log-enerji yeniliği ile atak ve bırakış adayları (10 ms bloklar, yerel tepe seçimi).
-/// Her olay `(örnek_konumu, güç)` çiftidir ve zamana göre sıralıdır.
+/// Ataklar `(örnek_konumu, güç)` olarak `events`te, sessizliğe bırakışlar ayrı olarak `releases`te tutulur.
 #[derive(Default)]
 pub struct Onsets {
     pub events: Vec<(u64, f32)>,
+    pub releases: Vec<u64>,
     lp_lo: f32,
     lp_mid: f32,
     sum_lo: f32,
@@ -395,16 +396,27 @@ pub struct Onsets {
 
 impl Onsets {
     fn record(&mut self, at: u64, strength: f32, refractory: u64) {
-        if let Some(last) = self.events.last_mut() {
-            if at.saturating_sub(last.0) < refractory {
-                if strength > last.1 {
-                    *last = (at, strength);
-                }
-                return;
+        if let Some(last) = self.events.last_mut()
+            && at.saturating_sub(last.0) < refractory
+        {
+            if strength > last.1 {
+                *last = (at, strength);
             }
+            return;
         }
         if self.events.len() < MAX_ONSETS {
             self.events.push((at, strength));
+        }
+    }
+
+    fn record_release(&mut self, at: u64, refractory: u64) {
+        if let Some(&last) = self.releases.last()
+            && at.saturating_sub(last) < refractory
+        {
+            return;
+        }
+        if self.releases.len() < MAX_ONSETS {
+            self.releases.push(at);
         }
     }
 
@@ -459,22 +471,22 @@ impl Onsets {
                 0.0
             };
             let cur_log = [
-                (1.0 + 1000.0 * p_lo).ln(),
-                (1.0 + 1000.0 * p_mid).ln(),
-                (1.0 + 1000.0 * p_hi).ln(),
+                (1.0 + 100_000.0 * p_lo).ln(),
+                (1.0 + 100_000.0 * p_mid).ln(),
+                (1.0 + 100_000.0 * p_hi).ln(),
             ];
             let novelty = if self.blocks_read >= 2 {
-                // Orta (armoni) ve bas bantları ağır basar; tiz zil vuruşları baskın olmaz.
+                // Orta (armoni) ve bas bantları ağır basar; tiz zil/trampet vuruşları baskın olmaz.
                 let raw_nov = 0.35 * (cur_log[0] - self.prev_log[0]).max(0.0)
-                    + 0.45 * (cur_log[1] - self.prev_log[1]).max(0.0)
-                    + 0.20 * (cur_log[2] - self.prev_log[2]).max(0.0);
+                    + 0.55 * (cur_log[1] - self.prev_log[1]).max(0.0)
+                    + 0.10 * (cur_log[2] - self.prev_log[2]).max(0.0);
                 if raw_nov.is_finite() { raw_nov } else { 0.0 }
             } else {
                 0.0
             };
             // Bir blok gecikmeli yerel tepe seçimi: `prev_nov` önceki bloğun başlangıcına (samples_read - 2*BLOCK) aittir.
             if self.blocks_read >= 3 {
-                let threshold = 2.0 * self.baseline + 0.18;
+                let threshold = 1.8 * self.baseline + 0.14;
                 if self.prev_nov >= self.prev_prev_nov
                     && self.prev_nov > novelty
                     && self.prev_nov > threshold
@@ -482,21 +494,23 @@ impl Onsets {
                     let at = self.samples_read.saturating_sub(2 * BLOCK as u64);
                     self.record(at, self.prev_nov, REFRACTORY);
                 }
-                let next_base = 0.90 * self.baseline + 0.10 * self.prev_nov;
+                // Tekil sert davul vuruşları tabanı şişirip sonraki akor geçişlerini körleştirmesin.
+                let capped = self.prev_nov.min(self.baseline * 2.5 + 0.25);
+                let next_base = 0.90 * self.baseline + 0.10 * capped;
                 self.baseline = if next_base.is_finite() {
                     next_base
                 } else {
                     0.0
                 };
             }
-            // Sessizliğe bırakış: `at = samples_read - BLOCK`, bir önceki yükselişten >= olduğu için sıralı kalır.
+            // Gerçek sessizliğe bırakış (SILENCE_RMS^2 = 1e-6 mertebesi); akor->N.C. sınırları için ayrı tutulur.
             if self.blocks_read >= 2
-                && self.prev_level > 0.00008
-                && level < 0.00005
+                && self.prev_level > 8e-6
+                && level < 2e-6
                 && level < 0.25 * self.prev_level
             {
                 let at = self.samples_read.saturating_sub(BLOCK as u64);
-                self.record(at, 0.35, REFRACTORY);
+                self.record_release(at, REFRACTORY);
             }
             self.prev_log = cur_log;
             self.prev_level = level;

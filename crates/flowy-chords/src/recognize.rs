@@ -35,9 +35,9 @@ impl Template {
         // Karmaşık ve 7'li akorlar üçlülere göre belirgin kanıt gerektirir.
         let complexity_prior = match chord.quality {
             Quality::Maj | Quality::Min | Quality::None => 0.0,
-            Quality::Dom7 | Quality::Maj7 | Quality::Min7 => -0.30,
+            Quality::Dom7 | Quality::Maj7 | Quality::Min7 => -0.38,
             Quality::Dim => -0.25,
-            Quality::Sus2 | Quality::Sus4 => -0.30,
+            Quality::Sus2 | Quality::Sus4 => -0.42,
             Quality::HalfDim7 => -0.40,
             Quality::Aug => -0.50,
         };
@@ -156,14 +156,14 @@ pub fn viterbi(frames: &[Frame], onset: &[f32], key: Option<Key>) -> Vec<u8> {
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .expect("en az bir durum");
-        // Ataksız karelerde yüksek geçiş cezası (~>=0.5 s kararlılık); güçlü atakta hızlı senkron.
+        // Ataksız karelerde yeterli kararlılık; atakta ölçülü indirimle zamanlama senkronu.
         let onset_strength = onset.get(t).copied().unwrap_or(0.0);
         let onset_factor = if onset_strength.is_finite() {
-            (onset_strength / 0.85).clamp(0.0, 1.0)
+            (onset_strength / 0.90).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let penalty = 7.4 - 3.4 * onset_factor;
+        let penalty = 5.6 - 2.0 * onset_factor;
         let mut next = [0.0; STATES];
         for s in 0..STATES {
             let mut source = best;

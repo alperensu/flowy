@@ -127,6 +127,7 @@ impl ChordAnalyzer {
             })
             .collect();
         self.onsets.events = Vec::new();
+        let releases = std::mem::take(&mut self.onsets.releases);
         let spectra = std::mem::take(&mut self.spectra);
         let frames: Vec<_> = (0..spectra.len())
             .map(|i| {
@@ -148,7 +149,14 @@ impl ChordAnalyzer {
         }
         let key = detect_key(&sum);
         let path = viterbi(&frames, &onset_strengths, key);
-        let segments = segments(&path, &frames, &anchors, &onset_strengths, duration_ms);
+        let segments = segments(
+            &path,
+            &frames,
+            &anchors,
+            &releases,
+            &onset_strengths,
+            duration_ms,
+        );
         Analysis {
             segments,
             key,
@@ -181,7 +189,7 @@ fn onset_strength_at(midpoint: u64, onsets: &[(u64, f32)]) -> f32 {
 }
 
 fn anchor_near(midpoint: u64, onsets: &[(u64, f32)]) -> Option<u64> {
-    let lo = midpoint.saturating_sub(HOP as u64);
+    let lo = midpoint.saturating_sub((HOP as u64 * 3) / 4);
     let hi = midpoint.saturating_add(HOP as u64);
     let start = onsets.partition_point(|&(s, _)| s < lo);
     let mut best: Option<(u64, f32)> = None;
@@ -189,12 +197,14 @@ fn anchor_near(midpoint: u64, onsets: &[(u64, f32)]) -> Option<u64> {
         if s > hi {
             break;
         }
+        if !strength.is_finite() || strength <= 0.0 {
+            continue;
+        }
         let dist_frac = s.abs_diff(midpoint) as f32 / HOP as f32;
-        let bonus = if strength.is_finite() {
-            0.15 * strength.clamp(0.0, 2.0)
-        } else {
-            0.0
-        };
+        if dist_frac > 0.60 && strength < 0.45 {
+            continue;
+        }
+        let bonus = 0.08 * strength.clamp(0.0, 1.5);
         let cost = dist_frac - bonus;
         if best.is_none_or(|(_, best_cost)| cost < best_cost) {
             best = Some((s, cost));
@@ -203,17 +213,32 @@ fn anchor_near(midpoint: u64, onsets: &[(u64, f32)]) -> Option<u64> {
     best.map(|(s, _)| s)
 }
 
+fn anchor_release_near(midpoint: u64, releases: &[u64]) -> Option<u64> {
+    let lo = midpoint.saturating_sub((HOP as u64 * 3) / 4);
+    let hi = midpoint.saturating_add((HOP as u64 * 3) / 4);
+    let start = releases.partition_point(|&s| s < lo);
+    releases[start..]
+        .iter()
+        .copied()
+        .take_while(|&s| s <= hi)
+        .min_by_key(|&s| s.abs_diff(midpoint))
+}
+
 fn samples_to_ms(samples: u64) -> u64 {
     let rate = u128::from(ANALYSIS_RATE);
     ((u128::from(samples) * 1000 + rate / 2) / rate) as u64
 }
 
 const STRONG_ONSET: f32 = 0.65;
+const MIN_BASS_FRAME_ENERGY: f32 = 0.25;
+const BASS_SWITCH_PENALTY: f32 = 1.05;
+const BASS_ROOT_BONUS: f32 = 0.04;
 
 fn segments(
     path: &[u8],
     frames: &[Frame],
     anchors: &[Option<u64>],
+    releases: &[u64],
     onset_strengths: &[f32],
     duration_ms: u64,
 ) -> Vec<ChordSegment> {
@@ -246,7 +271,12 @@ fn segments(
             duration_ms
         } else {
             let midpoint = boundary_sample(next);
-            anchors[next]
+            let anchor = if labels[next].is_none() {
+                anchor_release_near(midpoint, releases)
+            } else {
+                anchors[next]
+            };
+            anchor
                 .map(samples_to_ms)
                 .filter(|&ms| ms > start_ms)
                 .unwrap_or_else(|| samples_to_ms(midpoint))
@@ -256,11 +286,13 @@ fn segments(
             let chord = run[0];
             let strong_start = run_start > 0
                 && onset_strengths.get(run_start).copied().unwrap_or(0.0) >= STRONG_ONSET;
-            // Kısa, aynı akora dönen sapmalar süzülür. Güçlü atak yoksa eşik ~0.5 s'dir.
+            // Kısa (1-2 karelik), aynı akora dönen sapmalar süzülür; kararlı bas bölünmeleri korunur.
             let n = out.len();
             if n >= 2 && out[n - 2].chord == chord {
-                let limit_ms = if out_strong[n - 1] { 280 } else { 520 };
-                if out[n - 1].end_ms - out[n - 1].start_ms < limit_ms {
+                let bass_only_split = out[n - 1].chord.root == chord.root
+                    && out[n - 1].chord.quality == chord.quality;
+                let limit_ms = if out_strong[n - 1] { 180 } else { 300 };
+                if !bass_only_split && out[n - 1].end_ms - out[n - 1].start_ms < limit_ms {
                     out.pop();
                     out_strong.pop();
                 }
@@ -281,8 +313,173 @@ fn segments(
     out
 }
 
-/// Segment boyunca bas kararlıysa, kök değilse, akor sesi veya yaygın slash (3'lü/5'li/b7)
-/// ise ve açık farkla öne çıkıyorsa slash ekler; aksi halde sade akoru korur.
+fn frame_bass_total(frame: &Frame) -> f32 {
+    frame
+        .bass
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .sum()
+}
+
+fn bass_emissions(frame: &Frame, root: usize) -> [f32; 12] {
+    let total = frame_bass_total(frame);
+    let mut scores = [0.0f32; 12];
+    if total < MIN_BASS_FRAME_ENERGY {
+        return scores;
+    }
+    let inv = 1.0 / total;
+    for (pc, score) in scores.iter_mut().enumerate() {
+        let v = frame.bass[pc];
+        if v.is_finite() && v > 0.0 {
+            *score = v * inv;
+        }
+    }
+    scores[root] += BASS_ROOT_BONUS;
+    scores
+}
+
+fn segment_bass(frames: &[Frame], root: usize) -> Vec<u8> {
+    let n = frames.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut back = vec![[0u8; 12]; n];
+    let mut delta = bass_emissions(&frames[0], root);
+    for (t, frame) in frames.iter().enumerate().skip(1) {
+        let emit = bass_emissions(frame, root);
+        let (best, best_score) = delta
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("12 bas durumu");
+        let switch_score = best_score - BASS_SWITCH_PENALTY;
+        let mut next = [0.0f32; 12];
+        for s in 0..12 {
+            let (source, score) = if delta[s] >= switch_score {
+                (s, delta[s])
+            } else {
+                (best, switch_score)
+            };
+            back[t][s] = source as u8;
+            next[s] = score - best_score + emit[s];
+        }
+        delta = next;
+    }
+    let mut state = delta
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(root, |(s, _)| s);
+    let mut path = vec![0u8; n];
+    for t in (0..n).rev() {
+        path[t] = state as u8;
+        state = usize::from(back[t][state]);
+    }
+    path
+}
+
+fn evaluate_bass_subrun(plain: Chord, cand_pc: usize, frames: &[Frame]) -> Chord {
+    let root = plain.root.index();
+    if frames.len() < 3 || cand_pc == root {
+        return plain;
+    }
+    let rel = (cand_pc + 12 - root) % 12;
+    let is_chord_tone = plain.quality.intervals().contains(&rel);
+    let is_b7_slash = rel == 10;
+    let is_maj7_slash = rel == 11 && matches!(plain.quality, Quality::Maj | Quality::Min);
+    let is_iv_over_v = rel == 2 && matches!(plain.quality, Quality::Maj | Quality::Min);
+    let is_pedal_slash = rel == 5 && matches!(plain.quality, Quality::Maj | Quality::Min);
+    if !is_chord_tone && !is_b7_slash && !is_maj7_slash && !is_iv_over_v && !is_pedal_slash {
+        return plain;
+    }
+    let mut bass = [0.0f32; 12];
+    let mut total_energy = 0.0f32;
+    let mut bass_frames = 0usize;
+    let mut winner_frames = 0usize;
+    for frame in frames {
+        let frame_total = frame_bass_total(frame);
+        if frame_total < MIN_BASS_FRAME_ENERGY {
+            continue;
+        }
+        bass_frames += 1;
+        total_energy += frame_total;
+        let mut other_max = 0.0f32;
+        for (pc, &raw) in frame.bass.iter().enumerate() {
+            if raw.is_finite() && raw > 0.0 {
+                bass[pc] += raw;
+                if pc != cand_pc {
+                    other_max = other_max.max(raw);
+                }
+            }
+        }
+        let cand_here = frame.bass[cand_pc];
+        if cand_here.is_finite() && cand_here >= 1.25 * other_max && cand_here >= 0.38 * frame_total
+        {
+            winner_frames += 1;
+        }
+    }
+    // Alt bölümün en az yarısında ve en az 3 karede (~420 ms) güvenilir bas bulunmalı.
+    if bass_frames < 3 || bass_frames * 2 < frames.len() || total_energy <= 1e-6 {
+        return plain;
+    }
+    let mean_conf = total_energy / bass_frames as f32;
+    if mean_conf < 0.40 {
+        return plain;
+    }
+    let mut best_pc = 0usize;
+    let mut best_val = 0.0f32;
+    let mut second_val = 0.0f32;
+    for (pc, &v) in bass.iter().enumerate() {
+        if v > best_val {
+            second_val = best_val;
+            best_val = v;
+            best_pc = pc;
+        } else if v > second_val {
+            second_val = v;
+        }
+    }
+    if best_pc != cand_pc || best_val <= 0.0 {
+        return plain;
+    }
+    let best_share = best_val / total_energy;
+    let root_share = bass[root] / total_energy;
+    let accepted = if is_chord_tone {
+        let (min_margin, max_root) = if rel == 7 {
+            // 5'li (örn. C/G) düz akorlarda armonik/pozisyon kaynaklı yanlış slasha daha yatkındır.
+            (2.0, 0.22)
+        } else {
+            (1.70, 0.24)
+        };
+        winner_frames * 3 >= bass_frames * 2
+            && best_share >= 0.48
+            && best_val >= min_margin * second_val
+            && root_share <= max_root
+    } else if is_pedal_slash {
+        winner_frames * 4 >= bass_frames * 3
+            && best_share >= 0.62
+            && best_val >= 2.5 * second_val
+            && root_share <= 0.20
+    } else {
+        // Akor dışı yaygın slash basları: b7 (D/C, Am/G), maj7 (C/B, G/F#), IV/V (F/G).
+        winner_frames * 4 >= bass_frames * 3
+            && best_share >= 0.52
+            && best_val >= 2.0 * second_val
+            && root_share <= 0.28
+    };
+    if accepted {
+        Chord {
+            bass: Some(PitchClass::new(best_pc as i32)),
+            ..plain
+        }
+    } else {
+        plain
+    }
+}
+
+/// Segment boyunca bas kararlıysa ve açık farkla baskınsa slash ekler;
+/// aynı armoni altında uzun süreli bas değişimlerini (örn. C -> C/E -> C) ayırır.
 fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
     let plain = Chord {
         bass: None,
@@ -292,120 +489,16 @@ fn label_bass_run(chord: Chord, frames: &[Frame], labels: &mut Vec<Chord>) {
         labels.resize(labels.len() + frames.len(), plain);
         return;
     }
-    let mut bass = [0.0f32; 12];
-    let mut bass_frames = 0usize;
-    for frame in frames {
-        let frame_total: f32 = frame
-            .bass
-            .iter()
-            .copied()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .sum();
-        if frame_total > 1e-6 {
-            bass_frames += 1;
-            for (total, observed) in bass.iter_mut().zip(frame.bass) {
-                if observed.is_finite() && observed > 0.0 {
-                    *total += observed;
-                }
-            }
-        }
-    }
-    // Segmentin en az %55'inde ve en az 3 karede (~420 ms) bas bulunmalı.
-    if bass_frames < 3 || bass_frames * 20 < frames.len() * 11 {
-        labels.resize(labels.len() + frames.len(), plain);
-        return;
-    }
-    let mut best_pc = 0usize;
-    let mut best_val = 0.0f32;
-    let mut second_val = 0.0f32;
-    for (pc, &raw) in bass.iter().enumerate() {
-        let v = if raw.is_finite() && raw > 0.0 {
-            raw
-        } else {
-            0.0
-        };
-        if v > best_val {
-            second_val = best_val;
-            best_val = v;
-            best_pc = pc;
-        } else if v > second_val {
-            second_val = v;
-        }
-    }
     let root = chord.root.index();
-    if best_val <= 0.0 || best_pc == root {
-        labels.resize(labels.len() + frames.len(), plain);
-        return;
+    let bass_path = segment_bass(frames, root);
+    let mut i = 0;
+    for run in bass_path.chunk_by(|a, b| a == b) {
+        let end = i + run.len();
+        let cand_pc = usize::from(run[0]);
+        let annotated = evaluate_bass_subrun(plain, cand_pc, &frames[i..end]);
+        labels.resize(labels.len() + run.len(), annotated);
+        i = end;
     }
-    let rel = (best_pc + 12 - root) % 12;
-    let is_chord_tone = chord.quality.intervals().contains(&rel);
-    let is_b7_slash = rel == 10;
-    let is_iv_over_v = rel == 2 && chord.quality == Quality::Maj;
-    if !is_chord_tone && !is_b7_slash && !is_iv_over_v {
-        labels.resize(labels.len() + frames.len(), plain);
-        return;
-    }
-    // Kare bazında kararlılık: aynı bas sınıfı baslı karelerin çoğunda açık lider olmalı.
-    let mut dominant_frames = 0usize;
-    for frame in frames {
-        let frame_total: f32 = frame
-            .bass
-            .iter()
-            .copied()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .sum();
-        if frame_total <= 1e-6 {
-            continue;
-        }
-        let best_here = frame.bass[best_pc];
-        if !best_here.is_finite() || best_here < 0.45 {
-            continue;
-        }
-        let other_max = frame
-            .bass
-            .iter()
-            .enumerate()
-            .filter(|&(pc, v)| pc != best_pc && v.is_finite() && *v > 0.0)
-            .map(|(_, &v)| v)
-            .fold(0.0f32, f32::max);
-        if best_here >= 1.6 * other_max {
-            dominant_frames += 1;
-        }
-    }
-    let nf = bass_frames as f32;
-    let root_val = if bass[root].is_finite() && bass[root] > 0.0 {
-        bass[root]
-    } else {
-        0.0
-    };
-    let accepted = if is_chord_tone {
-        dominant_frames >= 3
-            && dominant_frames * 4 >= bass_frames * 3
-            && best_val >= 0.70 * nf
-            && best_val >= 2.5 * second_val
-            && root_val <= 0.15 * nf
-    } else if is_b7_slash {
-        dominant_frames >= 3
-            && dominant_frames * 5 >= bass_frames * 4
-            && best_val >= 0.78 * nf
-            && best_val >= 3.0 * second_val
-            && root_val <= 0.12 * nf
-    } else {
-        bass_frames >= 4
-            && dominant_frames * 5 >= bass_frames * 4
-            && best_val >= 0.85 * nf
-            && best_val >= 3.5 * second_val
-            && root_val <= 0.10 * nf
-    };
-    let annotated = if accepted {
-        Chord {
-            bass: Some(PitchClass::new(best_pc as i32)),
-            ..plain
-        }
-    } else {
-        plain
-    };
-    labels.resize(labels.len() + frames.len(), annotated);
 }
 
 /// Tüm PCM bellekteyse tek çağrı.
@@ -543,5 +636,68 @@ mod tests {
         labels.clear();
         label_bass_run(c_maj, &mixed, &mut labels);
         assert!(labels.iter().all(|c| c.name() == "C"), "{labels:?}");
+    }
+
+    #[test]
+    fn sustained_bass_change_splits_while_short_blip_stays_plain() {
+        let c_maj = Chord::new(PitchClass::new(0), Quality::Maj);
+        // Sustained C -> E -> C bass under C triad splits into C -> C/E -> C.
+        let mut frames = Vec::new();
+        for _ in 0..5 {
+            frames.push(frame_with_bass(Some(0), 0.85));
+        }
+        for _ in 0..5 {
+            let mut f = frame_with_bass(Some(4), 0.70);
+            f.bass[0] = 0.12;
+            frames.push(f);
+        }
+        for _ in 0..5 {
+            frames.push(frame_with_bass(Some(0), 0.85));
+        }
+        let path = vec![0u8; frames.len()];
+        let anchors = vec![None; frames.len()];
+        let onsets = vec![0.0; frames.len()];
+        let segs = segments(&path, &frames, &anchors, &[], &onsets, 2100);
+        let names: Vec<String> = segs.iter().map(|s| s.chord.name()).collect();
+        assert_eq!(names, vec!["C", "C/E", "C"]);
+
+        // 2-frame walking-bass blip under C triad must stay plain C.
+        let mut blip = Vec::new();
+        for _ in 0..4 {
+            blip.push(frame_with_bass(Some(0), 0.90));
+        }
+        for _ in 0..2 {
+            blip.push(frame_with_bass(Some(4), 0.95));
+        }
+        for _ in 0..4 {
+            blip.push(frame_with_bass(Some(0), 0.90));
+        }
+        let mut labels = Vec::new();
+        label_bass_run(c_maj, &blip, &mut labels);
+        assert!(labels.iter().all(|c| c.name() == "C"), "{labels:?}");
+    }
+
+    #[test]
+    fn realistic_voicing_slash_chords_with_upper_bleed_are_accepted() {
+        // D/C with C3 bass and D3 root 2 semitones above (normalized share ~0.58 vs 0.23).
+        let d_maj = Chord::new(PitchClass::new(2), Quality::Maj);
+        let mut d_over_c = Vec::new();
+        for _ in 0..4 {
+            let mut f = frame_with_bass(Some(0), 0.48);
+            f.bass[2] = 0.19;
+            f.bass[6] = 0.09;
+            f.bass[9] = 0.06;
+            d_over_c.push(f);
+        }
+        let mut labels = Vec::new();
+        label_bass_run(d_maj, &d_over_c, &mut labels);
+        assert!(labels.iter().all(|c| c.name() == "D/C"), "{labels:?}");
+
+        // C/B (maj7 descending bass) is accepted when stable.
+        let c_maj = Chord::new(PitchClass::new(0), Quality::Maj);
+        let c_over_b: Vec<Frame> = (0..4).map(|_| frame_with_bass(Some(11), 0.75)).collect();
+        labels.clear();
+        label_bass_run(c_maj, &c_over_b, &mut labels);
+        assert!(labels.iter().all(|c| c.name() == "C/B"), "{labels:?}");
     }
 }
