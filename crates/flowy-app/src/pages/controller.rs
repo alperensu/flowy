@@ -1693,6 +1693,10 @@ impl PagesCtl {
             .map(|r| compose_remote(r, &hidden, self.home_show_generic))
             .unwrap_or_default();
         let shelves = home_shelves(&recent, &remote);
+        // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
+        let nothing = shelves
+            .iter()
+            .all(|s| s.title.as_str() == super::home::SHELF_SMART);
         // Şarkı kartları: rafın şarkı listesi ve dizini. Kart → ana sanatçı ("İlgilenmiyorum").
         self.card_tracks.clear();
         self.home_card_artists.clear();
@@ -1737,7 +1741,7 @@ impl PagesCtl {
         }
         let toast_failed = failed;
         let failed = failed || (self.home_raw.is_none() && self.home_failed_at.is_some());
-        if shelves.is_empty() {
+        if nothing {
             h.set_status(if failed { 2 } else { 3 });
             h.set_message(
                 if failed {
@@ -4784,6 +4788,8 @@ impl PagesCtl {
                         crate::window::set_global_hotkeys(hotkeys);
                         p.send(AppCommand::EnforceCacheLimit);
                         p.load_settings();
+                        // Akıllı listelerin kitaplıkta görünmesi ayarı da gelmiş olabilir.
+                        p.reload_library_and_sidebar();
                         toast("Ayarlar içe aktarıldı");
                     });
                 }
