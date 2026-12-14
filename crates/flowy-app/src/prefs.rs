@@ -589,6 +589,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "sanatçı kitaplık kenar çubuğu otomatik sık son dinlenen takip",
     ),
     e(
+        "show-smart-playlists",
+        0,
+        "Akıllı listeleri kitaplıkta göster",
+        "akıllı listeler kitaplık ana sayfa playlist çalma listesi",
+    ),
+    e(
         "text-scale",
         0,
         "Yazı boyutu",
@@ -1001,6 +1007,7 @@ mod tests {
         assert!(ids("OYUN MODU").contains(&"game-mode"));
         assert!(ids("indirmeleri duraklat").contains(&"game-downloads"));
         assert!(ids("oyun listesi").contains(&"game-list"));
+        assert!(ids("kitaplık").contains(&"show-smart-playlists"));
         assert!(ids("hariç").contains(&"game-exclude"));
         assert!(ids("performans").contains(&"game-mode"));
         assert_eq!(CATEGORIES[11], "Performans");

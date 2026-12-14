@@ -774,6 +774,16 @@ mod sidebar_order_tests {
             s.set_pinned(PinKind::Liked, "", true).unwrap();
             s.set_pinned(PinKind::Playlist, &c.to_string(), true)
                 .unwrap();
+            let (default_pinned, _) = load_sidebar(&s);
+            assert_eq!(default_pinned.len(), 2);
+            assert!(
+                titles(&default_pinned)
+                    .iter()
+                    .all(|title| !title.contains("favorileri")
+                        && title != "Unutulan beğeniler"
+                        && title != "Yeni keşifler")
+            );
+            s.set(crate::keys::SHOW_SMART_PLAYLISTS, &true).unwrap();
             let (pinned, lists) = load_sidebar(&s);
             // Beğenilenler ve akıllı listeler sabit üstte; sabitlenmiş liste yalnız bir kez görünür.
             assert_eq!(pinned.len(), 5);

@@ -221,6 +221,14 @@ msgstr "Sugestão de embaralhamento inteligente"
 msgid "Akıllı liste"
 msgstr "Playlist inteligente"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Akıllı listeler"
+msgstr "Playlists inteligentes"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Akıllı listeleri kitaplıkta göster"
+msgstr "Mostrar playlists inteligentes na biblioteca"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "O Flowy escolhe automaticamente AAC (cerca de 128 kbps) ou o stream de maior taxa de bits disponível."
@@ -1990,6 +1998,10 @@ msgstr "Desativado"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalı. "
 msgstr "Desativado. "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapalıyken akıllı listeler yalnız Ana sayfada görünür."
+msgstr "Quando desativado, as playlists inteligentes aparecem apenas na Página inicial."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir."

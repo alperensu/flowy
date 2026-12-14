@@ -84,7 +84,8 @@ use super::home::{
     ArtistSet, GENRES, HomeRaw, MAX_GENRE_SEARCHES, SeedArtist, ShelfVm, TOP_ARTIST_DAYS,
     TOP_ARTIST_LIMIT, compose_remote, dedup_recent, fetch_artist_pages, fetch_ids,
     hidden_after_load, history_weight, home_shelves, leave_picker, merge_seeds, needs_onboarding,
-    onboard_after_fetch, personal_feed, primary_artist, taste_artists, visible_recent,
+    onboard_after_fetch, personal_feed, picker_shelves, primary_artist, taste_artists,
+    visible_recent,
 };
 use super::library::{
     LibraryFilter, LibraryInput, PIN_META_SCOPE, PinMeta, clean_name, library_cards,
@@ -1885,7 +1886,7 @@ impl PagesCtl {
         }
         if let Some(ui) = self.ui() {
             ui.global::<HomeState>()
-                .set_shelves(shelves_model(home_shelves(&[], &[shelf])));
+                .set_shelves(shelves_model(picker_shelves(&[], &[shelf])));
         }
     }
 
@@ -2663,6 +2664,7 @@ impl PagesCtl {
                     (p.id, super::mosaic_art_url(&head, super::CARD_ART_PX))
                 })
                 .collect();
+            let show_smart_playlists = st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false);
             let folder_name =
                 folder.and_then(|f| folders.iter().find(|x| x.id == f).map(|x| x.name.clone()));
             post_pages(move |p| {
@@ -2679,6 +2681,7 @@ impl PagesCtl {
                     filter,
                     sort,
                     folder,
+                    show_smart_playlists,
                     covers: &covers,
                 });
                 let l = ui.global::<LibraryState>();
@@ -5842,6 +5845,15 @@ fn wire(ui: &AppWindow) {
             }
             p.persist(keys::SIDEBAR_ARTISTS, on);
             // Kaydedilmesi ve kenar çubuğunun yeniden okunması aynı Store sırasındadır.
+            p.reload_library_and_sidebar();
+        })
+    });
+    st.on_set_show_smart_playlists(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_show_smart_playlists(on);
+            }
+            p.persist(keys::SHOW_SMART_PLAYLISTS, on);
             p.reload_library_and_sidebar();
         })
     });

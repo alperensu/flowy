@@ -38,6 +38,7 @@ pub const MAX_GENRE_SEARCHES: usize = 4;
 pub const MAX_SEED_ARTISTS: usize = 30;
 
 pub const SHELF_RECENT: &str = mark("Son çalınanlar");
+pub const SHELF_SMART: &str = mark("Akıllı listeler");
 pub const SHELF_NEW: &str = mark("Yeni çıkanlar");
 /// "Yeni çıkanlar" rafı, kişisel öğe azsa diğer yeni çıkanlarla bu sayıya tamamlanır.
 pub const NEW_RELEASES_MIN: usize = 8;
@@ -69,11 +70,30 @@ pub struct ShelfVm {
 
 /// Yerel "Son çalınanlar" rafı (geçmiş varsa) + sağlayıcı rafları. Boş raflar atlanır.
 pub fn home_shelves(recent: &[Track], remote: &[HomeShelf]) -> Vec<ShelfVm> {
+    home_shelves_with_smart(recent, remote, true)
+}
+
+/// Rafları ilk açılış seçicisi için kurar; seçici görünürken akıllı rafı göstermez.
+pub fn picker_shelves(recent: &[Track], remote: &[HomeShelf]) -> Vec<ShelfVm> {
+    home_shelves_with_smart(recent, remote, false)
+}
+
+fn home_shelves_with_smart(
+    recent: &[Track],
+    remote: &[HomeShelf],
+    show_smart: bool,
+) -> Vec<ShelfVm> {
     let mut out = Vec::new();
     if !recent.is_empty() {
         out.push(ShelfVm {
             title: SHELF_RECENT.into(),
             items: recent.iter().take(SHELF_LIMIT).map(track_card).collect(),
+        });
+    }
+    if show_smart {
+        out.push(ShelfVm {
+            title: SHELF_SMART.into(),
+            items: super::library::smart_playlist_cards(),
         });
     }
     for s in remote {

@@ -123,6 +123,7 @@ pub struct UiPrefs {
     pub volume_step: u32,
     pub restore_queue: bool,
     pub smart_shuffle: bool,
+    pub show_smart_playlists: bool,
     pub chords_panel: bool,
     pub chords_instrument: i32,
 }
@@ -170,6 +171,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         )),
         restore_queue: st.get(keys::RESTORE_QUEUE).unwrap_or(true),
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
+        show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
     }
@@ -215,6 +217,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_volume_step(volume_step_index(p.volume_step));
     s.set_restore_queue(p.restore_queue);
     s.set_smart_shuffle(p.smart_shuffle);
+    s.set_show_smart_playlists(p.show_smart_playlists);
     s.set_chords_panel(p.chords_panel);
     s.set_chords_instrument(p.chords_instrument);
     let n = ui.global::<crate::NowState>();

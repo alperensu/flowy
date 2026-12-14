@@ -73,6 +73,8 @@ pub mod keys {
     pub const COVER_ROUND: &str = "appearance.cover_round";
     /// `bool`, varsayılan açık: son ve sık dinlenen sanatçılar kenar çubuğunda görünür.
     pub const SIDEBAR_ARTISTS: &str = crate::pages::sidebar_artists::SHOW_KEY;
+    /// `bool`, varsayılan kapalı: akıllı listeler kitaplıkta görünür.
+    pub const SHOW_SMART_PLAYLISTS: &str = "library.show_smart_playlists";
     /// `"flowy" | "windows"`, varsayılan Flowy üst barı; yeniden başlatınca uygulanır.
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
@@ -123,6 +125,7 @@ pub mod keys {
         COMPACT,
         COVER_ROUND,
         SIDEBAR_ARTISTS,
+        SHOW_SMART_PLAYLISTS,
         TITLEBAR,
         PRELOAD,
         RESTORE_QUEUE,

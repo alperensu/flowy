@@ -217,6 +217,14 @@ msgstr "スマートシャッフルのおすすめ"
 msgid "Akıllı liste"
 msgstr "スマートプレイリスト"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Akıllı listeler"
+msgstr "スマートプレイリスト"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Akıllı listeleri kitaplıkta göster"
+msgstr "スマートプレイリストをライブラリに表示"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "ストリームは自動選択されます。AAC（約128 kbps）を優先し、ない場合は最高ビットレートを使用します。"
@@ -1983,6 +1991,10 @@ msgstr "オフ"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalı. "
 msgstr "オフ。 "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapalıyken akıllı listeler yalnız Ana sayfada görünür."
+msgstr "オフの場合、スマートプレイリストはホームにのみ表示されます。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir."

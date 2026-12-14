@@ -959,6 +959,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-sidebar-artists(v); }
                         }
                     }
+                    if SettingsState.shown("show-smart-playlists", 0): Row {
+                        sid: "show-smart-playlists";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Akıllı listeleri kitaplıkta göster");
+                        hint: @tr("Kapalıyken akıllı listeler yalnız Ana sayfada görünür.");
+                        Toggle {
+                            label: @tr("Akıllı listeleri kitaplıkta göster");
+                            on: SettingsState.show-smart-playlists;
+                            toggled(v) => { SettingsState.set-show-smart-playlists(v); }
+                        }
+                    }
                     if SettingsState.shown("text-scale", 0): Row {
                         sid: "text-scale";
                         eyebrow: root.eyebrow(0);

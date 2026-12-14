@@ -75,6 +75,8 @@ pub struct LibraryInput<'a> {
     pub sort: LibrarySort,
     /// Açık klasör (yalnız o klasörün listeleri).
     pub folder: Option<i64>,
+    /// Akıllı listeler kitaplıkta gösterilsin mi.
+    pub show_smart_playlists: bool,
     /// Yerel liste kapakları (mozaik adresi, `pages::mosaic_art_url`); yoksa simge.
     pub covers: &'a HashMap<i64, String>,
 }
@@ -128,6 +130,10 @@ fn smart_card(playlist: SmartPlaylist) -> CardItem {
         false,
         String::new(),
     )
+}
+
+pub fn smart_playlist_cards() -> Vec<CardItem> {
+    SmartPlaylist::ALL.into_iter().map(smart_card).collect()
 }
 
 pub fn local_card(p: &LocalPlaylist, pinned: bool, cover: &str) -> CardItem {
@@ -260,7 +266,9 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
-        v.extend(SmartPlaylist::ALL.into_iter().map(smart_card));
+        if inp.show_smart_playlists {
+            v.extend(smart_playlist_cards());
+        }
         let mut folders: Vec<CardItem> = inp
             .folders
             .iter()

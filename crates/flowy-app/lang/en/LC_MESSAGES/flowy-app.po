@@ -221,6 +221,14 @@ msgstr "Smart shuffle suggestion"
 msgid "Akıllı liste"
 msgstr "Smart playlist"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Akıllı listeler"
+msgstr "Smart playlists"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Akıllı listeleri kitaplıkta göster"
+msgstr "Show smart playlists in Library"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr "Flowy automatically prefers AAC (around 128 kbps) or uses the highest-bitrate stream available."
@@ -1990,6 +1998,10 @@ msgstr "Off"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalı. "
 msgstr "Off. "
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapalıyken akıllı listeler yalnız Ana sayfada görünür."
+msgstr "When off, smart playlists appear only on Home."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalıyken bölge listelerinden yalnız sevdiğin ve benzer sanatçılar gösterilir; \"Yeni çıkanlar\" önce senin sanatçılarını, sonra benzerlerini sıralar ve gerekirse diğer yeni çıkanlarla 8 öğeye tamamlanır. Açıkken bu raflar süzülmeden, kişisel rafların ardından gelir."

@@ -1,6 +1,7 @@
 use flowy_app::Page;
+use flowy_app::pages::SmartPlaylist;
 use flowy_app::pages::detail::{album_vm, total_duration};
-use flowy_app::pages::home::{dedup_recent, home_shelves};
+use flowy_app::pages::home::{dedup_recent, home_shelves, picker_shelves};
 use flowy_app::pages::library::{
     LibraryFilter, LibraryInput, PinMeta, clean_name, library_cards, pin_meta_key, sort_key,
 };
@@ -518,10 +519,30 @@ fn home_shelves_skip_empty_and_add_recent() {
     let recent = dedup_recent(vec![track("a", "x"), track("a", "x"), track("b", "y")]);
     assert_eq!(recent.len(), 2);
     let s = home_shelves(&recent, &remote);
-    assert_eq!(s.len(), 3);
+    assert_eq!(s.len(), 4);
     assert_eq!(s[0].title, "Son çalınanlar");
-    assert_eq!(s[2].items[0].subtitle, "12 şarkı");
-    assert!(home_shelves(&[], &[]).is_empty());
+    assert_eq!(s[1].title, "Akıllı listeler");
+    assert_eq!(
+        s[1].items
+            .iter()
+            .map(|c| c.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["smart", "smart", "smart"]
+    );
+    assert_eq!(
+        s[1].items
+            .iter()
+            .map(|c| c.id.to_string())
+            .collect::<Vec<_>>(),
+        SmartPlaylist::ALL.map(|playlist| playlist.route_id().to_string())
+    );
+    assert_eq!(s[3].items[0].subtitle, "12 şarkı");
+    assert_eq!(picker_shelves(&[], &[]).len(), 0);
+    assert!(
+        picker_shelves(&[], &remote)
+            .iter()
+            .all(|shelf| shelf.title != "Akıllı listeler")
+    );
 }
 
 #[test]
@@ -579,7 +600,7 @@ fn library_filters() {
         },
     );
     let covers = HashMap::new();
-    let input = |filter, folder| LibraryInput {
+    let input = |filter, folder, show_smart_playlists| LibraryInput {
         liked: &liked,
         playlists: &playlists,
         folders: &folders,
@@ -588,24 +609,29 @@ fn library_filters() {
         filter,
         sort: LibrarySort::Recent,
         folder,
+        show_smart_playlists,
         covers: &covers,
     };
-    let lists = library_cards(&input(LibraryFilter::Lists, None));
+    let lists = library_cards(&input(LibraryFilter::Lists, None, false));
     let kinds: Vec<_> = lists.iter().map(|c| c.kind.to_string()).collect();
-    // Akıllı listeler beğenilenlerin hemen ardından gelir.
+    assert_eq!(kinds, ["liked", "folder", "local"]);
+    assert_eq!(lists[0].subtitle, "2 şarkı");
+    let enabled = library_cards(&input(LibraryFilter::Lists, None, true));
+    let enabled_kinds: Vec<_> = enabled.iter().map(|c| c.kind.to_string()).collect();
     assert_eq!(
-        kinds,
+        enabled_kinds,
         ["liked", "smart", "smart", "smart", "folder", "local"]
     );
-    assert_eq!(lists[0].subtitle, "2 şarkı");
-    let artists = library_cards(&input(LibraryFilter::Artists, None));
+    let all = library_cards(&input(LibraryFilter::All, None, false));
+    assert!(all.iter().all(|c| c.kind != "smart"));
+    let artists = library_cards(&input(LibraryFilter::Artists, None, false));
     assert_eq!(artists[0].title, "Barış Manço");
     assert_eq!(artists[1].title, "Sezen Aksu");
     assert_eq!(artists.len(), 2);
-    let albums = library_cards(&input(LibraryFilter::Albums, None));
+    let albums = library_cards(&input(LibraryFilter::Albums, None, false));
     assert_eq!(albums.len(), 1);
     assert_eq!(albums[0].title, "Gülümse");
-    let in_folder = library_cards(&input(LibraryFilter::All, Some(7)));
+    let in_folder = library_cards(&input(LibraryFilter::All, Some(7), true));
     assert_eq!(in_folder.len(), 1);
     assert_eq!(in_folder[0].title, "İş");
     assert!(sort_key("Işık") < sort_key("iz"));

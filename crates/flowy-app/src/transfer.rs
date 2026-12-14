@@ -93,6 +93,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::TEXT_SCALE, Rule::OneOfInt(&[90, 100, 110, 120])),
     (keys::COMPACT, Rule::Bool),
     (keys::COVER_ROUND, Rule::Int(0, 2)),
+    (keys::SHOW_SMART_PLAYLISTS, Rule::Bool),
     (keys::TITLEBAR, Rule::OneOf(&["flowy", "windows"])),
     (keys::PRELOAD, Rule::Preload),
     (keys::RESTORE_QUEUE, Rule::Bool),

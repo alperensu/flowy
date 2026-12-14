@@ -219,6 +219,14 @@ msgstr ""
 msgid "Akıllı liste"
 msgstr ""
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Akıllı listeler"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Akıllı listeleri kitaplıkta göster"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akış otomatik seçilir: öncelik AAC (yaklaşık 128 kb/sn), yoksa en yüksek bit hızlı akış."
 msgstr ""
@@ -1987,6 +1995,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kapalı. "
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kapalıyken akıllı listeler yalnız Ana sayfada görünür."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint

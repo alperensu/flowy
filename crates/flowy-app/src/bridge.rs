@@ -1498,10 +1498,15 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         pinned: true,
         ..Default::default()
     };
+    let show_smart_playlists = store
+        .get(crate::keys::SHOW_SMART_PLAYLISTS)
+        .unwrap_or(false);
     let mut pinned: Vec<SidebarEntry> = std::iter::once(liked)
         .chain(
-            crate::pages::SmartPlaylist::ALL
+            show_smart_playlists
+                .then_some(crate::pages::SmartPlaylist::ALL)
                 .into_iter()
+                .flatten()
                 .map(|playlist| SidebarEntry {
                     kind: "smart".into(),
                     id: playlist.route_id().into(),

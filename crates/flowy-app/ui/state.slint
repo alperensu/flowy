@@ -737,6 +737,8 @@ export global SettingsState {
     in-out property <bool> smart-shuffle: true;
     // Kenar çubuğunda son ve sık dinlenen sanatçılar.
     in-out property <bool> sidebar-artists: true;
+    // Akıllı listeler kitaplıkta gösterilsin mi.
+    in-out property <bool> show-smart-playlists: false;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -775,6 +777,7 @@ export global SettingsState {
     callback set-restore-queue(bool);
     callback set-smart-shuffle(bool);
     callback set-sidebar-artists(bool);
+    callback set-show-smart-playlists(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);
