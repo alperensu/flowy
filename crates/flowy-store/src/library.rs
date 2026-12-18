@@ -3,6 +3,7 @@ use flowy_plugin_api::Track;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
+use crate::list_tools::{SnapshotReason, auto_snapshot_in};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaylistEntry {
@@ -14,7 +15,10 @@ fn playlist_next_position_key(id: i64) -> String {
     format!("playlist.next_position.{id}")
 }
 
-fn preserve_next_position(tx: &rusqlite::Transaction<'_>, id: i64) -> rusqlite::Result<()> {
+pub(crate) fn preserve_next_position(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO settings (key, value)
          SELECT ?1, CAST(COALESCE(MAX(position) + 1, 0) AS TEXT)
@@ -222,10 +226,11 @@ impl Store {
             params![id.to_string()],
         )?;
         tx.execute(
-            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            "DELETE FROM settings WHERE key IN (?1, ?2, ?3)",
             params![
                 playlist_next_position_key(id),
-                format!("playlist.sort.{id}")
+                format!("playlist.sort.{id}"),
+                crate::list_tools::resume_key_of(id)
             ],
         )?;
         tx.execute(
@@ -277,6 +282,7 @@ impl Store {
         if wanted != current {
             bail!("liste sıralamadan önce değişti: {id}");
         }
+        auto_snapshot_in(&tx, id, now, None)?;
         // Two passes so no intermediate state collides with the (playlist, position) key:
         // first every row moves to a negative slot, then each takes its final position.
         tx.execute(
@@ -303,6 +309,7 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        auto_snapshot_in(&tx, id, now, None)?;
         preserve_next_position(&tx, id)?;
         let gone: Option<(String, String)> = tx
             .query_row(
@@ -361,11 +368,24 @@ impl Store {
     }
 
     /// Positions are stable insertion keys. Removal and undo each commit as one transaction.
+    /// Removing several tracks first saves a snapshot (list history).
     pub fn remove_playlist_entries(
         &self,
         id: i64,
         positions: &[i64],
         expected_positions: Option<&[i64]>,
+    ) -> anyhow::Result<Vec<PlaylistEntry>> {
+        self.remove_entries_as(id, positions, expected_positions, None)
+    }
+
+    /// [`Store::remove_playlist_entries`] with the snapshot reason fixed by the caller
+    /// (`None`: several tracks save a snapshot, one track the once-a-day one).
+    pub(crate) fn remove_entries_as(
+        &self,
+        id: i64,
+        positions: &[i64],
+        expected_positions: Option<&[i64]>,
+        reason: Option<SnapshotReason>,
     ) -> anyhow::Result<Vec<PlaylistEntry>> {
         let now = self.now();
         let mut conn = self.conn();
@@ -381,6 +401,8 @@ impl Store {
                 bail!("liste onaydan önce değişti: {id}");
             }
         }
+        let bulk = reason.or((positions.len() > 1).then_some(SnapshotReason::MultiRemove));
+        auto_snapshot_in(&tx, id, now, bulk)?;
         preserve_next_position(&tx, id)?;
         let mut removed = Vec::with_capacity(positions.len());
         {
@@ -739,6 +761,14 @@ pub(crate) fn add_to_playlist_in(
     if exists.is_none() {
         bail!("liste bulunamadı: {id}");
     }
+    // List history: several tracks at once (import, sync, drag and drop) always save a
+    // snapshot first, a single one only the first edit of the day.
+    auto_snapshot_in(
+        tx,
+        id,
+        now,
+        (tracks.len() > 1).then_some(SnapshotReason::BulkAdd),
+    )?;
     let min_start: i64 = tx.query_row(
         "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
         params![id],
@@ -780,7 +810,7 @@ pub(crate) fn add_to_playlist_in(
 /// Remembers tracks the user took out of `playlist_id` when it is a local copy of an
 /// imported YouTube playlist, so the next transfer does not add them again. A track that
 /// is still in the list (a duplicate) is not recorded.
-fn record_yt_removed(
+pub(crate) fn record_yt_removed(
     tx: &rusqlite::Transaction<'_>,
     playlist_id: i64,
     keys: &[(String, String)],

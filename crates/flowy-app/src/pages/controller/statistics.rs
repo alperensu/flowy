@@ -74,6 +74,7 @@ pub(super) fn install(ui: &AppWindow) {
         })
     });
     state.on_open_story(|| with_pages(|p| p.load_year_story()));
+    state.on_create_history_list(|| with_pages(|p| p.open_history_range_dialog()));
     let weak = ui.as_weak();
     state.on_save_story(move |x, y, w, h| {
         if let Some(ui) = weak.upgrade() {

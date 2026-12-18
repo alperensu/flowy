@@ -122,6 +122,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::GLOBAL_HOTKEYS, Rule::Bool),
     (crate::pages::sidebar_artists::SHOW_KEY, Rule::Bool),
     (keys::SMART_SHUFFLE, Rule::Bool),
+    (keys::PLAYLIST_RESUME, Rule::Bool),
     (keys::CRASH_REPORTS, Rule::Bool),
     (
         flowy_store::CACHE_MAX_BYTES_KEY,

@@ -26,6 +26,7 @@ export global StatisticsState {
     in-out property <int> slide: -1;
     in-out property <bool> paused;
     callback range-selected(int);
+    callback create-history-list();
     callback tab-selected(bool);
     callback more-history();
     callback play-history(string);
@@ -284,6 +285,10 @@ export component StatisticsPage inherits Rectangle {
                 font-size: Theme.fs-28;
                 font-weight: 700;
                 horizontal-stretch: 1;
+            }
+            PillButton {
+                text: @tr("Geçmişten liste oluştur");
+                clicked => { StatisticsState.create-history-list(); }
             }
             PillButton {
                 text: @tr("Yılın özeti (Wrapped)");

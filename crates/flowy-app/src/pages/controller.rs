@@ -8,6 +8,7 @@
 mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
+mod list_tools_ctl;
 mod menu_ctl;
 mod statistics;
 
@@ -94,7 +95,7 @@ use super::library::{
 use super::lyrics::{
     MAX_OFFSET_MS, adjusted_active_line, lyric_seek_position, offset_label, step_offset,
 };
-use super::playlist::{PlaylistSort, SortField, duplicate_positions, sort_setting, sorted_entries};
+use super::playlist::{PlaylistSort, SortField, sort_setting, sorted_entries};
 use super::search::{DEBOUNCE, debounce_key, search_tabs};
 use super::settings::{
     CROSSFADE_KEY, NORMALIZE_KEY, apply_motion, apply_ui_prefs, backdrop_value, clear_dir,
@@ -176,11 +177,8 @@ enum DialogCtx {
     NewFolderFor(i64),
     Rename(i64),
     Delete(i64),
-    RemoveDuplicates {
-        id: i64,
-        found: Vec<i64>,
-        snapshot: Vec<i64>,
-    },
+    /// Liste araçlarının seçim kutuları (`list_tools_ctl.rs`).
+    Tool(list_tools_ctl::ToolDialog),
     ClearStats,
     ClearAudioCache,
     ResetSettings,
@@ -364,6 +362,8 @@ pub struct PagesCtl {
     /// Açık detay sayfasının adı ve kapağı: "çalınan kaynak" kaydı (kenar çubuğu) için.
     detail_meta: Option<PinMeta>,
     local_view: Option<LocalPlaylistView>,
+    /// "Kaldığın yerden devam et" çipinin şarkısı (`list_tools_ctl.rs`).
+    resume_track: Option<Track>,
     playlist_selection: Selection,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
     detail_waiting: bool,
@@ -878,6 +878,7 @@ impl PagesCtl {
             detail_pin: None,
             detail_meta: None,
             local_view: None,
+            resume_track: None,
             playlist_selection: Selection::default(),
             detail_waiting: false,
             detail_net_down: false,
@@ -2883,6 +2884,7 @@ impl PagesCtl {
         d.set_local(false);
         d.set_selectable(false);
         d.set_reorderable(false);
+        self.hide_resume_chip();
         self.local_view = None;
         self.clear_playlist_selection();
         d.set_can_pin(false);
@@ -2962,6 +2964,7 @@ impl PagesCtl {
                                     positions: Vec::new(),
                                 });
                                 p.show_local_playlist();
+                                p.load_resume_chip(n);
                             }
                             (Some(_), Ok(_)) => {}
                             (None, _) => p.detail_failed(seq, "Bu liste artık yok."),
@@ -3678,32 +3681,9 @@ impl PagesCtl {
     }
 
     fn find_playlist_duplicates(&mut self) {
-        let (Some(id), Some(view)) = (self.local_playlist_id(), &self.local_view) else {
-            return;
-        };
-        let found = duplicate_positions(&view.entries);
-        if found.is_empty() {
-            toast(t("Yinelenen şarkı bulunamadı"));
-            return;
+        if let Some(id) = self.local_playlist_id() {
+            self.open_duplicates_dialog(id);
         }
-        let body = tn(
-            "{n} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk eklenen kopyası kalacak.",
-            found.len(),
-        );
-        let snapshot = view.entries.iter().map(|e| e.position).collect();
-        self.open_dialog(
-            DialogCtx::RemoveDuplicates {
-                id,
-                found,
-                snapshot,
-            },
-            t("Yinelenen şarkılar"),
-            &body,
-            false,
-            "",
-            t("Yinelenenleri kaldır"),
-            true,
-        );
     }
 
     fn remove_playlist_rows(&self, id: i64, positions: Vec<i64>, snapshot: Option<Vec<i64>>) {
@@ -4033,6 +4013,8 @@ impl PagesCtl {
         d.set_check_label(SharedString::new());
         d.set_checked(false);
         d.set_link_label(SharedString::new());
+        d.set_rows(vec_model(Vec::new()));
+        d.set_rows_single(false);
         d.set_open(true);
         self.dialog = Some(ctx);
     }
@@ -4335,7 +4317,9 @@ impl PagesCtl {
     fn dialog_close(&mut self) {
         self.dialog = None;
         if let Some(ui) = self.ui() {
-            ui.global::<DialogState>().set_open(false);
+            let d = ui.global::<DialogState>();
+            d.set_open(false);
+            d.set_rows(vec_model(Vec::new()));
         }
     }
 
@@ -4344,13 +4328,8 @@ impl PagesCtl {
             return;
         };
         match ctx {
-            DialogCtx::RemoveDuplicates {
-                id,
-                found,
-                snapshot,
-            } => {
-                self.dialog_close();
-                self.remove_playlist_rows(id, found, Some(snapshot));
+            DialogCtx::Tool(tool) => {
+                self.tool_dialog_confirm(tool);
                 return;
             }
             DialogCtx::ClearAudioCache => {
@@ -4430,7 +4409,7 @@ impl PagesCtl {
                 | DialogCtx::DeleteDownloads
                 | DialogCtx::CrashReport(_)
                 | DialogCtx::BigAdd { .. }
-                | DialogCtx::RemoveDuplicates { .. } => Ok(()),
+                | DialogCtx::Tool(_) => Ok(()),
             };
             match res {
                 Ok(()) => post_pages(move |p| {
@@ -4789,6 +4768,9 @@ impl PagesCtl {
                 if key != self.now_key {
                     self.now_key = key;
                     self.now_track = np.track.clone();
+                    if let Some(track) = &np.track {
+                        self.remember_resume_point(track, np.source.as_ref());
+                    }
                     self.start_now_stats(np.track.as_ref());
                     self.load_lyric_offset();
                     if np.track.is_some() {
@@ -5605,6 +5587,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     d.on_toggle_pin(|| with_pages(|p| p.toggle_pin()));
+    d.on_resume(|| with_pages(|p| p.resume_playlist()));
     d.on_retry(|| {
         with_pages(|p| {
             if !p.retry_core() {
@@ -5676,6 +5659,7 @@ fn wire(ui: &AppWindow) {
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
     dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
     dl.on_link(|| with_pages(|p| p.dialog_link()));
+    dl.on_toggle_row(|i| with_pages(|p| p.dialog_toggle_row(i)));
     let fb = ui.global::<FeedbackState>();
     fb.on_request(|| with_pages(|p| p.open_feedback(false)));
     fb.on_set_rating(|n| {
@@ -6045,6 +6029,18 @@ fn wire(ui: &AppWindow) {
             }
             p.persist(keys::SHOW_SMART_PLAYLISTS, on);
             p.reload_library_and_sidebar();
+        })
+    });
+    st.on_set_playlist_resume(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_playlist_resume(on);
+            }
+            p.persist(keys::PLAYLIST_RESUME, on);
+            match p.local_playlist_id() {
+                Some(n) if on => p.load_resume_chip(n),
+                _ => p.hide_resume_chip(),
+            }
         })
     });
     st.on_set_smart_shuffle(|on| {

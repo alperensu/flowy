@@ -54,6 +54,11 @@ const CARD_REMOVE_AUTO: i32 = 119;
 const CARD_SHARE: i32 = 120;
 const CARD_COPY_LINK: i32 = 121;
 const CARD_OPEN_WEB: i32 = 122;
+/// Liste araçları (`list_tools_ctl.rs`): yerel liste menüsünde.
+const CARD_DUPLICATES: i32 = 123;
+const CARD_HISTORY: i32 = 124;
+const CARD_SET_OP: i32 = 125;
+const CARD_FROM_HISTORY: i32 = 126;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -294,6 +299,12 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             b.push(it(delete, CARD_DELETE, "trash-2", 1).key("Del").danger());
             b.push(it(t("Çalma listesi oluştur"), CARD_NEW_LIST, "plus", 2));
             b.push(it(t("Yeni klasör"), CARD_NEW_FOLDER, "folder-plus", 2));
+            b.push(it(
+                t("Geçmişten liste oluştur"),
+                CARD_FROM_HISTORY,
+                "clock-3",
+                2,
+            ));
             b.push_sub(it(t("Klasöre taşı"), CARD_MOVE, "folder", 3), move_sub(f));
             if !f.empty {
                 b.push_sub(
@@ -307,14 +318,22 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                     add_to_sub(f),
                 );
             }
+            // Liste araçları: yalnız istenince açılır.
+            if !f.empty {
+                b.push(it(t("Tekrarları bul"), CARD_DUPLICATES, "search", 4));
+            }
+            b.push(it(t("Liste geçmişi"), CARD_HISTORY, "history", 4));
+            if !f.empty {
+                b.push(it(t("Listelerle işlem"), CARD_SET_OP, "library-big", 4));
+            }
             b.push(pin_entry(
                 f.pinned,
                 t("Sabitle"),
                 t("Sabitlemeyi kaldır"),
-                4,
+                5,
             ));
             b.push_sub(
-                it(t("Paylaş"), CARD_SHARE, "share-2", 5).key("S"),
+                it(t("Paylaş"), CARD_SHARE, "share-2", 6).key("S"),
                 share_sub(f),
             );
         }
@@ -669,6 +688,22 @@ impl PagesCtl {
             }
             CARD_DL_RESUME => self.resolve_card(card, Add::DlResume),
             CARD_NEW_LIST => self.new_playlist_dialog(Vec::new()),
+            CARD_DUPLICATES => {
+                if let Some(n) = local_id {
+                    self.open_duplicates_dialog(n);
+                }
+            }
+            CARD_HISTORY => {
+                if let Some(n) = local_id {
+                    self.open_history_dialog(n);
+                }
+            }
+            CARD_SET_OP => {
+                if let Some(n) = local_id {
+                    self.open_set_dialog(n, card.title.to_string());
+                }
+            }
+            CARD_FROM_HISTORY => self.open_history_range_dialog(),
             CARD_NEW_FOLDER => self.open_dialog(
                 DialogCtx::NewFolder,
                 t("Yeni klasör"),
@@ -1135,8 +1170,12 @@ mod tests {
                 "Sil",
                 "Çalma listesi oluştur",
                 "Yeni klasör",
+                "Geçmişten liste oluştur",
                 "Klasöre taşı",
                 "Başka bir çalma listesine ekle",
+                "Tekrarları bul",
+                "Liste geçmişi",
+                "Listelerle işlem",
                 "Sabitle",
             ]
         );
@@ -1195,6 +1234,11 @@ mod tests {
             assert!(!l.contains(&gone.to_string()), "{gone}");
         }
         assert!(l.contains(&"Kitaplıktan kaldır".to_string()));
+        // Boş listede tekrar ve liste işlemi anlamsız; geçmiş (geri yükleme) kalır.
+        for gone in ["Tekrarları bul", "Listelerle işlem"] {
+            assert!(!l.contains(&gone.to_string()), "{gone}");
+        }
+        assert!(l.contains(&"Liste geçmişi".to_string()));
         let pin = m.entries.iter().find(|e| e.action == CARD_PIN).unwrap();
         assert_eq!(pin.label.as_str(), "Sabitlemeyi kaldır");
         assert_eq!(pin.icon.as_str(), "pin-fill");
@@ -1207,6 +1251,33 @@ mod tests {
             sub_labels(&m, CARD_SHARE),
             ["Bağlantıyı kopyala", "YouTube Music'te aç"]
         );
+    }
+
+    #[test]
+    fn list_tools_are_local_playlist_entries_with_their_own_actions() {
+        let m = card_menu_model(&base("local"));
+        assert_consistent(&m);
+        for (label, action) in [
+            ("Tekrarları bul", CARD_DUPLICATES),
+            ("Liste geçmişi", CARD_HISTORY),
+            ("Listelerle işlem", CARD_SET_OP),
+            ("Geçmişten liste oluştur", CARD_FROM_HISTORY),
+        ] {
+            let e = m.entries.iter().find(|e| e.label.as_str() == label);
+            assert_eq!(e.map(|e| e.action), Some(action), "{label}");
+        }
+        // Beğenilenler, albüm ve sanatçı menülerinde liste araçları yok.
+        for kind in ["liked", "album", "artist"] {
+            let l = labels(&card_menu_model(&base(kind)));
+            for tool in [
+                "Tekrarları bul",
+                "Liste geçmişi",
+                "Listelerle işlem",
+                "Geçmişten liste oluştur",
+            ] {
+                assert!(!l.contains(&tool.to_string()), "{kind}: {tool}");
+            }
+        }
     }
 
     #[test]

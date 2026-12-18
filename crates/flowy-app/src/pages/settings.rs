@@ -123,6 +123,7 @@ pub struct UiPrefs {
     pub volume_step: u32,
     pub restore_queue: bool,
     pub smart_shuffle: bool,
+    pub playlist_resume: bool,
     pub show_smart_playlists: bool,
     pub spotify_listeners: bool,
     pub chords_panel: bool,
@@ -172,6 +173,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         )),
         restore_queue: st.get(keys::RESTORE_QUEUE).unwrap_or(true),
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
+        playlist_resume: st.get(keys::PLAYLIST_RESUME).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
         spotify_listeners: st.get(keys::SPOTIFY_LISTENERS).unwrap_or(true),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
@@ -219,6 +221,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_volume_step(volume_step_index(p.volume_step));
     s.set_restore_queue(p.restore_queue);
     s.set_smart_shuffle(p.smart_shuffle);
+    s.set_playlist_resume(p.playlist_resume);
     s.set_show_smart_playlists(p.show_smart_playlists);
     s.set_spotify_listeners(p.spotify_listeners);
     s.set_chords_panel(p.chords_panel);

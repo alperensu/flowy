@@ -8,6 +8,7 @@ mod history;
 mod home;
 mod images;
 mod library;
+mod list_tools;
 mod listening;
 mod schema;
 mod scrobble_queue;
@@ -28,8 +29,15 @@ pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };
 pub use images::ImageCache;
+
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_PLAYED_SOURCES, PinKind, PlayedSource, PlaylistEntry,
+};
+pub use list_tools::{
+    DUPLICATE_DURATION_TOLERANCE_MS, DuplicateGroup, DuplicateScan, HISTORY_PLAYLIST_MAX,
+    HistoryRange, RESUME_MIN_TRACKS, ResumePoint, SNAPSHOT_EDIT_INTERVAL_SECS, SNAPSHOTS_MAX_BYTES,
+    SNAPSHOTS_PER_PLAYLIST, SNAPSHOTS_TOTAL, SetOp, SnapshotInfo, SnapshotReason,
+    find_duplicate_groups, set_operation,
 };
 pub use listening::{
     COUNTED_LISTEN_MS, COUNTER_ASKED_KEY, COUNTER_ENABLED_KEY, EndedReason, ImportStats,

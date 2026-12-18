@@ -1404,6 +1404,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-smart-shuffle(v); }
                         }
                     }
+                    if SettingsState.shown("playlist-resume", 2): Row {
+                        sid: "playlist-resume";
+                        eyebrow: root.eyebrow(2);
+                        label: @tr("Listede kaldığın yeri hatırla");
+                        hint: @tr("30 şarkıdan uzun çalma listelerinde en son çalan şarkı hatırlanır; liste sayfasında “Kaldığın yerden devam et” düğmesi çıkar. Kapalıyken yer tutulmaz.");
+                        Toggle {
+                            label: @tr("Listede kaldığın yeri hatırla");
+                            on: SettingsState.playlist-resume;
+                            toggled(v) => { SettingsState.set-playlist-resume(v); }
+                        }
+                    }
                     if SettingsState.shown("preload", 2): Row {
                         sid: "preload";
                         eyebrow: root.eyebrow(2);

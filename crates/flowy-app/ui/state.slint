@@ -485,6 +485,9 @@ export global DetailState {
     callback delete-selection();
     callback change-sort(int, bool);
     callback find-duplicates();
+    // Uzun yerel liste: "Kaldığın yerden devam et: <şarkı>" çipinin metni (boşsa çip yok).
+    in-out property <string> resume-label;
+    callback resume();
 }
 
 export global NowState {
@@ -578,6 +581,15 @@ export global MenuState {
     callback key(string) -> bool;
 }
 
+// İletişim kutusundaki seçim satırı (Tekrarları bul, Liste geçmişi, Listelerle işlem...).
+// `header`: seçilemeyen grup başlığı. `detail`: ikinci, soluk satır.
+export struct DialogRow {
+    label: string,
+    detail: string,
+    checked: bool,
+    header: bool,
+}
+
 export global DialogState {
     in-out property <bool> open;
     in-out property <string> title;
@@ -592,9 +604,14 @@ export global DialogState {
     in-out property <string> check-label;
     in-out property <bool> checked;
     in-out property <string> link-label;
+    // İsteğe bağlı seçim listesi (boşsa yok). `rows-single`: tek seçim (yuvarlak işaret),
+    // değilse her satır ayrı işaretlenir (kutu). Satıra basmak `toggle-row` çağırır.
+    in-out property <[DialogRow]> rows;
+    in-out property <bool> rows-single;
     callback confirm(string);
     callback cancel();
     callback link();
+    callback toggle-row(int);
 }
 
 // Geri bildirim metni sınır sonucu: `changed` doğruysa Slint metni `text` ile değiştirir ve
@@ -783,6 +800,9 @@ export global SettingsState {
     callback set-cover-round(int);
     callback set-restore-queue(bool);
     callback set-smart-shuffle(bool);
+    // Uzun listelerde "Kaldığın yerden devam et" çipi (varsayılan açık).
+    in-out property <bool> playlist-resume: true;
+    callback set-playlist-resume(bool);
     callback set-sidebar-artists(bool);
     callback set-show-smart-playlists(bool);
     callback set-spotify-listeners(bool);
