@@ -1,6 +1,23 @@
 import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 
+// Dalga çubukları: 2 px genişlik, 2 px boşluk; en az 3 px, en çok kutu yüksekliği kadar.
+component WaveBars inherits Rectangle {
+    in property <[float]> peaks;
+    in property <brush> bar-color;
+    property <length> pitch: 4px;
+    property <int> count: max(1, floor(root.width / root.pitch));
+    for i in root.count: Rectangle {
+        property <float> v: root.peaks.length > 0 ? max(0, min(1, root.peaks[min(root.peaks.length - 1, floor((i + 0.5) * root.peaks.length / root.count))])) : 0;
+        x: i * root.pitch;
+        width: 2px;
+        height: 3px + (root.height - 3px) * self.v;
+        y: (root.height - self.height) / 2;
+        border-radius: 1px;
+        background: root.bar-color;
+    }
+}
+
 // Sürüklenebilir yatay kaydırıcı (0..1). Sürükleme sırasında dış `value` yok sayılır;
 // bırakınca `released` son değeri verir. İlerleme çubuğu ve ses için ortak.
 export component Slider inherits Rectangle {
@@ -29,10 +46,11 @@ export component Slider inherits Rectangle {
     property <float> ripple;
     // Devre dışı kalınca (parça değişti, süre 0) süren sürükleme bırakılmış sayılmaz: bayrak düşer.
     changed enabled => { if !root.enabled { root.armed = false; } }
-    // Konum çubuğunun arkasına çizilen ince dalga biçimi: SVG yol komutları, görünüm kutusu 400x100. `fit` açıkça `fill` olmalı: Path varsayılanı en-boy oranını korur
-    // (400x100 kutu 16 px yüksek çubukta ~64 px genişliğe sıkışıp ortaya yığılır).
-    // Boşsa çizilmez. İlerleme dolgusunun altında kalan bölüm vurgu renginde boyanır.
-    in property <string> wave;
+    // Konum çubuğunun dalga biçimi: 0..1 arası çubuk yükseklikleri. Doluysa ve kaydırıcı açıksa
+    // ince çizgi yerine ~2 px'lik yuvarlak uçlu çubuklar çizilir (sayı gerçek genişlikten gelir);
+    // çalınan bölüm vurgu renginde, çalınmayan sönüktür. Boşsa ya da devre dışıyken normal çizgi.
+    in property <[float]> wave;
+    property <bool> show-wave: root.enabled && root.wave.length > 0;
     callback moved(float);
     callback released(float);
     // Sağ tuşla basıldı (ilerleme çubuğunda hız, ton ve A-B döngü panelini açar).
@@ -46,36 +64,35 @@ export component Slider inherits Rectangle {
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
 
-    if root.wave != "": Rectangle {
+    if root.show-wave: Rectangle {
+        x: 0;
+        y: 0;
         width: root.width;
         height: root.height;
-        opacity: root.enabled ? 1 : 0.4;
-        Path {
+        WaveBars {
+            peaks: root.wave;
             width: root.width;
             height: root.height;
-            viewbox-width: 400;
-            viewbox-height: 100;
-            fit: ImageFit.fill;
-            commands: root.wave;
-            fill: Theme.text.with-alpha(0.22);
+            bar-color: Theme.text.with-alpha(root.hot ? 0.38 : 0.28);
         }
         Rectangle {
+            x: 0;
+            y: 0;
             width: root.width * root.shown;
             height: root.height;
             clip: true;
-            Path {
+            WaveBars {
+                x: 0;
+                peaks: root.wave;
                 width: root.width;
                 height: root.height;
-                viewbox-width: 400;
-                viewbox-height: 100;
-                fit: ImageFit.fill;
-                commands: root.wave;
-                fill: Theme.accent.with-alpha(0.7);
+                bar-color: Theme.accent;
             }
         }
     }
 
     rail := Rectangle {
+        visible: !root.show-wave;
         height: root.hot ? root.thickness + 2px : root.thickness;
         animate height { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
         border-radius: self.height / 2;

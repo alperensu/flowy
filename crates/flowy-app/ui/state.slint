@@ -588,9 +588,8 @@ export global NowState {
     in-out property <bool> related-loading;
     callback play-related(int);
     callback share-now();
-    // Konum çubuğunun arkasındaki dalga biçimi: SVG yol komutları (görünüm kutusu 400x100);
-    // boşsa çizilmez.
-    in-out property <string> wave-path;
+    // Konum çubuğunun dalga biçimi: 0..1 arası çubuk yükseklikleri; boşsa çizilmez.
+    in-out property <[float]> wave-peaks;
 
     // --- Enstrüman (akor) bölümü; Rust: src/pages/chords_ui.rs ---
     // 0 sözler, 1 enstrüman

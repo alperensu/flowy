@@ -73,39 +73,40 @@ pub fn about_line(subscribers: Option<u64>, albums: usize) -> String {
     parts.join(" · ")
 }
 
-const MAX_BARS: usize = 100;
+/// Dalga biçimi için üretilen örnek sayısı. Slint çubuk sayısını çubuğun gerçek genişliğinden
+/// hesaplar ve bu örneklerden en yakınını seçer.
+pub const WAVE_POINTS: usize = 240;
 
-/// Tepe vektörünü Slint `Path` komutlarına çevirir: 400x100 görünüm kutusunda, orta çizgi
-/// etrafında simetrik ince çubuklar. Boş girdide boş metin (çizilmez). En küçük çubuk
-/// görünür kalır (sessiz bölümler de çizgi olarak okunur).
-pub fn peaks_path(peaks: &[u8]) -> String {
-    use std::fmt::Write as _;
+/// Tepe vektörünü konum çubuğunun çubuk yüksekliklerine (0..1) çevirir. Örnekler `WAVE_POINTS`
+/// değerine en yüksek tepeyle indirilir (zirveler korunur), en yüksek değer 1'e ölçeklenir
+/// (sessiz parçalar da görünür), karekök benzeri bir eğriyle kısık bölümler yükseltilir ve
+/// komşularla hafifçe yumuşatılır. Boş girdide boş vektör (dalga çizilmez).
+pub fn wave_bars(peaks: &[u8]) -> Vec<f32> {
     if peaks.is_empty() {
-        return String::new();
+        return Vec::new();
     }
-    // En çok `MAX_BARS` çubuk: 400 tepe ~390 px'e sıkışınca çubuklar birbirine karışıp bulanıyordu.
-    // Gruplar en yüksek tepeyle birleşir (zirveler korunur).
-    let per = peaks.len().div_ceil(MAX_BARS);
-    let grouped: Vec<u8> = peaks
-        .chunks(per)
-        .map(|c| c.iter().copied().max().unwrap_or(0))
+    let n = peaks.len().min(WAVE_POINTS);
+    let mut raw: Vec<f32> = (0..n)
+        .map(|i| {
+            let lo = i * peaks.len() / n;
+            let hi = ((i + 1) * peaks.len() / n).max(lo + 1);
+            f32::from(peaks[lo..hi].iter().copied().max().unwrap_or(0)) / 255.0
+        })
         .collect();
-    let peaks = &grouped[..];
-    let n = peaks.len();
-    let width = 400.0 / n as f32;
-    let bar = (width * 0.62).max(0.4);
-    let mut out = String::with_capacity(n * 40);
-    for (i, &p) in peaks.iter().enumerate() {
-        let half = (f32::from(p) / 255.0 * 46.0).max(4.0);
-        let x0 = i as f32 * width + (width - bar) / 2.0;
-        let x1 = x0 + bar;
-        let (y0, y1) = (50.0 - half, 50.0 + half);
-        let _ = write!(
-            out,
-            "M{x0:.2} {y0:.1} L{x1:.2} {y0:.1} L{x1:.2} {y1:.1} L{x0:.2} {y1:.1} Z "
-        );
+    let top = raw.iter().copied().fold(0.0_f32, f32::max);
+    if top <= 0.0 {
+        return vec![0.0; n];
     }
-    out
+    for v in &mut raw {
+        *v = (*v / top).powf(0.7);
+    }
+    (0..n)
+        .map(|i| {
+            let prev = raw[i.saturating_sub(1)];
+            let next = raw[(i + 1).min(n - 1)];
+            (prev * 0.25 + raw[i] * 0.5 + next * 0.25).clamp(0.0, 1.0)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -214,40 +215,21 @@ mod tests {
     }
 
     #[test]
-    fn peaks_become_symmetric_bars_inside_the_viewbox() {
-        assert_eq!(peaks_path(&[]), "");
-        let path = peaks_path(&[0, 255]);
-        assert_eq!(path.matches('M').count(), 2);
-        assert_eq!(path.matches('Z').count(), 2);
-        // En sessiz çubuk bile görünür (4 birim yarı yükseklik), en yüksek kutuya sığar.
-        assert!(path.contains("M"), "{path}");
-        let nums: Vec<f32> = path
-            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .filter(|s| !s.is_empty())
-            .map(|s| s.parse().unwrap())
-            .collect();
-        assert!(nums.iter().all(|n| (0.0..=400.0).contains(n)), "{nums:?}");
-        let full = peaks_path(&vec![200; 400]);
-        assert_eq!(full.matches('M').count(), MAX_BARS);
-        assert!(full.len() < 40_000);
-        // Sınırlar: tüm koordinatlar 400x100 kutuda, ilk çubuk sola, son çubuk sağa yakın.
-        let mut xs = Vec::new();
-        let mut it = full.split_whitespace();
-        while let Some(tok) = it.next() {
-            if tok == "Z" {
-                continue;
-            }
-            let x: f32 = tok[1..].parse().unwrap();
-            let y: f32 = it.next().unwrap().parse().unwrap();
-            assert!(
-                (0.0..=400.0).contains(&x) && (0.0..=100.0).contains(&y),
-                "{x} {y}"
-            );
-            xs.push(x);
-        }
-        let (min, max) = xs
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        assert!(min < 1.0 && max > 399.0, "{min} {max}");
+    fn peaks_become_normalized_bar_heights() {
+        assert!(wave_bars(&[]).is_empty());
+        let bars = wave_bars(&[0, 40, 255, 40, 0]);
+        assert_eq!(bars.len(), 5);
+        assert!(bars.iter().all(|v| (0.0..=1.0).contains(v)), "{bars:?}");
+        let max = bars.iter().copied().fold(0.0, f32::max);
+        assert_eq!(max, bars[2]);
+        let quiet = wave_bars(&vec![20; 400]);
+        assert_eq!(quiet.len(), WAVE_POINTS);
+        assert!(quiet.iter().all(|v| *v > 0.95), "{:?}", &quiet[..3]);
+        assert_eq!(wave_bars(&[0, 0, 0]), vec![0.0; 3]);
+        let mut long = vec![10u8; 4000];
+        long[1234] = 255;
+        let g = wave_bars(&long);
+        assert_eq!(g.len(), WAVE_POINTS);
+        assert!(g.iter().any(|v| *v > 0.5));
     }
 }

@@ -288,7 +288,7 @@ export component PlayerBar inherits GlassPanel {
                 progress-slider := Slider {
                     value: root.progress;
                     opacity: 1 - 0.35 * root.breath;
-                    wave: SettingsState.waveform ? NowState.wave-path : "";
+                    wave: SettingsState.waveform ? NowState.wave-peaks : [];
                     enabled: root.has && AppState.now.duration-ms > 0;
                     label: @tr("Şarkı konumu");
                     bubble-text: root.drag-text;

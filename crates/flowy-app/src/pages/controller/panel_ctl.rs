@@ -15,7 +15,7 @@ use super::{
 };
 use crate::i18n::t;
 use crate::meta::guarded;
-use crate::pages::now_panel::{about_line, about_target, context_title, peaks_path};
+use crate::pages::now_panel::{about_line, about_target, context_title, wave_bars};
 use crate::pages::{CARD_ART_PX, ROW_ART_PX, row_art_url, sized_thumb};
 use crate::{AppState, NowState, RelatedItem, SettingsState, keys, warn};
 
@@ -416,7 +416,7 @@ impl PagesCtl {
     pub(super) fn request_peaks(&mut self) {
         let Some(ui) = self.ui() else { return };
         let n = ui.global::<NowState>();
-        n.set_wave_path(SharedString::new());
+        n.set_wave_peaks(vec_model(Vec::new()));
         self.panel.peaks_key.clear();
         let wanted = ui.global::<SettingsState>().get_waveform()
             && !self.chords_battery_saver()
@@ -442,7 +442,7 @@ impl PagesCtl {
             && let Some(ui) = self.ui()
         {
             ui.global::<NowState>()
-                .set_wave_path(peaks_path(peaks).into());
+                .set_wave_peaks(vec_model(wave_bars(peaks)));
         }
     }
 }
