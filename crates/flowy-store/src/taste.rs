@@ -272,8 +272,10 @@ impl Store {
         // Copy the rows out so the connection lock is not held while parsing.
         let (plays, likes) = {
             let conn = self.conn();
-            let mut stmt =
-                conn.prepare("SELECT json, at FROM plays ORDER BY at DESC, seq DESC LIMIT ?1")?;
+            let mut stmt = conn.prepare(
+                "SELECT json, at FROM plays WHERE taste_off = 0
+                 ORDER BY at DESC, seq DESC LIMIT ?1",
+            )?;
             let plays = stmt
                 .query_map(params![MAX_PLAYS_READ], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))

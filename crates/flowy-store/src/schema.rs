@@ -258,6 +258,10 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
+    // 1 when the listen started from a playlist the user excluded from their taste ("Bu liste
+    // zevkimi etkilemesin"): history and statistics keep the row, taste and home seeds skip it.
+    ("plays", "taste_off", "INTEGER NOT NULL DEFAULT 0"),
+    ("listen_events", "taste_off", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Indexes created outside the numbered migrations. An index changes no data, so it does not
@@ -265,6 +269,30 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
 const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
+    // Personal track data (ratings, notes, tags; see `personal.rs`). Tables are created
+    // idempotently here instead of a numbered migration so branches converge on one schema.
+    "CREATE TABLE IF NOT EXISTS track_personal (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        json TEXT NOT NULL,
+        rating INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (provider, id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS track_tags (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        label TEXT NOT NULL,
+        PRIMARY KEY (provider, id, key),
+        FOREIGN KEY (provider, id) REFERENCES track_personal(provider, id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS track_tags_key ON track_tags(key);",
+    // Playlists whose listens must not shape the taste profile.
+    "CREATE TABLE IF NOT EXISTS playlist_taste_off (
+        playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE
+    );",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a

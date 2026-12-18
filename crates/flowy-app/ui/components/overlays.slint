@@ -101,6 +101,10 @@ component MenuItemRow inherits Rectangle {
             : root.entry.icon == "share-2" ? @image-url("../icons/share-2.svg")
             : root.entry.icon == "check" ? @image-url("../icons/check.svg")
             : root.entry.icon == "x" ? @image-url("../icons/x.svg")
+            : root.entry.icon == "star" ? @image-url("../icons/star.svg")
+            : root.entry.icon == "star-fill" ? @image-url("../icons/star-fill.svg")
+            : root.entry.icon == "sticky-note" ? @image-url("../icons/sticky-note.svg")
+            : root.entry.icon == "tag" ? @image-url("../icons/tag.svg")
             : @image-url("../icons/list-music.svg");
     }
     property <length> right-pad: 12px + (root.entry.shortcut != "" ? 40px : 0px) + (root.entry.submenu ? 20px : 0px);
@@ -549,12 +553,38 @@ export component Dialog inherits Rectangle {
                     }
                 }
                 if DialogState.input: TextField {
-                    placeholder: @tr("Ad");
+                    placeholder: DialogState.placeholder;
                     text <=> DialogState.text;
                     accepted(t) => { DialogState.confirm(t); }
+                    edited(t) => { DialogState.edited(t); }
                     init => {
                         self.focus-input();
                         self.select-all();
+                    }
+                }
+                if DialogState.input && DialogState.suggestions.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for s in DialogState.suggestions: Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: sug-ta.pressed ? Theme.pressed : sug-ta.has-hover ? Theme.hover : transparent;
+                        animate background { duration: Motion.fast; easing: Motion.ease; }
+                        accessible-role: button;
+                        accessible-label: s;
+                        accessible-action-default => { DialogState.text = s; }
+                        Text {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: s;
+                            font-size: Theme.fs-13;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        sug-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { DialogState.text = s; }
+                        }
                     }
                 }
                 HorizontalLayout {

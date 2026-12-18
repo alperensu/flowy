@@ -54,6 +54,8 @@ const CARD_REMOVE_AUTO: i32 = 119;
 const CARD_SHARE: i32 = 120;
 const CARD_COPY_LINK: i32 = 121;
 const CARD_OPEN_WEB: i32 = 122;
+/// Yerel liste: "Bu liste zevkimi etkilemesin" aç / kapat.
+const CARD_TASTE_OFF: i32 = 123;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -76,6 +78,8 @@ pub(super) struct CardSubs {
     pub lists: Vec<(i64, String)>,
     pub folders: Vec<(i64, String)>,
     pub link: Option<String>,
+    /// Liste şu an zevk profilini etkilemiyor.
+    pub taste_off: bool,
 }
 
 /// İndirme girişinin durumu.
@@ -116,6 +120,8 @@ pub(super) struct CardFacts {
     pub auto: bool,
     /// Ana sayfa kartı: "İlgilenmiyorum".
     pub home_hide: bool,
+    /// Yerel liste "Bu liste zevkimi etkilemesin" modunda.
+    pub taste_off: bool,
 }
 
 pub(super) struct MenuModel {
@@ -313,6 +319,19 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 t("Sabitlemeyi kaldır"),
                 4,
             ));
+            // Dinlemeler geçmişe ve istatistiğe yazılır, zevk profiline ve önerilere yazılmaz.
+            let taste = if f.taste_off {
+                it(
+                    t("Bu liste zevkimi etkilemesin"),
+                    CARD_TASTE_OFF,
+                    "circle-check-fill",
+                    4,
+                )
+                .active()
+            } else {
+                it(t("Bu liste zevkimi etkilemesin"), CARD_TASTE_OFF, "ban", 4)
+            };
+            b.push(taste);
             b.push_sub(
                 it(t("Paylaş"), CARD_SHARE, "share-2", 5).key("S"),
                 share_sub(f),
@@ -518,6 +537,7 @@ impl PagesCtl {
                     lists: f.lists.clone(),
                     folders: f.folders.clone(),
                     link: f.link.clone(),
+                    taste_off: f.taste_off,
                 };
                 let item = CardItem {
                     kind: kind.as_str().into(),
@@ -693,6 +713,11 @@ impl PagesCtl {
             a if (CARD_FOLDER_BASE..CARD_FOLDER_BASE + SUB_MAX as i32).contains(&a) => {
                 if let Some((fid, _)) = subs.folders.get((a - CARD_FOLDER_BASE) as usize) {
                     self.move_to_folder(local_id, Some(*fid));
+                }
+            }
+            CARD_TASTE_OFF => {
+                if let Some(n) = local_id {
+                    self.set_taste_off(n, !subs.taste_off);
                 }
             }
             CARD_PIN => self.card_pin(&card),
@@ -1021,6 +1046,7 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
         "local" => {
             if let Ok(n) = id.parse::<i64>() {
                 f.pinned = is_pinned(PinKind::Playlist, id);
+                f.taste_off = st.playlist_taste_off(n);
                 let tracks = st.playlist_tracks(n).unwrap_or_default();
                 f.empty = tracks.is_empty();
                 keys = Some(tracks.iter().map(track_key).collect());
@@ -1130,6 +1156,7 @@ mod tests {
                 "Klasöre taşı",
                 "Başka bir çalma listesine ekle",
                 "Sabitle",
+                "Bu liste zevkimi etkilemesin",
             ]
         );
         let shortcuts: Vec<(String, String)> = m

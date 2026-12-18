@@ -155,6 +155,36 @@ export component DetailHeader inherits Rectangle {
                 color: Theme.text-2;
                 overflow: elide;
             }
+            // "Bu liste zevkimi etkilemesin" açıkken: dinlemeler geçmişe yazılır, zevk profiline yazılmaz.
+            if DetailState.taste-off: HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Rectangle {
+                    height: 24px;
+                    width: badge-text.preferred-width + 34px;
+                    border-radius: 12px;
+                    background: Theme.text.with-alpha(0.08);
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: @tr("Bu liste zevkini etkilemiyor");
+                    Image {
+                        source: @image-url("../icons/ban.svg");
+                        x: 10px;
+                        y: 6px;
+                        width: 12px;
+                        height: 12px;
+                        colorize: Theme.text-2;
+                    }
+                    badge-text := Text {
+                        x: 28px;
+                        y: 0px;
+                        height: 100%;
+                        text: @tr("Zevkimi etkilemiyor");
+                        font-size: Theme.fs-12;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+            }
             Rectangle { height: Theme.sp-12; }
             Rectangle {
                 height: root.actions-h;

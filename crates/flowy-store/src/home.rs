@@ -164,7 +164,7 @@ impl Store {
             let conn = self.conn();
             let mut stmt = conn.prepare(
                 "SELECT artists_json, started_at FROM listen_events
-                 WHERE counted = 1 AND started_at >= ?1
+                 WHERE counted = 1 AND taste_off = 0 AND started_at >= ?1
                  ORDER BY started_at DESC LIMIT ?2",
             )?;
             stmt.query_map(params![since_ms, MAX_ROWS_READ], |r| {
@@ -186,7 +186,8 @@ impl Store {
         let plays: Vec<(String, i64)> = {
             let conn = self.conn();
             let mut stmt = conn.prepare(
-                "SELECT json, at FROM plays WHERE at >= ?1 ORDER BY at DESC, seq DESC LIMIT ?2",
+                "SELECT json, at FROM plays WHERE at >= ?1 AND taste_off = 0
+                 ORDER BY at DESC, seq DESC LIMIT ?2",
             )?;
             // `plays.at` saniye: temizleme anının saniyesi de dışarıda kalsın.
             stmt.query_map(params![(since_ms + 999) / 1000, MAX_ROWS_READ], |r| {

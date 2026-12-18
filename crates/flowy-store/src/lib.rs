@@ -9,6 +9,7 @@ mod home;
 mod images;
 mod library;
 mod listening;
+mod personal;
 mod schema;
 mod scrobble_queue;
 mod settings;
@@ -33,6 +34,10 @@ pub use listening::{
     COUNTED_LISTEN_MS, COUNTER_ASKED_KEY, COUNTER_ENABLED_KEY, EndedReason, ImportStats,
     ListenArtist, ListenEvent, MIN_LISTEN_MS, RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET,
     local_utc_offset_min, unix_now_ms,
+};
+pub use personal::{
+    MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,
+    PersonalEntry, TagCount, TrackPersonal, clean_note, clean_tag, clean_tags, tag_key,
 };
 pub use scrobble_queue::{QueuedScrobble, SCROBBLE_QUEUE_CAP};
 pub use settings::keys;

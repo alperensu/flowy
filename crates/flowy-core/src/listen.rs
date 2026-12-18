@@ -114,6 +114,8 @@ pub(crate) struct ListenSession {
     pub private: bool,
     /// Has been audible at least once (`started_at_ms` is final).
     pub audible: bool,
+    /// Started from a playlist the user keeps out of their taste: recorded, but flagged.
+    pub taste_off: bool,
 }
 
 impl ListenSession {
@@ -185,6 +187,7 @@ mod tests {
             acc: ListenAccumulator::default(),
             private: false,
             audible: false,
+            taste_off: false,
         };
         s.acc.set_running(true, 0);
         assert_eq!(s.listened_ms(1_000_000, Some(100_000)), 260_000);

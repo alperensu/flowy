@@ -460,6 +460,42 @@ fn private_session_records_nothing() {
     assert!(r.store.played_since(0).unwrap().is_empty());
 }
 
+/// Plays `ids` from `source` and listens for 31 s (a counted play), returning the rig.
+fn listen_from(r: &Rig, ids: &[&str], source: QueueSource) {
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ids.iter().map(|i| common::track_by(i, "Fav")).collect(),
+        start: 0,
+        source,
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.positions(31_000);
+    r.wait_event("last position", |e| {
+        matches!(e, CoreEvent::Position { ms: 31_000, .. })
+    });
+}
+
+#[test]
+fn listens_from_a_taste_off_playlist_stay_in_history_but_not_in_taste() {
+    let r = rig();
+    let id = r.store.create_playlist("Uyku", None).unwrap();
+    r.store.set_playlist_taste_off(id, true).unwrap();
+    listen_from(&r, &["a"], QueueSource::Playlist(format!("local:{id}")));
+    assert!(r.store.played_since(0).unwrap().contains("fake:a"));
+    let now_ms = flowy_store::unix_now_ms();
+    assert!(r.store.taste_profile(now_ms).is_empty());
+}
+
+#[test]
+fn listens_from_an_unflagged_playlist_still_shape_the_taste() {
+    let r = rig();
+    let flagged = r.store.create_playlist("Uyku", None).unwrap();
+    let other = r.store.create_playlist("Spor", None).unwrap();
+    r.store.set_playlist_taste_off(flagged, true).unwrap();
+    listen_from(&r, &["a"], QueueSource::Playlist(format!("local:{other}")));
+    assert!(!r.store.taste_profile(flowy_store::unix_now_ms()).is_empty());
+}
+
 #[test]
 fn seeking_does_not_count_as_listening() {
     let r = rig();

@@ -63,6 +63,10 @@ msgstr ""
 msgid ", kısayol "
 msgstr ""
 
+#: crates/flowy-app/ui/components/page_parts.slint
+msgid ", notu var"
+msgstr ""
+
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid ", sabitlendi"
 msgstr ""
@@ -159,7 +163,7 @@ msgstr ""
 msgid "Acrylic"
 msgstr ""
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/album.slint
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
 msgid "Ad"
 msgstr ""
 
@@ -443,6 +447,10 @@ msgstr ""
 msgid "Açıkken yeni sürüm olup olmadığı arada bir denetlenir."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Açıkken şarkı satırlarında ve çalan şarkıda 5 yıldızlı kişisel puanın görünür. Puan vermek için bir şarkıya sağ tıkla, “Puan ver”. Puanlar, notlar ve etiketler yalnız bu bilgisayarda kalır."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr ""
@@ -694,6 +702,10 @@ msgid "Bir daha sorma"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Bir etiketi yeniden adlandırınca her şarkıda değişir; var olan bir adı verirsen ikisi birleşir. Silmek etiketi her şarkıdan kaldırır."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Bir hazır ayar seç; ayrıntılı ayarlardan birini değiştirirsen seçim kendiliğinden Özel olur."
 msgstr ""
 
@@ -709,8 +721,20 @@ msgstr ""
 msgid "Bir tür ya da sanatçı seç; istersen “Geç” de diyebilirsin"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Bir ya da birkaç etiket seç; hepsine sahip şarkılar burada listelenir."
+msgstr ""
+
 #: crates/flowy-app/ui/components/song_motion.slint
 msgid "Bir şarkı seçtiğinde burada görünür"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Bir şarkıya en çok 20 etiket eklenebilir"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Bir şarkıya sağ tıklayıp “Etiketler” ile kendi etiketlerini ekleyebilirsin."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/playlist.slint
@@ -785,12 +809,32 @@ msgstr ""
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Bu etiket şarkıda zaten var"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Bu hafta"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Bu klasör boş"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Bu liste artık zevkini etkilemeyecek"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Bu liste yeniden zevkini etkileyecek"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Bu liste zevkimi etkilemesin"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/album.slint
+msgid "Bu liste zevkini etkilemiyor"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/playlist.slint crates/flowy-app/ui/visual_harness.slint
@@ -927,6 +971,14 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bütün indirilen şarkılar ve koleksiyonlar silinir. Kütüphanen ve listelerin silinmez."
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Bütün şarkılardaki puanlar, notlar ve etiketler silinir. Çalma listeleri, beğeniler ve geçmiş kalır. Bu geri alınamaz."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bütün şarkılardaki puanları, notları ve etiketleri siler. Çalma listelerine ve beğenilere dokunmaz."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -1209,7 +1261,7 @@ msgstr ""
 msgid "EP"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Ekle"
 msgstr ""
 
@@ -1337,6 +1389,10 @@ msgstr ""
 msgid "En çok dinlenen şarkılar"
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "En çok {max} karakter; büyük küçük harf fark etmez."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Engeli kaldır"
 msgstr ""
@@ -1351,6 +1407,22 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Enstrüman bölümü"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Etiket"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Etiket silinsin mi?"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Etiketi yeniden adlandır"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/personal.rs crates/flowy-app/src/prefs.rs
+msgid "Etiketler"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
@@ -1829,6 +1901,14 @@ msgstr ""
 msgid "Henüz denetlenmedi."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Henüz etiket yok"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Henüz etiket yok. Bir şarkıya sağ tıklayıp “Etiketler” ile ekleyebilirsin."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin."
 msgstr ""
@@ -1855,6 +1935,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Hepsini en iyi tahminle kabul et"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Hepsini sil"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -2105,11 +2189,15 @@ msgstr ""
 msgid "Katılma isteği zaman aşımına uğradı. Tekrar Katıl’a bas."
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Kaydedilemedi"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kaydediliyor…"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Kaydet"
 msgstr ""
 
@@ -2177,6 +2265,10 @@ msgstr ""
 msgid "Keskin"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kitaplık"
+msgstr ""
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Kitaplık okuma iptal edildi."
 msgstr ""
@@ -2195,6 +2287,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kitaplığın"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/home.slint
@@ -2621,6 +2717,34 @@ msgstr ""
 msgid "Neler dinlemeyi seversin?"
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Not"
+msgstr ""
+
+#: crates/flowy-app/src/pages/personal.rs
+msgid "Not ekle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Not kaydedildi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Not silindi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Not: {title}"
+msgstr ""
+
+#: crates/flowy-app/src/pages/personal.rs
+msgid "Notu düzenle"
+msgstr ""
+
+#: crates/flowy-app/ui/components/page_parts.slint
+msgid "Notu var"
+msgstr ""
+
 #: crates/flowy-app/ui/app.slint
 msgid "Odaktaki düğmeyi çalıştır, satırı çal"
 msgstr ""
@@ -2871,6 +2995,30 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Program ekle"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Puan kaldırıldı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/personal.rs
+msgid "Puan ver"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Puan, not ve etiketler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Puan, not ve etiketler silindi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Puan, not ve etiketler silinsin mi?"
+msgstr ""
+
+#: crates/flowy-app/src/pages/personal.rs
+msgid "Puanı kaldır"
 msgstr ""
 
 #: crates/flowy-app/src/pages/mod.rs
@@ -3155,12 +3303,20 @@ msgstr ""
 msgid "Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Seçili etiketlerin hepsine sahip şarkı yok."
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Seçili ses aygıtı açılamadı; Windows varsayılan çıkışı kullanılıyor"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçilmedi"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Seçimi temizle"
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
@@ -3175,12 +3331,16 @@ msgstr ""
 msgid "Seçtiklerin “{0}” listesine eklenir; zaten olanlar atlanır."
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Sil"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Sil ve kapat"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sil: "
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/dl_ctl.rs
@@ -3743,6 +3903,10 @@ msgstr ""
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
 msgstr ""
 
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Yalnız senin görebileceğin kısa bir not (en çok {max} karakter). Notu silmek için kutuyu boşalt."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz."
 msgstr ""
@@ -3773,6 +3937,18 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Yazı boyutu"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Yeni ad, etiketin bulunduğu bütün şarkılarda değişir. Var olan bir etiketin adını verirsen ikisi birleşir."
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "Yeni etiket"
+msgstr ""
+
+#: crates/flowy-app/src/pages/personal.rs
+msgid "Yeni etiket…"
 msgstr ""
 
 #: crates/flowy-app/src/pages/library.rs
@@ -3823,8 +3999,12 @@ msgstr ""
 msgid "Yeni çıkanlar"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Yeniden adlandır"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeniden adlandır: "
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
@@ -3987,6 +4167,10 @@ msgstr ""
 msgid "Yılın özeti hazırlanamadı"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/album.slint
+msgid "Zevkimi etkilemiyor"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
 msgstr ""
@@ -4065,6 +4249,10 @@ msgstr ""
 msgid "{kind} · {done}/{total} şarkı{status}"
 msgstr ""
 
+#: crates/flowy-app/src/pages/personal.rs
+msgid "{n} / 5"
+msgstr ""
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} Spotify şarkı bağlantısı yapıştırıldı"
 msgid_plural "{n} Spotify şarkı bağlantısı yapıştırıldı"
@@ -4133,13 +4321,17 @@ msgid_plural "{n} yinelenen şarkı kaldırılacak. Her şarkının listeye ilk 
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/flowy-app/ui/components/overlays.slint
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/page_parts.slint
 msgid "{n} yıldız"
 msgid_plural "{n} yıldız"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "{n} yıldız verildi"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/mod.rs
 msgid "{n} şarkı"
 msgid_plural "{n} şarkı"
 msgstr[0] ""
@@ -4667,7 +4859,7 @@ msgstr ""
 msgid "İşlem başlatılamadı"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller/personal_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "İşlem tamamlanamadı"
 msgstr ""
 
@@ -4701,6 +4893,14 @@ msgstr ""
 
 #: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şarkı konumu"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Şarkı puanlarını göster"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Şarkı puanı, not ve etiketlerin; yalnız bu bilgisayarda tutulur."
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
@@ -4853,6 +5053,26 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "“{name}” yeniden çalınacak"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "“{old}” etiketi “{new}” oldu"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "“{tag}” etiketi eklendi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "“{tag}” etiketi kaldırıldı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "“{tag}” etiketi silindi"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/personal_ctl.rs
+msgid "“{tag}” etiketi {n} şarkıdan kaldırılır. Şarkıların kendisi ve diğer etiketleri kalır."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
