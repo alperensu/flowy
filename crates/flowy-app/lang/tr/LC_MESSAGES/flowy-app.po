@@ -1448,6 +1448,10 @@ msgstr "Duraklatıldı"
 msgid "Duraklatınca da göster"
 msgstr "Duraklatınca da göster"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "Döngü açıkken “parça sonunda durdur” çalışmaz"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Döngü başlangıcı / sonu / döngüyü kapat"

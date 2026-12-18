@@ -1455,6 +1455,10 @@ msgstr "Pausiert"
 msgid "Duraklatınca da göster"
 msgstr "Auch bei Pause anzeigen"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "„Nach diesem Titel stoppen“ funktioniert bei aktiver Schleife nicht"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Schleifenanfang / -ende / Schleife beenden"

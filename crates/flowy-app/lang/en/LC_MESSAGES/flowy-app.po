@@ -1455,6 +1455,10 @@ msgstr "Paused"
 msgid "Duraklatınca da göster"
 msgstr "Show while paused"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "“Stop after this track” does not work while a loop is on"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Loop start / end / turn the loop off"

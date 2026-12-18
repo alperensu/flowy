@@ -1448,6 +1448,10 @@ msgstr "一時停止中"
 msgid "Duraklatınca da göster"
 msgstr "一時停止中も表示"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "ループ中は「この曲の後で停止」は機能しません"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "ループの開始 / 終了 / ループ解除"

@@ -1036,3 +1036,19 @@ async fn late_radio_result_does_not_autoplay_a_cached_seed_after_the_sleep_stop(
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(seed_loads(&sink).last(), Some(&true));
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_track_fade_runs_on_wall_time_at_any_speed() {
+    let (h, _ev, sink, tx) = core_with_player();
+    sink.set_auto_ack(Some(tx.clone()));
+    h.send(ctx(&["a", "b"]));
+    settle().await;
+    h.send(AppCommand::SetSpeed(2.0));
+    send(&tx, PlayerEvent::State(PlaybackState::Playing));
+    pos(&tx, 192_000);
+    settle().await;
+    h.send(AppCommand::SetSleepTimer(Some(SleepTimer::EndOfTrack)));
+    settle().await;
+    // 8 s of the track left at 2x are 4 s on the clock: the fade fits them.
+    assert_eq!(fade_outs(&sink), [(4_000, 4_000, false)]);
+}

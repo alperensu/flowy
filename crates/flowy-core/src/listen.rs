@@ -78,6 +78,8 @@ const DURATION_SLACK_MS: u64 = 60_000;
 pub(crate) struct ListenAccumulator {
     listened_ms: u64,
     running_since: Option<u64>,
+    /// Playback speed in thousandths (0 = 1×): wall time is weighted into media time.
+    speed_milli: u64,
 }
 
 impl ListenAccumulator {
@@ -86,19 +88,41 @@ impl ListenAccumulator {
         match (running, self.running_since) {
             (true, None) => self.running_since = Some(now_ms),
             (false, Some(since)) => {
-                self.listened_ms += now_ms.saturating_sub(since);
+                self.listened_ms += self.weigh(now_ms.saturating_sub(since));
                 self.running_since = None;
             }
             _ => {}
         }
     }
 
-    /// Total listened time up to `now_ms`.
+    fn weigh(&self, wall_ms: u64) -> u64 {
+        if self.speed_milli == 0 {
+            wall_ms
+        } else {
+            wall_ms.saturating_mul(self.speed_milli) / 1000
+        }
+    }
+
+    /// The playback speed changed at `now_ms`: time so far keeps the old weight.
+    pub(crate) fn set_speed(&mut self, speed: f32, now_ms: u64) {
+        if let Some(since) = self.running_since {
+            self.listened_ms += self.weigh(now_ms.saturating_sub(since));
+            self.running_since = Some(now_ms);
+        }
+        self.speed_milli = (f64::from(speed.clamp(0.5, 2.0)) * 1000.0).round() as u64;
+    }
+
+    /// Media time the listener skipped over on purpose (counts as heard).
+    pub(crate) fn credit(&mut self, media_ms: u64) {
+        self.listened_ms = self.listened_ms.saturating_add(media_ms);
+    }
+
+    /// Total listened time (media time) up to `now_ms`.
     pub(crate) fn total(&self, now_ms: u64) -> u64 {
         self.listened_ms
             + self
                 .running_since
-                .map(|s| now_ms.saturating_sub(s))
+                .map(|s| self.weigh(now_ms.saturating_sub(s)))
                 .unwrap_or(0)
     }
 }
@@ -144,6 +168,22 @@ mod tests {
         assert_eq!(a.total(53_000), 13_000);
         a.set_running(false, 55_000);
         assert_eq!(a.total(1_000_000), 15_000);
+    }
+
+    #[test]
+    fn listened_time_counts_media_seconds_at_any_speed() {
+        let mut a = ListenAccumulator::default();
+        a.set_running(true, 0);
+        a.set_speed(2.0, 0);
+        // 50 s of wall time at 2x is 100 s of the track.
+        assert_eq!(a.total(50_000), 100_000);
+        // Back to 1x after 10 s wall (20 s media), then 10 s more.
+        a.set_speed(1.0, 10_000);
+        assert_eq!(a.total(20_000), 30_000);
+        a.credit(5_000);
+        assert_eq!(a.total(20_000), 35_000);
+        a.set_running(false, 20_000);
+        assert_eq!(a.total(99_000), 35_000);
     }
 
     #[test]

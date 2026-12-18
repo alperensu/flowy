@@ -1455,6 +1455,10 @@ msgstr "En pausa"
 msgid "Duraklatınca da göster"
 msgstr "Mostrar en pausa"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "«Parar al terminar la canción» no funciona con un bucle activo"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Inicio / fin del bucle / desactivar el bucle"

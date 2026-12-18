@@ -1455,6 +1455,10 @@ msgstr "Pausado"
 msgid "Duraklatınca da göster"
 msgstr "Mostrar quando pausado"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "“Parar ao fim da faixa” não funciona com um loop ativo"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Início / fim do loop / desligar o loop"

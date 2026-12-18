@@ -70,6 +70,10 @@ struct Rig {
 }
 
 fn rig(segments: Arc<FakeSegments>) -> Rig {
+    rig_with_store(segments, Store::open_in_memory().unwrap())
+}
+
+fn rig_with_store(segments: Arc<FakeSegments>, store: Store) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
     sink.set_auto_ack(Some(player.clone()));
@@ -79,7 +83,7 @@ fn rig(segments: Arc<FakeSegments>) -> Rig {
         Arc::new(FakeLyrics),
         sink.clone(),
         player_rx,
-        Store::open_in_memory().unwrap(),
+        store,
         segments.clone(),
     );
     Rig {
@@ -406,4 +410,114 @@ fn an_unknown_zero_duration_never_advances() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(r.seeks().is_empty());
     assert_eq!(r.sink.loads().len(), 1);
+}
+
+fn alt(id: &str) -> flowy_store::Alternative {
+    flowy_store::Alternative {
+        provider: "ytmusic".into(),
+        id: id.into(),
+        title: "Canlı".into(),
+        kind: "live".into(),
+        duration_ms: Some(100_000),
+    }
+}
+
+#[test]
+fn segments_are_fetched_for_the_chosen_alternative_recording() {
+    let store = Store::open_in_memory().unwrap();
+    store.set_alternative("ytmusic", "a", &alt("live")).unwrap();
+    // The studio recording has a 30-50 s segment; the live one has none.
+    let segments = FakeSegments::with("a", &[(30.0, 50.0)]);
+    segments.set("live", &[(60.0, 70.0)]);
+    let r = rig_with_store(segments, store);
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a")]);
+    r.wait_calls(1);
+    assert_eq!(r.segments.calls(), vec!["live".to_string()]);
+    r.at(31_000);
+    assert!(
+        r.seeks().is_empty(),
+        "the original's segment must not apply"
+    );
+    r.at(61_000);
+    r.sink.wait_for("seek past the live segment", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 70_000, .. })
+    });
+}
+
+#[test]
+fn choosing_an_alternative_while_playing_refetches_and_drops_the_old_segments() {
+    let store = Store::open_in_memory().unwrap();
+    let segments = FakeSegments::with("a", &[(30.0, 50.0)]);
+    segments.set("live", &[]);
+    let r = rig_with_store(segments, store.clone());
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a")]);
+    r.wait_calls(1);
+    store.set_alternative("ytmusic", "a", &alt("live")).unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(yt("a")));
+    r.wait_calls(2);
+    assert_eq!(
+        r.segments.calls(),
+        vec!["a".to_string(), "live".to_string()]
+    );
+    // The old recording's 30-50 s segment is gone for the new one.
+    r.at(35_000);
+    r.at(36_000);
+    assert!(r.seeks().is_empty());
+}
+
+fn wait_loop(r: &Rig, a: Option<u64>, b: Option<u64>) {
+    r.wait_event(
+        "loop settings",
+        |e| matches!(e, CoreEvent::AudioSettings(s) if s.loop_a_ms == a && s.loop_b_ms == b),
+    );
+}
+
+#[test]
+fn an_ab_loop_is_not_cut_by_segments() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 40.0)]));
+    r.play(vec![yt("a")]);
+    r.at(10_000);
+    r.handle.send(AppCommand::SetLoopA);
+    wait_loop(&r, Some(10_000), None);
+    r.at(35_000);
+    r.handle.send(AppCommand::SetLoopB);
+    wait_loop(&r, Some(10_000), Some(35_000));
+    // SponsorBlock comes on while the loop's end lies inside a segment.
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.wait_calls(1);
+    r.at(36_000);
+    r.at(37_000);
+    assert!(r.seeks().is_empty());
+    // Leaving the loop mid-segment does not fire a skip either.
+    r.handle.send(AppCommand::ClearLoop);
+    wait_loop(&r, None, None);
+    r.at(38_000);
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn a_new_alternative_clears_the_loop_of_the_old_recording() {
+    let r = rig(FakeSegments::with("a", &[]));
+    r.play(vec![yt("a")]);
+    r.at(10_000);
+    r.handle.send(AppCommand::SetLoopA);
+    wait_loop(&r, Some(10_000), None);
+    r.handle.send(AppCommand::AlternativeChanged(yt("a")));
+    wait_loop(&r, None, None);
+    r.sink.wait_for("loop cleared in the engine", |c| {
+        matches!(c, PlayerCommand::SetLoop(None))
+    });
+}
+
+#[test]
+fn the_loop_state_is_cleared_when_the_queue_ends() {
+    let r = rig(FakeSegments::with("a", &[]));
+    r.play(vec![yt("a")]);
+    r.at(10_000);
+    r.handle.send(AppCommand::SetLoopA);
+    wait_loop(&r, Some(10_000), None);
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    wait_loop(&r, None, None);
 }

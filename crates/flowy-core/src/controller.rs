@@ -410,6 +410,9 @@ pub struct Controller {
     segment_order: VecDeque<String>,
     /// Skip state of the current play.
     skipper: SkipTracker,
+    /// The recording whose timeline the segments belong to: the chosen alternative's id when one
+    /// plays, else the track's own; empty when SponsorBlock cannot apply to it.
+    sb_video: String,
     /// Cancel flag of the running waveform computation.
     peaks_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Track whose waveform waits for its cache file to complete.
@@ -760,6 +763,7 @@ impl Controller {
             segment_cache: HashMap::new(),
             segment_order: VecDeque::new(),
             skipper: SkipTracker::new(),
+            sb_video: String::new(),
             peaks_cancel: None,
             peaks_waiting: None,
         };
@@ -2579,12 +2583,43 @@ impl Controller {
         if self.ax.remember_tune {
             self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
         }
+        // Listened time counts media seconds: the weight changes from now on.
+        let now = (self.clock)();
+        if let Some(s) = &mut self.listen {
+            s.acc.set_speed(self.ax.tune.speed, now);
+        }
+        // A running end-of-track fade is wall-clock: re-position it for the new speed.
+        if let SleepState::EndOfTrack {
+            fade_total_ms: Some(total),
+        } = self.sleep
+            && let Some(end) = self.duration_ms.filter(|d| *d > 0)
+        {
+            let left = self.wall_ms(end.saturating_sub(self.position_ms));
+            if left > 0 {
+                self.send_eot_fade(left.min(total), total);
+            }
+        }
         self.emit_audio_settings();
     }
 
+    /// Time the listener skipped over inside a track (SponsorBlock) still counts as heard.
+    fn credit_listen(&mut self, media_ms: u64) {
+        if let Some(s) = &mut self.listen {
+            s.acc.credit(media_ms);
+        }
+    }
+
     fn apply_loop(&mut self) {
-        self.sink
-            .send(PlayerCommand::SetLoop(self.ax.loop_ab.range()));
+        let range = self.ax.loop_ab.range();
+        self.sink.send(PlayerCommand::SetLoop(range));
+        if range.is_some() {
+            if self.sleep.is_end_of_track() {
+                self.toast("Döngü açıkken “parça sonunda durdur” çalışmaz");
+            }
+        } else {
+            // Out of the loop: a segment around the current spot must not fire right away.
+            self.skipper.note_manual_seek(self.position_ms);
+        }
         self.emit_audio_settings();
     }
 
@@ -2807,7 +2842,7 @@ impl Controller {
         let Some(end) = self.duration_ms.filter(|d| *d > 0) else {
             return;
         };
-        let left = end.saturating_sub(ms);
+        let left = self.wall_ms(end.saturating_sub(ms));
         // Positions arrive every ~100 ms: a larger step is a jump too.
         let seeked = jumped || ms < prev || ms - prev > SEEK_JUMP_MS;
         match fade_total_ms {
@@ -2831,6 +2866,11 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Media milliseconds as the listener's clock counts them (the fade runs on wall time).
+    fn wall_ms(&self, media_ms: u64) -> u64 {
+        (media_ms as f64 / f64::from(self.ax.tune.speed.max(0.1))) as u64
     }
 
     fn send_eot_fade(&mut self, left: u64, total: u64) {
@@ -2921,6 +2961,9 @@ impl Controller {
             audible: false,
             taste_off: self.cur_taste_off,
         });
+        if let Some(l) = &mut self.listen {
+            l.acc.set_speed(self.ax.tune.speed, 0);
+        }
         self.track_gen += 1;
         self.load_gen += 1;
         if !self.ax.loop_ab.is_empty() {
@@ -3364,6 +3407,14 @@ impl Controller {
             self.position_ms = at_ms;
             self.paused_resolve = !autoplay || self.restored_awaiting_play;
             self.disk_load = None;
+            // Another recording has another timeline: its A-B points and skip segments
+            // belong to the old one.
+            if !self.ax.loop_ab.is_empty() {
+                self.ax.loop_ab.clear();
+                self.sink.send(PlayerCommand::SetLoop(None));
+                self.emit_audio_settings();
+            }
+            self.sponsorblock_start(&track, at_ms);
             self.spawn_resolve(track, at_ms, autoplay);
         } else {
             // A preload of this track in the engine's next slot used the old recording.
@@ -3913,15 +3964,44 @@ impl Controller {
         self.sponsorblock
             && !self.shared_playback
             && self.preview.is_none()
+            && !self.sb_video.is_empty()
             && self
                 .queue
                 .current()
                 .is_some_and(|t| t.provider == SEGMENT_PROVIDER)
     }
 
+    /// The id of the recording that actually plays `track` (segments are timed against it):
+    /// the chosen alternative, unless a downloaded copy of the original plays instead. Empty
+    /// when that recording is not a YouTube Music one.
+    fn segment_video_id(&self, track: &Track) -> String {
+        let alt = self.store.alternative(&track.provider, &track.id);
+        let downloaded_original = alt.is_some()
+            && self
+                .media
+                .as_ref()
+                .and_then(|m| m.lookup(track))
+                .is_some_and(|hit| {
+                    self.store
+                        .audio_cache_get(&hit.key.stem())
+                        .is_some_and(|r| r.pinned)
+                });
+        match alt {
+            Some(a) if !downloaded_original => {
+                if a.provider == SEGMENT_PROVIDER {
+                    a.id
+                } else {
+                    String::new()
+                }
+            }
+            _ => track.id.clone(),
+        }
+    }
+
     /// A new current track: reset the skip state and look up its segments.
     fn sponsorblock_start(&mut self, track: &Track, start_ms: u64) {
         self.skipper.reset();
+        self.sb_video = self.segment_video_id(track);
         if start_ms > 0 {
             // Starting inside a segment (restored position) counts as a manual position.
             self.skipper.note_manual_seek(start_ms);
@@ -3934,7 +4014,8 @@ impl Controller {
         if !self.sponsorblock_applies() {
             return;
         }
-        if let Some(cached) = self.segment_cache.get(&track.id) {
+        let _ = track;
+        if let Some(cached) = self.segment_cache.get(&self.sb_video) {
             self.skipper.set_segments(cached.clone());
             return;
         }
@@ -3944,7 +4025,7 @@ impl Controller {
         let source = self.segment_source.clone();
         let tx = self.internal_tx.clone();
         let epoch = self.track_gen;
-        let video_id = track.id.clone();
+        let video_id = self.sb_video.clone();
         tokio::spawn(async move {
             let id = video_id.clone();
             let result = match tokio::time::timeout(SEGMENT_TIMEOUT, source.segments(&id)).await {
@@ -3961,10 +4042,7 @@ impl Controller {
 
     fn on_segments(&mut self, epoch: u64, video_id: String, result: Result<Vec<Segment>, String>) {
         // The track changed (or the setting was turned off) while the request was out.
-        if epoch != self.track_gen
-            || !self.sponsorblock_applies()
-            || self.queue.current().is_none_or(|t| t.id != video_id)
-        {
+        if epoch != self.track_gen || !self.sponsorblock_applies() || self.sb_video != video_id {
             return;
         }
         match result {
@@ -4011,6 +4089,11 @@ impl Controller {
         {
             return;
         }
+        // An A-B loop is the user's explicit choice of range: segments do not cut into it
+        // (a skip would silently end the loop, and a wrap would replay segments unevenly).
+        if self.ax.loop_ab.range().is_some() {
+            return;
+        }
         // The track is ending into a preloaded successor (gapless or crossfade): position
         // events may already be the successor's, so the current track's segments must not
         // act on them, and a committed crossfade is never interrupted. Known cost: a segment
@@ -4021,6 +4104,7 @@ impl Controller {
         match self.skipper.on_position(ms, self.duration_ms) {
             Decision::Nothing => {}
             Decision::SeekTo(to) => {
+                self.credit_listen(to.saturating_sub(ms));
                 self.seek_engine(to);
                 self.toast("Müzik dışı bölüm atlandı");
             }
@@ -4029,7 +4113,10 @@ impl Controller {
             Decision::NextTrack if self.sleep.is_end_of_track() => {}
             Decision::NextTrack => {
                 self.toast("Müzik dışı bölüm atlandı");
-                self.finish_listen(EndedReason::Skipped);
+                // The rest of the track was a non-music outro: the track was heard to its end.
+                let rest = self.duration_ms.unwrap_or(0).saturating_sub(ms);
+                self.credit_listen(rest);
+                self.finish_listen(EndedReason::Completed);
                 self.skips = 0;
                 self.advance();
             }
@@ -4185,7 +4272,11 @@ impl Controller {
             return;
         }
         if self.queue.peek_next().is_none() {
-            // End of the queue: the engine stops by itself.
+            // End of the queue: the engine stops by itself (and forgot the loop).
+            if !self.ax.loop_ab.is_empty() {
+                self.ax.loop_ab.clear();
+                self.emit_audio_settings();
+            }
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
             if self.auto_radio

@@ -1123,12 +1123,13 @@ impl Engine {
             Ok(mut src) => {
                 // The setting may have changed while the source was opening.
                 src.set_skip_silence(self.skip_silence);
-                src.set_lookahead_ms(self.lookahead_ms());
                 let (rate, ch) = self.dev_format();
                 if src.format() != (rate, ch) {
                     let p = src.position_ms();
                     src.reconfigure(rate, ch, p);
                 }
+                // After `reconfigure`, which resets the decode-ahead cap.
+                src.set_lookahead_ms(self.lookahead_ms());
                 if is_current {
                     if self.load_start_ms != src.position_ms() {
                         src.seek_ms(self.load_start_ms);

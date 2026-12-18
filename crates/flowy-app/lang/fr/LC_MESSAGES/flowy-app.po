@@ -1455,6 +1455,10 @@ msgstr "En pause"
 msgid "Duraklatınca da göster"
 msgstr "Afficher même en pause"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
+msgstr "« Arrêter après ce titre » ne fonctionne pas pendant une boucle"
+
 #: crates/flowy-app/ui/app.slint
 msgid "Döngü başlangıcı / sonu / döngüyü kapat"
 msgstr "Début / fin de la boucle / désactiver la boucle"
