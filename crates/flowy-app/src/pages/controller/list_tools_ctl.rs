@@ -682,6 +682,7 @@ mod tests {
                 explicit: false,
                 view_count: None,
             },
+            added_at: None,
         }
     }
 

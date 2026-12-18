@@ -420,3 +420,32 @@ fn played_sources_are_ordered_by_last_play_and_pruned() {
     );
     assert!(all.iter().all(|p| p.key != "a1" && p.key != "PL1"));
 }
+
+#[test]
+fn playlist_entries_record_when_they_were_added_and_undo_keeps_it() {
+    let t = Arc::new(AtomicI64::new(100));
+    let clock = t.clone();
+    let s = Store::open_in_memory()
+        .unwrap()
+        .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    let id = s.create_playlist("L", None).unwrap();
+    s.add_to_playlist(id, &[track("a"), track("b")]).unwrap();
+    t.store(250, Ordering::SeqCst);
+    s.add_to_playlist(id, &[track("c")]).unwrap();
+    let times = |s: &Store| -> Vec<Option<i64>> {
+        s.playlist_entries(id)
+            .unwrap()
+            .iter()
+            .map(|e| e.added_at)
+            .collect()
+    };
+    assert_eq!(times(&s), [Some(100), Some(100), Some(250)]);
+    // Remove and undo: the original time returns, not the undo time.
+    let entries = s.playlist_entries(id).unwrap();
+    t.store(900, Ordering::SeqCst);
+    let removed = s
+        .remove_playlist_entries(id, &[entries[0].position], None)
+        .unwrap();
+    s.restore_playlist_entries(id, &removed).unwrap();
+    assert_eq!(times(&s), [Some(100), Some(100), Some(250)]);
+}

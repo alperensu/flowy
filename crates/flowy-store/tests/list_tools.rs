@@ -52,6 +52,7 @@ fn entries(tracks: Vec<Track>) -> Vec<PlaylistEntry> {
         .map(|(i, track)| PlaylistEntry {
             position: i as i64 * 10,
             track,
+            added_at: None,
         })
         .collect()
 }

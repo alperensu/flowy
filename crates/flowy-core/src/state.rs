@@ -35,6 +35,10 @@ pub enum AppCommand {
         start: usize,
         source: QueueSource,
     },
+    /// Add-recency ranks (track key -> 0 oldest .. 1 newest, see `recency_ranks`) for the very
+    /// next `PlayContext`: a shuffle leans slightly towards recently added tracks. Any
+    /// `PlayContext` uses them up; without this command a context has no recency.
+    PlayRecency(std::collections::HashMap<String, f32>),
     PlayTrack(Track),
     /// Starts a single track with the position and playback state of a shared session.
     PlayTrackAt {

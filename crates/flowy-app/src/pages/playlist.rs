@@ -1,5 +1,7 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap};
 
+use flowy_core::track_key;
+use flowy_plugin_api::Track;
 use flowy_store::PlaylistEntry;
 use icu_normalizer::ComposingNormalizer;
 use serde::{Deserialize, Serialize};
@@ -97,6 +99,29 @@ pub(super) fn sorted_entries(entries: &[PlaylistEntry], sort: PlaylistSort) -> V
     rows
 }
 
+/// Add-recency ranks of a local playlist for the shuffle (see `flowy_core::recency_ranks`):
+/// oldest first by add time, rows without one (older versions) before dated rows and in
+/// position order, ties (a bulk add) in position order.
+pub(super) fn local_recency(entries: &[PlaylistEntry]) -> HashMap<String, f32> {
+    let mut rows: Vec<&PlaylistEntry> = entries.iter().collect();
+    rows.sort_by_key(|e| (e.added_at.is_some(), e.added_at, e.position));
+    flowy_core::recency_ranks(
+        rows.into_iter()
+            .map(|e| track_key(&e.track))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Same for a list shown in the order its source returned it: `newest_first` says which end
+/// holds the newest additions (the likes list: start; a YouTube playlist: end).
+pub(super) fn listed_recency(tracks: &[Track], newest_first: bool) -> HashMap<String, f32> {
+    let mut keys: Vec<String> = tracks.iter().map(track_key).collect();
+    if newest_first {
+        keys.reverse();
+    }
+    flowy_core::recency_ranks(keys)
+}
+
 #[cfg(test)]
 mod tests {
     use flowy_plugin_api::{ArtistRef, Track};
@@ -120,7 +145,43 @@ mod tests {
                 explicit: false,
                 view_count: None,
             },
+            added_at: None,
         }
+    }
+
+    #[test]
+    fn local_recency_orders_by_add_time_with_undated_rows_oldest() {
+        let mut rows = vec![
+            entry(0, "a", "A", "x"),
+            entry(1, "b", "B", "x"),
+            entry(2, "c", "C", "x"),
+            entry(3, "d", "D", "x"),
+        ];
+        // a, b undated (older version); d added before c.
+        rows[2].added_at = Some(200);
+        rows[3].added_at = Some(100);
+        let r = local_recency(&rows);
+        let keys: Vec<String> = rows.iter().map(|e| track_key(&e.track)).collect();
+        let key = |i: usize| keys[i].clone();
+        assert_eq!(
+            [r[&key(0)], r[&key(1)], r[&key(3)], r[&key(2)]],
+            [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+        );
+        // No dates at all: position order, higher position newer.
+        rows[2].added_at = None;
+        rows[3].added_at = None;
+        let r = local_recency(&rows);
+        assert_eq!((r[&key(0)], r[&key(3)]), (0.0, 1.0));
+    }
+
+    #[test]
+    fn listed_recency_follows_the_end_that_holds_the_newest() {
+        let rows = [entry(0, "a", "A", "x"), entry(1, "b", "B", "x")];
+        let tracks: Vec<Track> = rows.iter().map(|e| e.track.clone()).collect();
+        let forward = listed_recency(&tracks, false);
+        let reversed = listed_recency(&tracks, true);
+        assert_eq!(forward[&track_key(&tracks[1])], 1.0);
+        assert_eq!(reversed[&track_key(&tracks[0])], 1.0);
     }
 
     #[test]

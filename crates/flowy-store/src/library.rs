@@ -9,6 +9,8 @@ use crate::list_tools::{SnapshotReason, auto_snapshot_in};
 pub struct PlaylistEntry {
     pub position: i64,
     pub track: Track,
+    /// When the track was added (store clock); `None` for rows from before the column existed.
+    pub added_at: Option<i64>,
 }
 
 fn playlist_next_position_key(id: i64) -> String {
@@ -344,12 +346,14 @@ impl Store {
     pub fn playlist_entries(&self, id: i64) -> anyhow::Result<Vec<PlaylistEntry>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT position, json FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+            "SELECT position, json, added_at FROM playlist_tracks
+             WHERE playlist_id = ?1 ORDER BY position",
         )?;
         let rows = stmt.query_map([id], |r| {
             Ok(PlaylistEntry {
                 position: r.get(0)?,
                 track: track_from_json(r.get(1)?)?,
+                added_at: r.get(2)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -407,12 +411,17 @@ impl Store {
         let mut removed = Vec::with_capacity(positions.len());
         {
             let mut delete = tx.prepare(
-                "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2 RETURNING json",
+                "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2 RETURNING json, added_at",
             )?;
             for &position in positions {
-                let track =
-                    delete.query_row(params![id, position], |r| track_from_json(r.get(0)?))?;
-                removed.push(PlaylistEntry { position, track });
+                let (track, added_at) = delete.query_row(params![id, position], |r| {
+                    Ok((track_from_json(r.get(0)?)?, r.get(1)?))
+                })?;
+                removed.push(PlaylistEntry {
+                    position,
+                    track,
+                    added_at,
+                });
             }
         }
         let keys: Vec<(String, String)> = removed
@@ -436,16 +445,22 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        for PlaylistEntry { position, track } in entries {
+        for PlaylistEntry {
+            position,
+            track,
+            added_at,
+        } in entries
+        {
             tx.execute(
-                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     id,
                     position,
                     track.provider,
                     track.id,
-                    serde_json::to_string(track)?
+                    serde_json::to_string(track)?,
+                    added_at
                 ],
             )?;
             clear_yt_removed(&tx, id, &track.provider, &track.id)?;
@@ -789,9 +804,9 @@ pub(crate) fn add_to_playlist_in(
     for (offset, t) in tracks.iter().enumerate() {
         let pos = start + offset as i64;
         tx.execute(
-            "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, pos, t.provider, t.id, serde_json::to_string(t)?],
+            "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, pos, t.provider, t.id, serde_json::to_string(t)?, now],
         )?;
         clear_yt_removed(tx, id, &t.provider, &t.id)?;
     }

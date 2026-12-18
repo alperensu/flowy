@@ -279,6 +279,8 @@ pub struct Controller {
     radio_epoch: u64,
     auto_radio: bool,
     shared_playback: bool,
+    /// From `AppCommand::PlayRecency`, used up by the next `PlayContext`.
+    pending_recency: HashMap<String, f32>,
     blocked_tracks: std::collections::HashSet<String>,
     /// Smart shuffle: fetched, filtered recommendations not yet in the queue (memory only).
     rec_pool: VecDeque<Track>,
@@ -657,6 +659,7 @@ impl Controller {
             radio_epoch: 0,
             auto_radio,
             shared_playback: false,
+            pending_recency: HashMap::new(),
             blocked_tracks,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
@@ -958,6 +961,7 @@ impl Controller {
     }
 
     fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+        let recency = std::mem::take(&mut self.pending_recency);
         if start >= tracks.len() {
             return;
         }
@@ -989,19 +993,26 @@ impl Controller {
         self.preview = None;
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
-        self.set_context_shuffled(tracks, start, source);
+        self.set_context_shuffled(tracks, start, source, recency);
         self.skips = 0;
         self.enter_current(true);
     }
 
     /// Replaces the queue context. A saved shuffle mode is on from launch without a
     /// `SetShuffle`, so the recently played keys are refreshed here before the order is built.
-    fn set_context_shuffled(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
+    fn set_context_shuffled(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        recency: HashMap<String, f32>,
+    ) {
         if self.queue.shuffle() {
             let recent = self.recent_keys();
             self.queue.set_recent(&recent);
         }
-        self.queue.set_context(tracks, start, source);
+        self.queue
+            .set_context_with_recency(tracks, start, source, recency);
         self.smart_context_changed();
     }
 
@@ -1038,6 +1049,7 @@ impl Controller {
                 start,
                 source,
             } => self.play_context(tracks, start, source),
+            AppCommand::PlayRecency(recency) => self.pending_recency = recency,
             AppCommand::PlayTrack(t)
             | AppCommand::AddNext(t)
             | AppCommand::AddLast(t)

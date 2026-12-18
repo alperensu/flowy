@@ -353,6 +353,8 @@ pub struct PagesCtl {
     /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
     artist_stats: ArtistStatsVm,
     detail_source: Option<QueueSource>,
+    /// Ekli sayfanın eklenme yeniliği sıraları (karıştırma yeni eklenenlere hafifçe yönelir).
+    detail_recency: HashMap<String, f32>,
     /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
     now_source: Option<QueueSource>,
     now_state: PlaybackState,
@@ -872,6 +874,7 @@ impl PagesCtl {
             detail_art_url: String::new(),
             home_smart: Vec::new(),
             detail_source: None,
+            detail_recency: HashMap::new(),
             now_source: None,
             now_state: PlaybackState::Stopped,
             batch: std::cell::RefCell::new(None),
@@ -3151,6 +3154,18 @@ impl PagesCtl {
             .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
             .collect();
         self.decorate_rows(&mut rows);
+        // Yerel liste için `show_local_playlist` eklenme zamanlarından kendisi doldurur.
+        self.detail_recency = match (page, &route) {
+            (Page::Playlist, Some(PlaylistRoute::Liked)) => {
+                super::playlist::listed_recency(&vm.tracks, true)
+            }
+            // YouTube listesi eklenme sırasıyla gelir, yeni eklenen sonda; "LM" (Beğenilen
+            // Müzik) tersine, en yeni başta.
+            (Page::Playlist, Some(PlaylistRoute::Remote(rid))) => {
+                super::playlist::listed_recency(&vm.tracks, rid == "LM")
+            }
+            _ => HashMap::new(),
+        };
         self.detail_source = Some(match page {
             Page::Album => QueueSource::Album(id.to_string()),
             Page::Artist => QueueSource::Artist(id.to_string()),
@@ -3498,7 +3513,12 @@ impl PagesCtl {
             let meta = self.detail_meta.clone();
             self.record_played(&source, meta.as_ref());
         }
-        for cmd in play_context_commands(tracks, index, source, shuffle) {
+        let mut cmds = play_context_commands(tracks, index, source, shuffle);
+        if list == "detail" && !self.detail_recency.is_empty() {
+            let at = cmds.len() - 1;
+            cmds.insert(at, AppCommand::PlayRecency(self.detail_recency.clone()));
+        }
+        for cmd in cmds {
             self.send(cmd);
         }
     }
@@ -3615,7 +3635,9 @@ impl PagesCtl {
             super::LARGE_ART_PX,
         );
         let id = self.route.1.clone();
+        let recency = super::playlist::local_recency(&view.entries);
         self.show_detail(Page::Playlist, &id, vm);
+        self.detail_recency = recency;
         if let Some(ui) = self.ui() {
             ui.global::<DetailState>().set_reorderable(reorderable);
         }
