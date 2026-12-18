@@ -552,6 +552,12 @@ impl Store {
     /// was ignored (statistics off, shorter than 5 s, invalid, older than the
     /// retention, in the future or already recorded).
     pub fn record_listen(&self, ev: ListenEvent) -> anyhow::Result<bool> {
+        self.record_listen_with(ev, false)
+    }
+
+    /// Like [`Store::record_listen`]; with `taste_off` (a listen from a playlist the user
+    /// excluded from their taste) the event counts in statistics but not in the home seeds.
+    pub fn record_listen_with(&self, ev: ListenEvent, taste_off: bool) -> anyhow::Result<bool> {
         if !self.stats_enabled() {
             return Ok(false);
         }
@@ -567,6 +573,13 @@ impl Store {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut new_artists = 0;
         let added = insert_prepared(&tx, &p, &mut new_artists)?;
+        if added && taste_off {
+            tx.execute(
+                "UPDATE listen_events SET taste_off = 1
+                 WHERE provider = ?1 AND track_id = ?2 AND started_at = ?3",
+                params![p.provider, p.track_id, p.started_at],
+            )?;
+        }
         prune(&tx, cutoff, MAX_EVENTS)?;
         if new_artists > 0 {
             cap_artist_first(&tx, MAX_ARTIST_FIRST)?;

@@ -10,6 +10,7 @@ mod dl_ctl;
 mod drag_ctl;
 mod list_tools_ctl;
 mod menu_ctl;
+mod personal_ctl;
 mod statistics;
 
 /// Görsel testler için: gerçek yerel liste menüsü modeli (ana girişler ve her girişin alt
@@ -105,7 +106,7 @@ use super::settings::{
 use super::{
     CARD_ART_PX, FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction,
     MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist, card_route,
-    lyric_text, menu_effect, menu_entries, move_selection, palette_items, track_row,
+    lyric_text, menu_effect, menu_entries_with, move_selection, palette_items, personal, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -149,6 +150,8 @@ enum MenuCtx {
         track: Track,
         list: String,
         index: usize,
+        /// Etiket alt menüsündeki etiketler (giriş sırasıyla; menü açılırken anlık görüntü).
+        tags: Vec<String>,
     },
     Card(CardItem, Box<menu_ctl::CardSubs>),
     PickPlaylist {
@@ -191,6 +194,15 @@ enum DialogCtx {
         add: drag_ctl::Add,
         tracks: Vec<Track>,
     },
+    /// Şarkıya not ekle / düzenle (boş kayıt notu siler).
+    Note(Track),
+    /// Şarkıya yeni etiket yaz (var olan etiketler yazarken önerilir).
+    NewTag(Track),
+    /// Ayarlar > Kitaplık: etiketi yeniden adlandır (eski görünen ad).
+    RenameTag(String),
+    DeleteTag(String),
+    /// Bütün puan, not ve etiketleri sil.
+    ClearPersonal,
 }
 
 struct LocalPlaylistView {
@@ -391,6 +403,12 @@ pub struct PagesCtl {
     crash_pending: Vec<std::path::PathBuf>,
     crash_pref: crate::reports::CrashPref,
     lib_folder: Option<i64>,
+    /// Kişisel veri (puan, not, etiket), `provider:id` anahtarıyla; Store'dan okunur.
+    personal: HashMap<String, flowy_store::TrackPersonal>,
+    /// Kullanılan etiketler ve şarkı sayıları (alfabetik).
+    tag_counts: Vec<flowy_store::TagCount>,
+    /// Kitaplık > Etiketler süzgecinde seçili etiketler (görünen ad).
+    tag_filter: Vec<String>,
     now_track: Option<Track>,
     now_key: String,
     now_art_url: String,
@@ -802,6 +820,7 @@ impl PagesCtl {
         statistics::install(ui);
         with_pages(|p| {
             p.load_liked();
+            p.load_personal();
             p.load_downloads();
             p.load_settings();
             p.route_changed();
@@ -900,6 +919,9 @@ impl PagesCtl {
             crash_pending: Vec::new(),
             crash_pref: crate::reports::CrashPref::default(),
             lib_folder: None,
+            personal: HashMap::new(),
+            tag_counts: Vec::new(),
+            tag_filter: Vec::new(),
             now_track: None,
             now_key: String::new(),
             now_art_url: String::new(),
@@ -2716,6 +2738,11 @@ impl PagesCtl {
             self.load_downloads_list();
             return;
         }
+        // Etiketler süzgeci (filtre 5): çipler ve seçililerin hepsine sahip şarkılar.
+        if l.get_filter() == personal_ctl::TAG_FILTER && folder.is_none() {
+            self.load_tag_view();
+            return;
+        }
         if l.get_items().row_count() == 0 {
             l.set_status(0);
         }
@@ -2885,6 +2912,7 @@ impl PagesCtl {
         self.clear_dl_target();
         d.set_tint(slint::Color::from_argb_u8(0, 0, 0, 0));
         d.set_local(false);
+        d.set_taste_off(false);
         d.set_selectable(false);
         d.set_reorderable(false);
         self.hide_resume_chip();
@@ -3220,6 +3248,9 @@ impl PagesCtl {
         }
         d.set_can_pin(self.detail_pin.is_some());
         d.set_local(local);
+        if let (true, Some(PlaylistRoute::Local(n))) = (local, &route) {
+            self.refresh_taste_badge(*n);
+        }
         d.set_selectable(
             page == Page::Playlist && !matches!(&route, Some(PlaylistRoute::Smart(_))),
         );
@@ -3819,16 +3850,26 @@ impl PagesCtl {
         let liked = self.liked.contains(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
         let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
-        let entries = menu_entries(&track, liked, in_local, dl);
+        let facts =
+            personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
+        let (entries, subs) = menu_entries_with(&track, liked, in_local, dl, Some(&facts));
+        let tags: Vec<String> = facts
+            .all_tags
+            .iter()
+            .take(personal::TAG_MENU_MAX)
+            .map(|t| t.label.clone())
+            .collect();
         let title = track.title.clone();
-        self.open_menu(
+        self.open_menu_with_subs(
             MenuCtx::Track {
                 track,
                 list: list.to_string(),
                 index: i,
+                tags,
             },
             title,
             entries,
+            subs,
             x,
             y,
         );
@@ -3905,7 +3946,15 @@ impl PagesCtl {
             .unwrap_or_default();
         self.close_menu();
         match ctx {
-            MenuCtx::Track { track, list, index } => {
+            MenuCtx::Track {
+                track,
+                list,
+                index,
+                tags,
+            } => {
+                if self.personal_menu_action(&track, &tags, action) {
+                    return;
+                }
                 let Some(a) = MenuAction::from_index(action) else {
                     return;
                 };
@@ -3928,6 +3977,7 @@ impl PagesCtl {
                     Some(MenuEffect::Navigate(page, id)) => self.navigate(page, &id),
                     Some(MenuEffect::PickPlaylist) => self.pick_playlist(vec![track], x, y),
                     Some(MenuEffect::BlockTrack) => self.set_track_block(track, true),
+                    Some(MenuEffect::EditNote) => self.note_dialog(track),
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
@@ -4027,7 +4077,9 @@ impl PagesCtl {
         d.set_title(super::ui_text(title));
         d.set_body(super::safe_text(body, 600).into());
         d.set_input(input);
-        d.set_text(super::safe_text(text, 100).into());
+        d.set_text(super::safe_text(text, 600).into());
+        d.set_placeholder(t("Ad").into());
+        d.set_suggestions(vec_model(Vec::new()));
         d.set_confirm_label(confirm.into());
         d.set_cancel_label(t("Vazgeç").into());
         d.set_destructive(destructive);
@@ -4349,6 +4401,20 @@ impl PagesCtl {
         let Some(ctx) = self.dialog.take() else {
             return;
         };
+        if matches!(
+            ctx,
+            DialogCtx::Note(_)
+                | DialogCtx::NewTag(_)
+                | DialogCtx::RenameTag(_)
+                | DialogCtx::DeleteTag(_)
+                | DialogCtx::ClearPersonal
+        ) {
+            // Boş etiket adında kutu açık kalır (bağlam geri döner).
+            if let Some(keep) = self.personal_dialog_confirm(ctx, text.as_str()) {
+                self.dialog = Some(keep);
+            }
+            return;
+        }
         match ctx {
             DialogCtx::Tool(tool) => {
                 self.tool_dialog_confirm(tool);
@@ -4431,7 +4497,12 @@ impl PagesCtl {
                 | DialogCtx::DeleteDownloads
                 | DialogCtx::CrashReport(_)
                 | DialogCtx::BigAdd { .. }
-                | DialogCtx::Tool(_) => Ok(()),
+                | DialogCtx::Tool(_)
+                | DialogCtx::Note(_)
+                | DialogCtx::NewTag(_)
+                | DialogCtx::RenameTag(_)
+                | DialogCtx::DeleteTag(_)
+                | DialogCtx::ClearPersonal => Ok(()),
             };
             match res {
                 Ok(()) => post_pages(move |p| {
@@ -4793,6 +4864,7 @@ impl PagesCtl {
                     if let Some(track) = &np.track {
                         self.remember_resume_point(track, np.source.as_ref());
                     }
+                    self.stamp_now_rating();
                     self.start_now_stats(np.track.as_ref());
                     self.load_lyric_offset();
                     if np.track.is_some() {
@@ -5517,6 +5589,8 @@ fn wire(ui: &AppWindow) {
             p.load_library(&id);
         })
     });
+    l.on_toggle_tag(|i| with_pages(|p| p.toggle_tag_filter(i)));
+    l.on_clear_tags(|| with_pages(|p| p.clear_tag_filter()));
     l.on_new_playlist(|| with_pages(|p| p.new_playlist_dialog(Vec::new())));
     l.on_new_folder(|| {
         with_pages(|p| {
@@ -5538,6 +5612,13 @@ fn wire(ui: &AppWindow) {
     ui.global::<NowState>()
         .on_adjust_offset(|direction| with_pages(|p| p.adjust_lyric_offset(direction)));
     let now = ui.global::<NowState>();
+    now.on_rate(|n| {
+        with_pages(|p| {
+            if let Some(track) = p.now_track.clone() {
+                p.rate_track(track, u8::try_from(n.clamp(0, 5)).unwrap_or(0));
+            }
+        })
+    });
     now.on_set_instrument(|i| {
         with_pages(|p| {
             p.chords.instrument = Some(Instrument::from_index(i));
@@ -5678,6 +5759,7 @@ fn wire(ui: &AppWindow) {
     });
 
     let dl = ui.global::<DialogState>();
+    dl.on_edited(|t| with_pages(|p| p.dialog_edited(t.as_str())));
     dl.on_confirm(|t| with_pages(|p| p.dialog_confirm(t)));
     dl.on_cancel(|| with_pages(|p| p.dialog_cancel()));
     dl.on_link(|| with_pages(|p| p.dialog_link()));
@@ -6044,6 +6126,10 @@ fn wire(ui: &AppWindow) {
             p.persist(keys::SPOTIFY_LISTENERS, on);
         })
     });
+    st.on_set_ratings(|on| with_pages(|p| p.set_ratings_setting(on)));
+    st.on_rename_tag(|i| with_pages(|p| p.rename_tag_dialog(i)));
+    st.on_delete_tag(|i| with_pages(|p| p.delete_tag_dialog(i)));
+    st.on_clear_personal(|| with_pages(|p| p.clear_personal_dialog()));
     st.on_set_show_smart_playlists(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

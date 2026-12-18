@@ -62,15 +62,27 @@ impl Store {
     }
 
     pub fn record_play(&self, track: &Track, at_unix: i64) -> anyhow::Result<()> {
+        self.record_play_with(track, at_unix, false)
+    }
+
+    /// Like [`Store::record_play`]; with `taste_off` the play stays in the history but the
+    /// taste profile and the home seeds ignore it (a listen from a playlist the user excluded).
+    pub fn record_play_with(
+        &self,
+        track: &Track,
+        at_unix: i64,
+        taste_off: bool,
+    ) -> anyhow::Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO plays (provider, id, json, at) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO plays (provider, id, json, at, taste_off) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 track.provider,
                 track.id,
                 serde_json::to_string(track)?,
-                at_unix
+                at_unix,
+                taste_off
             ],
         )?;
         // Retention: trim the oldest rows beyond the cap.

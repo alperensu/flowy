@@ -226,6 +226,8 @@ pub struct Controller {
     state: PlaybackState,
     volume: f32,
     private_session: bool,
+    /// The playing track started from a playlist excluded from the taste profile.
+    cur_taste_off: bool,
     liked: bool,
     sleep: SleepState,
     sleep_fade_secs: u32,
@@ -627,6 +629,7 @@ impl Controller {
             state: PlaybackState::Stopped,
             volume: 1.0,
             private_session: false,
+            cur_taste_off: false,
             liked: false,
             sleep: SleepState::Off,
             sleep_fade_secs: SLEEP_FADE_DEFAULT_SECS,
@@ -2559,6 +2562,7 @@ impl Controller {
         self.pending_play = false;
         // Normally already flushed with a precise reason by the caller.
         self.finish_listen(EndedReason::Skipped);
+        self.cur_taste_off = self.current_taste_off();
         // An end-of-track fade belongs to the track that is being left.
         if self.sleep.is_end_of_track() {
             self.cancel_sleep_fade();
@@ -2571,6 +2575,7 @@ impl Controller {
             // Previews (playlist import) never reach the listening statistics.
             private: self.private_session || self.preview.is_some(),
             audible: false,
+            taste_off: self.cur_taste_off,
         });
         self.track_gen += 1;
         self.load_gen += 1;
@@ -3573,7 +3578,7 @@ impl Controller {
             })
             .flatten();
         // Synchronous like the other store writes; this runs on the core thread, not the UI's.
-        if matches!(self.store.record_listen(ev), Ok(true))
+        if matches!(self.store.record_listen_with(ev, s.taste_off), Ok(true))
             && let Some((artist_id, track_id)) = target
         {
             self.emit(CoreEvent::ListenCounted {
@@ -3584,13 +3589,28 @@ impl Controller {
         }
     }
 
+    /// The playing track started from a local playlist that is kept out of the taste profile.
+    fn current_taste_off(&self) -> bool {
+        if !self.queue.current_from_context() {
+            return false;
+        }
+        match self.queue.source() {
+            Some(QueueSource::Playlist(key)) => {
+                local_playlist_id(key).is_some_and(|id| self.store.playlist_taste_off(id))
+            }
+            _ => false,
+        }
+    }
+
     fn maybe_record(&mut self) {
         if self.recorded || self.private_session || self.preview.is_some() {
             return;
         }
         if crate::listen::listen_complete(self.listened_ms, self.duration_ms) {
             if let Some(t) = self.queue.current() {
-                let _ = self.store.record_play(t, now_unix());
+                let _ = self
+                    .store
+                    .record_play_with(t, now_unix(), self.cur_taste_off);
             }
             self.recorded = true;
         }

@@ -12,6 +12,7 @@ pub mod home_filter;
 pub mod import;
 pub mod library;
 mod lyrics;
+pub mod personal;
 mod playlist;
 mod profile_sync;
 mod prompts;
@@ -330,6 +331,9 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         dl: downloads::DL_NONE,
         dl_progress: 0.0,
         dimmed: false,
+        // Kişisel puan ve not satır kurulunca `decorate_rows` ile yazılır.
+        rating: 0,
+        note: SharedString::new(),
     }
 }
 
@@ -647,10 +651,16 @@ pub enum MenuAction {
     Download,
     RemoveDownload,
     BlockTrack,
+    /// Alt menü: puan ver (eylemler `personal::RATE_BASE`..).
+    Rate,
+    /// Not ekle / düzenle (iletişim kutusu).
+    Note,
+    /// Alt menü: etiketler (eylemler `personal::TAG_NEW`, `TAG_BASE`..).
+    Tags,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 11] = [
+    pub const ALL: [MenuAction; 14] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -662,6 +672,9 @@ impl MenuAction {
         MenuAction::Download,
         MenuAction::RemoveDownload,
         MenuAction::BlockTrack,
+        MenuAction::Rate,
+        MenuAction::Note,
+        MenuAction::Tags,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -685,6 +698,8 @@ pub enum MenuEffect {
     /// Yerel listeden bu konumdaki şarkıyı çıkar.
     RemoveFromPlaylist,
     BlockTrack,
+    /// Not ekle / düzenle iletişim kutusunu aç.
+    EditNote,
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -697,6 +712,18 @@ fn first_artist_id(t: &Track) -> Option<&str> {
 /// `dl`: şarkının indirme kodu (`downloads::DL_*`); indirilmiş, iniyor ya da duraklatılmışsa
 /// "İndirilenlerden kaldır", aksi halde "İndir" gösterilir.
 pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) -> Vec<MenuEntry> {
+    menu_entries_with(t, liked, in_local_playlist, dl, None).0
+}
+
+/// [`menu_entries`] ve kişisel giriş grubu (Puan ver, Not, Etiketler: yıkıcı gruptan önce) ile
+/// her ana girişin alt menüsü (alt menüsü olmayanda boş). `personal` yoksa grup eklenmez.
+pub fn menu_entries_with(
+    t: &Track,
+    liked: bool,
+    in_local_playlist: bool,
+    dl: i32,
+    personal: Option<&personal::PersonalFacts>,
+) -> (Vec<MenuEntry>, Vec<Vec<MenuEntry>>) {
     // Gruplar: sıra | liste/beğeni/radyo | gezinme | yıkıcı.
     let entry = |a: MenuAction, label: &str, enabled: bool, icon: &str, group: i32| MenuEntry {
         label: label.into(),
@@ -801,7 +828,24 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
         "x",
         3,
     ));
-    v
+    let mut subs = vec![Vec::new(); v.len()];
+    if let Some(f) = personal {
+        // Kişisel grup gezinmeden sonra, yıkıcı gruptan önce; yıkıcı grup bir basamak kayar.
+        let at = v.iter().position(|e| e.group == 3).unwrap_or(v.len());
+        for e in &mut v[at..] {
+            e.group = 4;
+        }
+        let (group, group_subs) = personal::menu_group(
+            f,
+            MenuAction::Rate.index(),
+            MenuAction::Note.index(),
+            MenuAction::Tags.index(),
+            3,
+        );
+        v.splice(at..at, group);
+        subs.splice(at..at, group_subs);
+    }
+    (v, subs)
 }
 
 /// Menü eylemini komuta/gezinmeye çevirir. Gerçekleştirilemiyorsa `None`.
@@ -818,6 +862,9 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
         MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),
         MenuAction::BlockTrack => MenuEffect::BlockTrack,
+        // Alt menü girişi kendi başına bir şey yapmaz; seçimler `personal::*_BASE` eylemleridir.
+        MenuAction::Rate | MenuAction::Tags => return None,
+        MenuAction::Note => MenuEffect::EditNote,
     })
 }
 

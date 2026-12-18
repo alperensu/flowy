@@ -153,12 +153,13 @@ impl PagesCtl {
 
     /// Yeni kurulan satırlara indirme alanlarını yazar.
     pub(super) fn decorate_rows(&self, rows: &mut [TrackRow]) {
-        for r in rows {
+        for r in rows.iter_mut() {
             let (dl, progress, dimmed) = self.dl_fields(&r.key);
             r.dl = dl;
             r.dl_progress = progress;
             r.dimmed = dimmed;
         }
+        self.stamp_personal_rows(rows);
     }
 
     /// Açık şarkı modellerinde yalnız `only` anahtarlı (hepsi: `None`) ve değişmiş satırları yazar.

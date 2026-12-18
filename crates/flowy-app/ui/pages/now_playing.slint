@@ -1,7 +1,7 @@
 import { PillButton } from "../components/buttons.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
-import { NowState, AppState, Page } from "../state.slint";
-import { EmptyState, SkeletonBar } from "../components/page_parts.slint";
+import { NowState, AppState, Page, SettingsState } from "../state.slint";
+import { EmptyState, SkeletonBar, StarRating } from "../components/page_parts.slint";
 import { LyricsPanel } from "lyrics_panel.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { SongCover, SongIdentity } from "../components/song_motion.slint";
@@ -93,6 +93,17 @@ export component NowPlayingPage inherits Rectangle {
                         enabled: album-ta.enabled;
                         radius: 4px;
                         activate => { AppState.navigate(Page.album, NowState.album-id); }
+                    }
+                }
+                // Kişisel puan (Ayarlar > Kitaplık'ta açıksa): yıldıza bas, aynı yıldıza yeniden basınca kalkar.
+                if SettingsState.ratings: Rectangle {
+                    height: 30px;
+                    StarRating {
+                        y: (parent.height - self.height) / 2;
+                        interactive: true;
+                        star: 20px;
+                        rating: NowState.rating;
+                        rate(n) => { NowState.rate(n); }
                     }
                 }
             }

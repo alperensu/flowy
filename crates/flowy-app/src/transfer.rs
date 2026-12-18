@@ -16,7 +16,9 @@ use crate::{keys, prefs};
 /// 2: tüm tercihleri taşıyan anahtar → değer tablosu (1, yalnız temel tercihlerdi).
 const VERSION: u32 = 2;
 const PLAYLIST_VERSION: u32 = 1;
-const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+/// Ayar dosyasının en büyük boyutu. Tercihler birkaç KiB tutar; geri kalanı kişisel veridir
+/// (en çok `MAX_PERSONAL_TRACKS` şarkının puanı, notu ve etiketleri).
+const MAX_SETTINGS_BYTES: u64 = 32 * 1024 * 1024;
 /// İçe aktarmada kabul edilen en büyük ses önbelleği (varsayılan 2 GiB).
 const CACHE_MAX_IMPORT_BYTES: i64 = 64 * 1024 * 1024 * 1024;
 /// Güvenlikle ilgili olduğu için dosyadan alınmayan tercihler: dışa aktarılır ama içe aktarma
@@ -95,6 +97,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::COVER_ROUND, Rule::Int(0, 2)),
     (keys::SHOW_SMART_PLAYLISTS, Rule::Bool),
     (keys::SPOTIFY_LISTENERS, Rule::Bool),
+    (keys::TRACK_RATINGS, Rule::Bool),
     (keys::TITLEBAR, Rule::OneOf(&["flowy", "windows"])),
     (keys::PRELOAD, Rule::Preload),
     (keys::RESTORE_QUEUE, Rule::Bool),
@@ -146,6 +149,58 @@ const ENTRIES: &[(&str, Rule)] = &[
 struct SettingsFile {
     version: u32,
     settings: BTreeMap<String, Value>,
+    /// Şarkılara verilen puan, not ve etiketler. Dosyada varsa içe aktarma bütün kişisel veriyi
+    /// bununla değiştirir; yoksa kişisel veriye dokunmaz (eski dışa aktarımlar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal: Option<Vec<PersonalRecord>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersonalRecord {
+    track: Track,
+    #[serde(default)]
+    rating: u8,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+impl PersonalRecord {
+    fn from_entry(e: flowy_store::PersonalEntry) -> Self {
+        Self {
+            track: e.track,
+            rating: e.data.rating,
+            note: e.data.note,
+            tags: e.data.tags,
+        }
+    }
+
+    fn into_entry(self) -> flowy_store::PersonalEntry {
+        flowy_store::PersonalEntry {
+            track: self.track,
+            data: flowy_store::TrackPersonal {
+                rating: self.rating,
+                note: self.note,
+                tags: self.tags,
+            },
+        }
+    }
+
+    /// Dosyadan gelen kayıt sınırların içinde mi (sınırı aşan dosya baştan reddedilir).
+    fn is_valid(&self) -> bool {
+        let id_ok = |s: &str| !s.trim().is_empty() && s.chars().count() <= 200;
+        id_ok(&self.track.provider)
+            && id_ok(&self.track.id)
+            && self.rating <= flowy_store::MAX_RATING
+            && self.note.chars().count() <= flowy_store::MAX_NOTE_CHARS
+            && self.tags.len() <= flowy_store::MAX_TAGS_PER_TRACK
+            && self.tags.iter().all(|t| {
+                flowy_store::clean_tag(t).is_some_and(|c| &c == t)
+                    && t.chars().count() <= flowy_store::MAX_TAG_CHARS
+            })
+    }
 }
 
 /// Dosyadan gelen anahtar adı günlüğe ve hataya kısaltılıp denetim karakterleri kaçırılarak girer.
@@ -163,9 +218,16 @@ impl SettingsFile {
                 rule.accepts(&v).then(|| ((*key).to_owned(), v))
             })
             .collect();
+        // Okunamayan kişisel veri dışa aktarmayı bozmaz: ayarlar yine yazılır.
+        let personal = store
+            .export_personal()
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(|v| v.into_iter().map(PersonalRecord::from_entry).collect());
         Self {
             version: VERSION,
             settings,
+            personal,
         }
     }
 
@@ -186,6 +248,16 @@ impl SettingsFile {
                 shown_key(key)
             );
         }
+        if let Some(records) = &self.personal {
+            ensure!(
+                records.len() <= flowy_store::MAX_PERSONAL_TRACKS,
+                "Ayar dosyasında çok fazla puanlı şarkı var"
+            );
+            ensure!(
+                records.iter().all(PersonalRecord::is_valid),
+                "Ayar dosyasında geçersiz puan, not ya da etiket var"
+            );
+        }
         Ok(())
     }
 
@@ -201,7 +273,23 @@ impl SettingsFile {
         let entries: Vec<(&str, Value)> = imported()
             .filter_map(|(k, rule)| self.settings.get(*k).map(|v| (*k, rule.normalized(v))))
             .collect();
-        store.replace_settings(&scope, &entries)
+        store.replace_settings(&scope, &entries)?;
+        if let Some(records) = &self.personal {
+            let entries: Vec<_> = records
+                .iter()
+                .map(|r| {
+                    PersonalRecord {
+                        track: r.track.clone(),
+                        rating: r.rating,
+                        note: r.note.clone(),
+                        tags: r.tags.clone(),
+                    }
+                    .into_entry()
+                })
+                .collect();
+            store.import_personal(&entries)?;
+        }
+        Ok(())
     }
 }
 
@@ -591,6 +679,93 @@ mod tests {
         let big = dir.path().join("big.json");
         std::fs::write(&big, vec![b' '; (MAX_SETTINGS_BYTES + 1) as usize]).unwrap();
         assert!(import_settings(&big, &store).is_err());
+    }
+
+    fn personal_track(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: format!("Şarkı {id}"),
+            artists: vec![],
+            album: None,
+            duration_ms: Some(180_000),
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    #[test]
+    fn ratings_notes_and_tags_round_trip_through_the_profile_file() {
+        let store = Store::open_in_memory().unwrap();
+        store.set(keys::TRACK_RATINGS, &true).unwrap();
+        let (a, b) = (personal_track("a"), personal_track("b"));
+        store.set_rating(&a, 4).unwrap();
+        store
+            .set_note(&a, "ilk dinleyiş: yağmurlu bir akşam")
+            .unwrap();
+        store.set_tags(&a, &["gece", "Yol"]).unwrap();
+        store.set_tags(&b, &["gece"]).unwrap();
+        let (_dir, path, json) = exported(&store);
+        assert_eq!(json["settings"][keys::TRACK_RATINGS], true);
+        assert_eq!(json["personal"].as_array().unwrap().len(), 2);
+
+        // Başka bir kuruluma aktarılınca birebir aynı gelir; eski kişisel veri silinir.
+        let other = Store::open_in_memory().unwrap();
+        other.set_rating(&personal_track("eski"), 1).unwrap();
+        import_settings(&path, &other).unwrap();
+        assert_eq!(other.get::<bool>(keys::TRACK_RATINGS), Some(true));
+        assert_eq!(other.personal_all().unwrap(), store.personal_all().unwrap());
+        assert_eq!(
+            other.tracks_with_tags(&["gece"]).unwrap().len(),
+            2,
+            "etiket süzgeci aktarılan şarkıları bulur"
+        );
+        assert!(other.personal_of("ytmusic", "eski").unwrap().is_empty());
+
+        // Kişisel veri yoksa alan dosyada yer almaz ve içe aktarma mevcut veriye dokunmaz.
+        let empty = Store::open_in_memory().unwrap();
+        let (_d, empty_path, empty_json) = exported(&empty);
+        assert!(empty_json.get("personal").is_none());
+        import_settings(&empty_path, &other).unwrap();
+        assert_eq!(other.export_personal().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn import_rejects_out_of_range_personal_data_and_changes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_rating(&personal_track("a"), 5).unwrap();
+        store.set(keys::MOTION_LEVEL, &1).unwrap();
+        let (_dir, path, good) = exported(&store);
+        let mut cases: Vec<Value> = Vec::new();
+        let mut c = good.clone();
+        c["personal"][0]["rating"] = 6.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["note"] = "x".repeat(501).into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["tags"] = serde_json::json!(["  Gece "]);
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["tags"] =
+            serde_json::json!((0..21).map(|i| format!("t{i}")).collect::<Vec<_>>());
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["tags"] = serde_json::json!(["x".repeat(31)]);
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["tuhaf"] = 1.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c["personal"][0]["track"]["id"] = "".into();
+        cases.push(c);
+        for case in cases {
+            std::fs::write(&path, serde_json::to_vec(&case).unwrap()).unwrap();
+            assert!(import_settings(&path, &store).is_err(), "{case}");
+            assert_eq!(store.get::<u8>(keys::MOTION_LEVEL), Some(1));
+            assert_eq!(store.personal_of("ytmusic", "a").unwrap().rating, 5);
+        }
     }
 
     #[test]

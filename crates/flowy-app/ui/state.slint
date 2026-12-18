@@ -88,6 +88,17 @@ export struct TrackRow {
     dl-progress: float,
     // Çevrimdışı ve indirilmemiş: soluk gösterilir (Rust hesaplar).
     dimmed: bool,
+    // Kişisel puan 0..5 (0: puansız); satırda yalnız Ayarlar > Kitaplık > puan açıkken görünür.
+    rating: int,
+    // Kişisel notun ilk satırı (kısaltılmış); boşsa nottan söz edilmez, doluysa satırda not simgesi çıkar.
+    note: string,
+}
+
+// Etiket çipi / ayar satırı: ad, kaç şarkıda olduğu, süzgeçte seçili mi.
+export struct TagRow {
+    label: string,
+    count: int,
+    selected: bool,
 }
 
 // "İndirilenler" listesi satırı. kind: "album" | "playlist" | "liked" | "track".
@@ -402,6 +413,13 @@ export global LibraryState {
     in-out property <string> folder-name;
     in-out property <bool> in-folder;
     in-out property <int> liked-count;
+    // Etiketler süzgeci (filtre 5): çipler, seçililerin hepsine sahip şarkılar ve durumu
+    // (0 yükleniyor, 1 liste, 3 hiç etiket yok, 4 etiket seç, 5 eşleşen yok).
+    in-out property <[TagRow]> tags;
+    in-out property <[TrackRow]> tag-tracks;
+    in-out property <int> tag-status: 0;
+    callback toggle-tag(int);
+    callback clear-tags();
     callback set-filter(int);
     callback set-sort(int);
     callback new-playlist();
@@ -452,6 +470,8 @@ export global DetailState {
     in-out property <bool> pinned;
     // Yerel liste: yeniden adlandır / sil / listeden çıkar.
     in-out property <bool> local;
+    // Yerel liste "Bu liste zevkimi etkilemesin" modunda (başlıkta rozet).
+    in-out property <bool> taste-off;
     // Yerel liste Eklenme sırasında: satırlar sürüklenerek yeniden sıralanır.
     in-out property <bool> reorderable;
     in-out property <bool> selectable;
@@ -515,6 +535,9 @@ export global NowState {
     // "YouTube: 1,2 Mn · Flowy: 340 · Sen: 12" (yalnız bilinenler); yüklenirken iskelet.
     in-out property <string> stats-line;
     in-out property <bool> stats-loading;
+    // Çalan şarkının kişisel puanı (0..5); yalnız Ayarlar > Kitaplık > puan açıkken gösterilir.
+    in-out property <int> rating;
+    callback rate(int);
 
     // --- Enstrüman (akor) bölümü; Rust: src/pages/chords_ui.rs ---
     // 0 sözler, 1 enstrüman
@@ -608,10 +631,15 @@ export global DialogState {
     // değilse her satır ayrı işaretlenir (kutu). Satıra basmak `toggle-row` çağırır.
     in-out property <[DialogRow]> rows;
     in-out property <bool> rows-single;
+    // Metin kutusunun yer tutucusu ve yazarken önerilen hazır değerler (etiket yazarken var olan
+    // etiketler); öneriye basınca metin onunla değişir.
+    in-out property <string> placeholder: @tr("Ad");
+    in-out property <[string]> suggestions;
     callback confirm(string);
     callback cancel();
     callback link();
     callback toggle-row(int);
+    callback edited(string);
 }
 
 // Geri bildirim metni sınır sonucu: `changed` doğruysa Slint metni `text` ile değiştirir ve
@@ -763,6 +791,10 @@ export global SettingsState {
     in-out property <bool> show-smart-playlists: false;
     // Sanatçı sayfasında Spotify aylık dinleyici sayısı aransın mı.
     in-out property <bool> spotify-listeners: true;
+    // Şarkı puanları satırlarda ve çalan şarkıda gösterilsin mi (puan vermek her zaman menüden olur).
+    in-out property <bool> ratings: false;
+    // Ayarlar > Kitaplık > Etiketler: kullanılan etiketler ve şarkı sayıları.
+    in-out property <[TagRow]> tag-rows;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -806,6 +838,10 @@ export global SettingsState {
     callback set-sidebar-artists(bool);
     callback set-show-smart-playlists(bool);
     callback set-spotify-listeners(bool);
+    callback set-ratings(bool);
+    callback rename-tag(int);
+    callback delete-tag(int);
+    callback clear-personal();
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);

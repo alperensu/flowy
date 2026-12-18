@@ -315,7 +315,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 14] = [
+pub const CATEGORIES: [&str; 15] = [
     mark("Görünüm"),
     mark("Hareket"),
     mark("Oynatma"),
@@ -329,6 +329,7 @@ pub const CATEGORIES: [&str; 14] = [
     mark("Bağlantılar"),
     mark("Performans"),
     mark("Sözler"),
+    mark("Kitaplık"),
     mark("Hakkında"),
 ];
 
@@ -917,10 +918,28 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Varsayılan enstrüman",
         "akor gitar ukulele piyano diyagram",
     ),
-    e("about", 13, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "track-ratings",
+        13,
+        "Şarkı puanlarını göster",
+        "puan yıldız derece not etiket kişisel kitaplık",
+    ),
+    e(
+        "track-tags",
+        13,
+        "Etiketler",
+        "etiket yeniden adlandır sil kitaplık şarkı",
+    ),
+    e(
+        "personal-clear",
+        13,
+        "Puan, not ve etiketler",
+        "puan not etiket sil temizle kişisel kitaplık",
+    ),
+    e("about", 14, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        13,
+        14,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -1041,7 +1060,8 @@ mod tests {
         assert!(ids("hariç").contains(&"game-exclude"));
         assert!(ids("performans").contains(&"game-mode"));
         assert_eq!(CATEGORIES[11], "Performans");
-        assert_eq!(CATEGORIES[13], "Hakkında");
+        assert_eq!(CATEGORIES[13], "Kitaplık");
+        assert_eq!(CATEGORIES[14], "Hakkında");
         assert_eq!(CATEGORIES[9], "Sistem");
     }
 

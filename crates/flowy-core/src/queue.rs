@@ -816,6 +816,12 @@ impl Queue {
         self.smart && self.shuffle
     }
 
+    /// Whether the playing track comes from the queue's context (not queued by hand and not
+    /// a recommendation): the only plays that count as "started from" the context's playlist.
+    pub fn current_from_context(&self) -> bool {
+        self.cur_idx.is_some() && !self.cur_rec
+    }
+
     /// Whether the playing track was a recommendation.
     pub fn current_recommended(&self) -> bool {
         self.cur_rec

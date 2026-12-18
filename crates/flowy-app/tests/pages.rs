@@ -287,6 +287,56 @@ fn context_menu_groups_and_marks_destructive() {
 }
 
 #[test]
+fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus() {
+    use flowy_app::pages::menu_entries_with;
+    use flowy_app::pages::personal::{PersonalFacts, RATE_BASE, TAG_NEW};
+    let facts = PersonalFacts {
+        rating: 3,
+        has_note: true,
+        own_tags: vec!["gece".into()],
+        all_tags: vec![flowy_store::TagCount {
+            label: "gece".into(),
+            count: 2,
+        }],
+    };
+    let (items, subs) = menu_entries_with(&track("a", "x"), false, true, 0, Some(&facts));
+    assert_eq!(items.len(), subs.len(), "her girişin alt menü yuvası var");
+    let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
+    assert_eq!(
+        &labels[8..],
+        [
+            "Puan ver",
+            "Notu düzenle",
+            "Etiketler",
+            "Listeden çıkar",
+            "Bunu bir daha çalma"
+        ]
+    );
+    let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
+    assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
+    assert_eq!(&groups[8..], [3, 3, 3, 4, 4]);
+    // Yalnız Puan ver ve Etiketler alt menü açar; eylem numaraları ana menüyle çakışmaz.
+    assert!(items[8].submenu && !items[9].submenu && items[10].submenu);
+    assert_eq!(subs[8][0].action, RATE_BASE + 1);
+    assert_eq!(subs[10][0].action, TAG_NEW);
+    assert!(subs[9].is_empty());
+    for (i, e) in items.iter().enumerate() {
+        assert!(MenuAction::from_index(e.action).is_some(), "{i}");
+        assert_eq!(e.submenu, !subs[i].is_empty(), "{i}");
+    }
+    assert!(menu_effect(MenuAction::Rate, &track("a", "x")).is_none());
+    assert!(menu_effect(MenuAction::Tags, &track("a", "x")).is_none());
+    assert!(matches!(
+        menu_effect(MenuAction::Note, &track("a", "x")),
+        Some(MenuEffect::EditNote)
+    ));
+    // Kişisel olgu yoksa menü eskisi gibidir.
+    let (plain, plain_subs) = menu_entries_with(&track("a", "x"), false, true, 0, None);
+    assert_eq!(plain.len(), 10);
+    assert!(plain_subs.iter().all(Vec::is_empty));
+}
+
+#[test]
 fn context_menu_disables_missing_links() {
     let items = menu_entries(&bare_track(), false, false, 0);
     assert!(!items[6].enabled, "sanatçı kimliği yok");

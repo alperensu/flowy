@@ -437,7 +437,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Hakkında")];
+    property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Kitaplık"), @tr("Hakkında")];
     property <[string]> cat-desc: [
         @tr("Renk, saydamlık, yazı ve yoğunluk."),
         @tr("Arayüzdeki geçişlerin ne kadar canlı olacağı."),
@@ -452,6 +452,7 @@ export component SettingsPage inherits Rectangle {
         @tr("Discord etkinliği, ListenBrainz ve Last.fm."),
         @tr("Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder."),
         @tr("Söz paneli ve akor gösterimi."),
+        @tr("Şarkı puanı, not ve etiketlerin; yalnız bu bilgisayarda tutulur."),
         @tr("Sürüm ve lisans."),
     ];
     // Aramada satırın üstündeki kategori adı.
@@ -2129,10 +2130,64 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    // --- Hakkında (13) ---
-                    if SettingsState.shown("feedback", 13): Row {
-                        sid: "feedback";
+                    // --- Kitaplık (13) ---
+                    if SettingsState.shown("track-ratings", 13): Row {
+                        sid: "track-ratings";
                         eyebrow: root.eyebrow(13);
+                        label: @tr("Şarkı puanlarını göster");
+                        hint: @tr("Açıkken şarkı satırlarında ve çalan şarkıda 5 yıldızlı kişisel puanın görünür. Puan vermek için bir şarkıya sağ tıkla, “Puan ver”. Puanlar, notlar ve etiketler yalnız bu bilgisayarda kalır.");
+                        Toggle {
+                            label: @tr("Şarkı puanlarını göster");
+                            on: SettingsState.ratings;
+                            toggled(v) => { SettingsState.set-ratings(v); }
+                        }
+                    }
+                    if SettingsState.shown("track-tags", 13): Row {
+                        sid: "track-tags";
+                        eyebrow: root.eyebrow(13);
+                        label: @tr("Etiketler");
+                        hint: SettingsState.tag-rows.length == 0 ? @tr("Henüz etiket yok. Bir şarkıya sağ tıklayıp “Etiketler” ile ekleyebilirsin.") : @tr("Bir etiketi yeniden adlandırınca her şarkıda değişir; var olan bir adı verirsen ikisi birleşir. Silmek etiketi her şarkıdan kaldırır.");
+                        VerticalLayout {
+                            spacing: Theme.sp-4;
+                            alignment: start;
+                            for tg[i] in SettingsState.tag-rows: HorizontalLayout {
+                                spacing: Theme.sp-8;
+                                alignment: end;
+                                Text {
+                                    text: tg.label + " · " + tg.count;
+                                    font-size: Theme.fs-13;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Chip {
+                                    text: @tr("Yeniden adlandır");
+                                    accessible-label: @tr("Yeniden adlandır: ") + tg.label;
+                                    clicked => { SettingsState.rename-tag(i); }
+                                }
+                                Chip {
+                                    text: @tr("Sil");
+                                    accessible-label: @tr("Sil: ") + tg.label;
+                                    clicked => { SettingsState.delete-tag(i); }
+                                }
+                            }
+                        }
+                    }
+                    if SettingsState.shown("personal-clear", 13): Row {
+                        sid: "personal-clear";
+                        eyebrow: root.eyebrow(13);
+                        label: @tr("Puan, not ve etiketler");
+                        hint: @tr("Bütün şarkılardaki puanları, notları ve etiketleri siler. Çalma listelerine ve beğenilere dokunmaz.");
+                        PillButton {
+                            text: @tr("Hepsini sil");
+                            clicked => { SettingsState.clear-personal(); }
+                        }
+                    }
+
+                    // --- Hakkında (14) ---
+                    if SettingsState.shown("feedback", 14): Row {
+                        sid: "feedback";
+                        eyebrow: root.eyebrow(14);
                         label: @tr("Geri bildirim");
                         hint: FeedbackState.offline ? @tr("Çevrimdışısın; bağlantı gelince geri bildirim gönderebilirsin.") : @tr("Flowy hakkında puan ver, düşüncelerini yaz. Gizli oturum bunu etkilemez: göndermek senin seçimin.");
                         PillButton {
@@ -2141,9 +2196,9 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 13): Row {
+                    if SettingsState.shown("about", 14): Row {
                         sid: "about";
-                        eyebrow: root.eyebrow(13);
+                        eyebrow: root.eyebrow(14);
                         label: @tr("Flowy ") + SettingsState.version;
                         hint: @tr("GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı.");
                         // Marka işareti (vurgu rengi).

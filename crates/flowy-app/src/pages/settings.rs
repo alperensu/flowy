@@ -126,6 +126,7 @@ pub struct UiPrefs {
     pub playlist_resume: bool,
     pub show_smart_playlists: bool,
     pub spotify_listeners: bool,
+    pub track_ratings: bool,
     pub chords_panel: bool,
     pub chords_instrument: i32,
 }
@@ -176,6 +177,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         playlist_resume: st.get(keys::PLAYLIST_RESUME).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
         spotify_listeners: st.get(keys::SPOTIFY_LISTENERS).unwrap_or(true),
+        track_ratings: st.get(keys::TRACK_RATINGS).unwrap_or(false),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
     }
@@ -224,6 +226,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_playlist_resume(p.playlist_resume);
     s.set_show_smart_playlists(p.show_smart_playlists);
     s.set_spotify_listeners(p.spotify_listeners);
+    s.set_ratings(p.track_ratings);
     s.set_chords_panel(p.chords_panel);
     s.set_chords_instrument(p.chords_instrument);
     let n = ui.global::<crate::NowState>();
