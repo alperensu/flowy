@@ -19,6 +19,16 @@ const RADIO_HEAD: usize = 10;
 const RADIO_LIMIT: usize = 25;
 const CONSENSUS_WEIGHT: i32 = 3;
 const PLAYLIST_ARTIST_WEIGHT: i32 = 2;
+/// Bonus for a candidate by an artist of the playlist's most-played tracks. Stronger than
+/// [`PLAYLIST_ARTIST_WEIGHT`] (it replaces it, it does not add to it): the playlist's favourites
+/// steer the mix more than its other artists.
+const TOP_ARTIST_WEIGHT: i32 = 4;
+/// Share of the playlist (a quarter, rounded up, played tracks only) that counts as its most
+/// played tracks: `ceil(len / TOP_QUARTILE_DIVISOR)`.
+const TOP_QUARTILE_DIVISOR: usize = 4;
+/// Of the seeds after the current track, this share (percent, rounded up) comes from the most
+/// played tracks; the rest keeps sampling the whole playlist by section.
+const HOT_SEED_PERCENT: usize = 60;
 const HEAD_WEIGHT: i32 = 3;
 const TAIL_WEIGHT: i32 = 1;
 const CLUSTERED_ARTIST_PENALTY: i32 = 5;
@@ -123,13 +133,39 @@ pub fn smart_status(
     }
 }
 
-/// Anchor the batch near the current track, then take one rotating sample per equal
-/// section of the original playlist order. Each distinct track can seed a radio once.
+/// The playlist's most-played tracks: a quarter of the playlist (rounded up) taken from the
+/// tracks the user has actually played (`plays` maps `provider:id` to the play count, any
+/// context), most played first, ties in playlist order. Each distinct track appears once.
+/// Empty when nothing in the playlist was ever played.
+fn top_played<'a>(context: &[&'a Track], plays: &HashMap<String, u32>) -> Vec<&'a Track> {
+    let mut seen = HashSet::new();
+    let mut played: Vec<(u32, usize, &'a Track)> = context
+        .iter()
+        .enumerate()
+        .filter_map(|(i, track)| {
+            let key = track_key(track);
+            let count = plays.get(&key).copied().filter(|&c| c > 0)?;
+            seen.insert(key).then_some((count, i, *track))
+        })
+        .collect();
+    played.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let distinct: HashSet<String> = context.iter().map(|t| track_key(t)).collect();
+    played.truncate(distinct.len().div_ceil(TOP_QUARTILE_DIVISOR).max(1));
+    played.into_iter().map(|(_, _, track)| track).collect()
+}
+
+/// Anchor the batch on the current track. Without play data: one nearby track, then one
+/// rotating sample per equal section of the original playlist order. With play data
+/// (`plays`, see [`top_played`]): about [`HOT_SEED_PERCENT`] % of the other seeds come from the
+/// playlist's most-played tracks, rotating across rounds so the same few do not repeat forever,
+/// and the rest are section samples so the whole playlist still contributes. Each distinct
+/// track can seed a radio once.
 pub(crate) fn pick_seeds<'a>(
     context: &[&'a Track],
     current: usize,
     round: usize,
     n: usize,
+    plays: &HashMap<String, u32>,
 ) -> Vec<&'a Track> {
     let len = context.len();
     let n = n.min(len);
@@ -144,20 +180,40 @@ pub(crate) fn pick_seeds<'a>(
         keys.insert(track_key(track)).then(|| seeds.push(track))
     };
     take(current, &mut seeds);
-    if n >= 3 {
-        // Alternate sides and rotate between nearby offsets 1 and 2.
-        let distance = 1 + round / 2 % 2;
-        let left = current.checked_sub(distance);
-        let right = Some(current + distance).filter(|&i| i < len);
-        let nearby = if round.is_multiple_of(2) {
-            [right, left]
-        } else {
-            [left, right]
-        };
-        nearby
-            .into_iter()
-            .flatten()
-            .find_map(|i| take(i, &mut seeds));
+    let hot = top_played(context, plays);
+    if hot.is_empty() {
+        if n >= 3 {
+            // Alternate sides and rotate between nearby offsets 1 and 2.
+            let distance = 1 + round / 2 % 2;
+            let left = current.checked_sub(distance);
+            let right = Some(current + distance).filter(|&i| i < len);
+            let nearby = if round.is_multiple_of(2) {
+                [right, left]
+            } else {
+                [left, right]
+            };
+            nearby
+                .into_iter()
+                .flatten()
+                .find_map(|i| take(i, &mut seeds));
+        }
+    } else {
+        let wanted = ((n - 1) * HOT_SEED_PERCENT).div_ceil(100);
+        let mut chosen = 0;
+        let mut tried = 0;
+        // The window of hot tracks moves by `wanted` each round; a hot track that is the
+        // current one (or already taken) is skipped, so fewer than `wanted` may land.
+        while chosen < wanted && tried < hot.len() {
+            let track = hot[(round * wanted + tried) % hot.len()];
+            tried += 1;
+            let index = context
+                .iter()
+                .position(|t| track_key(t) == track_key(track))
+                .unwrap_or(current);
+            if take(index, &mut seeds).is_some() {
+                chosen += 1;
+            }
+        }
     }
     let sections = n - seeds.len();
     for section in 0..sections {
@@ -312,7 +368,9 @@ fn is_version_tag(inner: &str) -> bool {
 }
 
 /// Rank and filter a full batch without IO or changes to the caller's exclusion sets.
-/// `asked` is how many radios were asked (answers that failed included).
+/// `asked` is how many radios were asked (answers that failed included). `plays` are the
+/// user's play counts per `provider:id` (see [`top_played`]); candidates by the artists of the
+/// playlist's most-played tracks get [`TOP_ARTIST_WEIGHT`]. No other taste data is used.
 pub(crate) fn select_recommendations(
     playlist: &[&Track],
     radios: &[Vec<Track>],
@@ -320,7 +378,12 @@ pub(crate) fn select_recommendations(
     excluded: &[&HashSet<String>],
     hidden: &HashSet<String>,
     limit: usize,
+    plays: &HashMap<String, u32>,
 ) -> Vec<Track> {
+    let top_artists: HashSet<String> = top_played(playlist, plays)
+        .into_iter()
+        .flat_map(artist_keys)
+        .collect();
     let playlist_artists: HashSet<String> = playlist.iter().flat_map(|t| artist_keys(t)).collect();
     let playlist_titles: HashSet<String> = playlist.iter().filter_map(|t| title_key(t)).collect();
     let outside_penalty = outside_artist_penalty(radios, asked);
@@ -347,10 +410,12 @@ pub(crate) fn select_recommendations(
     let mut ranked = Vec::new();
     for (key, (track, position, count)) in by_key {
         let artists: HashSet<String> = artist_keys(track).collect();
-        let artist_weight = if artists.is_disjoint(&playlist_artists) {
-            -outside_penalty
-        } else {
+        let artist_weight = if !artists.is_disjoint(&top_artists) {
+            TOP_ARTIST_WEIGHT
+        } else if !artists.is_disjoint(&playlist_artists) {
             PLAYLIST_ARTIST_WEIGHT
+        } else {
+            -outside_penalty
         };
         let position_weight = if position < RADIO_HEAD {
             HEAD_WEIGHT
@@ -556,7 +621,7 @@ mod tests {
         let tracks: Vec<_> = (0..20).map(|i| t(&i.to_string())).collect();
         let context: Vec<_> = tracks.iter().collect();
         let ids = |round| {
-            pick_seeds(&context, 8, round, 4)
+            pick_seeds(&context, 8, round, 4, &HashMap::new())
                 .into_iter()
                 .map(|t| t.id.as_str())
                 .collect::<Vec<_>>()
@@ -564,8 +629,11 @@ mod tests {
         assert_eq!(ids(0), ["8", "9", "5", "15"]);
         assert_eq!(ids(1), ["8", "7", "6", "16"]);
         assert_eq!((0..10).flat_map(ids).collect::<HashSet<_>>().len(), 20);
-        assert!(pick_seeds(&[], 0, 0, 4).is_empty());
-        assert_eq!(pick_seeds(&[&tracks[0]; 4], 0, 0, 4), [&tracks[0]]);
+        assert!(pick_seeds(&[], 0, 0, 4, &HashMap::new()).is_empty());
+        assert_eq!(
+            pick_seeds(&[&tracks[0]; 4], 0, 0, 4, &HashMap::new()),
+            [&tracks[0]]
+        );
     }
 
     #[test]
@@ -582,12 +650,13 @@ mod tests {
         for candidate in &radios[0] {
             let radio = [vec![candidate.clone()]];
             assert_eq!(
-                select_recommendations(&[], &radio, 1, &[], &HashSet::new(), 10).as_slice(),
+                select_recommendations(&[], &radio, 1, &[], &HashSet::new(), 10, &HashMap::new())
+                    .as_slice(),
                 std::slice::from_ref(candidate)
             );
         }
         assert_eq!(
-            select_recommendations(&[], &radios, 1, &[], &hidden, 10),
+            select_recommendations(&[], &radios, 1, &[], &hidden, 10, &HashMap::new()),
             [radios[0][3].clone()]
         );
     }
@@ -606,7 +675,15 @@ mod tests {
             vec![t("a3"), tk("b3", None, "B"), tk("c3", None, "C")],
         ];
         let refs: Vec<_> = playlist.iter().collect();
-        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(
+            &refs,
+            &radios,
+            radios.len(),
+            &[],
+            &HashSet::new(),
+            10,
+            &HashMap::new(),
+        );
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["a2", "b2", "c2"]);
     }
@@ -631,6 +708,7 @@ mod tests {
                 &[&excluded],
                 &HashSet::new(),
                 10,
+                &HashMap::new(),
             )
             .into_iter()
             .map(|t| t.id)
@@ -652,7 +730,15 @@ mod tests {
         ]];
         let playlist = [t("a"), tk("b", None, "B"), tk("c", None, "C")];
         let refs: Vec<_> = playlist.iter().collect();
-        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(
+            &refs,
+            &radios,
+            radios.len(),
+            &[],
+            &HashSet::new(),
+            10,
+            &HashMap::new(),
+        );
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["duet", "other"]);
     }
@@ -665,7 +751,15 @@ mod tests {
         first.push(t("last-allowed"));
         first.push(tk("past-limit", None, "B"));
         let radios = [first, vec![tk("y", None, "Y")], vec![tk("z", None, "Z")]];
-        let chosen = select_recommendations(&refs, &radios, radios.len(), &[], &HashSet::new(), 10);
+        let chosen = select_recommendations(
+            &refs,
+            &radios,
+            radios.len(),
+            &[],
+            &HashSet::new(),
+            10,
+            &HashMap::new(),
+        );
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["x", "y", "z", "last-allowed"]);
     }
@@ -693,6 +787,7 @@ mod tests {
                 &[&blocked, &excluded],
                 &hidden,
                 10,
+                &HashMap::new(),
             );
             let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(ids, ["good"]);
@@ -732,11 +827,13 @@ mod tests {
         let radios = [vec![tk("x", None, "X"), tk("y", None, "B")]];
         // One radio answered out of four asked: no pair to compare, so the outside track is
         // judged as mixed (score 1 < 3) instead of free of charge.
-        let chosen = select_recommendations(&refs, &radios, 4, &[], &HashSet::new(), 10);
+        let chosen =
+            select_recommendations(&refs, &radios, 4, &[], &HashSet::new(), 10, &HashMap::new());
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["y"]);
         // A single-seed playlist has nothing to compare with either: no penalty there.
-        let chosen = select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10);
+        let chosen =
+            select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10, &HashMap::new());
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["y", "x"]);
     }
@@ -750,7 +847,8 @@ mod tests {
         let mut clip = tk("clip", None, "B");
         clip.title = "Song (Official Video)".into();
         let radios = [vec![clip, tk("other", None, "C")]];
-        let chosen = select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10);
+        let chosen =
+            select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10, &HashMap::new());
         let ids: Vec<_> = chosen.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["other"]);
     }
@@ -844,5 +942,134 @@ mod tests {
     fn an_artist_without_letters_has_no_key() {
         assert_eq!(title_key(&titled("Song", "!!!")), None);
         assert_eq!(title_key(&titled("(Official Video)", "Band")), None);
+    }
+
+    fn counts(list: &[(&str, u32)]) -> HashMap<String, u32> {
+        list.iter().map(|(id, n)| (format!("p:{id}"), *n)).collect()
+    }
+
+    fn seed_ids(
+        context: &[&Track],
+        current: usize,
+        round: usize,
+        plays: &HashMap<String, u32>,
+    ) -> Vec<String> {
+        pick_seeds(context, current, round, 4, plays)
+            .into_iter()
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn seeds_favour_most_played_tracks_but_still_cover_the_playlist() {
+        let tracks: Vec<_> = (0..20).map(|i| t(&i.to_string())).collect();
+        let context: Vec<_> = tracks.iter().collect();
+        // Quartile = 5 tracks: 2, 4, 6, 10, 12 (counts 9..5); 17 is played once but outside it.
+        let plays = counts(&[
+            ("2", 9),
+            ("4", 8),
+            ("6", 7),
+            ("10", 6),
+            ("12", 5),
+            ("17", 1),
+        ]);
+        let hot: HashSet<&str> = ["2", "4", "6", "10", "12"].into();
+        let mut hot_seen = HashSet::new();
+        let mut all = HashSet::new();
+        for round in 0..10 {
+            let ids = seed_ids(&context, 8, round, &plays);
+            assert_eq!(ids[0], "8", "the current track stays the first seed");
+            assert_eq!(ids.len(), 4);
+            let hot_count = ids[1..]
+                .iter()
+                .filter(|id| hot.contains(id.as_str()))
+                .count();
+            assert!(hot_count >= 2, "round {round}: {ids:?}");
+            hot_seen.extend(ids.iter().filter(|id| hot.contains(id.as_str())).cloned());
+            all.extend(ids);
+        }
+        assert_eq!(hot_seen.len(), 5, "the hot seeds rotate, not the same few");
+        assert!(
+            all.len() > 8,
+            "section samples keep covering the playlist: {all:?}"
+        );
+    }
+
+    #[test]
+    fn no_play_data_keeps_the_old_seeds() {
+        let tracks: Vec<_> = (0..20).map(|i| t(&i.to_string())).collect();
+        let context: Vec<_> = tracks.iter().collect();
+        let none = HashMap::new();
+        assert_eq!(seed_ids(&context, 8, 0, &none), ["8", "9", "5", "15"]);
+        assert_eq!(seed_ids(&context, 8, 1, &none), ["8", "7", "6", "16"]);
+        // Plays of tracks outside this playlist change nothing.
+        let elsewhere = counts(&[("x1", 50), ("x2", 40)]);
+        for round in 0..6 {
+            assert_eq!(
+                seed_ids(&context, 8, round, &elsewhere),
+                seed_ids(&context, 8, round, &none)
+            );
+        }
+    }
+
+    #[test]
+    fn candidates_by_top_played_artists_rank_first() {
+        let playlist: Vec<_> = (0..8)
+            .map(|i| tk(&format!("p{i}"), None, &format!("Artist{i}")))
+            .collect();
+        let refs: Vec<_> = playlist.iter().collect();
+        let radios = [vec![
+            tk("y", None, "Artist5"),
+            tk("x", None, "Artist0"),
+            tk("z", None, "Stranger"),
+        ]];
+        let ids = |plays: &HashMap<String, u32>| {
+            select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10, plays)
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        };
+        // Without play data the head order stands; with it the favourite's artist leads.
+        assert_eq!(ids(&HashMap::new()), ["y", "x", "z"]);
+        assert_eq!(ids(&counts(&[("p0", 7), ("p1", 2)])), ["x", "y", "z"]);
+        // The outside-artist penalty is still there.
+        let clustered = [
+            vec![tk("a", None, "Artist0"), tk("o", None, "Out")],
+            vec![tk("a2", None, "Artist0"), tk("o2", None, "Out")],
+        ];
+        let chosen = select_recommendations(
+            &refs,
+            &clustered,
+            2,
+            &[],
+            &HashSet::new(),
+            10,
+            &counts(&[("p0", 3)]),
+        );
+        assert!(chosen.iter().all(|t| t.id != "o" && t.id != "o2"));
+    }
+
+    #[test]
+    fn global_taste_does_not_change_smart_shuffle() {
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        for n in 0..40 {
+            let mut fav = tk(&format!("f{n}"), Some("UCfav"), "Unrelated Favourite");
+            fav.provider = "p".into();
+            store.record_play(&fav, 1_000 + n).unwrap();
+        }
+        let global = store.play_counts().unwrap();
+        assert_eq!(global.len(), 40);
+        let playlist: Vec<_> = (0..8).map(|i| tk(&format!("p{i}"), None, "B")).collect();
+        let refs: Vec<_> = playlist.iter().collect();
+        let radios = [vec![
+            tk("y", None, "B"),
+            tk("fav", Some("UCfav"), "Unrelated Favourite"),
+        ]];
+        let run = |plays: &HashMap<String, u32>| {
+            let seeds = seed_ids(&refs, 3, 0, plays);
+            let picked = select_recommendations(&refs, &radios, 1, &[], &HashSet::new(), 10, plays);
+            (seeds, picked)
+        };
+        assert_eq!(run(&global), run(&HashMap::new()));
     }
 }

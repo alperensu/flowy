@@ -15,6 +15,12 @@ pub trait MetadataProvider: Send + Sync {
     async fn playlist(&self, id: &str) -> ProviderResult<Playlist>;
     async fn home(&self) -> ProviderResult<Vec<HomeShelf>>;
     async fn radio(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>>;
+    /// The same radio asked without the signed-in account (no personalization by the account's
+    /// general taste). Smart shuffle uses this so its picks follow the playlist; providers
+    /// without accounts need not override it.
+    async fn radio_anonymous(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>> {
+        self.radio(seed_track_id).await
+    }
 }
 
 #[async_trait]

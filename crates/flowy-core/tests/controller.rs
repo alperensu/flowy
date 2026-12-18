@@ -3145,3 +3145,50 @@ fn a_private_session_keeps_rejections_in_memory_only() {
     let later = r.settle();
     assert!(later.upcoming.iter().all(|t| t.id != rec.id));
 }
+
+#[test]
+fn only_smart_shuffle_asks_the_radio_anonymously() {
+    let plain = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let anonymous = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let meta = Arc::new(common::ModeRadioMeta {
+        plain: plain.clone(),
+        anonymous: anonymous.clone(),
+    });
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let audio = FakeAudio::new();
+    let store = Store::open_in_memory().unwrap();
+    let (handle, events) = Controller::new_with_sink(
+        meta,
+        audio.clone(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        store.clone(),
+    );
+    let r = Rig {
+        handle,
+        events,
+        player,
+        sink,
+        audio,
+        store,
+    };
+    // "Radyo başlat": the account-personalised radio.
+    r.handle.send(AppCommand::StartRadio(track("seed")));
+    r.wait_event(
+        "radio queue",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == 2),
+    );
+    assert_eq!(*plain.lock().unwrap(), ["seed"]);
+    assert!(anonymous.lock().unwrap().is_empty());
+    // Smart shuffle: anonymous only.
+    r.play_smart("local:1");
+    let end = Instant::now() + Duration::from_secs(5);
+    while anonymous.lock().unwrap().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!anonymous.lock().unwrap().is_empty());
+    assert_eq!(*plain.lock().unwrap(), ["seed"]);
+}
