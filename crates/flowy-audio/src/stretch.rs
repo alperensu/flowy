@@ -198,8 +198,11 @@ impl TimeStretch {
         for f in 0..frames {
             let dst = (self.in_len + f) * ch;
             let src = &input[f * ch..(f + 1) * ch];
-            self.inb[dst..dst + ch].copy_from_slice(src);
-            self.inm[self.in_len + f] = src.iter().sum::<f32>() * inv;
+            for (d, v) in self.inb[dst..dst + ch].iter_mut().zip(src) {
+                // Sonlu olmayan örnek benzerlik aramasını zehirlemesin.
+                *d = if v.is_finite() { *v } else { 0.0 };
+            }
+            self.inm[self.in_len + f] = self.inb[dst..dst + ch].iter().sum::<f32>() * inv;
         }
         self.in_len += frames;
         self.lag += frames as f64;
@@ -578,5 +581,27 @@ mod tests {
         s.reset();
         let b = run(&mut s, &input, 2);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn non_finite_input_is_silenced_not_propagated() {
+        let mut t = TimeStretch::new(48_000, 2);
+        t.set_tune(Tune {
+            speed: 1.5,
+            pitch_semitones: 0.0,
+            preserve_pitch: true,
+        });
+        let mut input = vec![0.2f32; 2 * 4096];
+        input[100] = f32::NAN;
+        input[2000] = f32::INFINITY;
+        let mut out = vec![0.0f32; 2 * 4096];
+        let mut total = 0;
+        let n = t.push(&input);
+        assert!(n > 0);
+        for _ in 0..4 {
+            total += t.pull(&mut out);
+            assert!(out.iter().all(|x| x.is_finite()));
+        }
+        assert!(total > 0);
     }
 }

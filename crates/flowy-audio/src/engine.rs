@@ -25,6 +25,8 @@ const MIN_MIX_FRAMES: usize = 128;
 const IDLE_WAIT: Duration = Duration::from_millis(5);
 const DEVICE_RETRY: Duration = Duration::from_secs(1);
 /// Shortest A-B loop.
+/// After a loop wrap the re-seek may starve the source briefly without a "Buffering" flicker.
+const LOOP_REWRAP_QUIET: Duration = Duration::from_millis(1_500);
 const MIN_LOOP_MS: u64 = 500;
 /// A source at the loop's end is wrapped only within this window past B: a seek beyond it
 /// leaves the loop dormant instead of snapping the listener back.
@@ -383,6 +385,8 @@ struct Engine {
     /// Stretched block waiting for the ring (reused, never reallocated in the steady state).
     sbuf: Vec<f32>,
     smart: bool,
+    /// A loop wrap re-seeks the decoder; a short starve right after it is not "Buffering".
+    loop_wrap_at: Option<Instant>,
     /// `(preload id, same album)` from the last `PreloadHint`.
     hint: (u64, bool),
     spectrum: Arc<SpectrumShared>,
@@ -439,9 +443,7 @@ impl Engine {
     ) -> Self {
         let (load_tx, load_rx) = unbounded();
         let (prime_tx, prime_rx) = unbounded();
-        let mut mixer = Mixer::new(rate, ch);
-        // Smart transitions are on by default (they act only while a crossfade is set).
-        mixer.set_smart(true);
+        let mixer = Mixer::new(rate, ch);
         let eq = Equalizer::new(rate, ch);
         let crossfeed = Crossfeed::new(rate, ch);
         let stretch = TimeStretch::new(rate, ch);
@@ -475,7 +477,8 @@ impl Engine {
             stretch,
             stretching: false,
             sbuf: Vec::new(),
-            smart: true,
+            smart: false,
+            loop_wrap_at: None,
             hint: (0, false),
             spectrum: SpectrumShared::new(),
             loop_ab: None,
@@ -1218,6 +1221,8 @@ impl Engine {
                     let p = s.position_ms();
                     s.reconfigure(rate, ch, p);
                 }
+                // `reconfigure` resets the decode-ahead cap: restore the smart-transition one.
+                self.apply_lookahead();
             }
             Err(e) => {
                 self.emit(PlayerEvent::Error(format!("{DEVICE_ERROR_PREFIX}: {e}")));
@@ -1306,6 +1311,7 @@ impl Engine {
             match loop_step(cur.position_ms(), b, out.rate) {
                 LoopStep::Wrap => {
                     cur.seek_ms(a);
+                    self.loop_wrap_at = Some(Instant::now());
                     let pending = if stretching {
                         (self.stretch.lag_source_frames() / f64::from(self.tune.speed)) as u64
                     } else {
@@ -1371,7 +1377,10 @@ impl Engine {
         );
         self.produced += written as u64;
         let queued_ms = out.queued_frames() * 1000 / out.rate.max(1) as u64;
-        if res.starved && self.state == PlaybackState::Playing && queued_ms < 100 {
+        let rewrapping = self
+            .loop_wrap_at
+            .is_some_and(|t| t.elapsed() < LOOP_REWRAP_QUIET);
+        if res.starved && self.state == PlaybackState::Playing && queued_ms < 100 && !rewrapping {
             self.set_buffering(true);
         } else if self.buffering && written > 0 && !res.starved {
             self.set_buffering(false);

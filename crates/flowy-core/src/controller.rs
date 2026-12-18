@@ -1309,6 +1309,9 @@ impl Controller {
                 let deleted = self.ax.presets.delete(&id).is_ok();
                 if deleted {
                     self.persist_presets();
+                    // Per-device curves must not keep pointing at a removed (or later reused) id.
+                    self.ax.devices.forget_preset(&format!("user:{id}"));
+                    self.persist_device_eqs();
                 }
                 if deleted && selected {
                     // The curve stays as the user's own ("Özel") one.
@@ -2363,7 +2366,7 @@ impl Controller {
         self.ax.smart_transitions = self
             .store
             .get::<bool>(keys::AUDIO_SMART_TRANSITIONS)
-            .unwrap_or(true);
+            .unwrap_or(false);
         self.ax.remember_tune = self
             .store
             .get::<bool>(keys::AUDIO_REMEMBER_TUNE)
@@ -2373,13 +2376,19 @@ impl Controller {
         {
             self.ax.tune = tune.sanitized();
         }
+        // An imported "per device" switch has no owner yet: the live curve belongs to the
+        // current device (otherwise the first device change would wipe it).
+        if self.ax.eq_per_device && self.ax.devices.owner.is_none() {
+            let key = self.ax.device_key();
+            self.ax.devices.adopt(&self.eq, &key);
+        }
         // Nothing but non-defaults goes to the engine at start.
         if self.ax.crossfeed != flowy_audio::CrossfeedLevel::Off {
             self.sink
                 .send(PlayerCommand::SetCrossfeed(self.ax.crossfeed));
         }
-        if !self.ax.smart_transitions {
-            self.sink.send(PlayerCommand::SetSmartTransitions(false));
+        if self.ax.smart_transitions {
+            self.sink.send(PlayerCommand::SetSmartTransitions(true));
         }
         if !self.ax.tune.is_identity() {
             self.sink.send(tune_command(&self.ax.tune));

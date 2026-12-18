@@ -77,7 +77,7 @@ impl Default for AudioExtras {
             devices: DeviceEqs::default(),
             presets: UserPresets::default(),
             crossfeed: CrossfeedLevel::Off,
-            smart_transitions: true,
+            smart_transitions: false,
             tune: Tune::default(),
             remember_tune: false,
             loop_ab: LoopAb::default(),

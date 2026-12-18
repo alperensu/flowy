@@ -19,7 +19,7 @@ pub mod keys {
     pub const AUDIO_EQ_PRESETS: &str = "audio.eq_saved_presets";
     /// `u8` 0..=3: headphone crossfeed (off, light, medium, strong); default off.
     pub const AUDIO_CROSSFEED: &str = "audio.crossfeed";
-    /// `bool`, default on: no crossfade within an album, crossfade follows a natural fade-out.
+    /// `bool`, default off: no crossfade within an album, crossfade follows a natural fade-out.
     pub const AUDIO_SMART_TRANSITIONS: &str = "audio.smart_transitions";
     /// `bool`, default off: playback speed and pitch survive a restart ("Hızı hatırla").
     pub const AUDIO_REMEMBER_TUNE: &str = "audio.remember_tune";

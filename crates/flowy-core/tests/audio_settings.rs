@@ -321,7 +321,7 @@ fn new_audio_settings_default_to_off_and_send_nothing() {
     assert!(!s.eq_per_device && !s.remember_tune);
     assert!(s.eq_user_presets.is_empty());
     assert_eq!(s.crossfeed, CrossfeedLevel::Off);
-    assert!(s.smart_transitions, "smart transitions are on by default");
+    assert!(!s.smart_transitions, "smart transitions are off by default");
     assert_eq!(s.tune, Tune::default());
     assert!(s.tune.preserve_pitch, "tone is preserved by default");
     assert_eq!((s.loop_a_ms, s.loop_b_ms), (None, None));
@@ -389,8 +389,8 @@ fn crossfeed_and_smart_transitions_reach_the_engine_and_persist() {
     let (h, ev, sink) = spawn(&store);
     h.send(AppCommand::SetCrossfeed(CrossfeedLevel::Medium));
     assert_eq!(next_settings(&ev).crossfeed, CrossfeedLevel::Medium);
-    h.send(AppCommand::SetSmartTransitions(false));
-    assert!(!next_settings(&ev).smart_transitions);
+    h.send(AppCommand::SetSmartTransitions(true));
+    assert!(next_settings(&ev).smart_transitions);
     let cmds = sink.snapshot();
     assert!(
         cmds.iter()
@@ -398,19 +398,16 @@ fn crossfeed_and_smart_transitions_reach_the_engine_and_persist() {
     );
     assert!(
         cmds.iter()
-            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(false)))
+            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(true)))
     );
     assert_eq!(store.get::<i64>(keys::AUDIO_CROSSFEED), Some(2));
-    assert_eq!(
-        store.get::<bool>(keys::AUDIO_SMART_TRANSITIONS),
-        Some(false)
-    );
+    assert_eq!(store.get::<bool>(keys::AUDIO_SMART_TRANSITIONS), Some(true));
     // A restart restores them and tells the engine (only the non-defaults).
     let (h2, ev2, sink2) = spawn(&store);
     h2.send(AppCommand::RequestAudioSettings);
     let s = next_settings(&ev2);
     assert_eq!(s.crossfeed, CrossfeedLevel::Medium);
-    assert!(!s.smart_transitions);
+    assert!(s.smart_transitions);
     let cmds = sink2.snapshot();
     assert!(
         cmds.iter()
@@ -418,7 +415,7 @@ fn crossfeed_and_smart_transitions_reach_the_engine_and_persist() {
     );
     assert!(
         cmds.iter()
-            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(false)))
+            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(true)))
     );
 }
 
@@ -544,4 +541,46 @@ fn at_most_thirty_saved_presets() {
         last = Some(s);
     }
     assert_eq!(last.unwrap().eq_user_presets.len(), 30);
+}
+
+#[test]
+fn an_imported_per_device_switch_keeps_the_live_curve_on_the_first_device_change() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .set(keys::AUDIO_EQ, &EqSettings::from_preset("rock").unwrap())
+        .unwrap();
+    store.set(keys::AUDIO_EQ_PER_DEVICE, &true).unwrap();
+    // No `audio.eq_devices` (it is never exported): the curve belongs to the current device.
+    let (h, ev, _sink) = spawn(&store);
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    h.send(AppCommand::SetOutputDevice(None));
+    h.send(AppCommand::RequestAudioSettings);
+    let s = loop {
+        let s = next_settings(&ev);
+        if s.eq.preset == "rock" {
+            break s;
+        }
+    };
+    assert!(
+        s.eq.enabled,
+        "the original curve came back on the default output"
+    );
+}
+
+#[test]
+fn deleting_a_saved_preset_clears_it_from_stored_device_curves() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, _sink) = spawn(&store);
+    h.send(AppCommand::SetEqPerDevice(true));
+    next_settings(&ev);
+    h.send(AppCommand::SaveEqPreset("Gece".into()));
+    let id = next_settings(&ev).eq_user_presets[0].id.clone();
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    next_settings(&ev);
+    h.send(AppCommand::DeleteEqPreset(id.clone()));
+    next_settings(&ev);
+    // Back on the first device: its curve no longer points at the removed preset.
+    h.send(AppCommand::SetOutputDevice(None));
+    let s = next_settings(&ev);
+    assert!(!s.eq.preset.starts_with("user:"), "{}", s.eq.preset);
 }

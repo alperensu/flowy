@@ -70,6 +70,8 @@ pub struct Crossfeed {
     /// Anlık karışım kazancı (hedefe doğru ilerler).
     g_now: f32,
     g_target: f32,
+    /// Kare başına karışım adımı (`set_level`'da bir kez hesaplanır: hedefe kesin varılır).
+    step: f32,
     /// Tek kutuplu alçak geçiren katsayısı.
     lp_a: f32,
     lp_l: f32,
@@ -84,6 +86,7 @@ impl Crossfeed {
             level: CrossfeedLevel::Off,
             g_now: 0.0,
             g_target: 0.0,
+            step: 0.0,
             lp_a: 0.0,
             lp_l: 0.0,
             lp_r: 0.0,
@@ -103,6 +106,7 @@ impl Crossfeed {
         self.level = level;
         let (g, fc) = level.params();
         self.g_target = g;
+        self.step = (g - self.g_now) / (self.rate as f32 * RAMP_SECS).max(1.0);
         self.lp_a = 1.0 - (-2.0 * std::f32::consts::PI * fc / self.rate as f32).exp();
     }
 
@@ -130,7 +134,7 @@ impl Crossfeed {
         if frames == 0 {
             return;
         }
-        let step = (self.g_target - self.g_now) / (self.rate as f32 * RAMP_SECS).max(1.0);
+        let step = self.step;
         for frame in buf.chunks_exact_mut(ch) {
             // Hedefe en çok bir adımda varılır (aşmaz).
             if self.g_now != self.g_target {
@@ -143,13 +147,19 @@ impl Crossfeed {
                     next
                 };
             }
-            let (l, r) = (frame[0], frame[1]);
+            // Sonlu olmayan giriş süzgeç belleğini zehirlemesin.
+            let l = if frame[0].is_finite() { frame[0] } else { 0.0 };
+            let r = if frame[1].is_finite() { frame[1] } else { 0.0 };
             self.lp_l += self.lp_a * (l - self.lp_l);
             self.lp_r += self.lp_a * (r - self.lp_r);
             let g = self.g_now;
             let k = 1.0 / (1.0 + g);
             frame[0] = k * (l + g * self.lp_r);
             frame[1] = k * (r + g * self.lp_l);
+        }
+        if self.is_bypassed() {
+            // Kapanış bitti: sonraki açılış temiz süzgeçle başlar.
+            self.reset();
         }
         // Süzgeç belleğindeki sıfıra yakın değerler (denormal) temizlenir.
         if self.lp_l.abs() < 1e-20 {
@@ -323,5 +333,49 @@ mod tests {
         }
         assert_eq!(CrossfeedLevel::from_index(9), CrossfeedLevel::Off);
         assert_eq!(CrossfeedLevel::from_index(-1), CrossfeedLevel::Off);
+    }
+
+    #[test]
+    fn small_slices_still_reach_true_bypass_and_back() {
+        let mut c = Crossfeed::new(48_000, 2);
+        let mut block = vec![0.0f32; 2 * 128];
+        for (i, f) in block.chunks_exact_mut(2).enumerate() {
+            f[0] = (i as f32 * 0.05).sin() * 0.5;
+            f[1] = -f[0];
+        }
+        c.set_level(CrossfeedLevel::Strong);
+        for _ in 0..40 {
+            let mut b = block.clone();
+            c.process(&mut b);
+        }
+        assert!(!c.is_bypassed());
+        c.set_level(CrossfeedLevel::Off);
+        // 20 ms = 960 kare; 128'lik dilimlerle birkaç turda kesin bypass olmalı.
+        for _ in 0..12 {
+            let mut b = block.clone();
+            c.process(&mut b);
+        }
+        assert!(c.is_bypassed(), "g_now = {}", c.g_now);
+        let mut b = block.clone();
+        c.process(&mut b);
+        assert_eq!(b, block, "bypass tampona dokunmaz");
+        // Açarken hedefe tam varılır.
+        c.set_level(CrossfeedLevel::Light);
+        for _ in 0..12 {
+            let mut b = block.clone();
+            c.process(&mut b);
+        }
+        assert_eq!(c.g_now, c.g_target);
+    }
+
+    #[test]
+    fn non_finite_input_does_not_poison_the_filter() {
+        let mut c = Crossfeed::new(48_000, 2);
+        c.set_level(CrossfeedLevel::Medium);
+        let mut b = vec![f32::NAN, f32::INFINITY, 0.1, 0.2];
+        c.process(&mut b);
+        let mut clean = vec![0.3f32; 64];
+        c.process(&mut clean);
+        assert!(clean.iter().all(|v| v.is_finite()));
     }
 }

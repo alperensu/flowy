@@ -401,7 +401,7 @@ impl Default for AudioSettings {
             eq_per_device: false,
             eq_user_presets: Vec::new(),
             crossfeed: flowy_audio::CrossfeedLevel::Off,
-            smart_transitions: true,
+            smart_transitions: false,
             tune: flowy_audio::Tune::default(),
             remember_tune: false,
             loop_a_ms: None,

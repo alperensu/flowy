@@ -220,12 +220,22 @@ pub struct DeviceEqs {
 
 impl DeviceEqs {
     pub fn sanitized(mut self) -> DeviceEqs {
-        self.devices = self
-            .devices
-            .into_iter()
-            .take(MAX_DEVICE_EQS)
-            .map(|(k, v)| (k.chars().take(256).collect(), v.sanitized()))
-            .collect();
+        let clip = |k: &str| -> String { k.chars().take(256).collect() };
+        self.owner = self.owner.take().map(|o| clip(&o));
+        // The owner always survives the cap (the rest keeps alphabetical order).
+        let mut kept: BTreeMap<String, EqSettings> = BTreeMap::new();
+        if let Some(o) = &self.owner
+            && let Some(v) = self.devices.iter().find(|(k, _)| clip(k) == *o)
+        {
+            kept.insert(o.clone(), v.1.clone().sanitized());
+        }
+        for (k, v) in &self.devices {
+            if kept.len() >= MAX_DEVICE_EQS {
+                break;
+            }
+            kept.entry(clip(k)).or_insert_with(|| v.clone().sanitized());
+        }
+        self.devices = kept;
         self.order.retain(|k| self.devices.contains_key(k));
         for k in self.devices.keys() {
             if !self.order.contains(k) {
@@ -240,15 +250,25 @@ impl DeviceEqs {
         let Some(owner) = self.owner.clone() else {
             return;
         };
-        if self
-            .devices
-            .insert(owner.clone(), current.clone())
-            .is_none()
-        {
-            self.order.push(owner);
-            while self.devices.len() > MAX_DEVICE_EQS {
-                let oldest = self.order.remove(0);
-                self.devices.remove(&oldest);
+        self.devices.insert(owner.clone(), current.clone());
+        self.touch(&owner);
+        while self.devices.len() > MAX_DEVICE_EQS && !self.order.is_empty() {
+            let oldest = self.order.remove(0);
+            self.devices.remove(&oldest);
+        }
+    }
+
+    /// Marks `key` the most recently used device (least recently used ones are dropped first).
+    fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push(key.to_string());
+    }
+
+    /// A saved preset was deleted: stored curves pointing at it become the user's own ("Özel").
+    pub fn forget_preset(&mut self, settings_id: &str) {
+        for eq in self.devices.values_mut() {
+            if eq.preset == settings_id {
+                eq.preset = crate::eq::CUSTOM_PRESET_ID.to_string();
             }
         }
     }
@@ -261,6 +281,7 @@ impl DeviceEqs {
         }
         self.remember(current);
         self.owner = Some(key.to_string());
+        self.touch(key);
         Some(self.devices.get(key).cloned().unwrap_or_default())
     }
 
@@ -408,5 +429,43 @@ mod tests {
         let json = serde_json::to_string(&book).unwrap();
         let back: DeviceEqs = serde_json::from_str(&json).unwrap();
         assert_eq!(back.sanitized(), book);
+    }
+
+    #[test]
+    fn the_owner_survives_the_cap_and_least_recently_used_goes_first() {
+        let eq = EqSettings::from_preset("pop").unwrap();
+        let mut book = DeviceEqs::default();
+        book.adopt(&eq, "ilk");
+        for i in 0..(MAX_DEVICE_EQS - 1) {
+            book.switch(&eq, &format!("d{i:03}"));
+        }
+        // "ilk" yeniden kullanılır: en eski olmaktan çıkar.
+        book.switch(&eq, "ilk");
+        book.switch(&eq, "yeni");
+        book.remember(&eq);
+        assert!(book.devices.contains_key("ilk"));
+        assert!(book.devices.contains_key("yeni"));
+        assert!(!book.devices.contains_key("d000"));
+        // Kalıcı biçimden dönerken sahip korunur.
+        let mut raw = book.clone();
+        raw.owner = Some("zzz".into());
+        for i in 0..60 {
+            raw.devices.insert(format!("a{i:03}"), eq.clone());
+        }
+        raw.devices.insert("zzz".into(), eq.clone());
+        let s = raw.sanitized();
+        assert!(s.devices.len() <= MAX_DEVICE_EQS);
+        assert!(s.devices.contains_key("zzz"));
+    }
+
+    #[test]
+    fn deleting_a_saved_preset_clears_stored_references() {
+        let mut book = DeviceEqs::default();
+        let mut eq = EqSettings::from_preset("bas").unwrap();
+        eq.preset = "user:u3".into();
+        book.adopt(&eq, "bt");
+        book.devices.insert("bt".into(), eq);
+        book.forget_preset("user:u3");
+        assert_eq!(book.devices["bt"].preset, crate::eq::CUSTOM_PRESET_ID);
     }
 }

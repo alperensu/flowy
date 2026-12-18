@@ -1064,7 +1064,7 @@ mod tests {
             ..AudioSettings::default()
         };
         let v = view_of(&s);
-        assert!(v.eq_per_device && !v.preserve_pitch && v.smart_transitions);
+        assert!(v.eq_per_device && !v.preserve_pitch && !v.smart_transitions);
         assert_eq!((v.crossfeed, v.speed, v.pitch), (3, 1.25, -2.0));
         assert_eq!((v.loop_a_ms, v.loop_b_ms), (Some(1000), Some(9000)));
         assert_eq!(v.preset_names.last().unwrap(), "Akşam");

@@ -151,6 +151,8 @@ impl<S: FrameSource> Mixer<S> {
     pub fn set_format(&mut self, rate: u32, channels: usize) {
         self.rate = rate;
         self.channels = channels.max(1);
+        // A plan counted in old-format frames no longer holds.
+        self.reset_plan();
     }
 
     /// Replaces the playing source; any running crossfade is abandoned.
