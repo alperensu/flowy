@@ -6,6 +6,7 @@ import { ActionButton } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { Chip } from "../components/page_parts.slint";
 import { ChordsView } from "chords_panel.slint";
+import { KaraokeText, Karaoke } from "../components/karaoke.slint";
 
 // Senkron sözler: çalan satır vurgulu ve ortaya yakın kayar. Kullanıcı kaydırınca takip durur,
 // "Çalan satıra dön" düğmesi çıkar. Söz yoksa açıklama gösterilir. Atıf: LRCLib.
@@ -132,9 +133,18 @@ export component LyricsPanel inherits Rectangle {
                 }
             }
 
-            for line[i] in NowState.lines: Text {
+            for line[i] in NowState.lines: KaraokeText {
                 property <bool> on: i == NowState.current;
                 property <bool> past: i < NowState.current;
+                // Çalan satırın soldan sağa dolgusu (konum 250 ms'de bir gelir; dolgu aradaki
+                // süreyi doğrusal doldurur).
+                property <bool> ka: self.on && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
+                property <color> hi: Theme.text.mix(Theme.accent, 0.82);
+                property <float> kf: self.ka
+                    ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
+                animate kf { duration: 260ms; easing: linear; }
+                fill: self.kf;
+                fill-color: self.hi;
                 text: line;
                 font-family: Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
@@ -142,12 +152,11 @@ export component LyricsPanel inherits Rectangle {
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
                 font-weight: 600;
                 letter-spacing: -0.3px;
-                wrap: word-wrap;
                 // Koyu tema: gelecek satırlar #f2f1ee52, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.text-2 / text-3 ile sağlanır.
-                color: self.on ? Theme.text.mix(Theme.accent, 0.82) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
+                base-color: self.on ? (self.ka ? Theme.text-2 : self.hi) : (self.past ? Theme.text-3 : (Theme.light ? Theme.text-2 : #f2f1ee52));
                 opacity: self.past && !Theme.light ? 0.55 : 1;
-                animate color, opacity { duration: Motion.lyric; easing: Motion.ease; }
+                animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 accessible-role: button;
                 accessible-label: line;
                 accessible-action-default => { root.seek-line(i); }

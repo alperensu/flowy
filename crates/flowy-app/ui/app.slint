@@ -1,7 +1,7 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations } from "theme.slint";
-import { AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState } from "state.slint";
+import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
 import { IconButton, PlayButton, PillButton } from "components/buttons.slint";
@@ -31,11 +31,13 @@ import { Sidebar } from "shell/sidebar.slint";
 export { MiniPlayer } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
+import { NowPanel } from "shell/now_panel.slint";
+import { Flight } from "components/flight.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
 import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 
-export { Theme, Settings, AppState, Page, ArtistLink, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
+export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
 export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
@@ -72,6 +74,13 @@ export component AppWindow inherits Window {
     property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
     property <length> content-x: root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
+    // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
+    // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
+    property <bool> panel-shown: AppState.panel-open && AppState.now.has-track && !NowState.fullscreen && AppState.page != Page.now-playing;
+    property <float> panel-t: root.panel-shown ? 1 : 0;
+    animate panel-t { duration: Motion.panels; easing: Motion.ease; }
+    property <length> panel-w: max(260px, min(AppState.panel-width, root.width * 0.42));
+    property <length> panel-slot: root.panel-t * (root.panel-w + root.inset);
     // Pencere açıkken sayfa alanları orta tuş kaydırmasını sahiplenmez (yalnız pencerenin kendi listeleri).
     property <int> modal-mask: (PaletteState.open ? 1 : 0) + (DialogState.open ? 2 : 0)
         + (MenuState.open ? 4 : 0) + (ImportState.open ? 8 : 0)
@@ -145,7 +154,16 @@ export component AppWindow inherits Window {
     changed drawer-open => {
         AutoScroll.cancel-session();
         Drag.cancel();
+        // Kuyruk çekmecesi ve Şimdi çalan paneli aynı anda açık kalmaz: sonradan açılan öncekini kapatır.
+        if self.drawer-open { AppState.panel-open = false; }
         if !self.drawer-open { root.restore-focus(); }
+    }
+    property <bool> panel-open: AppState.panel-open;
+    changed panel-open => {
+        AutoScroll.cancel-session();
+        Drag.cancel();
+        if self.panel-open { AppState.queue-open = false; }
+        AppState.panel-toggled(self.panel-open);
     }
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
@@ -359,7 +377,7 @@ export component AppWindow inherits Window {
             visible: !NowState.fullscreen;
             x: root.content-x;
             y: root.top-y;
-            width: root.width - root.content-x - root.inset;
+            width: root.width - root.content-x - root.inset - root.panel-slot;
             height: root.top-h;
             page: AppState.page;
 
@@ -454,6 +472,15 @@ export component AppWindow inherits Window {
             width: root.side-w;
             height: root.top-h;
             compact: root.compact;
+        }
+
+        now-panel := NowPanel {
+            x: root.width - root.inset - root.panel-w + (1 - root.panel-t) * (root.panel-w + root.inset + 8px);
+            y: root.top-y;
+            width: root.panel-w;
+            height: root.top-h;
+            opacity: root.panel-t;
+            visible: !NowState.fullscreen && self.opacity > 0.001;
         }
 
         drawer := QueueDrawer {
@@ -682,6 +709,42 @@ export component AppWindow inherits Window {
         AutoScrollMarker {
             x: AutoScroll.anchor-x - self.width / 2;
             y: AutoScroll.anchor-y - self.height / 2;
+        }
+
+        // Kapak uçuşu: kart kapağı, açılan albüm/liste sayfasının başlık kapağına uçar.
+        if Flight.phase == 2: Rectangle {
+            // Katman doğarken 0'dır, ilk karede 1'e akar (Hareket kapalıyken zaten hiç doğmaz).
+            property <float> t: 0;
+            init => { self.t = 1; }
+            animate t { duration: Flight.total; easing: Motion.enter; }
+            x: Flight.src-x + (Flight.dst-x - Flight.src-x) * self.t;
+            y: Flight.src-y + (Flight.dst-y - Flight.src-y) * self.t;
+            width: Flight.src-w + (Flight.dst-w - Flight.src-w) * self.t;
+            height: self.width;
+            border-radius: Flight.src-r + (Flight.dst-r - Flight.src-r) * self.t;
+            clip: !Theme.lite;
+            background: #000000;
+            drop-shadow-blur: Theme.lite ? 0px : 24px;
+            drop-shadow-offset-y: Theme.lite ? 0px : 8px;
+            drop-shadow-color: #00000060;
+            accessible-role: none;
+            Image {
+                source: Flight.art;
+                width: 100%;
+                height: 100%;
+                image-fit: ImageFit.cover;
+            }
+        }
+        // Uçuş bitince (ya da hedef hiç gelmezse) katman kaldırılır; sayfa geçişi olduğu gibi kalır.
+        Timer {
+            interval: Flight.total + 60ms;
+            running: Flight.phase == 2;
+            triggered => { Flight.finish(); }
+        }
+        Timer {
+            interval: 700ms;
+            running: Flight.phase == 1;
+            triggered => { Flight.finish(); }
         }
 
         if Settings.titlebar && !NowState.fullscreen: TitleBar {

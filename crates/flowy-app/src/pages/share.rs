@@ -14,6 +14,11 @@ fn safe_id(id: &str) -> Option<&str> {
     ok.then_some(id)
 }
 
+/// Şarkı bağlantısı.
+pub fn track_url(id: &str) -> Option<String> {
+    safe_id(id).map(|id| format!("{BASE}/watch?v={id}"))
+}
+
 /// Sanatçı sayfası bağlantısı.
 pub fn artist_url(id: &str) -> Option<String> {
     safe_id(id).map(|id| format!("{BASE}/channel/{id}"))
@@ -94,6 +99,16 @@ pub fn open_url(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_link_needs_a_safe_id() {
+        assert_eq!(
+            track_url("dQw4w9WgXcQ").as_deref(),
+            Some("https://music.youtube.com/watch?v=dQw4w9WgXcQ")
+        );
+        assert_eq!(track_url("a&b"), None);
+        assert_eq!(track_url(""), None);
+    }
 
     #[test]
     fn links_are_built_from_safe_ids_only() {

@@ -1,0 +1,479 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+import { AppState, NowState, Page, Pages, RelatedItem, QueueItem } from "../state.slint";
+import { GlassPanel } from "../components/glass.slint";
+import { IconButton } from "../components/buttons.slint";
+import { AutoFlickable } from "../components/autoscroll.slint";
+import { SongCover } from "../components/song_motion.slint";
+import { ArtistLinks } from "../components/artist_links.slint";
+import { Marquee } from "../components/marquee.slint";
+import { SkeletonBar } from "../components/page_parts.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { KaraokeText, Karaoke } from "../components/karaoke.slint";
+
+component SectionHead inherits Text {
+    font-family: Theme.font-display;
+    font-size: Theme.fs-15;
+    font-weight: 600;
+    color: Theme.text;
+}
+
+// Küçük kapaklı şarkı satırı (Sıradaki ve Benzer listeleri).
+component MiniRow inherits Rectangle {
+    in property <string> title;
+    in property <string> artist;
+    in property <image> art;
+    in property <string> art-url;
+    in property <bool> recommended;
+    callback clicked;
+
+    height: 48px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.title + ", " + root.artist;
+    accessible-action-default => { root.clicked(); }
+
+    // Satır görününce küçük resmi istenir (aynı adres tek kez yüklenir).
+    function ask() {
+        if root.art-url != "" && root.art.width == 0 {
+            Pages.want-art-sticky(root.art-url, 72);
+        }
+    }
+    init => { root.ask(); }
+    changed art-url => { root.ask(); }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: Theme.r-cover-s * 0.6;
+                clip: !Theme.lite;
+                background: Theme.text.with-alpha(0.059);
+                Image {
+                    source: root.art;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    opacity: self.source.width > 0 ? 1 : 0;
+                    animate opacity { duration: Motion.cards; easing: Motion.ease; }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.artist;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
+    }
+}
+
+// Sağdaki "Şimdi çalan" paneli (kenara yaslı yan sayfa): bağlam başlığı, büyük kapak, şarkı,
+// beğen/paylaş, söz önizlemesi, sanatçı kartı, Sıradaki ve Benzer. Kuyruk çekmecesiyle aynı anda
+// açılmaz (app.slint). Genişlik sol kenardaki tutamaktan değişir.
+export component NowPanel inherits GlassPanel {
+    elevated: true;
+    property <length> pad: Theme.sp-16;
+    property <length> cover-size: max(120px, root.width - 2 * root.pad);
+    // Söz önizlemesi: çalan satır ve sonraki ikisi.
+    property <int> cur: max(0, NowState.current);
+    property <bool> synced: NowState.lyrics-kind == 1 && NowState.lines.length > 0;
+
+    function open-lyrics() {
+        NowState.lyrics-visible = true;
+        if AppState.page != Page.now-playing {
+            AppState.navigate(Page.now-playing, "");
+        }
+    }
+
+    fl := AutoFlickable {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        content-height: col.preferred-height;
+        zone-priority: 1;
+
+        col := VerticalLayout {
+            padding: root.pad;
+            spacing: Theme.sp-12;
+
+            // Üst şerit: bağlam başlığı, genişlet (tam sayfa), kapat.
+            HorizontalLayout {
+                spacing: Theme.sp-4;
+                height: 32px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+                        font-size: Theme.fs-13;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                        overflow: elide;
+                    }
+                }
+                IconButton {
+                    icon: @image-url("../icons/maximize-2.svg");
+                    size: 28px;
+                    icon-size: 16px;
+                    label: @tr("Tam sayfa aç");
+                    tip: @tr("Tam sayfa aç");
+                    clicked => { AppState.navigate(Page.now-playing, ""); }
+                }
+                IconButton {
+                    icon: @image-url("../icons/x.svg");
+                    size: 28px;
+                    icon-size: 16px;
+                    label: @tr("Kapat");
+                    clicked => { AppState.panel-open = false; }
+                }
+            }
+
+            // Büyük kapak.
+            Rectangle {
+                height: root.cover-size;
+                SongCover {
+                    width: root.cover-size;
+                    height: root.cover-size;
+                    border-radius: Theme.r-cover-l;
+                    clip: true;
+                    background: Theme.text.with-alpha(0.051);
+                    drop-shadow-blur: Theme.lite ? 0px : 28px;
+                    drop-shadow-offset-y: Theme.lite ? 0px : 10px;
+                    drop-shadow-color: #00000066;
+                    art: NowState.has-art ? NowState.art : AppState.cover;
+                    placeholder: true;
+                    track-key: AppState.now.track-key;
+                }
+            }
+
+            // Başlık, sanatçı, beğen ve paylaş.
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Marquee {
+                        text: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
+                        font-family: Theme.font-display;
+                        font-size: Theme.fs-20;
+                        font-weight: 600;
+                        text-color: Theme.text;
+                        playing: AppState.now.playing;
+                        suspended: AppState.window-minimized;
+                    }
+                    ArtistLinks {
+                        artists: AppState.now.artists;
+                        fallback: AppState.now.artist;
+                        font-family: Theme.font-text;
+                        font-size: Theme.fs-13;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
+                        active: AppState.now.liked;
+                        enabled: AppState.now.has-track && !AppState.now.recommended;
+                        label: AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
+                        clicked => { AppState.toggle-like(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: @image-url("../icons/share-2.svg");
+                        enabled: AppState.now.has-track;
+                        label: @tr("Paylaş: bağlantıyı kopyala");
+                        tip: @tr("Bağlantıyı kopyala");
+                        clicked => { NowState.share-now(); }
+                    }
+                }
+            }
+
+            // Söz önizlemesi: kapak renginden boyalı kart; tıklayınca sözler açılır.
+            lyric-card := Rectangle {
+                border-radius: Theme.r-card;
+                background: @linear-gradient(145deg, Theme.source-accent.with-alpha(Theme.light ? 0.42 : 0.55) 0%, Theme.source-accent.darker(0.5).with-alpha(Theme.light ? 0.30 : 0.42) 100%);
+                border-width: 1px;
+                border-color: Theme.source-accent.with-alpha(0.35);
+                height: lyric-col.preferred-height + 2 * Theme.sp-16;
+                accessible-role: button;
+                accessible-label: @tr("Sözleri aç");
+                accessible-action-default => { root.open-lyrics(); }
+
+                lyric-col := VerticalLayout {
+                    x: Theme.sp-16;
+                    y: Theme.sp-16;
+                    width: parent.width - 2 * Theme.sp-16;
+                    spacing: Theme.sp-8;
+                    Text {
+                        text: @tr("Sözler");
+                        font-size: Theme.fs-12;
+                        font-weight: 600;
+                        color: #ffffffb3;
+                    }
+                    if root.synced: VerticalLayout {
+                        spacing: 6px;
+                        for k in max(0, min(3, NowState.lines.length - root.cur)): KaraokeText {
+                            property <int> idx: root.cur + k;
+                            property <bool> live: k == 0;
+                            property <bool> ka: self.live && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
+                            property <float> kf: self.ka
+                                ? Karaoke.fraction(self.idx, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, self.text.character-count) : 0;
+                            animate kf { duration: 260ms; easing: linear; }
+                            fill: self.kf;
+                            fill-color: #ffffff;
+                            text: NowState.lines[self.idx];
+                            font-family: Theme.font-display;
+                            font-size: self.live ? Theme.fs-20 : Theme.fs-15;
+                            font-weight: 600;
+                            base-color: self.live ? (self.ka ? #ffffffa6 : #ffffff) : #ffffff80;
+                            animate base-color { duration: Motion.lyric; easing: Motion.ease; }
+                        }
+                    }
+                    if !root.synced && NowState.lyrics-kind == 2: VerticalLayout {
+                        spacing: 4px;
+                        for i in min(3, NowState.plain-lines.length): Text {
+                            text: NowState.plain-lines[i];
+                            font-size: Theme.fs-15;
+                            font-weight: 600;
+                            color: i == 0 ? #ffffff : #ffffff99;
+                            overflow: elide;
+                        }
+                    }
+                    if !root.synced && NowState.lyrics-kind != 2: Text {
+                        text: NowState.lyrics-kind == 0 ? @tr("Sözler aranıyor…") : @tr("Bu şarkı için söz bulunamadı.");
+                        font-size: Theme.fs-13;
+                        color: #ffffffb3;
+                        wrap: word-wrap;
+                    }
+                }
+                lyric-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.open-lyrics(); }
+                }
+                KeyFocus {
+                    radius: Theme.r-card;
+                    activate => { root.open-lyrics(); }
+                }
+            }
+
+            // Sanatçı hakkında.
+            if NowState.about-id != "": about-card := Rectangle {
+                border-radius: Theme.r-card;
+                background: Theme.text.with-alpha(0.043);
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                height: about-col.preferred-height + 2 * Theme.sp-16;
+                about-col := VerticalLayout {
+                    x: Theme.sp-16;
+                    y: Theme.sp-16;
+                    width: parent.width - 2 * Theme.sp-16;
+                    spacing: Theme.sp-12;
+                    Text {
+                        text: @tr("Sanatçı hakkında");
+                        font-size: Theme.fs-12;
+                        font-weight: 600;
+                        color: Theme.text-2;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-12;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 28px;
+                                clip: true;
+                                background: Theme.text.with-alpha(0.059);
+                                Image {
+                                    source: @image-url("../icons/user-round.svg");
+                                    width: 24px;
+                                    height: 24px;
+                                    colorize: Theme.text-3;
+                                    opacity: NowState.about-art.width == 0 ? 1 : 0;
+                                }
+                                Image {
+                                    source: NowState.about-art;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: ImageFit.cover;
+                                    opacity: self.source.width > 0 ? 1 : 0;
+                                    animate opacity { duration: Motion.cards; easing: Motion.ease; }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: NowState.about-name;
+                                font-family: Theme.font-display;
+                                font-size: Theme.fs-15;
+                                font-weight: 600;
+                                color: about-name-ta.has-hover ? Theme.accent : Theme.text;
+                                overflow: elide;
+                                about-name-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { AppState.navigate(Page.artist, NowState.about-id); }
+                                }
+                            }
+                            if NowState.about-loading: SkeletonBar {
+                                height: 12px;
+                                width: 120px;
+                            }
+                            if !NowState.about-loading && NowState.about-line != "": Text {
+                                text: NowState.about-line;
+                                font-size: Theme.fs-12;
+                                color: Theme.text-2;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    if NowState.about-can-follow: Rectangle {
+                        height: 32px;
+                        border-radius: 16px;
+                        background: NowState.about-following ? Theme.accent.with-alpha(0.18) : (follow-ta.has-hover ? Theme.hover : Theme.text.with-alpha(0.043));
+                        border-width: 1px;
+                        border-color: NowState.about-following ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                        animate background, border-color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+                        accessible-role: button;
+                        accessible-label: NowState.about-following ? @tr("Takipten çık") : @tr("Takip et");
+                        accessible-action-default => { NowState.toggle-about-follow(); }
+                        Text {
+                            text: NowState.about-following ? @tr("Takip ediliyor") : @tr("Takip et");
+                            font-size: Theme.fs-13;
+                            font-weight: 600;
+                            color: NowState.about-following ? Theme.accent : Theme.text;
+                        }
+                        follow-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { NowState.toggle-about-follow(); }
+                        }
+                        KeyFocus {
+                            radius: 16px;
+                            activate => { NowState.toggle-about-follow(); }
+                        }
+                    }
+                }
+            }
+
+            // Sıradaki: kuyruktan ilk 5 şarkı; basınca oraya atlanır.
+            if AppState.queue.length > 0: VerticalLayout {
+                spacing: Theme.sp-4;
+                HorizontalLayout {
+                    SectionHead {
+                        horizontal-stretch: 1;
+                        text: @tr("Sıradaki");
+                    }
+                    Text {
+                        text: @tr("Kuyruğu aç");
+                        font-size: Theme.fs-12;
+                        color: queue-link.has-hover ? Theme.text : Theme.text-2;
+                        vertical-alignment: center;
+                        queue-link := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { AppState.queue-open = true; }
+                        }
+                    }
+                }
+                for i in min(5, AppState.queue.length): MiniRow {
+                    property <QueueItem> item: AppState.queue[i];
+                    title: self.item.title;
+                    artist: self.item.artist;
+                    art: self.item.art;
+                    art-url: self.item.art-url;
+                    recommended: self.item.recommended;
+                    clicked => { AppState.queue-play(i); }
+                }
+            }
+
+            // Benzer: sağlayıcının radyo önerileri (yoksa görünmez).
+            if NowState.related-loading || NowState.related.length > 0: VerticalLayout {
+                spacing: Theme.sp-4;
+                SectionHead { text: @tr("Benzer"); }
+                if NowState.related-loading && NowState.related.length == 0: VerticalLayout {
+                    spacing: Theme.sp-8;
+                    for k in 3: SkeletonBar { height: 40px; }
+                }
+                for i in NowState.related.length: MiniRow {
+                    property <RelatedItem> item: NowState.related[i];
+                    title: self.item.title;
+                    artist: self.item.artist;
+                    art: self.item.art;
+                    art-url: self.item.art-url;
+                    clicked => { NowState.play-related(i); }
+                }
+            }
+        }
+    }
+
+    // Sol kenar tutamağı: sürükleyince genişlik değişir (sınırlar app.slint'te uygulanır).
+    handle := Rectangle {
+        x: -4px;
+        width: 10px;
+        height: root.height;
+        property <length> start-x;
+        property <length> start-w;
+        // Tutamak üzerindeyken ince bir vurgu çizgisi.
+        Rectangle {
+            x: 3px;
+            width: 2px;
+            y: root.height * 0.4;
+            height: root.height * 0.2;
+            border-radius: 1px;
+            background: Theme.accent;
+            opacity: handle-ta.has-hover || handle-ta.pressed ? 0.8 : 0;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        }
+        handle-ta := TouchArea {
+            mouse-cursor: MouseCursor.ew-resize;
+            pointer-event(e) => {
+                if e.button != PointerEventButton.left {
+                    return;
+                }
+                if e.kind == PointerEventKind.down {
+                    handle.start-x = self.absolute-position.x + self.mouse-x;
+                    handle.start-w = AppState.panel-width;
+                } else if e.kind == PointerEventKind.up {
+                    AppState.panel-width-committed(AppState.panel-width);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    AppState.panel-width = max(300px, min(480px, handle.start-w + handle.start-x - (self.absolute-position.x + self.mouse-x)));
+                }
+            }
+        }
+    }
+}

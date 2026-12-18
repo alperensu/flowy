@@ -1,0 +1,104 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+
+// Uzun başlık: sığmıyorsa sonuna "…" konur; çalarken (ya da `hover-scroll` ile 1,5 sn üzerine
+// gelince) uca kadar kayar, uçlarda 1,5 sn bekler, geri döner. Hareket kapalıyken
+// (Animations.live yok: "Pil dostu" dahil) ya da pencere küçükken hiç kaymaz.
+export component Marquee inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: Theme.fs-13;
+    in property <string> font-family: Theme.font-text;
+    in property <int> font-weight: 400;
+    in property <brush> text-color: Theme.text;
+    // Çalarken kendiliğinden kayar.
+    in property <bool> playing: false;
+    // Çalmıyorken de üzerine gelince kaysın (fare 1,5 sn durunca).
+    in property <bool> hover-scroll: true;
+    // Pencere simge durumundayken (ya da başka bir nedenle) hiç kaymaz.
+    in property <bool> suspended: false;
+
+    // Kayacak mesafe; 0 ise metin sığıyordur.
+    property <length> spill: max(0px, measure.preferred-width - root.width);
+    property <bool> can-run: Animations.live && !root.suspended && root.spill > 1px;
+    property <bool> hover-held: false;
+    property <bool> running: root.can-run && (root.playing || root.hover-held);
+    // Ölçüler (ms): uçlarda bekleme ve kayma süresi (50 px/sn).
+    property <int> pause-ms: 1500;
+    property <int> scroll-ms: max(600, round(root.spill / 1px * 20));
+    property <int> cycle-ms: 2 * (root.pause-ms + root.scroll-ms);
+    property <int> tick-ms: 0;
+
+    preferred-height: label.preferred-height;
+    min-height: label.preferred-height;
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    changed running => {
+        // Durunca başa döner (bir sonraki kaymada baştan beklenir).
+        if !root.running {
+            root.tick-ms = 0;
+        }
+    }
+
+    function offset(t: int) -> length {
+        let p = mod(t, root.cycle-ms);
+        if p < root.pause-ms {
+            return 0px;
+        }
+        if p < root.pause-ms + root.scroll-ms {
+            return -root.spill * (p - root.pause-ms) / root.scroll-ms;
+        }
+        if p < 2 * root.pause-ms + root.scroll-ms {
+            return -root.spill;
+        }
+        return -root.spill * (1 - (p - 2 * root.pause-ms - root.scroll-ms) / root.scroll-ms);
+    }
+
+    Timer {
+        interval: 50ms;
+        running: root.running;
+        triggered => { root.tick-ms += 50; }
+    }
+    // Fare üzerinde 1,5 sn kalınca kayma başlar; ayrılınca durur.
+    Timer {
+        interval: 1500ms;
+        running: root.hover-scroll && root.can-run && !root.playing && hover.has-hover && !root.hover-held;
+        triggered => { root.hover-held = true; }
+    }
+    property <bool> over: hover.has-hover;
+    changed over => {
+        if !root.over {
+            root.hover-held = false;
+        }
+    }
+
+    // Ölçü metni: görünmez; kayma uzunluğu etiketin kırpma durumundan bağımsız hesaplanır.
+    measure := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.text;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        wrap: no-wrap;
+    }
+
+    label := Text {
+        x: root.running ? root.offset(root.tick-ms) : 0px;
+        animate x { duration: root.running ? 0ms : Motion.fast; easing: Motion.ease; }
+        width: root.running ? max(root.width, measure.preferred-width) : root.width;
+        text: root.text;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.text-color;
+        overflow: root.running ? TextOverflow.clip : TextOverflow.elide;
+        wrap: no-wrap;
+        accessible-role: AccessibleRole.none;
+    }
+
+    hover := TouchArea {
+        enabled: root.hover-scroll;
+        mouse-cursor: MouseCursor.default;
+    }
+}

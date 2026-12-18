@@ -4,6 +4,7 @@ import { DetailState, Pages, AppState, Page, MenuState } from "../state.slint";
 import { PageTitle, EmptyState, TrackTableRow, TableHeader, ActionButton, DetailSkeleton, Chip, Flow, FlowPos } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { LikedTile } from "../components/cards.slint";
+import { Flight } from "../components/flight.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
@@ -75,12 +76,25 @@ export component DetailHeader inherits Rectangle {
         padding-bottom: Theme.sp-24;
         spacing: Theme.sp-24;
 
-        Rectangle {
+        cover-box := Rectangle {
             width: root.art;
             height: root.art;
             border-radius: DetailState.kind == "artist" ? root.art / 2 : Theme.r-cover-l;
             clip: true;
             background: Theme.text.with-alpha(0.051);
+            // Kart kapağı uçarken asıl kapak gizlenir; uçuş bitince yerine oturur.
+            opacity: Flight.phase == 2 && DetailState.kind != "artist" ? 0 : 1;
+            // Uçuş hedefi: konum sayfa kayarken de değişir, her değişimde bildirilir.
+            property <length> ax: self.absolute-position.x;
+            property <length> ay: self.absolute-position.y;
+            function report() {
+                if Flight.phase != 0 && DetailState.kind != "artist" {
+                    Flight.arrived(self.absolute-position.x, self.absolute-position.y, self.width, Theme.r-cover-l);
+                }
+            }
+            init => { self.report(); }
+            changed ax => { self.report(); }
+            changed ay => { self.report(); }
             drop-shadow-blur: Theme.lite ? 0px : 24px;
             drop-shadow-offset-y: Theme.lite ? 0px : 8px;
             drop-shadow-color: #00000060;

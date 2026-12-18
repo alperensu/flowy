@@ -345,6 +345,10 @@ pub struct Controller {
     chords_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Track whose analysis answered `NeedsCache`: started when its cache file completes.
     chords_waiting: Option<Track>,
+    /// Cancel flag of the running waveform computation.
+    peaks_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Track whose waveform waits for its cache file to complete.
+    peaks_waiting: Option<Track>,
 }
 
 /// Disk cache and downloads for [`Controller::new_with_media`].
@@ -643,6 +647,8 @@ impl Controller {
             ttfa: None,
             chords_cancel: None,
             chords_waiting: None,
+            peaks_cancel: None,
+            peaks_waiting: None,
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -793,6 +799,43 @@ impl Controller {
         self.chords_cancel = Some(cancel.clone());
         crate::chords::spawn(crate::chords::Job {
             key: key.clone(),
+            provider: track.provider.clone(),
+            track_id: track.id.clone(),
+            path,
+            store: self.store.clone(),
+            events: self.events.clone(),
+            cancel,
+        });
+    }
+
+    /// Waveform peaks for the player bar: from the store, else computed in the background from
+    /// the complete cache file (never downloaded for this, never on the UI thread).
+    fn compute_peaks(&mut self, track: Option<Track>) {
+        if let Some(c) = self.peaks_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.peaks_waiting = None;
+        let Some(track) = track else { return };
+        let key = track_key(&track);
+        if let Some(p) = crate::peaks::stored(&self.store, &track.provider, &track.id) {
+            self.emit(CoreEvent::Peaks {
+                key,
+                peaks: Arc::new(p),
+            });
+            return;
+        }
+        let path = self
+            .media
+            .as_ref()
+            .and_then(|m| m.lookup(&track).map(|hit| m.complete_file(&hit.key)));
+        let Some(path) = path else {
+            self.peaks_waiting = Some(track);
+            return;
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.peaks_cancel = Some(cancel.clone());
+        crate::peaks::spawn(crate::peaks::Job {
+            key,
             provider: track.provider.clone(),
             track_id: track.id.clone(),
             path,
@@ -1115,6 +1158,7 @@ impl Controller {
             },
             AppCommand::Seek(ms) => self.seek(ms),
             AppCommand::AnalyzeChords(t) => self.analyze_chords(t),
+            AppCommand::ComputePeaks(t) => self.compute_peaks(t),
             AppCommand::SetVolume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 self.sink.send(PlayerCommand::SetVolume(self.volume));
@@ -3583,6 +3627,13 @@ impl Controller {
                     .filter(|t| t.provider == provider && t.id == track_id)
                 {
                     self.analyze_chords(Some(t));
+                }
+                if let Some(t) = self
+                    .peaks_waiting
+                    .clone()
+                    .filter(|t| t.provider == provider && t.id == track_id)
+                {
+                    self.compute_peaks(Some(t));
                 }
             }
             Internal::Lyrics { epoch, lyrics } => {

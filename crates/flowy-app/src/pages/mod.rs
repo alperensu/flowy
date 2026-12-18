@@ -12,6 +12,7 @@ pub mod home_filter;
 pub mod import;
 pub mod library;
 mod lyrics;
+pub mod now_panel;
 mod playlist;
 mod profile_sync;
 mod prompts;

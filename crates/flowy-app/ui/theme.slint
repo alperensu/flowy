@@ -31,6 +31,8 @@ export global Settings {
     in-out property <float> volume-step: 0.05;
     // Flowy üst barı (Rust yazar; ayardan hemen değişir).
     in-out property <bool> titlebar: false;
+    // Üst bar stili (titlebar açıkken): 0 Flowy, 1 Minimal (yalnız üzerine gelince), 2 macOS tarzı (solda renkli noktalar).
+    in-out property <int> tb-style: 0;
     // Pencere durumu (Rust yazar): büyütülmüş, büyüt düğmesi üzerinde / basılı (yerel iletiler).
     in-out property <bool> maximized: false;
     in-out property <bool> max-hover: false;
@@ -41,6 +43,10 @@ export global Settings {
     out property <length> tb-btn-h: 28px;
     out property <length> tb-gap: 4px;
     out property <length> tb-margin: 8px;
+    // macOS tarzı: renkli nokta düğmeleri (src/titlebar.rs `MAC_DOT_W`/`MAC_GAP` ile aynı).
+    out property <length> tb-dot-w: 22px;
+    out property <length> tb-dot-gap: 2px;
+    out property <length> tb-dot-nav-gap: 12px;
 }
 
 // Tercihler kayıtta korunur; etkin süreler pencerenin hareket ve çizim düzeyine göre hesaplanır.
@@ -89,6 +95,9 @@ export global Animations {
     out property <int> background-ms: Settings.ambient-background ? self.slow-ms : 0;
     out property <int> lyric-ms: Settings.lyric-highlight ? self.slow-ms : 0;
     out property <bool> pulse: Settings.rhythm-pulse && self.jelly;
+    // Sürekli küçük hareketler (kayan yazı, bağlantı nabzı, karaoke dolgusu): hareket kapalı
+    // ("Pil dostu" dahil) olduğunda hiçbiri çalışmaz.
+    out property <bool> live: self.level >= 1;
     out property <bool> snowfall: self.snow && self.jelly && Settings.seasonal-effect == 1;
     out property <bool> holiday-glow: self.holiday && self.jelly && Settings.seasonal-effect == 2;
 
@@ -129,6 +138,9 @@ export global Theme {
 
     // Kapaktan türetilen vurgu (Rust ayarlar)
     in-out property <color> source-accent: #e6b980;
+    // Şarkı değişince Rust (bridge.rs `AccentTween`) rengi yeni kapağa doğru adım adım akıtır:
+    // düğmeler, ilerleme dolgusu ve panel tonları birlikte değişir. Küresel bileşenler animasyon
+    // taşıyamadığı için akış orada.
     out property <color> accent: light ? source-accent.mix(#191923, 0.32) : source-accent;
 
     // Tipografi

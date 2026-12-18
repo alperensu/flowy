@@ -9,6 +9,7 @@ mod home;
 mod images;
 mod library;
 mod listening;
+mod peaks;
 mod schema;
 mod scrobble_queue;
 mod settings;

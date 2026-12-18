@@ -1,5 +1,6 @@
 //! Command and event types spoken between the UI and the core.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use flowy_audio::{EqSettings, PlaybackState};
@@ -76,6 +77,10 @@ pub enum AppCommand {
     /// Analyses the chords of the track from its cached audio file (`None` cancels a running
     /// analysis). Answered with `CoreEvent::Chords`; never downloads anything.
     AnalyzeChords(Option<Track>),
+    /// Computes (or reads from the store) the waveform peaks of this track from its cached
+    /// audio file; `None` cancels a running computation. Answered with `CoreEvent::Peaks`;
+    /// nothing is downloaded and a track whose file is not cached yet is computed once it is.
+    ComputePeaks(Option<Track>),
     SetVolume(f32),
     SetRepeat(RepeatMode),
     SetShuffle(bool),
@@ -335,6 +340,11 @@ pub enum CoreEvent {
     Chords {
         key: String,
         state: ChordsState,
+    },
+    /// Waveform peaks (`PEAK_BUCKETS` values, 0..=255) of the track `key`.
+    Peaks {
+        key: String,
+        peaks: Arc<Vec<u8>>,
     },
 }
 

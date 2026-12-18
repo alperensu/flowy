@@ -574,7 +574,13 @@ pub const ENTRIES: &[SettingEntry] = &[
         "titlebar",
         0,
         "Üst bar",
-        "başlık çubuğu pencere düğmeleri küçült büyüt kapat windows",
+        "başlık çubuğu pencere düğmeleri küçült büyüt kapat windows minimal macos mac nokta stil",
+    ),
+    e(
+        "waveform",
+        0,
+        "Konum çubuğunda dalga biçimi",
+        "dalga ses dalgası waveform ilerleme çubuğu zirve",
     ),
     e(
         "cover-bg",

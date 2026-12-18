@@ -17,7 +17,7 @@ use flowy_plugin_api::Track;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use crate::images::{DEFAULT_ACCENT, ImageKind, ImageLoader, ImageResult};
-use crate::{AppState, AppWindow, NowPlayingView, NowState, Page, QueueItem, SidebarItem, Theme};
+use crate::{AppState, AppWindow, NowPlayingView, NowState, Page, QueueItem, SidebarItem};
 
 /// Süre metni: `"3:05"`, bir saat ve üstünde `"1:02:03"`.
 pub fn format_ms(ms: u64) -> SharedString {
@@ -374,6 +374,8 @@ pub struct Shell {
     recommended: bool,
     /// Kapağın vurgusu (sabit vurgu kapatılınca geri dönmek için).
     cover_accent: (u8, u8, u8),
+    /// Vurgu rengi geçişi (şarkı değişince).
+    accent_tween: crate::accent_tween::AccentTween,
 }
 
 thread_local! {
@@ -437,6 +439,7 @@ impl Shell {
             source: None,
             recommended: false,
             cover_accent: DEFAULT_ACCENT,
+            accent_tween: crate::accent_tween::AccentTween::new(DEFAULT_ACCENT),
         };
         SHELL.with(|s| *s.borrow_mut() = Some(Rc::new(RefCell::new(shell))));
     }
@@ -487,7 +490,12 @@ impl Shell {
     fn apply_accent(&self) {
         let c = self.prefs.accent_fixed.unwrap_or(self.cover_accent);
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<Theme>().set_source_accent(rgb(c));
+            // Vurgu rengi yeni kapağa akar; hareket kapalıyken ya da pencere küçükken anında.
+            let span = std::time::Duration::from_millis(
+                ui.global::<crate::Animations>().get_background_ms().max(0) as u64,
+            );
+            self.accent_tween
+                .go(&ui, c, span, self.minimized || self.quiet);
         }
     }
 
@@ -1141,7 +1149,7 @@ impl Shell {
             | CoreEvent::OfflineChanged(_) => {}
             // Ses ayarları (ekolayzer, sessizliği atla): Ayarlar > Ses.
             // Akor olayları sayfalarda (pages::controller) işlenir.
-            CoreEvent::Chords { .. } => {}
+            CoreEvent::Chords { .. } | CoreEvent::Peaks { .. } => {}
             CoreEvent::AudioSettings(s) => {
                 if let Some(ui) = self.ui.upgrade() {
                     crate::audio_ui::apply_event(&ui, &s);
@@ -1411,10 +1419,6 @@ impl Shell {
             .as_millis() as u64;
         self.state(|s| s.set_sleep_text(sleep_label(Some(left)).into()));
     }
-}
-
-fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
-    slint::Color::from_rgb_u8(r, g, b)
 }
 
 /// Kenar çubuğu satırı (iş parçacıkları arasında taşınabilir; görüntü UI'da yüklenir).

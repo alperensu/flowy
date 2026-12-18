@@ -11,6 +11,73 @@
 //!
 //! Düzen sabitleri Slint ile ortaktır (`Settings.tb-*`); vuruş bölgesi saf işlevle hesaplanır.
 
+/// macOS tarzı bar: renkli nokta düğmesinin vuruş genişliği ve aralığı (Slint `Settings.tb-dot-*`).
+pub const MAC_DOT_W: f32 = 22.0;
+pub const MAC_DOT_GAP: f32 = 2.0;
+/// Noktalar ile geri/ileri düğmeleri arasındaki boşluk.
+pub const MAC_NAV_GAP: f32 = 12.0;
+
+/// Flowy üst barının görünümü (Windows'un kendi çubuğu bunlardan biri değildir).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BarStyle {
+    /// Sağda üç hap düğme.
+    #[default]
+    Flowy,
+    /// Aynı yerleşim; düğmeler yalnız üzerine gelince belirir.
+    Minimal,
+    /// Solda renkli noktalar (kapat, küçült, büyüt).
+    Mac,
+}
+
+impl BarStyle {
+    /// Kayıtlı ayardan stil; `"windows"` Flowy barı değildir (`None`). Bilinmeyen değer Flowy.
+    pub fn from_setting(setting: Option<&str>) -> Option<BarStyle> {
+        match setting {
+            Some("windows") => None,
+            Some("minimal") => Some(BarStyle::Minimal),
+            Some("mac") => Some(BarStyle::Mac),
+            _ => Some(BarStyle::Flowy),
+        }
+    }
+
+    /// Ayarlar'daki seçenek sırası: 0 Flowy, 1 Windows, 2 Minimal, 3 macOS tarzı.
+    pub fn from_index(i: i32) -> Option<BarStyle> {
+        match i {
+            1 => None,
+            2 => Some(BarStyle::Minimal),
+            3 => Some(BarStyle::Mac),
+            _ => Some(BarStyle::Flowy),
+        }
+    }
+
+    pub fn index_of(style: Option<BarStyle>) -> i32 {
+        match style {
+            Some(BarStyle::Flowy) => 0,
+            None => 1,
+            Some(BarStyle::Minimal) => 2,
+            Some(BarStyle::Mac) => 3,
+        }
+    }
+
+    pub fn setting(style: Option<BarStyle>) -> &'static str {
+        match style {
+            Some(BarStyle::Flowy) => "flowy",
+            None => "windows",
+            Some(BarStyle::Minimal) => "minimal",
+            Some(BarStyle::Mac) => "mac",
+        }
+    }
+
+    /// Slint `Settings.tb-style` değeri.
+    pub fn slint_index(self) -> i32 {
+        match self {
+            BarStyle::Flowy => 0,
+            BarStyle::Minimal => 1,
+            BarStyle::Mac => 2,
+        }
+    }
+}
+
 /// Slint'teki `Settings.tb-*` ölçüleri, mantıksal piksel.
 #[derive(Clone, Copy)]
 pub struct Layout {
@@ -19,11 +86,12 @@ pub struct Layout {
     pub btn_h: f32,
     pub gap: f32,
     pub margin: f32,
+    pub style: BarStyle,
 }
 
 /// Ayar değeri: `"windows"` dışındaki her şey Flowy barı.
 pub fn uses_flowy_bar(setting: Option<&str>) -> bool {
-    setting != Some("windows")
+    BarStyle::from_setting(setting).is_some()
 }
 
 /// İstemci içindeki bir noktanın anlamı.
@@ -41,16 +109,32 @@ pub enum Zone {
 }
 
 impl Layout {
-    /// Sağdan `i`. düğmenin (0 = kapat, 1 = büyüt, 2 = küçült) tam dikdörtgeni.
+    /// Pencere düğmesinin (0 = kapat, 1 = büyüt, 2 = küçült) tam dikdörtgeni. Flowy ve Minimal
+    /// stilde sağdan sayılır; macOS stilinde noktalar solda kapat, küçült, büyüt sırasındadır.
     fn button_rect(self, width: f32, i: u32) -> (f32, f32, f32, f32) {
-        let right = width - self.margin - i as f32 * (self.btn_w + self.gap);
         let top = (self.bar_h - self.btn_h) / 2.0;
+        if self.style == BarStyle::Mac {
+            let slot = match i {
+                0 => 0.0,
+                2 => 1.0,
+                _ => 2.0,
+            };
+            let left = self.margin + slot * (MAC_DOT_W + MAC_DOT_GAP);
+            return (left, top, left + MAC_DOT_W, top + self.btn_h);
+        }
+        let right = width - self.margin - i as f32 * (self.btn_w + self.gap);
         (right - self.btn_w, top, right, top + self.btn_h)
     }
 
-    /// Soldan `i`. gezinme düğmesinin (0 = geri, 1 = ileri) tam dikdörtgeni.
+    /// Soldan `i`. gezinme düğmesinin (0 = geri, 1 = ileri) tam dikdörtgeni. macOS stilinde
+    /// noktaların sağındadır.
     fn nav_rect(self, i: u32) -> (f32, f32, f32, f32) {
-        let left = self.margin + i as f32 * (self.btn_w + self.gap);
+        let start = if self.style == BarStyle::Mac {
+            self.margin + 3.0 * MAC_DOT_W + 2.0 * MAC_DOT_GAP + MAC_NAV_GAP
+        } else {
+            self.margin
+        };
+        let left = start + i as f32 * (self.btn_w + self.gap);
         let top = (self.bar_h - self.btn_h) / 2.0;
         (left, top, left + self.btn_w, top + self.btn_h)
     }
@@ -382,6 +466,8 @@ mod imp {
         on_state: Notify,
     ) -> std::io::Result<bool> {
         if LAYOUT.with(Cell::get).is_some() {
+            // Stil çalışırken değişebilir: vuruş bölgesi yeni düzene göre hesaplanır.
+            LAYOUT.with(|l| l.set(Some(layout)));
             return Ok(true);
         }
         let Some(hwnd) = hwnd_of(window) else {
@@ -438,6 +524,10 @@ mod imp {
 /// Flowy üst barını pencere hazır olunca (en çok ~3 sn) kurar; kurulamazsa Windows başlık
 /// çubuğu kalır ve içerik eski yerine döner.
 pub fn schedule_install(weak: slint::Weak<crate::AppWindow>, tries: u32) {
+    schedule_install_styled(weak, tries);
+}
+
+fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
     use slint::ComponentHandle;
     let delay = if tries == 0 {
         std::time::Duration::ZERO
@@ -456,6 +546,7 @@ pub fn schedule_install(weak: slint::Weak<crate::AppWindow>, tries: u32) {
                 btn_h: g.get_tb_btn_h(),
                 gap: g.get_tb_gap(),
                 margin: g.get_tb_margin(),
+                style: bar_style_of(g.get_tb_style()),
             },
             Box::new(move |s| {
                 if let Some(ui) = target.upgrade() {
@@ -468,7 +559,7 @@ pub fn schedule_install(weak: slint::Weak<crate::AppWindow>, tries: u32) {
         );
         match result {
             Ok(true) => return,
-            Ok(false) if tries < 180 => return schedule_install(weak, tries + 1),
+            Ok(false) if tries < 180 => return schedule_install_styled(weak, tries + 1),
             Ok(false) => crate::warn("Flowy üst barı için pencere hazır olmadı"),
             Err(e) => crate::warn(format!("Flowy üst barı kurulamadı: {e}")),
         }
@@ -476,12 +567,22 @@ pub fn schedule_install(weak: slint::Weak<crate::AppWindow>, tries: u32) {
     });
 }
 
-/// Üst bar stilini çalışırken değiştirir: `flowy` true ise Flowy düğmeleri, değilse Windows
-/// başlık çubuğu. Yeniden başlatma gerekmez.
-pub fn apply_live(ui: &crate::AppWindow, flowy: bool) {
+/// Slint `Settings.tb-style` değerinden stil.
+pub fn bar_style_of(index: i32) -> BarStyle {
+    match index {
+        1 => BarStyle::Minimal,
+        2 => BarStyle::Mac,
+        _ => BarStyle::Flowy,
+    }
+}
+
+/// Üst bar stilini çalışırken değiştirir: `Some(stil)` Flowy düğmeleri (üç görünümden biri),
+/// `None` Windows başlık çubuğu. Yeniden başlatma gerekmez.
+pub fn apply_live(ui: &crate::AppWindow, style: Option<BarStyle>) {
     use slint::ComponentHandle;
     let g = ui.global::<crate::Settings>();
-    if flowy {
+    if let Some(style) = style {
+        g.set_tb_style(style.slint_index());
         g.set_titlebar(true);
         schedule_install(ui.as_weak(), 0);
     } else {
@@ -536,6 +637,11 @@ mod tests {
         btn_h: 28.0,
         gap: 4.0,
         margin: 8.0,
+        style: BarStyle::Flowy,
+    };
+    const MAC: Layout = Layout {
+        style: BarStyle::Mac,
+        ..LAYOUT
     };
 
     #[test]
@@ -543,6 +649,73 @@ mod tests {
         assert!(uses_flowy_bar(None));
         assert!(uses_flowy_bar(Some("flowy")));
         assert!(!uses_flowy_bar(Some("windows")));
+        assert!(uses_flowy_bar(Some("minimal")));
+        assert!(uses_flowy_bar(Some("mac")));
+    }
+
+    #[test]
+    fn styles_round_trip_through_setting_and_index() {
+        for style in [
+            Some(BarStyle::Flowy),
+            None,
+            Some(BarStyle::Minimal),
+            Some(BarStyle::Mac),
+        ] {
+            let setting = BarStyle::setting(style);
+            assert_eq!(BarStyle::from_setting(Some(setting)), style, "{setting}");
+            assert_eq!(BarStyle::from_index(BarStyle::index_of(style)), style);
+        }
+        assert_eq!(
+            BarStyle::from_setting(Some("bilinmeyen")),
+            Some(BarStyle::Flowy)
+        );
+        assert_eq!(BarStyle::from_setting(None), Some(BarStyle::Flowy));
+        assert_eq!(bar_style_of(BarStyle::Mac.slint_index()), BarStyle::Mac);
+        assert_eq!(
+            bar_style_of(BarStyle::Minimal.slint_index()),
+            BarStyle::Minimal
+        );
+    }
+
+    #[test]
+    fn minimal_keeps_the_flowy_geometry() {
+        let minimal = Layout {
+            style: BarStyle::Minimal,
+            ..LAYOUT
+        };
+        for i in 0..3 {
+            assert_eq!(minimal.button_rect(W, i), LAYOUT.button_rect(W, i));
+        }
+        assert_eq!(minimal.nav_rect(0), LAYOUT.nav_rect(0));
+    }
+
+    #[test]
+    fn mac_dots_sit_on_the_left_in_close_minimize_maximize_order() {
+        assert_eq!(MAC.button_rect(W, 0), (8.0, 6.0, 30.0, 34.0));
+        assert_eq!(MAC.button_rect(W, 2), (32.0, 6.0, 54.0, 34.0));
+        assert_eq!(MAC.button_rect(W, 1), (56.0, 6.0, 78.0, 34.0));
+        // Geri ve ileri noktaların sağına kayar.
+        assert_eq!(MAC.nav_rect(0), (90.0, 6.0, 130.0, 34.0));
+        assert_eq!(MAC.nav_rect(1), (134.0, 6.0, 174.0, 34.0));
+    }
+
+    #[test]
+    fn mac_hit_zones_keep_drag_and_snap_layouts() {
+        let hit = |x, y| MAC.hit_zone(x, y, W, 8.0, false);
+        // Büyüt noktası Snap Layouts için, kapat ve küçült Slint'te.
+        assert_eq!(hit(66.0, 20.0), Zone::Max);
+        assert_eq!(hit(19.0, 20.0), Zone::Client);
+        assert_eq!(hit(43.0, 20.0), Zone::Client);
+        // Sağ taraf artık boş: sürükleme alanı.
+        assert_eq!(hit(W - 20.0, 20.0), Zone::Caption);
+        assert_eq!(hit(W - 70.0, 20.0), Zone::Caption);
+        // Nokta aralığı ve bar ortası sürükleme; geri düğmesi istemci.
+        assert_eq!(hit(31.0, 20.0), Zone::Caption);
+        assert_eq!(hit(600.0, 20.0), Zone::Caption);
+        assert_eq!(hit(110.0, 20.0), Zone::Client);
+        // Üst kenar boyutlandırma şeridi noktadan önce gelir; büyüt noktası şeritte de kalır.
+        assert_eq!(hit(19.0, 7.0), Zone::Top);
+        assert_eq!(hit(66.0, 7.0), Zone::Max);
     }
 
     #[test]

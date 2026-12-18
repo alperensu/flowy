@@ -1311,10 +1311,12 @@ fn main() {
         }
     });
 
-    let flowy_bar = titlebar::uses_flowy_bar(store.get::<String>(keys::TITLEBAR).as_deref());
+    let bar_style =
+        titlebar::BarStyle::from_setting(store.get::<String>(keys::TITLEBAR).as_deref());
     ui.global::<flowy_app::SettingsState>()
-        .set_titlebar(if flowy_bar { 0 } else { 1 });
-    if flowy_bar {
+        .set_titlebar(titlebar::BarStyle::index_of(bar_style));
+    if let Some(style) = bar_style {
+        ui.global::<Settings>().set_tb_style(style.slint_index());
         ui.global::<Settings>().set_titlebar(true);
         titlebar::schedule_install(ui.as_weak(), 0);
     }

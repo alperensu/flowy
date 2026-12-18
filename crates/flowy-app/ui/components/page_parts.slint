@@ -464,6 +464,7 @@ export component ArtCard inherits Card {
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
     play-hint: root.item.kind == "track";
+    flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local";
     placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
     function ask() {

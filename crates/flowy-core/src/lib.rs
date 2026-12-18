@@ -7,6 +7,7 @@ mod controller;
 mod downloads;
 mod listen;
 mod media;
+mod peaks;
 mod personalize;
 mod queue;
 mod shuffle;
@@ -28,6 +29,7 @@ pub use listen::{
     LISTEN_COMPLETE_MS, ListenClock, counter_target, is_channel_id, is_video_id, listen_complete,
 };
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
+pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};
 pub use personalize::{
     DEFAULT_STRENGTH, SEARCH_PERSONALIZE_DEFAULT, SEARCH_PERSONALIZE_KEY, is_exact_title_match,
     personalize_search, personalize_search_for_query, personalize_with_store,

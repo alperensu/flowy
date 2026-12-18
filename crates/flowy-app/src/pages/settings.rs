@@ -108,6 +108,14 @@ pub fn clear_dir(dir: &Path) -> u64 {
     freed
 }
 
+/// Şimdi çalan panelinin en az ve en çok genişliği.
+pub const PANEL_MIN_W: u32 = 300;
+pub const PANEL_MAX_W: u32 = 480;
+
+pub fn clamp_panel_width(w: u32) -> u32 {
+    w.clamp(PANEL_MIN_W, PANEL_MAX_W)
+}
+
 /// Kayıtlı görünüm, hareket ve ses tercihleri (açılışta ve "Ayarları sıfırla"dan sonra okunur).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiPrefs {
@@ -124,6 +132,10 @@ pub struct UiPrefs {
     pub restore_queue: bool,
     pub smart_shuffle: bool,
     pub show_smart_playlists: bool,
+    pub waveform: bool,
+    /// Sağdaki "Şimdi çalan" paneli açık mı ve genişliği (mantıksal piksel).
+    pub now_panel_open: bool,
+    pub now_panel_width: u32,
     pub chords_panel: bool,
     pub chords_instrument: i32,
 }
@@ -172,6 +184,9 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         restore_queue: st.get(keys::RESTORE_QUEUE).unwrap_or(true),
         smart_shuffle: st.get(keys::SMART_SHUFFLE).unwrap_or(true),
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
+        waveform: st.get(keys::WAVEFORM).unwrap_or(true),
+        now_panel_open: st.get(keys::NOW_PANEL_OPEN).unwrap_or(false),
+        now_panel_width: clamp_panel_width(st.get::<u32>(keys::NOW_PANEL_WIDTH).unwrap_or(360)),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
     }
@@ -218,6 +233,10 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_restore_queue(p.restore_queue);
     s.set_smart_shuffle(p.smart_shuffle);
     s.set_show_smart_playlists(p.show_smart_playlists);
+    s.set_waveform(p.waveform);
+    let a = ui.global::<crate::AppState>();
+    a.set_panel_width(p.now_panel_width as f32);
+    a.set_panel_open(p.now_panel_open);
     s.set_chords_panel(p.chords_panel);
     s.set_chords_instrument(p.chords_instrument);
     let n = ui.global::<crate::NowState>();
@@ -387,6 +406,31 @@ mod tests {
         // Sıfırlama varsayılanlara döndürür.
         st.remove_settings(keys::RESETTABLE).unwrap();
         assert_eq!(load_ui_prefs(&st).perf, PerfSettings::default());
+    }
+
+    #[test]
+    fn waveform_and_panel_prefs_default_and_round_trip() {
+        let st = Store::open_in_memory().unwrap();
+        let p = load_ui_prefs(&st);
+        // Dalga biçimi varsayılan açık, panel kapalı ve 360 px.
+        assert!(p.waveform);
+        assert!(!p.now_panel_open);
+        assert_eq!(p.now_panel_width, 360);
+        st.set(keys::WAVEFORM, &false).unwrap();
+        st.set(keys::NOW_PANEL_OPEN, &true).unwrap();
+        st.set(keys::NOW_PANEL_WIDTH, &420u32).unwrap();
+        let p = load_ui_prefs(&st);
+        assert!(!p.waveform && p.now_panel_open);
+        assert_eq!(p.now_panel_width, 420);
+        // Sınır dışı genişlik kırpılır.
+        st.set(keys::NOW_PANEL_WIDTH, &9999u32).unwrap();
+        assert_eq!(load_ui_prefs(&st).now_panel_width, PANEL_MAX_W);
+        st.set(keys::NOW_PANEL_WIDTH, &10u32).unwrap();
+        assert_eq!(load_ui_prefs(&st).now_panel_width, PANEL_MIN_W);
+        // Sıfırlama üçünü de varsayılana döndürür.
+        st.remove_settings(keys::RESETTABLE).unwrap();
+        let p = load_ui_prefs(&st);
+        assert!(p.waveform && !p.now_panel_open && p.now_panel_width == 360);
     }
 
     #[test]

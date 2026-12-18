@@ -267,6 +267,21 @@ const ENSURED_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
+/// Tables created outside the numbered migrations, each with `CREATE TABLE IF NOT EXISTS`.
+/// Like the ensured indexes they claim no `user_version`, so branches adding tables at the same
+/// time cannot collide and older releases open the database unchanged. Derived data only.
+const ENSURED_TABLES: &[&str] = &[
+    // Waveform peaks per track (see peaks.rs): a fixed-size byte vector, safe to drop.
+    "CREATE TABLE IF NOT EXISTS track_peaks (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        peaks BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    ) WITHOUT ROWID;",
+];
+
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
 /// second process opening the same database waits for the write lock instead of racing.
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
@@ -297,6 +312,9 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
     }
     ensure_columns(&tx)?;
+    for sql in ENSURED_TABLES {
+        tx.execute_batch(sql)?;
+    }
     for sql in ENSURED_INDEXES {
         tx.execute_batch(sql)?;
     }
