@@ -3483,7 +3483,8 @@ impl Controller {
         }
         // The track is ending into a preloaded successor (gapless or crossfade): position
         // events may already be the successor's, so the current track's segments must not
-        // act on them, and a committed crossfade is never interrupted.
+        // act on them, and a committed crossfade is never interrupted. Known cost: a segment
+        // that starts inside the NearEnd window while a successor is preloaded is not skipped.
         if self.incoming.is_some() || (self.near_end_seen && self.preload_slot.is_some()) {
             return;
         }
@@ -3493,16 +3494,14 @@ impl Controller {
                 self.seek_engine(to);
                 self.toast("Müzik dışı bölüm atlandı");
             }
+            // "Stop after this track" is active: the track reaches its natural end, which
+            // stops playback as usual (cutting in here would desync the engine).
+            Decision::NextTrack if self.sleep.is_end_of_track() => {}
             Decision::NextTrack => {
                 self.toast("Müzik dışı bölüm atlandı");
-                if self.sleep.is_end_of_track() {
-                    // "Stop after this track": the segment ends it like a natural end.
-                    self.on_track_ended();
-                } else {
-                    self.finish_listen(EndedReason::Skipped);
-                    self.skips = 0;
-                    self.advance();
-                }
+                self.finish_listen(EndedReason::Skipped);
+                self.skips = 0;
+                self.advance();
             }
         }
     }

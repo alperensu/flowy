@@ -349,7 +349,7 @@ fn a_restored_position_inside_a_segment_is_not_skipped() {
 }
 
 #[test]
-fn a_segment_to_the_end_stops_at_an_end_of_track_sleep_timer() {
+fn a_segment_to_the_end_leaves_an_end_of_track_sleep_timer_to_the_natural_end() {
     let r = rig(FakeSegments::with("a", &[(90.0, 100.0)]));
     r.handle.send(AppCommand::SetSponsorBlock(true));
     r.play(vec![yt("a"), yt("b")]);
@@ -357,14 +357,34 @@ fn a_segment_to_the_end_stops_at_an_end_of_track_sleep_timer() {
     r.handle.send(AppCommand::SetSleepTimer(Some(
         flowy_core::SleepTimer::EndOfTrack,
     )));
+    // Commands and engine events use different channels: wait until the timer is set.
+    r.wait_event("timer set", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(Some(_)))
+    });
     r.at(91_000);
+    std::thread::sleep(Duration::from_millis(200));
+    // Nothing happens yet: no pause, no seek, no next track.
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Pause))
+    );
+    assert!(r.seeks().is_empty());
+    assert_eq!(r.sink.loads().len(), 1);
+    // The natural end stops playback through the sleep timer, as without SponsorBlock...
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
     r.sink
         .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
     r.wait_event("timer cleared", |e| {
         matches!(e, CoreEvent::SleepTimerChanged(None))
     });
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(r.sink.loads().len(), 1, "{:?}", r.sink.loads());
+    // ...and Play afterwards resumes with the next track.
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
 }
 
 #[test]
