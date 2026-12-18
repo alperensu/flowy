@@ -377,7 +377,7 @@ export component PlayerBar inherits GlassPanel {
             }
             // Hız, ton ve A-B döngü paneli. Hız/ton ya da döngü açıkken nokta gösterir.
             IconButton {
-                icon: @image-url("../icons/ellipsis.svg");
+                icon: @image-url("../icons/gauge.svg");
                 active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
                 show-dot: AudioState.tuned || AudioState.loop-active;
                 enabled: root.has;
