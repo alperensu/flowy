@@ -154,7 +154,10 @@ impl EqSettings {
         self.preamp_db = c.preamp_db;
         self.gains_db = c.gains_db;
         self.custom = self.custom.sanitized();
-        if self.preset != CUSTOM_PRESET_ID && find_preset(&self.preset).is_none() {
+        let user_id = self.preset.starts_with(crate::eq_book::USER_PRESET_PREFIX)
+            && self.preset.len() <= 24
+            && self.preset.is_ascii();
+        if self.preset != CUSTOM_PRESET_ID && find_preset(&self.preset).is_none() && !user_id {
             self.preset = CUSTOM_PRESET_ID.to_string();
         }
         self

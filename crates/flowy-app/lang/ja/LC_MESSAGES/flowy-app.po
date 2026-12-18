@@ -153,6 +153,14 @@ msgstr "5秒早送り / 巻き戻し"
 msgid "60 dk"
 msgstr "60分"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "A noktası"
+msgstr "A地点"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "A-B döngü"
+msgstr "A-Bリピート"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "API anahtarı"
 msgstr "API キー"
@@ -216,6 +224,10 @@ msgstr "インポートを保存できませんでした。もう一度お試し
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akıcı"
 msgstr "なめらか"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Akıllı geçişler"
+msgstr "スマートトランジション"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Akıllı karıştır"
@@ -405,6 +417,10 @@ msgstr "しない"
 msgid "Ayar ara"
 msgstr "設定を検索"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Ayar silinsin mi?"
+msgstr "このプリセットを削除しますか？"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ayarlar"
 msgstr "設定"
@@ -433,9 +449,21 @@ msgstr "設定をリセット"
 msgid "Ayarları taşı"
 msgstr "設定を移動"
 
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Ayarı yeniden adlandır"
+msgstr "プリセット名を変更"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Aygıta göre ekolayzer"
+msgstr "デバイスごとのイコライザー"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Aylar önce çok çaldığın, sonra unuttukların"
 msgstr "数か月前によく聴いて、その後忘れた曲"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Aynı albümün art arda şarkıları arasında geçiş yapılmaz (boşluksuz çalar). Çıkan şarkı zaten sönüyorsa geçiş sönmenin başladığı yerden başlar. Yalnızca geçiş süresi açıkken çalışır."
+msgstr "同じアルバムの連続する曲はクロスフェードなしで（ギャップレスで）再生されます。終わる曲がすでにフェードアウトしている場合は、フェードが始まる位置から切り替えます。クロスフェード時間を設定している場合のみ動作します。"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Aynı şarkı ya da aynı ad, sanatçı ve süreye sahip şarkılar tek sayılır."
@@ -524,6 +552,14 @@ msgstr "ネットワークエラー"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Ağdan akıtılıyor"
 msgstr "ネットワークからストリーミング中"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "B noktası"
+msgstr "B地点"
+
+#: crates/flowy-core/src/controller.rs
+msgid "B noktası A'dan en az yarım saniye sonra olmalı"
+msgstr "B地点はA地点より0.5秒以上後にしてください"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bantlar"
@@ -1412,6 +1448,14 @@ msgstr "一時停止中"
 msgid "Duraklatınca da göster"
 msgstr "一時停止中も表示"
 
+#: crates/flowy-app/ui/app.slint
+msgid "Döngü başlangıcı / sonu / döngüyü kapat"
+msgstr "ループの開始 / 終了 / ループ解除"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Döngüyü kapat"
+msgstr "ループを解除"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Düğmeler"
 msgstr "ボタン"
@@ -1459,6 +1503,10 @@ msgstr "イコライザー"
 #: crates/flowy-core/src/controller.rs
 msgid "Ekolayzer ayarı kaydedilemedi"
 msgstr "イコライザー設定を保存できませんでした"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Ekolayzer ayarını kaydet"
+msgstr "イコライザー設定を保存"
 
 #: crates/flowy-app/src/prefs.rs
 msgid "Ekolayzer bantları"
@@ -1595,6 +1643,10 @@ msgstr "タグ"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Evet, katıl"
 msgstr "はい、協力する"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Eğriyi kaydet"
+msgstr "カーブを保存"
 
 #: crates/flowy-app/ui/pages/queue_panel.slint
 msgid "Eşleşen şarkı yok"
@@ -1783,6 +1835,14 @@ msgstr "復元前の状態"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Geç"
 msgstr "スキップ"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Geçerli eğri bu adla saklanır. Aynı adlı kayıtlı ayarın üzerine yazılır."
+msgstr "現在のカーブをこの名前で保存します。同じ名前の保存済み設定は上書きされます。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Geçerli eğriyi adla sakla (en fazla 30); hazır ayarların yanında görünür. Kayıtlı bir ayar seçiliyken yeniden adlandırabilir ya da silebilirsin."
+msgstr "現在のカーブに名前を付けて保存します（最大30件）。組み込みのプリセットの隣に表示されます。保存済みの設定を選択中は、名前の変更や削除ができます。"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Geçersiz kimlik: yalnız rakamlardan oluşan 15–25 haneli bir sayı olmalı."
@@ -2029,8 +2089,16 @@ msgid "Güvenli depodaki oturum silinemedi."
 msgstr "安全なストレージのセッションを削除できませんでした。"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Güçlü"
+msgstr "強"
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Güçlü bilgisayarlar için, en canlı görünüm."
 msgstr "高性能な PC 向けの、最もリッチな外観。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Hafif"
+msgstr "弱"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Hafif mod"
@@ -2168,6 +2236,10 @@ msgstr "常にオン"
 msgid "Her zaman gönder"
 msgstr "常に送信"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Her çıkış aygıtı (kulaklık, hoparlör, Bluetooth) kendi eğrisini hatırlar; aygıt değişince eğri kendiliğinden geçer. Eğrisi olmayan yeni aygıt düz ve kapalı başlar."
+msgstr "出力デバイス（ヘッドホン、スピーカー、Bluetooth）ごとに専用のカーブを記憶し、デバイスを切り替えるとカーブも自動で切り替わります。カーブのない新しいデバイスはフラットでオフの状態から始まります。"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Her şarkı için istediğin kadar sürüm seçebilirsin; ▶ ile önizle. Hiçbir sürüm seçmediğin şarkılar eklenmez."
 msgstr "曲ごとに複数のバージョンを選択できます（▶ で試聴）。未選択の曲は追加されません。"
@@ -2208,6 +2280,14 @@ msgstr "一度もスキップしない曲"
 msgid "Hiçbiri"
 msgstr "なし"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız ve ton"
+msgstr "速度とピッチ"
+
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Hız, ton ve döngü"
+msgstr "速度・ピッチ・ループ"
+
 #: crates/flowy-app/ui/pages/quick_search.slint
 msgid "Hızlı ara: şarkı, sanatçı, albüm"
 msgstr "クイック検索：曲、アーティスト、アルバム"
@@ -2219,6 +2299,10 @@ msgstr "クイック検索の結果を移動"
 #: crates/flowy-app/ui/app.slint
 msgid "Hızlı aramayı aç veya kapat"
 msgstr "クイック検索を開く／閉じる"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/src/prefs.rs
+msgid "Hızı hatırla"
+msgstr "速度を記憶"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Jöle (varsayılan)"
@@ -2296,7 +2380,7 @@ msgstr "ジャケット画像のディスク上限とメモリ上の保持量を
 msgid "Kapaktan al"
 msgstr "ジャケットから取得"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/settings.rs crates/flowy-app/src/pages/track_details.rs
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/settings.rs crates/flowy-app/src/pages/track_details.rs
 msgid "Kapalı"
 msgstr "オフ"
 
@@ -2457,6 +2541,10 @@ msgid "Kayıtlı Discord uygulama kimliği geçersiz. Aşağıdaki Gelişmiş b�
 msgstr "保存された Discord アプリケーション ID が無効です。下の「詳細」から修正または消去してください。"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kayıtlı ayarlarım"
+msgstr "保存した設定"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kenar çubuğu"
 msgstr "サイドバー"
 
@@ -2601,6 +2689,10 @@ msgstr "ダーク"
 msgid "Koyu, açık veya Windows uygulama temasını izle."
 msgstr "ダーク、ライト、または Windows アプリのテーマに従います。"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Kulaklık crossfeed"
+msgstr "ヘッドホン クロスフィード"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kullanıcı belirteci"
 msgstr "ユーザートークン"
@@ -2688,6 +2780,10 @@ msgstr "短縮リンクではなく、open.spotify.com の完全なリンクを�
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kısa bildirimlerin ekrana gelişi."
 msgstr "短い通知が画面に現れる動き。"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır."
+msgstr "ショートカット：A、B、L、, . キー。曲が変わるとループはリセットされます。"
 
 #: crates/flowy-app/ui/app.slint
 msgid "Kısayolları aç veya kapat"
@@ -2852,6 +2948,10 @@ msgstr "リストで止めた位置を記憶する"
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Listede {n}. sırada"
 msgstr "{n}番目"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Listede çalan şarkının yanındaki çubuklar: hareketsiz, ses seviyesine göre ya da gerçek frekans spektrumuyla. Spektrum yalnızca göründüğü sürece hesaplanır; Pil dostu ve azaltılmış harekette çalışmaz."
+msgstr "リストで再生中の曲の横に表示されるバー：静止、音量レベル連動、または実際の周波数スペクトル。スペクトルは表示されている間だけ計算され、バッテリー節約モードや動きを減らす設定では動作しません。"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Listeden çıkar"
@@ -3651,6 +3751,10 @@ msgstr "無音をスキップ"
 msgid "Sevdiğin sanatçılar"
 msgstr "お気に入りのアーティスト"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seviye"
+msgstr "レベル"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Seçildi"
 msgstr "選択済み"
@@ -3744,6 +3848,10 @@ msgid "Sistem dili (otomatik)"
 msgstr "システムの言語（自動）"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Sol ve sağ kanalı hafifçe karıştırarak kulaklıkta stereo görüntüyü doğala yaklaştırır, uzun dinlemede yorgunluğu azaltır. Hoparlörde kapalı bırak."
+msgstr "左右のチャンネルをわずかに混ぜ、ヘッドホンのステレオを自然に近づけて長時間の視聴での疲れを軽減します。スピーカーではオフのままにしてください。"
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Solma"
 msgstr "フェード"
 
@@ -3826,6 +3934,10 @@ msgstr "結果なし"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sor"
 msgstr "毎回確認"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Spektrum"
+msgstr "スペクトラム"
 
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "SponsorBlock"
@@ -4007,7 +4119,7 @@ msgstr "バージョンとライセンス。"
 msgid "Sürümde Windows kurulum dosyası bulunamadı."
 msgstr "このリリースには Windows インストーラーがありません。"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Sıfırla"
 msgstr "リセット"
 
@@ -4198,6 +4310,14 @@ msgstr "消去"
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Teşekkürler! Geri bildirimin gönderildi."
 msgstr "ありがとうございます。フィードバックを送信しました。"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ton (yarım ton)"
+msgstr "ピッチ（半音）"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Ton korunsun"
+msgstr "ピッチを維持"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Toplu ekleme öncesi"
@@ -5116,6 +5236,10 @@ msgstr "再生／一時停止"
 msgid "Çalan satıra dön"
 msgstr "再生中の行へ戻る"
 
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Çalan şarkı göstergesi"
+msgstr "再生中インジケーター"
+
 #: crates/flowy-app/ui/components/song_motion.slint crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/shell/now_panel.slint
 msgid "Çalan şarkı yok"
 msgstr "再生中の曲はありません"
@@ -5135,6 +5259,18 @@ msgstr "再生中の曲の波形がシークバーの背後にうっすらと表
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Çalma engeli listesi"
 msgstr "再生ブロックリスト"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Çalma hızı"
+msgstr "再生速度"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çalma hızı ve ton kayması uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1× ve 0 ile başlar. Hız ve ton, oynatma çubuğundaki “…” düğmesinden ayarlanır."
+msgstr "再生速度とピッチの変更は、アプリを再起動しても保持されます。オフの場合は起動のたびに1×と0から始まります。速度とピッチはプレーヤーバーの「…」ボタンから設定します。"
+
+#: crates/flowy-app/ui/app.slint
+msgid "Çalma hızını azalt / artır"
+msgstr "再生速度を下げる / 上げる"
 
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Çalma listeleri ({0}/{1} seçili)"

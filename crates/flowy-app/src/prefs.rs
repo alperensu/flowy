@@ -702,6 +702,42 @@ pub const ENTRIES: &[SettingEntry] = &[
         "sessiz mute duraklat",
     ),
     e(
+        "eq-per-device",
+        3,
+        "Aygıta göre ekolayzer",
+        "ekolayzer eq aygıt kulaklık hoparlör bluetooth ayrı eğri",
+    ),
+    e(
+        "eq-saved",
+        3,
+        "Kayıtlı ayarlarım",
+        "ekolayzer eq kaydet ayar yeniden adlandır sil kendi ayarım",
+    ),
+    e(
+        "crossfeed",
+        3,
+        "Kulaklık crossfeed",
+        "crossfeed kulaklık stereo bauer bs2b yorgunluk uzamsal",
+    ),
+    e(
+        "smart-transitions",
+        2,
+        "Akıllı geçişler",
+        "geçiş crossfade albüm boşluksuz gapless sönme akıllı",
+    ),
+    e(
+        "remember-tune",
+        3,
+        "Hızı hatırla",
+        "hız ton tempo çalma hızı yarım ton hatırla",
+    ),
+    e(
+        "visualizer",
+        3,
+        "Çalan şarkı göstergesi",
+        "görselleştirici spektrum seviye çubuk fft ekolayzer ses analizi",
+    ),
+    e(
         "transfer-settings",
         8,
         "Ayarları taşı",

@@ -34,6 +34,8 @@ export component Slider inherits Rectangle {
     in property <string> wave;
     callback moved(float);
     callback released(float);
+    // Sağ tuşla basıldı (ilerleme çubuğunda hız, ton ve A-B döngü panelini açar).
+    callback secondary-pressed();
 
     height: 16px;
     min-width: 48px;
@@ -159,6 +161,10 @@ export component Slider inherits Rectangle {
                     root.armed = false;
                     root.released(root.drag-value);
                 }
+                return;
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.secondary-pressed();
                 return;
             }
             if e.button != PointerEventButton.left {

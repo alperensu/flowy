@@ -2,6 +2,8 @@
 
 use std::f32::consts::FRAC_PI_2;
 
+use crate::transition::{BLOCK_MS, natural_fade_start, shortened_crossfade};
+
 /// Equal-power crossfade gains `(outgoing, incoming)` for `elapsed_ms` into a `total_ms` fade.
 pub fn crossfade_gains(elapsed_ms: u32, total_ms: u32) -> (f32, f32) {
     if total_ms == 0 {
@@ -43,6 +45,17 @@ pub trait FrameSource {
     fn primed(&self) -> bool {
         self.available() > 0
     }
+    /// Level envelope (RMS per block) of the last `tail_frames` frames, written to `out`, when the
+    /// whole remaining track is already decoded; `false` when it is not (or unknown). Used by
+    /// smart transitions to find a natural fade-out.
+    fn tail_envelope(
+        &self,
+        _tail_frames: usize,
+        _block_frames: usize,
+        _out: &mut Vec<f32>,
+    ) -> bool {
+        false
+    }
 }
 
 /// What happened during one `Mixer::mix` call.
@@ -77,6 +90,14 @@ pub struct Mixer<S: FrameSource> {
     channels: usize,
     scratch_a: Vec<f32>,
     scratch_b: Vec<f32>,
+    /// Smart transitions: shorten the crossfade to a natural fade-out of the outgoing track.
+    smart: bool,
+    /// The next track follows the current one on the same album: hand over gaplessly.
+    next_gapless: bool,
+    /// Crossfade length (frames) planned for the current track's end, once decided.
+    plan: Option<u64>,
+    plan_decided: bool,
+    env: Vec<f32>,
 }
 
 impl<S: FrameSource> Mixer<S> {
@@ -91,7 +112,36 @@ impl<S: FrameSource> Mixer<S> {
             channels: channels.max(1),
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
+            smart: false,
+            next_gapless: false,
+            plan: None,
+            plan_decided: false,
+            env: Vec::new(),
         }
+    }
+
+    /// Smart transitions on or off (see [`crate::transition`]).
+    pub fn set_smart(&mut self, on: bool) {
+        self.smart = on;
+        if !on {
+            self.plan = None;
+            self.plan_decided = false;
+        }
+    }
+
+    /// Whether the transition to the queued next track must be gapless (same album).
+    pub fn set_next_gapless(&mut self, gapless: bool) {
+        self.next_gapless = gapless;
+    }
+
+    /// The crossfade length planned for the current track (frames), if a natural fade was found.
+    pub fn planned_crossfade_frames(&self) -> Option<u64> {
+        self.plan
+    }
+
+    fn reset_plan(&mut self) {
+        self.plan = None;
+        self.plan_decided = false;
     }
 
     pub fn set_crossfade_ms(&mut self, ms: u32) {
@@ -101,12 +151,15 @@ impl<S: FrameSource> Mixer<S> {
     pub fn set_format(&mut self, rate: u32, channels: usize) {
         self.rate = rate;
         self.channels = channels.max(1);
+        // A plan counted in old-format frames no longer holds.
+        self.reset_plan();
     }
 
     /// Replaces the playing source; any running crossfade is abandoned.
     pub fn set_current(&mut self, s: Option<S>) {
         self.cur = s;
         self.fade = None;
+        self.reset_plan();
     }
 
     pub fn set_next(&mut self, s: Option<S>) {
@@ -167,6 +220,7 @@ impl<S: FrameSource> Mixer<S> {
                     Some(n) if n.primed() => {
                         self.cur = Some(n);
                         self.fade = None;
+                        self.reset_plan();
                     }
                     Some(_) => {
                         // Not ready at the boundary: never hand over to silence.
@@ -179,11 +233,42 @@ impl<S: FrameSource> Mixer<S> {
             }
             let cur = self.cur.as_mut().expect("current present");
 
+            // Effective crossfade length for this hand-over: none for the same album, shortened
+            // to the outgoing track's natural fade-out when smart transitions found one.
+            let mut cf_eff = if self.next_gapless { 0 } else { cf_frames };
+            if self.smart && cf_eff > 0 && self.fade.is_none() && self.next.is_some() {
+                if !self.plan_decided
+                    && let Some(rem) = cur.remaining_frames()
+                    && rem <= cf_frames + self.rate as u64
+                {
+                    let block = (self.rate as usize * BLOCK_MS as usize / 1000).max(1);
+                    let tail = (cf_frames + self.rate as u64) as usize;
+                    if cur.tail_envelope(tail, block, &mut self.env) {
+                        self.plan_decided = true;
+                        if let Some(start) = natural_fade_start(&self.env, BLOCK_MS) {
+                            self.plan = Some(shortened_crossfade(
+                                cf_frames,
+                                self.rate,
+                                self.env.len(),
+                                start,
+                                block,
+                            ));
+                        }
+                    } else if rem <= cf_frames {
+                        // The tail is not decoded in time: keep the set length.
+                        self.plan_decided = true;
+                    }
+                }
+                if let Some(p) = self.plan {
+                    cf_eff = cf_eff.min(p);
+                }
+            }
+
             if self.fade.is_none()
-                && cf_frames > 0
+                && cf_eff > 0
                 && self.next.as_ref().is_some_and(|n| n.primed())
                 && let Some(rem) = cur.remaining_frames()
-                && rem <= cf_frames
+                && rem <= cf_eff
             {
                 self.fade = Some(Fade {
                     elapsed: 0,
@@ -202,6 +287,7 @@ impl<S: FrameSource> Mixer<S> {
                     }
                     self.cur = self.next.take();
                     self.fade = None;
+                    self.reset_plan();
                     continue;
                 }
                 let want = ((out.len() - filled) / ch) as u64;
@@ -263,18 +349,19 @@ impl<S: FrameSource> Mixer<S> {
                     }
                     self.cur = self.next.take();
                     self.fade = None;
+                    self.reset_plan();
                 }
                 continue;
             }
 
             // Read only up to the point where a crossfade has to begin.
             let mut req = out.len() - filled;
-            if cf_frames > 0
+            if cf_eff > 0
                 && self.next.is_some()
                 && let Some(rem) = cur.remaining_frames()
-                && rem > cf_frames
+                && rem > cf_eff
             {
-                req = req.min(((rem - cf_frames) as usize * ch).max(ch));
+                req = req.min(((rem - cf_eff) as usize * ch).max(ch));
             }
             let got = cur.read(&mut out[filled..filled + req]);
             filled += got;
@@ -289,6 +376,7 @@ impl<S: FrameSource> Mixer<S> {
                     res.ended += 1;
                 }
                 self.cur = None;
+                self.reset_plan();
                 if res.failure.is_some() {
                     break;
                 }

@@ -14,6 +14,7 @@ flowy-sponsorblock = { path = "../flowy-sponsorblock" }
 flowy-store = { path = "../flowy-store" }
 rand.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]

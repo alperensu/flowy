@@ -755,6 +755,46 @@ export global AudioState {
     // Uyku zamanlayıcısı sönümleme süresi (sn, 10-30; `sleep.fade_secs`).
     in-out property <int> sleep-fade-secs: 20;
     callback set-sleep-fade-secs(int);
+    // "Özel"in seçici dizini; ondan sonrakiler kayıtlı ayarlar.
+    in-out property <int> custom-index: 10;
+    in-out property <bool> eq-per-device;
+    // 0 Kapalı, 1 Hafif, 2 Orta, 3 Güçlü.
+    in-out property <int> crossfeed;
+    in-out property <bool> smart-transitions: true;
+    // Çalma hızı (0,5-2), ton kayması (-6..+6 yarım ton) ve "ton korunsun".
+    in-out property <float> speed: 1;
+    in-out property <string> speed-text: "1×";
+    in-out property <float> pitch: 0;
+    in-out property <string> pitch-text: "0";
+    in-out property <bool> preserve-pitch: true;
+    in-out property <bool> remember-tune;
+    // Hız ya da ton varsayılandan farklı.
+    in-out property <bool> tuned;
+    // Hız ve ton paneli (oynatma çubuğundaki "…").
+    in-out property <bool> tune-open;
+    // A-B döngü: ms, -1 = yok.
+    in-out property <int> loop-a-ms: -1;
+    in-out property <int> loop-b-ms: -1;
+    in-out property <string> loop-text;
+    in-out property <bool> loop-active;
+    // Satır göstergesindeki spektrum çubukları (0..1); yalnız "Spektrum" kipinde ve çalarken dolar.
+    in-out property <[float]> spectrum;
+    callback set-eq-per-device(bool);
+    callback set-crossfeed(int);
+    callback set-smart-transitions(bool);
+    callback set-speed(float);
+    callback set-pitch(float);
+    callback set-preserve-pitch(bool);
+    callback reset-tune();
+    callback set-remember-tune(bool);
+    callback set-loop-a();
+    callback set-loop-b();
+    callback clear-loop();
+    callback save-preset();
+    callback rename-preset();
+    callback delete-preset();
+    // Spektrum görünür mü: çözümleme ve 30 Hz örnekleme yalnız `true` iken çalışır.
+    callback spectrum-wanted(bool);
     callback set-eq-enabled(bool);
     callback select-preset(int);
     // (bant, dB, bırakıldı)
@@ -774,6 +814,9 @@ export global SettingsState {
     in-out property <bool> lyric-highlight: true;
     in-out property <bool> seasonal-effects: true;
     in-out property <bool> rhythm-pulse: true;
+    // Satır göstergesi: 0 yok, 1 seviye (varsayılan), 2 spektrum.
+    in-out property <int> visualizer: 1;
+    callback set-visualizer(int);
     callback display-changed();
     callback transfer-settings(bool);
     in-out property <[string]> output-options: [@tr("Varsayılan aygıt")];

@@ -11,6 +11,20 @@ pub mod keys {
     pub const AUDIO_EQ: &str = "audio.eq";
     /// `bool`: trim silence at the start and the end of tracks (default off).
     pub const AUDIO_SKIP_SILENCE: &str = "audio.skip_silence";
+    /// `bool`, default off: the equalizer curve is kept per output device and switches with it.
+    pub const AUDIO_EQ_PER_DEVICE: &str = "audio.eq_per_device";
+    /// `flowy_audio::DeviceEqs`: the per-device curves and which device owns the live one.
+    pub const AUDIO_EQ_DEVICES: &str = "audio.eq_devices";
+    /// `Vec<flowy_audio::UserEqPreset>`: the user's named equalizer presets (at most 30).
+    pub const AUDIO_EQ_PRESETS: &str = "audio.eq_saved_presets";
+    /// `u8` 0..=3: headphone crossfeed (off, light, medium, strong); default off.
+    pub const AUDIO_CROSSFEED: &str = "audio.crossfeed";
+    /// `bool`, default off: no crossfade within an album, crossfade follows a natural fade-out.
+    pub const AUDIO_SMART_TRANSITIONS: &str = "audio.smart_transitions";
+    /// `bool`, default off: playback speed and pitch survive a restart ("Hızı hatırla").
+    pub const AUDIO_REMEMBER_TUNE: &str = "audio.remember_tune";
+    /// `flowy_audio::Tune`: the remembered speed / pitch (only read when remembering).
+    pub const AUDIO_TUNE: &str = "audio.tune";
     /// `u32` seconds (10..=30): sleep-timer fade-out length (default 20).
     pub const SLEEP_FADE_SECS: &str = "sleep.fade_secs";
     /// `u8` 0..=2: the shuffle button's mode (off, shuffle, smart shuffle); restored at launch.

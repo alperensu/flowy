@@ -11,11 +11,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use flowy_audio::{
-    BAND_GAIN_MAX_DB, BAND_GAIN_MIN_DB, CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, EQ_BANDS,
-    EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams, EqSettings, PREAMP_MAX_DB, PREAMP_MIN_DB,
+    BAND_GAIN_MAX_DB, BAND_GAIN_MIN_DB, CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, CrossfeedLevel,
+    EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams, EqSettings, PREAMP_MAX_DB, PREAMP_MIN_DB,
+    SPECTRUM_BARS, SpectrumShared, USER_PRESET_PREFIX, UserEqPreset,
 };
 use flowy_core::{AppCommand, AudioSettings};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::sync::{Arc, OnceLock};
 
 use crate::bridge::with_shell;
 use crate::{AppWindow, AudioState};
@@ -195,9 +197,93 @@ pub fn preset_names() -> Vec<String> {
         .collect()
 }
 
-/// "Özel"in seçici dizini.
+/// "Özel"in seçici dizini; kayıtlı ayarlar bundan sonra gelir.
 pub fn custom_index() -> usize {
     EQ_PRESETS.len()
+}
+
+/// Seçicideki tüm adlar: hazır ayarlar, "Özel", kayıtlı ayarlar.
+pub fn preset_names_with(users: &[UserEqPreset]) -> Vec<String> {
+    preset_names()
+        .into_iter()
+        .chain(users.iter().map(|u| u.name.clone()))
+        .collect()
+}
+
+/// Seçici dizininin kayıtlı ayar sırası (`custom_index() + 1` sonrası); yoksa `None`.
+pub fn user_slot(index: usize) -> Option<usize> {
+    index.checked_sub(custom_index() + 1)
+}
+
+/// Seçici dizininin çekirdek kimliği; kayıtlı ayarlar `user:<kimlik>` olur.
+pub fn preset_id_for(index: usize, users: &[UserEqPreset]) -> Option<String> {
+    if let Some(id) = preset_id_at(index) {
+        return Some(id.to_string());
+    }
+    users.get(user_slot(index)?).map(UserEqPreset::settings_id)
+}
+
+/// Seçicide işaretlenecek dizin (kayıtlı ayarlar dâhil).
+pub fn preset_index_with(eq: &EqSettings, users: &[UserEqPreset]) -> usize {
+    if let Some(id) = eq.preset.strip_prefix(USER_PRESET_PREFIX)
+        && let Some(pos) = users.iter().position(|u| u.id == id)
+    {
+        return custom_index() + 1 + pos;
+    }
+    preset_index(eq)
+}
+
+/// "1×", "1,25×", "0,5×".
+pub fn format_speed(v: f32) -> String {
+    let v = flowy_audio::snap_speed(v);
+    let text = if (v * 20.0).round() as i32 % 20 == 0 {
+        format!("{}", v.round() as i32)
+    } else if ((v * 100.0).round() as i32) % 10 == 0 {
+        format!("{:.1}", v).replace('.', ",")
+    } else {
+        format!("{:.2}", v).replace('.', ",")
+    };
+    format!("{text}×")
+}
+
+/// "0", "+2", "−3" (yarım ton).
+pub fn format_pitch(semitones: f32) -> String {
+    let v = flowy_audio::snap_pitch(semitones).round() as i32;
+    match v {
+        0 => "0".to_string(),
+        v if v > 0 => format!("+{v}"),
+        v => format!("\u{2212}{}", -v),
+    }
+}
+
+/// "A 0:30", "A 0:30 → B 1:12".
+pub fn loop_label(a_ms: Option<u64>, b_ms: Option<u64>) -> String {
+    let fmt = |ms: u64| {
+        let s = ms / 1000;
+        if s >= 3600 {
+            format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+        } else {
+            format!("{}:{:02}", s / 60, s % 60)
+        }
+    };
+    match (a_ms, b_ms) {
+        (Some(a), Some(b)) => format!("A {} \u{2192} B {}", fmt(a), fmt(b)),
+        (Some(a), None) => format!("A {}", fmt(a)),
+        (None, Some(b)) => format!("B {}", fmt(b)),
+        (None, None) => String::new(),
+    }
+}
+
+/// 40 spektrum çubuğunu `out.len()` gruba indirir (her grubun en yükseği; bas solda).
+pub fn fold_bars(bars: &[f32], out: &mut [f32]) {
+    let n = out.len().max(1);
+    for (i, o) in out.iter_mut().enumerate() {
+        let lo = i * bars.len() / n;
+        let hi = ((i + 1) * bars.len() / n).max(lo + 1).min(bars.len());
+        *o = bars[lo.min(bars.len().saturating_sub(1))..hi]
+            .iter()
+            .fold(0.0f32, |m, v| m.max(*v));
+    }
 }
 
 /// Seçicide işaretlenecek dizin. Kayıtlı kimlik hazır ayarsa o; "Özel" iken eğri bir hazır
@@ -303,17 +389,37 @@ pub struct AudioView {
     pub preamp_db: f32,
     pub skip_silence: bool,
     pub sleep_fade_secs: u32,
+    pub eq_per_device: bool,
+    pub preset_names: Vec<String>,
+    pub crossfeed: i32,
+    pub smart_transitions: bool,
+    pub speed: f32,
+    pub pitch: f32,
+    pub preserve_pitch: bool,
+    pub remember_tune: bool,
+    pub loop_a_ms: Option<u64>,
+    pub loop_b_ms: Option<u64>,
 }
 
 pub fn view_of(s: &AudioSettings) -> AudioView {
     let c: EqParams = s.eq.curve().sanitized();
     AudioView {
         enabled: s.eq.enabled,
-        preset_index: preset_index(&s.eq),
+        preset_index: preset_index_with(&s.eq, &s.eq_user_presets),
         gains: c.gains_db,
         preamp_db: c.preamp_db,
         skip_silence: s.skip_silence,
         sleep_fade_secs: s.sleep_fade_secs,
+        eq_per_device: s.eq_per_device,
+        preset_names: preset_names_with(&s.eq_user_presets),
+        crossfeed: s.crossfeed.index() as i32,
+        smart_transitions: s.smart_transitions,
+        speed: s.tune.speed,
+        pitch: s.tune.pitch_semitones,
+        preserve_pitch: s.tune.preserve_pitch,
+        remember_tune: s.remember_tune,
+        loop_a_ms: s.loop_a_ms,
+        loop_b_ms: s.loop_b_ms,
     }
 }
 
@@ -412,6 +518,20 @@ thread_local! {
     /// Kısılan son değeri, sürükleme durup bırakma gelmese de gönderir.
     static TRAILING: Timer = Timer::default();
     static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
+    /// Kayıtlı ayarlar (seçici dizini → kimlik/ad eşlemesi için son durum).
+    static USERS: RefCell<Vec<UserEqPreset>> = const { RefCell::new(Vec::new()) };
+    static SPECTRUM_TIMER: Timer = Timer::default();
+    static SPECTRUM_MODEL: Rc<VecModel<f32>> =
+        Rc::new(VecModel::from(vec![0.0; SPECTRUM_SHOWN]));
+}
+
+/// Satır göstergesindeki spektrum çubuğu sayısı.
+pub const SPECTRUM_SHOWN: usize = 5;
+static SPECTRUM: OnceLock<Arc<SpectrumShared>> = OnceLock::new();
+
+/// Ses motoru açılınca spektrum kaynağını bağlar (bir kez).
+pub fn set_spectrum_source(source: Arc<SpectrumShared>) {
+    let _ = SPECTRUM.set(source);
 }
 
 fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
@@ -422,6 +542,34 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_skip_silence(v.skip_silence);
     st.set_sleep_fade_secs(v.sleep_fade_secs as i32);
     st.set_curve(m.curve().into());
+    st.set_eq_per_device(v.eq_per_device);
+    st.set_crossfeed(v.crossfeed);
+    st.set_smart_transitions(v.smart_transitions);
+    st.set_speed(v.speed);
+    st.set_speed_text(format_speed(v.speed).into());
+    st.set_pitch(v.pitch);
+    st.set_pitch_text(format_pitch(v.pitch).into());
+    st.set_preserve_pitch(v.preserve_pitch);
+    st.set_remember_tune(v.remember_tune);
+    st.set_tuned(
+        flowy_audio::snap_speed(v.speed) != 1.0
+            || flowy_audio::snap_pitch(v.pitch) != 0.0
+            || !v.preserve_pitch,
+    );
+    st.set_loop_a_ms(v.loop_a_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
+    st.set_loop_b_ms(v.loop_b_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
+    st.set_loop_text(loop_label(v.loop_a_ms, v.loop_b_ms).into());
+    st.set_loop_active(v.loop_a_ms.is_some() && v.loop_b_ms.is_some());
+    // Seçici adları yalnız değiştiyse yeniden kurulur (kaydırıcı sürüklerken boşuna yenilenmez).
+    let same = st
+        .get_presets()
+        .iter()
+        .map(|n| n.to_string())
+        .eq(v.preset_names.iter().cloned());
+    if !same {
+        let names: Vec<SharedString> = v.preset_names.iter().map(|n| n.as_str().into()).collect();
+        st.set_presets(ModelRc::new(VecModel::from(names)));
+    }
 }
 
 /// `slot` için değeri çekirdeğe yollar (bant dizini ya da `EQ_BANDS` = ön yükseltme).
@@ -463,6 +611,7 @@ fn ui_handle() -> Option<AppWindow> {
 
 /// Köprü: çekirdeğin `AudioSettings` olayını arayüze uygular.
 pub fn apply_event(ui: &AppWindow, s: &AudioSettings) {
+    USERS.with(|u| u.borrow_mut().clone_from(&s.eq_user_presets));
     MODEL.with(|m| {
         let v = m.apply(s);
         write_view(&ui.global::<AudioState>(), &v, m);
@@ -482,6 +631,8 @@ pub fn install(ui: &AppWindow) {
     st.set_band_labels(ModelRc::new(VecModel::from(labels)));
     let names: Vec<SharedString> = preset_names().into_iter().map(Into::into).collect();
     st.set_presets(ModelRc::new(VecModel::from(names)));
+    st.set_custom_index(custom_index() as i32);
+    st.set_spectrum(ModelRc::from(SPECTRUM_MODEL.with(Rc::clone)));
     st.set_band_min(BAND_GAIN_MIN_DB);
     st.set_band_max(BAND_GAIN_MAX_DB);
     st.set_preamp_min(PREAMP_MIN_DB);
@@ -491,8 +642,11 @@ pub fn install(ui: &AppWindow) {
         with_shell(|sh| sh.send(AppCommand::SetEqEnabled(on)));
     });
     st.on_select_preset(|i| {
-        if let Some(id) = usize::try_from(i).ok().and_then(preset_id_at) {
-            with_shell(|sh| sh.send(AppCommand::SetEqPreset(id.to_string())));
+        let id = usize::try_from(i)
+            .ok()
+            .and_then(|i| USERS.with(|u| preset_id_for(i, &u.borrow())));
+        if let Some(id) = id {
+            with_shell(|sh| sh.send(AppCommand::SetEqPreset(id)));
         }
     });
     st.on_band_changed(|i, v, done| {
@@ -536,6 +690,86 @@ pub fn install(ui: &AppWindow) {
     st.on_set_sleep_fade_secs(|secs| {
         let secs = u32::try_from(secs).unwrap_or(20).clamp(10, 30);
         with_shell(|sh| sh.send(AppCommand::SetSleepFadeSecs(secs)));
+    });
+    st.on_set_eq_per_device(|on| {
+        with_shell(|sh| sh.send(AppCommand::SetEqPerDevice(on)));
+    });
+    st.on_set_crossfeed(|i| {
+        with_shell(|sh| {
+            sh.send(AppCommand::SetCrossfeed(CrossfeedLevel::from_index(
+                i64::from(i),
+            )))
+        });
+    });
+    st.on_set_smart_transitions(|on| {
+        with_shell(|sh| sh.send(AppCommand::SetSmartTransitions(on)));
+    });
+    st.on_set_speed(|v| with_shell(|sh| sh.send(AppCommand::SetSpeed(v))));
+    st.on_set_pitch(|v| with_shell(|sh| sh.send(AppCommand::SetPitch(v))));
+    st.on_set_preserve_pitch(|on| with_shell(|sh| sh.send(AppCommand::SetPreservePitch(on))));
+    st.on_reset_tune(|| with_shell(|sh| sh.send(AppCommand::ResetTune)));
+    st.on_set_remember_tune(|on| with_shell(|sh| sh.send(AppCommand::SetRememberTune(on))));
+    st.on_set_loop_a(|| with_shell(|sh| sh.send(AppCommand::SetLoopA)));
+    st.on_set_loop_b(|| with_shell(|sh| sh.send(AppCommand::SetLoopB)));
+    st.on_clear_loop(|| with_shell(|sh| sh.send(AppCommand::ClearLoop)));
+    // Kayıtlı ayarlar: ad sorulur, kayıt çekirdekte.
+    st.on_save_preset(|| {
+        crate::pages::controller::with_pages(|p| {
+            p.eq_preset_dialog(crate::pages::controller::EqPresetAction::Save, "", "");
+        });
+    });
+    st.on_rename_preset(|| {
+        if let Some((id, name)) = selected_user_preset() {
+            crate::pages::controller::with_pages(|p| {
+                p.eq_preset_dialog(crate::pages::controller::EqPresetAction::Rename, &id, &name);
+            });
+        }
+    });
+    st.on_delete_preset(|| {
+        if let Some((id, name)) = selected_user_preset() {
+            crate::pages::controller::with_pages(|p| {
+                p.eq_preset_dialog(crate::pages::controller::EqPresetAction::Delete, &id, &name);
+            });
+        }
+    });
+    st.on_spectrum_wanted(set_spectrum_wanted);
+}
+
+/// Seçili kayıtlı ayar (kimlik, ad).
+fn selected_user_preset() -> Option<(String, String)> {
+    let ui = ui_handle()?;
+    let slot = user_slot(usize::try_from(ui.global::<AudioState>().get_preset_index()).ok()?)?;
+    USERS.with(|u| u.borrow().get(slot).map(|p| (p.id.clone(), p.name.clone())))
+}
+
+/// Spektrum görünür olunca (kip "Spektrum", müzik çalıyor, pencere açık, ritim nabzı açık)
+/// çözümleme iş parçacığı ve 30 Hz arayüz zamanlayıcısı başlar; aksi halde ikisi de durur.
+fn set_spectrum_wanted(on: bool) {
+    let Some(source) = SPECTRUM.get().cloned() else {
+        return;
+    };
+    source.set_enabled(on);
+    SPECTRUM_TIMER.with(|timer| {
+        if !on {
+            timer.stop();
+            SPECTRUM_MODEL.with(|m| (0..SPECTRUM_SHOWN).for_each(|i| m.set_row_data(i, 0.0)));
+            return;
+        }
+        let mut bars = [0.0f32; SPECTRUM_BARS];
+        let mut shown = [0.0f32; SPECTRUM_SHOWN];
+        timer.start(TimerMode::Repeated, Duration::from_millis(34), move || {
+            source.bars_into(&mut bars);
+            let mut next = [0.0f32; SPECTRUM_SHOWN];
+            fold_bars(&bars, &mut next);
+            if next != shown {
+                shown = next;
+                SPECTRUM_MODEL.with(|m| {
+                    for (i, v) in shown.iter().enumerate() {
+                        m.set_row_data(i, *v);
+                    }
+                });
+            }
+        });
     });
 }
 
@@ -607,6 +841,7 @@ mod tests {
                 eq: eq.clone(),
                 skip_silence: false,
                 sleep_fade_secs: secs,
+                ..AudioSettings::default()
             };
             assert_eq!(view_of(&s).sleep_fade_secs, secs);
             assert_eq!(AudioModel::new().apply(&s).sleep_fade_secs, secs);
@@ -619,8 +854,7 @@ mod tests {
             let eq = EqSettings::from_preset(p.id).unwrap();
             let view = view_of(&AudioSettings {
                 eq,
-                skip_silence: false,
-                sleep_fade_secs: 20,
+                ..AudioSettings::default()
             });
             assert_eq!(view.preset_index, i, "{}", p.id);
             assert_eq!(view.gains, p.gains_db);
@@ -716,8 +950,7 @@ mod tests {
         m.set_dragging(EQ_BANDS, true);
         let v = m.apply(&AudioSettings {
             eq: EqSettings::from_preset("rock").unwrap(),
-            skip_silence: false,
-            sleep_fade_secs: 20,
+            ..AudioSettings::default()
         });
         assert_eq!(m.band(2), 4.0);
         assert_eq!(v.gains[2], 4.0);
@@ -730,8 +963,7 @@ mod tests {
         m.set_dragging(EQ_BANDS, false);
         let v = m.apply(&AudioSettings {
             eq: EqSettings::from_preset("rock").unwrap(),
-            skip_silence: false,
-            sleep_fade_secs: 20,
+            ..AudioSettings::default()
         });
         assert_eq!(v.gains[2], rock.gains_db[2]);
         assert_eq!(m.preamp(), rock.preamp_db);
@@ -744,7 +976,7 @@ mod tests {
         let v = m.apply(&AudioSettings {
             eq: EqSettings::from_preset("elektronik").unwrap(),
             skip_silence: true,
-            sleep_fade_secs: 20,
+            ..AudioSettings::default()
         });
         assert!(v.skip_silence && v.enabled);
         assert_eq!(v.preset_index, 5);
@@ -757,11 +989,106 @@ mod tests {
         eq.enabled = false;
         let v = m.apply(&AudioSettings {
             eq,
-            skip_silence: false,
-            sleep_fade_secs: 20,
+            ..AudioSettings::default()
         });
         assert!(!v.enabled && !v.skip_silence);
         assert_eq!(m.band(9), 6.0);
         assert_eq!(m.band(0), 0.0);
+    }
+
+    fn user(id: &str, name: &str) -> UserEqPreset {
+        UserEqPreset {
+            id: id.into(),
+            name: name.into(),
+            ..UserEqPreset::default()
+        }
+    }
+
+    #[test]
+    fn saved_presets_follow_the_builtin_ones_in_the_selector() {
+        let users = [user("u1", "Akşam"), user("u4", "Koşu")];
+        let names = preset_names_with(&users);
+        assert_eq!(names.len(), EQ_PRESETS.len() + 1 + 2);
+        assert_eq!(names[custom_index()], "Özel");
+        assert_eq!(names[custom_index() + 1], "Akşam");
+        assert_eq!(names[custom_index() + 2], "Koşu");
+        assert_eq!(preset_id_for(1, &users).as_deref(), Some("bas"));
+        assert_eq!(
+            preset_id_for(custom_index(), &users).as_deref(),
+            Some(CUSTOM_PRESET_ID)
+        );
+        assert_eq!(
+            preset_id_for(custom_index() + 2, &users).as_deref(),
+            Some("user:u4")
+        );
+        assert_eq!(preset_id_for(custom_index() + 3, &users), None);
+        assert_eq!(user_slot(custom_index()), None);
+        assert_eq!(user_slot(custom_index() + 2), Some(1));
+        // Seçili kayıtlı ayar seçicide işaretlenir; silinmişse "Özel"e düşer.
+        let mut curve = EqSettings::from_preset("bas").unwrap().curve();
+        curve.gains_db[2] += 1.5;
+        let mut eq = EqSettings::custom(curve);
+        eq.preset = "user:u4".into();
+        assert_eq!(preset_index_with(&eq, &users), custom_index() + 2);
+        assert_eq!(preset_index_with(&eq, &users[..1]), custom_index());
+    }
+
+    #[test]
+    fn speed_pitch_and_loop_texts() {
+        assert_eq!(format_speed(1.0), "1×");
+        assert_eq!(format_speed(1.25), "1,25×");
+        assert_eq!(format_speed(0.5), "0,5×");
+        assert_eq!(format_speed(1.5), "1,5×");
+        assert_eq!(format_speed(2.0), "2×");
+        assert_eq!(format_speed(9.0), "2×");
+        assert_eq!(format_pitch(0.0), "0");
+        assert_eq!(format_pitch(2.0), "+2");
+        assert_eq!(format_pitch(-3.0), "\u{2212}3");
+        assert_eq!(format_pitch(40.0), "+6");
+        assert_eq!(loop_label(None, None), "");
+        assert_eq!(loop_label(Some(30_000), None), "A 0:30");
+        assert_eq!(
+            loop_label(Some(30_000), Some(72_000)),
+            "A 0:30 \u{2192} B 1:12"
+        );
+        assert_eq!(loop_label(Some(3_725_000), None), "A 1:02:05");
+    }
+
+    #[test]
+    fn spectrum_bars_fold_into_groups_keeping_the_peak() {
+        let mut bars = [0.0f32; SPECTRUM_BARS];
+        bars[0] = 0.4;
+        bars[7] = 0.9; // ilk grup (0..8)
+        bars[8] = 0.2; // ikinci grup
+        bars[39] = 0.7; // son grup
+        let mut out = [0.0f32; SPECTRUM_SHOWN];
+        fold_bars(&bars, &mut out);
+        assert_eq!(out, [0.9, 0.2, 0.0, 0.0, 0.7]);
+        // Boş girdi çökmez, sessizlik sessiz kalır.
+        let mut out = [1.0f32; SPECTRUM_SHOWN];
+        fold_bars(&[0.0; SPECTRUM_BARS], &mut out);
+        assert_eq!(out, [0.0; SPECTRUM_SHOWN]);
+    }
+
+    #[test]
+    fn the_view_carries_the_new_audio_settings() {
+        let s = AudioSettings {
+            eq_per_device: true,
+            crossfeed: CrossfeedLevel::Strong,
+            tune: flowy_audio::Tune {
+                speed: 1.25,
+                pitch_semitones: -2.0,
+                preserve_pitch: false,
+            },
+            loop_a_ms: Some(1000),
+            loop_b_ms: Some(9000),
+            eq_user_presets: vec![user("u1", "Akşam")],
+            ..AudioSettings::default()
+        };
+        let v = view_of(&s);
+        assert!(v.eq_per_device && !v.preserve_pitch && !v.smart_transitions);
+        assert_eq!((v.crossfeed, v.speed, v.pitch), (3, 1.25, -2.0));
+        assert_eq!((v.loop_a_ms, v.loop_b_ms), (Some(1000), Some(9000)));
+        assert_eq!(v.preset_names.last().unwrap(), "Akşam");
     }
 }

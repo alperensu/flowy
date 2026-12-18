@@ -1,6 +1,6 @@
 import { AutoFlickable } from "autoscroll.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
-import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState } from "../state.slint";
+import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { KeyFocus } from "focus.slint";
@@ -712,19 +712,36 @@ export component EqBars inherits Rectangle {
     height: 16px;
     property <float> amp: root.active ? 1 : 0;
     animate amp { duration: Motion.slow; easing: Motion.ease; }
-    property <bool> live: root.active && Motion.ambient;
+    // Gösterge kipi: 0 yok (hareketsiz), 1 seviye, 2 spektrum (yalnız ritim nabzı açıkken).
+    property <int> mode: SettingsState.visualizer;
+    property <bool> spectrum: root.mode == 2 && Motion.pulse && AudioState.spectrum.length >= 5;
+    property <bool> live: root.active && Motion.ambient && root.mode != 0;
     // Saat `AppState.ambient-phase` (yalnız çalarken ilerler); ritim nabzı açıkken çubuk
     // yükseklikleri gerçek ses düzeyiyle ölçeklenir.
     property <float> ph: root.live ? AppState.ambient-phase * 6.5 : 0;
-    for i in 3: Rectangle {
-        property <float> base: 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad);
-        property <float> wave: root.live ? (Motion.pulse ? min(1.0, 0.15 + AppState.audio-level * (0.55 + 0.6 * self.base)) : self.base) : (i == 1 ? 1 : 0.6);
-        x: i * 6px + 1px;
-        width: 3px;
-        height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
-        y: root.height - self.height;
-        border-radius: 1.5px;
-        background: Theme.accent;
+    if !root.spectrum: Rectangle {
+        for i in 3: Rectangle {
+            property <float> base: 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad);
+            property <float> wave: root.live ? (Motion.pulse ? min(1.0, 0.15 + AppState.audio-level * (0.55 + 0.6 * self.base)) : self.base) : (i == 1 ? 1 : 0.6);
+            x: i * 6px + 1px;
+            width: 3px;
+            height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
+            y: root.height - self.height;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+    }
+    // Spektrum: 5 çubuk, bas solda; değerler `AudioState.spectrum` (en çok 30 Hz güncellenir).
+    if root.spectrum: Rectangle {
+        for i in 5: Rectangle {
+            property <float> v: AudioState.spectrum[i];
+            x: i * 3px + 1px;
+            width: 2px;
+            height: max(3px, root.height * (0.2 + 0.8 * root.amp * min(1.0, self.v * 1.15)));
+            y: root.height - self.height;
+            border-radius: 1px;
+            background: Theme.accent;
+        }
     }
 }
 

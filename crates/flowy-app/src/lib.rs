@@ -103,6 +103,8 @@ pub mod keys {
     pub const PRELOAD: &str = "player.preload";
     /// `bool`: sessize alınca duraklat, ses açılınca devam et.
     pub const PAUSE_ON_MUTE: &str = "player.pause_on_mute";
+    /// `u8` 0..=2: çalan satırın göstergesi (0 yok, 1 seviye, 2 spektrum); varsayılan 1.
+    pub const VISUALIZER: &str = "ui.visualizer";
     /// `u32` yüzde: 2, 5, 10 (ses kaydırıcısında ok tuşu adımı).
     pub const VOLUME_STEP: &str = "player.volume_step";
     /// `bool`, varsayılan kapalı: Sözler panelinde Enstrüman (akor) bölümü.
@@ -153,6 +155,7 @@ pub mod keys {
         SMART_SHUFFLE,
         PLAYLIST_RESUME,
         PAUSE_ON_MUTE,
+        VISUALIZER,
         VOLUME_STEP,
         CHORDS_PANEL,
         CHORDS_INSTRUMENT,

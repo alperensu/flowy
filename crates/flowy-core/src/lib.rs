@@ -3,6 +3,7 @@
 //! The UI talks to the core only through [`ControllerHandle`] and [`CoreEvent`].
 
 mod alternatives;
+mod audio_extras;
 mod chords;
 mod controller;
 mod downloads;
@@ -21,14 +22,15 @@ pub mod stream_info;
 pub use alternatives::{
     Candidate, CandidateKind, MAX_CANDIDATES, OverrideAudio, rank_candidates, search_query,
 };
+pub use audio_extras::{AudioExtras, LoopAb, MIN_LOOP_MS, device_key};
 pub use controller::{
     AUTO_RADIO_KEY, AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
     PROVIDER_PANIC_MESSAGE, SPONSORBLOCK_KEY,
 };
 pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
 pub use flowy_audio::{
-    CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS, EqParams,
-    EqPreset, EqSettings, FLAT_PRESET_ID,
+    CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, CrossfeedLevel, EQ_BANDS, EQ_FREQUENCIES_HZ, EQ_PRESETS,
+    EqParams, EqPreset, EqSettings, FLAT_PRESET_ID, MAX_USER_PRESETS, Tune, UserEqPreset,
 };
 pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadState};
 pub use listen::{

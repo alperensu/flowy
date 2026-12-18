@@ -24,6 +24,7 @@ use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
+use crate::audio_extras::AudioExtras;
 use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::media::MediaCache;
@@ -34,6 +35,33 @@ use crate::smart::{
     hidden_artist_set, local_playlist_id, pick_seeds, select_recommendations, smart_status,
 };
 use crate::state::{AppCommand, AudioSettings, CoreEvent, NowPlaying, PreloadMode};
+
+fn tune_command(t: &flowy_audio::Tune) -> PlayerCommand {
+    PlayerCommand::SetTune {
+        speed: t.speed,
+        pitch_semitones: t.pitch_semitones,
+        preserve_pitch: t.preserve_pitch,
+    }
+}
+
+fn preset_error_text(e: flowy_audio::PresetError) -> &'static str {
+    match e {
+        flowy_audio::PresetError::EmptyName => "Ayar adı boş olamaz",
+        flowy_audio::PresetError::NameTaken => "Bu ad başka bir ayarda kullanılıyor",
+        flowy_audio::PresetError::Full => "En fazla 30 ayar kaydedilebilir",
+        flowy_audio::PresetError::NotFound => "Ayar bulunamadı",
+    }
+}
+
+/// Both tracks are on the same album (by album id, else by name).
+fn same_album(a: &Track, b: &Track) -> bool {
+    fn pair(t: &Track) -> Option<(&str, &str)> {
+        t.album
+            .as_ref()
+            .map(|al| (al.id.as_str(), al.name.as_str()))
+    }
+    flowy_audio::transition::same_album(pair(a), pair(b))
+}
 
 /// A position step larger than this is treated as a seek (positions come every ~100 ms).
 const SEEK_JUMP_MS: u64 = 1000;
@@ -236,6 +264,8 @@ pub struct Controller {
     /// Set while an equalizer change waits to be saved.
     eq_save_at: Option<tokio::time::Instant>,
     skip_silence: bool,
+    /// Speed/pitch, A-B loop, per-device equalizer, saved presets, crossfeed, smart transitions.
+    ax: AudioExtras,
     /// The sleep timer stopped playback: nothing may start playing by itself (late stream
     /// results, skips past unplayable tracks, expiry reloads) until the user plays again.
     sleep_stopped: bool,
@@ -653,6 +683,7 @@ impl Controller {
             eq: EqSettings::default(),
             eq_save_at: None,
             skip_silence: false,
+            ax: AudioExtras::default(),
             sleep_stopped: false,
             seek_gen: 0,
             track_gen: 0,
@@ -1382,10 +1413,125 @@ impl Controller {
                 self.apply_eq();
             }
             AppCommand::SetEqPreset(id) => {
-                if let Some(eq) = self.eq.select(&id) {
+                if let Some(user) = self.ax.presets.find_by_settings_id(&id) {
+                    self.eq = EqSettings {
+                        enabled: true,
+                        preset: user.settings_id(),
+                        preamp_db: user.curve().preamp_db,
+                        gains_db: user.curve().gains_db,
+                        custom: self.eq.custom,
+                    };
+                    self.apply_eq();
+                } else if let Some(eq) = self.eq.select(&id) {
                     self.eq = eq;
                     self.apply_eq();
                 }
+            }
+            AppCommand::SaveEqPreset(name) => self.save_eq_preset(&name),
+            AppCommand::RenameEqPreset { id, name } => {
+                match self.ax.presets.rename(&id, &name) {
+                    Ok(()) => self.persist_presets(),
+                    Err(e) => self.toast(preset_error_text(e)),
+                }
+                self.emit_audio_settings();
+            }
+            AppCommand::DeleteEqPreset(id) => {
+                let selected = self
+                    .ax
+                    .presets
+                    .find(&id)
+                    .is_some_and(|p| p.settings_id() == self.eq.preset);
+                let deleted = self.ax.presets.delete(&id).is_ok();
+                if deleted {
+                    self.persist_presets();
+                    // Per-device curves must not keep pointing at a removed (or later reused) id.
+                    self.ax.devices.forget_preset(&format!("user:{id}"));
+                    self.persist_device_eqs();
+                }
+                if deleted && selected {
+                    // The curve stays as the user's own ("Özel") one.
+                    let enabled = self.eq.enabled;
+                    self.eq = EqSettings::custom(self.eq.curve());
+                    self.eq.enabled = enabled;
+                    self.apply_eq();
+                } else {
+                    self.emit_audio_settings();
+                }
+            }
+            AppCommand::SetEqPerDevice(on) => {
+                self.ax.eq_per_device = on;
+                if on {
+                    let key = self.ax.device_key();
+                    self.ax.devices.adopt(&self.eq, &key);
+                }
+                self.persist_setting(flowy_store::keys::AUDIO_EQ_PER_DEVICE, &on);
+                self.persist_device_eqs();
+                self.emit_audio_settings();
+            }
+            AppCommand::SetCrossfeed(level) => {
+                self.ax.crossfeed = level;
+                self.sink.send(PlayerCommand::SetCrossfeed(level));
+                self.persist_setting(flowy_store::keys::AUDIO_CROSSFEED, &level.index());
+                self.emit_audio_settings();
+            }
+            AppCommand::SetSmartTransitions(on) => {
+                self.ax.smart_transitions = on;
+                self.sink.send(PlayerCommand::SetSmartTransitions(on));
+                self.persist_setting(flowy_store::keys::AUDIO_SMART_TRANSITIONS, &on);
+                self.emit_audio_settings();
+            }
+            AppCommand::SetSpeed(v) => {
+                let v = flowy_audio::snap_speed(v);
+                // A slider drag repeats the same step many times: nothing to do then.
+                if v != self.ax.tune.speed {
+                    self.ax.tune.speed = v;
+                    self.apply_tune();
+                }
+            }
+            AppCommand::SetPitch(v) => {
+                let v = flowy_audio::snap_pitch(v);
+                if v != self.ax.tune.pitch_semitones {
+                    self.ax.tune.pitch_semitones = v;
+                    self.apply_tune();
+                }
+            }
+            AppCommand::SetPreservePitch(on) => {
+                if on != self.ax.tune.preserve_pitch {
+                    self.ax.tune.preserve_pitch = on;
+                    self.apply_tune();
+                }
+            }
+            AppCommand::ResetTune => {
+                self.ax.tune = flowy_audio::Tune::default();
+                self.apply_tune();
+            }
+            AppCommand::SetRememberTune(on) => {
+                self.ax.remember_tune = on;
+                self.persist_setting(flowy_store::keys::AUDIO_REMEMBER_TUNE, &on);
+                if on {
+                    self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
+                } else {
+                    let _ = self.store.remove_settings(&[flowy_store::keys::AUDIO_TUNE]);
+                }
+                self.emit_audio_settings();
+            }
+            AppCommand::SetLoopA => {
+                if self.queue.current().is_some() {
+                    self.ax.loop_ab.set_a(self.position_ms);
+                    self.apply_loop();
+                }
+            }
+            AppCommand::SetLoopB => {
+                if self.queue.current().is_some() {
+                    if !self.ax.loop_ab.set_b(self.position_ms) {
+                        self.toast("B noktası A'dan en az yarım saniye sonra olmalı");
+                    }
+                    self.apply_loop();
+                }
+            }
+            AppCommand::ClearLoop => {
+                self.ax.loop_ab.clear();
+                self.apply_loop();
             }
             AppCommand::ResetEq => {
                 self.eq = EqSettings::default();
@@ -1404,15 +1550,37 @@ impl Controller {
                 self.set_custom_curve(curve);
             }
             AppCommand::SetOutputDevice(device) => {
+                self.ax.output_device.clone_from(&device);
                 self.sink.send(PlayerCommand::SetOutputDevice(device));
+                if self.ax.eq_per_device {
+                    let key = self.ax.device_key();
+                    if let Some(next) = self.ax.devices.switch(&self.eq, &key) {
+                        self.eq = next;
+                        self.apply_eq();
+                    }
+                }
             }
             AppCommand::ReloadAudioSettings => {
                 self.eq_save_at = None;
                 self.eq = EqSettings::default();
                 self.sleep_fade_secs = SLEEP_FADE_DEFAULT_SECS;
                 self.skip_silence = false;
+                // The session's device, speed/pitch and loop survive a settings reload.
+                let device = self.ax.output_device.take();
+                self.ax = AudioExtras {
+                    output_device: device,
+                    tune: self.ax.tune,
+                    loop_ab: self.ax.loop_ab,
+                    ..AudioExtras::default()
+                };
                 self.restore_audio_settings();
                 // The engine always gets the full state: a flat curve and "off" are values too.
+                self.sink
+                    .send(PlayerCommand::SetCrossfeed(self.ax.crossfeed));
+                self.sink.send(PlayerCommand::SetSmartTransitions(
+                    self.ax.smart_transitions,
+                ));
+                self.sink.send(tune_command(&self.ax.tune));
                 self.sink
                     .send(PlayerCommand::SetEqualizer(self.eq.params()));
                 self.sink
@@ -2332,6 +2500,55 @@ impl Controller {
             .store
             .get::<bool>(keys::AUDIO_SKIP_SILENCE)
             .unwrap_or(false);
+        self.ax.eq_per_device = self
+            .store
+            .get::<bool>(keys::AUDIO_EQ_PER_DEVICE)
+            .unwrap_or(false);
+        if let Some(book) = self
+            .store
+            .get::<flowy_audio::DeviceEqs>(keys::AUDIO_EQ_DEVICES)
+        {
+            self.ax.devices = book.sanitized();
+        }
+        if let Some(list) = self
+            .store
+            .get::<flowy_audio::UserPresets>(keys::AUDIO_EQ_PRESETS)
+        {
+            self.ax.presets = list.sanitized();
+        }
+        self.ax.crossfeed = flowy_audio::CrossfeedLevel::from_index(
+            self.store.get::<i64>(keys::AUDIO_CROSSFEED).unwrap_or(0),
+        );
+        self.ax.smart_transitions = self
+            .store
+            .get::<bool>(keys::AUDIO_SMART_TRANSITIONS)
+            .unwrap_or(false);
+        self.ax.remember_tune = self
+            .store
+            .get::<bool>(keys::AUDIO_REMEMBER_TUNE)
+            .unwrap_or(false);
+        if self.ax.remember_tune
+            && let Some(tune) = self.store.get::<flowy_audio::Tune>(keys::AUDIO_TUNE)
+        {
+            self.ax.tune = tune.sanitized();
+        }
+        // An imported "per device" switch has no owner yet: the live curve belongs to the
+        // current device (otherwise the first device change would wipe it).
+        if self.ax.eq_per_device && self.ax.devices.owner.is_none() {
+            let key = self.ax.device_key();
+            self.ax.devices.adopt(&self.eq, &key);
+        }
+        // Nothing but non-defaults goes to the engine at start.
+        if self.ax.crossfeed != flowy_audio::CrossfeedLevel::Off {
+            self.sink
+                .send(PlayerCommand::SetCrossfeed(self.ax.crossfeed));
+        }
+        if self.ax.smart_transitions {
+            self.sink.send(PlayerCommand::SetSmartTransitions(true));
+        }
+        if !self.ax.tune.is_identity() {
+            self.sink.send(tune_command(&self.ax.tune));
+        }
         let params = self.eq.params();
         if !params.is_flat() {
             self.sink.send(PlayerCommand::SetEqualizer(params));
@@ -2341,11 +2558,71 @@ impl Controller {
         }
     }
 
+    fn persist_setting<T: serde::Serialize>(&self, key: &str, value: &T) {
+        if self.store.set(key, value).is_err() {
+            self.toast("Ses ayarı kaydedilemedi");
+        }
+    }
+
+    fn persist_presets(&self) {
+        self.persist_setting(flowy_store::keys::AUDIO_EQ_PRESETS, &self.ax.presets);
+    }
+
+    fn persist_device_eqs(&self) {
+        self.persist_setting(flowy_store::keys::AUDIO_EQ_DEVICES, &self.ax.devices);
+    }
+
+    /// Speed/pitch changed: tell the engine, remember when asked, tell the UI.
+    fn apply_tune(&mut self) {
+        self.ax.tune = self.ax.tune.sanitized();
+        self.sink.send(tune_command(&self.ax.tune));
+        if self.ax.remember_tune {
+            self.persist_setting(flowy_store::keys::AUDIO_TUNE, &self.ax.tune);
+        }
+        self.emit_audio_settings();
+    }
+
+    fn apply_loop(&mut self) {
+        self.sink
+            .send(PlayerCommand::SetLoop(self.ax.loop_ab.range()));
+        self.emit_audio_settings();
+    }
+
+    fn save_eq_preset(&mut self, name: &str) {
+        match self.ax.presets.save(name, self.eq.curve()) {
+            Ok(id) => {
+                self.persist_presets();
+                if let Some(preset) = self.ax.presets.find(&id) {
+                    self.eq = EqSettings {
+                        enabled: true,
+                        preset: preset.settings_id(),
+                        preamp_db: preset.curve().preamp_db,
+                        gains_db: preset.curve().gains_db,
+                        custom: self.eq.custom,
+                    };
+                }
+                self.apply_eq();
+            }
+            Err(e) => {
+                self.toast(preset_error_text(e));
+                self.emit_audio_settings();
+            }
+        }
+    }
+
     fn audio_settings(&self) -> AudioSettings {
         AudioSettings {
             eq: self.eq.clone(),
             skip_silence: self.skip_silence,
             sleep_fade_secs: self.sleep_fade_secs,
+            eq_per_device: self.ax.eq_per_device,
+            eq_user_presets: self.ax.presets.0.clone(),
+            crossfeed: self.ax.crossfeed,
+            smart_transitions: self.ax.smart_transitions,
+            tune: self.ax.tune,
+            remember_tune: self.ax.remember_tune,
+            loop_a_ms: self.ax.loop_ab.a_ms,
+            loop_b_ms: self.ax.loop_ab.b_ms,
         }
     }
 
@@ -2382,6 +2659,10 @@ impl Controller {
             .is_err()
         {
             self.toast("Ekolayzer ayarı kaydedilemedi");
+        }
+        if self.ax.eq_per_device {
+            self.ax.devices.remember(&self.eq);
+            self.persist_device_eqs();
         }
     }
 
@@ -2642,6 +2923,11 @@ impl Controller {
         });
         self.track_gen += 1;
         self.load_gen += 1;
+        if !self.ax.loop_ab.is_empty() {
+            self.ax.loop_ab.clear();
+            self.sink.send(PlayerCommand::SetLoop(None));
+            self.emit_audio_settings();
+        }
         self.position_ms = start_ms;
         self.pending_seek = None;
         self.last_pos = 0;
@@ -2867,6 +3153,16 @@ impl Controller {
                 .sink
                 .send(PlayerCommand::PreloadCached { stream, key, id }),
             None => self.sink.send(PlayerCommand::Preload { stream, id }),
+        }
+        // Consecutive tracks of one album hand over gaplessly (smart transitions).
+        if self.ax.smart_transitions
+            && let Some(current) = self.queue.current()
+            && same_album(current, track)
+        {
+            self.sink.send(PlayerCommand::PreloadHint {
+                id,
+                same_album: true,
+            });
         }
         self.preload_slot = Some(id);
         self.preloads.push((id, track.clone()));
