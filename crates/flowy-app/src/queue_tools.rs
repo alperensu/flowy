@@ -7,7 +7,11 @@ use flowy_store::normalize_name;
 /// Sorgunun her sözcüğü başlıkta ya da sanatçıda geçiyorsa eşleşir. Büyük/küçük harf ve
 /// Türkçe harfler katlanır ("ISPARTA" == "ısparta" == "Isparta"); boş sorgu her şeyi eşler.
 pub fn matches(query: &str, title: &str, artist: &str) -> bool {
-    let q = normalize_name(query);
+    matches_normalized(&normalize_name(query), title, artist)
+}
+
+/// [`matches`] için sorgusu önceden katlanmış hâl (satır başına yeniden katlamamak için).
+fn matches_normalized(q: &str, title: &str, artist: &str) -> bool {
     if q.is_empty() {
         return true;
     }
@@ -17,12 +21,13 @@ pub fn matches(query: &str, title: &str, artist: &str) -> bool {
 
 /// Satır satır "gizli mi": süzgeç boşsa hiçbiri gizli değil.
 pub fn hidden_mask(query: &str, tracks: &[Track]) -> Vec<bool> {
-    if normalize_name(query).is_empty() {
+    let q = normalize_name(query);
+    if q.is_empty() {
         return vec![false; tracks.len()];
     }
     tracks
         .iter()
-        .map(|t| !matches(query, &t.title, &t.artist_line()))
+        .map(|t| !matches_normalized(&q, &t.title, &t.artist_line()))
         .collect()
 }
 

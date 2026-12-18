@@ -3281,6 +3281,10 @@ msgstr "Selecionado"
 msgid "Seçilen kayıt"
 msgstr "Gravação escolhida"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçilen kayıt çalınamadı, varsayılana dönüldü"
+msgstr "A gravação escolhida não tocou, voltou para a padrão"
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Seçilenleri Flowy'e aktar"
 msgstr "Importar selecionados para o Flowy"

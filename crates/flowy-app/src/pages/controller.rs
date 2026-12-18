@@ -3942,7 +3942,11 @@ impl PagesCtl {
         let body = super::track_details::text(&rows);
         self.open_dialog(
             DialogCtx::TrackDetails {
-                id: track.id.clone(),
+                // The video that actually plays: the chosen recording's, when there is one.
+                id: details
+                    .alternative
+                    .as_ref()
+                    .map_or_else(|| track.id.clone(), |a| a.id.clone()),
             },
             t("Şarkı ayrıntıları"),
             "",

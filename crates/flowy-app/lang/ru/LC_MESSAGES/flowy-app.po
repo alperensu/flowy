@@ -3291,6 +3291,10 @@ msgstr "Выбрано"
 msgid "Seçilen kayıt"
 msgstr "Выбранная запись"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçilen kayıt çalınamadı, varsayılana dönüldü"
+msgstr "Выбранная запись не воспроизводится, возвращена запись по умолчанию"
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Seçilenleri Flowy'e aktar"
 msgstr "Импортировать выбранное в Flowy"

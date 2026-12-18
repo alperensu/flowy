@@ -3217,3 +3217,85 @@ fn changing_the_alternative_of_the_playing_track_reloads_it_from_the_same_spot()
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
     );
 }
+
+#[test]
+fn a_chosen_recording_that_will_not_play_is_dropped_and_the_default_loads() {
+    let r = rig();
+    r.store
+        .set_alternative("fake", "a", &alt("a-live"))
+        .unwrap();
+    r.play(&["a"]);
+    r.sink.wait_for(
+        "load of the chosen recording",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a-live.m4a")),
+    );
+    r.player
+        .send(PlayerEvent::Error("decoder: bozuk akış".into()))
+        .unwrap();
+    r.sink.wait_for(
+        "default recording after the failure",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+    assert_eq!(r.store.alternative("fake", "a"), None);
+}
+
+#[test]
+fn a_shorter_alternative_does_not_start_past_its_end() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.positions(5_000);
+    r.wait_event("last position", |e| {
+        matches!(e, CoreEvent::Position { ms: 5_000, .. })
+    });
+    let mut short = alt("a-live");
+    short.duration_ms = Some(3_000);
+    r.store.set_alternative("fake", "a", &short).unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(track("a")));
+    let load = r.sink.wait_for(
+        "reload",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a-live.m4a")),
+    );
+    match load {
+        PlayerCommand::Load { start_ms, .. } => assert_eq!(start_ms, 0),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn changing_the_alternative_while_stopped_does_not_start_playback() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Stopped))
+        .unwrap();
+    r.wait_event(
+        "stopped",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
+    );
+    r.store
+        .set_alternative("fake", "a", &alt("a-live"))
+        .unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(track("a")));
+    let load = r.sink.wait_for(
+        "reload",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a-live.m4a")),
+    );
+    match load {
+        PlayerCommand::Load { autoplay, .. } => assert!(!autoplay),
+        _ => unreachable!(),
+    }
+}

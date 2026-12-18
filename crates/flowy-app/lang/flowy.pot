@@ -3279,6 +3279,10 @@ msgstr ""
 msgid "Seçilen kayıt"
 msgstr ""
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçilen kayıt çalınamadı, varsayılana dönüldü"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Seçilenleri Flowy'e aktar"
 msgstr ""

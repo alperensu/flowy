@@ -5,6 +5,9 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
 
+/// Import match records kept; older ones are dropped when new ones are recorded.
+pub const MAX_IMPORT_MATCHES: usize = 20_000;
+
 /// The recording the user chose to play in place of a track's default one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alternative {
@@ -118,6 +121,13 @@ impl Store {
                 ])?;
             }
         }
+        // Old records (of deleted tracks too) must not pile up for ever: keep the newest ones.
+        tx.execute(
+            "DELETE FROM import_matches WHERE rowid IN (
+                 SELECT rowid FROM import_matches
+                 ORDER BY imported_at DESC, rowid DESC LIMIT -1 OFFSET ?1)",
+            params![MAX_IMPORT_MATCHES as i64],
+        )?;
         tx.commit()?;
         Ok(())
     }

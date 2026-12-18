@@ -1389,6 +1389,36 @@ fn lyrics_are_cached_on_disk_and_used_before_the_network() {
     assert_eq!(*calls.lock().unwrap(), ["a", "b"]);
 }
 
+/// Reports "no lyrics" but says it could not ask every source.
+struct InconclusiveLyrics;
+
+#[async_trait::async_trait]
+impl LyricsProvider for InconclusiveLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    async fn lyrics(&self, _: &Track) -> ProviderResult<Option<Lyrics>> {
+        Ok(None)
+    }
+
+    async fn lyrics_checked(&self, _: &Track) -> ProviderResult<(Option<Lyrics>, bool)> {
+        Ok((None, false))
+    }
+}
+
+#[test]
+fn a_none_after_a_partly_failed_lookup_is_not_cached() {
+    let r = rig_with_lyrics(Arc::new(InconclusiveLyrics));
+    r.play(&["a"]);
+    r.wait_event("empty lyrics", |e| matches!(e, CoreEvent::Lyrics(None)));
+    assert_eq!(
+        flowy_core::lyrics_cache::load(&r.store, &track("a")),
+        None,
+        "inconclusive none must not be remembered for days"
+    );
+}
+
 #[test]
 fn offline_playback_uses_cached_lyrics() {
     let calls = Arc::new(Mutex::new(Vec::new()));

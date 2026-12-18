@@ -57,3 +57,26 @@ fn import_matches_keep_the_latest_record() {
     assert!((got.score - 0.95).abs() < 1e-6);
     assert_eq!(got.duration_gap_ms, Some(1_500));
 }
+
+#[test]
+fn import_matches_are_capped_and_keep_the_newest() {
+    let s = Store::open_in_memory().unwrap();
+    let m = |n: usize| ImportMatch {
+        source_title: format!("s{n}"),
+        source_artists: String::new(),
+        score: 0.9,
+        duration_gap_ms: None,
+    };
+    let rows: Vec<_> = (0..flowy_store::MAX_IMPORT_MATCHES + 5)
+        .map(|n| ("ytmusic".to_string(), format!("t{n}"), m(n)))
+        .collect();
+    s.record_import_matches(&rows).unwrap();
+    let kept = (0..rows.len())
+        .filter(|n| s.import_match("ytmusic", &format!("t{n}")).is_some())
+        .count();
+    assert_eq!(kept, flowy_store::MAX_IMPORT_MATCHES);
+    assert!(
+        s.import_match("ytmusic", &format!("t{}", rows.len() - 1))
+            .is_some()
+    );
+}

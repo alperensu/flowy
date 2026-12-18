@@ -20,7 +20,7 @@ mod taste;
 mod worker;
 mod yt_sync;
 
-pub use alternatives::{Alternative, ImportMatch};
+pub use alternatives::{Alternative, ImportMatch, MAX_IMPORT_MATCHES};
 pub use audio_cache::{
     CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
     DOWNLOADS_QUALITY_KEY,

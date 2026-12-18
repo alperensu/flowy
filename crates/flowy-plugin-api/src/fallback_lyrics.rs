@@ -13,21 +13,30 @@ impl LyricsProvider for FallbackLyrics {
     }
 
     async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
+        Ok(self.lyrics_checked(track).await?.0)
+    }
+
+    async fn lyrics_checked(&self, track: &Track) -> ProviderResult<(Option<Lyrics>, bool)> {
         let mut last_error = None;
         let mut got_none = false;
+        let mut failed = false;
         for provider in [&self.0, &self.1] {
             match provider.lyrics(track).await {
-                Ok(Some(lyrics)) => return Ok(Some(lyrics)),
+                Ok(Some(lyrics)) => return Ok((Some(lyrics), true)),
                 Ok(None) => got_none = true,
-                Err(error) => last_error = Some(error),
+                Err(error) => {
+                    failed = true;
+                    last_error = Some(error);
+                }
             }
         }
         if got_none {
-            return Ok(None);
+            // One source said "none" but the other could not be asked: not conclusive.
+            return Ok((None, !failed));
         }
         match last_error {
             Some(error) => Err(error),
-            None => Ok(None),
+            None => Ok((None, true)),
         }
     }
 }
@@ -192,5 +201,27 @@ mod tests {
             ErrorKind::Timeout
         );
         assert_eq!(*calls.lock().unwrap(), ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn partial_failure_makes_a_missing_result_inconclusive() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let failed = FallbackLyrics(
+            provider(
+                "first",
+                Err(ProviderError::new(ErrorKind::Network, "429")),
+                &calls,
+            ),
+            provider("second", Ok(None), &calls),
+        );
+        assert_eq!(
+            failed.lyrics_checked(&track()).await.unwrap(),
+            (None, false)
+        );
+        let clean = FallbackLyrics(
+            provider("first", Ok(None), &calls),
+            provider("second", Ok(None), &calls),
+        );
+        assert_eq!(clean.lyrics_checked(&track()).await.unwrap(), (None, true));
     }
 }

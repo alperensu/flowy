@@ -27,4 +27,11 @@ pub trait AudioProvider: Send + Sync {
 pub trait LyricsProvider: Send + Sync {
     fn id(&self) -> &str;
     async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>>;
+
+    /// Like [`lyrics`](Self::lyrics), plus whether a missing result is conclusive: `false` when a
+    /// source failed, so "no lyrics" may only mean "not reachable". Callers must not remember
+    /// an inconclusive "none".
+    async fn lyrics_checked(&self, track: &Track) -> ProviderResult<(Option<Lyrics>, bool)> {
+        Ok((self.lyrics(track).await?, true))
+    }
 }

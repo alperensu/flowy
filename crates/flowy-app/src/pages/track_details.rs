@@ -188,12 +188,13 @@ pub fn candidate_label(c: &flowy_core::Candidate) -> String {
         flowy_core::CandidateKind::Video => t("Video"),
         flowy_core::CandidateKind::Live => t("Canlı"),
     };
-    let mut s = format!(
-        "{} · {} · {}",
-        c.track.title,
-        kind,
-        diff_label(c.duration_diff_ms)
-    );
+    let artist = c.track.artist_line();
+    let head = if artist.is_empty() {
+        c.track.title.clone()
+    } else {
+        format!("{} — {}", c.track.title, artist)
+    };
+    let mut s = format!("{} · {} · {}", head, kind, diff_label(c.duration_diff_ms));
     if c.is_default {
         s.push_str(" · ");
         s.push_str(t("varsayılan"));
@@ -356,6 +357,7 @@ mod tests {
         let mk = |title: &str, kind, diff, is_default| Candidate {
             track: Track {
                 title: title.into(),
+                artists: vec![],
                 ..track()
             },
             kind,
@@ -377,6 +379,16 @@ mod tests {
         assert_eq!(
             candidate_label(&mk("D", CandidateKind::Video, None, false)),
             "D · Video · süre bilinmiyor"
+        );
+        // The artist is shown so a cover or another upload of the same title can be told apart.
+        let mut with_artist = mk("E", CandidateKind::Song, Some(0), false);
+        with_artist.track.artists = vec![ArtistRef {
+            id: None,
+            name: "Sanatçı".into(),
+        }];
+        assert_eq!(
+            candidate_label(&with_artist),
+            "E — Sanatçı · Şarkı · aynı süre"
         );
     }
 

@@ -3281,6 +3281,10 @@ msgstr "Selected"
 msgid "Seçilen kayıt"
 msgstr "Chosen recording"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçilen kayıt çalınamadı, varsayılana dönüldü"
+msgstr "The chosen recording wouldn't play, went back to the default"
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Seçilenleri Flowy'e aktar"
 msgstr "Import selected items to Flowy"

@@ -3271,6 +3271,10 @@ msgstr "選択済み"
 msgid "Seçilen kayıt"
 msgstr "選んだ録音"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Seçilen kayıt çalınamadı, varsayılana dönüldü"
+msgstr "選んだ録音を再生できなかったため、既定の録音に戻しました"
+
 #: crates/flowy-app/ui/pages/account_library.slint
 msgid "Seçilenleri Flowy'e aktar"
 msgstr "選択した項目を Flowy にインポート"
