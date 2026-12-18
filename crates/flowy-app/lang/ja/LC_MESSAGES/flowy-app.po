@@ -441,6 +441,10 @@ msgstr "オンにすると、新しいバージョンをバックグラウンド
 msgid "Açıkken yeni sürüm olup olmadığı arada bir denetlenir."
 msgstr "オンにすると、新しいバージョンを定期的に確認します。"
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Açıkken çalan şarkının kimliğinin kısa bir özeti SponsorBlock'a gönderilir; müzik videolarındaki konuşma ve giriş bölümleri atlanır."
+msgstr "オンにすると、再生中の曲のIDの短いハッシュがSponsorBlockに送信され、ミュージックビデオ内のトークやイントロの部分がスキップされます。"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "起動時に前回のキューを復元"
@@ -2590,6 +2594,14 @@ msgstr "ミニプレーヤーを閉じる"
 msgid "Misafir ekledi"
 msgstr "ゲストが追加"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Müzik dışı bölüm atlandı"
+msgstr "音楽以外の部分をスキップしました"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Müzik dışı bölümleri atla (SponsorBlock)"
+msgstr "音楽以外の部分をスキップ(SponsorBlock)"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "音楽サービスを開始できませんでした。インターネット接続を確認して再試行してください。"
@@ -3250,6 +3262,10 @@ msgstr "結果なし"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sor"
 msgstr "毎回確認"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "SponsorBlock"
+msgstr "SponsorBlock"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify albümü"

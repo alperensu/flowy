@@ -19,6 +19,7 @@ use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
     ProviderError, ProviderResult, Track, with_timeout,
 };
+use flowy_sponsorblock::{Decision, Segment, SegmentSource, SkipTracker, SponsorBlock};
 use flowy_store::{EndedReason, ListenEvent, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
@@ -79,6 +80,15 @@ const EXPIRY_RESET_MS: u64 = 30_000;
 
 /// Prefetch of upcoming tracks starts after this much playback of the current one.
 pub const AUTO_RADIO_KEY: &str = "player.auto_radio";
+
+/// Setting: skip non-music sections of YouTube Music tracks (SponsorBlock). Off by default.
+pub const SPONSORBLOCK_KEY: &str = "integrations.sponsorblock";
+/// SponsorBlock answers kept in memory per session (empty ones too).
+const SEGMENT_CACHE_MAX: usize = 500;
+/// A SponsorBlock request is given up after this long.
+const SEGMENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The only provider whose track ids are YouTube video ids.
+const SEGMENT_PROVIDER: &str = "ytmusic";
 
 const PREFETCH_AFTER_MS: u64 = 4000;
 /// Resolved stream URLs kept in memory (never on disk) for the next track change.
@@ -168,6 +178,12 @@ enum Internal {
     Lyrics {
         epoch: u64,
         lyrics: Option<Lyrics>,
+    },
+    /// SponsorBlock answer for the track that was current at `epoch` (`track_gen`).
+    Segments {
+        epoch: u64,
+        video_id: String,
+        result: Result<Vec<Segment>, String>,
     },
     /// A cache file became complete (chord analysis waits for it).
     CacheComplete {
@@ -345,6 +361,14 @@ pub struct Controller {
     chords_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Track whose analysis answered `NeedsCache`: started when its cache file completes.
     chords_waiting: Option<Track>,
+    /// SponsorBlock: skip non-music sections (setting `integrations.sponsorblock`).
+    sponsorblock: bool,
+    segment_source: Arc<dyn SegmentSource>,
+    /// Segments by video id for this session, oldest first in `segment_order`.
+    segment_cache: HashMap<String, Vec<Segment>>,
+    segment_order: VecDeque<String>,
+    /// Skip state of the current play.
+    skipper: SkipTracker,
 }
 
 /// Disk cache and downloads for [`Controller::new_with_media`].
@@ -420,7 +444,33 @@ impl Controller {
         store: Store,
         clock: ListenClock,
     ) -> (ControllerHandle, Receiver<CoreEvent>) {
-        Self::start_thread(meta, audio_src, lyrics, sink, events, store, clock, None)
+        Self::start_thread(
+            meta, audio_src, lyrics, sink, events, store, clock, None, None,
+        )
+    }
+
+    /// Like [`Controller::new_with_sink`] with another SponsorBlock source; used by tests.
+    #[doc(hidden)]
+    pub fn new_with_sink_and_segments(
+        meta: Arc<dyn MetadataProvider>,
+        audio_src: Arc<dyn AudioProvider>,
+        lyrics: Arc<dyn LyricsProvider>,
+        sink: Arc<dyn AudioSink>,
+        events: Receiver<PlayerEvent>,
+        store: Store,
+        segments: Arc<dyn SegmentSource>,
+    ) -> (ControllerHandle, Receiver<CoreEvent>) {
+        Self::start_thread(
+            meta,
+            audio_src,
+            lyrics,
+            sink,
+            events,
+            store,
+            monotonic_clock(),
+            None,
+            Some(segments),
+        )
     }
 
     /// Like [`Controller::new_with_sink`] with the disk cache, prefetch and downloads.
@@ -442,6 +492,7 @@ impl Controller {
             store,
             monotonic_clock(),
             Some(media),
+            None,
         )
     }
 
@@ -455,9 +506,11 @@ impl Controller {
         store: Store,
         clock: ListenClock,
         media: Option<MediaOptions>,
+        segments: Option<Arc<dyn SegmentSource>>,
     ) -> (ControllerHandle, Receiver<CoreEvent>) {
-        let (w, handle, rx) =
-            Self::wire(meta, audio_src, lyrics, sink, events, store, clock, media);
+        let (w, handle, rx) = Self::wire(
+            meta, audio_src, lyrics, sink, events, store, clock, media, segments,
+        );
         std::thread::Builder::new()
             .name("flowy-core".into())
             .spawn(move || {
@@ -489,6 +542,7 @@ impl Controller {
             store,
             monotonic_clock(),
             None,
+            None,
         );
         tokio::spawn(w.run());
         (handle, rx)
@@ -504,6 +558,7 @@ impl Controller {
         store: Store,
         clock: ListenClock,
         media: Option<MediaOptions>,
+        segments: Option<Arc<dyn SegmentSource>>,
     ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
@@ -555,6 +610,7 @@ impl Controller {
             }
         };
         let auto_radio = store.get(AUTO_RADIO_KEY).unwrap_or(false);
+        let sponsorblock = store.get(SPONSORBLOCK_KEY).unwrap_or(false);
         let core = Controller {
             queue_revision: 0,
             queue_undos: VecDeque::new(),
@@ -643,6 +699,11 @@ impl Controller {
             ttfa: None,
             chords_cancel: None,
             chords_waiting: None,
+            sponsorblock,
+            segment_source: segments.unwrap_or_else(|| Arc::new(SponsorBlock::new())),
+            segment_cache: HashMap::new(),
+            segment_order: VecDeque::new(),
+            skipper: SkipTracker::new(),
         };
         let mut core = core;
         core.restore_audio_settings();
@@ -1407,6 +1468,7 @@ impl Controller {
                 let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
+            AppCommand::SetSponsorBlock(on) => self.set_sponsorblock(on),
             AppCommand::TrackBlockChanged { track, blocked } => {
                 let key = track_key(&track);
                 if !blocked {
@@ -1495,6 +1557,12 @@ impl Controller {
         if self.queue.current().is_none() {
             return;
         }
+        // A segment the user seeks into is not skipped again during this play.
+        self.skipper.note_manual_seek(ms);
+        self.seek_engine(ms);
+    }
+
+    fn seek_engine(&mut self, ms: u64) {
         self.seek_id += 1;
         self.pending_seek = Some((self.seek_id, ms));
         if self.near_end_seen {
@@ -1541,6 +1609,10 @@ impl Controller {
             return;
         };
         self.enter_current(false);
+        // A saved position inside a segment is where the user left off: not skipped.
+        if snap.position_ms > 0 {
+            self.skipper.note_manual_seek(snap.position_ms);
+        }
         // A paused load at the saved position follows; until the engine confirms it, its
         // events still belong to the preview.
         self.engine_ready = false;
@@ -1592,6 +1664,9 @@ impl Controller {
         self.radio_epoch += 1;
         self.restored_awaiting_play = true;
         self.enter_current(false);
+        if position_ms > 0 {
+            self.skipper.note_manual_seek(position_ms);
+        }
         // Like `end_preview`: a paused load at the saved position follows.
         self.engine_ready = false;
         self.position_ms = position_ms;
@@ -2509,6 +2584,7 @@ impl Controller {
         self.emit_queue();
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
+        self.sponsorblock_start(&track, start_ms);
         let preload_disk = self.preload_disk.take();
         self.disk_load = preload_disk.filter(|(k, _)| !load && *k == track_key(&track));
         self.engine_ready = !load;
@@ -3298,6 +3374,136 @@ impl Controller {
             ms,
             duration_ms: self.duration_ms,
         });
+        self.sponsorblock_check(ms);
+    }
+
+    /// Whether SponsorBlock may act on the current track: enabled, a YouTube Music track,
+    /// and not a session that follows someone else's playback.
+    fn sponsorblock_applies(&self) -> bool {
+        self.sponsorblock
+            && !self.shared_playback
+            && self.preview.is_none()
+            && self
+                .queue
+                .current()
+                .is_some_and(|t| t.provider == SEGMENT_PROVIDER)
+    }
+
+    /// A new current track: reset the skip state and look up its segments.
+    fn sponsorblock_start(&mut self, track: &Track, start_ms: u64) {
+        self.skipper.reset();
+        if start_ms > 0 {
+            // Starting inside a segment (restored position) counts as a manual position.
+            self.skipper.note_manual_seek(start_ms);
+        }
+        self.sponsorblock_fetch(track);
+    }
+
+    /// Segments from the cache, or one request for the track that is current now.
+    fn sponsorblock_fetch(&mut self, track: &Track) {
+        if !self.sponsorblock_applies() {
+            return;
+        }
+        if let Some(cached) = self.segment_cache.get(&track.id) {
+            self.skipper.set_segments(cached.clone());
+            return;
+        }
+        if self.known_offline() {
+            return;
+        }
+        let source = self.segment_source.clone();
+        let tx = self.internal_tx.clone();
+        let epoch = self.track_gen;
+        let video_id = track.id.clone();
+        tokio::spawn(async move {
+            let id = video_id.clone();
+            let result = match tokio::time::timeout(SEGMENT_TIMEOUT, source.segments(&id)).await {
+                Ok(r) => r,
+                Err(_) => Err("zaman aşımı".to_string()),
+            };
+            let _ = tx.send(Internal::Segments {
+                epoch,
+                video_id,
+                result,
+            });
+        });
+    }
+
+    fn on_segments(&mut self, epoch: u64, video_id: String, result: Result<Vec<Segment>, String>) {
+        // The track changed (or the setting was turned off) while the request was out.
+        if epoch != self.track_gen
+            || !self.sponsorblock_applies()
+            || self.queue.current().is_none_or(|t| t.id != video_id)
+        {
+            return;
+        }
+        match result {
+            Ok(segments) => {
+                if !self.segment_cache.contains_key(&video_id)
+                    && self.segment_cache.len() >= SEGMENT_CACHE_MAX
+                    && let Some(old) = self.segment_order.pop_front()
+                {
+                    self.segment_cache.remove(&old);
+                }
+                if self
+                    .segment_cache
+                    .insert(video_id.clone(), segments.clone())
+                    .is_none()
+                {
+                    self.segment_order.push_back(video_id);
+                }
+                self.skipper.set_segments(segments);
+            }
+            Err(e) => eprintln!("[uyarı] flowy-core: SponsorBlock bölümleri alınamadı: {e}"),
+        }
+    }
+
+    fn set_sponsorblock(&mut self, on: bool) {
+        if self.sponsorblock == on {
+            return;
+        }
+        self.sponsorblock = on;
+        if on {
+            if let Some(track) = self.queue.current().cloned() {
+                self.sponsorblock_fetch(&track);
+            }
+        } else {
+            self.skipper.clear_segments();
+        }
+    }
+
+    /// Skips the SponsorBlock segment playback just entered, if any.
+    fn sponsorblock_check(&mut self, ms: u64) {
+        // A seek in flight: the position may still be the old one.
+        if !self.sponsorblock_applies()
+            || self.pending_seek.is_some()
+            || !self.skipper.has_segments()
+        {
+            return;
+        }
+        // The track is ending into a preloaded successor (gapless or crossfade): position
+        // events may already be the successor's, so the current track's segments must not
+        // act on them, and a committed crossfade is never interrupted. Known cost: a segment
+        // that starts inside the NearEnd window while a successor is preloaded is not skipped.
+        if self.incoming.is_some() || (self.near_end_seen && self.preload_slot.is_some()) {
+            return;
+        }
+        match self.skipper.on_position(ms, self.duration_ms) {
+            Decision::Nothing => {}
+            Decision::SeekTo(to) => {
+                self.seek_engine(to);
+                self.toast("Müzik dışı bölüm atlandı");
+            }
+            // "Stop after this track" is active: the track reaches its natural end, which
+            // stops playback as usual (cutting in here would desync the engine).
+            Decision::NextTrack if self.sleep.is_end_of_track() => {}
+            Decision::NextTrack => {
+                self.toast("Müzik dışı bölüm atlandı");
+                self.finish_listen(EndedReason::Skipped);
+                self.skips = 0;
+                self.advance();
+            }
+        }
     }
 
     /// Updates the listened-time accumulator from the current playback state.
@@ -3585,6 +3791,11 @@ impl Controller {
                     self.analyze_chords(Some(t));
                 }
             }
+            Internal::Segments {
+                epoch,
+                video_id,
+                result,
+            } => self.on_segments(epoch, video_id, result),
             Internal::Lyrics { epoch, lyrics } => {
                 if epoch == self.track_gen {
                     self.emit(CoreEvent::Lyrics(lyrics));

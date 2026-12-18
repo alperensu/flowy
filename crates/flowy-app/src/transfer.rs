@@ -109,6 +109,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     ),
     (crate::pages::settings::NORMALIZE_KEY, Rule::Bool),
     (flowy_core::SEARCH_PERSONALIZE_KEY, Rule::Bool),
+    (flowy_core::SPONSORBLOCK_KEY, Rule::Bool),
     (flowy_store::STATS_ENABLED_KEY, Rule::Bool),
     (crate::game::keys::MODE, Rule::OneOf(&["auto", "on", "off"])),
     (crate::game::keys::PAUSE_DOWNLOADS, Rule::Bool),
@@ -476,6 +477,7 @@ mod tests {
             )
             .unwrap();
         store.set(keys::CLOSE_TO_TRAY, &true).unwrap();
+        store.set(flowy_core::SPONSORBLOCK_KEY, &true).unwrap();
         store
             .set(flowy_store::CACHE_PREFETCH_KEY, &"next2")
             .unwrap();
@@ -497,6 +499,7 @@ mod tests {
         );
         assert_eq!(json["settings"][keys::MOTION_LEVEL], 3);
         assert_eq!(json["settings"][keys::SMART_SHUFFLE], false);
+        assert_eq!(json["settings"][flowy_core::SPONSORBLOCK_KEY], true);
         assert!(
             json["settings"]
                 .get(crate::pages::sidebar_artists::VISITS_KEY)
@@ -516,6 +519,7 @@ mod tests {
         import_settings(&path, &other).unwrap();
         assert_eq!(other.get::<u8>(keys::MOTION_LEVEL), Some(3));
         assert_eq!(other.get::<bool>(keys::SMART_SHUFFLE), Some(false));
+        assert_eq!(other.get::<bool>(flowy_core::SPONSORBLOCK_KEY), Some(true));
         assert_eq!(other.get::<bool>(keys::HOME_PERSONALIZE), Some(false));
         assert_eq!(
             other.get::<bool>(flowy_store::STATS_ENABLED_KEY),

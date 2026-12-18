@@ -227,6 +227,8 @@ pub enum AppCommand {
         reply: crossbeam_channel::Sender<u64>,
     },
     SetAutoRadio(bool),
+    /// Skip non-music sections of YouTube Music tracks (SponsorBlock); persisted by the app.
+    SetSponsorBlock(bool),
     TrackBlockChanged {
         track: Track,
         blocked: bool,
