@@ -1504,24 +1504,24 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         pinned: true,
         ..Default::default()
     };
-    let show_smart_playlists = store
+    let smart: Vec<crate::pages::SmartEntry> = if store
         .get(crate::keys::SHOW_SMART_PLAYLISTS)
-        .unwrap_or(false);
+        .unwrap_or(false)
+    {
+        crate::pages::smart_entries(store, crate::pages::ROW_ART_PX)
+    } else {
+        Vec::new()
+    };
     let mut pinned: Vec<SidebarEntry> = std::iter::once(liked)
-        .chain(
-            show_smart_playlists
-                .then_some(crate::pages::SmartPlaylist::ALL)
-                .into_iter()
-                .flatten()
-                .map(|playlist| SidebarEntry {
-                    kind: "smart".into(),
-                    id: playlist.route_id().into(),
-                    title: t(playlist.title()).into(),
-                    subtitle: t("Akıllı liste").into(),
-                    section: 0,
-                    ..Default::default()
-                }),
-        )
+        .chain(smart.into_iter().map(|entry| SidebarEntry {
+            kind: "smart".into(),
+            id: entry.playlist.route_id().into(),
+            title: entry.playlist.display_title().into(),
+            subtitle: t("Akıllı liste").into(),
+            art_url: entry.cover,
+            section: 0,
+            ..Default::default()
+        }))
         .chain(
             store
                 .pinned()

@@ -103,8 +103,8 @@ use super::settings::{
 };
 use super::{
     CARD_ART_PX, FOLDER_PREFIX, LARGE_ART_PX, LOCAL_PREFIX, LyricsTracker, LyricsView, MenuAction,
-    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartPlaylist, card_route, lyric_text,
-    menu_effect, menu_entries, move_selection, palette_items, track_row,
+    MenuEffect, NOW_ART_PX, PaletteTarget, PlaylistRoute, SmartEntry, SmartPlaylist, card_route,
+    lyric_text, menu_effect, menu_entries, move_selection, palette_items, track_row,
 };
 use crate::bridge::{post, with_shell};
 use crate::images::ThumbLoader;
@@ -350,6 +350,8 @@ pub struct PagesCtl {
     home_recent_keys: Vec<String>,
     detail_cache: VecDeque<((Page, String), DetailVm)>,
     detail_art_url: String,
+    /// Ana sayfadaki akıllı listeler ve kapakları (şarkı sayısı yetmeyenler yok).
+    home_smart: Vec<SmartEntry>,
     /// Sanatçı sayfasının dinleyici sayıları (tembel yüklenir).
     artist_stats: ArtistStatsVm,
     detail_source: Option<QueueSource>,
@@ -816,6 +818,7 @@ impl PagesCtl {
             detail_cache: VecDeque::new(),
             artist_stats: ArtistStatsVm::default(),
             detail_art_url: String::new(),
+            home_smart: Vec::new(),
             detail_source: None,
             now_source: None,
             now_state: PlaybackState::Stopped,
@@ -1555,7 +1558,11 @@ impl PagesCtl {
                         .collect(),
                 );
                 let hidden = st.hidden_artists().unwrap_or_default();
-                post_pages(move |p| p.home_recent_refresh(recent, hidden));
+                let smart = super::smart_entries(st, super::CARD_ART_PX);
+                post_pages(move |p| {
+                    p.set_home_smart(smart);
+                    p.home_recent_refresh(recent, hidden);
+                });
             });
             return;
         }
@@ -1588,6 +1595,8 @@ impl PagesCtl {
                     .map(|(t, _)| t)
                     .collect(),
             );
+            let smart = super::smart_entries(st, super::CARD_ART_PX);
+            post_pages(move |p| p.set_home_smart(smart));
             let use_history: bool = st.get(keys::HOME_PERSONALIZE).unwrap_or(true);
             let top = if use_history {
                 st.home_top_artists(now_ms(), TOP_ARTIST_DAYS, TOP_ARTIST_LIMIT)
@@ -1625,6 +1634,14 @@ impl PagesCtl {
                 });
             });
         });
+    }
+
+    /// Akıllı liste kartları değiştiyse ana sayfa bir sonraki kuruluşta yenilenir.
+    fn set_home_smart(&mut self, smart: Vec<SmartEntry>) {
+        if self.home_smart != smart {
+            self.home_smart = smart;
+            self.home_dirty = true;
+        }
     }
 
     fn home_recent_refresh(&mut self, recent: Vec<Track>, hidden: Vec<flowy_store::HiddenArtist>) {
@@ -1695,7 +1712,7 @@ impl PagesCtl {
             .as_ref()
             .map(|r| compose_remote(r, &hidden, self.home_show_generic))
             .unwrap_or_default();
-        let shelves = home_shelves(&recent, &remote);
+        let shelves = home_shelves(&recent, &remote, &self.home_smart);
         // Akıllı liste rafı her zaman vardır; boş/hata durumu yalnız onu sayarak gizlenmesin.
         let nothing = shelves
             .iter()
@@ -2671,7 +2688,11 @@ impl PagesCtl {
                     (p.id, super::mosaic_art_url(&head, super::CARD_ART_PX))
                 })
                 .collect();
-            let show_smart_playlists = st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false);
+            let smart = if st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false) {
+                super::smart_entries(st, super::CARD_ART_PX)
+            } else {
+                Vec::new()
+            };
             let folder_name =
                 folder.and_then(|f| folders.iter().find(|x| x.id == f).map(|x| x.name.clone()));
             post_pages(move |p| {
@@ -2688,7 +2709,7 @@ impl PagesCtl {
                     filter,
                     sort,
                     folder,
-                    show_smart_playlists,
+                    smart: &smart,
                     covers: &covers,
                 });
                 let l = ui.global::<LibraryState>();
@@ -2855,18 +2876,13 @@ impl PagesCtl {
                 }
                 Some(PlaylistRoute::Smart(playlist)) => {
                     self.store(move |st| {
-                        let res = match playlist {
-                            SmartPlaylist::RecentFavorites => st.recent_favorites(),
-                            SmartPlaylist::ForgottenLikes => st.forgotten_likes(),
-                            SmartPlaylist::NewDiscoveries => st.new_discoveries(),
-                        };
+                        let res = playlist.tracks(st);
                         post_pages(move |p| match res {
                             Ok(tracks) => {
-                                let title = crate::i18n::t(playlist.title());
-                                let art = super::mosaic_art_url(&tracks, super::LARGE_ART_PX);
+                                let title = playlist.display_title();
                                 let mut vm =
                                     local_vm(crate::i18n::t("Akıllı liste"), title, tracks);
-                                vm.art_url = art;
+                                vm.subtitle = playlist.description().to_string();
                                 p.detail_loaded(seq, page, vm);
                             }
                             Err(e) => p.detail_failed(seq, &format!("{e:#}")),

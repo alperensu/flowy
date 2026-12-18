@@ -463,8 +463,9 @@ export component ArtCard inherits Card {
     subtitle: root.item.subtitle;
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
+    smart-id: root.item.kind == "smart" ? root.item.id : "";
     play-hint: root.item.kind == "track";
-    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
     function ask() {
         if root.near && root.item.art-url != "" && root.item.art.width == 0 {

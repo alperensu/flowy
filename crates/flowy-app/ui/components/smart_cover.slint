@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+// Akıllı liste kapağı: kapak mozaiğinin üstüne liste başına hafif bir renk tonu ve köşede
+// küçük bir parıltı rozeti. Ton, liste adresinden (`smart:...`) seçilir.
+export global SmartCover {
+    pure public function tint(id: string) -> color {
+        if id == "smart:recent-favorites" { return #ff8a4c; }
+        if id == "smart:forgotten-likes" { return #6c8cff; }
+        if id == "smart:new-discoveries" { return #3ddc97; }
+        if id == "smart:replayed-lately" { return #ff5c8a; }
+        if id == "smart:night-listens" { return #7b5cff; }
+        if id == "smart:old-flames" { return #e8554e; }
+        if id == "smart:never-skipped" { return #2ec4d6; }
+        return #f5c542;
+    }
+}
+
+export component SmartCoverOverlay inherits Rectangle {
+    in property <string> list-id;
+    // Rozetin çapı (kart: 22 px, kenar çubuğu: 12 px, başlık: 34 px).
+    in property <length> badge: 22px;
+    property <color> tone: SmartCover.tint(root.list-id);
+
+    background: @linear-gradient(160deg, root.tone.with-alpha(0.36) 0%, root.tone.with-alpha(0.12) 55%, #00000038 100%);
+
+    Rectangle {
+        width: root.badge;
+        height: root.badge;
+        x: parent.width - self.width - max(2px, root.badge * 0.28);
+        y: parent.height - self.height - max(2px, root.badge * 0.28);
+        border-radius: self.width / 2;
+        background: #0000007a;
+        Image {
+            source: @image-url("../icons/sparkles.svg");
+            width: parent.width * 0.62;
+            height: parent.height * 0.62;
+            colorize: #ffffff;
+        }
+    }
+}

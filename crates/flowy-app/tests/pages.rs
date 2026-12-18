@@ -1,5 +1,4 @@
 use flowy_app::Page;
-use flowy_app::pages::SmartPlaylist;
 use flowy_app::pages::detail::{album_vm, total_duration};
 use flowy_app::pages::home::{dedup_recent, home_shelves, picker_shelves};
 use flowy_app::pages::library::{
@@ -12,6 +11,7 @@ use flowy_app::pages::{
     active_line, card_route, drag_target, menu_effect, menu_entries, move_selection, palette_items,
     queue_sections, track_row,
 };
+use flowy_app::pages::{SMART_MIN_TRACKS, SmartEntry, SmartPlaylist, smart_entries, smart_entry};
 use flowy_core::{AppCommand, SleepTimer};
 use flowy_plugin_api::{
     Album, AlbumRef, AlbumSummary, ArtistRef, ArtistSummary, HomeShelf, Lyrics, LyricsLine,
@@ -518,7 +518,8 @@ fn home_shelves_skip_empty_and_add_recent() {
     ];
     let recent = dedup_recent(vec![track("a", "x"), track("a", "x"), track("b", "y")]);
     assert_eq!(recent.len(), 2);
-    let s = home_shelves(&recent, &remote);
+    let smart = smart_entries_for(SMART_MIN_TRACKS);
+    let s = home_shelves(&recent, &remote, &smart);
     assert_eq!(s.len(), 4);
     assert_eq!(s[0].title, "Son çalınanlar");
     assert_eq!(s[1].title, "Akıllı listeler");
@@ -527,8 +528,21 @@ fn home_shelves_skip_empty_and_add_recent() {
             .iter()
             .map(|c| c.kind.as_str())
             .collect::<Vec<_>>(),
-        ["smart", "smart", "smart"]
+        ["smart"; 8]
     );
+    // Kapak: ilk dört farklı şarkının mozaiği; açıklama kartın alt satırı.
+    assert!(
+        s[1].items
+            .iter()
+            .all(|c| c.art_url.starts_with("flowy-mosaic:"))
+    );
+    assert_eq!(
+        s[1].items[3].subtitle,
+        SmartPlaylist::ReplayedLately.description()
+    );
+    // Az geçmişte yalnız ilk üç liste görünür.
+    let few = home_shelves(&recent, &remote, &smart_entries_for(SMART_MIN_TRACKS - 1));
+    assert_eq!(few[1].items.len(), 3);
     assert_eq!(
         s[1].items
             .iter()
@@ -600,7 +614,8 @@ fn library_filters() {
         },
     );
     let covers = HashMap::new();
-    let input = |filter, folder, show_smart_playlists| LibraryInput {
+    let smart_all = smart_entries_for(SMART_MIN_TRACKS);
+    let input = |filter, folder, show_smart_playlists: bool| LibraryInput {
         liked: &liked,
         playlists: &playlists,
         folders: &folders,
@@ -609,7 +624,11 @@ fn library_filters() {
         filter,
         sort: LibrarySort::Recent,
         folder,
-        show_smart_playlists,
+        smart: if show_smart_playlists {
+            &smart_all
+        } else {
+            &[]
+        },
         covers: &covers,
     };
     let lists = library_cards(&input(LibraryFilter::Lists, None, false));
@@ -620,7 +639,10 @@ fn library_filters() {
     let enabled_kinds: Vec<_> = enabled.iter().map(|c| c.kind.to_string()).collect();
     assert_eq!(
         enabled_kinds,
-        ["liked", "smart", "smart", "smart", "folder", "local"]
+        [
+            "liked", "smart", "smart", "smart", "smart", "smart", "smart", "smart", "smart",
+            "folder", "local"
+        ]
     );
     let all = library_cards(&input(LibraryFilter::All, None, false));
     assert!(all.iter().all(|c| c.kind != "smart"));
@@ -836,4 +858,78 @@ fn paste_default_name_does_not_follow_a_new_source() {
     assert!(!keeps_name_on_new_source(&default, &default));
     assert!(!keeps_name_on_new_source("  ", &default));
     assert!(keeps_name_on_new_source("Yol listem", &default));
+}
+
+/// `n` farklı albümden şarkıdan kurulan akıllı liste girdileri (`smart_entry` gizleme kuralı).
+fn smart_entries_for(n: usize) -> Vec<SmartEntry> {
+    let tracks: Vec<Track> = (0..n)
+        .map(|i| album_track(&format!("s{i}"), &format!("alb{i}"), &format!("c{i}")))
+        .collect();
+    SmartPlaylist::ALL
+        .into_iter()
+        .filter_map(|playlist| smart_entry(playlist, &tracks, flowy_app::pages::CARD_ART_PX))
+        .collect()
+}
+
+#[test]
+fn new_smart_lists_hide_under_five_tracks_but_the_first_three_stay() {
+    let ids = |n| {
+        smart_entries_for(n)
+            .into_iter()
+            .map(|e| e.playlist)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(SMART_MIN_TRACKS, 5);
+    assert_eq!(ids(0), SmartPlaylist::ALL[..3]);
+    assert_eq!(ids(4), SmartPlaylist::ALL[..3]);
+    assert_eq!(ids(5), SmartPlaylist::ALL);
+    for playlist in &SmartPlaylist::ALL[3..] {
+        assert_eq!(playlist.min_tracks(), 5, "{}", playlist.title());
+    }
+    // Her liste benzersiz adres, ad ve açıklama taşır; adresten geri çözülür.
+    for (i, playlist) in SmartPlaylist::ALL.iter().enumerate() {
+        assert!(!playlist.description().is_empty());
+        for other in &SmartPlaylist::ALL[i + 1..] {
+            assert_ne!(playlist.route_id(), other.route_id());
+            assert_ne!(playlist.title(), other.title());
+        }
+        assert_eq!(
+            PlaylistRoute::parse(playlist.route_id()),
+            Some(PlaylistRoute::Smart(*playlist))
+        );
+    }
+}
+
+#[test]
+fn smart_cover_is_the_mosaic_of_the_first_four_distinct_tracks() {
+    use flowy_app::images::parse_mosaic;
+    let entries = smart_entries_for(8);
+    let (px, urls) = parse_mosaic(&entries[0].cover).expect("mozaik");
+    assert_eq!(px, flowy_app::pages::CARD_ART_PX);
+    assert_eq!(urls.len(), 4);
+    // Kapaksız şarkılar: boş kapak, kart simgeye düşer.
+    let bare: Vec<Track> = (0..6)
+        .map(|i| Track {
+            thumbnails: Vec::new(),
+            ..track(&format!("b{i}"), "Şarkı")
+        })
+        .collect();
+    let entry = smart_entry(
+        SmartPlaylist::NightListens,
+        &bare,
+        flowy_app::pages::CARD_ART_PX,
+    )
+    .expect("yeterli şarkı");
+    assert!(entry.cover.is_empty());
+}
+
+#[test]
+fn smart_entries_of_an_empty_history_are_the_three_always_visible_lists() {
+    let store = flowy_store::Store::open_in_memory().unwrap();
+    let entries = smart_entries(&store, flowy_app::pages::ROW_ART_PX);
+    assert_eq!(
+        entries.iter().map(|e| e.playlist).collect::<Vec<_>>(),
+        SmartPlaylist::ALL[..3]
+    );
+    assert!(entries.iter().all(|e| e.cover.is_empty()));
 }
