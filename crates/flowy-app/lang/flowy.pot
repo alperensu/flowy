@@ -3796,6 +3796,10 @@ msgid "Yapay zekâ bağlantısı başlatılamadı"
 msgstr ""
 
 #: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı durdu"
+msgstr ""
+
+#: crates/flowy-app/src/mcp/mod.rs
 msgid "Yapılandırma kopyalandı"
 msgstr ""
 

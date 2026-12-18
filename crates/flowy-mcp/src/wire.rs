@@ -11,10 +11,17 @@ use serde_json::Value;
 #[derive(Deserialize)]
 pub struct Hello {
     pub token: String,
+    /// İleti sürümü; eski istemcilerde yoktur (1 sayılır).
+    #[serde(default = "default_version")]
+    pub v: u32,
+}
+
+fn default_version() -> u32 {
+    1
 }
 
 pub fn hello_line(token: &str) -> String {
-    serde_json::json!({ "token": token }).to_string()
+    serde_json::json!({ "token": token, "v": crate::limits::WIRE_VERSION }).to_string()
 }
 
 pub const ACK_LINE: &str = r#"{"ok":true}"#;

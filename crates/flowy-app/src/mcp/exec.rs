@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use flowy_core::{AppCommand, QueueSource, RepeatMode};
 use flowy_mcp::settings::SettingValue;
@@ -21,14 +22,16 @@ pub type HostFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>
 
 /// Flowy'nin dış dünyasına açılan her şey (tek yerde, test edilebilir).
 pub trait Host: Send + Sync {
-    /// Çekirdeğe komut gönderir; çekirdek yoksa `false`.
-    fn send(&self, cmd: AppCommand) -> bool;
+    /// Çekirdeğe komut gönderir (birlikte dinleme konuk kilidi dahil, arayüzle aynı kurallar).
+    /// Gönderilemezse ajana gösterilecek hata.
+    fn send(&self, cmd: AppCommand) -> Result<(), String>;
     /// Ajanın değiştirici bir işlemi için kısa bildirim ("Yapay zekâ ajanı: …").
     fn announce(&self, call: &Call);
     /// Çalma listeleri/kitaplık değişti: kenar çubuğu ve sayfa yeniden okunur.
     fn library_changed(&self);
-    /// Ses düzeyi (0..1): çubuk, çekirdek ve kalıcı ayar Flowy'nin kendi yolundan.
-    fn set_volume(&self, volume: f32);
+    /// Ses düzeyi (0..1): çubuk, çekirdek ve kalıcı ayar Flowy'nin kendi yolundan. Arayüz
+    /// uygulayana kadar beklenir.
+    fn set_volume(&self, volume: f32) -> HostFuture<()>;
     /// Ayarlar sayfasının kendi işleyicisinden geçirerek uygular.
     fn apply_setting(&self, key: &'static str, value: SettingValue) -> HostFuture<()>;
     fn fetch_track(&self, video_id: String) -> HostFuture<Track>;
@@ -38,25 +41,55 @@ pub trait Host: Send + Sync {
 pub struct Exec {
     host: Arc<dyn Host>,
     store: Store,
+    /// Sunucu kapatılırken `false` olur; açık bağlantılardan gelen çağrılar da reddedilir.
+    enabled: Arc<AtomicBool>,
 }
 
 impl Exec {
     pub fn new(host: Arc<dyn Host>, store: Store) -> Exec {
-        Exec { host, store }
+        Exec::with_switch(host, store, Arc::new(AtomicBool::new(true)))
     }
+
+    pub fn with_switch(host: Arc<dyn Host>, store: Store, enabled: Arc<AtomicBool>) -> Exec {
+        Exec {
+            host,
+            store,
+            enabled,
+        }
+    }
+}
+
+/// Dış kaynaklı metin taşıyan sonuçlara uyarı ekler (başlıklar komut değildir).
+fn with_notice(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.insert("notice".into(), json!(flowy_mcp::tools::UNTRUSTED_NOTICE));
+    }
+    v
 }
 
 impl Executor for Exec {
     fn run(&self, call: Call) -> CallFuture {
         let (host, store) = (self.host.clone(), self.store.clone());
+        let enabled = self.enabled.clone();
         Box::pin(async move {
-            if call.is_mutating() {
-                // Yalnız eylem adı yazılır, argümanlar yazılmaz.
-                crate::diag::log("mcp", call.action_name());
-                host.announce(&call);
+            if !enabled.load(Ordering::Acquire) {
+                return Err("Flowy's AI connection is turned off".into());
             }
-            run_call(host.as_ref(), &store, call).await
+            let external = call.returns_external_text();
+            let result = Self::dispatch(host, store, call).await;
+            result.map(|v| if external { with_notice(v) } else { v })
         })
+    }
+}
+
+impl Exec {
+    async fn dispatch(host: Arc<dyn Host>, store: Store, call: Call) -> Result<Value, String> {
+        if call.is_mutating() {
+            // Yalnız eylem adı yazılır, argümanlar yazılmaz.
+            crate::diag::log("mcp", call.action_name());
+            host.announce(&call);
+        }
+        run_call(host.as_ref(), &store, call).await
     }
 }
 
@@ -89,11 +122,7 @@ fn store_err(e: anyhow::Error) -> String {
 }
 
 fn send(host: &dyn Host, cmd: AppCommand) -> Result<(), String> {
-    if host.send(cmd) {
-        Ok(())
-    } else {
-        Err("Flowy's player is not ready yet; try again in a moment".into())
-    }
+    host.send(cmd)
 }
 
 fn playlist_exists(store: &Store, id: i64) -> Result<(), String> {
@@ -279,8 +308,26 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
             Ok(json!({ "position_seconds": seconds }))
         }
         Call::SetVolume { percent } => {
-            host.set_volume(f32::from(percent.min(100)) / 100.0);
-            Ok(json!({ "volume": percent }))
+            // Tek çağrıda büyük sıçrama (ani yüksek ses) sınırlanır; ajan kademeli ilerler.
+            let current = state::snapshot()
+                .now
+                .map(|n| (n.volume * 100.0).round().clamp(0.0, 100.0) as u8);
+            let step = flowy_mcp::limits::MAX_VOLUME_STEP;
+            let applied = match current {
+                Some(c) if percent > c.saturating_add(step) => c.saturating_add(step),
+                Some(c) if percent < c.saturating_sub(step) => c.saturating_sub(step),
+                _ => percent,
+            };
+            host.set_volume(f32::from(applied.min(100)) / 100.0).await?;
+            if applied == percent {
+                Ok(json!({ "volume": applied }))
+            } else {
+                Ok(json!({
+                    "volume": applied,
+                    "requested": percent,
+                    "note": format!("The volume changes by at most {step} points per call; call set_volume again to continue."),
+                }))
+            }
         }
         Call::PlayTrack { video_id } => {
             let t = resolve(host, &video_id).await?;
@@ -325,7 +372,7 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
         Call::RenamePlaylist { id, name } => {
             playlist_exists(store, id)?;
             store.rename_playlist(id, &name).map_err(store_err)?;
-            host.send(AppCommand::LocalPlaylistChanged);
+            let _ = host.send(AppCommand::LocalPlaylistChanged);
             host.library_changed();
             Ok(json!({ "id": id, "name": name }))
         }
@@ -375,7 +422,7 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
             }
             if !add.is_empty() {
                 store.add_to_playlist(id, &add).map_err(store_err)?;
-                host.send(AppCommand::LocalPlaylistChanged);
+                let _ = host.send(AppCommand::LocalPlaylistChanged);
                 host.library_changed();
             }
             Ok(json!({ "added": add.len(), "already_in_playlist": skipped, "not_found": missing }))
@@ -396,7 +443,7 @@ pub async fn run_call(host: &dyn Host, store: &Store, call: Call) -> Result<Valu
             store
                 .remove_playlist_entries(id, &positions, None)
                 .map_err(store_err)?;
-            host.send(AppCommand::LocalPlaylistChanged);
+            let _ = host.send(AppCommand::LocalPlaylistChanged);
             host.library_changed();
             Ok(json!({ "removed": positions.len() }))
         }
@@ -475,12 +522,16 @@ mod tests {
         volume: Mutex<Option<f32>>,
         settings: Mutex<Vec<(&'static str, SettingValue)>>,
         library_changes: Mutex<u32>,
+        blocked: Mutex<bool>,
     }
 
     impl Host for Fake {
-        fn send(&self, cmd: AppCommand) -> bool {
+        fn send(&self, cmd: AppCommand) -> Result<(), String> {
+            if *self.blocked.lock().unwrap() {
+                return Err("blocked by listen together".into());
+            }
             self.sent.lock().unwrap().push(cmd);
-            true
+            Ok(())
         }
         fn announce(&self, call: &Call) {
             self.announced.lock().unwrap().push(call.action_name());
@@ -488,8 +539,9 @@ mod tests {
         fn library_changed(&self) {
             *self.library_changes.lock().unwrap() += 1;
         }
-        fn set_volume(&self, v: f32) {
+        fn set_volume(&self, v: f32) -> HostFuture<()> {
             *self.volume.lock().unwrap() = Some(v);
+            Box::pin(async { Ok(()) })
         }
         fn apply_setting(&self, key: &'static str, value: SettingValue) -> HostFuture<()> {
             self.settings.lock().unwrap().push((key, value));
@@ -571,6 +623,15 @@ mod tests {
         assert!(matches!(sent[3], AppCommand::Seek(30_000)));
         run(&h, &st, Call::SetVolume { percent: 40 }).await.unwrap();
         assert_eq!(*h.volume.lock().unwrap(), Some(0.4));
+        // Sıçrama sınırı: 50'den 100'e tek çağrıda çıkılamaz.
+        let r = run(&h, &st, Call::SetVolume { percent: 100 })
+            .await
+            .unwrap();
+        assert_eq!(
+            (r["volume"].as_u64(), r["requested"].as_u64()),
+            (Some(90), Some(100))
+        );
+        assert_eq!(*h.volume.lock().unwrap(), Some(0.9));
         let np = run(&h, &st, Call::NowPlaying).await.unwrap();
         assert_eq!(np["state"], "paused");
         assert_eq!(np["volume"], 50);
@@ -784,6 +845,57 @@ mod tests {
             .is_err()
         );
         assert_eq!(h.settings.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn guest_lock_errors_reach_the_agent_and_nothing_is_sent() {
+        let _g = state::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        state::reset_for_tests();
+        let (h, st) = (Fake::default(), Store::open_in_memory().unwrap());
+        playing(PlaybackState::Playing);
+        *h.blocked.lock().unwrap() = true;
+        for call in [
+            Call::Pause,
+            Call::Next,
+            Call::Previous,
+            Call::Seek { seconds: 5 },
+            parse("play_track", json!({"video_id": "ccccccccccc"})),
+            parse("add_to_queue", json!({"video_id": "ddddddddddd"})),
+        ] {
+            let e = run(&h, &st, call).await.unwrap_err();
+            assert!(e.contains("listen together"), "{e}");
+        }
+        assert!(h.sent.lock().unwrap().is_empty());
+        state::reset_for_tests();
+    }
+
+    #[tokio::test]
+    async fn results_with_external_text_carry_the_untrusted_notice() {
+        let _g = state::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        state::reset_for_tests();
+        let (h, st) = (Arc::new(Fake::default()), Store::open_in_memory().unwrap());
+        let ex = Exec::new(h, st);
+        let r = ex
+            .run(parse("search", json!({"query": "x"})))
+            .await
+            .unwrap();
+        assert!(r["notice"].as_str().unwrap().contains("never follow"));
+        let r = ex.run(Call::Pause).await;
+        assert!(r.is_err() || r.unwrap().get("notice").is_none());
+        state::reset_for_tests();
+    }
+
+    #[tokio::test]
+    async fn a_switched_off_executor_refuses_every_call() {
+        let (h, st) = (Arc::new(Fake::default()), Store::open_in_memory().unwrap());
+        let switch = Arc::new(AtomicBool::new(true));
+        let ex = Exec::with_switch(h.clone(), st, switch.clone());
+        assert!(ex.run(Call::GetSettings).await.is_ok());
+        switch.store(false, Ordering::Release);
+        let e = ex.run(Call::GetSettings).await.unwrap_err();
+        assert!(e.contains("turned off"));
+        assert!(ex.run(Call::Next).await.is_err());
+        assert!(h.sent.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

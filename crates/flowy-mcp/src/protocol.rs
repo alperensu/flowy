@@ -69,7 +69,11 @@ impl<B: ToolBackend> Server<B> {
         let id = obj.get("id").cloned();
         let Some(method) = obj.get("method").and_then(Value::as_str) else {
             // Yanıt iletileri (sunucu istek yollamaz) ya da yöntemsiz nesne.
-            return id.map(|id| error_line(id, INVALID_REQUEST, "invalid request"));
+            return Some(error_line(
+                id.unwrap_or(Value::Null),
+                INVALID_REQUEST,
+                "invalid request",
+            ));
         };
         let Some(id) = id else {
             return None; // bildirim: notifications/initialized, notifications/cancelled...
@@ -184,6 +188,19 @@ mod tests {
         assert_eq!(t["annotations"]["destructiveHint"], false);
         let t = tools.iter().find(|t| t["name"] == "now_playing").unwrap();
         assert_eq!(t["annotations"]["readOnlyHint"], true);
+    }
+
+    #[test]
+    fn missing_method_is_invalid_request_even_without_id() {
+        let mut s = Server::new(Fake(vec![]));
+        for line in [
+            r#"{"jsonrpc":"2.0"}"#,
+            r#"{"jsonrpc":"2.0","method":5}"#,
+            r#"{"jsonrpc":"2.0","id":4}"#,
+        ] {
+            let r = run(&mut s, line);
+            assert_eq!(r["error"]["code"], -32600, "{line}");
+        }
     }
 
     #[test]

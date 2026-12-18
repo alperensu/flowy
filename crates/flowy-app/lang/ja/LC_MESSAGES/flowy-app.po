@@ -3788,6 +3788,10 @@ msgid "Yapay zekâ bağlantısı başlatılamadı"
 msgstr "AIエージェント接続を開始できませんでした"
 
 #: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı durdu"
+msgstr "AIエージェント接続が停止しました"
+
+#: crates/flowy-app/src/mcp/mod.rs
 msgid "Yapılandırma kopyalandı"
 msgstr "設定をコピーしました"
 

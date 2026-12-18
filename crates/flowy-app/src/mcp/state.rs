@@ -45,16 +45,19 @@ pub fn observe(ev: &CoreEvent) {
                 remember(t);
             }
             let mut s = lock(&SNAPSHOT);
-            if np.track.is_none() {
+            let old = s.now.as_ref().and_then(|n| n.track.as_ref()).map(|t| &t.id);
+            let new = np.track.as_ref().map(|t| &t.id);
+            if old != new {
+                // Yeni şarkı: eski konum/süre yeni şarkıya sızmasın.
                 s.position_ms = 0;
-                s.duration_ms = None;
+                s.duration_ms = np.track.as_ref().and_then(|t| t.duration_ms);
             }
             s.now = Some(np.clone());
         }
         CoreEvent::Position { ms, duration_ms } => {
             let mut s = lock(&SNAPSHOT);
             s.position_ms = *ms;
-            s.duration_ms = *duration_ms;
+            s.duration_ms = duration_ms.or(s.duration_ms);
         }
         CoreEvent::QueueChanged { tracks, manual, .. } => {
             let mut s = lock(&SNAPSHOT);
@@ -112,6 +115,41 @@ mod tests {
             explicit: false,
             view_count: None,
         }
+    }
+
+    #[test]
+    fn new_track_resets_position_and_duration() {
+        let _g = lock(&TEST_LOCK);
+        reset_for_tests();
+        let np = |id: &str| NowPlaying {
+            track: Some(track(id)),
+            state: flowy_audio::PlaybackState::Playing,
+            repeat: flowy_core::RepeatMode::Off,
+            shuffle: false,
+            volume: 0.5,
+            liked: false,
+            private_session: false,
+            source: None,
+            recommended: false,
+            smart: false,
+            smart_status: flowy_core::SmartStatus::default(),
+        };
+        observe(&CoreEvent::NowPlaying(np("aaaaaaaaaaa")));
+        observe(&CoreEvent::Position {
+            ms: 5000,
+            duration_ms: Some(9000),
+        });
+        observe(&CoreEvent::NowPlaying(np("aaaaaaaaaaa")));
+        assert_eq!(snapshot().position_ms, 5000, "aynı şarkıda konum korunur");
+        observe(&CoreEvent::NowPlaying(np("bbbbbbbbbbb")));
+        let s = snapshot();
+        assert_eq!((s.position_ms, s.duration_ms), (0, Some(1000)));
+        observe(&CoreEvent::Position {
+            ms: 10,
+            duration_ms: None,
+        });
+        assert_eq!(snapshot().duration_ms, Some(1000), "bilinmeyen süre silmez");
+        reset_for_tests();
     }
 
     #[test]

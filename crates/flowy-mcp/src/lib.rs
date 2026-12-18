@@ -13,4 +13,6 @@ pub mod limits;
 pub mod protocol;
 pub mod settings;
 pub mod tools;
+#[cfg(windows)]
+pub mod winpipe;
 pub mod wire;

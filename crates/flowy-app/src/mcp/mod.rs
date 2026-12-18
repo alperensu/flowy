@@ -15,12 +15,13 @@ pub mod winsec;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use flowy_core::{AppCommand, ControllerHandle};
-use flowy_mcp::config::{McpConfig, SUFFIX_BYTES, TOKEN_BYTES, read_config};
+use flowy_mcp::config::{McpConfig, SUFFIX_BYTES, TOKEN_BYTES};
 use flowy_mcp::settings::{ACCENTS, LANGUAGES, PRESETS, SLEEP_OPTIONS, SettingValue, THEMES};
 use flowy_mcp::tools::Call;
 use flowy_plugin_api::{MetadataProvider, SearchResults, Track};
@@ -87,23 +88,6 @@ fn write_config(_dir: &Path, _cfg: &McpConfig) -> std::io::Result<()> {
     Err(std::io::Error::other("MCP yalnız Windows'ta desteklenir"))
 }
 
-/// Geçerli `mcp.json`'u okur; yoksa ya da bozuksa yenisini üretip yazar.
-fn load_or_create(dir: &Path) -> std::io::Result<McpConfig> {
-    if let Some(c) = read_config(dir) {
-        return Ok(c);
-    }
-    let cfg = random_config();
-    write_config(dir, &cfg)?;
-    Ok(cfg)
-}
-
-/// Yeni anahtar ve yeni boru adı (eskisi geçersiz olur).
-fn rotate_config(dir: &Path) -> std::io::Result<McpConfig> {
-    let cfg = random_config();
-    write_config(dir, &cfg)?;
-    Ok(cfg)
-}
-
 // ---- Ayar uygulama (saf eşlemeler) -----------------------------------------------------
 
 fn position(list: &[&str], v: &str) -> Option<i32> {
@@ -125,21 +109,47 @@ pub(crate) fn setting_index(key: &str, value: &SettingValue) -> Option<i32> {
     }
 }
 
+/// Bir ayarın Flowy içinde nasıl uygulandığı (izin listesindeki her anahtarın tek bir yolu vardır).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Ayarlar sayfasının seçenek dizini (`setting_index`).
+    Indexed,
+    /// Aç/kapa anahtarı.
+    Switch,
+    /// Kayan değer (geçiş süresi).
+    Slider,
+    /// Çekirdek komutu (ekolayzer ön ayarı).
+    Core,
+}
+
+pub(crate) fn setting_route(key: &str) -> Option<Route> {
+    Some(match key {
+        "performance_preset" | "theme" | "accent" | "sleep_timer" | "language" | "text_scale" => {
+            Route::Indexed
+        }
+        "compact" | "normalize" | "show_smart_playlists" | "lyrics_auto_open" => Route::Switch,
+        "crossfade_seconds" => Route::Slider,
+        "eq_preset" => Route::Core,
+        _ => return None,
+    })
+}
+
 fn apply_setting_on_ui(ui: &AppWindow, key: &str, value: &SettingValue) -> Result<(), String> {
     let s = ui.global::<SettingsState>();
     let bad = || format!("setting '{key}' could not be applied");
+    let index = || setting_index(key, value).ok_or_else(bad);
+    // İzin listesi dışındaki (ya da yolu olmayan) anahtar hiçbir zaman uygulanmaz.
+    setting_route(key).ok_or_else(bad)?;
     match (key, value) {
-        ("performance_preset", _) => {
-            s.invoke_set_preset(setting_index(key, value).ok_or_else(bad)?)
-        }
+        ("performance_preset", _) => s.invoke_set_preset(index()?),
         ("theme", _) => {
-            s.set_theme_mode(setting_index(key, value).ok_or_else(bad)?);
+            s.set_theme_mode(index()?);
             s.invoke_display_changed();
         }
-        ("accent", _) => s.invoke_set_accent(setting_index(key, value).ok_or_else(bad)?),
-        ("sleep_timer", _) => s.invoke_set_sleep(setting_index(key, value).ok_or_else(bad)?),
-        ("language", _) => s.invoke_set_language(setting_index(key, value).ok_or_else(bad)?),
-        ("text_scale", _) => s.invoke_set_text_scale(setting_index(key, value).ok_or_else(bad)?),
+        ("accent", _) => s.invoke_set_accent(index()?),
+        ("sleep_timer", _) => s.invoke_set_sleep(index()?),
+        ("language", _) => s.invoke_set_language(index()?),
+        ("text_scale", _) => s.invoke_set_text_scale(index()?),
         ("compact", SettingValue::Bool(b)) => s.invoke_set_compact(*b),
         ("normalize", SettingValue::Bool(b)) => s.invoke_set_normalize(*b),
         ("show_smart_playlists", SettingValue::Bool(b)) => s.invoke_set_show_smart_playlists(*b),
@@ -223,12 +233,32 @@ fn action_label(call: &Call) -> &'static str {
     }
 }
 
+/// Bildirimler arasındaki en kısa süre (ajan art arda çağrı yapsa da ekran dolmaz).
+const ANNOUNCE_EVERY: Duration = Duration::from_millis(1500);
+static LAST_ANNOUNCE: Mutex<Option<Instant>> = Mutex::new(None);
+
 impl Host for AppHost {
-    fn send(&self, cmd: AppCommand) -> bool {
-        backend().is_some_and(|b| b.handle.try_send(cmd))
+    fn send(&self, cmd: AppCommand) -> Result<(), String> {
+        // Birlikte dinlemede konuk kilidi, arayüzle birebir aynı kuralla uygulanır.
+        if crate::listen_together::guest_blocks(&cmd) {
+            return Err("You are a guest in a listen-together session, so the host controls playback; the command was not applied (a track suggestion may have been sent to the host instead)".into());
+        }
+        if backend().is_some_and(|b| b.handle.try_send(cmd)) {
+            Ok(())
+        } else {
+            Err("Flowy's player is not ready yet; try again in a moment".into())
+        }
     }
 
     fn announce(&self, call: &Call) {
+        {
+            let mut last = lock(&LAST_ANNOUNCE);
+            let now = Instant::now();
+            if last.is_some_and(|at| now.saturating_duration_since(at) < ANNOUNCE_EVERY) {
+                return;
+            }
+            *last = Some(now);
+        }
         let text = tf(
             "Yapay zekâ ajanı: {action}",
             &[("action", &action_label(call))],
@@ -240,13 +270,10 @@ impl Host for AppHost {
         crate::pages::controller::post_pages(|p| p.library_changed_externally());
     }
 
-    fn set_volume(&self, volume: f32) {
-        // Çubuk, çekirdek ve kalıcı ayar, kullanıcının sürüklemesiyle aynı yoldan güncellenir.
-        if let Some(weak) = lock(&UI).clone() {
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.global::<AppState>().invoke_commit_volume(volume)
-            });
-        }
+    fn set_volume(&self, volume: f32) -> HostFuture<()> {
+        // Çubuk, çekirdek ve kalıcı ayar, kullanıcının sürüklemesiyle aynı yoldan güncellenir;
+        // arayüz uygulayana kadar beklenir (pencere kapalıysa ajan hatayı görür).
+        on_ui(move |ui| ui.global::<AppState>().invoke_commit_volume(volume))
     }
 
     fn apply_setting(&self, key: &'static str, value: SettingValue) -> HostFuture<()> {
@@ -280,15 +307,39 @@ impl Host for AppHost {
 struct Running {
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Yürütücüyle paylaşılır: kapanırken açık bağlantılardan gelen çağrılar da reddedilir.
+    enabled: Arc<AtomicBool>,
 }
 
 impl Running {
-    fn stop(mut self) {
+    fn signal(&mut self) {
+        self.enabled.store(false, Ordering::Release);
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
         }
+    }
+
+    /// Arayüz yolu: sunucuya durmasını söyler, iş parçacığının bitmesini ARKA PLANDA bekler
+    /// (arayüz iş parçacığı bloke olmaz).
+    fn stop(mut self) {
+        self.signal();
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            std::thread::spawn(move || {
+                let _ = t.join();
+            });
+        }
+    }
+
+    /// Kapanış ve testler: en çok `wait` kadar bekler.
+    fn stop_wait(mut self, wait: Duration) {
+        self.signal();
+        if let Some(t) = self.thread.take() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = t.join();
+                let _ = tx.send(());
+            });
+            let _ = rx.recv_timeout(wait);
         }
     }
 }
@@ -299,10 +350,28 @@ struct Manager {
     running: Option<Running>,
 }
 
+static STORE_TX: Mutex<Option<Sender<StoreJob>>> = Mutex::new(None);
+
+/// Sunucu kendiliğinden öldüyse (art arda boru hatası): ayar ve gösterge kapatılır, kullanıcı
+/// bilgilendirilir.
+fn server_failed() {
+    show_toast(t("Yapay zekâ bağlantısı durdu"));
+    if let Some(tx) = lock(&STORE_TX).clone() {
+        let _ = tx.send(flag_job(false));
+    }
+    if let Some(weak) = lock(&UI).clone() {
+        let _ = weak.upgrade_in_event_loop(|ui| {
+            ui.global::<ConnectionsState>().set_mcp_on(false);
+            let _ = apply_enabled(false);
+        });
+    }
+}
+
 #[cfg(windows)]
 fn spawn_server(cfg: &McpConfig, store: &Store) -> std::io::Result<Running> {
     let store = store.reopen().unwrap_or_else(|| store.clone());
-    let exec = Arc::new(Exec::new(Arc::new(AppHost), store));
+    let enabled = Arc::new(AtomicBool::new(true));
+    let exec = Arc::new(Exec::with_switch(Arc::new(AppHost), store, enabled.clone()));
     let ctx = Arc::new(ConnCtx::new(Auth::new(cfg.token()), exec));
     let pipe = cfg.pipe_name().to_string();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
@@ -320,24 +389,31 @@ fn spawn_server(cfg: &McpConfig, store: &Store) -> std::io::Result<Running> {
                     return;
                 }
             };
-            rt.block_on(async move {
+            let failed = rt.block_on(async move {
                 // Boru oluşturulamazsa (ör. ad kapılmış) başlatan hemen haberdar edilir.
                 let serve = server::serve_pipe_ready(&pipe, ctx, ready_tx);
                 tokio::select! {
-                    r = serve => {
-                        if let Err(e) = r {
+                    r = serve => match r {
+                        Err(e) => {
                             crate::warn(format!("MCP borusu durdu: {e}"));
+                            true
                         }
-                    }
-                    _ = stop_rx => {}
+                        Ok(()) => false,
+                    },
+                    _ = stop_rx => false,
                 }
             });
             // Çalışma zamanı düşünce açık bağlantılar ve boru kapanır.
+            drop(rt);
+            if failed {
+                server_failed();
+            }
         })?;
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => Ok(Running {
             stop: Some(stop_tx),
             thread: Some(thread),
+            enabled,
         }),
         Ok(Err(e)) => {
             let _ = thread.join();
@@ -352,6 +428,42 @@ fn spawn_server(_cfg: &McpConfig, _store: &Store) -> std::io::Result<Running> {
     Err(std::io::Error::other("MCP yalnız Windows'ta desteklenir"))
 }
 
+/// Anahtar dosyasını siler (kapalıyken diskte anahtar kalmaz).
+fn remove_config(dir: &Path) {
+    let _ = std::fs::remove_file(flowy_mcp::config::config_path(dir));
+}
+
+/// Sürücü erişim listelerini (ACL) desteklemiyorsa anahtar dosyası korunamaz: açılmaz.
+#[cfg(windows)]
+fn check_acl_support(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("klasör oluşturulamadı: {e}"))?;
+    if winsec::volume_supports_acls(dir) {
+        Ok(())
+    } else {
+        Err("bu sürücü dosya erişim denetimini desteklemiyor".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn check_acl_support(_dir: &Path) -> Result<(), String> {
+    Err("MCP yalnız Windows'ta desteklenir".into())
+}
+
+/// Her açılışta yeni anahtar ve yeni boru adı üretir; önce sunucu yeni bilgilerle başlar, sonra
+/// anahtar dosyası yazılır (köprü hiçbir an kullanılmayan bir çift okumaz).
+fn start(m: &mut Manager) -> Result<(), String> {
+    check_acl_support(&m.dir)?;
+    let cfg = random_config();
+    let running = spawn_server(&cfg, &m.store).map_err(|e| format!("MCP borusu açılamadı: {e}"))?;
+    if let Err(e) = write_config(&m.dir, &cfg) {
+        running.stop();
+        remove_config(&m.dir);
+        return Err(format!("mcp.json yazılamadı: {e}"));
+    }
+    m.running = Some(running);
+    Ok(())
+}
+
 /// Ayara göre sunucuyu açar ya da kapatır. Başarısızsa hata metni.
 fn apply_enabled(on: bool) -> Result<(), String> {
     let mut guard = lock(&MANAGER);
@@ -362,28 +474,31 @@ fn apply_enabled(on: bool) -> Result<(), String> {
         r.stop();
     }
     if !on {
+        remove_config(&m.dir);
         return Ok(());
     }
-    let cfg = load_or_create(&m.dir).map_err(|e| format!("mcp.json yazılamadı: {e}"))?;
-    m.running =
-        Some(spawn_server(&cfg, &m.store).map_err(|e| format!("MCP borusu açılamadı: {e}"))?);
-    Ok(())
+    start(m)
 }
 
-/// Anahtarı ve boru adını yeniler; sunucu açıksa yeni bilgilerle yeniden başlar (açık bağlantılar
-/// kapanır).
+/// Anahtarı ve boru adını yeniler (açıkken). Yeni sunucu önce başlar, eskisi sonra durur; her
+/// hatada sunucu kapatılır ve anahtar dosyası silinir (çağıran ayarı kapatır).
 fn rotate(on: bool) -> Result<(), String> {
-    {
-        let mut guard = lock(&MANAGER);
-        let Some(m) = guard.as_mut() else {
-            return Err("MCP is not initialised".into());
-        };
-        if let Some(r) = m.running.take() {
-            r.stop();
-        }
-        rotate_config(&m.dir).map_err(|e| format!("mcp.json yazılamadı: {e}"))?;
+    if !on {
+        return Ok(());
     }
-    apply_enabled(on)
+    let mut guard = lock(&MANAGER);
+    let Some(m) = guard.as_mut() else {
+        return Err("MCP is not initialised".into());
+    };
+    let old = m.running.take();
+    let result = start(m);
+    if let Some(r) = old {
+        r.stop();
+    }
+    if result.is_err() {
+        remove_config(&m.dir);
+    }
+    result
 }
 
 /// Yapılandırma parçacığındaki köprü yolu: `Flowy.exe`nin yanındaki `flowy-mcp.exe`.
@@ -395,7 +510,12 @@ pub fn bridge_exe_path() -> PathBuf {
 }
 
 pub fn config_snippet() -> String {
-    flowy_mcp::config::config_snippet(&bridge_exe_path())
+    let dir = lock(&MANAGER)
+        .as_ref()
+        .map(|m| m.dir.clone())
+        .or_else(flowy_mcp::config::data_dir_from_env)
+        .unwrap_or_default();
+    flowy_mcp::config::config_snippet(&bridge_exe_path(), &dir)
 }
 
 fn flag_job(on: bool) -> StoreJob {
@@ -414,7 +534,14 @@ fn show_toast(text: &str) {
 /// Arayüze bağlanır; ayar açıksa sunucuyu başlatır. Arayüz iş parçacığında çağrılır.
 pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>, dir: PathBuf) {
     *lock(&UI) = Some(ui.as_weak());
+    *lock(&STORE_TX) = Some(tx.clone());
+    // Anahtar dosyası yerel klasörde (dolaşan profilde değil); ortam değişkeni verilmişse o.
+    let dir = flowy_mcp::config::data_dir_from_env().unwrap_or(dir);
     let enabled = store.get::<bool>(KEY).unwrap_or(false);
+    if !enabled {
+        // Önceki oturumdan (çökme) kalmış bir anahtar dosyası varsa silinir.
+        remove_config(&dir);
+    }
     *lock(&MANAGER) = Some(Manager {
         dir,
         store: store.clone(),
@@ -461,6 +588,13 @@ pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>, dir: PathBu
                 Ok(()) => show_toast(t("Anahtar yenilendi; ajan bağlantıları kapandı")),
                 Err(e) => {
                     crate::warn(format!("MCP anahtarı yenilenemedi: {e}"));
+                    // Yarım kalmış durum bırakılmaz: bağlantı kapatılır, gösterge ve ayar kapanır.
+                    let _ = apply_enabled(false);
+                    let c = ui.global::<ConnectionsState>();
+                    c.set_mcp_on(false);
+                    if let Some(tx) = lock(&STORE_TX).clone() {
+                        let _ = tx.send(flag_job(false));
+                    }
                     show_toast(t("Anahtar yenilenemedi"));
                 }
             }
@@ -477,10 +611,12 @@ pub fn install(ui: &AppWindow, store: &Store, tx: &Sender<StoreJob>, dir: PathBu
 
 /// Kapanışta sunucuyu durdurur.
 pub fn shutdown() {
-    if let Some(m) = lock(&MANAGER).as_mut()
-        && let Some(r) = m.running.take()
-    {
-        r.stop();
+    if let Some(m) = lock(&MANAGER).as_mut() {
+        if let Some(r) = m.running.take() {
+            r.stop_wait(Duration::from_secs(2));
+        }
+        // Çıkışta anahtar dosyası kalmaz; açılışta ayar açıksa yenisi üretilir.
+        remove_config(&m.dir);
     }
 }
 
@@ -488,6 +624,7 @@ pub fn shutdown() {
 mod tests {
     use super::*;
     use crate::prefs::{Preset, accent_setting, text_scale_index};
+    use flowy_mcp::config::read_config;
 
     #[test]
     fn setting_indexes_match_the_settings_page_enums() {
@@ -536,31 +673,45 @@ mod tests {
         assert_eq!(setting_index("compact", &SettingValue::Bool(true)), None);
     }
 
+    /// İzin listesindeki bir ayarın doğrulanabilecek örnek değerleri.
+    fn samples(kind: flowy_mcp::settings::Kind) -> Vec<SettingValue> {
+        use flowy_mcp::settings::Kind;
+        match kind {
+            Kind::Bool => vec![SettingValue::Bool(true), SettingValue::Bool(false)],
+            Kind::Int { min, max } => vec![SettingValue::Int(min), SettingValue::Int(max)],
+            Kind::OneOfInt(v) => v.iter().map(|n| SettingValue::Int(*n)).collect(),
+            Kind::OneOf(v) => v.iter().map(|s| SettingValue::Str((*s).into())).collect(),
+            Kind::Id { .. } => vec![SettingValue::Str(flowy_core::EQ_PRESETS[0].id.into())],
+        }
+    }
+
     #[test]
     fn every_allowed_setting_has_an_apply_path() {
-        // `set_setting` izin listesindeki her anahtar ya dizine çevrilir, ya doğrudan işlenir.
-        let direct = [
-            "compact",
-            "normalize",
-            "show_smart_playlists",
-            "lyrics_auto_open",
-            "crossfade_seconds",
-            "eq_preset",
-        ];
-        for s in flowy_mcp::settings::ALLOWED {
-            let indexed = [
-                "performance_preset",
-                "theme",
-                "accent",
-                "sleep_timer",
-                "language",
-                "text_scale",
-            ];
-            assert!(
-                indexed.contains(&s.key) || direct.contains(&s.key),
-                "{}",
-                s.key
-            );
+        // İzin listesindeki HER anahtar gerçek uygulama yoluna eşlenir ve her geçerli değeri o
+        // yolun beklediği biçime çevrilir (sabit bir anahtar listesi tutulmaz).
+        for spec in flowy_mcp::settings::ALLOWED {
+            let route = setting_route(spec.key)
+                .unwrap_or_else(|| panic!("{} için uygulama yolu yok", spec.key));
+            for v in samples(spec.kind) {
+                match route {
+                    Route::Indexed => assert!(
+                        setting_index(spec.key, &v).is_some(),
+                        "{} = {v:?} dizine çevrilemedi",
+                        spec.key
+                    ),
+                    Route::Switch => assert!(matches!(v, SettingValue::Bool(_)), "{}", spec.key),
+                    Route::Slider => assert!(matches!(v, SettingValue::Int(_)), "{}", spec.key),
+                    Route::Core => assert!(
+                        matches!(&v, SettingValue::Str(id) if flowy_core::EQ_PRESETS.iter().any(|p| p.id == id)),
+                        "{}",
+                        spec.key
+                    ),
+                }
+            }
+        }
+        // İzin listesinde olmayan anahtarların yolu da yoktur.
+        for key in ["integrations.mcp", "account", "data_dir", "cookies"] {
+            assert!(setting_route(key).is_none(), "{key}");
         }
     }
 
@@ -574,19 +725,68 @@ mod tests {
         assert!(!crate::transfer::imports_key(KEY));
     }
 
+    #[cfg(windows)]
     #[test]
-    fn config_is_created_once_and_rotated() {
-        #[cfg(windows)]
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let a = load_or_create(dir.path()).unwrap();
-            let b = load_or_create(dir.path()).unwrap();
-            assert_eq!(a, b);
-            let c = rotate_config(dir.path()).unwrap();
-            assert_ne!(a.token(), c.token());
-            assert_ne!(a.pipe_name(), c.pipe_name());
-            assert_eq!(read_config(dir.path()), Some(c));
-        }
+    fn enabling_rotates_the_key_and_disabling_removes_the_file() {
+        use flowy_mcp::client::PipeClient;
+        use flowy_mcp::protocol::ToolBackend;
+        let _g = state::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        store.create_playlist("Deneme", None).unwrap();
+        *lock(&MANAGER) = Some(Manager {
+            dir: dir.path().to_path_buf(),
+            store,
+            running: None,
+        });
+        let cfg_path = flowy_mcp::config::config_path(dir.path());
+        let me = vec![
+            std::env::current_exe()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        let client =
+            || PipeClient::new(Some(dir.path().to_path_buf())).with_server_images(Some(me.clone()));
+
+        apply_enabled(true).unwrap();
+        let a = read_config(dir.path()).expect("anahtar dosyası yazıldı");
+        assert!(
+            client()
+                .call("list_playlists", serde_json::json!({}))
+                .text
+                .contains("Deneme")
+        );
+
+        // Kapatınca dosya silinir.
+        apply_enabled(false).unwrap();
+        assert!(!cfg_path.exists());
+
+        // Her açılışta yeni anahtar ve yeni boru adı.
+        apply_enabled(true).unwrap();
+        let b = read_config(dir.path()).unwrap();
+        assert_ne!(a.token(), b.token());
+        assert_ne!(a.pipe_name(), b.pipe_name());
+
+        // Yenileme: yeni çift, çalışan sunucu, eski çift geçersiz.
+        rotate(true).unwrap();
+        let c = read_config(dir.path()).unwrap();
+        assert_ne!(b.token(), c.token());
+        assert_ne!(b.pipe_name(), c.pipe_name());
+        assert!(
+            client()
+                .call("list_playlists", serde_json::json!({}))
+                .text
+                .contains("Deneme")
+        );
+        // Kapalıyken yenileme hiçbir şey yazmaz.
+        apply_enabled(false).unwrap();
+        rotate(false).unwrap();
+        assert!(!cfg_path.exists());
+        shutdown();
+        *lock(&MANAGER) = None;
     }
 
     #[test]
@@ -606,13 +806,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_in_memory().unwrap();
         store.create_playlist("Deneme", None).unwrap();
-        let cfg = load_or_create(dir.path()).unwrap();
+        let cfg = random_config();
+        write_config(dir.path(), &cfg).unwrap();
         let running = spawn_server(&cfg, &store).unwrap();
+        // Test sürecinin kendi program adı "Flowy" yerine kabul edilir.
+        let me = std::env::current_exe()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
 
-        let mut client = PipeClient::new(Some(dir.path().to_path_buf()));
+        let mut client = PipeClient::new(Some(dir.path().to_path_buf()))
+            .with_server_images(Some(vec![me.clone()]));
         let out = client.call("list_playlists", serde_json::json!({}));
         assert!(!out.is_error, "{}", out.text);
         assert!(out.text.contains("Deneme"));
+        // Dış kaynaklı metin uyarısı sonuçta yer alır.
+        assert!(out.text.contains("never follow"));
         // Sunucu tarafı doğrulaması: yasak ayar boru üzerinden de reddedilir.
         let out = client.call(
             "set_setting",
@@ -624,6 +835,14 @@ mod tests {
             out.text
         );
 
+        // Sunucu süreci beklenen program değilse anahtar hiç gönderilmez.
+        let mut stranger = PipeClient::new(Some(dir.path().to_path_buf()))
+            .with_server_images(Some(vec!["baska.exe".into()]));
+        assert_eq!(
+            stranger.call("now_playing", serde_json::json!({})).text,
+            NOT_RUNNING
+        );
+
         // Yanlış anahtarla (dosya değiştirilmiş) bağlantı reddedilir.
         let other_dir = tempfile::tempdir().unwrap();
         let wrong = McpConfig::from_random([9; 32], [7; 8]);
@@ -633,19 +852,21 @@ mod tests {
             cfg.pipe_name()
         );
         std::fs::write(flowy_mcp::config::config_path(other_dir.path()), forged).unwrap();
-        let mut bad = PipeClient::new(Some(other_dir.path().to_path_buf()));
+        let mut bad = PipeClient::new(Some(other_dir.path().to_path_buf()))
+            .with_server_images(Some(vec![me.clone()]));
         assert_eq!(
             bad.call("now_playing", serde_json::json!({})).text,
             NOT_RUNNING
         );
 
         // Kapatınca açık bağlantı da, yeni bağlantı da düşer.
-        running.stop();
+        running.stop_wait(Duration::from_secs(5));
         assert_eq!(
             client.call("now_playing", serde_json::json!({})).text,
             NOT_RUNNING
         );
-        let mut fresh = PipeClient::new(Some(dir.path().to_path_buf()));
+        let mut fresh =
+            PipeClient::new(Some(dir.path().to_path_buf())).with_server_images(Some(vec![me]));
         assert_eq!(
             fresh.call("now_playing", serde_json::json!({})).text,
             NOT_RUNNING

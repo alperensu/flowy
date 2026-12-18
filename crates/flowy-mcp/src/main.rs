@@ -29,6 +29,8 @@ fn run<R: BufRead, W: Write>(mut input: R, mut out: W) -> io::Result<()> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    flowy_mcp::winpipe::restrict_dll_search();
     let stdin = io::stdin();
     let stdout = io::stdout();
     if let Err(e) = run(stdin.lock(), stdout.lock()) {

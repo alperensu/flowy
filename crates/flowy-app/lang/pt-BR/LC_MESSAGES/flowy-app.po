@@ -3798,6 +3798,10 @@ msgid "Yapay zekâ bağlantısı başlatılamadı"
 msgstr "Não foi possível iniciar a conexão de agentes de IA"
 
 #: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı durdu"
+msgstr "A conexão de agentes de IA parou"
+
+#: crates/flowy-app/src/mcp/mod.rs
 msgid "Yapılandırma kopyalandı"
 msgstr "Configuração copiada"
 

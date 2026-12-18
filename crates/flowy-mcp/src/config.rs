@@ -11,8 +11,8 @@ const PIPE_PREFIX: &str = "flowy-mcp-";
 pub const TOKEN_BYTES: usize = 32;
 pub const SUFFIX_BYTES: usize = 8;
 
-/// Flowy'nin veri klasörü: `FLOWY_DATA_DIR` verilmişse o, yoksa `%APPDATA%\Flowy`
-/// (`flowy_app::data_dirs` ile aynı kural).
+/// `mcp.json`'un klasörü: `FLOWY_DATA_DIR` verilmişse o, yoksa `%LOCALAPPDATA%\Flowy`. Yerel
+/// klasör seçilir: anahtar dolaşan profille başka bilgisayarlara eşitlenmesin.
 pub fn data_dir(override_dir: Option<PathBuf>, appdata: Option<PathBuf>) -> Option<PathBuf> {
     match override_dir.filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => Some(d),
@@ -26,7 +26,7 @@ pub fn data_dir(override_dir: Option<PathBuf>, appdata: Option<PathBuf>) -> Opti
 pub fn data_dir_from_env() -> Option<PathBuf> {
     data_dir(
         std::env::var_os("FLOWY_DATA_DIR").map(PathBuf::from),
-        std::env::var_os("APPDATA").map(PathBuf::from),
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
     )
 }
 
@@ -111,9 +111,13 @@ pub fn read_config(dir: &Path) -> Option<McpConfig> {
 
 /// Köprünün Claude Desktop/Cursor yapılandırma parçacığı. Anahtar içermez; yol `serde_json`
 /// ile kaçışlanır (ters eğik çizgiler).
-pub fn config_snippet(exe: &Path) -> String {
+pub fn config_snippet(exe: &Path, dir: &Path) -> String {
+    // Köprü, anahtar dosyasını ortamdan değil mutlak yoldan bulur (çalışma klasörüne güvenmez).
     let v = serde_json::json!({
-        "mcpServers": { "flowy": { "command": exe.to_string_lossy() } }
+        "mcpServers": { "flowy": {
+            "command": exe.to_string_lossy(),
+            "env": { "FLOWY_DATA_DIR": dir.to_string_lossy() },
+        } }
     });
     serde_json::to_string_pretty(&v).unwrap_or_default()
 }
@@ -176,11 +180,18 @@ mod tests {
 
     #[test]
     fn snippet_escapes_the_path_and_has_no_token() {
-        let s = config_snippet(Path::new(r"C:\Program Files\Flowy\flowy-mcp.exe"));
+        let s = config_snippet(
+            Path::new(r"C:\Program Files\Flowy\flowy-mcp.exe"),
+            Path::new(r"C:\Users\a\AppData\Local\Flowy"),
+        );
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!(
             v["mcpServers"]["flowy"]["command"],
             r"C:\Program Files\Flowy\flowy-mcp.exe"
+        );
+        assert_eq!(
+            v["mcpServers"]["flowy"]["env"]["FLOWY_DATA_DIR"],
+            r"C:\Users\a\AppData\Local\Flowy"
         );
         assert!(!s.contains("token"));
     }

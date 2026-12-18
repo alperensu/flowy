@@ -69,9 +69,42 @@ fn current_user_sid() -> io::Result<String> {
     }
 }
 
-/// Yalnız geçerli kullanıcıya tam erişim veren, kalıtımı kapalı (`P`) DACL.
+/// Yalnız geçerli kullanıcıya tam erişim veren, kalıtımı kapalı (`P`) DACL; ayrıca orta bütünlük
+/// etiketi (`ML ... ME`, yazma/okuma/çalıştırma yasak: daha düşük bütünlüklü süreçler erişemez).
 pub(crate) fn user_only_sddl(sid: &str) -> String {
-    format!("D:P(A;;GA;;;{sid})")
+    format!("D:P(A;;GA;;;{sid})S:(ML;;NWNRNX;;;ME)")
+}
+
+/// Klasörün bulunduğu sürücü kalıcı erişim listelerini (ACL) destekliyor mu? (FAT'ta hayır:
+/// orada anahtar dosyası korunamaz, bu yüzden açılmaz.)
+/// `FILE_PERSISTENT_ACLS` (`GetVolumeInformationW` bayrağı).
+const FILE_PERSISTENT_ACLS: u32 = 0x8;
+
+pub fn volume_supports_acls(dir: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    let name = wide(dir.as_os_str());
+    let mut root = [0u16; 261];
+    // SAFETY: tamponlar boyutlarıyla birlikte verilir; `name` NUL sonlu UTF-16.
+    unsafe {
+        if GetVolumePathNameW(name.as_ptr(), root.as_mut_ptr(), root.len() as u32) == 0 {
+            return false;
+        }
+        let mut flags = 0u32;
+        if GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        ) == 0
+        {
+            return false;
+        }
+        flags & FILE_PERSISTENT_ACLS != 0
+    }
 }
 
 pub struct UserOnlyAcl {
@@ -166,7 +199,7 @@ mod tests {
     #[test]
     fn sddl_grants_only_the_given_user_and_blocks_inheritance() {
         let s = user_only_sddl("S-1-5-21-1-2-3-1001");
-        assert_eq!(s, "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)");
+        assert_eq!(s, "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)S:(ML;;NWNRNX;;;ME)");
         for bad in ["WD", "BU", "AU", "NU", "IU", "BA", "SY", ";;;WD"] {
             assert!(!s.contains(&format!(";{bad})")), "{bad}");
         }
@@ -176,6 +209,13 @@ mod tests {
     fn current_user_sid_looks_like_a_sid() {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-"), "{sid}");
+    }
+
+    #[test]
+    fn temp_volume_supports_acls_and_nonsense_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(volume_supports_acls(dir.path()));
+        assert!(!volume_supports_acls(Path::new("")));
     }
 
     #[test]
