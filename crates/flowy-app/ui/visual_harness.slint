@@ -6,14 +6,15 @@ import { PlayerBar } from "shell/player_bar.slint";
 import { ImportDialog } from "pages/import.slint";
 import { ContextMenu, FeedbackDialog } from "components/overlays.slint";
 import { EmptyState } from "components/page_parts.slint";
-export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry } from "state.slint";
+import { NowPanel } from "shell/now_panel.slint";
+export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem } from "state.slint";
 export { ImportState } from "pages/import.slint";
 export { Settings }
 
 // Yalnız testler için (build.rs bunu ayrıca derler, ikiliye girmez): görsel paketin ekranları
 // (şarkı tablosu, sanatçı başlığı, kenar çubuğu, çalar çubuğu, aktarma, menü) başsız çizim için.
 // `scene`: 6 kenar çubuğu + açık bağlam menüsü. 0 liste sayfası, 1 sanatçı, 2 kenar çubuğu, 3 çalar çubuğu, 4 aktarma, 5 menü + boş durum.
-// 7 geri bildirim penceresi (uzun metin).
+// 7 geri bildirim penceresi (uzun metin). 8 şimdi çalan paneli (pencere genişliği = panel genişliği).
 export component VisualHarness inherits Window {
     in property <int> scene;
     in property <length> side-w: 232px;
@@ -55,4 +56,10 @@ export component VisualHarness inherits Window {
         ContextMenu { }
     }
     if root.scene == 7: FeedbackDialog { }
+    if root.scene == 8: NowPanel {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
 }
