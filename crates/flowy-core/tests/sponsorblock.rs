@@ -521,3 +521,20 @@ fn the_loop_state_is_cleared_when_the_queue_ends() {
     r.player.send(PlayerEvent::TrackEnded).unwrap();
     wait_loop(&r, None, None);
 }
+
+#[test]
+fn skipped_segments_never_count_as_listened_time() {
+    let store = Store::open_in_memory().unwrap();
+    let r = rig_with_store(FakeSegments::with("a", &[(2.0, 100.0)]), store.clone());
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    // Two seconds in, the rest is a non-music outro: the track is skipped over to "b".
+    r.at(2_500);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(store.listen_event_count().unwrap(), 0);
+}

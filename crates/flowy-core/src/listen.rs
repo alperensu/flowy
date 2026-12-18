@@ -112,11 +112,6 @@ impl ListenAccumulator {
         self.speed_milli = (f64::from(speed.clamp(0.5, 2.0)) * 1000.0).round() as u64;
     }
 
-    /// Media time the listener skipped over on purpose (counts as heard).
-    pub(crate) fn credit(&mut self, media_ms: u64) {
-        self.listened_ms = self.listened_ms.saturating_add(media_ms);
-    }
-
     /// Total listened time (media time) up to `now_ms`.
     pub(crate) fn total(&self, now_ms: u64) -> u64 {
         self.listened_ms
@@ -180,10 +175,9 @@ mod tests {
         // Back to 1x after 10 s wall (20 s media), then 10 s more.
         a.set_speed(1.0, 10_000);
         assert_eq!(a.total(20_000), 30_000);
-        a.credit(5_000);
-        assert_eq!(a.total(20_000), 35_000);
+        assert_eq!(a.total(20_000), 30_000);
         a.set_running(false, 20_000);
-        assert_eq!(a.total(99_000), 35_000);
+        assert_eq!(a.total(99_000), 30_000);
     }
 
     #[test]

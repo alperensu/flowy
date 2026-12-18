@@ -2602,13 +2602,6 @@ impl Controller {
         self.emit_audio_settings();
     }
 
-    /// Time the listener skipped over inside a track (SponsorBlock) still counts as heard.
-    fn credit_listen(&mut self, media_ms: u64) {
-        if let Some(s) = &mut self.listen {
-            s.acc.credit(media_ms);
-        }
-    }
-
     fn apply_loop(&mut self) {
         let range = self.ax.loop_ab.range();
         self.sink.send(PlayerCommand::SetLoop(range));
@@ -2616,8 +2609,8 @@ impl Controller {
             if self.sleep.is_end_of_track() {
                 self.toast("Döngü açıkken “parça sonunda durdur” çalışmaz");
             }
-        } else {
-            // Out of the loop: a segment around the current spot must not fire right away.
+        } else if self.ax.loop_ab.is_empty() {
+            // Loop cleared: a segment around the current spot must not fire right away.
             self.skipper.note_manual_seek(self.position_ms);
         }
         self.emit_audio_settings();
@@ -4104,7 +4097,6 @@ impl Controller {
         match self.skipper.on_position(ms, self.duration_ms) {
             Decision::Nothing => {}
             Decision::SeekTo(to) => {
-                self.credit_listen(to.saturating_sub(ms));
                 self.seek_engine(to);
                 self.toast("Müzik dışı bölüm atlandı");
             }
@@ -4113,10 +4105,16 @@ impl Controller {
             Decision::NextTrack if self.sleep.is_end_of_track() => {}
             Decision::NextTrack => {
                 self.toast("Müzik dışı bölüm atlandı");
-                // The rest of the track was a non-music outro: the track was heard to its end.
-                let rest = self.duration_ms.unwrap_or(0).saturating_sub(ms);
-                self.credit_listen(rest);
-                self.finish_listen(EndedReason::Completed);
+                // The rest was a non-music outro: the track counts as completed when at least
+                // half of the music before it (the position) was really heard.
+                let now = (self.clock)();
+                let heard = self.listen.as_ref().map_or(0, |l| l.acc.total(now));
+                let reason = if heard.saturating_mul(2) >= ms {
+                    EndedReason::Completed
+                } else {
+                    EndedReason::Skipped
+                };
+                self.finish_listen(reason);
                 self.skips = 0;
                 self.advance();
             }
