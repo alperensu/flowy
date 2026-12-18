@@ -2,10 +2,12 @@
 //!
 //! The UI talks to the core only through [`ControllerHandle`] and [`CoreEvent`].
 
+mod alternatives;
 mod chords;
 mod controller;
 mod downloads;
 mod listen;
+pub mod lyrics_cache;
 mod media;
 mod personalize;
 mod queue;
@@ -13,7 +15,11 @@ mod shuffle;
 mod sleep;
 mod smart;
 mod state;
+pub mod stream_info;
 
+pub use alternatives::{
+    Candidate, CandidateKind, MAX_CANDIDATES, OverrideAudio, rank_candidates, search_query,
+};
 pub use controller::{
     AUTO_RADIO_KEY, AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
     PROVIDER_PANIC_MESSAGE,

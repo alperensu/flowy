@@ -210,6 +210,13 @@ export global AppState {
     callback set-listen-together-shared(bool);
     callback leave-listen-together();
     in-out property <[bool]> queue-selected;
+    // Kuyruk süzgeci: satır satır gizli mi (`queue` ile aynı sırada; süzgeç boşken boş), süzgeç
+    // etkin mi ve kaç satır eşleşti. Süzgeç kuyruğu değiştirmez, yalnız satırları gizler.
+    in-out property <[bool]> queue-hidden;
+    in-out property <bool> queue-filter-active;
+    in-out property <int> queue-match-count;
+    callback queue-filter(string);
+    callback queue-save-list();
     in-out property <int> queue-selected-count;
 
     // Uyku zamanlayıcısı
@@ -310,6 +317,8 @@ export global Pages {
     callback row-like(string, int);
     // Satır sağ tık menüsü (liste, dizin, pencere x, y).
     callback row-menu(string, int, length, length);
+    // Çalan şarkının "..." menüsü (oynatıcı çubuğu): ayrıntılar, başka kayıt, listeye ekle…
+    callback now-menu(length, length);
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
     // Kart sağ tık menüsü.
@@ -398,6 +407,10 @@ export global LibraryState {
     in-out property <int> status: 0;
     in-out property <string> folder-name;
     in-out property <bool> in-folder;
+    // Açık klasör başka bir klasörün içinde (Geri üst klasöre döner) ve içine alt klasör
+    // eklenebilir (en çok 3 düzey).
+    in-out property <bool> folder-nested;
+    in-out property <bool> can-add-subfolder;
     in-out property <int> liked-count;
     callback set-filter(int);
     callback set-sort(int);
@@ -651,6 +664,9 @@ export global AudioState {
     // Frekans yanıtı eğrisi (SVG yol komutları, 400x80 kutu).
     in-out property <string> curve;
     in-out property <bool> skip-silence;
+    // Uyku zamanlayıcısı sönümleme süresi (sn, 10-30; `sleep.fade_secs`).
+    in-out property <int> sleep-fade-secs: 20;
+    callback set-sleep-fade-secs(int);
     callback set-eq-enabled(bool);
     callback select-preset(int);
     // (bant, dB, bırakıldı)
@@ -685,7 +701,8 @@ export global SettingsState {
     in property <bool> media-controls: true;
     in property <bool> media-controls-supported;
     in property <bool> auto-radio;
-    in property <bool> audio-prefetch: true;
+    // Ses ön getirme: 0 Kapalı, 1 Sıradaki, 2 Sıradaki iki şarkı (`cache.prefetch`).
+    in-out property <int> audio-prefetch-mode: 1;
     in-out property <int> audio-cache-index: 2;
     in property <string> audio-cache-used: "?";
     callback set-close-to-tray(bool);
@@ -693,7 +710,7 @@ export global SettingsState {
     callback set-startup(bool);
     callback set-media-controls(bool);
     callback set-auto-radio(bool);
-    callback set-audio-prefetch(bool);
+    callback set-audio-prefetch-mode(int);
     callback set-audio-cache-index(int);
     callback clear-audio-cache();
     in-out property <int> language;

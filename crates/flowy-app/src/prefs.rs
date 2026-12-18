@@ -546,8 +546,8 @@ pub const ENTRIES: &[SettingEntry] = &[
     e(
         "audio-prefetch",
         4,
-        "Sıradaki şarkıyı önceden getir",
-        "ses ön getirme prefetch",
+        "Sıradaki şarkıları önceden getir",
+        "ses ön getirme prefetch sıradaki iki next2",
     ),
     e("audio-cache-limit", 4, "Ses önbelleği boyutu", "disk sınır"),
     e(
@@ -639,6 +639,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "karıştır öneri akıllı shuffle spotify keşfet tavsiye",
     ),
     e("sleep", 2, "Uyku zamanlayıcısı", "zamanlayıcı dur uyku"),
+    e(
+        "sleep-fade",
+        2,
+        "Uyku zamanlayıcısı sönümleme süresi",
+        "uyku zamanlayıcı fade sönümleme kısma ses azalt",
+    ),
     e(
         "eq-enabled",
         3,

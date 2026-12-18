@@ -19,6 +19,7 @@ pub mod search;
 pub mod settings;
 pub mod share;
 pub mod sidebar_artists;
+pub mod track_details;
 
 use std::collections::HashSet;
 
@@ -539,10 +540,14 @@ pub enum MenuAction {
     Download,
     RemoveDownload,
     BlockTrack,
+    /// "Şarkı ayrıntıları": sağlayıcı, kimlik, akış ve önbellek bilgisi.
+    Details,
+    /// "Başka kayıt seç": aynı şarkının başka bir yüklemesini seç (hatırlanır).
+    OtherRecording,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 11] = [
+    pub const ALL: [MenuAction; 13] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -554,6 +559,8 @@ impl MenuAction {
         MenuAction::Download,
         MenuAction::RemoveDownload,
         MenuAction::BlockTrack,
+        MenuAction::Details,
+        MenuAction::OtherRecording,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -569,6 +576,8 @@ impl MenuAction {
 
 /// Menü eyleminin sonucu.
 #[derive(Debug, Clone)]
+// Komut tek seferlik üretilir ve hemen gönderilir; kutulamak 7 çağrı yerini gereksiz büyütür.
+#[allow(clippy::large_enum_variant)]
 pub enum MenuEffect {
     Command(AppCommand),
     Navigate(Page, String),
@@ -577,6 +586,8 @@ pub enum MenuEffect {
     /// Yerel listeden bu konumdaki şarkıyı çıkar.
     RemoveFromPlaylist,
     BlockTrack,
+    Details,
+    OtherRecording,
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -676,6 +687,20 @@ pub fn menu_entries(t: &Track, liked: bool, in_local_playlist: bool, dl: i32) ->
             "disc-album",
             2,
         ),
+        entry(
+            MenuAction::Details,
+            crate::i18n::t("Şarkı ayrıntıları"),
+            true,
+            "audio-lines",
+            2,
+        ),
+        entry(
+            MenuAction::OtherRecording,
+            crate::i18n::t("Başka kayıt seç"),
+            true,
+            "disc-3",
+            2,
+        ),
     ];
     if in_local_playlist {
         v.push(entry(
@@ -710,6 +735,8 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
         MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),
         MenuAction::BlockTrack => MenuEffect::BlockTrack,
+        MenuAction::Details => MenuEffect::Details,
+        MenuAction::OtherRecording => MenuEffect::OtherRecording,
     })
 }
 

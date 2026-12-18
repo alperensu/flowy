@@ -1,0 +1,123 @@
+//! Disk cache for fetched lyrics, kept in the `response_cache` table.
+//!
+//! Keyed by provider + track id. A found result lives 30 days, a "not found" answer 3 days
+//! (so a lyric published later is picked up soon). A failed fetch (timeout, network) is never
+//! cached. The cache is read before any network call and is the only source while offline.
+
+use flowy_plugin_api::{Lyrics, Track};
+use flowy_store::Store;
+
+/// How long found lyrics stay cached.
+pub const FOUND_TTL_SECS: i64 = 30 * 24 * 3600;
+/// How long a "no lyrics" answer stays cached.
+pub const NOT_FOUND_TTL_SECS: i64 = 3 * 24 * 3600;
+
+const NOT_FOUND_MARK: &str = "none";
+
+/// `response_cache` key of a track's lyrics.
+pub fn key(track: &Track) -> String {
+    format!("lyrics:v1:{}:{}", track.provider, track.id)
+}
+
+/// `Some(None)`: cached "not found". `Some(Some(_))`: cached lyrics. `None`: nothing usable
+/// cached (missing, expired or unreadable).
+pub fn load(store: &Store, track: &Track) -> Option<Option<Lyrics>> {
+    let raw = store.cache_get(&key(track))?;
+    if raw == NOT_FOUND_MARK {
+        return Some(None);
+    }
+    serde_json::from_str::<Lyrics>(&raw).ok().map(Some)
+}
+
+/// Stores a fetch result. Failures to write are ignored: the cache is only an optimisation.
+pub fn save(store: &Store, track: &Track, lyrics: Option<&Lyrics>) {
+    let (value, ttl) = match lyrics {
+        Some(l) => match serde_json::to_string(l) {
+            Ok(json) => (json, FOUND_TTL_SECS),
+            Err(_) => return,
+        },
+        None => (NOT_FOUND_MARK.to_string(), NOT_FOUND_TTL_SECS),
+    };
+    let _ = store.cache_put(&key(track), &value, ttl);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use flowy_plugin_api::{ArtistRef, LyricsLine};
+
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            provider: "ytmusic".into(),
+            id: id.into(),
+            title: "t".into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "a".into(),
+            }],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        }
+    }
+
+    fn store_at(now: Arc<AtomicI64>) -> Store {
+        Store::open_in_memory()
+            .unwrap()
+            .with_clock(Arc::new(move || now.load(Ordering::SeqCst)))
+    }
+
+    #[test]
+    fn found_lyrics_round_trip_and_expire_after_30_days() {
+        let now = Arc::new(AtomicI64::new(1_000));
+        let store = store_at(now.clone());
+        let lyrics = Lyrics::Synced(vec![LyricsLine {
+            start_ms: 500,
+            text: "la".into(),
+        }]);
+        assert_eq!(load(&store, &track("a")), None);
+        save(&store, &track("a"), Some(&lyrics));
+        assert_eq!(load(&store, &track("a")), Some(Some(lyrics)));
+        now.store(1_000 + FOUND_TTL_SECS - 1, Ordering::SeqCst);
+        assert!(load(&store, &track("a")).is_some());
+        now.store(1_000 + FOUND_TTL_SECS, Ordering::SeqCst);
+        assert_eq!(load(&store, &track("a")), None);
+    }
+
+    #[test]
+    fn not_found_is_cached_for_3_days_only() {
+        let now = Arc::new(AtomicI64::new(50));
+        let store = store_at(now.clone());
+        save(&store, &track("b"), None);
+        assert_eq!(load(&store, &track("b")), Some(None));
+        now.store(50 + NOT_FOUND_TTL_SECS, Ordering::SeqCst);
+        assert_eq!(load(&store, &track("b")), None);
+    }
+
+    #[test]
+    fn key_is_per_provider_and_id() {
+        let now = Arc::new(AtomicI64::new(0));
+        let store = store_at(now);
+        save(&store, &track("c"), Some(&Lyrics::Plain("x".into())));
+        let mut other = track("c");
+        other.provider = "other".into();
+        assert_eq!(load(&store, &other), None);
+        assert_ne!(key(&track("c")), key(&other));
+    }
+
+    #[test]
+    fn corrupt_entries_are_a_miss() {
+        let now = Arc::new(AtomicI64::new(0));
+        let store = store_at(now);
+        store
+            .cache_put(&key(&track("d")), "{not json", 100)
+            .unwrap();
+        assert_eq!(load(&store, &track("d")), None);
+    }
+}

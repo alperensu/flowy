@@ -267,6 +267,35 @@ const ENSURED_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
+/// Tables created outside the numbered migrations, with `IF NOT EXISTS`: like an ensured index,
+/// a new table claims no `user_version`, so a database opened by this build stays readable by
+/// older releases (which simply ignore the table).
+const ENSURED_TABLES: &[&str] = &[
+    // Per-track "play this other recording instead" choice (`alternatives.rs`).
+    "CREATE TABLE IF NOT EXISTS track_alternatives (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        alt_provider TEXT NOT NULL,
+        alt_id TEXT NOT NULL,
+        alt_title TEXT NOT NULL DEFAULT '',
+        alt_kind TEXT NOT NULL DEFAULT '',
+        alt_duration_ms INTEGER,
+        chosen_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    );",
+    // How an imported track was matched (shown in the track details panel).
+    "CREATE TABLE IF NOT EXISTS import_matches (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        source_title TEXT NOT NULL,
+        source_artists TEXT NOT NULL,
+        score REAL NOT NULL,
+        duration_gap_ms INTEGER,
+        imported_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    );",
+];
+
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
 /// second process opening the same database waits for the write lock instead of racing.
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
@@ -297,6 +326,9 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
     }
     ensure_columns(&tx)?;
+    for sql in ENSURED_TABLES {
+        tx.execute_batch(sql)?;
+    }
     for sql in ENSURED_INDEXES {
         tx.execute_batch(sql)?;
     }

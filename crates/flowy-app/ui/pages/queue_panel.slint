@@ -3,6 +3,7 @@ import { Theme, Motion } from "../theme.slint";
 import { AppState, Pages, QueueItem } from "../state.slint";
 import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
+import { TextField } from "../components/page_parts.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
 import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
@@ -74,7 +75,7 @@ component QueueRow inherits Rectangle {
                 AppState.queue-select-all();
                 return accept;
             }
-            if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+            if e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) && !AppState.queue-filter-active {
                 let to = root.index + (e.text == Key.UpArrow ? -1 : 1);
                 if to >= 0 && to < root.count {
                     // Odak, kuyruk modeli yenilenince taşınan satırın yeni yerine geçer.
@@ -130,7 +131,8 @@ component QueueRow inherits Rectangle {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.control-click = e.modifiers.control;
                     self.shift-click = e.modifiers.shift;
-                    Drag.arm("queue", "queue", root.index, root.item.title, root.item.artist, root.item.art);
+                    // Süzgeç açıkken sıra değişmez: gizli satırlar yüzünden dizinler karışırdı.
+                    if !AppState.queue-filter-active { Drag.arm("queue", "queue", root.index, root.item.title, root.item.artist, root.item.art); }
                 }
             }
             HorizontalLayout {
@@ -152,7 +154,7 @@ component QueueRow inherits Rectangle {
                         mouse-cursor: MouseCursor.grab;
                         accessible-role: none;
                         pointer-event(e) => {
-                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && !AppState.queue-filter-active {
                                 kf.focus();
                                 Drag.arm("queue", "queue", root.index, root.item.title, root.item.artist, root.item.art);
                             }
@@ -350,14 +352,43 @@ export component QueuePanel inherits VerticalLayout {
 
     HorizontalLayout {
         height: 32px;
+        spacing: Theme.sp-4;
         Text {
             text: AppState.queue-selected-count > 0 ? @tr("{n} şarkı seçili" | "{n} şarkı seçili" % AppState.queue-selected-count)
-                : AppState.queue.length == 0 ? @tr("Sırada şarkı yok") : @tr("{n} şarkı sırada" | "{n} şarkı sırada" % AppState.queue.length);
+                : AppState.queue.length == 0 ? @tr("Sırada şarkı yok")
+                : AppState.queue-filter-active ? @tr("{n} şarkı eşleşti" | "{n} şarkı eşleşti" % AppState.queue-match-count)
+                : @tr("{n} şarkı sırada" | "{n} şarkı sırada" % AppState.queue.length);
             font-size: Theme.fs-12;
             color: Theme.text-3;
             vertical-alignment: center;
+            overflow: elide;
         }
         Rectangle { horizontal-stretch: 1; }
+        if AppState.queue.length > 0 || AppState.now.has-track: Rectangle {
+            width: save-label.preferred-width + 20px;
+            border-radius: 14px;
+            height: 28px;
+            y: 2px;
+            background: save-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: Motion.fast; easing: Motion.ease; }
+            save-label := Text {
+                text: @tr("Listeye kaydet");
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            save-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { AppState.queue-save-list(); }
+            }
+            accessible-role: button;
+            accessible-label: @tr("Kuyruğu liste olarak kaydet");
+            accessible-action-default => { AppState.queue-save-list(); }
+            KeyFocus {
+                radius: 14px;
+                activate => { AppState.queue-save-list(); }
+            }
+        }
         if AppState.queue.length > 0: Rectangle {
             width: clear-label.preferred-width + 20px;
             border-radius: 14px;
@@ -385,6 +416,32 @@ export component QueuePanel inherits VerticalLayout {
         }
     }
 
+    // Kuyrukta ara: yazdıkça satırlar süzülür; kuyruğun kendisi değişmez, kapatınca sıfırlanır.
+    in-out property <string> filter-text;
+    if AppState.queue.length > 1: search := TextField {
+        height: 36px;
+        text <=> root.filter-text;
+        placeholder: @tr("Kuyrukta ara");
+        icon: @image-url("../icons/search.svg");
+        edited(text) => { AppState.queue-filter(text); }
+        accepted(text) => { AppState.queue-filter(text); }
+    }
+    property <bool> drawer-open: AppState.queue-open;
+    changed drawer-open => {
+        if !root.drawer-open {
+            root.filter-text = "";
+            AppState.queue-filter("");
+        }
+    }
+    property <int> queue-len: AppState.queue.length;
+    changed queue-len => {
+        // Kuyruk boşalınca süzgeç de gider (kutu kaybolur).
+        if root.queue-len <= 1 {
+            root.filter-text = "";
+            AppState.queue-filter("");
+        }
+    }
+
     // Akıllı karıştırmanın satır içi ipucu: öneriler arka planda hazırlanır, çevrimdışıyken ya da
     // öneri gelmezse sessizce normal karıştırmaya düşülür.
     if AppState.now.smart-status == 1: SmartBadge {
@@ -400,6 +457,15 @@ export component QueuePanel inherits VerticalLayout {
         accessible-label: self.text;
     }
 
+    if AppState.queue-filter-active && AppState.queue-match-count == 0: Text {
+        text: @tr("Eşleşen şarkı yok");
+        font-size: Theme.fs-13;
+        color: Theme.text-3;
+        horizontal-alignment: center;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+
     // Sürüklerken kenara yaklaşınca liste kayar (autoscroll.slint `drag-step`).
     list := ListView {
         zone-priority: AutoScroll.queue-priority;
@@ -411,13 +477,14 @@ export component QueuePanel inherits VerticalLayout {
             }
         }
         for item[i] in AppState.queue: VerticalLayout {
-            if i == 0 && AppState.queue-manual > 0: SectionHead {
+            // Süzgeç açıkken bölüm başlıkları gizlenir (eşleşen satırlar tek listede).
+            if i == 0 && AppState.queue-manual > 0 && !AppState.queue-filter-active: SectionHead {
                 text: @tr("Sıradakiler");
             }
-            if i == AppState.queue-manual: SectionHead {
+            if i == AppState.queue-manual && !AppState.queue-filter-active: SectionHead {
                 text: AppState.queue-manual > 0 ? @tr("Sonra çalacaklar") : @tr("Sıradakiler");
             }
-            QueueRow {
+            if !(AppState.queue-filter-active && i < AppState.queue-hidden.length && AppState.queue-hidden[i]): QueueRow {
                 item: item;
                 index: i;
                 count: AppState.queue.length;

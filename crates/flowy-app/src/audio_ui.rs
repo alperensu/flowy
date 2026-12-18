@@ -302,6 +302,7 @@ pub struct AudioView {
     pub gains: [f32; EQ_BANDS],
     pub preamp_db: f32,
     pub skip_silence: bool,
+    pub sleep_fade_secs: u32,
 }
 
 pub fn view_of(s: &AudioSettings) -> AudioView {
@@ -312,6 +313,7 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
         gains: c.gains_db,
         preamp_db: c.preamp_db,
         skip_silence: s.skip_silence,
+        sleep_fade_secs: s.sleep_fade_secs,
     }
 }
 
@@ -418,6 +420,7 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_preamp(v.preamp_db);
     st.set_preamp_text(format_db(v.preamp_db).into());
     st.set_skip_silence(v.skip_silence);
+    st.set_sleep_fade_secs(v.sleep_fade_secs as i32);
     st.set_curve(m.curve().into());
 }
 
@@ -530,6 +533,10 @@ pub fn install(ui: &AppWindow) {
     st.on_set_skip_silence(|on| {
         with_shell(|sh| sh.send(AppCommand::SetSkipSilence(on)));
     });
+    st.on_set_sleep_fade_secs(|secs| {
+        let secs = u32::try_from(secs).unwrap_or(20).clamp(10, 30);
+        with_shell(|sh| sh.send(AppCommand::SetSleepFadeSecs(secs)));
+    });
 }
 
 #[cfg(test)]
@@ -590,6 +597,20 @@ mod tests {
         }
         assert_eq!(preset_id_at(custom_index()), Some(CUSTOM_PRESET_ID));
         assert_eq!(preset_id_at(custom_index() + 1), None);
+    }
+
+    #[test]
+    fn sleep_fade_secs_reach_the_view_and_echo_back() {
+        let eq = EqSettings::default();
+        for secs in [10, 20, 30] {
+            let s = AudioSettings {
+                eq: eq.clone(),
+                skip_silence: false,
+                sleep_fade_secs: secs,
+            };
+            assert_eq!(view_of(&s).sleep_fade_secs, secs);
+            assert_eq!(AudioModel::new().apply(&s).sleep_fade_secs, secs);
+        }
     }
 
     #[test]

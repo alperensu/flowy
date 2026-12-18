@@ -334,3 +334,25 @@ fn sidebar_section_reorder_keeps_pinned_playlists_in_their_slots() {
     s.create_playlist("E", None).unwrap();
     assert_eq!(names(&s), ["E", "B", "C", "D", "A"]);
 }
+
+#[test]
+fn folders_nest_up_to_three_levels() {
+    use flowy_store::{MAX_FOLDER_DEPTH, folder_depth, folder_path};
+    let s = Store::open_in_memory().unwrap();
+    let a = s.create_folder("A", None).unwrap();
+    let b = s.create_folder("B", Some(a)).unwrap();
+    let c = s.create_folder("C", Some(b)).unwrap();
+    assert_eq!(MAX_FOLDER_DEPTH, 3);
+    let all = s.folders().unwrap();
+    assert_eq!(folder_depth(&all, a), 1);
+    assert_eq!(folder_depth(&all, c), 3);
+    assert_eq!(folder_depth(&all, 999), 0);
+    assert_eq!(folder_path(&all, c), ["A", "B", "C"]);
+    assert_eq!(all.iter().find(|f| f.id == c).unwrap().parent, Some(b));
+    // A fourth level and a missing parent are refused; nothing is created.
+    assert!(s.create_folder("D", Some(c)).is_err());
+    assert!(s.create_folder("X", Some(999)).is_err());
+    assert_eq!(s.folders().unwrap().len(), 3);
+    // Siblings are fine.
+    s.create_folder("B2", Some(a)).unwrap();
+}

@@ -223,10 +223,19 @@ export component LibraryPage inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             if LibraryState.in-folder: VerticalLayout {
                 alignment: center;
-                ActionButton {
-                    icon: @image-url("../icons/chevron-left.svg");
-                    text: @tr("Kütüphaneye dön");
-                    clicked => { LibraryState.close-folder(); }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    if LibraryState.can-add-subfolder: ActionButton {
+                        icon: @image-url("../icons/folder-plus.svg");
+                        text: root.narrow ? "" : @tr("Yeni alt klasör");
+                        accessible-label: @tr("Yeni alt klasör");
+                        clicked => { LibraryState.new-folder(); }
+                    }
+                    ActionButton {
+                        icon: @image-url("../icons/chevron-left.svg");
+                        text: LibraryState.folder-nested ? @tr("Üst klasöre dön") : @tr("Kütüphaneye dön");
+                        clicked => { LibraryState.close-folder(); }
+                    }
                 }
             }
             if !LibraryState.in-folder: VerticalLayout {

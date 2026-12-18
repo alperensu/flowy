@@ -306,6 +306,8 @@ pub struct Controller {
     preload_mode: PreloadMode,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
+    /// Stream facts of the last load (for the track details panel).
+    last_stream: Option<crate::stream_info::StreamInfo>,
     /// Mirrors the engine's buffering flag.
     buffering: bool,
     /// The current track instance for the listening statistics.
@@ -505,6 +507,12 @@ impl Controller {
         clock: ListenClock,
         media: Option<MediaOptions>,
     ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
+        // Every stream (playback, prefetch, preload, downloads) honours the user's "other
+        // recording" choice.
+        let audio_src: Arc<dyn AudioProvider> = Arc::new(crate::alternatives::OverrideAudio::new(
+            audio_src,
+            store.clone(),
+        ));
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
         let (internal_tx, internal_rx) = unbounded_channel();
@@ -623,6 +631,7 @@ impl Controller {
             restored_awaiting_play: false,
             preload_mode: PreloadMode::default(),
             last_active: PlaybackState::Playing,
+            last_stream: None,
             buffering: false,
             listen: None,
             clock,
@@ -1407,6 +1416,10 @@ impl Controller {
                 let _ = reply.send(self.store.audio_cache_usage().cached_bytes);
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
+            AppCommand::AlternativeChanged(track) => self.alternative_changed(track),
+            AppCommand::TrackDetails { track, reply } => {
+                let _ = reply.send(self.track_details(&track));
+            }
             AppCommand::TrackBlockChanged { track, blocked } => {
                 let key = track_key(&track);
                 if !blocked {
@@ -2540,6 +2553,13 @@ impl Controller {
         start_ms: u64,
         autoplay: bool,
     ) {
+        if let Some(current) = self.queue.current() {
+            let key = track_key(current);
+            let from_cache = self.disk_load.as_ref().is_some_and(|(k, _)| *k == key);
+            let info = crate::stream_info::StreamInfo::new(key, &stream, from_cache);
+            self.last_stream = Some(info.clone());
+            self.emit(CoreEvent::StreamInfo(info));
+        }
         // The load reaches the engine now: a later Play goes straight to it.
         self.paused_resolve = false;
         // A Load empties the engine's next slot (without an answer): forget its preloads.
@@ -2843,8 +2863,93 @@ impl Controller {
         });
     }
 
+    /// The "other recording" choice of `track` changed. Streams resolved or cached for the old
+    /// recording are dropped; the playing track continues from the same spot on the new one.
+    fn alternative_changed(&mut self, track: Track) {
+        let key = track_key(&track);
+        self.memo.remove(&key);
+        for slot in self.resolved_ahead.iter_mut() {
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = None;
+            }
+        }
+        let mut kept_download = false;
+        if let Some(m) = self.media.clone()
+            && let Some(hit) = m.lookup(&track)
+        {
+            // A downloaded (pinned) file stays: it is the recording the user saved.
+            if self
+                .store
+                .audio_cache_get(&hit.key.stem())
+                .is_some_and(|r| r.pinned)
+            {
+                kept_download = true;
+            } else {
+                m.invalidate(&track.provider, &track.id, &hit.key.stem());
+            }
+        }
+        if kept_download {
+            self.toast("Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar");
+        }
+        let is_current = self
+            .queue
+            .current()
+            .is_some_and(|c| track_key(c) == key && !kept_download);
+        if is_current {
+            let at_ms = self.snapshot_position();
+            let autoplay = self.last_active != PlaybackState::Paused;
+            self.load_gen += 1;
+            self.clear_preload();
+            self.engine_ready = false;
+            self.reset_preload();
+            self.near_end_seen = false;
+            self.last_pos = at_ms;
+            self.position_ms = at_ms;
+            self.paused_resolve = !autoplay || self.restored_awaiting_play;
+            self.disk_load = None;
+            self.spawn_resolve(track, at_ms, autoplay);
+        } else {
+            // A preload of this track in the engine's next slot used the old recording.
+            self.clear_preload();
+            self.request_preload();
+        }
+    }
+
+    /// Facts for the details panel: only local state, never the network.
+    fn track_details(&self, track: &Track) -> crate::stream_info::TrackDetails {
+        use crate::stream_info::{CacheDetails, TrackDetails, read_mp4_audio};
+        let key = track_key(track);
+        let row = self.store.audio_cache_find(&track.provider, &track.id);
+        let audio = row.as_ref().and_then(|r| {
+            let media = self.media.as_ref()?;
+            let ck = CacheKey::new(&r.provider, &r.track_id, &r.format);
+            read_mp4_audio(&media.complete_file(&ck))
+        });
+        TrackDetails {
+            stream: self.last_stream.clone().filter(|s| s.key == key),
+            cache: row.map(|r| CacheDetails {
+                bytes: r.bytes,
+                pinned: r.pinned,
+                itag: r.format,
+                loudness_db: r.loudness_db,
+            }),
+            audio,
+            alternative: self.store.alternative(&track.provider, &track.id),
+            import: self.store.import_match(&track.provider, &track.id),
+            key,
+        }
+    }
+
     fn spawn_lyrics(&self, track: Track) {
         let epoch = self.track_gen;
+        // Disk cache first (also the only source offline): a cached "not found" counts too.
+        if let Some(cached) = crate::lyrics_cache::load(&self.store, &track) {
+            let _ = self.internal_tx.send(Internal::Lyrics {
+                epoch,
+                lyrics: cached,
+            });
+            return;
+        }
         if self.known_offline() {
             let _ = self.internal_tx.send(Internal::Lyrics {
                 epoch,
@@ -2854,12 +2959,21 @@ impl Controller {
         }
         let p = self.lyrics.clone();
         let tx = self.internal_tx.clone();
+        let store = self.store.clone();
         tokio::spawn(async move {
-            let lyrics =
-                guarded(async move { with_timeout(LYRICS_TIMEOUT, p.lyrics(&track)).await })
-                    .await
-                    .ok()
-                    .flatten();
+            let fetched = guarded({
+                let track = track.clone();
+                async move { with_timeout(LYRICS_TIMEOUT, p.lyrics(&track)).await }
+            })
+            .await;
+            // A failed fetch (timeout, network, provider panic) is never cached.
+            let lyrics = match fetched {
+                Ok(found) => {
+                    crate::lyrics_cache::save(&store, &track, found.as_ref());
+                    found
+                }
+                Err(_) => None,
+            };
             let _ = tx.send(Internal::Lyrics { epoch, lyrics });
         });
     }

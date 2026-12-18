@@ -101,6 +101,8 @@ component MenuItemRow inherits Rectangle {
             : root.entry.icon == "share-2" ? @image-url("../icons/share-2.svg")
             : root.entry.icon == "check" ? @image-url("../icons/check.svg")
             : root.entry.icon == "x" ? @image-url("../icons/x.svg")
+            : root.entry.icon == "audio-lines" ? @image-url("../icons/audio-lines.svg")
+            : root.entry.icon == "disc-3" ? @image-url("../icons/disc-3.svg")
             : @image-url("../icons/list-music.svg");
     }
     property <length> right-pad: 12px + (root.entry.shortcut != "" ? 40px : 0px) + (root.entry.submenu ? 20px : 0px);

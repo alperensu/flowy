@@ -135,6 +135,9 @@ const HOME_FAIL_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60
 /// Liste seçici: 200 + dizin; 199 yeni liste.
 const PICK_NEW: i32 = 199;
 const PICK_BASE: i32 = 200;
+/// "Başka kayıt seç" menüsü: "Varsayılana dön" girişi ve aday satırları.
+const ALT_RESET: i32 = 199;
+const ALT_BASE: i32 = 200;
 
 const AUDIO_CACHE_PRESETS: [u64; 5] = [1 << 28, 1 << 30, 2 << 30, 5 << 30, 10 << 30];
 
@@ -154,6 +157,11 @@ enum MenuCtx {
         tracks: Vec<Track>,
         lists: Vec<(i64, String)>,
     },
+    /// "Başka kayıt seç": aynı şarkının adayları (aday sırası = menü sırası).
+    OtherRecording {
+        track: Track,
+        candidates: Vec<flowy_core::Candidate>,
+    },
     /// Başlıktaki İndir düğmesinin menüsü (iniyorken / indirilmişken).
     Download {
         target: DlTarget,
@@ -172,6 +180,8 @@ enum DialogCtx {
         add: Vec<Track>,
     },
     NewFolder,
+    /// Bu klasörün içinde alt klasör oluştur.
+    NewSubfolder(i64),
     /// Klasör oluştur ve bu listeyi içine taşı (kenar çubuğu menüsü).
     NewFolderFor(i64),
     Rename(i64),
@@ -192,6 +202,10 @@ enum DialogCtx {
     BigAdd {
         add: drag_ctl::Add,
         tracks: Vec<Track>,
+    },
+    /// "Şarkı ayrıntıları": Onay düğmesi video kimliğini panoya kopyalar.
+    TrackDetails {
+        id: String,
     },
 }
 
@@ -385,6 +399,8 @@ pub struct PagesCtl {
     crash_pending: Vec<std::path::PathBuf>,
     crash_pref: crate::reports::CrashPref,
     lib_folder: Option<i64>,
+    /// Açık klasörün üst klasörü ("Geri" oraya döner).
+    lib_folder_parent: Option<i64>,
     now_track: Option<Track>,
     now_key: String,
     now_art_url: String,
@@ -838,6 +854,7 @@ impl PagesCtl {
             crash_pending: Vec::new(),
             crash_pref: crate::reports::CrashPref::default(),
             lib_folder: None,
+            lib_folder_parent: None,
             now_track: None,
             now_key: String::new(),
             now_art_url: String::new(),
@@ -2669,8 +2686,11 @@ impl PagesCtl {
                 })
                 .collect();
             let show_smart_playlists = st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false);
-            let folder_name =
-                folder.and_then(|f| folders.iter().find(|x| x.id == f).map(|x| x.name.clone()));
+            let folder_name = folder.and_then(|f| super::library::folder_title(&folders, f));
+            let folder_parent = folder
+                .and_then(|f| folders.iter().find(|x| x.id == f))
+                .and_then(|f| f.parent);
+            let folder_depth = folder.map_or(0, |f| flowy_store::folder_depth(&folders, f));
             post_pages(move |p| {
                 if seq != p.route_gen {
                     return;
@@ -2691,6 +2711,11 @@ impl PagesCtl {
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());
                 l.set_folder_name(super::ui_text(&folder_name.unwrap_or_default()));
+                p.lib_folder_parent = folder_parent;
+                l.set_folder_nested(folder_depth > 1);
+                l.set_can_add_subfolder(
+                    folder.is_some() && folder_depth < flowy_store::MAX_FOLDER_DEPTH,
+                );
                 l.set_liked_count(liked.len() as i32);
                 l.set_status(if cards.is_empty() { 3 } else { 1 });
                 l.set_items(vec_model(cards));
@@ -2737,6 +2762,22 @@ impl PagesCtl {
             "",
             true,
             "",
+            t("Oluştur"),
+            false,
+        );
+    }
+
+    /// Kuyruğu liste olarak kaydet: ad sorulur (varsayılan "Kuyruk – <tarih>"), liste kuyruktaki
+    /// şarkılarla oluşur.
+    pub(crate) fn queue_list_dialog(&mut self, tracks: Vec<Track>) {
+        let (d, m, y) = today();
+        let name = crate::queue_tools::list_name(d, m, y);
+        self.open_dialog(
+            DialogCtx::NewPlaylist { add: tracks },
+            t("Kuyruğu liste olarak kaydet"),
+            "",
+            true,
+            &name,
             t("Oluştur"),
             false,
         );
@@ -3764,6 +3805,8 @@ impl PagesCtl {
                     Some(MenuEffect::Navigate(page, id)) => self.navigate(page, &id),
                     Some(MenuEffect::PickPlaylist) => self.pick_playlist(vec![track], x, y),
                     Some(MenuEffect::BlockTrack) => self.set_track_block(track, true),
+                    Some(MenuEffect::Details) => self.open_track_details(track),
+                    Some(MenuEffect::OtherRecording) => self.open_other_recordings(track, x, y),
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
@@ -3796,6 +3839,9 @@ impl PagesCtl {
                         }
                     });
                 }
+            }
+            MenuCtx::OtherRecording { track, candidates } => {
+                self.other_recording_picked(track, &candidates, action);
             }
             MenuCtx::Card(card, subs) => self.card_action(card, *subs, action, x, y),
             MenuCtx::PlaylistExport { title, tracks } => match action {
@@ -3842,6 +3888,205 @@ impl PagesCtl {
                     y,
                 );
             });
+        });
+    }
+
+    // --- Şarkı ayrıntıları ve başka kayıt seçimi ---
+
+    /// Çalan şarkının "..." menüsü (oynatıcı çubuğu): şarkı satırı menüsüyle aynı girişler.
+    pub(crate) fn now_menu(&mut self, x: f32, y: f32) {
+        let Some(track) = self.now_track.clone() else {
+            return;
+        };
+        let liked = self.liked.contains(&track_key(&track));
+        let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
+        let entries = menu_entries(&track, liked, false, dl);
+        let title = track.title.clone();
+        self.open_menu(
+            MenuCtx::Track {
+                track,
+                list: "now".to_string(),
+                index: 0,
+            },
+            title,
+            entries,
+            x,
+            y,
+        );
+    }
+
+    /// Çekirdekten yerel verileri ister (ağ yok), iletişim kutusunda gösterir.
+    fn open_track_details(&mut self, track: Track) {
+        let Some(h) = self.handle.clone() else {
+            toast(t("Oynatıcı henüz hazır değil"));
+            return;
+        };
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        h.send(AppCommand::TrackDetails {
+            track: track.clone(),
+            reply: tx,
+        });
+        std::thread::spawn(
+            move || match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                Ok(d) => post_pages(move |p| p.show_track_details(track, d)),
+                Err(_) => toast(t("Ayrıntılar alınamadı")),
+            },
+        );
+    }
+
+    fn show_track_details(&mut self, track: Track, details: flowy_core::stream_info::TrackDetails) {
+        let normalize = self
+            .ui()
+            .is_some_and(|ui| ui.global::<SettingsState>().get_normalize());
+        let rows = super::track_details::rows(&track, &details, normalize, track.duration_ms);
+        let body = super::track_details::text(&rows);
+        self.open_dialog(
+            DialogCtx::TrackDetails {
+                id: track.id.clone(),
+            },
+            t("Şarkı ayrıntıları"),
+            "",
+            false,
+            "",
+            t("Kimliği kopyala"),
+            false,
+        );
+        if let Some(ui) = self.ui() {
+            let d = ui.global::<DialogState>();
+            d.set_body(super::safe_text(&body, 2000).into());
+            d.set_cancel_label(t("Kapat").into());
+        }
+    }
+
+    /// Aynı ad + ana sanatçıyla YouTube Music'te arar, en çok 10 aday gösterir.
+    fn open_other_recordings(&mut self, track: Track, x: f32, y: f32) {
+        let Some(meta) = self.meta() else {
+            toast(t("Arama henüz hazır değil"));
+            return;
+        };
+        toast(t("Başka kayıtlar aranıyor…"));
+        let query = flowy_core::search_query(&track);
+        meta.clone().spawn(async move {
+            let yt = meta.yt.clone();
+            let res = guarded(async move { yt.search(&query).await }).await;
+            post_pages(move |p| p.other_recordings_found(track, res, x, y));
+        });
+    }
+
+    fn other_recordings_found(
+        &mut self,
+        track: Track,
+        res: flowy_plugin_api::ProviderResult<flowy_plugin_api::SearchResults>,
+        x: f32,
+        y: f32,
+    ) {
+        let results = match res {
+            Ok(r) => r.tracks,
+            Err(e) => {
+                warn(format!("başka kayıt araması: {}", e.message));
+                toast(t("Başka kayıtlar alınamadı"));
+                return;
+            }
+        };
+        let candidates = flowy_core::rank_candidates(&track, &results);
+        if candidates.len() < 2 {
+            toast(t("Başka kayıt bulunamadı"));
+            return;
+        }
+        self.store(move |st| {
+            let chosen = st.alternative(&track.provider, &track.id);
+            post_pages(move |p| p.open_alternative_menu(track, candidates, chosen, x, y));
+        });
+    }
+
+    fn open_alternative_menu(
+        &mut self,
+        track: Track,
+        candidates: Vec<flowy_core::Candidate>,
+        chosen: Option<flowy_store::Alternative>,
+        x: f32,
+        y: f32,
+    ) {
+        let mut entries = Vec::new();
+        if chosen.is_some() {
+            entries.push(MenuEntry {
+                label: t("Varsayılana dön").into(),
+                action: ALT_RESET,
+                enabled: true,
+                icon: "x".into(),
+                group: 0,
+                ..Default::default()
+            });
+        }
+        for (i, c) in candidates.iter().enumerate() {
+            let selected = match &chosen {
+                Some(a) => a.provider == c.track.provider && a.id == c.track.id,
+                None => c.is_default,
+            };
+            entries.push(MenuEntry {
+                label: super::ui_text(&super::track_details::candidate_label(c)),
+                action: ALT_BASE + i as i32,
+                enabled: true,
+                icon: if selected { "check" } else { "disc-3" }.into(),
+                group: 1,
+                active: selected,
+                ..Default::default()
+            });
+        }
+        let title = t("Başka kayıt seç").to_string();
+        self.open_menu(
+            MenuCtx::OtherRecording { track, candidates },
+            title,
+            entries,
+            x,
+            y,
+        );
+    }
+
+    fn other_recording_picked(
+        &mut self,
+        track: Track,
+        candidates: &[flowy_core::Candidate],
+        action: i32,
+    ) {
+        let pick = if action == ALT_RESET {
+            None
+        } else {
+            let Some(c) = usize::try_from(action - ALT_BASE)
+                .ok()
+                .and_then(|i| candidates.get(i))
+            else {
+                return;
+            };
+            // Varsayılan kaydı seçmek seçimi temizlemekle aynıdır.
+            (!c.is_default).then(|| flowy_store::Alternative {
+                provider: c.track.provider.clone(),
+                id: c.track.id.clone(),
+                title: c.track.title.clone(),
+                kind: c.kind.as_str().to_string(),
+                duration_ms: c.track.duration_ms,
+            })
+        };
+        let reset = pick.is_none();
+        self.store(move |st| {
+            let res = match &pick {
+                Some(alt) => st.set_alternative(&track.provider, &track.id, alt),
+                None => st.clear_alternative(&track.provider, &track.id).map(|_| ()),
+            };
+            match res {
+                Ok(()) => post_pages(move |p| {
+                    p.send(AppCommand::AlternativeChanged(track));
+                    toast(if reset {
+                        t("Varsayılan kayda dönüldü")
+                    } else {
+                        t("Bu kayıt artık bu şarkı için çalacak")
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("başka kayıt kaydedilemedi: {e:#}"));
+                    toast(t("Seçim kaydedilemedi"));
+                }
+            }
         });
     }
 
@@ -4225,6 +4470,13 @@ impl PagesCtl {
                 self.apply_add_confirmed(add, tracks);
                 return;
             }
+            DialogCtx::TrackDetails { id } => {
+                self.dialog_close();
+                if super::share::copy_text(&id) {
+                    toast(t("Video kimliği kopyalandı"));
+                }
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -4232,6 +4484,7 @@ impl PagesCtl {
             ctx,
             DialogCtx::NewPlaylist { .. }
                 | DialogCtx::NewFolder
+                | DialogCtx::NewSubfolder(_)
                 | DialogCtx::NewFolderFor(_)
                 | DialogCtx::Rename(_)
         );
@@ -4256,6 +4509,9 @@ impl PagesCtl {
                     }
                 }),
                 DialogCtx::NewFolder => st.create_folder(&name, None).map(|_| ()),
+                DialogCtx::NewSubfolder(parent) => {
+                    st.create_folder(&name, Some(parent)).map(|_| ())
+                }
                 DialogCtx::NewFolderFor(n) => st
                     .create_folder(&name, None)
                     .and_then(|folder| st.move_playlist(n, Some(folder))),
@@ -4268,6 +4524,7 @@ impl PagesCtl {
                 | DialogCtx::DeleteDownloads
                 | DialogCtx::CrashReport(_)
                 | DialogCtx::BigAdd { .. }
+                | DialogCtx::TrackDetails { .. }
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -4832,9 +5089,9 @@ impl PagesCtl {
             let auto_radio = st.get(flowy_core::AUTO_RADIO_KEY).unwrap_or(false);
             let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
             let global_hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
-            let prefetch = st
-                .get::<String>(flowy_store::CACHE_PREFETCH_KEY)
-                .is_none_or(|v| v != "off");
+            let prefetch = super::settings::prefetch_index(
+                st.get::<String>(flowy_store::CACHE_PREFETCH_KEY).as_deref(),
+            );
             let limit = st
                 .get(flowy_store::CACHE_MAX_BYTES_KEY)
                 .unwrap_or(flowy_store::CACHE_MAX_BYTES_DEFAULT);
@@ -4859,7 +5116,7 @@ impl PagesCtl {
                 s.set_auto_radio(auto_radio);
                 s.set_close_to_tray(close_to_tray);
                 s.set_global_hotkeys(global_hotkeys);
-                s.set_audio_prefetch(prefetch);
+                s.set_audio_prefetch_mode(prefetch);
                 s.set_audio_cache_index(index);
                 s.set_audio_cache_used(format_bytes(cached_bytes).into());
                 s.set_home_generic(home_generic);
@@ -5269,6 +5526,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     pg.on_row_menu(|list, i, x, y| with_pages(|p| p.row_menu(list, i, x, y)));
+    pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
     pg.on_open_card(|card| {
         with_pages(|p| {
             if card.kind.as_str() == "track" {
@@ -5349,19 +5607,25 @@ fn wire(ui: &AppWindow) {
     l.on_new_playlist(|| with_pages(|p| p.new_playlist_dialog(Vec::new())));
     l.on_new_folder(|| {
         with_pages(|p| {
-            p.open_dialog(
-                DialogCtx::NewFolder,
-                t("Yeni klasör"),
-                "",
-                true,
-                "",
-                t("Oluştur"),
-                false,
-            )
+            // Klasörün içindeyken yeni klasör, o klasörün alt klasörü olur.
+            let (ctx, title) = match p.lib_folder {
+                Some(parent) => (DialogCtx::NewSubfolder(parent), t("Yeni alt klasör")),
+                None => (DialogCtx::NewFolder, t("Yeni klasör")),
+            };
+            p.open_dialog(ctx, title, "", true, "", t("Oluştur"), false)
         })
     });
     l.on_from_liked(|| with_pages(|p| p.playlist_from_liked()));
-    l.on_close_folder(|| with_pages(|p| p.navigate(Page::Library, "")));
+    l.on_close_folder(|| {
+        with_pages(|p| {
+            // Alt klasörden bir üst klasöre, en üstten kütüphaneye döner.
+            let route = p
+                .lib_folder_parent
+                .map(|f| format!("{FOLDER_PREFIX}{f}"))
+                .unwrap_or_default();
+            p.navigate(Page::Library, &route)
+        })
+    });
 
     let d = ui.global::<DetailState>();
     ui.global::<NowState>()
@@ -5590,19 +5854,14 @@ fn wire(ui: &AppWindow) {
             p.send_quiet(AppCommand::SetAutoRadio(on));
         })
     });
-    st.on_set_audio_prefetch(|on| {
+    st.on_set_audio_prefetch_mode(|mode| {
         with_pages(|p| {
+            let mode = mode.clamp(0, 2);
             if let Some(ui) = p.ui() {
-                ui.global::<SettingsState>().set_audio_prefetch(on);
+                ui.global::<SettingsState>().set_audio_prefetch_mode(mode);
             }
-            // Açarken elle ayarlanmış "next2" korunur; yalnız "off" ya da yok ise "next" yazılır.
             p.store(move |st| {
-                let current = st.get::<String>(flowy_store::CACHE_PREFETCH_KEY);
-                let value = match (on, current.as_deref()) {
-                    (false, _) => "off",
-                    (true, Some("next2")) => "next2",
-                    (true, _) => "next",
-                };
+                let value = super::settings::prefetch_value(mode);
                 if let Err(e) = st.set(flowy_store::CACHE_PREFETCH_KEY, &value) {
                     warn(format!("ayar kaydedilemedi (cache.prefetch): {e:#}"));
                 }

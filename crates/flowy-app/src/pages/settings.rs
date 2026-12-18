@@ -46,6 +46,24 @@ pub fn sleep_option(i: i32) -> Option<SleepTimer> {
     }
 }
 
+/// Ses ön getirme seçimi (arayüzdeki sıra): 0 Kapalı, 1 Sıradaki, 2 Sıradaki iki.
+pub fn prefetch_value(i: i32) -> &'static str {
+    match i {
+        0 => "off",
+        2 => "next2",
+        _ => "next",
+    }
+}
+
+/// Kayıtlı `cache.prefetch` değerinin arayüz sırası; yok ya da bilinmiyorsa "Sıradaki".
+pub fn prefetch_index(stored: Option<&str>) -> i32 {
+    match stored {
+        Some("off") => 0,
+        Some("next2") => 2,
+        _ => 1,
+    }
+}
+
 /// Zemin efekti seçimi: 0 Kapalı, 1 Mica, 2 Acrylic.
 pub fn backdrop_value(i: i32) -> &'static str {
     match i {
@@ -401,6 +419,37 @@ mod tests {
         assert_eq!(p.text_scale, 100);
         assert_eq!(p.cover_round, 2);
         assert_eq!(p.volume_step, 5);
+    }
+
+    #[test]
+    fn prefetch_mode_round_trips_with_the_stored_value() {
+        for (i, v) in [(0, "off"), (1, "next"), (2, "next2")] {
+            assert_eq!(prefetch_value(i), v);
+            assert_eq!(prefetch_index(Some(v)), i);
+        }
+        // Yok ya da bilinmeyen değer çekirdeğin varsayılanıdır: "Sıradaki".
+        assert_eq!(prefetch_index(None), 1);
+        assert_eq!(prefetch_index(Some("??")), 1);
+        assert_eq!(prefetch_value(-3), "next");
+        assert_eq!(prefetch_value(9), "next");
+    }
+
+    #[test]
+    fn prefetch_and_sleep_fade_settings_survive_the_store() {
+        let st = Store::open_in_memory().unwrap();
+        for mode in 0..=2 {
+            st.set(flowy_store::CACHE_PREFETCH_KEY, &prefetch_value(mode))
+                .unwrap();
+            let read = st.get::<String>(flowy_store::CACHE_PREFETCH_KEY);
+            assert_eq!(prefetch_index(read.as_deref()), mode);
+            // Çekirdek de aynı değeri okur.
+            assert_eq!(
+                flowy_core::PrefetchMode::parse(prefetch_value(mode)).count(),
+                mode as usize
+            );
+        }
+        st.set(flowy_store::keys::SLEEP_FADE_SECS, &27u32).unwrap();
+        assert_eq!(st.get::<u32>(flowy_store::keys::SLEEP_FADE_SECS), Some(27));
     }
 
     #[test]

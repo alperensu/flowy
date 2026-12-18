@@ -231,6 +231,17 @@ pub enum AppCommand {
         track: Track,
         blocked: bool,
     },
+    /// The user's "other recording" choice for this track was stored or cleared (the store
+    /// holds it; resolution reads it): forget what was resolved or cached for the old
+    /// recording and, if the track is playing, continue it from the same spot on the new one.
+    AlternativeChanged(Track),
+    /// Asks for everything the core knows about the track's audio (stream facts of this
+    /// session, cache row, file header, chosen alternative, import match). Answered on `reply`;
+    /// never touches the network.
+    TrackDetails {
+        track: Track,
+        reply: crossbeam_channel::Sender<crate::stream_info::TrackDetails>,
+    },
     /// Flushes the in-progress listen to the statistics and stops the controller loop.
     /// Send on app quit, then drain the `CoreEvent` receiver until it disconnects (with a
     /// short timeout) so the final write completes.
@@ -262,6 +273,8 @@ pub struct NowPlaying {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
+    /// What the controller knows about the stream it just loaded (sent with each load).
+    StreamInfo(crate::stream_info::StreamInfo),
     /// Result arrives before QueueChanged, so the new queue row can display its guest badge.
     GuestSuggestionResult {
         session: String,

@@ -3145,3 +3145,75 @@ fn a_private_session_keeps_rejections_in_memory_only() {
     let later = r.settle();
     assert!(later.upcoming.iter().all(|t| t.id != rec.id));
 }
+
+fn alt(id: &str) -> flowy_store::Alternative {
+    flowy_store::Alternative {
+        provider: "fake".into(),
+        id: id.into(),
+        title: "Canlı".into(),
+        kind: "live".into(),
+        duration_ms: None,
+    }
+}
+
+#[test]
+fn a_stored_alternative_recording_is_resolved_whenever_the_track_plays() {
+    let r = rig();
+    r.store
+        .set_alternative("fake", "a", &alt("a-live"))
+        .unwrap();
+    r.play(&["a"]);
+    let load = r
+        .sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    match load {
+        PlayerCommand::Load { stream, .. } => assert_eq!(stream.url, "https://fake/a-live.m4a"),
+        _ => unreachable!(),
+    }
+    assert_eq!(r.audio.calls_for("a-live"), 1);
+    assert_eq!(r.audio.calls_for("a"), 0);
+    // The panel learns which stream is loaded.
+    let info = r.wait_event("stream info", |e| matches!(e, CoreEvent::StreamInfo(_)));
+    match info {
+        CoreEvent::StreamInfo(i) => {
+            assert_eq!(i.key, "fake:a");
+            assert_eq!(i.codec, "AAC");
+            assert!(!i.from_cache);
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn changing_the_alternative_of_the_playing_track_reloads_it_from_the_same_spot() {
+    let r = rig();
+    r.play(&["a"]);
+    r.sink
+        .wait_for("first load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.positions(5_000);
+    r.wait_event("last position", |e| {
+        matches!(e, CoreEvent::Position { ms: 5_000, .. })
+    });
+    r.store
+        .set_alternative("fake", "a", &alt("a-live"))
+        .unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(track("a")));
+    let load = r.sink.wait_for(
+        "reload on the other recording",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a-live.m4a")),
+    );
+    match load {
+        PlayerCommand::Load { start_ms, .. } => assert!(start_ms >= 4_000, "{start_ms}"),
+        _ => unreachable!(),
+    }
+    // "Varsayılana dön" goes back to the default recording.
+    r.store.clear_alternative("fake", "a").unwrap();
+    r.handle.send(AppCommand::AlternativeChanged(track("a")));
+    r.sink.wait_for(
+        "back to the default",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/a.m4a")),
+    );
+}

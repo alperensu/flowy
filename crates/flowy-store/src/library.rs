@@ -42,6 +42,41 @@ pub struct Folder {
     pub parent: Option<i64>,
 }
 
+/// Folders nest at most this deep (a top-level folder is level 1).
+pub const MAX_FOLDER_DEPTH: usize = 3;
+
+/// Level of folder `id` (top level = 1); 0 if it does not exist. A broken parent chain (a
+/// cycle in a damaged database) stops at the nesting limit instead of looping.
+pub fn folder_depth(folders: &[Folder], id: i64) -> usize {
+    folder_chain(folders, id).len()
+}
+
+/// Names from the top-level folder down to `id` (empty if it does not exist).
+pub fn folder_path(folders: &[Folder], id: i64) -> Vec<String> {
+    folder_chain(folders, id)
+        .into_iter()
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+/// Folders from the top level down to `id`.
+fn folder_chain(folders: &[Folder], id: i64) -> Vec<&Folder> {
+    let mut chain = Vec::new();
+    let mut at = Some(id);
+    while let Some(i) = at {
+        let Some(f) = folders.iter().find(|f| f.id == i) else {
+            return Vec::new();
+        };
+        chain.push(f);
+        if chain.len() > MAX_FOLDER_DEPTH + 1 {
+            break;
+        }
+        at = f.parent;
+    }
+    chain.reverse();
+    chain
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibrarySort {
     Recent,
@@ -495,7 +530,18 @@ impl Store {
 
     // --- Folders ---
 
+    /// Creates a folder; with a `parent` it becomes a subfolder (at most [`MAX_FOLDER_DEPTH`]
+    /// levels deep, the parent must exist).
     pub fn create_folder(&self, name: &str, parent: Option<i64>) -> anyhow::Result<i64> {
+        if let Some(p) = parent {
+            let depth = folder_depth(&self.folders()?, p);
+            if depth == 0 {
+                bail!("klasör bulunamadı: {p}");
+            }
+            if depth >= MAX_FOLDER_DEPTH {
+                bail!("klasörler en fazla {MAX_FOLDER_DEPTH} düzey olabilir");
+            }
+        }
         let conn = self.conn();
         conn.execute(
             "INSERT INTO folders (name, parent) VALUES (?1, ?2)",

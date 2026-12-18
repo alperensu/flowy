@@ -1,6 +1,6 @@
 import { NowState } from "../state.slint";
 import { Theme, Motion, Settings, Animations } from "../theme.slint";
-import { AppState, Page, SettingsState } from "../state.slint";
+import { AppState, Page, Pages, SettingsState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
@@ -318,6 +318,12 @@ export component PlayerBar inherits GlassPanel {
                     label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
                     clicked => { AppState.toggle-mini(); }
                 }
+            }
+            IconButton {
+                icon: @image-url("../icons/ellipsis.svg");
+                enabled: root.has;
+                label: @tr("Şarkı seçenekleri");
+                clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
             }
             IconButton {
                 icon: @image-url("../icons/mic-vocal.svg");
