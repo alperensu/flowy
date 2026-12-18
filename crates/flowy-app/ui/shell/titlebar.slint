@@ -43,6 +43,8 @@ component BarButton inherits Rectangle {
     // Yerel (NC) fare durumu; büyüt düğmesinde Rust yazar.
     in property <bool> native-hover;
     in property <bool> native-pressed;
+    // Minimal stil: 0 (yalnız ince ipucu) ile 1 (tam görünür) arası; Flowy stilinde hep 1.
+    in property <float> reveal: 1;
     callback clicked;
 
     out property <bool> hot: root.enabled && (ta.has-hover || root.native-hover || kf.has-focus);
@@ -58,7 +60,7 @@ component BarButton inherits Rectangle {
     animate background { duration: Motion.buttons; easing: Motion.ease; }
     transform-scale: root.down ? 0.94 : 1.0;
     animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.spring; }
-    opacity: root.enabled ? 1 : 0.35;
+    opacity: (root.enabled ? 1 : 0.35) * (0.2 + 0.8 * root.reveal);
     animate opacity { duration: Motion.buttons; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
@@ -220,19 +222,92 @@ export component NavButtons inherits Rectangle {
     }
 }
 
-export component TitleBar inherits Rectangle {
-    height: Settings.tb-h;
+// macOS tarzı renkli nokta: üzerine gelince (grup halinde) simgesi belirir.
+component DotButton inherits Rectangle {
+    // 0 kapat, 1 küçült, 2 büyüt.
+    in property <int> kind;
+    in property <string> label;
+    in property <bool> group-hot;
+    in property <bool> native-hover;
+    in property <bool> native-pressed;
+    callback clicked;
 
-    property <length> btn-y: (root.height - Settings.tb-btn-h) / 2;
+    out property <bool> hot: ta.has-hover || root.native-hover || kf.has-focus;
+    property <bool> down: ta.pressed || root.native-pressed;
+    property <color> tone: root.kind == 0 ? #ff5f57 : (root.kind == 1 ? #febc2e : #28c840);
 
-    NavButtons {
-        x: Settings.tb-margin;
-        y: root.btn-y;
+    width: Settings.tb-dot-w;
+    height: Settings.tb-btn-h;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: root.down ? root.tone.darker(18%) : root.tone;
+        border-width: 0.5px;
+        border-color: #00000033;
+        transform-scale: root.down ? 0.9 : 1.0;
+        animate background { duration: Motion.buttons; easing: Motion.ease; }
+        animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.spring; }
+
+        glyph := Path {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            viewbox-width: 7;
+            viewbox-height: 7;
+            stroke: #00000099;
+            stroke-width: 1.2px;
+            stroke-line-cap: round;
+            commands: root.kind == 0 ? "M0.5 0.5 L6.5 6.5 M6.5 0.5 L0.5 6.5"
+                : root.kind == 1 ? "M0.5 3.5 L6.5 3.5"
+                : "M0.5 3.5 L6.5 3.5 M3.5 0.5 L3.5 6.5";
+            opacity: root.group-hot ? 1 : 0;
+            animate opacity { duration: Motion.buttons; easing: Motion.ease; }
+        }
     }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    kf := KeyFocus {
+        radius: 8px;
+        activate => { root.clicked(); }
+    }
+}
+
+// Flowy ve Minimal: sağda üç hap düğme. Minimal'de düğmeler yalnız üzerine gelince tam görünür.
+component HapCluster inherits Rectangle {
+    in property <bool> minimal;
+    property <length> btn-y: (root.height - Settings.tb-btn-h) / 2;
+    property <bool> any-hot: minb.hot || maxb.hot || close.hot;
+    property <float> reveal: 1;
+    states [
+        shown when !root.minimal || root.any-hot: {
+            reveal: 1;
+            in {
+                animate reveal { duration: Motion.buttons; easing: Motion.ease; }
+            }
+        }
+        hidden when root.minimal && !root.any-hot: {
+            reveal: 0;
+            // Aralıktan geçerken titremesin: kısa bir bekleyişten sonra söner.
+            in {
+                animate reveal { delay: Motion.buttons == 0ms ? 0ms : 700ms; duration: Motion.buttons * 2; easing: Motion.ease; }
+            }
+        }
+    ]
 
     minb := BarButton {
         kind: 0;
         label: @tr("Küçült");
+        reveal: root.reveal;
         x: root.width - Settings.tb-margin - 3 * Settings.tb-btn-w - 2 * Settings.tb-gap;
         y: root.btn-y;
         clicked => { AppState.window-minimize(); }
@@ -240,6 +315,7 @@ export component TitleBar inherits Rectangle {
     maxb := BarButton {
         kind: 1;
         label: Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt");
+        reveal: root.reveal;
         x: root.width - Settings.tb-margin - 2 * Settings.tb-btn-w - Settings.tb-gap;
         y: root.btn-y;
         native-hover: Settings.max-hover;
@@ -249,6 +325,7 @@ export component TitleBar inherits Rectangle {
     close := BarButton {
         kind: 2;
         label: @tr("Kapat");
+        reveal: root.reveal;
         x: root.width - Settings.tb-margin - Settings.tb-btn-w;
         y: root.btn-y;
         clicked => { AppState.window-close(); }
@@ -272,5 +349,148 @@ export component TitleBar inherits Rectangle {
         show: close.hot;
         x: min(close.x + (close.width - self.width) / 2, root.width - self.width - 4px);
         y: root.height;
+    }
+}
+
+// macOS tarzı: solda kapat, küçült, büyüt noktaları; geri ve ileri düğmeleri onların sağında.
+component MacCluster inherits Rectangle {
+    property <length> btn-y: (root.height - Settings.tb-btn-h) / 2;
+    property <bool> any-hot: dot-close.hot || dot-min.hot || dot-max.hot;
+
+    dot-close := DotButton {
+        kind: 0;
+        label: @tr("Kapat");
+        group-hot: root.any-hot;
+        x: Settings.tb-margin;
+        y: root.btn-y;
+        clicked => { AppState.window-close(); }
+    }
+    dot-min := DotButton {
+        kind: 1;
+        label: @tr("Küçült");
+        group-hot: root.any-hot;
+        x: Settings.tb-margin + Settings.tb-dot-w + Settings.tb-dot-gap;
+        y: root.btn-y;
+        clicked => { AppState.window-minimize(); }
+    }
+    dot-max := DotButton {
+        kind: 2;
+        label: Settings.maximized ? @tr("Önceki boyut") : @tr("Büyüt");
+        group-hot: root.any-hot;
+        x: Settings.tb-margin + 2 * (Settings.tb-dot-w + Settings.tb-dot-gap);
+        y: root.btn-y;
+        native-hover: Settings.max-hover;
+        native-pressed: Settings.max-pressed;
+        clicked => { AppState.window-toggle-maximize(); }
+    }
+}
+
+export component TitleBar inherits Rectangle {
+    height: Settings.tb-h;
+
+    property <length> btn-y: (root.height - Settings.tb-btn-h) / 2;
+    property <bool> mac: Settings.tb-style == 2;
+    property <length> nav-x: root.mac
+        ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap
+        : Settings.tb-margin;
+
+    NavButtons {
+        x: root.nav-x;
+        y: root.btn-y;
+    }
+
+    if !root.mac: HapCluster {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        minimal: Settings.tb-style == 1;
+    }
+    if root.mac: MacCluster {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+}
+
+// Ayarlar > Görünüm: seçilen üst bar stilinin küçük, canlı önizlemesi (gerçek bileşenler değil,
+// yalnız görünüm; tıklanmaz). `style`: 0 Flowy, 1 Windows, 2 Minimal, 3 macOS tarzı.
+export component TitleBarPreview inherits Rectangle {
+    in property <int> style;
+    height: 30px;
+    border-radius: 8px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    clip: true;
+    accessible-role: none;
+
+    property <bool> hover: pv-ta.has-hover;
+    pv-ta := TouchArea { mouse-cursor: MouseCursor.default; }
+
+    // Pencere adı yer tutucusu.
+    Rectangle {
+        x: root.style == 3 ? 78px : 12px;
+        y: (root.height - self.height) / 2;
+        width: 56px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.text.with-alpha(0.18);
+    }
+
+    // Flowy / Minimal: sağda üç hap.
+    if root.style == 0 || root.style == 2: HorizontalLayout {
+        x: root.width - self.preferred-width - 6px;
+        y: (root.height - 18px) / 2;
+        height: 18px;
+        spacing: 3px;
+        for k in 3: Rectangle {
+            width: 22px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.style == 0 || root.hover ? Theme.hover : transparent;
+            opacity: root.style == 0 || root.hover ? 1 : 0.3;
+            animate opacity, background { duration: Motion.buttons; easing: Motion.ease; }
+            Rectangle {
+                width: 8px;
+                height: k == 0 ? 1px : 8px;
+                border-width: k == 0 ? 0px : 1px;
+                border-color: Theme.text-2;
+                background: k == 0 ? Theme.text-2 : transparent;
+                border-radius: k == 2 ? 4px : 0px;
+            }
+        }
+    }
+    // Windows: gerçek başlık çubuğu, yalnız düz yer tutucu simgeler.
+    if root.style == 1: HorizontalLayout {
+        x: root.width - self.preferred-width - 8px;
+        y: (root.height - 10px) / 2;
+        height: 10px;
+        spacing: 14px;
+        for k in 3: Rectangle {
+            width: 10px;
+            height: 10px;
+            border-width: k == 0 ? 0px : 1px;
+            border-color: Theme.text-2;
+            background: k == 0 ? Theme.text-2 : transparent;
+            // Küçült çizgisi ince.
+            Rectangle {
+                visible: k == 0;
+                y: 5px;
+                height: 1px;
+                background: Theme.text-2;
+            }
+        }
+    }
+    // macOS tarzı: solda üç renkli nokta.
+    if root.style == 3: HorizontalLayout {
+        x: 10px;
+        y: (root.height - 12px) / 2;
+        height: 12px;
+        spacing: 7px;
+        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: #ff5f57; }
+        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: #febc2e; }
+        Rectangle { width: 12px; height: 12px; border-radius: 6px; background: #28c840; }
     }
 }

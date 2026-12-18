@@ -2,6 +2,7 @@ import { Theme, Motion, Animations } from "../theme.slint";
 import { AppState, NowPlayingView } from "../state.slint";
 import { ArtistLinks } from "artist_links.slint";
 import { SmartBadge } from "buttons.slint";
+import { Marquee } from "marquee.slint";
 
 // Kapak boşsa yer tutucuya geçer. Gelen ve giden katmanlar bağımsız ölçülerde
 // esner, alfa normal eğriyle akar. Her katman bir sonraki kapak için yeniden kullanılır.
@@ -101,14 +102,14 @@ export component SongIdentity inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
-            Text {
+            Marquee {
                 text: layer.data.has-track ? layer.data.title : @tr("Çalan şarkı yok");
                 font-family: root.large ? Theme.font-display : Theme.font-text;
                 font-size: root.large ? Theme.fs-28 : Theme.fs-15;
                 font-weight: 600;
-                color: layer.data.has-track ? Theme.text : Theme.text-2;
-                overflow: elide;
-                accessible-role: none;
+                text-color: layer.data.has-track ? Theme.text : Theme.text-2;
+                playing: layer.current && AppState.now.playing;
+                suspended: AppState.window-minimized;
             }
             HorizontalLayout {
                 alignment: start;

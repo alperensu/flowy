@@ -356,6 +356,15 @@ const ENSURED_TABLES: &[&str] = &[
         imported_at INTEGER NOT NULL,
         PRIMARY KEY (provider, track_id)
     );",
+    // Waveform peaks per track (see peaks.rs): a fixed-size byte vector, safe to drop.
+    "CREATE TABLE IF NOT EXISTS track_peaks (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        peaks BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    ) WITHOUT ROWID;",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a

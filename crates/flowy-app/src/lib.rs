@@ -2,6 +2,7 @@
 
 slint::include_modules!();
 
+pub mod accent_tween;
 pub mod audio_ui;
 pub mod autoscroll;
 pub mod backend;
@@ -81,7 +82,13 @@ pub mod keys {
     pub const SHOW_SMART_PLAYLISTS: &str = "library.show_smart_playlists";
     /// `bool`, varsayılan kapalı: kişisel şarkı puanı satırlarda ve çalan şarkıda görünür.
     pub const TRACK_RATINGS: &str = "tracks.ratings";
-    /// `"flowy" | "windows"`, varsayılan Flowy üst barı; yeniden başlatınca uygulanır.
+    /// `bool`, varsayılan açık: konum çubuğunun arkasında dalga biçimi (önbellekteki sesten hesaplanır).
+    pub const WAVEFORM: &str = "ui.waveform";
+    /// `bool`, varsayılan kapalı: sağdaki "Şimdi çalan" paneli açık mı.
+    pub const NOW_PANEL_OPEN: &str = "ui.now_panel_open";
+    /// `u32` 300..=480 mantıksal piksel, varsayılan 360: panel genişliği.
+    pub const NOW_PANEL_WIDTH: &str = "ui.now_panel_width";
+    /// `"flowy" | "windows" | "minimal" | "mac"`, varsayılan Flowy üst barı; çalışırken uygulanır.
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
@@ -138,6 +145,9 @@ pub mod keys {
         SPOTIFY_LISTENERS,
         TRACK_RATINGS,
         TITLEBAR,
+        WAVEFORM,
+        NOW_PANEL_OPEN,
+        NOW_PANEL_WIDTH,
         PRELOAD,
         RESTORE_QUEUE,
         SMART_SHUFFLE,

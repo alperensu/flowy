@@ -1,0 +1,102 @@
+import { Theme, Animations } from "../theme.slint";
+
+// Karaoke zamanlaması: sağlayıcılar yalnız satır başlangıcı verir; çalan satırın dolgusu
+// satırın tahmini söylenme süresine yayılır (sonraki satıra kadar, en çok harf sayısına göre
+// bir süre; enstrümantal boşluklar dolguyu yavaşlatmaz).
+export global Karaoke {
+    // Dolgu açık mı: hareket kapalıyken ("Pil dostu") ve "Söz vurgusu" kapalıyken yok.
+    pure public function enabled(playing: bool, kind: int) -> bool {
+        return Animations.live && Animations.lyric-ms > 0 && playing && kind == 1;
+    }
+    pure public function fraction(i: int, pos: int, times: [int], duration: int, chars: int) -> float {
+        if i < 0 || i >= times.length {
+            return 0;
+        }
+        let st = times[i];
+        let en = i + 1 < times.length ? times[i + 1] : (duration > st ? duration : st + 4000);
+        let span = max(1, min(en - st, max(1200, chars * 85)));
+        return max(0, min(1, (pos - st) / span));
+    }
+}
+
+// Senkron söz satırı: `fill` 0..1 arasında soldan sağa ilerleyen vurgu dolgusu. Satır
+// sarılıp birden çok satıra bölünürse dolgu görsel satırları sırayla doldurur (her satıra
+// eşit pay). `fill` <= 0 ise dolgu çizilmez; çağıran, hareket kapalıyken 0 verir.
+export component KaraokeText inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size;
+    in property <string> font-family;
+    in property <int> font-weight: 600;
+    in property <length> letter-spacing: 0px;
+    in property <brush> base-color;
+    in property <brush> fill-color;
+    in property <float> fill: 0;
+    in property <TextHorizontalAlignment> alignment: TextHorizontalAlignment.left;
+
+    // Görsel satır sayısı: sarılmış yükseklik / tek satır yüksekliği.
+    property <length> line-h: root.fill > 0 ? probe.preferred-height : base.preferred-height;
+    property <int> lines: root.fill > 0 ? max(1, round(base.preferred-height / max(1px, root.line-h))) : 1;
+    // Tek satırdaki doğal genişlik (sarılmamış); dolgu genişliği buna göre ölçeklenir.
+    property <length> natural: root.fill > 0 ? single.preferred-width : root.width;
+    property <length> line-w: root.lines == 1 ? min(root.width, root.natural) : root.width;
+
+    preferred-height: base.preferred-height;
+    min-height: root.line-h;
+    accessible-role: AccessibleRole.none;
+
+    probe := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.fill > 0 ? "Ag" : "";
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+    single := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: root.fill > 0 ? root.text : "";
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        letter-spacing: root.letter-spacing;
+        wrap: no-wrap;
+    }
+    base := Text {
+        width: root.width;
+        text: root.text;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        letter-spacing: root.letter-spacing;
+        color: root.base-color;
+        wrap: word-wrap;
+        horizontal-alignment: root.alignment;
+    }
+
+    if root.fill > 0: Rectangle {
+        for k in root.lines: Rectangle {
+            property <float> part: max(0, min(1, root.fill * root.lines - k));
+            x: root.alignment == TextHorizontalAlignment.center ? (root.width - root.line-w) / 2
+                : root.alignment == TextHorizontalAlignment.right ? root.width - root.line-w : 0px;
+            y: k * root.line-h;
+            width: root.line-w * self.part;
+            height: root.line-h;
+            clip: true;
+            Text {
+                x: root.alignment == TextHorizontalAlignment.center ? -(root.width - root.line-w) / 2
+                    : root.alignment == TextHorizontalAlignment.right ? -(root.width - root.line-w) : 0px;
+                y: -k * root.line-h;
+                width: root.width;
+                text: root.text;
+                font-family: root.font-family;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                letter-spacing: root.letter-spacing;
+                color: root.fill-color;
+                wrap: word-wrap;
+                horizontal-alignment: root.alignment;
+            }
+        }
+    }
+}

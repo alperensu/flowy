@@ -1,6 +1,7 @@
 import { Theme, Motion, Animations } from "../theme.slint";
 import { IconButton, PlayButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
+import { Marquee } from "../components/marquee.slint";
 
 export { Animations }
 
@@ -104,11 +105,11 @@ export component MiniPlayer inherits Window {
                     animate opacity { duration: self.current ? Motion.song : Motion.quick(Motion.song); easing: Motion.ease; }
                     VerticalLayout {
                         alignment: center;
-                        Text {
+                        Marquee {
                             text: layer.current ? root.track-title : (i == 0 ? meta.title-a : meta.title-b);
                             font-size: Theme.fs-15;
-                            color: Theme.text;
-                            overflow: elide;
+                            text-color: Theme.text;
+                            playing: layer.current && root.is-playing;
                         }
                         Text {
                             text: layer.current ? root.artist : (i == 0 ? meta.artist-a : meta.artist-b);

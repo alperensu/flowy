@@ -10,6 +10,7 @@ mod dl_ctl;
 mod drag_ctl;
 mod list_tools_ctl;
 mod menu_ctl;
+mod panel_ctl;
 mod personal_ctl;
 mod statistics;
 
@@ -294,6 +295,7 @@ struct SongLinkToken {
 pub struct PagesCtl {
     ui: slint::Weak<AppWindow>,
     meta: Option<Meta>,
+    panel: panel_ctl::PanelState,
     pending_song_link: Option<String>,
     song_link_revision: u64,
     /// Bağlantıyla açılan şarkı: (arama sırası, parça). O aramanın ilk satırı olur.
@@ -853,6 +855,7 @@ impl PagesCtl {
         Self {
             ui,
             meta: None,
+            panel: Default::default(),
             pending_song_link: None,
             song_link_revision: 0,
             pinned_search_track: None,
@@ -1411,6 +1414,7 @@ impl PagesCtl {
 
     fn apply_art(&mut self, url: &str, px: u32, img: &Image, accent: Option<(u8, u8, u8)>) {
         let Some(ui) = self.ui() else { return };
+        self.apply_panel_art(&ui, url, img);
         if px == LARGE_ART_PX {
             if url == self.detail_art_url {
                 let d = ui.global::<DetailState>();
@@ -5116,6 +5120,7 @@ impl PagesCtl {
 
     /// Çekirdek olayı (Shell uyguladıktan sonra). `with_shell` çağrılmaz.
     pub fn on_core_event(&mut self, ev: &CoreEvent) {
+        self.panel_core_event(ev);
         crate::listen_together::core_event(ev);
         match ev {
             CoreEvent::NowPlaying(np) => {
@@ -5127,6 +5132,7 @@ impl PagesCtl {
                         .set_playing_key(key.as_str().into());
                 }
                 self.now_source = np.track.as_ref().and(np.source.clone());
+                self.panel_now_playing(np);
                 self.now_state = np.state;
                 self.sync_source_active();
                 if key != self.now_key {
@@ -5146,6 +5152,7 @@ impl PagesCtl {
                     self.apply_lyrics();
                     self.chords.track_changed(&self.now_key);
                     self.request_chords();
+                    self.panel_track_changed();
                     if let Some(ui) = self.ui() {
                         let n = ui.global::<NowState>();
                         n.set_has_art(false);
@@ -5261,8 +5268,10 @@ impl PagesCtl {
                     let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
                     let hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
                     let sponsorblock = st.get(flowy_core::SPONSORBLOCK_KEY).unwrap_or(false);
-                    let flowy_bar = crate::titlebar::uses_flowy_bar(
-                        st.get::<String>(keys::TITLEBAR).as_deref(),
+                    let bar_index = crate::titlebar::BarStyle::index_of(
+                        crate::titlebar::BarStyle::from_setting(
+                            st.get::<String>(keys::TITLEBAR).as_deref(),
+                        ),
                     );
                     post_pages(move |p| {
                         let Some(ui) = p.ui() else { return };
@@ -5276,7 +5285,7 @@ impl PagesCtl {
                             ));
                         });
                         p.set_backdrop_live(&ui, prefs.perf.backdrop);
-                        p.set_titlebar_live(&ui, i32::from(!flowy_bar));
+                        p.set_titlebar_live(&ui, bar_index);
                         let s = ui.global::<SettingsState>();
                         s.set_crossfade(crossfade as f32 / 1000.0);
                         s.set_crossfade_text(crossfade_label(crossfade).into());
@@ -5650,10 +5659,10 @@ impl PagesCtl {
         ui.global::<Settings>().set_backdrop_active(transparent);
     }
 
-    /// Üst bar stili çalışırken değişir: 0 Flowy düğmeleri, 1 Windows başlık çubuğu.
+    /// Üst bar stili çalışırken değişir: 0 Flowy, 1 Windows başlık çubuğu, 2 Minimal, 3 macOS tarzı.
     fn set_titlebar_live(&mut self, ui: &AppWindow, index: i32) {
         ui.global::<SettingsState>().set_titlebar(index);
-        crate::titlebar::apply_live(ui, index != 1);
+        crate::titlebar::apply_live(ui, crate::titlebar::BarStyle::from_index(index));
     }
 
     /// Çizim arka ucu (hafif mod / OpenGL) ayarı değişti. Yalnız bu ayar yeniden başlatma ister:
@@ -5915,6 +5924,7 @@ fn wire(ui: &AppWindow) {
             p.publish_chords();
         })
     });
+    panel_ctl::wire(ui);
     now.on_retry_chords(|| with_pages(|p| p.request_chords()));
     let st_chords = ui.global::<SettingsState>();
     st_chords.on_set_chords_panel(|on| with_pages(|p| p.set_chords_enabled(on)));
@@ -6211,7 +6221,8 @@ fn wire(ui: &AppWindow) {
             }
             p.persist(
                 keys::TITLEBAR,
-                if i == 1 { "windows" } else { "flowy" }.to_string(),
+                crate::titlebar::BarStyle::setting(crate::titlebar::BarStyle::from_index(i))
+                    .to_string(),
             );
         })
     });
@@ -6403,6 +6414,15 @@ fn wire(ui: &AppWindow) {
     st.on_rename_tag(|i| with_pages(|p| p.rename_tag_dialog(i)));
     st.on_delete_tag(|i| with_pages(|p| p.delete_tag_dialog(i)));
     st.on_clear_personal(|| with_pages(|p| p.clear_personal_dialog()));
+    st.on_set_waveform(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_waveform(on);
+            }
+            p.persist(keys::WAVEFORM, on);
+            p.waveform_changed(on);
+        })
+    });
     st.on_set_show_smart_playlists(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {

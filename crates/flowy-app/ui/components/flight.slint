@@ -1,0 +1,50 @@
+import { Motion, Animations } from "../theme.slint";
+
+// Kapak uçuşu: albüm ya da çalma listesi kartına basınca kartın kapağı, yeni sayfanın başlık
+// kapağına konum ve boyut değiştirerek uçar (app.slint'teki katman çizer). Kaynak ya da hedef
+// bilinmiyorsa (sayfa kapak göstermiyorsa, hareket kapalıysa) hiçbir şey olmaz ve sayfa geçişi
+// olduğu gibi çalışır.
+export global Flight {
+    // 0 boşta, 1 kaynak kaydedildi (hedef bekleniyor), 2 uçuyor.
+    in-out property <int> phase: 0;
+    in-out property <image> art;
+    in-out property <length> src-x;
+    in-out property <length> src-y;
+    in-out property <length> src-w;
+    in-out property <length> src-r;
+    in-out property <length> dst-x;
+    in-out property <length> dst-y;
+    in-out property <length> dst-w;
+    in-out property <length> dst-r;
+    // Uçuş süresi; ilerlemeyi (0..1) katmanın kendisi animasyonla sürer (app.slint).
+    out property <duration> total: Motion.pages * 1.35;
+
+    // Hareket kapalıyken ("Pil dostu" dahil) uçuş hiç başlamaz.
+    public function begin(art: image, x: length, y: length, w: length, r: length) {
+        if Animations.pages-ms == 0 || art.width == 0 || w <= 0px {
+            return;
+        }
+        self.phase = 1;
+        self.art = art;
+        self.src-x = x;
+        self.src-y = y;
+        self.src-w = w;
+        self.src-r = r;
+    }
+    // Sayfa başlığındaki kapak konumunu bildirir (sayfa kayarken de çağrılır).
+    public function arrived(x: length, y: length, w: length, r: length) {
+        if self.phase == 0 {
+            return;
+        }
+        self.dst-x = x;
+        self.dst-y = y;
+        self.dst-w = w;
+        self.dst-r = r;
+        if self.phase == 1 {
+            self.phase = 2;
+        }
+    }
+    public function finish() {
+        self.phase = 0;
+    }
+}

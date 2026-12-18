@@ -29,6 +29,9 @@ export component Slider inherits Rectangle {
     property <float> ripple;
     // Devre dışı kalınca (parça değişti, süre 0) süren sürükleme bırakılmış sayılmaz: bayrak düşer.
     changed enabled => { if !root.enabled { root.armed = false; } }
+    // Konum çubuğunun arkasına çizilen ince dalga biçimi: SVG yol komutları, görünüm kutusu 400x100.
+    // Boşsa çizilmez. İlerleme dolgusunun altında kalan bölüm vurgu renginde boyanır.
+    in property <string> wave;
     callback moved(float);
     callback released(float);
 
@@ -39,6 +42,33 @@ export component Slider inherits Rectangle {
     accessible-value: round(root.shown * 100) + "%";
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
+
+    if root.wave != "": Rectangle {
+        width: root.width;
+        height: root.height;
+        opacity: root.enabled ? 1 : 0.4;
+        Path {
+            width: root.width;
+            height: root.height;
+            viewbox-width: 400;
+            viewbox-height: 100;
+            commands: root.wave;
+            fill: Theme.text.with-alpha(0.22);
+        }
+        Rectangle {
+            width: root.width * root.shown;
+            height: root.height;
+            clip: true;
+            Path {
+                width: root.width;
+                height: root.height;
+                viewbox-width: 400;
+                viewbox-height: 100;
+                commands: root.wave;
+                fill: Theme.accent.with-alpha(0.7);
+            }
+        }
+    }
 
     rail := Rectangle {
         height: root.hot ? root.thickness + 2px : root.thickness;

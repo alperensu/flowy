@@ -8,6 +8,7 @@ import { KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
+import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
 import { ComboBox } from "std-widgets.slint";
 
@@ -926,16 +927,30 @@ export component SettingsPage inherits Rectangle {
                         sid: "titlebar";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Üst bar");
-                        hint: @tr("Flowy'nin kendi pencere düğmeleri ya da Windows başlık çubuğu.");
+                        hint: @tr("Flowy'nin kendi pencere düğmeleri, yalnız üzerine gelince beliren düğmeler, macOS tarzı renkli noktalar ya da Windows başlık çubuğu. Seçince hemen uygulanır.");
                         Chip {
                             text: @tr("Flowy");
                             selected: SettingsState.titlebar == 0;
                             clicked => { SettingsState.set-titlebar(0); }
                         }
                         Chip {
+                            text: @tr("Minimal");
+                            selected: SettingsState.titlebar == 2;
+                            clicked => { SettingsState.set-titlebar(2); }
+                        }
+                        Chip {
+                            text: @tr("macOS tarzı");
+                            selected: SettingsState.titlebar == 3;
+                            clicked => { SettingsState.set-titlebar(3); }
+                        }
+                        Chip {
                             text: @tr("Windows");
                             selected: SettingsState.titlebar == 1;
                             clicked => { SettingsState.set-titlebar(1); }
+                        }
+                        TitleBarPreview {
+                            width: 180px;
+                            style: SettingsState.titlebar;
                         }
                     }
                     if SettingsState.shown("cover-bg", 0): Row {
@@ -947,6 +962,17 @@ export component SettingsPage inherits Rectangle {
                             label: @tr("Kapak arka planı");
                             on: SettingsState.cover-bg;
                             toggled(v) => { SettingsState.set-cover-bg(v); }
+                        }
+                    }
+                    if SettingsState.shown("waveform", 0): Row {
+                        sid: "waveform";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Konum çubuğunda dalga biçimi");
+                        hint: @tr("Çalan şarkının ses dalgası ilerleme çubuğunun arkasında ince bir şekilde görünür. Yalnızca önbellekteki ya da indirilmiş sesten, arka planda hesaplanır; Pil dostu hazır ayarında hesaplanmaz.");
+                        Toggle {
+                            label: @tr("Konum çubuğunda dalga biçimi");
+                            on: SettingsState.waveform;
+                            toggled(v) => { SettingsState.set-waveform(v); }
                         }
                     }
                     if SettingsState.shown("sidebar-artists", 0): Row {

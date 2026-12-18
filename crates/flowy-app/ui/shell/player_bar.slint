@@ -1,4 +1,4 @@
-import { NowState } from "../state.slint";
+import { NowState, Pages } from "../state.slint";
 import { Theme, Motion, Settings, Animations } from "../theme.slint";
 import { AppState, Page, Pages, SettingsState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
@@ -24,6 +24,23 @@ export component PlayerBar inherits GlassPanel {
 
     height: 80px;
     elevated: true;
+
+    // Bağlantı koptuğunda (çevrimdışı) kapak ve ilerleme çubuğu yavaşça "nefes alır"; saat yalnız
+    // çevrimdışıyken, pencere görünürken ve hareket açıkken çalışır (bağlantı gelince durur).
+    property <bool> waiting: Pages.offline && root.has;
+    property <bool> breathing: root.waiting && Animations.live && !AppState.window-minimized;
+    property <int> breath-ms: 0;
+    property <float> breath: root.breathing ? 0.5 + 0.5 * sin(root.breath-ms / 1700.0 * 360deg) : 0;
+    changed breathing => {
+        if !root.breathing {
+            root.breath-ms = 0;
+        }
+    }
+    Timer {
+        interval: 50ms;
+        running: root.breathing;
+        triggered => { root.breath-ms += 50; }
+    }
 
     if Animations.snowfall && !AppState.window-minimized: Rectangle {
         clip: true;
@@ -61,8 +78,24 @@ export component PlayerBar inherits GlassPanel {
                 clip: !Theme.lite;
                 background: Theme.text.with-alpha(0.059);
                 transform-scale: Motion.pulse ? 1 + 0.045 * AppState.audio-level : 1;
+                opacity: 1 - 0.3 * root.breath;
                 art: AppState.has-cover ? AppState.cover : root.empty-cover;
                 placeholder: true;
+
+                // Kapağa tıklayınca sağdaki "Şimdi çalan" paneli açılır ya da kapanır.
+                cover-ta := TouchArea {
+                    enabled: root.has;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { AppState.toggle-panel(); }
+                }
+                cover-kf := KeyFocus {
+                    enabled: root.has;
+                    radius: Theme.r-cover-s;
+                    activate => { AppState.toggle-panel(); }
+                }
+                accessible-role: button;
+                accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+                accessible-action-default => { AppState.toggle-panel(); }
             }
 
             SongIdentity {
@@ -253,6 +286,8 @@ export component PlayerBar inherits GlassPanel {
                 }
                 progress-slider := Slider {
                     value: root.progress;
+                    opacity: 1 - 0.35 * root.breath;
+                    wave: SettingsState.waveform ? NowState.wave-path : "";
                     enabled: root.has && AppState.now.duration-ms > 0;
                     label: @tr("Şarkı konumu");
                     bubble-text: root.drag-text;
@@ -267,7 +302,7 @@ export component PlayerBar inherits GlassPanel {
 
         // Sağ: uyku, sözler, kuyruk, ses
         HorizontalLayout {
-            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 174px : 148px) : root.width * 0.28;
+            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 210px : 184px) : root.width * 0.28;
             animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
             spacing: Theme.sp-4;
@@ -340,6 +375,14 @@ export component PlayerBar inherits GlassPanel {
                 }
             }
             IconButton {
+                icon: @image-url("../icons/panel-right.svg");
+                active: AppState.panel-open;
+                enabled: root.has;
+                label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+                tip: @tr("Şimdi çalan paneli");
+                clicked => { AppState.toggle-panel(); }
+            }
+            IconButton {
                 icon: @image-url("../icons/list-music.svg");
                 active: AppState.queue-open;
                 label: @tr("Sıradakiler");
@@ -383,6 +426,41 @@ export component PlayerBar inherits GlassPanel {
                 moved(v) => { AppState.set-volume(v); }
                 released(v) => { AppState.commit-volume(v); }
                 }
+            }
+        }
+    }
+
+    // Çevrimdışı rozeti: çubuğun altında, orta sütunun altında ortalı.
+    if root.waiting: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 2px;
+        width: chip-row.preferred-width + 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.text.with-alpha(0.075);
+        opacity: 0.65 + 0.35 * root.breath;
+        accessible-role: text;
+        accessible-label: @tr("Bağlantı bekleniyor");
+        chip-row := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 5px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                    opacity: 0.4 + 0.6 * root.breath;
+                }
+            }
+            Text {
+                text: @tr("Bağlantı bekleniyor");
+                font-size: 11px;
+                color: Theme.text-2;
+                vertical-alignment: center;
             }
         }
     }

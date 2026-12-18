@@ -3,6 +3,7 @@ import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
 import { Drag } from "drag.slint";
 import { SmartCoverOverlay } from "smart_cover.slint";
+import { Flight } from "flight.slint";
 
 // Beğenilenler karosu: mor-mavi degrade üzerinde dolu kalp (kenar çubuğu, kütüphane, başlık).
 export component LikedTile inherits Rectangle {
@@ -33,6 +34,8 @@ export component Card inherits Rectangle {
     in property <bool> play-hint: false;
     // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
     in property <int> order: -1;
+    // Albüm ve liste kartları: basınca kapak sayfa başlığına uçar (Flight).
+    in property <bool> flight: false;
     property <bool> entered: root.order < 0 || root.order >= 8 || Animations.list-ms == 0;
     Timer {
         interval: 16ms;
@@ -159,6 +162,9 @@ export component Card inherits Rectangle {
         // Sürükleme bırakması tıklama sayılmaz.
         clicked => {
             if !Drag.blocks-click {
+                if root.flight {
+                    Flight.begin(root.cover, art.absolute-position.x, art.absolute-position.y, art.width, Theme.r-cover-s);
+                }
                 root.clicked();
             }
         }

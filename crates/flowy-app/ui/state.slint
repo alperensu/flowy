@@ -33,6 +33,14 @@ export struct NowPlayingView {
     duration-text: string,
 }
 
+// "Benzer" listesi (şimdi çalan paneli): sağlayıcının radyo önerisinden gelen şarkı.
+export struct RelatedItem {
+    title: string,
+    artist: string,
+    art: image,
+    art-url: string,
+}
+
 export struct SidebarItem {
     // "playlist" (yerel liste) | "rplaylist" (uzak çalma listesi) | "liked" | "smart" | "album" | "artist"
     kind: string,
@@ -214,6 +222,16 @@ export global AppState {
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
     in-out property <int> queue-manual;
     in-out property <bool> queue-open;
+    // Sağdaki "Şimdi çalan" paneli: açık mı ve genişliği (Rust kaydeder, açılışta geri yükler).
+    in-out property <bool> panel-open;
+    in-out property <length> panel-width: 360px;
+    callback toggle-panel();
+    // Panel açıldı/kapandı (her yoldan): Rust kalıcı yazar ve tembel yükler.
+    callback panel-toggled(bool);
+    // Genişlik bırakılınca kalıcı yazılır.
+    callback panel-width-committed(length);
+    // Sıradaki kaçıncı şarkıya atla (öncekiler kuyruktan düşer).
+    callback queue-play(int);
     in-out property <string> listen-together;
     in-out property <string> listen-together-status;
     in-out property <string> listen-together-hint;
@@ -552,6 +570,28 @@ export global NowState {
     in-out property <int> rating;
     callback rate(int);
 
+    // --- Şimdi çalan paneli; Rust: src/pages/controller/panel_ctl.rs ---
+    // "<liste adı> çalınıyor"; kaynak bilinmiyorsa boş.
+    in-out property <string> context-title;
+    // Sanatçı hakkında kartı (tembel yüklenir, önbelleğe alınır).
+    in-out property <string> about-id;
+    in-out property <string> about-name;
+    in-out property <string> about-line;
+    in-out property <image> about-art;
+    in-out property <string> about-art-url;
+    in-out property <bool> about-loading;
+    in-out property <bool> about-can-follow;
+    in-out property <bool> about-following;
+    callback toggle-about-follow();
+    // Benzer şarkılar (sağlayıcı radyosu varsa).
+    in-out property <[RelatedItem]> related;
+    in-out property <bool> related-loading;
+    callback play-related(int);
+    callback share-now();
+    // Konum çubuğunun arkasındaki dalga biçimi: SVG yol komutları (görünüm kutusu 400x100);
+    // boşsa çizilmez.
+    in-out property <string> wave-path;
+
     // --- Enstrüman (akor) bölümü; Rust: src/pages/chords_ui.rs ---
     // 0 sözler, 1 enstrüman
     in-out property <int> panel-tab: 0;
@@ -812,6 +852,8 @@ export global SettingsState {
     in-out property <bool> ratings: false;
     // Ayarlar > Kitaplık > Etiketler: kullanılan etiketler ve şarkı sayıları.
     in-out property <[TagRow]> tag-rows;
+    // Konum çubuğunda dalga biçimi (yerelde önbellek dosyasından hesaplanır).
+    in-out property <bool> waveform: true;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -859,6 +901,7 @@ export global SettingsState {
     callback rename-tag(int);
     callback delete-tag(int);
     callback clear-personal();
+    callback set-waveform(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);

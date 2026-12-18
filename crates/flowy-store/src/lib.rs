@@ -11,6 +11,7 @@ mod images;
 mod library;
 mod list_tools;
 mod listening;
+mod peaks;
 mod personal;
 mod schema;
 mod scrobble_queue;

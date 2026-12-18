@@ -1,0 +1,468 @@
+//! Sağdaki "Şimdi çalan" paneli (bağlam başlığı, sanatçı kartı, Benzer listesi, paylaş) ve
+//! konum çubuğunun dalga biçimi. Panel kapalıyken ağ isteği yapılmaz; açılınca çalan şarkı için
+//! tembel yüklenir ve sonuçlar önbelleğe alınır.
+
+use std::collections::{HashMap, VecDeque};
+
+use flowy_core::{AppCommand, CoreEvent, NowPlaying, QueueSource, track_key};
+use flowy_plugin_api::{Artist, MetadataProvider, ProviderResult, Track, best_thumbnail};
+use flowy_store::PinKind;
+use slint::{ComponentHandle, Image, Model, SharedString};
+
+use super::{
+    PIN_META_SCOPE, PagesCtl, PinMeta, pin_error_text, pin_meta_key, post_pages, toast, vec_model,
+    with_pages,
+};
+use crate::i18n::t;
+use crate::meta::guarded;
+use crate::pages::now_panel::{about_line, about_target, context_title, peaks_path};
+use crate::pages::{CARD_ART_PX, ROW_ART_PX, row_art_url, sized_thumb};
+use crate::{AppState, NowState, RelatedItem, SettingsState, keys, warn};
+
+/// Bellekte tutulan sanatçı kartı ve benzer listesi sayısı.
+const CACHE_ENTRIES: usize = 24;
+/// Benzer listesinde gösterilen en çok şarkı.
+const RELATED_MAX: usize = 8;
+
+#[derive(Clone)]
+struct About {
+    name: String,
+    art_url: String,
+    line: String,
+}
+
+#[derive(Default)]
+pub(super) struct PanelState {
+    /// Panel şu an açık mı (Slint `AppState.panel-open` yansıması).
+    open: bool,
+    about_gen: u64,
+    about_cache: HashMap<String, About>,
+    about_order: VecDeque<String>,
+    /// Sanatçı kartının kapak adresi (küçük resim gelince eşleşir).
+    pub(super) about_art_url: String,
+    related_gen: u64,
+    related_cache: HashMap<String, Vec<Track>>,
+    related_order: VecDeque<String>,
+    related_tracks: Vec<Track>,
+    /// Dalga biçimi istenen şarkı anahtarı (geç gelen sonuçlar elenir).
+    peaks_key: String,
+}
+
+fn remember<V>(map: &mut HashMap<String, V>, order: &mut VecDeque<String>, key: String, v: V) {
+    if map.insert(key.clone(), v).is_none() {
+        order.push_back(key);
+    }
+    while order.len() > CACHE_ENTRIES {
+        if let Some(old) = order.pop_front() {
+            map.remove(&old);
+        }
+    }
+}
+
+impl PagesCtl {
+    // --- Bağlam başlığı ---
+
+    /// Her NowPlaying olayında: "<liste adı> çalınıyor".
+    pub(super) fn panel_now_playing(&mut self, np: &NowPlaying) {
+        let Some(ui) = self.ui() else { return };
+        let library = ui.global::<AppState>().get_library();
+        let title = context_title(np.source.as_ref(), np.track.as_ref(), |id| {
+            (0..library.row_count())
+                .filter_map(|i| library.row_data(i))
+                .find(|r| r.id.as_str() == id)
+                .map(|r| r.title.to_string())
+        });
+        let n = ui.global::<NowState>();
+        if n.get_context_title().as_str() != title {
+            n.set_context_title(title.into());
+        }
+    }
+
+    /// Şarkı değişti: panel verileri sıfırlanır, panel açıksa yenileri istenir; dalga biçimi istenir.
+    pub(super) fn panel_track_changed(&mut self) {
+        self.panel.related_tracks.clear();
+        if let Some(ui) = self.ui() {
+            let n = ui.global::<NowState>();
+            n.set_related(vec_model(Vec::new()));
+            n.set_related_loading(false);
+        }
+        self.panel.related_gen += 1;
+        self.panel.about_gen += 1;
+        let open = self
+            .ui()
+            .is_some_and(|ui| ui.global::<AppState>().get_panel_open());
+        self.panel.open = open;
+        if open {
+            self.load_about();
+            self.load_related();
+        } else if let Some(ui) = self.ui() {
+            // Kapalı panel eski sanatçıyı göstermesin: açılınca yeniden yüklenir.
+            let n = ui.global::<NowState>();
+            n.set_about_id(SharedString::new());
+            n.set_about_loading(false);
+        }
+        self.request_peaks();
+    }
+
+    /// Panel açıldı ya da kapandı (Slint `changed`): kalıcı yazılır, açılınca tembel yüklenir.
+    pub(super) fn panel_toggled(&mut self, open: bool) {
+        if self.panel.open == open {
+            return;
+        }
+        self.panel.open = open;
+        self.persist(keys::NOW_PANEL_OPEN, open);
+        if open && self.now_track.is_some() {
+            self.load_about();
+            self.load_related();
+        }
+    }
+
+    pub(super) fn panel_width_committed(&mut self, w: f32) {
+        let w = crate::pages::settings::clamp_panel_width(w.round().max(0.0) as u32);
+        self.persist(keys::NOW_PANEL_WIDTH, w);
+    }
+
+    // --- Sanatçı hakkında ---
+
+    fn load_about(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        let Some((id, name)) = self.now_track.as_ref().and_then(about_target) else {
+            n.set_about_id(SharedString::new());
+            return;
+        };
+        self.panel.about_gen += 1;
+        let gen_ = self.panel.about_gen;
+        let same = n.get_about_id().as_str() == id;
+        n.set_about_id(id.clone().into());
+        n.set_about_can_follow(true);
+        if !same {
+            n.set_about_name(name.into());
+            n.set_about_line(SharedString::new());
+            n.set_about_art(Image::default());
+            self.panel.about_art_url.clear();
+        }
+        // Takip durumu (sabitlenmiş sanatçı) depodan.
+        let pin_id = id.clone();
+        self.store(move |st| {
+            let pinned = st
+                .pinned()
+                .unwrap_or_default()
+                .iter()
+                .any(|(k, key)| *k == PinKind::Artist && *key == pin_id);
+            post_pages(move |p| {
+                if let Some(ui) = p.ui()
+                    && ui.global::<NowState>().get_about_id().as_str() == pin_id
+                {
+                    ui.global::<NowState>().set_about_following(pinned);
+                }
+            });
+        });
+        if let Some(a) = self.panel.about_cache.get(&id).cloned() {
+            self.show_about(&id, &a);
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        n.set_about_loading(true);
+        let (yt, key) = (meta.yt.clone(), id.clone());
+        meta.spawn(async move {
+            let res = guarded(async move { yt.artist(&key).await }).await;
+            post_pages(move |p| p.about_loaded(gen_, id, res));
+        });
+    }
+
+    fn about_loaded(&mut self, gen_: u64, id: String, res: ProviderResult<Artist>) {
+        let about = match res {
+            Ok(a) => {
+                let art_url = best_thumbnail(&a.summary.thumbnails, CARD_ART_PX)
+                    .map(|t| sized_thumb(&t.url, CARD_ART_PX))
+                    .unwrap_or_default();
+                let about = About {
+                    name: a.summary.name.clone(),
+                    art_url,
+                    line: about_line(a.subscriber_count, a.albums.len()),
+                };
+                remember(
+                    &mut self.panel.about_cache,
+                    &mut self.panel.about_order,
+                    id.clone(),
+                    about.clone(),
+                );
+                about
+            }
+            Err(e) => {
+                warn(format!("sanatçı kartı alınamadı: {e}"));
+                if gen_ == self.panel.about_gen
+                    && let Some(ui) = self.ui()
+                {
+                    ui.global::<NowState>().set_about_loading(false);
+                }
+                return;
+            }
+        };
+        if gen_ == self.panel.about_gen {
+            self.show_about(&id, &about);
+        }
+    }
+
+    fn show_about(&mut self, id: &str, a: &About) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        if n.get_about_id().as_str() != id {
+            return;
+        }
+        n.set_about_loading(false);
+        n.set_about_name(a.name.clone().into());
+        n.set_about_line(a.line.clone().into());
+        if self.panel.about_art_url != a.art_url {
+            self.panel.about_art_url = a.art_url.clone();
+            n.set_about_art(Image::default());
+        }
+        if !a.art_url.is_empty() {
+            self.want_art(a.art_url.clone().into(), CARD_ART_PX as i32, true);
+        }
+    }
+
+    /// Küçük resim geldi: sanatçı kartı ve Benzer satırları (her boyutta).
+    pub(super) fn apply_panel_art(&self, ui: &crate::AppWindow, url: &str, img: &Image) {
+        let n = ui.global::<NowState>();
+        if !self.panel.about_art_url.is_empty() && url == self.panel.about_art_url {
+            n.set_about_art(img.clone());
+        }
+        super::fill(
+            &n.get_related(),
+            url,
+            img,
+            |r: &RelatedItem| &r.art_url,
+            |r, i| r.art = i,
+        );
+    }
+
+    /// "Takip et": sanatçıyı kenar çubuğuna sabitler (sanatçı sayfasındaki düğmeyle aynı kayıt).
+    pub(super) fn toggle_about_follow(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        let id = n.get_about_id().to_string();
+        if id.is_empty() {
+            return;
+        }
+        let want = !n.get_about_following();
+        let meta = PinMeta {
+            title: n.get_about_name().to_string(),
+            subtitle: t("Sanatçı").to_string(),
+            art_url: String::new(),
+        };
+        n.set_about_following(want);
+        self.store(move |st| match st.set_pinned(PinKind::Artist, &id, want) {
+            Ok(()) => {
+                if want && let Ok(j) = serde_json::to_string(&meta) {
+                    let _ = st.cache_put_scoped(
+                        PIN_META_SCOPE,
+                        &pin_meta_key(PinKind::Artist, &id),
+                        &j,
+                        3_153_600_000,
+                    );
+                }
+                post_pages(|p| p.reload_library_and_sidebar());
+                toast(if want {
+                    t("Sabitlendi")
+                } else {
+                    t("Sabitleme kaldırıldı")
+                });
+            }
+            Err(e) => {
+                warn(format!("sabitlenemedi: {e:#}"));
+                let back = !want;
+                post_pages(move |p| {
+                    if let Some(ui) = p.ui() {
+                        ui.global::<NowState>().set_about_following(back);
+                    }
+                });
+                toast(pin_error_text(st, want));
+            }
+        });
+    }
+
+    // --- Benzer ---
+
+    fn load_related(&mut self) {
+        let Some(track) = self.now_track.clone() else {
+            return;
+        };
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        let key = track_key(&track);
+        self.panel.related_gen += 1;
+        let gen_ = self.panel.related_gen;
+        if let Some(list) = self.panel.related_cache.get(&key).cloned() {
+            self.show_related(list);
+            return;
+        }
+        // Yalnız YouTube video kimlikleri için radyo vardır.
+        if !flowy_core::is_video_id(&track.id) {
+            n.set_related_loading(false);
+            return;
+        }
+        let Some(meta) = self.meta.clone() else {
+            return;
+        };
+        n.set_related_loading(true);
+        let (yt, id) = (meta.yt.clone(), track.id.clone());
+        meta.spawn(async move {
+            let res = guarded(async move { yt.radio(&id).await }).await;
+            post_pages(move |p| p.related_loaded(gen_, key, track.id, res));
+        });
+    }
+
+    fn related_loaded(
+        &mut self,
+        gen_: u64,
+        key: String,
+        seed_id: String,
+        res: ProviderResult<Vec<Track>>,
+    ) {
+        let list = match res {
+            Ok(tracks) => {
+                let mut seen = std::collections::HashSet::new();
+                let list: Vec<Track> = tracks
+                    .into_iter()
+                    .filter(|t| t.id != seed_id && seen.insert(t.id.clone()))
+                    .take(RELATED_MAX)
+                    .collect();
+                remember(
+                    &mut self.panel.related_cache,
+                    &mut self.panel.related_order,
+                    key,
+                    list.clone(),
+                );
+                list
+            }
+            Err(e) => {
+                warn(format!("benzer şarkılar alınamadı: {e}"));
+                Vec::new()
+            }
+        };
+        if gen_ == self.panel.related_gen {
+            self.show_related(list);
+        }
+    }
+
+    fn show_related(&mut self, list: Vec<Track>) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_related_loading(false);
+        let items: Vec<RelatedItem> = list
+            .iter()
+            .map(|t| RelatedItem {
+                title: crate::pages::ui_text(&t.title),
+                artist: crate::pages::ui_text(&t.artist_line()),
+                art: Image::default(),
+                art_url: row_art_url(t),
+            })
+            .collect();
+        self.panel.related_tracks = list;
+        n.set_related(vec_model(items));
+        let urls: Vec<SharedString> = self.panel.related_tracks.iter().map(row_art_url).collect();
+        for url in urls {
+            self.want_art(url, ROW_ART_PX as i32, false);
+        }
+    }
+
+    /// Sıradaki listesinden bir şarkıya atla: önündeki sıradakiler kuyruktan düşer.
+    pub(super) fn queue_play(&self, index: i32) {
+        let Ok(n) = usize::try_from(index) else {
+            return;
+        };
+        for _ in 0..n {
+            self.send(AppCommand::RemoveUpcoming(0));
+        }
+        self.send(AppCommand::Next);
+    }
+
+    pub(super) fn play_related(&self, index: i32) {
+        let Ok(i) = usize::try_from(index) else {
+            return;
+        };
+        if i < self.panel.related_tracks.len() {
+            self.send(AppCommand::PlayContext {
+                tracks: self.panel.related_tracks.clone(),
+                start: i,
+                source: QueueSource::Radio,
+            });
+        }
+    }
+
+    // --- Paylaş ---
+
+    pub(super) fn share_now(&self) {
+        let url = self
+            .now_track
+            .as_ref()
+            .and_then(|t| crate::pages::share::track_url(&t.id));
+        match url {
+            Some(url) if crate::pages::share::copy_text(&url) => {
+                toast(t("Bağlantı kopyalandı"));
+            }
+            _ => toast(t("Bağlantı kopyalanamadı")),
+        }
+    }
+
+    // --- Dalga biçimi ---
+
+    /// Çalan şarkının dalga biçimini ister (önbellek dosyasından arka planda; ağdan indirmez).
+    /// Ayar kapalıyken, Pil dostu hazır ayarında ve oyun modunda hesaplanmaz.
+    pub(super) fn request_peaks(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let n = ui.global::<NowState>();
+        n.set_wave_path(SharedString::new());
+        self.panel.peaks_key.clear();
+        let wanted = ui.global::<SettingsState>().get_waveform()
+            && !self.chords_battery_saver()
+            && !crate::game::ui_quiet();
+        match (&self.now_track, wanted) {
+            (Some(t), true) => {
+                self.panel.peaks_key = track_key(t);
+                self.send_quiet(AppCommand::ComputePeaks(Some(t.clone())));
+            }
+            _ => self.send_quiet(AppCommand::ComputePeaks(None)),
+        }
+    }
+
+    /// "Dalga biçimi" ayarı değişti.
+    pub(super) fn waveform_changed(&mut self, _on: bool) {
+        self.request_peaks();
+    }
+
+    /// Çekirdek olayı: dalga biçimi hazır.
+    pub(super) fn panel_core_event(&mut self, ev: &CoreEvent) {
+        if let CoreEvent::Peaks { key, peaks } = ev
+            && *key == self.panel.peaks_key
+            && let Some(ui) = self.ui()
+        {
+            ui.global::<NowState>()
+                .set_wave_path(peaks_path(peaks).into());
+        }
+    }
+}
+
+/// Arayüz geri çağrıları.
+pub(super) fn wire(ui: &crate::AppWindow) {
+    let st = ui.global::<AppState>();
+    st.on_toggle_panel(|| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                let a = ui.global::<AppState>();
+                a.set_panel_open(!a.get_panel_open());
+            }
+        });
+    });
+    st.on_queue_play(|i| with_pages(|p| p.queue_play(i)));
+    st.on_panel_toggled(|open| with_pages(|p| p.panel_toggled(open)));
+    st.on_panel_width_committed(|w| with_pages(|p| p.panel_width_committed(w)));
+    let n = ui.global::<NowState>();
+    n.on_toggle_about_follow(|| with_pages(|p| p.toggle_about_follow()));
+    n.on_play_related(|i| with_pages(|p| p.play_related(i)));
+    n.on_share_now(|| with_pages(|p| p.share_now()));
+}
