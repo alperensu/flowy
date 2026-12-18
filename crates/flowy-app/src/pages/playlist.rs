@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::HashSet};
+use std::cmp::Reverse;
 
 use flowy_store::PlaylistEntry;
 use icu_normalizer::ComposingNormalizer;
@@ -97,39 +97,6 @@ pub(super) fn sorted_entries(entries: &[PlaylistEntry], sort: PlaylistSort) -> V
     rows
 }
 
-fn normalize(value: &str) -> String {
-    turkish_fold(value)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Rows that repeat an earlier kept row, by `(provider, id)` or by normalized title plus
-/// primary artist. A row is a duplicate only when it directly matches a kept row; matches are
-/// never chained through rows that were themselves dropped or through a different key.
-pub(super) fn duplicate_positions(entries: &[PlaylistEntry]) -> Vec<i64> {
-    let ordered = sorted_entries(entries, PlaylistSort::default());
-    let mut ids = HashSet::new();
-    let mut metadata = HashSet::new();
-    let mut duplicates = Vec::new();
-    for entry in ordered {
-        let track = &entry.track;
-        let title = normalize(&track.title);
-        let artist = normalize(&track.artist_line());
-        let by_id = (!track.id.is_empty()).then(|| (track.provider.clone(), track.id.clone()));
-        let by_metadata = (!title.is_empty() && !artist.is_empty()).then_some((title, artist));
-        let seen = by_id.as_ref().is_some_and(|k| ids.contains(k))
-            || by_metadata.as_ref().is_some_and(|k| metadata.contains(k));
-        if seen {
-            duplicates.push(entry.position);
-        } else {
-            ids.extend(by_id);
-            metadata.extend(by_metadata);
-        }
-    }
-    duplicates
-}
-
 #[cfg(test)]
 mod tests {
     use flowy_plugin_api::{ArtistRef, Track};
@@ -177,45 +144,5 @@ mod tests {
         assert_eq!(positions(SortField::Title, true), [0, 1, 4, 5, 2, 6, 3]);
         assert_eq!(positions(SortField::Artist, false), [4, 5, 2, 6, 1, 3, 0]);
         assert_eq!(positions(SortField::Artist, true), [0, 3, 1, 2, 6, 5, 4]);
-    }
-
-    #[test]
-    fn duplicate_groups_keep_the_earliest_entry_and_use_turkish_case() {
-        let entries = [
-            entry(20, "ref", " IŞIK   ŞEHİR ", "İPEK"),
-            entry(7, "alt", "ışık s\u{327}ehir", "ipek"),
-            entry(2, "ref", "Başka başlık", "Başka sanatçı"),
-            entry(11, "unique", "işık şehir", "ipek"),
-            entry(12, "", "Aynı başlık", ""),
-            entry(13, "", "Aynı başlık", ""),
-            entry(8, "else", "ışık şehir", "Farklı sanatçı"),
-        ];
-        assert_eq!(duplicate_positions(&entries), [20]);
-    }
-
-    #[test]
-    fn duplicates_are_not_chained_through_different_keys() {
-        // pos 20 shares its id with pos 2 and its title with pos 7; pos 7 must survive.
-        let entries = [
-            entry(2, "ref", "Başka başlık", "Başka sanatçı"),
-            entry(7, "alt", "Ortak", "Kişi"),
-            entry(20, "ref", "Ortak", "Kişi"),
-        ];
-        assert_eq!(duplicate_positions(&entries), [20]);
-        // A dropped row does not register its keys, so later rows only match kept ones.
-        let entries = [
-            entry(1, "a", "Bir", "X"),
-            entry(2, "a", "İki", "Y"),
-            entry(3, "b", "İki", "Y"),
-        ];
-        assert_eq!(duplicate_positions(&entries), [2]);
-    }
-
-    #[test]
-    fn duplicate_ids_respect_the_provider() {
-        let mut other = entry(2, "same", "Farklı", "Kişi");
-        other.track.provider = "local".into();
-        let entries = [entry(1, "same", "Bir", "X"), other];
-        assert!(duplicate_positions(&entries).is_empty());
     }
 }

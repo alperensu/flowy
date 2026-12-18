@@ -267,6 +267,28 @@ const ENSURED_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
 ];
 
+/// Tables created outside the numbered migrations, for the same reason as the columns above
+/// (parallel branches would claim the same `user_version`). Every statement is idempotent.
+///
+/// RULE: no numbered migration may ever create a table or index listed here
+/// (`playlist_snapshots`, see `list_tools.rs`): a plain `CREATE TABLE` would fail on databases
+/// that already ran this code. A later migration that needs one must use `IF NOT EXISTS` or
+/// alter it, never re-create it.
+const ENSURED_TABLES: &[&str] = &[
+    // List history: saved states of a local playlist (`list_tools.rs`). Rows go with the
+    // playlist; the caps live in code.
+    "CREATE TABLE IF NOT EXISTS playlist_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        taken_at INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        track_count INTEGER NOT NULL,
+        tracks_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS playlist_snapshots_playlist
+        ON playlist_snapshots(playlist_id, id DESC);",
+];
+
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
 /// second process opening the same database waits for the write lock instead of racing.
 fn ensure_columns(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
@@ -297,6 +319,9 @@ pub fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
         tx.pragma_update(None, "user_version", i + 1)?;
     }
     ensure_columns(&tx)?;
+    for sql in ENSURED_TABLES {
+        tx.execute_batch(sql)?;
+    }
     for sql in ENSURED_INDEXES {
         tx.execute_batch(sql)?;
     }

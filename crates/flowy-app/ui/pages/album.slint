@@ -270,8 +270,11 @@ component LocalPlaylistActions inherits Rectangle {
         return root.avail > 0px ? min(w, root.avail) : w;
     }
     property <length> w-count: DetailState.selected-count > 0 ? root.fit(count.preferred-width) : 0px;
+    // "Kaldığın yerden devam et" çipi yalnız hatırlanan bir yer varken yer kaplar.
+    property <length> w-resume: DetailState.resume-label != "" ? root.fit(resume.natural) : 0px;
     // Çipler tek satırda akar; yalnız genişlik gerçekten yetmezse alt satıra iner.
-    property <FlowPos> p0: Flow.place(0px, 0, root.fit(lbl.preferred-width), root.avail, root.gap);
+    property <FlowPos> pr: Flow.place(0px, 0, root.w-resume, root.avail, root.gap);
+    property <FlowPos> p0: Flow.place(root.pr.end, root.pr.row, root.fit(lbl.preferred-width), root.avail, root.gap);
     property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, c1.width, root.avail, root.gap);
     property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, c2.width, root.avail, root.gap);
     property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, c3.width, root.avail, root.gap);
@@ -282,6 +285,14 @@ component LocalPlaylistActions inherits Rectangle {
     property <FlowPos> p8: Flow.place(root.p7.end, root.p7.row, root.w-count, root.avail, root.gap);
     height: (root.p8.row + 1) * root.row-h + root.p8.row * root.gap + Theme.sp-8;
 
+    resume := Chip {
+        visible: DetailState.resume-label != "";
+        x: root.pr.x;
+        y: root.pr.row * (root.row-h + root.gap);
+        width: root.w-resume;
+        text: DetailState.resume-label;
+        clicked => { DetailState.resume(); }
+    }
     lbl := Text {
         x: root.p0.x;
         y: root.p0.row * (root.row-h + root.gap);

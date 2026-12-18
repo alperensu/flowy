@@ -1,6 +1,7 @@
 import { JellyPopup } from "jelly_popup.slint";
 import { Theme, Motion, Animations } from "../theme.slint";
-import { MenuState, DialogState, FeedbackState, Pages, MenuEntry } from "../state.slint";
+import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry } from "../state.slint";
+import { ListView } from "autoscroll.slint";
 import { KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
@@ -101,6 +102,9 @@ component MenuItemRow inherits Rectangle {
             : root.entry.icon == "share-2" ? @image-url("../icons/share-2.svg")
             : root.entry.icon == "check" ? @image-url("../icons/check.svg")
             : root.entry.icon == "x" ? @image-url("../icons/x.svg")
+            : root.entry.icon == "search" ? @image-url("../icons/search.svg")
+            : root.entry.icon == "history" ? @image-url("../icons/history.svg")
+            : root.entry.icon == "clock-3" ? @image-url("../icons/clock-3.svg")
             : @image-url("../icons/list-music.svg");
     }
     property <length> right-pad: 12px + (root.entry.shortcut != "" ? 40px : 0px) + (root.entry.submenu ? 20px : 0px);
@@ -416,6 +420,92 @@ export component ContextMenu inherits Rectangle {
 }
 
 // Onay / ad girişi iletişim kutusu. Enter onaylar, Esc vazgeçer.
+// Seçim listesi satırı: işaret (kutu ya da yuvarlak) + ad + soluk ayrıntı. Başlık satırı
+// yalnız etiket gösterir.
+component DialogRowItem inherits Rectangle {
+    in property <DialogRow> item;
+    in property <bool> single;
+    callback toggled;
+    height: 48px;
+    background: !root.item.header && ta.has-hover ? Theme.text.with-alpha(0.059) : transparent;
+    animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+    accessible-role: checkbox;
+    accessible-label: root.item.label;
+    accessible-checkable: !root.item.header;
+    accessible-checked: root.item.checked;
+    accessible-action-default => { if !root.item.header { root.toggled(); } }
+
+    if root.item.header: Text {
+        x: Theme.sp-8;
+        width: parent.width - 2 * Theme.sp-8;
+        text: root.item.label;
+        overflow: elide;
+        vertical-alignment: bottom;
+        height: parent.height - 6px;
+        font-size: Theme.fs-12;
+        font-weight: 600;
+        color: Theme.text-3;
+    }
+    if !root.item.header: HorizontalLayout {
+        padding-left: Theme.sp-8;
+        padding-right: Theme.sp-8;
+        spacing: Theme.sp-12;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: root.single ? 9px : 4px;
+                border-width: 1px;
+                border-color: root.item.checked ? Theme.accent : Theme.glass-border;
+                background: root.item.checked && !root.single ? Theme.accent : transparent;
+                animate background, border-color { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                if root.single: Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                    opacity: root.item.checked ? 1 : 0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                }
+                if !root.single: Text {
+                    text: "✓";
+                    color: Theme.bg;
+                    font-size: Theme.fs-13;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    opacity: root.item.checked ? 1 : 0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.label;
+                overflow: elide;
+                font-size: Theme.fs-13;
+                color: Theme.text;
+            }
+            if root.item.detail != "": Text {
+                text: root.item.detail;
+                overflow: elide;
+                font-size: Theme.fs-12;
+                color: Theme.text-3;
+            }
+        }
+    }
+    ta := TouchArea {
+        enabled: !root.item.header;
+        mouse-cursor: root.item.header ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
 export component Dialog inherits Rectangle {
     out property <length> panel-x: box.x;
     out property <length> panel-y: box.y;
@@ -449,7 +539,7 @@ export component Dialog inherits Rectangle {
         }
 
         box := JellyPopup {
-            width: min(420px, root.width - 64px);
+            width: min(DialogState.rows.length > 0 ? 520px : 420px, root.width - 64px);
             property <length> initial-x: self.width / 2;
             property <length> initial-y: self.height / 2;
             init => {
@@ -489,6 +579,16 @@ export component Dialog inherits Rectangle {
                     font-size: Theme.fs-13;
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+                if DialogState.rows.length > 0: ListView {
+                    zone-priority: 2;
+                    zone-modal: true;
+                    height: min(DialogState.rows.length * 48px, 288px);
+                    for r[i] in DialogState.rows: DialogRowItem {
+                        item: r;
+                        single: DialogState.rows-single;
+                        toggled => { DialogState.toggle-row(i); }
+                    }
                 }
                 if DialogState.check-label != "": Rectangle {
                     height: check-row.preferred-height;

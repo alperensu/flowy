@@ -81,6 +81,9 @@ pub mod keys {
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
     /// `bool`, varsayılan açık: oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içerir.
     pub const SMART_SHUFFLE: &str = flowy_store::keys::SMART_SHUFFLE;
+    /// `bool`, varsayılan açık: 30+ şarkılı yerel listede son çalan şarkı hatırlanır ve liste
+    /// sayfasında "Kaldığın yerden devam et" çipi çıkar.
+    pub const PLAYLIST_RESUME: &str = "playlist.resume_position";
     /// Son kuyruk (JSON, `bridge::SavedQueue`); kapanışta yazılır.
     pub const LAST_QUEUE: &str = "player.last_queue";
     /// `"on" | "off"`, varsayılan açık. Önceki sürümde bool olarak kaydedilirdi.
@@ -130,6 +133,7 @@ pub mod keys {
         PRELOAD,
         RESTORE_QUEUE,
         SMART_SHUFFLE,
+        PLAYLIST_RESUME,
         PAUSE_ON_MUTE,
         VOLUME_STEP,
         CHORDS_PANEL,
