@@ -98,8 +98,9 @@ export component PlayerBar inherits GlassPanel {
                 accessible-action-default => { AppState.toggle-panel(); }
             }
 
-            SongIdentity {
-                width: max(60px, parent.width - 56px - identity-action.width - 2 * Theme.sp-12);
+            // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.
+            identity := SongIdentity {
+                width: min(self.text-width, max(60px, parent.width - 56px - identity-action.width - 2 * Theme.sp-12));
             }
 
             identity-action := VerticalLayout {

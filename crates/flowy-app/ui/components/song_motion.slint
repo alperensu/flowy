@@ -86,10 +86,37 @@ export component SongIdentity inherits Rectangle {
         root.show-b = !root.show-b;
     }
 
+    // Metnin doğal genişliği (başlık ya da sanatçı satırının uzunu): çubuk, beğen düğmesini
+    // metnin hemen yanına koymak için kullanır.
+    out property <length> text-width: max(
+        title-measure.preferred-width,
+        artist-measure.preferred-width + (AppState.now.recommended ? 18px : 0px)
+    ) + 2px;
+
     accessible-role: text;
     accessible-label: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
     height: root.large ? 65px : 42px;
     clip: true;
+    // Ölçü metinleri: görünmez, yer kaplamaz.
+    title-measure := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
+        font-family: root.large ? Theme.font-display : Theme.font-text;
+        font-size: root.large ? Theme.fs-28 : Theme.fs-15;
+        font-weight: 600;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
+    artist-measure := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: AppState.now.has-track ? AppState.now.artist : @tr("Bir şarkı seçtiğinde burada görünür");
+        font-family: Theme.font-text;
+        font-size: root.large ? Theme.fs-15 : Theme.fs-13;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
     for i in 2: layer := Rectangle {
         property <bool> current: (i == 1) == root.show-b;
         property <NowPlayingView> data: self.current ? AppState.now : i == 0 ? root.a : root.b;
