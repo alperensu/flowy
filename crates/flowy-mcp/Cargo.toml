@@ -1,0 +1,21 @@
+[package]
+name = "flowy-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Flowy için Model Context Protocol (MCP) köprüsü: stdio MCP sunucusu, çalışan Flowy'ye yerel adlandırılmış boru üzerinden bağlanır."
+
+[lib]
+name = "flowy_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flowy-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

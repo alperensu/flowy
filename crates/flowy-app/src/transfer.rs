@@ -202,6 +202,14 @@ impl SettingsFile {
     }
 }
 
+/// Ayar içe aktarma bu anahtarı yazar mı (MCP gibi güvenlik anahtarları yazılmaz).
+#[cfg(test)]
+pub(crate) fn imports_key(key: &str) -> bool {
+    ENTRIES
+        .iter()
+        .any(|(k, _)| *k == key && !IMPORT_KEEPS_LOCAL.contains(k))
+}
+
 pub(crate) fn import_settings(path: &Path, store: &Store) -> anyhow::Result<()> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?

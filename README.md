@@ -191,6 +191,34 @@ Press **F1** or **Ctrl+/** inside the app to see this list.
 
 </details>
 
+## AI agents (MCP)
+
+Flowy can let AI agents on your own computer (Claude Desktop, Claude Code, Cursor and other
+[Model Context Protocol](https://modelcontextprotocol.io) clients) control it. It is **off by
+default**: turn it on in **Settings > Connections > AI agents**, then copy the JSON snippet shown
+there into your agent's MCP configuration. It points at `flowy-mcp.exe`, which ships next to
+`Flowy.exe`:
+
+```json
+{ "mcpServers": { "flowy": { "command": "C:\\Path\\To\\Flowy\\flowy-mcp.exe" } } }
+```
+
+- **What agents can do:** search, play/pause/skip/seek/volume, play a track or playlist, manage the
+  queue, create and rename playlists, add and remove tracks, like and unlike, read listening stats
+  and change a short list of safe settings (performance preset, theme, accent, crossfade,
+  normalization, EQ preset, sleep timer, language, smart playlists, lyrics auto-open).
+- **What they cannot do:** delete playlists, clear the library, history or stats, touch accounts,
+  cookies, tokens, Discord or listen-together, send anything out of your computer, read file paths,
+  update, restart or quit Flowy.
+- **How it is protected:** `flowy-mcp.exe` never touches your data; it forwards calls to the running
+  Flowy over a local named pipe that only your Windows user can open (remote clients are rejected).
+  A random 32-byte key, stored in `mcp.json` in Flowy's data folder with owner-only access, is
+  checked on every connection; **Rotate key** in the settings replaces it and drops open
+  connections. Messages are capped at 256 KiB, 20 requests per second per connection and 4
+  connections, and list results are capped.
+- **Visibility:** every change an agent makes shows a "AI agent: ..." toast and a line (action name
+  only) in the log.
+
 ## Privacy
 
 - Flowy has no server of its own for your data and needs no account. No analytics or tracking: the only things that ever leave your computer besides the music requests are opt-in, an anonymous play counter and crash reports, both off until you say yes.

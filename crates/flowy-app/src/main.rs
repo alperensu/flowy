@@ -169,6 +169,7 @@ fn on_exit(store: &Store) {
     if !save_queue_with(store, flowy_app::restart::is_restarting()) {
         warn("kapanışta son kuyruk kaydedilemedi");
     }
+    flowy_app::mcp::shutdown();
     shutdown_core();
     flowy_app::update::finish_shutdown();
 }
@@ -529,6 +530,10 @@ fn start_core(
             if demo.is_none() {
                 restore_queue(&store, &handle);
             }
+            flowy_app::mcp::set_backend(Some(flowy_app::mcp::Backend {
+                handle: handle.clone(),
+                meta: meta.clone(),
+            }));
             {
                 let h2 = handle.clone();
                 post_pages(move |p| p.set_handle(h2));
@@ -581,6 +586,7 @@ fn start_core(
             flowy_app::connections::set_integrations(Some(integrations.clone()));
             while let Ok(ev) = events.recv() {
                 integrations.feed(&ev);
+                flowy_app::mcp::observe(&ev);
                 let _ = slint::invoke_from_event_loop(move || {
                     #[cfg(windows)]
                     system::apply(&ev);
@@ -588,6 +594,7 @@ fn start_core(
                 });
             }
             flowy_app::connections::set_integrations(None);
+            flowy_app::mcp::set_backend(None);
             // Ayarlar sayfasında bir ağ işi hâlâ bir kopya tutsa bile kapanış burada biter.
             integrations.shutdown();
             drop(integrations);
@@ -1188,6 +1195,8 @@ fn main() {
     flowy_app::listen_together::install(&ui, activate_window);
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
+        // Yapay zekâ ajanları için isteğe bağlı yerel bağlantı (varsayılan kapalı).
+        flowy_app::mcp::install(&ui, &store, &store_tx, dir.clone());
         with_pages(|p| p.set_data_dir(dir));
     }
     with_pages(|p| p.set_thumbs(thumbs));

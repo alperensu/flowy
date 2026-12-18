@@ -1562,6 +1562,7 @@ dependencies = [
  "flowy-import",
  "flowy-integrations",
  "flowy-lrclib",
+ "flowy-mcp",
  "flowy-plugin-api",
  "flowy-store",
  "flowy-update",
@@ -1688,6 +1689,15 @@ dependencies = [
  "tiny_http",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "flowy-mcp"
+version = "0.3.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

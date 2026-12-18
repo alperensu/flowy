@@ -161,6 +161,10 @@ msgstr "Acrylic"
 msgid "Ad"
 msgstr "名前"
 
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Ajan yapılandırması"
+msgstr "エージェントの設定"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir."
 msgstr "コード表を最初にこの楽器で表示します。パネルから曲ごとに変更できます。"
@@ -285,6 +289,14 @@ msgstr "安全なストレージにアクセスできませんでした。再接
 msgid "Anahtar ve kaydırıcı tutamaklarının hareketi."
 msgstr "スイッチとスライダーのつまみの動き。"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Anahtar yenilendi; ajan bağlantıları kapandı"
+msgstr "キーを更新しました。エージェントの接続は切断されました"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Anahtar yenilenemedi"
+msgstr "キーを更新できませんでした"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Anahtarlar ve kaydırıcılar"
 msgstr "スイッチとスライダー"
@@ -292,6 +304,10 @@ msgstr "スイッチとスライダー"
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Anahtarı değiştir"
 msgstr "キーを変更"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Anahtarı yenile"
+msgstr "キーを更新"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Animasyon hızı"
@@ -428,6 +444,10 @@ msgstr "オンの間、Discord アクティビティ、ListenBrainz、Last.fm �
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
 msgstr "オンにすると、この PC でよく聴くアーティストのページを YouTube Music から取得してホームのセクションを作成します。オフの場合は初期設定で選んだジャンルやアーティスト、接続済みアカウントのいいねのみを使用します。再生履歴を消去すると、過去の再生はホームのおすすめからも除外されます。"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Açıkken bu bilgisayardaki yapay zekâ ajanları Flowy'yi yönetebilir: arama, çalma, liste oluşturma ve güvenli ayarlar. Liste silme ve hesap bilgilerine erişim yoktur."
+msgstr "オンにすると、このパソコン上のAIエージェントがFlowyを操作できます(検索、再生、プレイリストの作成、安全な設定)。プレイリストの削除やアカウント情報へのアクセスはできません。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır."
@@ -947,6 +967,10 @@ msgstr "ライブ同期 · 共有キューがオンです。曲を提案でき�
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
 msgstr "ジャズ"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
+msgstr "Claude DesktopやCursorなどのMCP設定ファイルに追加してください。キーはこのテキストに含まれません。エージェントが自分で接続します。"
 
 #: crates/flowy-app/src/window.rs
 msgid "Ctrl+Alt+Boşluk"
@@ -2225,7 +2249,7 @@ msgstr "キーボードショートカット"
 msgid "Kod onaylanamadı veya süresi doldu. Tekrar dene."
 msgstr "コードを確認できないか、有効期限が切れました。もう一度お試しください。"
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kopyala"
 msgstr "コピー"
 
@@ -2809,6 +2833,10 @@ msgstr "クリップボードを監視中。Spotify でプレイリストを開�
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin."
 msgstr "クリップボードを監視中。Spotify から曲のリンクをコピーできます。"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Panoya kopyalanamadı"
+msgstr "クリップボードにコピーできませんでした"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pano’dan yapıştır"
@@ -3743,6 +3771,26 @@ msgstr "アーティスト ID と曲 ID のみを送信します。アカウン�
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
 msgstr "アーティスト ID と曲 ID のみを送信します。アカウント情報や曲名は送信されず、IP アドレスも保存されません。「設定 > プライバシー」からいつでも変更できます。"
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Yapay zekâ ajanları"
+msgstr "AIエージェント"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Yapay zekâ ajanlarına izin ver (MCP)"
+msgstr "AIエージェントを許可(MCP)"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ ajanı: {action}"
+msgstr "AIエージェント: {action}"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı başlatılamadı"
+msgstr "AIエージェント接続を開始できませんでした"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapılandırma kopyalandı"
+msgstr "設定をコピーしました"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Yapıştırılan metin çok uzun; yalnız ilk kısmı okundu."
 msgstr "貼り付けたテキストが長すぎるため、先頭部分のみ読み込みました。"
@@ -3979,6 +4027,18 @@ msgstr "今年のまとめ（Wrapped）"
 msgid "Yılın özeti hazırlanamadı"
 msgstr "今年のまとめを作成できませんでした"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "ayar değiştir"
+msgstr "設定を変更"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "beğen"
+msgstr "曲を高評価"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "beğeniyi kaldır"
+msgstr "高評価を解除"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
 msgstr "この曲はプレイリストに追加されません"
@@ -3991,13 +4051,53 @@ msgstr "分"
 msgid "dinleme"
 msgstr "回再生"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "duraklat"
+msgstr "一時停止"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "kuyruğa ekle"
+msgstr "キューに追加"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "last.fm/api/account/create ile oluşturduğun uygulamanın API anahtarı ve gizli anahtarı. Gizli anahtar anahtar deposuna yazılır, bir daha gösterilmez."
 msgstr "last.fm/api/account/create で作成したアプリの API キーとシークレットキーを入力します。シークレットキーは安全なストレージに保存され、以降は表示されません。"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste adını değiştir"
+msgstr "プレイリスト名を変更"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste oluştur"
+msgstr "プレイリストを作成"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste çal"
+msgstr "プレイリストを再生"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "listeden çıkar"
+msgstr "プレイリストから削除"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
 msgstr "listenbrainz.org/settings のユーザートークンを貼り付けてください。"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "listeye ekle"
+msgstr "プレイリストに追加"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "okuma"
+msgstr "読み取り"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "ses düzeyi"
+msgstr "音量"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "sonraki şarkı"
+msgstr "次の曲"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "yeniden deneme durdu"
@@ -4483,6 +4583,14 @@ msgstr "まとめカードを保存できませんでした"
 msgid "Üst bar"
 msgstr "タイトルバー"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "çalmayı sürdür"
+msgstr "再生を再開"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "önceki şarkı"
+msgstr "前の曲"
+
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "İleri"
 msgstr "進む"
@@ -4778,6 +4886,14 @@ msgstr "現在 {0}。ジャケットは必要に応じて再ダウンロード�
 #: crates/flowy-app/src/game.rs
 msgid "Şu an: {name} algılandı"
 msgstr "検出中：{name}"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "şarkı çal"
+msgstr "曲を再生"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "şarkıda ilerle"
+msgstr "曲内を移動"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "“Eşleştirmeye başla”ya basınca her şarkının adı Spotify’dan okunup YouTube Music’te aranır."
