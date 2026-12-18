@@ -344,11 +344,11 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                     t("Bu liste zevkimi etkilemesin"),
                     CARD_TASTE_OFF,
                     "circle-check-fill",
-                    4,
+                    5,
                 )
                 .active()
             } else {
-                it(t("Bu liste zevkimi etkilemesin"), CARD_TASTE_OFF, "ban", 4)
+                it(t("Bu liste zevkimi etkilemesin"), CARD_TASTE_OFF, "ban", 5)
             };
             b.push(taste);
             b.push_sub(
