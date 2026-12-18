@@ -43,8 +43,16 @@ export global ConnectionsState {
     // Kayıtlı API anahtarı gizli değildir ama ekranda maskelenir (ilk 4 hane + noktalar).
     in-out property <string> lf-key-mask;
 
+    // Yapay zekâ ajanları (MCP): varsayılan kapalı. Anahtar hiçbir zaman buraya gelmez;
+    // `mcp-config` yalnız köprü programının yolunu içerir.
+    in-out property <bool> mcp-on;
+    in-out property <string> mcp-config;
+
     // Bölüm ekranda mı (durum yoklaması yalnız o zaman çalışır).
     callback visibility(bool);
+    callback set-mcp(bool);
+    callback rotate-mcp();
+    callback copy-mcp-config();
     callback set-discord(bool);
     callback set-discord-listen-together(bool);
     callback set-discord-paused(bool);
@@ -367,6 +375,62 @@ export component ConnectionsSection inherits VerticalLayout {
             label: @tr("Müzik dışı bölümleri atla (SponsorBlock)");
             on: SettingsState.sponsorblock;
             toggled(v) => { SettingsState.set-sponsorblock(v); }
+        }
+    }
+
+    // --- Yapay zekâ ajanları (MCP) ---
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
+        text: @tr("Yapay zekâ ajanları");
+        min-height: self.preferred-height + 14px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-mcp", 10): Row {
+        sid: "conn-mcp";
+        eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
+        label: @tr("Yapay zekâ ajanlarına izin ver (MCP)");
+        hint: @tr("Açıkken bu bilgisayardaki yapay zekâ ajanları Flowy'yi yönetebilir: arama, çalma, liste oluşturma ve güvenli ayarlar. Liste silme ve hesap bilgilerine erişim yoktur.");
+        Toggle {
+            label: @tr("Yapay zekâ ajanlarına izin ver (MCP)");
+            on: ConnectionsState.mcp-on;
+            toggled(v) => { ConnectionsState.set-mcp(v); }
+        }
+    }
+    if SettingsState.shown("conn-mcp-config", 10) && ConnectionsState.mcp-on: Row {
+        sid: "conn-mcp-config";
+        eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
+        label: @tr("Ajan yapılandırması");
+        hint: @tr("Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar.");
+        PillButton {
+            text: @tr("Kopyala");
+            primary: true;
+            clicked => { ConnectionsState.copy-mcp-config(); }
+        }
+        PillButton {
+            text: @tr("Anahtarı yenile");
+            clicked => { ConnectionsState.rotate-mcp(); }
+        }
+    }
+    if SettingsState.shown("conn-mcp-config", 10) && ConnectionsState.mcp-on: Rectangle {
+        height: mcp-snippet.preferred-height + 24px;
+        border-radius: 10px;
+        background: Theme.text.with-alpha(0.031);
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.051);
+        mcp-snippet := TextInput {
+            x: 16px;
+            y: 12px;
+            width: parent.width - 32px;
+            height: self.preferred-height;
+            read-only: true;
+            wrap: char-wrap;
+            text: ConnectionsState.mcp-config;
+            font-family: "Consolas";
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            selection-background-color: Theme.accent.with-alpha(0.40);
+            selection-foreground-color: Theme.text;
+            accessible-role: AccessibleRole.text-input;
+            accessible-label: @tr("Ajan yapılandırması");
         }
     }
 

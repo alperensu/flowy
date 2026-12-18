@@ -471,6 +471,15 @@ SectionEnd
         Abort "$(appRunning)"
   ${EndIf}
   app_check_done:
+  ; Yapay zekâ ajanlarının başlattığı MCP köprüsü (flowy-mcp.exe) çalışıyorsa dosyası kilitli
+  ; kalır; kurulum/kaldırma öncesi sessizce kapatılır (ajan istemcisi onu yeniden başlatır).
+  nsis_tauri_utils::FindProcess "flowy-mcp.exe"
+  Pop $R0
+  ${If} $R0 = 0
+    nsis_tauri_utils::KillProcess "flowy-mcp.exe"
+    Pop $R0
+    Sleep 300
+  ${EndIf}
 !macroend
 
 Section Install

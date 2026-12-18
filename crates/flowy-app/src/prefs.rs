@@ -852,6 +852,18 @@ pub const ENTRIES: &[SettingEntry] = &[
         "sponsorblock konuşma giriş bölüm atla youtube müzik videosu",
     ),
     e(
+        "conn-mcp",
+        10,
+        "Yapay zekâ ajanlarına izin ver (MCP)",
+        "mcp yapay zeka ajan claude cursor agent yapay zekâ bağlantı",
+    ),
+    e(
+        "conn-mcp-config",
+        10,
+        "Ajan yapılandırması",
+        "mcp yapılandırma json kopyala anahtarı yenile claude desktop cursor",
+    ),
+    e(
         "conn-private",
         10,
         "Gizli oturum (hiçbir şey gönderilmez)",

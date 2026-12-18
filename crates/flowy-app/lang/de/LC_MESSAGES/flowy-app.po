@@ -165,6 +165,10 @@ msgstr "Acrylic"
 msgid "Ad"
 msgstr "Name"
 
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Ajan yapılandırması"
+msgstr "Agent-Konfiguration"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Akor diyagramı önce bu enstrümanla gösterilir; panelden şarkı başına değiştirilebilir."
 msgstr "Akkorddiagramme werden zuerst mit diesem Instrument angezeigt. Du kannst es im Panel pro Titel ändern."
@@ -289,6 +293,14 @@ msgstr "Zugriff auf den Schlüsselspeicher fehlgeschlagen; bitte erneut verbinde
 msgid "Anahtar ve kaydırıcı tutamaklarının hareketi."
 msgstr "Bewegung der Schalter- und Schiebereglergriffe."
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Anahtar yenilendi; ajan bağlantıları kapandı"
+msgstr "Schlüssel erneuert; Agent-Verbindungen wurden getrennt"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Anahtar yenilenemedi"
+msgstr "Der Schlüssel konnte nicht erneuert werden"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Anahtarlar ve kaydırıcılar"
 msgstr "Schalter und Schieberegler"
@@ -296,6 +308,10 @@ msgstr "Schalter und Schieberegler"
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Anahtarı değiştir"
 msgstr "Schlüssel ändern"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Anahtarı yenile"
+msgstr "Schlüssel erneuern"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Animasyon hızı"
@@ -432,6 +448,10 @@ msgstr "Wenn aktiviert, wird nichts an Discord, ListenBrainz oder Last.fm gesend
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
 msgstr "Wenn aktiviert, ruft Flowy die YouTube Music-Seiten deiner auf diesem Computer meistgehörten Künstler ab, um die Startseite zu füllen. Deaktiviert werden nur die bei der Einrichtung gewählten Genres und Künstler sowie Likes deines verbundenen Kontos genutzt. Das Löschen des Hörverlaufs entfernt frühere Wiedergaben auch von der Startseite."
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Açıkken bu bilgisayardaki yapay zekâ ajanları Flowy'yi yönetebilir: arama, çalma, liste oluşturma ve güvenli ayarlar. Liste silme ve hesap bilgilerine erişim yoktur."
+msgstr "Wenn aktiviert, können KI-Agenten auf diesem Computer Flowy steuern: Suche, Wiedergabe, Playlists erstellen und sichere Einstellungen. Playlists löschen oder auf Kontodaten zugreifen ist nicht möglich."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken dinlediklerin geçmişe ve önerilere yazılmaz. Uygulama kapanınca kapanır."
@@ -958,6 +978,10 @@ msgstr "Live-Synchronisierung · gemeinsame Warteschlange an, du kannst Songs vo
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Caz"
 msgstr "Jazz"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
+msgstr "Füge dies der MCP-Einstellungsdatei von Apps wie Claude Desktop oder Cursor hinzu. Der Schlüssel steht nicht in diesem Text; der Agent verbindet sich selbst."
 
 #: crates/flowy-app/src/window.rs
 msgid "Ctrl+Alt+Boşluk"
@@ -2237,7 +2261,7 @@ msgstr "Tastenkürzel"
 msgid "Kod onaylanamadı veya süresi doldu. Tekrar dene."
 msgstr "Der Code konnte nicht bestätigt werden oder ist abgelaufen. Versuche es erneut."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Kopyala"
 msgstr "Kopieren"
 
@@ -2830,6 +2854,10 @@ msgstr "Zwischenablage wird überwacht. Öffne die Playlist in Spotify und drüc
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Pano dinleniyor. Spotify’daki şarkı bağlantılarını kopyalayabilirsin."
 msgstr "Zwischenablage wird überwacht. Du kannst jetzt Spotify-Titellinks kopieren."
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Panoya kopyalanamadı"
+msgstr "Kopieren in die Zwischenablage fehlgeschlagen"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Pano’dan yapıştır"
@@ -3769,6 +3797,30 @@ msgstr "Es werden nur Künstler- und Titel-IDs gesendet; dein Konto und Titelnam
 msgid "Yalnızca sanatçı ve şarkı kimliği gönderilir; hesabın ve şarkı adın gönderilmez, IP adresin saklanmaz. İstediğin zaman Ayarlar > Gizlilik'ten değiştirebilirsin."
 msgstr "Es werden nur Künstler- und Titel-IDs gesendet; dein Konto und Titelnamen werden nicht übermittelt, deine IP-Adresse wird nicht gespeichert. Du kannst das jederzeit unter Einstellungen > Datenschutz ändern."
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Yapay zekâ ajanları"
+msgstr "KI-Agenten"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Yapay zekâ ajanlarına izin ver (MCP)"
+msgstr "KI-Agenten erlauben (MCP)"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ ajanı: {action}"
+msgstr "KI-Agent: {action}"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı başlatılamadı"
+msgstr "Die KI-Agent-Verbindung konnte nicht gestartet werden"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapay zekâ bağlantısı durdu"
+msgstr "Die KI-Agent-Verbindung wurde beendet"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "Yapılandırma kopyalandı"
+msgstr "Konfiguration kopiert"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "Yapıştırılan metin çok uzun; yalnız ilk kısmı okundu."
 msgstr "Der eingefügte Text ist zu lang; nur der Anfang wurde gelesen."
@@ -4005,6 +4057,18 @@ msgstr "Jahresrückblick (Wrapped)"
 msgid "Yılın özeti hazırlanamadı"
 msgstr "Der Jahresrückblick konnte nicht erstellt werden"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "ayar değiştir"
+msgstr "Einstellung ändern"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "beğen"
+msgstr "Song liken"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "beğeniyi kaldır"
+msgstr "Like entfernen"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "bu şarkı listeye eklenmez"
 msgstr "dieser Titel wird nicht hinzugefügt"
@@ -4017,13 +4081,53 @@ msgstr "Min."
 msgid "dinleme"
 msgstr "Hörvorgänge"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "duraklat"
+msgstr "pausieren"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "kuyruğa ekle"
+msgstr "zur Warteschlange hinzufügen"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "last.fm/api/account/create ile oluşturduğun uygulamanın API anahtarı ve gizli anahtarı. Gizli anahtar anahtar deposuna yazılır, bir daha gösterilmez."
 msgstr "API-Schlüssel und geheimer Schlüssel deiner unter last.fm/api/account/create erstellten App. Der geheime Schlüssel wird im Schlüsselspeicher gesichert und danach nicht mehr angezeigt."
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste adını değiştir"
+msgstr "Playlist umbenennen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste oluştur"
+msgstr "Playlist erstellen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "liste çal"
+msgstr "Playlist abspielen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "listeden çıkar"
+msgstr "aus Playlist entfernen"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "listenbrainz.org/settings sayfasındaki kullanıcı belirtecini yapıştır."
 msgstr "Füge das Benutzer-Token von listenbrainz.org/settings ein."
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "listeye ekle"
+msgstr "zu Playlist hinzufügen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "okuma"
+msgstr "lesen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "ses düzeyi"
+msgstr "Lautstärke"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "sonraki şarkı"
+msgstr "nächster Song"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "yeniden deneme durdu"
@@ -4537,6 +4641,14 @@ msgstr "Übersichtskarte konnte nicht gespeichert werden"
 msgid "Üst bar"
 msgstr "Titelleiste"
 
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "çalmayı sürdür"
+msgstr "Wiedergabe fortsetzen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "önceki şarkı"
+msgstr "vorheriger Song"
+
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "İleri"
 msgstr "Vorwärts"
@@ -4832,6 +4944,14 @@ msgstr "Aktuell {0}. Cover werden bei Bedarf erneut heruntergeladen."
 #: crates/flowy-app/src/game.rs
 msgid "Şu an: {name} algılandı"
 msgstr "Erkannt: {name}"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "şarkı çal"
+msgstr "Song abspielen"
+
+#: crates/flowy-app/src/mcp/mod.rs
+msgid "şarkıda ilerle"
+msgstr "im Song springen"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "“Eşleştirmeye başla”ya basınca her şarkının adı Spotify’dan okunup YouTube Music’te aranır."

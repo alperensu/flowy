@@ -2,8 +2,8 @@
 .SYNOPSIS
   Flowy sürüm dosyalarını tek komutla üretir: derleme, kurulum, taşınabilir zip, imza.
 .DESCRIPTION
-  1. cargo build --locked --release -p flowy-app
-  2. target\flowy-dist\stage altına Flowy.exe + Visual C++ çalışma zamanı DLL'leri
+  1. cargo build --locked --release -p flowy-app -p flowy-mcp
+  2. target\flowy-dist\stage altına Flowy.exe + flowy-mcp.exe + Visual C++ çalışma zamanı DLL'leri
   3. cargo-packager (NSIS, kullanıcı başına, UAC yok) -> Flowy_<sürüm>_x64-setup.exe
   4. Flowy_<sürüm>_x64-portable.zip (exe + DLL'ler + boş flowy-portable işaret dosyası)
   5. sign-update.ps1 ile kurulum dosyasını imzalar (.sig) ve doğrular
@@ -81,7 +81,7 @@ if ($dirty.Count -gt 0) {
 # 1. Derleme
 Push-Location $repo
 try {
-    Invoke-Native 'cargo build' { cargo build --locked --release -p flowy-app }
+    Invoke-Native 'cargo build' { cargo build --locked --release -p flowy-app -p flowy-mcp }
 } finally { Pop-Location }
 $appExe = Join-Path $repo 'target\release\flowy-app.exe'
 $stamped = Get-StampedVersion $appExe
@@ -93,6 +93,10 @@ $stage = Join-Path $work 'stage'
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item -LiteralPath $appExe -Destination (Join-Path $stage 'Flowy.exe')
+# Yapay zekâ ajanları (MCP) köprüsü Flowy.exe'nin yanında gönderilir (kurulum ve taşınabilir zip).
+$mcpExe = Join-Path $repo 'target\release\flowy-mcp.exe'
+if (-not (Test-Path -LiteralPath $mcpExe)) { throw "flowy-mcp.exe oluşmadı: $mcpExe" }
+Copy-Item -LiteralPath $mcpExe -Destination (Join-Path $stage 'flowy-mcp.exe')
 if (-not $CrtDir) { $CrtDir = Find-CrtDir }
 $crtFiles = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 foreach ($dll in $crtFiles) {
@@ -122,7 +126,7 @@ $config = [ordered]@{
     description  = 'Flowy müzik çalar'
     outDir       = $work
     binariesDir  = $stage
-    binaries     = @(@{ path = 'Flowy'; main = $true })
+    binaries     = @(@{ path = 'Flowy'; main = $true }, @{ path = 'flowy-mcp' })
     icons        = @($icon)
     resources    = @($crtFiles | ForEach-Object { @{ src = (Join-Path $stage $_); target = $_ } })
     formats      = @('nsis')

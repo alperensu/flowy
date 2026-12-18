@@ -2733,6 +2733,13 @@ impl PagesCtl {
         });
     }
 
+    /// Kitaplık Flowy dışından (yapay zekâ ajanı) değişti: kenar çubuğu, kitaplık ve açık sayfa
+    /// yeniden okunur.
+    pub fn library_changed_externally(&mut self) {
+        self.reload_library_and_sidebar();
+        self.reload_detail();
+    }
+
     fn new_playlist_dialog(&mut self, add: Vec<Track>) {
         self.open_dialog(
             DialogCtx::NewPlaylist { add },
