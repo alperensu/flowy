@@ -4830,6 +4830,7 @@ impl PagesCtl {
             let gl_failed: bool = st.get(keys::GL_FAILED).unwrap_or(false);
             let stats = st.stats_enabled();
             let auto_radio = st.get(flowy_core::AUTO_RADIO_KEY).unwrap_or(false);
+            let sponsorblock = st.get(flowy_core::SPONSORBLOCK_KEY).unwrap_or(false);
             let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
             let global_hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
             let prefetch = st
@@ -4857,6 +4858,7 @@ impl PagesCtl {
                 s.set_gl_failed(gl_failed);
                 s.set_stats(stats);
                 s.set_auto_radio(auto_radio);
+                s.set_sponsorblock(sponsorblock);
                 s.set_close_to_tray(close_to_tray);
                 s.set_global_hotkeys(global_hotkeys);
                 s.set_audio_prefetch(prefetch);
@@ -5588,6 +5590,15 @@ fn wire(ui: &AppWindow) {
             }
             p.persist(flowy_core::AUTO_RADIO_KEY, on);
             p.send_quiet(AppCommand::SetAutoRadio(on));
+        })
+    });
+    st.on_set_sponsorblock(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_sponsorblock(on);
+            }
+            p.persist(flowy_core::SPONSORBLOCK_KEY, on);
+            p.send_quiet(AppCommand::SetSponsorBlock(on));
         })
     });
     st.on_set_audio_prefetch(|on| {

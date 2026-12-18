@@ -443,6 +443,10 @@ msgstr ""
 msgid "Açıkken yeni sürüm olup olmadığı arada bir denetlenir."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Açıkken çalan şarkının kimliğinin kısa bir özeti SponsorBlock'a gönderilir; müzik videolarındaki konuşma ve giriş bölümleri atlanır."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr ""
@@ -2597,6 +2601,14 @@ msgstr ""
 msgid "Misafir ekledi"
 msgstr ""
 
+#: crates/flowy-core/src/controller.rs
+msgid "Müzik dışı bölüm atlandı"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Müzik dışı bölümleri atla (SponsorBlock)"
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr ""
@@ -3257,6 +3269,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sor"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "SponsorBlock"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs

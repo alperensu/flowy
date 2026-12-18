@@ -445,6 +445,10 @@ msgstr "Flowy checks for and downloads updates in the background, then asks befo
 msgid "Açıkken yeni sürüm olup olmadığı arada bir denetlenir."
 msgstr "Flowy checks for new versions periodically."
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Açıkken çalan şarkının kimliğinin kısa bir özeti SponsorBlock'a gönderilir; müzik videolarındaki konuşma ve giriş bölümleri atlanır."
+msgstr "When on, a short fingerprint of the playing song's ID is sent to SponsorBlock; talking and intro sections in music videos are skipped."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Açılışta son kuyruğu geri yükle"
 msgstr "Restore the last queue on startup"
@@ -2599,6 +2603,14 @@ msgstr "Close mini player"
 msgid "Misafir ekledi"
 msgstr "Added by a guest"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Müzik dışı bölüm atlandı"
+msgstr "Non-music section skipped"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Müzik dışı bölümleri atla (SponsorBlock)"
+msgstr "Skip non-music sections (SponsorBlock)"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
 msgstr "Couldn’t start the music service. Check your internet connection and try again."
@@ -3260,6 +3272,10 @@ msgstr "No results"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sor"
 msgstr "Ask"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "SponsorBlock"
+msgstr "SponsorBlock"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify albümü"

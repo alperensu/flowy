@@ -352,6 +352,24 @@ export component ConnectionsSection inherits VerticalLayout {
         }
     }
 
+    // --- SponsorBlock ---
+    if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
+        text: @tr("SponsorBlock");
+        min-height: self.preferred-height + 14px;
+        vertical-alignment: bottom;
+    }
+    if SettingsState.shown("conn-sponsorblock", 10): Row {
+        sid: "conn-sponsorblock";
+        eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
+        label: @tr("Müzik dışı bölümleri atla (SponsorBlock)");
+        hint: @tr("Açıkken çalan şarkının kimliğinin kısa bir özeti SponsorBlock'a gönderilir; müzik videolarındaki konuşma ve giriş bölümleri atlanır.");
+        Toggle {
+            label: @tr("Müzik dışı bölümleri atla (SponsorBlock)");
+            on: SettingsState.sponsorblock;
+            toggled(v) => { SettingsState.set-sponsorblock(v); }
+        }
+    }
+
     // --- Gizli oturum ---
     if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: @tr("Gizlilik");

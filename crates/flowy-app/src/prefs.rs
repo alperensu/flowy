@@ -846,6 +846,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "lastfm last.fm api anahtarı gizli anahtar bağla bağlantıyı kes",
     ),
     e(
+        "conn-sponsorblock",
+        10,
+        "Müzik dışı bölümleri atla (SponsorBlock)",
+        "sponsorblock konuşma giriş bölüm atla youtube müzik videosu",
+    ),
+    e(
         "conn-private",
         10,
         "Gizli oturum (hiçbir şey gönderilmez)",

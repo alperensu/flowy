@@ -16,7 +16,7 @@ mod state;
 
 pub use controller::{
     AUTO_RADIO_KEY, AudioSink, Controller, ControllerHandle, MediaOptions, OFFLINE_SKIP_MESSAGE,
-    PROVIDER_PANIC_MESSAGE,
+    PROVIDER_PANIC_MESSAGE, SPONSORBLOCK_KEY,
 };
 pub use downloads::{CoverUrls, DOWNLOAD_CONCURRENCY, DownloadManager, MSG_DISK_FULL};
 pub use flowy_audio::{

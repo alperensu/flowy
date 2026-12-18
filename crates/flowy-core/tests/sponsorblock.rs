@@ -1,0 +1,311 @@
+//! SponsorBlock integration in the controller (no network: a fake segment source).
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use common::*;
+use crossbeam_channel::{Receiver, Sender};
+use flowy_audio::{PlayerCommand, PlayerEvent};
+use flowy_core::{AppCommand, Controller, ControllerHandle, CoreEvent, QueueSource};
+use flowy_plugin_api::Track;
+use flowy_sponsorblock::{Segment, SegmentSource};
+use flowy_store::Store;
+
+#[derive(Default)]
+struct FakeSegments {
+    by_id: Mutex<HashMap<String, Vec<Segment>>>,
+    delays: Mutex<HashMap<String, Duration>>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl FakeSegments {
+    fn with(id: &str, segs: &[(f64, f64)]) -> Arc<Self> {
+        let f = Arc::new(Self::default());
+        f.set(id, segs);
+        f
+    }
+
+    fn set(&self, id: &str, segs: &[(f64, f64)]) {
+        self.by_id.lock().unwrap().insert(
+            id.into(),
+            segs.iter()
+                .map(|&(start, end)| Segment { start, end })
+                .collect(),
+        );
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl SegmentSource for FakeSegments {
+    async fn segments(&self, video_id: &str) -> Result<Vec<Segment>, String> {
+        self.calls.lock().unwrap().push(video_id.into());
+        let delay = self.delays.lock().unwrap().get(video_id).copied();
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
+        Ok(self
+            .by_id
+            .lock()
+            .unwrap()
+            .get(video_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+struct Rig {
+    handle: ControllerHandle,
+    events: Receiver<CoreEvent>,
+    player: Sender<PlayerEvent>,
+    sink: Arc<RecordingSink>,
+    segments: Arc<FakeSegments>,
+}
+
+fn rig(segments: Arc<FakeSegments>) -> Rig {
+    let sink = Arc::new(RecordingSink::default());
+    let (player, player_rx) = crossbeam_channel::unbounded();
+    sink.set_auto_ack(Some(player.clone()));
+    let (handle, events) = Controller::new_with_sink_and_segments(
+        Arc::new(FakeMeta),
+        FakeAudio::new(),
+        Arc::new(FakeLyrics),
+        sink.clone(),
+        player_rx,
+        Store::open_in_memory().unwrap(),
+        segments.clone(),
+    );
+    Rig {
+        handle,
+        events,
+        player,
+        sink,
+        segments,
+    }
+}
+
+fn yt(id: &str) -> Track {
+    let mut t = track(id);
+    t.provider = "ytmusic".into();
+    t
+}
+
+impl Rig {
+    fn play(&self, tracks: Vec<Track>) {
+        self.handle.send(AppCommand::PlayContext {
+            tracks,
+            start: 0,
+            source: QueueSource::Search,
+        });
+        self.sink
+            .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    }
+
+    fn at(&self, ms: u64) {
+        self.player
+            .send(PlayerEvent::Position {
+                ms,
+                duration_ms: Some(100_000),
+                seek_gen: 0,
+            })
+            .unwrap();
+        self.wait_event(
+            "position",
+            |e| matches!(e, CoreEvent::Position { ms: m, .. } if *m == ms),
+        );
+    }
+
+    fn wait_event(&self, what: &str, pred: impl Fn(&CoreEvent) -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.events.recv_timeout(left) {
+                Ok(e) if pred(&e) => return,
+                Ok(_) => {}
+                Err(_) => panic!("timed out waiting for {what}"),
+            }
+        }
+    }
+
+    /// Waits until the fake source was asked `n` times (the answer is applied shortly after).
+    fn wait_calls(&self, n: usize) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.segments.calls().len() < n {
+            assert!(Instant::now() < end, "source not asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    fn seeks(&self) -> Vec<u64> {
+        self.sink
+            .snapshot()
+            .into_iter()
+            .filter_map(|c| match c {
+                PlayerCommand::SeekTracked { ms, .. } => Some(ms),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn wait_toast(&self) {
+        self.wait_event(
+            "toast",
+            |e| matches!(e, CoreEvent::Toast(m) if m == "Müzik dışı bölüm atlandı"),
+        );
+    }
+}
+
+#[test]
+fn enabled_skips_the_segment_once_and_shows_a_toast() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a")]);
+    r.wait_calls(1);
+    r.at(10_000);
+    assert!(r.seeks().is_empty());
+    r.at(31_000);
+    r.sink.wait_for("seek to the end", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 50_000, .. })
+    });
+    r.wait_toast();
+    // The engine confirms the seek; later positions in the segment do not skip again.
+    let id = match r
+        .sink
+        .wait_for("seek", |c| matches!(c, PlayerCommand::SeekTracked { .. }))
+    {
+        PlayerCommand::SeekTracked { id, .. } => id,
+        _ => unreachable!(),
+    };
+    r.player
+        .send(PlayerEvent::PositionAfterSeek {
+            id,
+            ms: 50_000,
+            duration_ms: Some(100_000),
+            seek_gen: 1,
+        })
+        .unwrap();
+    r.at(60_000);
+    assert_eq!(r.seeks(), vec![50_000]);
+}
+
+#[test]
+fn a_manual_seek_into_the_segment_is_not_skipped() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a")]);
+    r.wait_calls(1);
+    r.handle.send(AppCommand::Seek(40_000));
+    r.sink.wait_for("manual seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 40_000, .. })
+    });
+    let id = match r
+        .sink
+        .wait_for("seek", |c| matches!(c, PlayerCommand::SeekTracked { .. }))
+    {
+        PlayerCommand::SeekTracked { id, .. } => id,
+        _ => unreachable!(),
+    };
+    r.player
+        .send(PlayerEvent::PositionAfterSeek {
+            id,
+            ms: 40_000,
+            duration_ms: Some(100_000),
+            seek_gen: 1,
+        })
+        .unwrap();
+    r.wait_event("position", |e| {
+        matches!(e, CoreEvent::Position { ms: 40_000, .. })
+    });
+    r.at(41_000);
+    assert_eq!(r.seeks(), vec![40_000]);
+}
+
+#[test]
+fn a_segment_to_the_end_plays_the_next_track() {
+    let r = rig(FakeSegments::with("a", &[(90.0, 100.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    r.at(91_000);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn disabled_setting_does_nothing() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.play(vec![yt("a")]);
+    r.at(31_000);
+    r.at(32_000);
+    assert!(r.segments.calls().is_empty());
+    assert!(r.seeks().is_empty());
+    // Turning it on mid-track fetches and skips from then on.
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.wait_calls(1);
+    r.at(33_000);
+    r.sink.wait_for("seek", |c| {
+        matches!(c, PlayerCommand::SeekTracked { ms: 50_000, .. })
+    });
+}
+
+#[test]
+fn only_youtube_music_tracks_are_looked_up() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![track("a")]);
+    r.at(31_000);
+    r.at(32_000);
+    assert!(r.segments.calls().is_empty());
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn a_late_answer_for_a_previous_track_is_ignored() {
+    let segments = FakeSegments::with("a", &[(30.0, 50.0)]);
+    segments
+        .delays
+        .lock()
+        .unwrap()
+        .insert("a".into(), Duration::from_millis(400));
+    let r = rig(segments);
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("b.m4a")),
+    );
+    // b has no segments; a's late answer must not reach b.
+    std::thread::sleep(Duration::from_millis(800));
+    r.at(31_000);
+    r.at(32_000);
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn answers_are_cached_for_the_session() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    r.handle.send(AppCommand::Next);
+    r.wait_calls(2);
+    r.handle.send(AppCommand::Prev);
+    r.sink.wait_for(
+        "load a again",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(r.segments.calls(), vec!["a".to_string(), "b".to_string()]);
+}

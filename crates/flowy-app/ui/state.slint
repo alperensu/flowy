@@ -685,6 +685,7 @@ export global SettingsState {
     in property <bool> media-controls: true;
     in property <bool> media-controls-supported;
     in property <bool> auto-radio;
+    in property <bool> sponsorblock;
     in property <bool> audio-prefetch: true;
     in-out property <int> audio-cache-index: 2;
     in property <string> audio-cache-used: "?";
@@ -693,6 +694,7 @@ export global SettingsState {
     callback set-startup(bool);
     callback set-media-controls(bool);
     callback set-auto-radio(bool);
+    callback set-sponsorblock(bool);
     callback set-audio-prefetch(bool);
     callback set-audio-cache-index(int);
     callback clear-audio-cache();
