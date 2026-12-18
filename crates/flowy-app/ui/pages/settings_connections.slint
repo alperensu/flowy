@@ -434,6 +434,19 @@ export component ConnectionsSection inherits VerticalLayout {
         }
     }
 
+    // --- Spotify aylık dinleyici sayısı ---
+    if SettingsState.shown("conn-spotify-listeners", 10): Row {
+        sid: "conn-spotify-listeners";
+        eyebrow: SettingsState.searching ? @tr("Bağlantılar") : "";
+        label: @tr("Spotify aylık dinleyici sayısını göster");
+        hint: @tr("Sanatçı sayfasında, sanatçının adı MusicBrainz ve Spotify'da aranır; senin hesabın ya da dinlediklerin gönderilmez.");
+        Toggle {
+            label: @tr("Spotify aylık dinleyici sayısını göster");
+            on: SettingsState.spotify-listeners;
+            toggled(v) => { SettingsState.set-spotify-listeners(v); }
+        }
+    }
+
     // --- Gizli oturum ---
     if !SettingsState.searching && SettingsState.category == 10: GroupTitle {
         text: @tr("Gizlilik");

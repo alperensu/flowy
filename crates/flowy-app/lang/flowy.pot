@@ -3095,6 +3095,10 @@ msgstr ""
 msgid "Sanatçı sayfasına git"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Sanatçı sayfasında, sanatçının adı MusicBrainz ve Spotify'da aranır; senin hesabın ya da dinlediklerin gönderilmez."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Sanatçı yüklenemedi"
 msgstr ""
@@ -3353,6 +3357,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify albümü"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Spotify aylık dinleyici sayısını göster"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
@@ -4023,6 +4031,10 @@ msgstr ""
 msgid "YouTube Music listesi"
 msgstr ""
 
+#: crates/flowy-app/src/pages/detail.rs
+msgid "YouTube Music · aylık dinleyici"
+msgstr ""
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene."
 msgstr ""
@@ -4049,6 +4061,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al."
+msgstr ""
+
+#: crates/flowy-app/src/pages/detail.rs
+msgid "YouTube · abone"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs

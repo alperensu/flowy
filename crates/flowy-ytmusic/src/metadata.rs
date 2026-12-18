@@ -22,6 +22,24 @@ fn empty_id(what: &str) -> ProviderError {
 }
 
 impl YtMusic {
+    /// The artist's monthly audience as YouTube Music shows it under the artist name
+    /// ("2,3 Mn aylık dinleyici"); `Ok(None)` when the page carries no such figure. The
+    /// library's typed artist page has no field for it, so the raw page is read.
+    pub async fn artist_monthly_audience(&self, id: &str) -> ProviderResult<Option<u64>> {
+        if id.trim().is_empty() {
+            return Err(empty_id("sanatçı"));
+        }
+        let body = serde_json::json!({ "browseId": id });
+        let raw = self
+            .run(self.query().lang(rustypipe::param::Language::En).raw(
+                rustypipe::client::ClientType::DesktopMusic,
+                "browse",
+                &body,
+            ))
+            .await?;
+        Ok(parse_monthly_audience(&raw))
+    }
+
     /// Doğrulanmış video kimliğini, arama sonuçlarına bağlı kalmadan oynatılabilir parçaya çevirir.
     pub async fn track_by_video_id(&self, id: &str) -> ProviderResult<Track> {
         if id.len() != 11
@@ -522,5 +540,130 @@ mod fallback_tests {
         );
         assert!(with_fallback(Err(err()), fb(Err(err()))).await.is_err());
         assert_eq!(called.get(), 4);
+    }
+}
+
+/// Reads the `monthlyListenerCount` text of a raw YouTube Music artist response.
+pub fn parse_monthly_audience(raw: &str) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let mut found = None;
+    find_monthly(&value, &mut found, 0);
+    found.and_then(|text| parse_audience_text(&text))
+}
+
+fn find_monthly(v: &serde_json::Value, out: &mut Option<String>, depth: usize) {
+    if out.is_some() || depth > 24 {
+        return;
+    }
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(node) = m.get("monthlyListenerCount") {
+                let text = node
+                    .get("runs")
+                    .and_then(|r| r.as_array())
+                    .map(|runs| {
+                        runs.iter()
+                            .filter_map(|r| r.get("text").and_then(|t| t.as_str()))
+                            .collect::<String>()
+                    })
+                    .or_else(|| {
+                        node.get("simpleText")
+                            .and_then(|t| t.as_str())
+                            .map(String::from)
+                    });
+                if text.is_some() {
+                    *out = text;
+                    return;
+                }
+            }
+            for child in m.values() {
+                find_monthly(child, out, depth + 1);
+            }
+        }
+        serde_json::Value::Array(a) => {
+            for child in a {
+                find_monthly(child, out, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// English count text such as "Monthly audience: 27.2M", "951K" or "1,234,567" → count.
+/// The request is made in English so that the magnitude letters (K, M, B) and the decimal
+/// point are unambiguous. Anything unclear gives `None`; nothing is guessed.
+pub fn parse_audience_text(text: &str) -> Option<u64> {
+    let text = text.replace(['\u{a0}', '\u{202f}'], " ");
+    let lower = text.to_lowercase();
+    // Only the "monthly audience/listeners" figure; a label-free number is not trusted.
+    if !(lower.contains("monthly") || lower.contains("listener") || lower.contains("audience")) {
+        return None;
+    }
+    let token = text
+        .split_whitespace()
+        .find(|t| t.starts_with(|c: char| c.is_ascii_digit()))?;
+    let split = token
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .unwrap_or(token.len());
+    let (num, glued) = token.split_at(split);
+    let unit = if glued.is_empty() {
+        // "27.2 M": the letter may be the next word.
+        let rest = text.split_once(token)?.1.trim_start();
+        rest.split_whitespace().next().unwrap_or("")
+    } else {
+        glued
+    };
+    let scale: f64 = match unit.to_lowercase().as_str() {
+        "k" => 1e3,
+        "m" => 1e6,
+        "b" => 1e9,
+        _ => {
+            // Plain integer, optionally grouped with commas ("1,234,567").
+            let groups: Vec<&str> = num.split(',').collect();
+            let valid = !num.contains('.')
+                && groups[0].len() <= 3
+                && !groups[0].is_empty()
+                && groups[1..].iter().all(|g| g.len() == 3);
+            return valid.then(|| num.replace(',', "").parse().ok()).flatten();
+        }
+    };
+    if num.contains(',') {
+        return None;
+    }
+    let n: f64 = num.parse().ok()?;
+    (n.is_finite() && n >= 0.0).then(|| (n * scale).round() as u64)
+}
+
+#[cfg(test)]
+mod audience_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_english_monthly_audience_text() {
+        for (text, want) in [
+            ("Monthly audience: 27.2M", Some(27_200_000)),
+            ("Monthly audience: 951K", Some(951_000)),
+            ("Monthly audience: 5.74M", Some(5_740_000)),
+            ("Monthly audience: 1.2B", Some(1_200_000_000)),
+            ("1,234,567 monthly listeners", Some(1_234_567)),
+            ("Monthly audience: 845", Some(845)),
+            ("Monthly audience: 27.2 M", Some(27_200_000)),
+            ("27.2M", None),
+            ("Aylık kitle: 27,2 Mn", None),
+            ("Monthly audience: 12,34", None),
+            ("Monthly audience: lots", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_audience_text(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn finds_the_count_inside_a_raw_artist_page() {
+        let page = r#"{"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"A"}]},
+            "monthlyListenerCount":{"runs":[{"text":"Monthly audience: 2.3M"}]}}}}"#;
+        assert_eq!(parse_monthly_audience(page), Some(2_300_000));
+        assert_eq!(parse_monthly_audience(r#"{"header":{}}"#), None);
+        assert_eq!(parse_monthly_audience("not json"), None);
     }
 }

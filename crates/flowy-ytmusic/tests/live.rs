@@ -238,3 +238,12 @@ async fn video_results_are_merged_and_playable() {
     }
     assert!(ok >= 1, "hiçbir video çalınabilir akışa çözülmedi");
 }
+
+#[tokio::test]
+#[ignore]
+async fn monthly_audience_probe() {
+    let yt = client();
+    let r = yt.search("Sezen Aksu Gidiyorum").await.unwrap();
+    let id = r.tracks[0].artists[0].id.clone().unwrap();
+    println!("aylık kitle: {:?}", yt.artist_monthly_audience(&id).await);
+}

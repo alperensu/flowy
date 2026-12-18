@@ -25,30 +25,44 @@ pub struct DetailVm {
     pub artist_subscribers: Option<u64>,
 }
 
-/// Turkish compact notation for public audience counts.
+/// Compact notation for public audience counts in the active interface language.
 pub fn compact_audience(count: u64) -> String {
+    compact_audience_in(count, crate::i18n::active())
+}
+
+/// Magnitude suffixes (thousand, million, billion, trillion) and the decimal mark of a
+/// language: Turkish "B/Mn/Mr/Tr", English and Japanese "K/M/B/T" with a point, the other
+/// catalogs the same letters with a comma.
+fn audience_style(lang: &str) -> ([&'static str; 4], char) {
+    match lang {
+        "tr" => (["B", "Mn", "Mr", "Tr"], ','),
+        "en" | "ja" => (["K", "M", "B", "T"], '.'),
+        _ => (["K", "M", "B", "T"], ','),
+    }
+}
+
+pub fn compact_audience_in(count: u64, lang: &str) -> String {
+    let (units, mark) = audience_style(lang);
     let mut value = u128::from(count);
-    let mut suffix = "";
     for (scale, unit) in [
-        (1_000_000_000_000u128, "Tr"),
-        (1_000_000_000, "Mr"),
-        (1_000_000, "Mn"),
-        (1_000, "B"),
+        (1_000_000_000_000u128, units[3]),
+        (1_000_000_000, units[2]),
+        (1_000_000, units[1]),
+        (1_000, units[0]),
     ] {
         // Values that round to 1,000 at the lower unit start the next unit.
         if value >= scale - scale / 2_000 {
-            suffix = unit;
             if value < scale * 10 - scale / 20 {
                 let tenths = (value * 10 + scale / 2) / scale;
                 if tenths % 10 != 0 {
-                    return format!("{},{} {suffix}", tenths / 10, tenths % 10);
+                    return format!("{}{mark}{} {unit}", tenths / 10, tenths % 10);
                 }
             }
             value = (value + scale / 2) / scale;
-            return format!("{value} {suffix}");
+            return format!("{value} {unit}");
         }
     }
-    format!("{value}{suffix}")
+    value.to_string()
 }
 
 pub fn audience_text(count: Option<u64>) -> String {
@@ -95,6 +109,8 @@ pub struct ChipVm {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArtistStatsVm {
     pub youtube_subscribers: Option<u64>,
+    /// YouTube Music's own "monthly audience" figure for the artist.
+    pub youtube_monthly: Option<Option<u64>>,
     pub spotify: Option<Option<u64>>,
     pub flowy_month: Option<Option<u64>>,
     pub personal: Option<flowy_store::ArtistListeningStats>,
@@ -107,10 +123,18 @@ impl ArtistStatsVm {
             label: label.into(),
             value,
         };
-        let mut audience = vec![chip(
-            "YouTube · abone",
+        let mut audience = Vec::new();
+        // Aylık kitle bulunamadıysa çip gizlenir; abone sayısı her zaman kalır.
+        if self.youtube_monthly != Some(None) {
+            audience.push(chip(
+                t("YouTube Music · aylık dinleyici"),
+                self.youtube_monthly.map(audience_text),
+            ));
+        }
+        audience.push(chip(
+            t("YouTube · abone"),
             Some(audience_text(self.youtube_subscribers)),
-        )];
+        ));
         // Spotify sayısı bulunamadıysa (güvenilir eşleşme yok ya da istek başarısız) çip
         // gösterilmez: "—" bir bilgi vermez. Yüklenirken iskelet olarak kalır.
         if self.spotify != Some(None) {
@@ -403,6 +427,23 @@ mod audience_tests {
     }
 
     #[test]
+    fn audience_counts_follow_the_language() {
+        for (lang, count, text) in [
+            ("tr", 2_300_000, "2,3 Mn"),
+            ("tr", 41_200_000, "41 Mn"),
+            ("tr", 951_000, "951 B"),
+            ("en", 2_300_000, "2.3 M"),
+            ("en", 951_000, "951 K"),
+            ("en", 1_500_000_000, "1.5 B"),
+            ("de", 2_300_000, "2,3 M"),
+            ("ja", 12_000, "12 K"),
+            ("en", 845, "845"),
+        ] {
+            assert_eq!(compact_audience_in(count, lang), text, "{lang} {count}");
+        }
+    }
+
+    #[test]
     fn groups_exact_counts_with_dots() {
         for (count, text) in [
             (0, "0"),
@@ -418,13 +459,17 @@ mod audience_tests {
     #[test]
     fn chips_keep_public_and_personal_numbers_apart() {
         let (audience, personal) = ArtistStatsVm::default().chips();
-        assert_eq!(audience[0].value.as_deref(), Some("—"));
-        assert!(audience[1].value.is_none() && audience[2].value.is_none());
+        // Aylık kitle ve Spotify yüklenirken iskelet; abone sayısı bilinmiyorsa "—".
+        assert_eq!(audience.len(), 4);
+        assert!(audience[0].value.is_none());
+        assert_eq!(audience[1].value.as_deref(), Some("—"));
+        assert!(audience[2].value.is_none() && audience[3].value.is_none());
         assert_eq!(personal.len(), 1);
         assert!(personal[0].value.is_none());
         let vm = ArtistStatsVm {
             youtube_subscribers: Some(1_234_567),
-            spotify: Some(None),
+            youtube_monthly: Some(Some(2_300_000)),
+            spotify: Some(Some(41_200_000)),
             flowy_month: Some(Some(12_345)),
             personal: Some(flowy_store::ArtistListeningStats {
                 plays_last_30_days: 7,
@@ -434,9 +479,20 @@ mod audience_tests {
         };
         let (audience, personal) = vm.chips();
         let values: Vec<_> = audience.iter().map(|c| c.value.clone().unwrap()).collect();
-        // Spotify sayısı bulunamadı: çip gizlenir.
-        assert_eq!(values, ["1,2 Mn", "12.345"]);
-        assert!(audience[1].label.starts_with("Flowy · bu ay"));
+        assert_eq!(values, ["2,3 Mn", "1,2 Mn", "41 Mn", "12.345"]);
+        assert!(audience[0].label.starts_with("YouTube Music · aylık"));
+        assert!(audience[2].label.starts_with("Spotify"));
+        assert!(audience[3].label.starts_with("Flowy · bu ay"));
+        // Bulunamayan kaynaklar gizlenir; abone sayısı kalır.
+        let none = ArtistStatsVm {
+            youtube_subscribers: Some(5_000),
+            youtube_monthly: Some(None),
+            spotify: Some(None),
+            ..Default::default()
+        };
+        let labels: Vec<_> = none.chips().0.into_iter().map(|c| c.label).collect();
+        assert_eq!(labels.len(), 2);
+        assert!(labels[0].starts_with("YouTube · abone"));
         assert_eq!(personal.len(), 2);
         assert!(personal.iter().all(|c| c.label.starts_with("Senin")));
         assert_eq!(personal[0].value.as_deref(), Some("7"));

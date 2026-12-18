@@ -744,6 +744,8 @@ export global SettingsState {
     in-out property <bool> sidebar-artists: true;
     // Akıllı listeler kitaplıkta gösterilsin mi.
     in-out property <bool> show-smart-playlists: false;
+    // Sanatçı sayfasında Spotify aylık dinleyici sayısı aransın mı.
+    in-out property <bool> spotify-listeners: true;
     // Sözler paneli: Enstrüman bölümü (varsayılan kapalı) ve varsayılan enstrüman (0 gitar, 1 ukulele, 2 piyano).
     in-out property <bool> chords-panel;
     in-out property <int> chords-instrument;
@@ -783,6 +785,7 @@ export global SettingsState {
     callback set-smart-shuffle(bool);
     callback set-sidebar-artists(bool);
     callback set-show-smart-playlists(bool);
+    callback set-spotify-listeners(bool);
     callback set-chords-panel(bool);
     callback set-chords-instrument(int);
     callback set-pause-on-mute(bool);
