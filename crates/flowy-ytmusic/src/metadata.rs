@@ -394,18 +394,27 @@ impl MetadataProvider for YtMusic {
     }
 
     async fn radio(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>> {
+        self.radio_with(seed_track_id, false).await
+    }
+
+    async fn radio_anonymous(&self, seed_track_id: &str) -> ProviderResult<Vec<Track>> {
+        self.radio_with(seed_track_id, true).await
+    }
+}
+
+impl YtMusic {
+    /// `anonymous`: without the account, so YouTube does not personalize the radio by the
+    /// account's general taste (smart shuffle follows the playlist instead).
+    async fn radio_with(&self, seed_track_id: &str, anonymous: bool) -> ProviderResult<Vec<Track>> {
         if seed_track_id.trim().is_empty() {
             return Err(empty_id("şarkı"));
         }
-        // Anonymous on purpose: with a signed-in account YouTube personalizes the radio by the
-        // account's general taste; smart shuffle must follow the playlist instead.
-        let r = self
-            .run(
-                self.query()
-                    .unauthenticated()
-                    .music_radio_track(seed_track_id),
-            )
-            .await?;
+        let query = if anonymous {
+            self.query().unauthenticated()
+        } else {
+            self.query()
+        };
+        let r = self.run(query.music_radio_track(seed_track_id)).await?;
         Ok(r.items.iter().map(map_track).collect())
     }
 }

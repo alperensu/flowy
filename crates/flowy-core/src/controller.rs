@@ -1815,7 +1815,7 @@ impl Controller {
                 .map(|id| {
                     let meta = meta.clone();
                     tokio::spawn(guarded(async move {
-                        with_timeout(RADIO_TIMEOUT, meta.radio(&id)).await
+                        with_timeout(RADIO_TIMEOUT, meta.radio_anonymous(&id)).await
                     }))
                 })
                 .collect();

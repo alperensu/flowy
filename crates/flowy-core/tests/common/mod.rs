@@ -301,6 +301,45 @@ impl MetadataProvider for RecordingRadioMeta {
     }
 }
 
+/// Metadata provider that records which radio mode each seed was asked in.
+pub struct ModeRadioMeta {
+    pub plain: Arc<Mutex<Vec<String>>>,
+    pub anonymous: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl MetadataProvider for ModeRadioMeta {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    async fn search(&self, q: &str) -> ProviderResult<SearchResults> {
+        FakeMeta.search(q).await
+    }
+    async fn search_suggestions(&self, q: &str) -> ProviderResult<Vec<String>> {
+        FakeMeta.search_suggestions(q).await
+    }
+    async fn album(&self, id: &str) -> ProviderResult<Album> {
+        FakeMeta.album(id).await
+    }
+    async fn artist(&self, id: &str) -> ProviderResult<Artist> {
+        FakeMeta.artist(id).await
+    }
+    async fn playlist(&self, id: &str) -> ProviderResult<Playlist> {
+        FakeMeta.playlist(id).await
+    }
+    async fn home(&self) -> ProviderResult<Vec<HomeShelf>> {
+        FakeMeta.home().await
+    }
+    async fn radio(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        self.plain.lock().unwrap().push(seed.to_string());
+        FakeMeta.radio(seed).await
+    }
+    async fn radio_anonymous(&self, seed: &str) -> ProviderResult<Vec<Track>> {
+        self.anonymous.lock().unwrap().push(seed.to_string());
+        FakeMeta.radio(seed).await
+    }
+}
+
 /// Lyrics provider that always panics.
 pub struct PanickingLyrics;
 
