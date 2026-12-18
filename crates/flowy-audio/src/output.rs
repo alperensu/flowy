@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::spectrum::{SpectrumShared, SpectrumWriter};
 use anyhow::{Context, anyhow};
 use cpal::ErrorKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -175,6 +176,23 @@ pub fn read_level(shared: &AtomicU32) -> f32 {
     }
 }
 
+/// What the output callback publishes: the heard level and, when a visualizer is wired, the
+/// spectrum ring (written only while the visualizer is on).
+#[derive(Clone)]
+pub struct Taps {
+    pub level: Arc<AtomicU32>,
+    pub spectrum: Option<Arc<SpectrumShared>>,
+}
+
+impl Taps {
+    pub fn level_only(level: Arc<AtomicU32>) -> Self {
+        Taps {
+            level,
+            spectrum: None,
+        }
+    }
+}
+
 pub struct Output {
     _stream: cpal::Stream,
     pub producer: rtrb::Producer<f32>,
@@ -251,6 +269,7 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
     shared: &OutputShared,
     volume: &mut f32,
     track_ended: bool,
+    mut tap: Option<&mut SpectrumWriter>,
 ) -> f32 {
     let channels = channels.max(1);
     let total_frames = data.len() / channels;
@@ -273,12 +292,20 @@ fn render_frames<T: cpal::SizedSample + cpal::FromSample<f32>>(
     {
         let (first, second) = chunk.as_slices();
         let mut samples = first.iter().chain(second.iter());
+        let mono_scale = if channels >= 2 { 0.5 } else { 1.0 };
         for frame in data[..available_samples].chunks_exact_mut(channels) {
             *volume += step;
-            for (output, sample) in frame.iter_mut().zip(samples.by_ref()) {
+            let mut mono = 0.0f32;
+            for (i, (output, sample)) in frame.iter_mut().zip(samples.by_ref()).enumerate() {
                 sum_sq += *sample * *sample;
+                if i < 2 {
+                    mono += *sample;
+                }
                 let sample = *sample * *volume;
                 *output = convert_sample(sample);
+            }
+            if let Some(writer) = tap.as_deref_mut() {
+                writer.push(mono * mono_scale);
             }
         }
         chunk.commit_all();
@@ -304,7 +331,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     shared: Arc<OutputShared>,
     volume_linear: f32,
     rate: u32,
-    level: Arc<AtomicU32>,
+    taps: Taps,
 ) -> anyhow::Result<cpal::Stream> {
     // Never divide by zero inside the real-time callback.
     let channels = channels.max(1);
@@ -315,7 +342,11 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let mut volume = volume_linear;
     let mut boosted = false;
     let mut prefill = Prefill::default();
-    let mut meter = LevelMeter::new(level);
+    let mut meter = LevelMeter::new(taps.level);
+    let mut spectrum = taps.spectrum.as_ref().map(|s| {
+        s.set_rate(rate);
+        s.writer()
+    });
     device
         .build_output_stream(
             config,
@@ -350,6 +381,8 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     meter.silent(frames, rate);
                     return;
                 }
+                // The visualizer costs nothing while off: one relaxed load per callback.
+                let tap = spectrum.as_mut().filter(|w| w.active());
                 let sum_sq = render_frames(
                     data,
                     channels,
@@ -357,7 +390,11 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     &cb_shared,
                     &mut volume,
                     track_ended,
+                    tap,
                 );
+                if let Some(w) = spectrum.as_ref().filter(|w| w.active()) {
+                    w.commit();
+                }
                 meter.push(sum_sq, samples, frames, rate);
             },
             move |error: cpal::Error| match error.kind() {
@@ -411,7 +448,7 @@ fn build_config(
     supported: cpal::SupportedStreamConfig,
     playing: bool,
     volume_linear: f32,
-    level: Arc<AtomicU32>,
+    taps: Taps,
 ) -> anyhow::Result<Built> {
     let sample_format = supported.sample_format();
     let buffer_size = *supported.buffer_size();
@@ -431,7 +468,7 @@ fn build_config(
                 shared.clone(),
                 volume_linear,
                 rate,
-                level.clone(),
+                taps.clone(),
             )?
         };
     }
@@ -511,7 +548,7 @@ fn open_fallback(
     device: &cpal::Device,
     playing: bool,
     volume_linear: f32,
-    level: Arc<AtomicU32>,
+    taps: Taps,
 ) -> anyhow::Result<Built> {
     let supported = device
         .supported_output_configs()
@@ -556,7 +593,7 @@ fn open_fallback(
         if !chosen.contains(&index) {
             continue;
         }
-        match build_config(device, candidate, playing, volume_linear, level.clone()) {
+        match build_config(device, candidate, playing, volume_linear, taps.clone()) {
             Ok(built) => return Ok(built),
             Err(error) => last_error = Some(error),
         }
@@ -596,7 +633,7 @@ impl Output {
         preferred: Option<&str>,
         playing: bool,
         volume_linear: f32,
-        level: Arc<AtomicU32>,
+        taps: Taps,
     ) -> anyhow::Result<Output> {
         let host = cpal::default_host();
         if let Some(id) = preferred
@@ -604,7 +641,7 @@ impl Output {
                 .parse()
                 .ok()
                 .and_then(|parsed| host.device_by_id(&parsed))
-            && let Ok(mut output) = Self::open_device(device, playing, volume_linear, level.clone())
+            && let Ok(mut output) = Self::open_device(device, playing, volume_linear, taps.clone())
         {
             output.device_id = Some(id.to_owned());
             return Ok(output);
@@ -613,14 +650,14 @@ impl Output {
         let device = host
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?;
-        Self::open_device(device, playing, volume_linear, level)
+        Self::open_device(device, playing, volume_linear, taps)
     }
 
     fn open_device(
         device: cpal::Device,
         playing: bool,
         volume_linear: f32,
-        level: Arc<AtomicU32>,
+        taps: Taps,
     ) -> anyhow::Result<Self> {
         let device_name = sanitize_device_name(
             &device
@@ -648,7 +685,7 @@ impl Output {
                     stereo,
                     playing,
                     volume_linear,
-                    level.clone(),
+                    taps.clone(),
                 ))
             }
             _ => None,
@@ -660,13 +697,13 @@ impl Output {
                     "[uyarı] flowy-audio: stereo çıkış açılamadı, aygıt düzeni deneniyor: {stereo_error:#}"
                 );
                 native.and_then(|native| {
-                    build_config(&device, native, playing, volume_linear, level.clone())
+                    build_config(&device, native, playing, volume_linear, taps.clone())
                         .context("build native output config")
                         .map(|built| (built, "native"))
                 })
             }
             None => native.and_then(|native| {
-                build_config(&device, native, playing, volume_linear, level.clone())
+                build_config(&device, native, playing, volume_linear, taps.clone())
                     .context("build native output config")
                     .map(|built| (built, "native"))
             }),
@@ -677,7 +714,7 @@ impl Output {
                 // The first error's detail stays in the message even when the fallback
                 // cannot even enumerate configs (an unmappable device format fails both).
                 let built =
-                    open_fallback(&device, playing, volume_linear, level.clone()).map_err(|fallback_error| {
+                    open_fallback(&device, playing, volume_linear, taps.clone()).map_err(|fallback_error| {
                         anyhow!(
                             "native output config failed ({native_error:#}); fallback failed ({fallback_error:#})"
                         )
@@ -702,7 +739,7 @@ impl Output {
             capacity: built.capacity,
             gen_sent: 0,
             device_id: None,
-            level,
+            level: taps.level,
         })
     }
 
@@ -867,7 +904,15 @@ mod tests {
         let shared = OutputShared::new(true, 1.0);
         let mut output = [1.0f32; 2];
         let mut volume = 1.0;
-        render_frames(&mut output, 2, &mut consumer, &shared, &mut volume, false);
+        render_frames(
+            &mut output,
+            2,
+            &mut consumer,
+            &shared,
+            &mut volume,
+            false,
+            None,
+        );
         assert_eq!(output, [0.0, 0.0]);
         assert_eq!(consumer.slots(), 1);
         assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 1);
@@ -944,16 +989,32 @@ mod tests {
         let mut volume = 1.0;
         // Starving mid-track: counted.
         let mut out = [0.0f32; 8];
-        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, false);
+        render_frames(
+            &mut out,
+            2,
+            &mut consumer,
+            &shared,
+            &mut volume,
+            false,
+            None,
+        );
         assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 4);
         // The same shortage after the last track ended: not counted.
-        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, true);
+        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, true, None);
         assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 4);
         // A partly filled callback counts only its missing frames.
         for _ in 0..4 {
             producer.push(0.5).unwrap();
         }
-        render_frames(&mut out, 2, &mut consumer, &shared, &mut volume, false);
+        render_frames(
+            &mut out,
+            2,
+            &mut consumer,
+            &shared,
+            &mut volume,
+            false,
+            None,
+        );
         assert_eq!(shared.underrun_frames.load(Ordering::Relaxed), 6);
         // The window read resets the counter, so the warning cannot repeat unchanged.
         assert_eq!(shared.take_underruns(), 6);

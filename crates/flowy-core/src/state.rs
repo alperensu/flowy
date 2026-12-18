@@ -109,6 +109,34 @@ pub enum AppCommand {
     SetEqPreamp(f32),
     /// Trim silence at the start and the end of tracks (default off). Persisted.
     SetSkipSilence(bool),
+    /// Playback speed, 0.5..=2.0 in steps of 0.05 (snapped). Per session unless "remember" is on.
+    SetSpeed(f32),
+    /// Pitch shift in whole semitones, -6..=+6 (snapped). Per session unless "remember" is on.
+    SetPitch(f32),
+    /// Keep the pitch when the speed changes (default on).
+    SetPreservePitch(bool),
+    /// Speed 1.0, pitch 0, pitch preserved.
+    ResetTune,
+    /// "Hızı hatırla": speed and pitch survive a restart. Persisted.
+    SetRememberTune(bool),
+    /// Sets loop point A (B) to the current playback position. Both set: the engine loops
+    /// between them. Cleared on a track change.
+    SetLoopA,
+    SetLoopB,
+    ClearLoop,
+    /// Per-output-device equalizer curves (default off). Persisted.
+    SetEqPerDevice(bool),
+    /// Saves the current curve as a named preset (an existing name is overwritten); selects it.
+    SaveEqPreset(String),
+    RenameEqPreset {
+        id: String,
+        name: String,
+    },
+    DeleteEqPreset(String),
+    /// Headphone crossfeed strength (default off). Persisted.
+    SetCrossfeed(flowy_audio::CrossfeedLevel),
+    /// Smart transitions (default on, only effective with a crossfade). Persisted.
+    SetSmartTransitions(bool),
     /// The persisted audio settings were replaced behind the core's back (settings import):
     /// read them again, apply them to the engine and tell the UI.
     ReloadAudioSettings,
@@ -353,6 +381,33 @@ pub struct AudioSettings {
     pub eq: EqSettings,
     pub skip_silence: bool,
     pub sleep_fade_secs: u32,
+    pub eq_per_device: bool,
+    /// The user's named equalizer presets, in saving order (at most 30).
+    pub eq_user_presets: Vec<flowy_audio::UserEqPreset>,
+    pub crossfeed: flowy_audio::CrossfeedLevel,
+    pub smart_transitions: bool,
+    pub tune: flowy_audio::Tune,
+    pub remember_tune: bool,
+    pub loop_a_ms: Option<u64>,
+    pub loop_b_ms: Option<u64>,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            eq: EqSettings::default(),
+            skip_silence: false,
+            sleep_fade_secs: crate::sleep::SLEEP_FADE_DEFAULT_SECS,
+            eq_per_device: false,
+            eq_user_presets: Vec::new(),
+            crossfeed: flowy_audio::CrossfeedLevel::Off,
+            smart_transitions: true,
+            tune: flowy_audio::Tune::default(),
+            remember_tune: false,
+            loop_a_ms: None,
+            loop_b_ms: None,
+        }
+    }
 }
 
 /// Progress of one download.

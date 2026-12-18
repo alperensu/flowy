@@ -30,6 +30,7 @@ import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
 export { MiniPlayer } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
+import { TunePanel } from "shell/tune_panel.slint";
 import { QueueDrawer } from "shell/queue_drawer.slint";
 import { TitleBar, NavButtons } from "shell/titlebar.slint";
 import { AutoScroll, AutoScrollMarker } from "components/autoscroll.slint";
@@ -126,6 +127,9 @@ export component AppWindow inherits Window {
     // Kapalıyken ne yeniden çizim ne de uyanma olur. Özellikler yalnız değer değişince çizdirir.
     property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Motion.ambient && Animations.background-ms > 0 && !Theme.light));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
+    // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
+    property <bool> spectrum-wanted: SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
+    changed spectrum-wanted => { AudioState.spectrum-wanted(self.spectrum-wanted); }
     pulse-timer := Timer {
         interval: 33ms;
         running: root.pulse-running;
@@ -242,6 +246,10 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
+                if AudioState.tune-open {
+                    AudioState.tune-open = false;
+                    return accept;
+                }
                 if NowState.fullscreen {
                     NowState.set-fullscreen(false);
                     return accept;
@@ -270,6 +278,25 @@ export component AppWindow inherits Window {
                         AppState.toggle-play();
                     }
                     return accept;
+                }
+                // Hız ve döngü: , yavaşlat, . hızlandır, A / B döngü noktaları, L döngüyü kapat.
+                if !e.modifiers.control && !e.modifiers.shift && AppState.now.has-track {
+                    if e.text == "," || e.text == "." {
+                        AudioState.set-speed(AudioState.speed + (e.text == "." ? 0.05 : -0.05));
+                        return accept;
+                    }
+                    if !e.repeat && (e.text == "a" || e.text == "A") {
+                        AudioState.set-loop-a();
+                        return accept;
+                    }
+                    if !e.repeat && (e.text == "b" || e.text == "B") {
+                        AudioState.set-loop-b();
+                        return accept;
+                    }
+                    if !e.repeat && (e.text == "l" || e.text == "L") {
+                        AudioState.clear-loop();
+                        return accept;
+                    }
                 }
                 if !e.modifiers.control && !e.modifiers.shift && (e.text == "m" || e.text == "M") {
                     if !e.repeat {
@@ -566,6 +593,16 @@ export component AppWindow inherits Window {
             narrow: root.narrow;
         }
 
+        // Hız, ton ve A-B döngü paneli (oynatma çubuğunun "…" düğmesi ya da ilerleme çubuğuna sağ tık).
+        TunePanel {
+            visible: !NowState.fullscreen;
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            bottom-y: root.height - root.bar-h - root.inset;
+        }
+
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
         if Drag.active && !NowState.fullscreen: DropZone {
             x: root.inset;
@@ -756,6 +793,8 @@ export component AppWindow inherits Window {
                             { keys: "Ctrl + ↑ / ↓", action: @tr("Sesi artır / azalt") },
                             { keys: "Shift + → / ←", action: @tr("5 sn ileri / geri sar") },
                             { keys: "M", action: @tr("Sesi kapat / aç") },
+                            { keys: ", / .", action: @tr("Çalma hızını azalt / artır") },
+                            { keys: "A / B / L", action: @tr("Döngü başlangıcı / sonu / döngüyü kapat") },
                             { keys: "Ctrl + S", action: @tr("Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)") },
                             { keys: "↑ / ↓", action: @tr("Hızlı arama sonuçlarında gezin") },
                             { keys: "Menü / Shift + F10", action: @tr("Odaktaki öğenin menüsünü aç") },

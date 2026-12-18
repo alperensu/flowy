@@ -120,6 +120,8 @@ pub struct UiPrefs {
     pub cover_round: u8,
     pub sidebar_artists: bool,
     pub pause_on_mute: bool,
+    /// 0 yok, 1 seviye, 2 spektrum.
+    pub visualizer: i32,
     pub volume_step: u32,
     pub restore_queue: bool,
     pub smart_shuffle: bool,
@@ -166,6 +168,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         cover_round: st.get::<u8>(keys::COVER_ROUND).unwrap_or(1).min(2),
         sidebar_artists: st.get(keys::SIDEBAR_ARTISTS).unwrap_or(true),
         pause_on_mute: st.get(keys::PAUSE_ON_MUTE).unwrap_or(false),
+        visualizer: st.get::<i64>(keys::VISUALIZER).unwrap_or(1).clamp(0, 2) as i32,
         volume_step: crate::prefs::volume_step_pct(volume_step_index(
             st.get(keys::VOLUME_STEP).unwrap_or(5),
         )),
@@ -214,6 +217,7 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     s.set_cover_round(i32::from(p.cover_round));
     s.set_sidebar_artists(p.sidebar_artists);
     s.set_pause_on_mute(p.pause_on_mute);
+    s.set_visualizer(p.visualizer);
     s.set_volume_step(volume_step_index(p.volume_step));
     s.set_restore_queue(p.restore_queue);
     s.set_smart_shuffle(p.smart_shuffle);

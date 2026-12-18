@@ -481,6 +481,7 @@ fn start_core(
                 }
             };
             flowy_app::pulse::set_source(audio.level_source());
+            flowy_app::audio_ui::set_spectrum_source(audio.spectrum_source());
             let store_for_core = store.clone();
             let (handle, events) = match media {
                 Some(media) => Controller::new_with_media(

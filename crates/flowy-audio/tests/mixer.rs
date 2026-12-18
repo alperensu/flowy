@@ -371,3 +371,128 @@ fn crossfade_start_and_cancel_are_reported() {
     assert!(!m.has_next());
     assert!(!m.cancel_crossfade());
 }
+
+/// A fully decoded source that also reports a tail envelope (smart transitions).
+struct Tailed {
+    inner: Const,
+    env: Option<Vec<f32>>,
+}
+
+impl FrameSource for Tailed {
+    fn read(&mut self, out: &mut [f32]) -> usize {
+        self.inner.read(out)
+    }
+    fn available(&self) -> usize {
+        self.inner.available()
+    }
+    fn finished(&self) -> bool {
+        self.inner.finished()
+    }
+    fn remaining_frames(&self) -> Option<u64> {
+        self.inner.remaining_frames()
+    }
+    fn take_failure(&mut self) -> Option<SourceFailure> {
+        None
+    }
+    fn tail_envelope(&self, _tail: usize, _block: usize, out: &mut Vec<f32>) -> bool {
+        match &self.env {
+            Some(e) => {
+                out.clear();
+                out.extend_from_slice(e);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+fn tailed(value: f32, frames: u64, env: Option<Vec<f32>>) -> Tailed {
+    Tailed {
+        inner: Const::new(value, frames),
+        env,
+    }
+}
+
+/// 30 blocks of 100 frames at 1 kHz: 2 s of body, then a 1 s exponential fade.
+fn fading_tail() -> Vec<f32> {
+    let mut e = vec![0.5f32; 20];
+    e.extend((1..=10).map(|i| 0.5 * 0.55f32.powi(i)));
+    e
+}
+
+fn total_frames(m: &mut Mixer<Tailed>) -> usize {
+    let mut total = 0;
+    let mut out = vec![0.0f32; 2 * 500];
+    for _ in 0..40 {
+        let r = m.mix(&mut out);
+        total += r.samples / 2;
+        if r.samples == 0 {
+            break;
+        }
+    }
+    total
+}
+
+#[test]
+fn same_album_hand_over_is_gapless_even_with_a_crossfade() {
+    let mut m: Mixer<Const> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_smart(true);
+    m.set_next_gapless(true);
+    m.set_current(Some(Const::new(1.0, 300)));
+    m.set_next(Some(Const::new(2.0, 300)));
+    let mut out = vec![0.0f32; 2 * 700];
+    let r = m.mix(&mut out);
+    // No overlap: 300 + 300 frames, a clean switch from 1.0 to 2.0.
+    assert_eq!(r.samples, 1200);
+    assert_eq!(r.ended, 2, "both tracks end inside this call");
+    assert!(out[..600].iter().all(|&s| s == 1.0));
+    assert!(out[600..1200].iter().all(|&s| s == 2.0));
+    assert!(!m.is_fading());
+}
+
+#[test]
+fn different_albums_still_crossfade() {
+    let mut m: Mixer<Const> = Mixer::new(1000, 2);
+    m.set_crossfade_ms(100);
+    m.set_smart(true);
+    m.set_next_gapless(false);
+    m.set_current(Some(Const::new(1.0, 300)));
+    m.set_next(Some(Const::new(1.0, 300)));
+    let mut out = vec![0.0f32; 2 * 700];
+    let r = m.mix(&mut out);
+    assert_eq!(r.samples, 1000, "300 + 300 - 100 overlap");
+}
+
+#[test]
+fn a_natural_fade_out_shortens_the_crossfade() {
+    // Set crossfade 2 s; the outgoing track fades over its last second.
+    let build = |smart: bool, env: Option<Vec<f32>>| {
+        let mut m: Mixer<Tailed> = Mixer::new(1000, 2);
+        m.set_crossfade_ms(2_000);
+        m.set_smart(smart);
+        m.set_current(Some(tailed(1.0, 3_000, env)));
+        m.set_next(Some(tailed(1.0, 3_000, None)));
+        m
+    };
+    // Smart off: the full 2 s overlap.
+    let mut m = build(false, Some(fading_tail()));
+    assert_eq!(total_frames(&mut m), 4_000);
+    // Smart on with the fade found: the overlap shrinks to about the fade (1 s ± 2 blocks).
+    let mut m = build(true, Some(fading_tail()));
+    let total = total_frames(&mut m);
+    let overlap = 6_000 - total;
+    assert!((800..=1_200).contains(&overlap), "overlap {overlap}");
+    // The decision is visible while the outgoing track is still playing.
+    let mut m = build(true, Some(fading_tail()));
+    let mut out = vec![0.0f32; 2 * 600];
+    m.mix(&mut out);
+    let planned = m.planned_crossfade_frames().expect("plan");
+    assert!((800..=1_200).contains(&(planned as usize)), "{planned}");
+    // Smart on, no fade (steady tail) or no analysis available: the set length stays.
+    let steady = vec![0.5f32; 30];
+    let mut m = build(true, Some(steady));
+    assert_eq!(total_frames(&mut m), 4_000);
+    let mut m = build(true, None);
+    assert_eq!(total_frames(&mut m), 4_000);
+}

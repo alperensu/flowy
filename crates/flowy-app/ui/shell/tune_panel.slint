@@ -1,0 +1,189 @@
+import { Theme, Motion, Animations } from "../theme.slint";
+import { AppState, AudioState } from "../state.slint";
+import { JellyPopup, PopupExit } from "../components/jelly_popup.slint";
+import { Slider } from "../components/slider.slint";
+import { PillButton } from "../components/buttons.slint";
+import { Toggle } from "../pages/settings_parts.slint";
+
+// Bir ayar satırı: solda ad, sağda değer, altta kaydırıcı.
+component TuneSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> value;
+    in property <float> key-step;
+    callback moved(float);
+    spacing: Theme.sp-4;
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.fs-13;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.value-text;
+            color: Theme.text-2;
+            font-size: Theme.fs-13;
+            horizontal-alignment: right;
+        }
+    }
+    Slider {
+        value: root.value;
+        label: root.label;
+        always-knob: true;
+        key-step: root.key-step;
+        moved(v) => { root.moved(v); }
+        released(v) => { root.moved(v); }
+    }
+}
+
+component TuneToggle inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> on;
+    callback toggled(bool);
+    spacing: Theme.sp-12;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.fs-13;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    Toggle {
+        y: (parent.height - self.height) / 2;
+        label: root.label;
+        on: root.on;
+        toggled(v) => { root.toggled(v); }
+    }
+}
+
+// Oynatma çubuğundaki "…" düğmesinin paneli: çalma hızı, ton ve A-B döngü.
+// Kapatma: panelin dışına tıkla ya da Esc. Modal değildir; kısayollar açıkken de çalışır.
+export component TunePanel inherits Rectangle {
+    // Panelin alt kenarının hizası (oynatma çubuğunun üstü).
+    in property <length> bottom-y;
+    property <bool> open: AudioState.tune-open;
+
+    exit := PopupExit { open: root.open; }
+    if root.open: Rectangle {
+        width: root.width;
+        height: root.height;
+        TouchArea {
+            clicked => { AudioState.tune-open = false; }
+        }
+        panel := JellyPopup {
+            origin-x: self.width - 24px;
+            origin-y: self.height;
+            function snapshot() {
+                exit.panel-x = self.x;
+                exit.panel-y = self.y;
+                exit.panel-width = self.width;
+                exit.panel-height = self.height;
+            }
+            init => { self.snapshot(); }
+            changed x => { self.snapshot(); }
+            changed y => { self.snapshot(); }
+            changed width => { self.snapshot(); }
+            changed height => { self.snapshot(); }
+            width: min(340px, root.width - 2 * Theme.sp-16);
+            height: content.preferred-height;
+            x: root.width - self.width - Theme.sp-16 + self.offset-x;
+            y: root.bottom-y - self.height - Theme.sp-8 + self.offset-y;
+            border-radius: Theme.r-panel;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            background: Theme.bg;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000066;
+            accessible-role: groupbox;
+            accessible-label: @tr("Hız, ton ve döngü");
+            TouchArea { }
+            content := VerticalLayout {
+                padding: Theme.sp-16;
+                spacing: Theme.sp-12;
+                HorizontalLayout {
+                    Text {
+                        text: @tr("Hız ve ton");
+                        color: Theme.text;
+                        font-size: Theme.fs-15;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if AudioState.tuned: PillButton {
+                        text: @tr("Sıfırla");
+                        clicked => { AudioState.reset-tune(); }
+                    }
+                }
+                TuneSlider {
+                    label: @tr("Çalma hızı");
+                    value-text: AudioState.speed-text;
+                    value: (AudioState.speed - 0.5) / 1.5;
+                    key-step: 0.05 / 1.5;
+                    moved(v) => { AudioState.set-speed(0.5 + v * 1.5); }
+                }
+                TuneSlider {
+                    label: @tr("Ton (yarım ton)");
+                    value-text: AudioState.pitch-text;
+                    value: (AudioState.pitch + 6) / 12;
+                    key-step: 1 / 12;
+                    moved(v) => { AudioState.set-pitch(-6 + v * 12); }
+                }
+                TuneToggle {
+                    label: @tr("Ton korunsun");
+                    on: AudioState.preserve-pitch;
+                    toggled(v) => { AudioState.set-preserve-pitch(v); }
+                }
+                TuneToggle {
+                    label: @tr("Hızı hatırla");
+                    on: AudioState.remember-tune;
+                    toggled(v) => { AudioState.set-remember-tune(v); }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.text.with-alpha(0.078);
+                }
+                HorizontalLayout {
+                    Text {
+                        text: @tr("A-B döngü");
+                        color: Theme.text;
+                        font-size: Theme.fs-13;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: AudioState.loop-text != "" ? AudioState.loop-text : @tr("Kapalı");
+                        color: AudioState.loop-active ? Theme.accent : Theme.text-3;
+                        font-size: Theme.fs-13;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    PillButton {
+                        text: @tr("A noktası");
+                        enabled: AppState.now.has-track;
+                        clicked => { AudioState.set-loop-a(); }
+                    }
+                    PillButton {
+                        text: @tr("B noktası");
+                        enabled: AppState.now.has-track;
+                        clicked => { AudioState.set-loop-b(); }
+                    }
+                    if AudioState.loop-text != "": PillButton {
+                        text: @tr("Döngüyü kapat");
+                        clicked => { AudioState.clear-loop(); }
+                    }
+                }
+                Text {
+                    text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır.");
+                    color: Theme.text-3;
+                    font-size: Theme.fs-12;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

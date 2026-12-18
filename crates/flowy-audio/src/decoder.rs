@@ -954,6 +954,15 @@ impl TrackSource {
         };
     }
 
+    /// How far ahead of playback the decoder may run (default two seconds). Smart transitions
+    /// raise it so the whole fade-out of the track is decoded before the hand-over.
+    pub fn set_lookahead_ms(&self, ms: u32) {
+        let ms = ms.clamp(2_000, 30_000) as usize;
+        let cap = self.dev_rate as usize * self.dev_ch * ms / 1000;
+        self.pipe.cap.store(cap, Ordering::Relaxed);
+        self.pipe.cv.notify_all();
+    }
+
     /// Output format (rate, channels) this source was built for.
     pub fn format(&self) -> (u32, usize) {
         (self.dev_rate, self.dev_ch)
@@ -1049,6 +1058,24 @@ impl FrameSource for TrackSource {
                 .saturating_mul(self.dev_rate as u64)
                 / 1000
         })
+    }
+
+    fn tail_envelope(&self, tail_frames: usize, block_frames: usize, out: &mut Vec<f32>) -> bool {
+        let g = self.pipe.st.lock().unwrap();
+        // Only when the decoder has reached the end and nothing is pending: the queue then
+        // holds exactly the rest of the track.
+        if !g.eof || g.seek.is_some() || g.failure.is_some() {
+            return false;
+        }
+        let ch = self.dev_ch;
+        let frames = g.q.len() / ch;
+        if frames == 0 {
+            return false;
+        }
+        let skip = frames.saturating_sub(tail_frames.max(1)) * ch;
+        // Output gain applies equally to every block: the ratios the planner uses are unchanged.
+        crate::transition::envelope(g.q.iter().copied().skip(skip), ch, block_frames, out);
+        !out.is_empty()
     }
 
     fn take_failure(&mut self) -> Option<SourceFailure> {

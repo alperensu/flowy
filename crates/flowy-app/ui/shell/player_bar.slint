@@ -1,6 +1,6 @@
 import { NowState } from "../state.slint";
 import { Theme, Motion, Settings, Animations } from "../theme.slint";
-import { AppState, Page, SettingsState } from "../state.slint";
+import { AppState, Page, SettingsState, AudioState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton, PlayButton, ModeButton, ShuffleButton } from "../components/buttons.slint";
 import { Slider } from "../components/slider.slint";
@@ -257,6 +257,7 @@ export component PlayerBar inherits GlassPanel {
                     label: @tr("Şarkı konumu");
                     bubble-text: root.drag-text;
                     released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * AppState.now.duration-ms); }
+                    secondary-pressed => { AudioState.tune-open = root.has; }
                 }
                 TimeLabel {
                     text: root.has ? AppState.now.duration-text : "0:00";
@@ -267,7 +268,7 @@ export component PlayerBar inherits GlassPanel {
 
         // Sağ: uyku, sözler, kuyruk, ses
         HorizontalLayout {
-            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 174px : 148px) : root.width * 0.28;
+            width: root.narrow ? max(root.width * 0.26, AppState.sleep-active ? 210px : 184px) : root.width * 0.28;
             animate width { duration: Motion.controls; easing: Motion.ease; }
             alignment: end;
             spacing: Theme.sp-4;
@@ -332,6 +333,15 @@ export component PlayerBar inherits GlassPanel {
                         NowState.lyrics-visible = true;
                     }
                 }
+            }
+            // Hız, ton ve A-B döngü paneli. Hız/ton ya da döngü açıkken nokta gösterir.
+            IconButton {
+                icon: @image-url("../icons/ellipsis.svg");
+                active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
+                show-dot: AudioState.tuned || AudioState.loop-active;
+                enabled: root.has;
+                label: @tr("Hız, ton ve döngü");
+                clicked => { AudioState.tune-open = !AudioState.tune-open; }
             }
             IconButton {
                 icon: @image-url("../icons/list-music.svg");

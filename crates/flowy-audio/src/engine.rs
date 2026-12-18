@@ -9,18 +9,26 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
 use crate::cache::{AudioCache, CacheKey};
+use crate::crossfeed::{Crossfeed, CrossfeedLevel};
 use crate::decoder::{DecodeError, SourceOptions, TrackSource};
 use crate::eq::{EqParams, Equalizer};
 use crate::fade::VolumeFade;
 use crate::gain::volume_curve;
 use crate::mixer::{MixResult, Mixer, SourceFailure};
-use crate::output::Output;
+use crate::output::{Output, Taps};
 use crate::range_reader::{RangeReader, shared_client};
+use crate::spectrum::SpectrumShared;
+use crate::stretch::{TimeStretch, Tune};
 
 const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
 const IDLE_WAIT: Duration = Duration::from_millis(5);
 const DEVICE_RETRY: Duration = Duration::from_secs(1);
+/// Shortest A-B loop.
+const MIN_LOOP_MS: u64 = 500;
+/// A source at the loop's end is wrapped only within this window past B: a seek beyond it
+/// leaves the loop dormant instead of snapping the listener back.
+const LOOP_WRAP_WINDOW_MS: u64 = 50;
 
 #[derive(Debug, Clone)]
 pub enum PlayerCommand {
@@ -78,6 +86,30 @@ pub enum PlayerCommand {
     SetOutputDevice(Option<String>),
     SetCrossfadeMs(u32),
     SetNormalize(bool),
+    /// Playback speed (0.5-2.0) and pitch shift (±6 semitones). With `preserve_pitch` the speed
+    /// does not change the pitch (time stretch); without it speed and pitch move together.
+    /// Speed 1.0 with no shift costs nothing until the next flush (seek, load).
+    SetTune {
+        speed: f32,
+        pitch_semitones: f32,
+        preserve_pitch: bool,
+    },
+    /// A-B loop between `a_ms` and `b_ms` of the current track (`None` clears it). The decoder
+    /// jumps back to A when it reaches B while the already queued audio keeps playing, so the
+    /// loop is gapless. Ignored when B is not at least 500 ms after A. A track change or end clears it.
+    SetLoop(Option<(u64, u64)>),
+    /// Headphone crossfeed strength (default off).
+    SetCrossfeed(CrossfeedLevel),
+    /// Smart transitions: no crossfade between consecutive tracks of one album (see
+    /// `PreloadHint`) and a crossfade that starts where the outgoing track's own fade-out starts.
+    SetSmartTransitions(bool),
+    /// Tells the engine whether preload `id` follows the current track on the same album.
+    PreloadHint {
+        id: u64,
+        same_album: bool,
+    },
+    /// Spectrum visualizer on or off (zero cost while off).
+    SetSpectrum(bool),
     /// Equalizer curve; flat means bypass. Changes are smoothed.
     SetEqualizer(EqParams),
     /// "Şarkı başındaki sessizliği atla": cuts the silence at the very start of a track
@@ -206,6 +238,7 @@ impl Default for EngineConfig {
 pub struct AudioHandle {
     tx: Sender<PlayerCommand>,
     level: Arc<AtomicU32>,
+    spectrum: Arc<SpectrumShared>,
 }
 
 impl AudioHandle {
@@ -216,6 +249,11 @@ impl AudioHandle {
     /// Lock-free source of the level the listener hears (see [`AudioHandle::level`]).
     pub fn level_source(&self) -> Arc<AtomicU32> {
         self.level.clone()
+    }
+
+    /// The spectrum bars (see [`crate::spectrum`]); `set_enabled` turns the analysis on and off.
+    pub fn spectrum_source(&self) -> Arc<SpectrumShared> {
+        self.spectrum.clone()
     }
 
     /// Linear RMS of what is playing right now (about 0.0 to 0.5 for loud music, measured per
@@ -235,6 +273,8 @@ impl AudioEngine {
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<anyhow::Result<()>>(1);
         let level = Arc::new(AtomicU32::new(0));
         let level_for_thread = level.clone();
+        let spectrum = SpectrumShared::new();
+        let spectrum_for_thread = spectrum.clone();
         std::thread::Builder::new()
             .name("flowy-audio".into())
             .spawn(move || {
@@ -245,7 +285,10 @@ impl AudioEngine {
                     config.output_device.as_deref(),
                     false,
                     1.0,
-                    level_for_thread,
+                    Taps {
+                        level: level_for_thread,
+                        spectrum: Some(spectrum_for_thread.clone()),
+                    },
                 ) {
                     Ok(o) => {
                         let _ = ready_tx.send(Ok(()));
@@ -256,12 +299,21 @@ impl AudioEngine {
                         return;
                     }
                 };
-                Engine::new(config, cmd_rx, ev_tx, out).run();
+                let mut engine = Engine::new(config, cmd_rx, ev_tx, out);
+                engine.spectrum = spectrum_for_thread;
+                engine.run();
             })?;
         ready_rx
             .recv()
             .map_err(|_| anyhow::anyhow!("audio thread died during start"))??;
-        Ok((AudioHandle { tx: cmd_tx, level }, ev_rx))
+        Ok((
+            AudioHandle {
+                tx: cmd_tx,
+                level,
+                spectrum,
+            },
+            ev_rx,
+        ))
     }
 }
 
@@ -322,6 +374,21 @@ struct Engine {
     normalize: bool,
     skip_silence: bool,
     eq: Equalizer,
+    crossfeed: Crossfeed,
+    tune: Tune,
+    stretch: TimeStretch,
+    /// The stretcher is in the signal path (set by a non-identity tune, released by a flush
+    /// while the tune is the identity: leaving it mid-stream would cut the audio).
+    stretching: bool,
+    /// Stretched block waiting for the ring (reused, never reallocated in the steady state).
+    sbuf: Vec<f32>,
+    smart: bool,
+    /// `(preload id, same album)` from the last `PreloadHint`.
+    hint: (u64, bool),
+    spectrum: Arc<SpectrumShared>,
+    /// A-B loop (ms) and where, in frames produced, the decoder jumped back (not heard yet).
+    loop_ab: Option<(u64, u64)>,
+    loop_wraps: VecDeque<(u64, u64)>,
     fade: VolumeFade,
     /// Fade gain last written to the output volume.
     applied_fade: f32,
@@ -372,8 +439,12 @@ impl Engine {
     ) -> Self {
         let (load_tx, load_rx) = unbounded();
         let (prime_tx, prime_rx) = unbounded();
-        let mixer = Mixer::new(rate, ch);
+        let mut mixer = Mixer::new(rate, ch);
+        // Smart transitions are on by default (they act only while a crossfade is set).
+        mixer.set_smart(true);
         let eq = Equalizer::new(rate, ch);
+        let crossfeed = Crossfeed::new(rate, ch);
+        let stretch = TimeStretch::new(rate, ch);
         Engine {
             output_device: cfg.output_device.clone(),
             opened_device: out.as_ref().and_then(|o| o.device_id.clone()),
@@ -399,6 +470,16 @@ impl Engine {
             normalize: false,
             skip_silence: false,
             eq,
+            crossfeed,
+            tune: Tune::default(),
+            stretch,
+            stretching: false,
+            sbuf: Vec::new(),
+            smart: true,
+            hint: (0, false),
+            spectrum: SpectrumShared::new(),
+            loop_ab: None,
+            loop_wraps: VecDeque::new(),
             fade: VolumeFade::new(),
             applied_fade: 1.0,
             fade_tick: Instant::now(),
@@ -425,6 +506,51 @@ impl Engine {
 
     fn emit(&self, e: PlayerEvent) {
         let _ = self.ev_tx.send(e);
+    }
+
+    /// Sets (or clears) the A-B loop. A running loop switches the crossfade off: the mixer must
+    /// not start a hand-over before B.
+    fn set_loop(&mut self, range: Option<(u64, u64)>) {
+        self.loop_ab = range;
+        self.sync_crossfade();
+    }
+
+    fn sync_crossfade(&mut self) {
+        let ms = if self.loop_ab.is_some() {
+            0
+        } else {
+            self.crossfade_ms
+        };
+        self.mixer.set_crossfade_ms(ms);
+    }
+
+    /// How far ahead the decoders run: smart transitions need the whole fade-out decoded.
+    fn lookahead_ms(&self) -> u32 {
+        if self.smart && self.crossfade_ms > 0 {
+            self.crossfade_ms.saturating_add(3_000)
+        } else {
+            2_000
+        }
+    }
+
+    fn apply_lookahead(&mut self) {
+        let ms = self.lookahead_ms();
+        if let Some(s) = self.mixer.current_mut() {
+            s.set_lookahead_ms(ms);
+        }
+        if let Some(s) = self.mixer.next_mut() {
+            s.set_lookahead_ms(ms);
+        }
+    }
+
+    /// Source milliseconds that `frames` output frames stand for at the current speed.
+    fn source_ms(&self, frames: u64, rate: u32) -> u64 {
+        let speed = if self.stretching {
+            f64::from(self.tune.speed)
+        } else {
+            1.0
+        };
+        (frames as f64 * 1000.0 * speed / f64::from(rate.max(1))) as u64
     }
 
     /// Tells the listener once when the chosen output could not be opened and the system default
@@ -525,6 +651,7 @@ impl Engine {
         }
         self.emit(PlayerEvent::TrackEnded);
         self.near_end_sent = false;
+        self.set_loop(None);
         if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
             self.set_state(PlaybackState::Stopped);
         }
@@ -535,8 +662,13 @@ impl Engine {
             o.flush();
         }
         self.eq.reset();
+        self.crossfeed.reset();
+        self.stretch.reset();
+        // The stretcher leaves the path at a flush when nothing asks for it any more.
+        self.stretching = !self.tune.is_identity();
         self.produced = 0;
         self.ends.clear();
+        self.loop_wraps.clear();
     }
 
     fn dev_format(&self) -> (u32, usize) {
@@ -586,6 +718,13 @@ impl Engine {
 
     fn load(&mut self, stream: AudioStream, key: Option<CacheKey>, start_ms: u64, autoplay: bool) {
         self.device_resume_ms = None;
+        // A loop survives only a reload inside it (the stream URL expired mid-loop).
+        if self
+            .loop_ab
+            .is_some_and(|(a, b)| start_ms == 0 || !(a..=b).contains(&start_ms))
+        {
+            self.set_loop(None);
+        }
         self.emit(PlayerEvent::LoadStarted);
         let reader = self.take_prime(&stream, &key).and_then(|p| p.reader);
         self.mixer.set_current(None);
@@ -790,6 +929,35 @@ impl Engine {
                 self.store_volume();
             }
             PlayerCommand::SetEqualizer(p) => self.eq.set_params(p),
+            PlayerCommand::SetTune {
+                speed,
+                pitch_semitones,
+                preserve_pitch,
+            } => {
+                let tune = Tune {
+                    speed,
+                    pitch_semitones,
+                    preserve_pitch,
+                }
+                .sanitized();
+                self.tune = tune;
+                self.stretch.set_tune(tune);
+                if !tune.is_identity() && !self.stretching {
+                    self.stretch.reset();
+                    self.stretching = true;
+                }
+            }
+            PlayerCommand::SetLoop(range) => {
+                self.set_loop(range.filter(|(a, b)| *b >= a.saturating_add(MIN_LOOP_MS)));
+            }
+            PlayerCommand::SetCrossfeed(level) => self.crossfeed.set_level(level),
+            PlayerCommand::SetSmartTransitions(on) => {
+                self.smart = on;
+                self.mixer.set_smart(on);
+                self.apply_lookahead();
+            }
+            PlayerCommand::PreloadHint { id, same_album } => self.hint = (id, same_album),
+            PlayerCommand::SetSpectrum(on) => self.spectrum.set_enabled(on),
             PlayerCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
                 if let Some(s) = self.mixer.current_mut() {
@@ -822,7 +990,8 @@ impl Engine {
             }
             PlayerCommand::SetCrossfadeMs(ms) => {
                 self.crossfade_ms = ms;
-                self.mixer.set_crossfade_ms(ms);
+                self.sync_crossfade();
+                self.apply_lookahead();
             }
             PlayerCommand::SetNormalize(on) => {
                 self.normalize = on;
@@ -951,6 +1120,7 @@ impl Engine {
             Ok(mut src) => {
                 // The setting may have changed while the source was opening.
                 src.set_skip_silence(self.skip_silence);
+                src.set_lookahead_ms(self.lookahead_ms());
                 let (rate, ch) = self.dev_format();
                 if src.format() != (rate, ch) {
                     let p = src.position_ms();
@@ -1017,7 +1187,10 @@ impl Engine {
             self.output_device.as_deref(),
             self.state == PlaybackState::Playing,
             self.output_gain(),
-            self.level.clone(),
+            Taps {
+                level: self.level.clone(),
+                spectrum: Some(self.spectrum.clone()),
+            },
         ) {
             Ok(out) => {
                 let (rate, ch) = (out.rate, out.channels);
@@ -1031,6 +1204,12 @@ impl Engine {
                 self.cancel_crossfade();
                 self.mixer.set_format(rate, ch);
                 self.eq.set_format(rate, ch);
+                self.crossfeed.set_format(rate, ch);
+                self.stretch = TimeStretch::new(rate, ch);
+                self.stretch.set_tune(self.tune);
+                self.stretching = !self.tune.is_identity();
+                self.loop_wraps.clear();
+                self.spectrum.set_rate(rate);
                 if let Some(s) = self.mixer.current_mut() {
                     let p = heard.unwrap_or_else(|| s.position_ms());
                     s.reconfigure(rate, ch, p);
@@ -1053,14 +1232,32 @@ impl Engine {
     /// Position the listener actually hears: source read position minus what is still queued.
     fn heard_position(&self) -> Option<(u64, Option<u64>)> {
         let cur = self.mixer.current()?;
-        let queued_ms = match &self.out {
-            Some(out) => out.queued_frames() * 1000 / out.rate.max(1) as u64,
-            None if self.headless => 0,
+        let (queued, rate) = match &self.out {
+            Some(out) => (out.queued_frames(), out.rate),
+            None if self.headless => (0, 48_000),
             None => return None,
         };
+        let duration = cur.duration_ms();
+        // A loop wrap still in the queue: audio before it is the end of the previous lap.
+        if let Some(&(boundary, b)) = self.loop_wraps.front() {
+            let post = self.produced.saturating_sub(boundary);
+            if queued > post {
+                return Some((
+                    b.saturating_sub(self.source_ms(queued - post, rate)),
+                    duration,
+                ));
+            }
+        }
+        let lag_ms = if self.stretching {
+            (self.stretch.lag_source_frames() * 1000.0 / f64::from(rate.max(1))) as u64
+        } else {
+            0
+        };
         Some((
-            cur.position_ms().saturating_sub(queued_ms),
-            cur.duration_ms(),
+            cur.position_ms()
+                .saturating_sub(self.source_ms(queued, rate))
+                .saturating_sub(lag_ms),
+            duration,
         ))
     }
 
@@ -1078,9 +1275,56 @@ impl Engine {
         if self.mixer.current().is_none() && !self.mixer.has_next() {
             return 0;
         }
-        self.buf.resize(frames * ch, 0.0);
+        self.mixer
+            .set_next_gapless(self.smart && self.next_id != 0 && self.hint == (self.next_id, true));
+
+        // Speed / pitch: what the stretcher already holds goes first; the mixer is asked only
+        // for the source frames still missing.
+        let stretching = self.stretching;
+        let mut stretched = 0;
+        let mut want_in = frames;
+        if stretching {
+            self.sbuf.resize(frames * ch, 0.0);
+            stretched = self.stretch.pull(&mut self.sbuf[..frames * ch]);
+            want_in = if stretched >= frames {
+                0
+            } else {
+                let speed = f64::from(self.tune.speed);
+                (((frames - stretched) as f64 * speed).ceil() as usize + 8)
+                    .min(self.stretch.input_space())
+                    .min(MIX_FRAMES * 2)
+            };
+        }
+
+        // A-B loop: stop mixing exactly at B, then jump the decoder back to A. Audio already
+        // queued keeps playing, so the loop has no gap (when the decoder is quick enough).
+        if want_in > 0
+            && let Some((a, b)) = self.loop_ab
+            && !self.mixer.is_fading()
+            && let Some(cur) = self.mixer.current_mut()
+        {
+            match loop_step(cur.position_ms(), b, out.rate) {
+                LoopStep::Wrap => {
+                    cur.seek_ms(a);
+                    let pending = if stretching {
+                        (self.stretch.lag_source_frames() / f64::from(self.tune.speed)) as u64
+                    } else {
+                        0
+                    };
+                    self.loop_wraps.push_back((self.produced + pending, b));
+                }
+                LoopStep::Limit(frames) => want_in = want_in.min(frames),
+                LoopStep::Free => {}
+            }
+        }
+
         let had_next = self.mixer.has_next();
-        let res = self.mixer.mix(&mut self.buf);
+        let res = if want_in > 0 {
+            self.buf.resize(want_in * ch, 0.0);
+            self.mixer.mix(&mut self.buf)
+        } else {
+            MixResult::default()
+        };
         if self.mixer.take_crossfade_started() && self.next_id != 0 {
             let _ = self
                 .ev_tx
@@ -1099,9 +1343,26 @@ impl Engine {
         if had_next && !self.mixer.has_next() && !res.next_unprimed {
             took_over = std::mem::take(&mut self.next_id);
         }
-        let written = res.samples / ch;
-        self.eq.process(&mut self.buf[..res.samples]);
-        out.write(&self.buf[..res.samples]);
+        let samples = if stretching {
+            if res.samples > 0 {
+                self.stretch.push(&self.buf[..res.samples]);
+            }
+            let more = self
+                .stretch
+                .pull(&mut self.sbuf[stretched * ch..frames * ch]);
+            (stretched + more) * ch
+        } else {
+            res.samples
+        };
+        let written = samples / ch;
+        let data = if stretching {
+            &mut self.sbuf[..samples]
+        } else {
+            &mut self.buf[..samples]
+        };
+        self.crossfeed.process(data);
+        self.eq.process(data);
+        out.write(data);
         out.shared.track_ended.store(
             self.mixer.current().is_none() && !self.mixer.has_next(),
             // Release pairs with the callback's Acquire load: the ring commit above is
@@ -1150,6 +1411,9 @@ impl Engine {
     fn emit_ended(&mut self) {
         let Some(out) = &self.out else { return };
         let consumed = self.produced.saturating_sub(out.queued_frames());
+        while self.loop_wraps.front().is_some_and(|w| w.0 <= consumed) {
+            self.loop_wraps.pop_front();
+        }
         while let Some(&(boundary, successor)) = self.ends.front() {
             if consumed < boundary || self.state != PlaybackState::Playing {
                 break;
@@ -1260,6 +1524,28 @@ impl Engine {
     }
 }
 
+/// What the A-B loop asks of the next mix call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoopStep {
+    /// B was reached: jump the decoder back to A.
+    Wrap,
+    /// Mix at most this many frames: B is that close.
+    Limit(usize),
+    /// Past B beyond the wrap window (the listener sought away): the loop stays dormant.
+    Free,
+}
+
+fn loop_step(pos_ms: u64, b_ms: u64, rate: u32) -> LoopStep {
+    if pos_ms < b_ms {
+        let frames = ((b_ms - pos_ms) * u64::from(rate) / 1000).max(1);
+        LoopStep::Limit(frames as usize)
+    } else if pos_ms < b_ms + LOOP_WRAP_WINDOW_MS {
+        LoopStep::Wrap
+    } else {
+        LoopStep::Free
+    }
+}
+
 /// The handover found no playable next track: it was still opening (`next_pending`) or it was
 /// open but had no PCM yet (dropped by the mixer). The core then loads the next track normally.
 fn preload_missed(res: &MixResult, has_current: bool, next_pending: bool) -> bool {
@@ -1304,6 +1590,90 @@ mod tests {
         engine.fallback_told = Some("broken".into());
         engine.handle(PlayerCommand::SetOutputDevice(Some("broken".into())));
         assert_eq!(engine.fallback_told, None);
+    }
+
+    #[test]
+    fn loop_boundaries() {
+        // Before B: mix only up to B (1 ms = 48 frames at 48 kHz), never zero frames.
+        assert_eq!(loop_step(9_000, 10_000, 48_000), LoopStep::Limit(48_000));
+        assert_eq!(loop_step(9_999, 10_000, 48_000), LoopStep::Limit(48));
+        // At B (and a hair past it): wrap.
+        assert_eq!(loop_step(10_000, 10_000, 48_000), LoopStep::Wrap);
+        assert_eq!(loop_step(10_049, 10_000, 48_000), LoopStep::Wrap);
+        // A seek well beyond B leaves the loop dormant.
+        assert_eq!(loop_step(10_050, 10_000, 48_000), LoopStep::Free);
+        assert_eq!(loop_step(60_000, 10_000, 48_000), LoopStep::Free);
+    }
+
+    #[test]
+    fn loop_commands_validate_clear_and_disable_the_crossfade() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.handle(PlayerCommand::SetCrossfadeMs(4_000));
+        // Too short: ignored.
+        e.handle(PlayerCommand::SetLoop(Some((1_000, 1_300))));
+        assert_eq!(e.loop_ab, None);
+        e.handle(PlayerCommand::SetLoop(Some((1_000, 9_000))));
+        assert_eq!(e.loop_ab, Some((1_000, 9_000)));
+        e.handle(PlayerCommand::SetLoop(None));
+        assert_eq!(e.loop_ab, None);
+    }
+
+    #[test]
+    fn a_loop_survives_only_a_reload_inside_it() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        let stream = stream("http://127.0.0.1:9/x.m4a".into(), None);
+        e.handle(PlayerCommand::SetLoop(Some((1_000, 9_000))));
+        e.handle(PlayerCommand::Load {
+            stream: stream.clone(),
+            start_ms: 4_000,
+            autoplay: true,
+        });
+        assert_eq!(e.loop_ab, Some((1_000, 9_000)), "expiry reload mid-loop");
+        e.handle(PlayerCommand::Load {
+            stream,
+            start_ms: 0,
+            autoplay: true,
+        });
+        assert_eq!(e.loop_ab, None, "a new track clears the loop");
+    }
+
+    #[test]
+    fn tune_engages_the_stretcher_and_a_flush_releases_it_at_the_identity() {
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        assert!(!e.stretching);
+        e.handle(PlayerCommand::SetTune {
+            speed: 1.25,
+            pitch_semitones: 0.0,
+            preserve_pitch: true,
+        });
+        assert!(e.stretching);
+        // Back to normal: the stretcher stays in the path (cutting it mid-stream would click)…
+        e.handle(PlayerCommand::SetTune {
+            speed: 1.0,
+            pitch_semitones: 0.0,
+            preserve_pitch: true,
+        });
+        assert!(e.stretching);
+        // …until a flush (seek, load) restarts the stream.
+        e.flush_output();
+        assert!(!e.stretching);
+        // Out-of-range values are clamped.
+        e.handle(PlayerCommand::SetTune {
+            speed: 9.0,
+            pitch_semitones: -40.0,
+            preserve_pitch: false,
+        });
+        assert_eq!(e.tune.speed, 2.0);
+        assert_eq!(e.tune.pitch_semitones, -6.0);
     }
 
     #[test]

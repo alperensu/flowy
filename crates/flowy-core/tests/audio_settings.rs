@@ -293,3 +293,255 @@ fn reload_applies_replaced_stored_settings_and_clears_removed_ones() {
     assert_eq!(s.eq, EqSettings::default());
     assert!(eq_commands(&sink).last().unwrap().is_flat());
 }
+
+// ---- speed / pitch, loop, per-device EQ, saved presets, crossfeed, smart transitions ----
+
+use flowy_audio::{CrossfeedLevel, Tune};
+
+fn tune_commands(sink: &RecordingSink) -> Vec<(f32, f32, bool)> {
+    sink.snapshot()
+        .iter()
+        .filter_map(|c| match c {
+            PlayerCommand::SetTune {
+                speed,
+                pitch_semitones,
+                preserve_pitch,
+            } => Some((*speed, *pitch_semitones, *preserve_pitch)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_audio_settings_default_to_off_and_send_nothing() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::RequestAudioSettings);
+    let s = next_settings(&ev);
+    assert!(!s.eq_per_device && !s.remember_tune);
+    assert!(s.eq_user_presets.is_empty());
+    assert_eq!(s.crossfeed, CrossfeedLevel::Off);
+    assert!(s.smart_transitions, "smart transitions are on by default");
+    assert_eq!(s.tune, Tune::default());
+    assert!(s.tune.preserve_pitch, "tone is preserved by default");
+    assert_eq!((s.loop_a_ms, s.loop_b_ms), (None, None));
+    assert!(sink.snapshot().is_empty());
+}
+
+#[test]
+fn speed_and_pitch_are_snapped_sent_and_forgotten_unless_remembered() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetSpeed(1.234));
+    let s = next_settings(&ev);
+    assert_eq!(s.tune.speed, 1.25);
+    h.send(AppCommand::SetPitch(9.0));
+    assert_eq!(next_settings(&ev).tune.pitch_semitones, 6.0);
+    h.send(AppCommand::SetPreservePitch(false));
+    assert!(!next_settings(&ev).tune.preserve_pitch);
+    assert_eq!(tune_commands(&sink).last(), Some(&(1.25, 6.0, false)));
+    // Per session: nothing was stored, so a restart starts from the defaults.
+    assert!(store.get::<Tune>(keys::AUDIO_TUNE).is_none());
+    let (h2, ev2, sink2) = spawn(&store);
+    h2.send(AppCommand::RequestAudioSettings);
+    assert_eq!(next_settings(&ev2).tune, Tune::default());
+    assert!(tune_commands(&sink2).is_empty());
+
+    // "Hızı hatırla": the next restart brings the speed back and tells the engine.
+    h.send(AppCommand::SetRememberTune(true));
+    next_settings(&ev);
+    h.send(AppCommand::SetSpeed(0.75));
+    next_settings(&ev);
+    let (h3, ev3, sink3) = spawn(&store);
+    h3.send(AppCommand::RequestAudioSettings);
+    let s = next_settings(&ev3);
+    assert!(s.remember_tune);
+    assert_eq!(s.tune.speed, 0.75);
+    assert_eq!(tune_commands(&sink3).last().map(|t| t.0), Some(0.75));
+
+    h3.send(AppCommand::ResetTune);
+    assert_eq!(next_settings(&ev3).tune, Tune::default());
+    // Turning remembering off forgets the stored value.
+    h3.send(AppCommand::SetRememberTune(false));
+    next_settings(&ev3);
+    assert!(store.get::<Tune>(keys::AUDIO_TUNE).is_none());
+}
+
+#[test]
+fn loop_points_need_a_playing_track() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetLoopA);
+    h.send(AppCommand::SetLoopB);
+    h.send(AppCommand::ClearLoop);
+    let s = next_settings(&ev);
+    // Only ClearLoop answers; nothing was armed without a track.
+    assert_eq!((s.loop_a_ms, s.loop_b_ms), (None, None));
+    assert!(matches!(
+        sink.snapshot().last(),
+        Some(PlayerCommand::SetLoop(None))
+    ));
+}
+
+#[test]
+fn crossfeed_and_smart_transitions_reach_the_engine_and_persist() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetCrossfeed(CrossfeedLevel::Medium));
+    assert_eq!(next_settings(&ev).crossfeed, CrossfeedLevel::Medium);
+    h.send(AppCommand::SetSmartTransitions(false));
+    assert!(!next_settings(&ev).smart_transitions);
+    let cmds = sink.snapshot();
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, PlayerCommand::SetCrossfeed(CrossfeedLevel::Medium)))
+    );
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(false)))
+    );
+    assert_eq!(store.get::<i64>(keys::AUDIO_CROSSFEED), Some(2));
+    assert_eq!(
+        store.get::<bool>(keys::AUDIO_SMART_TRANSITIONS),
+        Some(false)
+    );
+    // A restart restores them and tells the engine (only the non-defaults).
+    let (h2, ev2, sink2) = spawn(&store);
+    h2.send(AppCommand::RequestAudioSettings);
+    let s = next_settings(&ev2);
+    assert_eq!(s.crossfeed, CrossfeedLevel::Medium);
+    assert!(!s.smart_transitions);
+    let cmds = sink2.snapshot();
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, PlayerCommand::SetCrossfeed(CrossfeedLevel::Medium)))
+    );
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, PlayerCommand::SetSmartTransitions(false)))
+    );
+}
+
+#[test]
+fn the_equalizer_curve_follows_the_output_device_when_enabled() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    // Off by default: a device change keeps the one curve.
+    h.send(AppCommand::SetEqPreset("bas".into()));
+    next_settings(&ev);
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    h.send(AppCommand::RequestAudioSettings);
+    assert_eq!(next_settings(&ev).eq.preset, "bas");
+
+    h.send(AppCommand::SetOutputDevice(None));
+    h.send(AppCommand::SetEqPerDevice(true));
+    assert!(next_settings(&ev).eq_per_device);
+    // The live curve (bas) belongs to the default output. A new device starts flat…
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    let s = next_settings(&ev);
+    assert_eq!(s.eq, EqSettings::default());
+    assert!(eq_commands(&sink).last().unwrap().is_flat());
+    // …gets its own curve…
+    h.send(AppCommand::SetEqPreset("rock".into()));
+    assert_eq!(next_settings(&ev).eq.preset, "rock");
+    // …and each device gets its curve back when it returns.
+    h.send(AppCommand::SetOutputDevice(None));
+    assert_eq!(next_settings(&ev).eq.preset, "bas");
+    h.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    assert_eq!(next_settings(&ev).eq.preset, "rock");
+    // The engine was told about every device change.
+    let devices: Vec<Option<String>> = sink
+        .snapshot()
+        .iter()
+        .filter_map(|c| match c {
+            PlayerCommand::SetOutputDevice(d) => Some(d.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(devices.last(), Some(&Some("bt".to_string())));
+
+    // Saved: a restart on the same device keeps its curve; the other device keeps its own.
+    wait_saved(&store, |e| e.preset == "rock");
+    let (h2, ev2, _sink2) = spawn(&store);
+    h2.send(AppCommand::SetOutputDevice(Some("bt".into())));
+    h2.send(AppCommand::RequestAudioSettings);
+    let s = loop {
+        let s = next_settings(&ev2);
+        if s.eq.preset == "rock" {
+            break s;
+        }
+    };
+    assert!(s.eq_per_device);
+    h2.send(AppCommand::SetOutputDevice(None));
+    assert_eq!(next_settings(&ev2).eq.preset, "bas");
+}
+
+#[test]
+fn saved_presets_can_be_saved_selected_renamed_deleted_and_survive_restarts() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, sink) = spawn(&store);
+    h.send(AppCommand::SetEqBand {
+        band: 0,
+        gain_db: 5.0,
+    });
+    next_settings(&ev);
+    h.send(AppCommand::SaveEqPreset("  Akşam  ".into()));
+    let s = next_settings(&ev);
+    assert_eq!(s.eq_user_presets.len(), 1);
+    let id = s.eq_user_presets[0].id.clone();
+    assert_eq!(s.eq_user_presets[0].name, "Akşam");
+    assert_eq!(
+        s.eq.preset,
+        format!("user:{id}"),
+        "the saved preset is selected"
+    );
+    assert_eq!(s.eq.gains_db[0], 5.0);
+
+    // Name rules: built-in names are refused, nothing changes.
+    h.send(AppCommand::SaveEqPreset("Rock".into()));
+    assert_eq!(next_settings(&ev).eq_user_presets.len(), 1);
+
+    // Another preset, then back to the saved one by its id.
+    h.send(AppCommand::SetEqPreset("pop".into()));
+    next_settings(&ev);
+    h.send(AppCommand::SetEqPreset(format!("user:{id}")));
+    let s = next_settings(&ev);
+    assert_eq!(s.eq.gains_db[0], 5.0);
+    assert!(s.eq.enabled);
+    assert_eq!(eq_commands(&sink).last().unwrap().gains_db[0], 5.0);
+
+    h.send(AppCommand::RenameEqPreset {
+        id: id.clone(),
+        name: "Gece".into(),
+    });
+    assert_eq!(next_settings(&ev).eq_user_presets[0].name, "Gece");
+
+    // A restart brings the list back, and the selection stays a valid saved one.
+    wait_saved(&store, |e| e.preset == format!("user:{id}"));
+    let (h2, ev2, _s2) = spawn(&store);
+    h2.send(AppCommand::RequestAudioSettings);
+    let s = next_settings(&ev2);
+    assert_eq!(s.eq_user_presets[0].name, "Gece");
+    assert_eq!(s.eq.preset, format!("user:{id}"));
+
+    // Deleting the selected one keeps the curve as "Özel".
+    h2.send(AppCommand::DeleteEqPreset(id));
+    let s = next_settings(&ev2);
+    assert!(s.eq_user_presets.is_empty());
+    assert_eq!(s.eq.preset, CUSTOM_PRESET_ID);
+    assert_eq!(s.eq.gains_db[0], 5.0);
+}
+
+#[test]
+fn at_most_thirty_saved_presets() {
+    let store = Store::open_in_memory().unwrap();
+    let (h, ev, _sink) = spawn(&store);
+    for i in 0..32 {
+        h.send(AppCommand::SaveEqPreset(format!("Ayar {i}")));
+    }
+    let mut last = None;
+    while let Ok(CoreEvent::AudioSettings(s)) = ev.recv_timeout(Duration::from_millis(500)) {
+        last = Some(s);
+    }
+    assert_eq!(last.unwrap().eq_user_presets.len(), 30);
+}

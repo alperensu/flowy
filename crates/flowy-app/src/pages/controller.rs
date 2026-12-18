@@ -193,6 +193,18 @@ enum DialogCtx {
         add: drag_ctl::Add,
         tracks: Vec<Track>,
     },
+    /// Ekolayzer eğrisini adlı ayar olarak kaydet.
+    SaveEqPreset,
+    RenameEqPreset(String),
+    DeleteEqPreset(String),
+}
+
+/// Ayarlar > Ses > Kayıtlı ayarlar için iletişim kutusu işlemi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EqPresetAction {
+    Save,
+    Rename,
+    Delete,
 }
 
 struct LocalPlaylistView {
@@ -4170,6 +4182,45 @@ impl PagesCtl {
         }
     }
 
+    /// Kayıtlı ekolayzer ayarı için ad sorar (kaydet, yeniden adlandır) ya da silmeyi onaylatır.
+    pub fn eq_preset_dialog(&mut self, action: EqPresetAction, id: &str, name: &str) {
+        match action {
+            EqPresetAction::Save => self.open_dialog(
+                DialogCtx::SaveEqPreset,
+                t("Ekolayzer ayarını kaydet"),
+                t("Geçerli eğri bu adla saklanır. Aynı adlı kayıtlı ayarın üzerine yazılır."),
+                true,
+                "",
+                t("Kaydet"),
+                false,
+            ),
+            EqPresetAction::Rename => self.open_dialog(
+                DialogCtx::RenameEqPreset(id.to_string()),
+                t("Ayarı yeniden adlandır"),
+                "",
+                true,
+                name,
+                t("Kaydet"),
+                false,
+            ),
+            EqPresetAction::Delete => {
+                let body = tf(
+                    "“{name}” kalıcı olarak silinecek.",
+                    &[("name", &crate::pages::safe_text(name, 60))],
+                );
+                self.open_dialog(
+                    DialogCtx::DeleteEqPreset(id.to_string()),
+                    t("Ayar silinsin mi?"),
+                    &body,
+                    false,
+                    "",
+                    t("Sil"),
+                    true,
+                );
+            }
+        }
+    }
+
     fn dialog_close(&mut self) {
         self.dialog = None;
         if let Some(ui) = self.ui() {
@@ -4225,6 +4276,33 @@ impl PagesCtl {
                 self.apply_add_confirmed(add, tracks);
                 return;
             }
+            DialogCtx::SaveEqPreset => {
+                if clean_name(&text).is_none() {
+                    // Boş ad: kutu açık kalır.
+                    self.dialog = Some(DialogCtx::SaveEqPreset);
+                    return;
+                }
+                self.dialog_close();
+                self.send(AppCommand::SaveEqPreset(text.to_string()));
+                return;
+            }
+            DialogCtx::RenameEqPreset(id) => {
+                if clean_name(&text).is_none() {
+                    self.dialog = Some(DialogCtx::RenameEqPreset(id));
+                    return;
+                }
+                self.dialog_close();
+                self.send(AppCommand::RenameEqPreset {
+                    id,
+                    name: text.to_string(),
+                });
+                return;
+            }
+            DialogCtx::DeleteEqPreset(id) => {
+                self.dialog_close();
+                self.send(AppCommand::DeleteEqPreset(id));
+                return;
+            }
             _ => {}
         }
         let name = clean_name(&text);
@@ -4268,6 +4346,9 @@ impl PagesCtl {
                 | DialogCtx::DeleteDownloads
                 | DialogCtx::CrashReport(_)
                 | DialogCtx::BigAdd { .. }
+                | DialogCtx::SaveEqPreset
+                | DialogCtx::RenameEqPreset(_)
+                | DialogCtx::DeleteEqPreset(_)
                 | DialogCtx::RemoveDuplicates { .. } => Ok(()),
             };
             match res {
@@ -5897,6 +5978,15 @@ fn wire(ui: &AppWindow) {
                 sh.set_prefs(sp);
             });
             p.persist(keys::PAUSE_ON_MUTE, on);
+        })
+    });
+    st.on_set_visualizer(|i| {
+        with_pages(|p| {
+            let i = i.clamp(0, 2);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_visualizer(i);
+            }
+            p.persist(keys::VISUALIZER, i);
         })
     });
     st.on_set_volume_step(|i| {

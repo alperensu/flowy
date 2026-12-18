@@ -35,6 +35,8 @@ enum Rule {
     Preload,
     Display,
     Equalizer,
+    /// Kullanıcının kayıtlı ekolayzer ayarları.
+    EqPresets,
 }
 
 impl Rule {
@@ -54,6 +56,8 @@ impl Rule {
             Rule::Display => DisplayPrefs::is_valid_export(v),
             Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
                 .is_ok_and(|eq| eq.clone().sanitized() == eq),
+            Rule::EqPresets => serde_json::from_value::<flowy_audio::UserPresets>(v.clone())
+                .is_ok_and(|p| p.clone().sanitized() == p),
         }
     }
 
@@ -64,6 +68,9 @@ impl Rule {
             Rule::Equalizer => serde_json::from_value::<flowy_audio::EqSettings>(v.clone())
                 .ok()
                 .and_then(|eq| serde_json::to_value(eq).ok()),
+            Rule::EqPresets => serde_json::from_value::<flowy_audio::UserPresets>(v.clone())
+                .ok()
+                .and_then(|p| serde_json::to_value(p).ok()),
             Rule::Display => serde_json::from_value::<DisplayPrefs>(v.clone())
                 .ok()
                 .and_then(|d| serde_json::to_value(d).ok()),
@@ -98,6 +105,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::PRELOAD, Rule::Preload),
     (keys::RESTORE_QUEUE, Rule::Bool),
     (keys::PAUSE_ON_MUTE, Rule::Bool),
+    (keys::VISUALIZER, Rule::Int(0, 2)),
     (keys::VOLUME_STEP, Rule::OneOfInt(&[2, 5, 10])),
     (keys::CHORDS_PANEL, Rule::Bool),
     (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
@@ -114,6 +122,11 @@ const ENTRIES: &[(&str, Rule)] = &[
     (crate::game::keys::PAUSE_DOWNLOADS, Rule::Bool),
     (flowy_store::keys::AUDIO_EQ, Rule::Equalizer),
     (flowy_store::keys::AUDIO_SKIP_SILENCE, Rule::Bool),
+    (flowy_store::keys::AUDIO_EQ_PER_DEVICE, Rule::Bool),
+    (flowy_store::keys::AUDIO_EQ_PRESETS, Rule::EqPresets),
+    (flowy_store::keys::AUDIO_CROSSFEED, Rule::Int(0, 3)),
+    (flowy_store::keys::AUDIO_SMART_TRANSITIONS, Rule::Bool),
+    (flowy_store::keys::AUDIO_REMEMBER_TUNE, Rule::Bool),
     (flowy_store::keys::SLEEP_FADE_SECS, Rule::Int(10, 30)),
     (crate::update::AUTO_KEY, Rule::Bool),
     (keys::CLOSE_TO_TRAY, Rule::Bool),

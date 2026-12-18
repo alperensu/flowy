@@ -11,6 +11,7 @@ flowy-chords = { path = "../flowy-chords" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-store = { path = "../flowy-store" }
 rand.workspace = true
+serde.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]

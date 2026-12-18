@@ -1415,6 +1415,17 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-preload(v); }
                         }
                     }
+                    if SettingsState.shown("smart-transitions", 2): Row {
+                        sid: "smart-transitions";
+                        eyebrow: root.eyebrow(2);
+                        label: @tr("Akıllı geçişler");
+                        hint: @tr("Aynı albümün art arda şarkıları arasında geçiş yapılmaz (boşluksuz çalar). Çıkan şarkı zaten sönüyorsa geçiş sönmenin başladığı yerden başlar. Yalnızca geçiş süresi açıkken çalışır.");
+                        Toggle {
+                            label: @tr("Akıllı geçişler");
+                            on: AudioState.smart-transitions;
+                            toggled(v) => { AudioState.set-smart-transitions(v); }
+                        }
+                    }
                     if SettingsState.shown("sleep", 2): Row {
                         sid: "sleep";
                         eyebrow: root.eyebrow(2);
@@ -1535,6 +1546,68 @@ export component SettingsPage inherits Rectangle {
                         PillButton {
                             text: @tr("Sıfırla");
                             clicked => { AudioState.reset-eq(); }
+                        }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-saved", 3): Row {
+                        sid: "eq-saved";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Kayıtlı ayarlarım");
+                        hint: @tr("Geçerli eğriyi adla sakla (en fazla 30); hazır ayarların yanında görünür. Kayıtlı bir ayar seçiliyken yeniden adlandırabilir ya da silebilirsin.");
+                        PillButton {
+                            text: @tr("Eğriyi kaydet");
+                            clicked => { AudioState.save-preset(); }
+                        }
+                        if AudioState.preset-index > AudioState.custom-index: PillButton {
+                            text: @tr("Yeniden adlandır");
+                            clicked => { AudioState.rename-preset(); }
+                        }
+                        if AudioState.preset-index > AudioState.custom-index: PillButton {
+                            text: @tr("Sil");
+                            clicked => { AudioState.delete-preset(); }
+                        }
+                    }
+                    if AudioState.band-labels.length > 0 && SettingsState.shown("eq-per-device", 3): Row {
+                        sid: "eq-per-device";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Aygıta göre ekolayzer");
+                        hint: @tr("Her çıkış aygıtı (kulaklık, hoparlör, Bluetooth) kendi eğrisini hatırlar; aygıt değişince eğri kendiliğinden geçer. Eğrisi olmayan yeni aygıt düz ve kapalı başlar.");
+                        Toggle {
+                            label: @tr("Aygıta göre ekolayzer");
+                            on: AudioState.eq-per-device;
+                            toggled(v) => { AudioState.set-eq-per-device(v); }
+                        }
+                    }
+                    if SettingsState.shown("crossfeed", 3): Row {
+                        sid: "crossfeed";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Kulaklık crossfeed");
+                        hint: @tr("Sol ve sağ kanalı hafifçe karıştırarak kulaklıkta stereo görüntüyü doğala yaklaştırır, uzun dinlemede yorgunluğu azaltır. Hoparlörde kapalı bırak.");
+                        for p[i] in [@tr("Kapalı"), @tr("Hafif"), @tr("Orta"), @tr("Güçlü")]: Chip {
+                            text: p;
+                            selected: AudioState.crossfeed == i;
+                            clicked => { AudioState.set-crossfeed(i); }
+                        }
+                    }
+                    if SettingsState.shown("remember-tune", 3): Row {
+                        sid: "remember-tune";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Hızı hatırla");
+                        hint: @tr("Çalma hızı ve ton kayması uygulama yeniden açılınca da korunur. Kapalıyken her açılışta 1× ve 0 ile başlar. Hız ve ton, oynatma çubuğundaki “…” düğmesinden ayarlanır.");
+                        Toggle {
+                            label: @tr("Hızı hatırla");
+                            on: AudioState.remember-tune;
+                            toggled(v) => { AudioState.set-remember-tune(v); }
+                        }
+                    }
+                    if SettingsState.shown("visualizer", 3): Row {
+                        sid: "visualizer";
+                        eyebrow: root.eyebrow(3);
+                        label: @tr("Çalan şarkı göstergesi");
+                        hint: @tr("Listede çalan şarkının yanındaki çubuklar: hareketsiz, ses seviyesine göre ya da gerçek frekans spektrumuyla. Spektrum yalnızca göründüğü sürece hesaplanır; Pil dostu ve azaltılmış harekette çalışmaz.");
+                        for p[i] in [@tr("Yok"), @tr("Seviye"), @tr("Spektrum")]: Chip {
+                            text: p;
+                            selected: SettingsState.visualizer == i;
+                            clicked => { SettingsState.set-visualizer(i); }
                         }
                     }
                     if SettingsState.shown("skip-silence", 3): Row {
