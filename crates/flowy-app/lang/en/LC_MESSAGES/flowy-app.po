@@ -3021,6 +3021,10 @@ msgstr "Go to artist radio"
 msgid "Sanatçı sayfasına git"
 msgstr "Go to artist page"
 
+#: crates/flowy-app/ui/pages/settings_connections.slint
+msgid "Sanatçı sayfasında, sanatçının adı MusicBrainz ve Spotify'da aranır; senin hesabın ya da dinlediklerin gönderilmez."
+msgstr "Artist pages look the artist's name up on MusicBrainz and Spotify; your account and what you listen to are never sent."
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Sanatçı yüklenemedi"
 msgstr "Couldn’t load artist"
@@ -3264,6 +3268,10 @@ msgstr "Ask"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Spotify albümü"
 msgstr "Spotify album"
+
+#: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
+msgid "Spotify aylık dinleyici sayısını göster"
+msgstr "Show Spotify monthly listeners"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Spotify açık — listelerini aktar"
@@ -3905,6 +3913,10 @@ msgstr "Copy YouTube Music playlists to Flowy."
 msgid "YouTube Music listesi"
 msgstr "YouTube Music playlist"
 
+#: crates/flowy-app/src/pages/detail.rs
+msgid "YouTube Music · aylık dinleyici"
+msgstr "YouTube Music · monthly listeners"
+
 #: crates/flowy-app/src/pages/import.rs
 msgid "YouTube Music'e şu an ulaşılamıyor; birazdan tekrar dene."
 msgstr "Couldn’t reach YouTube Music. Try again in a moment."
@@ -3932,6 +3944,10 @@ msgstr "The YouTube session could not be verified. Sign in again and retry."
 #: crates/flowy-app/ui/pages/import.slint
 msgid "YouTube veya YouTube Music: listeyi aç, Paylaş → Kopyala ya da adres çubuğundaki bağlantıyı al."
 msgstr "In YouTube or YouTube Music, open the playlist and choose Share → Copy, or copy the address bar link."
+
+#: crates/flowy-app/src/pages/detail.rs
+msgid "YouTube · abone"
+msgstr "YouTube · subscribers"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "YouTube çalma listesi"

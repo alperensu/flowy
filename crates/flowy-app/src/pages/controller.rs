@@ -477,6 +477,58 @@ fn spotify_cache_key(channel_id: &str) -> String {
     format!("artist-stats:spotify:{channel_id}")
 }
 
+fn youtube_monthly_cache_key(channel_id: &str) -> String {
+    format!("artist-stats:ytm-monthly:{channel_id}")
+}
+
+/// Public audience figures (Spotify, YouTube Music monthly) are cached this long, "not found" too.
+const AUDIENCE_TTL_SECS: i64 = 7 * 24 * 3600;
+/// Upper bound for the YouTube Music monthly-audience request.
+const YT_MONTHLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+/// Upper bound for the whole MusicBrainz → Spotify lookup chain.
+const SPOTIFY_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Which audience figure a finished request belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StatKind {
+    Spotify,
+    YoutubeMonthly,
+    Flowy,
+}
+
+impl StatKind {
+    /// Cache key and lifetime of the figure.
+    fn cache(self, id: &str) -> (String, i64) {
+        match self {
+            StatKind::Spotify => (spotify_cache_key(id), AUDIENCE_TTL_SECS),
+            StatKind::YoutubeMonthly => (youtube_monthly_cache_key(id), AUDIENCE_TTL_SECS),
+            StatKind::Flowy => (flowy_cache_key(id), 600),
+        }
+    }
+}
+
+/// Which public audience requests are still needed: (Spotify, YouTube Music monthly).
+/// A switched-off Spotify lookup is never made; cached answers (even "not found") are not asked again.
+fn audience_requests(
+    spotify_on: bool,
+    spotify: Option<Option<u64>>,
+    youtube_monthly: Option<Option<u64>>,
+) -> (bool, bool) {
+    (spotify_on && spotify.is_none(), youtube_monthly.is_none())
+}
+
+/// Cached (Spotify, YouTube Music monthly, Flowy) figures of an artist page.
+type CachedAudience = (
+    Option<Option<u64>>,
+    Option<Option<u64>>,
+    Option<Option<u64>>,
+);
+
+/// A cached figure: `None` = nothing cached, `Some(None)` = cached "not found".
+fn cached_count(raw: Option<String>) -> Option<Option<u64>> {
+    raw.map(|v| v.parse::<u64>().ok())
+}
+
 #[derive(Default)]
 struct FeedbackForm {
     generation: u64,
@@ -3202,6 +3254,13 @@ impl PagesCtl {
             youtube_subscribers: subscribers,
             ..Default::default()
         };
+        // The Spotify lookup is optional (Settings → Bağlantılar), on by default.
+        let spotify_on = self
+            .ui()
+            .is_none_or(|ui| ui.global::<SettingsState>().get_spotify_listeners());
+        if !spotify_on {
+            self.artist_stats.spotify = Some(None);
+        }
         self.publish_artist_stats();
         // No third-party request while offline or in a private session.
         let private = self
@@ -3219,8 +3278,13 @@ impl PagesCtl {
                     flowy_store::local_utc_offset_min(),
                 )
                 .unwrap_or_default();
-            let cached = |key: String| st.cache_get(&key).map(|v| v.parse::<u64>().ok());
-            let spotify = cached(spotify_cache_key(&id));
+            let cached = |key: String| cached_count(st.cache_get(&key));
+            let spotify = if spotify_on {
+                cached(spotify_cache_key(&id))
+            } else {
+                Some(None)
+            };
+            let youtube_monthly = cached(youtube_monthly_cache_key(&id));
             // The Flowy counter is only contacted after the user agreed.
             let flowy = if permit.is_some() {
                 cached(flowy_cache_key(&id))
@@ -3229,7 +3293,15 @@ impl PagesCtl {
             };
             post_pages(move |p| {
                 p.artist_stats_loaded(
-                    seq, id, name, top_titles, personal, spotify, flowy, offline, permit,
+                    seq,
+                    id,
+                    name,
+                    top_titles,
+                    personal,
+                    (spotify, youtube_monthly, flowy),
+                    spotify_on,
+                    offline,
+                    permit,
                 )
             });
         });
@@ -3243,33 +3315,58 @@ impl PagesCtl {
         name: String,
         top_titles: Vec<String>,
         personal: flowy_store::ArtistListeningStats,
-        spotify: Option<Option<u64>>,
-        flowy: Option<Option<u64>>,
+        cached: CachedAudience,
+        spotify_on: bool,
         offline: bool,
         permit: Option<CounterPermit>,
     ) {
+        let (spotify, youtube_monthly, flowy) = cached;
         if !self.artist_stats_current(seq) {
             return;
         }
         self.artist_stats.personal = Some(personal);
         self.artist_stats.spotify = spotify;
+        self.artist_stats.youtube_monthly = youtube_monthly;
         let permit = permit.filter(|p| p.is_current() && counter::is_channel_id(&id));
         self.artist_stats.flowy_month = if permit.is_some() { flowy } else { Some(None) };
         let meta = self.meta.clone().filter(|_| !offline);
         let Some(meta) = meta else {
             self.artist_stats.spotify.get_or_insert(None);
+            self.artist_stats.youtube_monthly.get_or_insert(None);
             self.artist_stats.flowy_month.get_or_insert(None);
             self.publish_artist_stats();
             return;
         };
         self.publish_artist_stats();
-        if self.artist_stats.spotify.is_none() {
+        let (ask_spotify, ask_youtube) = audience_requests(
+            spotify_on,
+            self.artist_stats.spotify,
+            self.artist_stats.youtube_monthly,
+        );
+        if ask_spotify {
             let id = id.clone();
             meta.spawn(async move {
-                let res =
-                    flowy_import::artist_stats::spotify_monthly_listeners(&name, &id, &top_titles)
-                        .await;
-                post_pages(move |p| p.artist_stat_fetched(seq, &id, true, res.ok()));
+                let res = tokio::time::timeout(
+                    SPOTIFY_LOOKUP_TIMEOUT,
+                    flowy_import::artist_stats::spotify_monthly_listeners(&name, &id, &top_titles),
+                )
+                .await
+                .map_err(|_| ())
+                .and_then(|r| r.map_err(|_| ()));
+                post_pages(move |p| p.artist_stat_fetched(seq, &id, StatKind::Spotify, res.ok()));
+            });
+        }
+        if ask_youtube {
+            let id = id.clone();
+            let yt = meta.yt.clone();
+            meta.spawn(async move {
+                let res = tokio::time::timeout(YT_MONTHLY_TIMEOUT, yt.artist_monthly_audience(&id))
+                    .await
+                    .map_err(|_| ())
+                    .and_then(|r| r.map_err(|_| ()));
+                post_pages(move |p| {
+                    p.artist_stat_fetched(seq, &id, StatKind::YoutubeMonthly, res.ok());
+                });
             });
         }
         if self.artist_stats.flowy_month.is_none()
@@ -3279,7 +3376,7 @@ impl PagesCtl {
                 let res = counter::month_count(&permit, &id).await;
                 post_pages(move |p| {
                     if permit.is_current() {
-                        p.artist_stat_fetched(seq, &id, false, res.ok());
+                        p.artist_stat_fetched(seq, &id, StatKind::Flowy, res.ok());
                     }
                 });
             });
@@ -3291,15 +3388,11 @@ impl PagesCtl {
         &mut self,
         seq: u64,
         id: &str,
-        spotify: bool,
+        kind: StatKind,
         result: Option<Option<u64>>,
     ) {
         if let Some(count) = result {
-            let (key, ttl) = if spotify {
-                (spotify_cache_key(id), 24 * 3600)
-            } else {
-                (flowy_cache_key(id), 600)
-            };
+            let (key, ttl) = kind.cache(id);
             let value = count.map_or_else(|| "-".to_string(), |n| n.to_string());
             self.store(move |st| {
                 let _ = st.cache_put(&key, &value, ttl);
@@ -3308,10 +3401,10 @@ impl PagesCtl {
         if !self.artist_stats_current(seq) {
             return;
         }
-        let slot = if spotify {
-            &mut self.artist_stats.spotify
-        } else {
-            &mut self.artist_stats.flowy_month
+        let slot = match kind {
+            StatKind::Spotify => &mut self.artist_stats.spotify,
+            StatKind::YoutubeMonthly => &mut self.artist_stats.youtube_monthly,
+            StatKind::Flowy => &mut self.artist_stats.flowy_month,
         };
         *slot = Some(result.flatten());
         self.publish_artist_stats();
@@ -5854,6 +5947,14 @@ fn wire(ui: &AppWindow) {
             p.reload_library_and_sidebar();
         })
     });
+    st.on_set_spotify_listeners(|on| {
+        with_pages(|p| {
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_spotify_listeners(on);
+            }
+            p.persist(keys::SPOTIFY_LISTENERS, on);
+        })
+    });
     st.on_set_show_smart_playlists(|on| {
         with_pages(|p| {
             if let Some(ui) = p.ui() {
@@ -6273,5 +6374,49 @@ mod play_context_tests {
         let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, Some(true));
         assert!(matches!(cmds[0], AppCommand::SetShuffle(true)));
         assert!(matches!(cmds[1], AppCommand::PlayContext { .. }));
+    }
+}
+
+#[cfg(test)]
+mod audience_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_counts_distinguish_missing_from_not_found() {
+        assert_eq!(cached_count(None), None);
+        assert_eq!(cached_count(Some("-".into())), Some(None));
+        assert_eq!(
+            cached_count(Some("41200000".into())),
+            Some(Some(41_200_000))
+        );
+    }
+
+    #[test]
+    fn a_disabled_spotify_lookup_and_cached_answers_make_no_request() {
+        assert_eq!(audience_requests(true, None, None), (true, true));
+        assert_eq!(audience_requests(false, None, None), (false, true));
+        assert_eq!(
+            audience_requests(true, Some(None), Some(None)),
+            (false, false)
+        );
+        assert_eq!(audience_requests(true, Some(Some(5)), None), (false, true));
+    }
+
+    #[test]
+    fn figures_are_cached_for_a_week_including_not_found() {
+        assert_eq!(StatKind::Spotify.cache("UC1").1, 7 * 24 * 3600);
+        assert_eq!(StatKind::YoutubeMonthly.cache("UC1").1, 7 * 24 * 3600);
+        assert_ne!(
+            StatKind::Spotify.cache("UC1").0,
+            StatKind::YoutubeMonthly.cache("UC1").0
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let store = flowy_store::Store::open(&dir.path().join("t.db")).unwrap();
+        let (key, ttl) = StatKind::YoutubeMonthly.cache("UC1");
+        store.cache_put(&key, "-", ttl).unwrap();
+        assert_eq!(cached_count(store.cache_get(&key)), Some(None));
+        let (key, ttl) = StatKind::Spotify.cache("UC1");
+        store.cache_put(&key, "41200000", ttl).unwrap();
+        assert_eq!(cached_count(store.cache_get(&key)), Some(Some(41_200_000)));
     }
 }

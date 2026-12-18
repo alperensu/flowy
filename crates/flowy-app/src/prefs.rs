@@ -852,6 +852,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "gizlilik özel oturum discord scrobble gönderme",
     ),
     e(
+        "conn-spotify-listeners",
+        10,
+        "Spotify aylık dinleyici sayısını göster",
+        "spotify aylık dinleyici sayısı sanatçı sayfa kitle bağlantı",
+    ),
+    e(
         "game-mode",
         11,
         "Oyun modu",
