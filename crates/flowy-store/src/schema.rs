@@ -250,7 +250,7 @@ const MIGRATIONS: &[&str] = &[
 /// database written by one would skip the other's change; this step does not depend on the
 /// version, so any order of arrival converges to the same schema.
 ///
-/// RULE: no numbered migration may ever add a column listed here (`playlists.sidebar_order`).
+/// RULE: no numbered migration may ever add a column listed here (`playlists.sidebar_order`, `playlist_tracks.added_at`).
 /// `ensure_columns` has already added it on databases that ran this code, so the migration's
 /// `ALTER TABLE ... ADD COLUMN` would fail with "duplicate column name" and the database could
 /// not be upgraded. A later migration that needs the column must not re-add it.
@@ -258,6 +258,9 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
+    // When the track entered the playlist (store clock). NULL on rows from older versions:
+    // shuffle treats them as older than any dated row, in position order.
+    ("playlist_tracks", "added_at", "INTEGER"),
 ];
 
 /// Indexes created outside the numbered migrations. An index changes no data, so it does not
@@ -428,6 +431,31 @@ mod tests {
         .unwrap();
         migrate(&mut conn).unwrap();
         assert_eq!(sidebar_order(&conn), ("Yol".to_string(), None));
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn playlist_added_at_is_added_to_old_databases_and_old_rows_stay_null() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute("ALTER TABLE playlist_tracks DROP COLUMN added_at", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'Yol', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_tracks (playlist_id, position, provider, id, json)
+             VALUES (1, 0, 'p', 'a', '{}')",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let added: Option<i64> = conn
+            .query_row("SELECT added_at FROM playlist_tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(added, None);
         migrate(&mut conn).unwrap();
     }
 

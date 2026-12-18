@@ -1,12 +1,12 @@
 //! The play queue: a context (album, playlist, ...) plus manually added tracks ("Sıradakiler").
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use flowy_plugin_api::Track;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use crate::shuffle::shuffle_spread;
+use crate::shuffle::{shuffle_spread, shuffle_weighted};
 use crate::smart::{ARTIST_SPACING, artist_keys};
 
 const MAX_HISTORY: usize = 200;
@@ -127,6 +127,11 @@ pub struct Queue {
     share_seed: Option<u64>,
     context_edited: bool,
     recent: HashSet<String>,
+    /// Add-recency rank (0 oldest .. 1 newest) by track key for the current context; absent
+    /// keys are unknown. Only the normal shuffle reads it.
+    recency: HashMap<String, f32>,
+    /// Handed in by `set_context_with_recency`, taken over by the next context.
+    recency_next: HashMap<String, f32>,
     source: Option<QueueSource>,
     rng: StdRng,
     /// Smart shuffle on for the playing playlist (recommendations only while shuffling).
@@ -174,6 +179,8 @@ impl Queue {
             share_seed: None,
             context_edited: false,
             recent: HashSet::new(),
+            recency: HashMap::new(),
+            recency_next: HashMap::new(),
             source: None,
             rng,
             smart: false,
@@ -222,6 +229,20 @@ impl Queue {
         self.set_context_order(tracks, start, source, None);
     }
 
+    /// Like [`Queue::set_context`], with add-recency ranks (see `recency_ranks`) that make a
+    /// shuffle lean slightly towards recently added tracks. Tracks missing from the map count
+    /// as unknown.
+    pub fn set_context_with_recency(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+        source: QueueSource,
+        recency: HashMap<String, f32>,
+    ) {
+        self.recency_next = recency;
+        self.set_context_order(tracks, start, source, None);
+    }
+
     pub(crate) fn set_shared_context(
         &mut self,
         tracks: Vec<Track>,
@@ -243,6 +264,7 @@ impl Queue {
         seed: Option<u64>,
     ) {
         self.touch();
+        self.recency = std::mem::take(&mut self.recency_next);
         self.history.clear();
         self.drop_recommendations();
         self.removed.clear();
@@ -312,7 +334,8 @@ impl Queue {
             self.share_seed = Some(seed);
             return;
         }
-        let mut perm = shuffle_spread(&ids, &artists, &self.recent, &mut self.rng);
+        let recency: Vec<Option<f32>> = ids.iter().map(|k| self.recency.get(k).copied()).collect();
+        let mut perm = shuffle_weighted(&ids, &artists, &recency, &self.recent, &mut self.rng);
         perm.retain(|i| !self.removed.contains(i));
         match first {
             Some(f) => {

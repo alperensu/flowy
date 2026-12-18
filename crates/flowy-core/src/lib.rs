@@ -33,7 +33,9 @@ pub use personalize::{
     personalize_search, personalize_search_for_query, personalize_with_store,
 };
 pub use queue::{Queue, QueueSource, RemovedUpcoming, RepeatMode, SharedContext, track_key};
-pub use shuffle::{shuffle_less_repetition, shuffle_spread};
+pub use shuffle::{
+    NEWEST_BONUS, recency_ranks, shuffle_less_repetition, shuffle_spread, shuffle_weighted,
+};
 pub use sleep::{SLEEP_FADE_DEFAULT_SECS, SLEEP_FADE_MAX_SECS, SLEEP_FADE_MIN_SECS, SleepTimer};
 pub use smart::{
     ShuffleMode, SmartStatus, artist_hidden, filter_recommendations, hidden_artist_set,
