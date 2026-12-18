@@ -259,7 +259,7 @@ impl SkipTracker {
     /// Decision for playback at `ms` of a track lasting `duration_ms` (unknown duration:
     /// nothing is skipped, since malformed segments cannot be told apart).
     pub fn on_position(&mut self, ms: u64, duration_ms: Option<u64>) -> Decision {
-        let Some(duration) = duration_ms.map(|d| d as f64 / 1000.0) else {
+        let Some(duration) = duration_ms.filter(|&d| d > 0).map(|d| d as f64 / 1000.0) else {
             return Decision::Nothing;
         };
         let pos = ms as f64 / 1000.0;

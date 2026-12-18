@@ -4751,6 +4751,7 @@ impl PagesCtl {
                     let normalize = st.get(NORMALIZE_KEY).unwrap_or(false);
                     let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
                     let hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
+                    let sponsorblock = st.get(flowy_core::SPONSORBLOCK_KEY).unwrap_or(false);
                     let flowy_bar = crate::titlebar::uses_flowy_bar(
                         st.get::<String>(keys::TITLEBAR).as_deref(),
                     );
@@ -4773,6 +4774,7 @@ impl PagesCtl {
                         s.set_normalize(normalize);
                         p.send(AppCommand::SetCrossfadeMs(crossfade));
                         p.send(AppCommand::SetNormalize(normalize));
+                        p.send(AppCommand::SetSponsorBlock(sponsorblock));
                         p.send(AppCommand::SetPreload(
                             prefs.perf.effective_preload_mode(crate::game::engaged()),
                         ));
@@ -5011,6 +5013,7 @@ impl PagesCtl {
                 with_shell(|sh| sh.set_prefs(sp));
                 p.send(AppCommand::SetCrossfadeMs(0));
                 p.send(AppCommand::SetNormalize(false));
+                p.send(AppCommand::SetSponsorBlock(false));
                 p.send(AppCommand::SetPreload(
                     prefs.perf.effective_preload_mode(crate::game::engaged()),
                 ));

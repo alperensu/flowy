@@ -309,3 +309,81 @@ fn answers_are_cached_for_the_session() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(r.segments.calls(), vec!["a".to_string(), "b".to_string()]);
 }
+
+#[test]
+fn positions_during_a_gapless_handover_are_not_acted_on() {
+    let r = rig(FakeSegments::with("a", &[(95.0, 100.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 15_000,
+        })
+        .unwrap();
+    r.sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
+    // The engine already reports the successor's position before `TrackEnded`.
+    r.at(96_000);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(r.seeks().is_empty());
+    assert_eq!(r.sink.loads().len(), 1, "{:?}", r.sink.loads());
+}
+
+#[test]
+fn a_restored_position_inside_a_segment_is_not_skipped() {
+    let r = rig(FakeSegments::with("a", &[(30.0, 50.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.handle.send(AppCommand::RestoreQueue {
+        tracks: vec![yt("a")],
+        start: 0,
+        source: QueueSource::Search,
+        position_ms: 40_000,
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.wait_calls(1);
+    r.at(40_100);
+    r.at(41_000);
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn a_segment_to_the_end_stops_at_an_end_of_track_sleep_timer() {
+    let r = rig(FakeSegments::with("a", &[(90.0, 100.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    r.handle.send(AppCommand::SetSleepTimer(Some(
+        flowy_core::SleepTimer::EndOfTrack,
+    )));
+    r.at(91_000);
+    r.sink
+        .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
+    r.wait_event("timer cleared", |e| {
+        matches!(e, CoreEvent::SleepTimerChanged(None))
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(r.sink.loads().len(), 1, "{:?}", r.sink.loads());
+}
+
+#[test]
+fn an_unknown_zero_duration_never_advances() {
+    let r = rig(FakeSegments::with("a", &[(0.0, 4.0)]));
+    r.handle.send(AppCommand::SetSponsorBlock(true));
+    r.play(vec![yt("a"), yt("b")]);
+    r.wait_calls(1);
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 0,
+            duration_ms: Some(0),
+            seek_gen: 0,
+        })
+        .unwrap();
+    r.wait_event("position", |e| {
+        matches!(e, CoreEvent::Position { ms: 0, .. })
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(r.seeks().is_empty());
+    assert_eq!(r.sink.loads().len(), 1);
+}

@@ -140,6 +140,7 @@ pub mod keys {
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,
+        flowy_core::SPONSORBLOCK_KEY,
         flowy_store::STATS_ENABLED_KEY,
         // Oyun modu seçimi ve indirme seçeneği; kullanıcının listeleri korunur.
         crate::game::keys::MODE,

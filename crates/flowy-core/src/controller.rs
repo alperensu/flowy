@@ -1609,6 +1609,10 @@ impl Controller {
             return;
         };
         self.enter_current(false);
+        // A saved position inside a segment is where the user left off: not skipped.
+        if snap.position_ms > 0 {
+            self.skipper.note_manual_seek(snap.position_ms);
+        }
         // A paused load at the saved position follows; until the engine confirms it, its
         // events still belong to the preview.
         self.engine_ready = false;
@@ -1660,6 +1664,9 @@ impl Controller {
         self.radio_epoch += 1;
         self.restored_awaiting_play = true;
         self.enter_current(false);
+        if position_ms > 0 {
+            self.skipper.note_manual_seek(position_ms);
+        }
         // Like `end_preview`: a paused load at the saved position follows.
         self.engine_ready = false;
         self.position_ms = position_ms;
@@ -3474,6 +3481,12 @@ impl Controller {
         {
             return;
         }
+        // The track is ending into a preloaded successor (gapless or crossfade): position
+        // events may already be the successor's, so the current track's segments must not
+        // act on them, and a committed crossfade is never interrupted.
+        if self.incoming.is_some() || (self.near_end_seen && self.preload_slot.is_some()) {
+            return;
+        }
         match self.skipper.on_position(ms, self.duration_ms) {
             Decision::Nothing => {}
             Decision::SeekTo(to) => {
@@ -3482,9 +3495,14 @@ impl Controller {
             }
             Decision::NextTrack => {
                 self.toast("Müzik dışı bölüm atlandı");
-                self.finish_listen(EndedReason::Skipped);
-                self.skips = 0;
-                self.advance();
+                if self.sleep.is_end_of_track() {
+                    // "Stop after this track": the segment ends it like a natural end.
+                    self.on_track_ended();
+                } else {
+                    self.finish_listen(EndedReason::Skipped);
+                    self.skips = 0;
+                    self.advance();
+                }
             }
         }
     }

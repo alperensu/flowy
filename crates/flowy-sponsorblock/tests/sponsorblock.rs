@@ -187,3 +187,10 @@ fn reset_forgets_segments_and_manual_seeks() {
     t.set_segments(vec![seg(30.0, 50.0)]);
     assert_eq!(t.on_position(31_000, DUR), Decision::SeekTo(50_000));
 }
+
+#[test]
+fn a_zero_duration_counts_as_unknown() {
+    let mut t = tracker(&[(0.0, 4.0)]);
+    assert_eq!(t.on_position(0, Some(0)), Decision::Nothing);
+    assert_eq!(t.on_position(1_000, Some(0)), Decision::Nothing);
+}
