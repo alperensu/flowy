@@ -334,3 +334,89 @@ fn sidebar_section_reorder_keeps_pinned_playlists_in_their_slots() {
     s.create_playlist("E", None).unwrap();
     assert_eq!(names(&s), ["E", "B", "C", "D", "A"]);
 }
+
+#[test]
+fn pin_order_is_saved_and_new_pins_come_last() {
+    let s = Store::open_in_memory().unwrap();
+    s.set_pinned(PinKind::Album, "al", true).unwrap();
+    s.set_pinned(PinKind::Artist, "ar", true).unwrap();
+    s.set_pinned(PinKind::Playlist, "7", true).unwrap();
+    let keys =
+        |s: &Store| -> Vec<String> { s.pinned().unwrap().into_iter().map(|(_, k)| k).collect() };
+    // No saved order: pin order.
+    assert_eq!(keys(&s), ["al", "ar", "7"]);
+    s.set_pin_order(&[
+        (PinKind::Playlist, "7".into()),
+        (PinKind::Artist, "ar".into()),
+        (PinKind::Album, "al".into()),
+    ])
+    .unwrap();
+    assert_eq!(keys(&s), ["7", "ar", "al"]);
+    // A pin added later goes after the ordered ones; unknown entries are ignored.
+    s.set_pinned(PinKind::Album, "new", true).unwrap();
+    assert_eq!(keys(&s), ["7", "ar", "al", "new"]);
+    s.set_pin_order(&[
+        (PinKind::Album, "gone".into()),
+        (PinKind::Album, "new".into()),
+        (PinKind::Album, "al".into()),
+    ])
+    .unwrap();
+    assert_eq!(keys(&s), ["new", "al", "ar", "7"]);
+    // Unpinning drops it; the rest keep their order.
+    s.set_pinned(PinKind::Album, "new", false).unwrap();
+    assert_eq!(keys(&s), ["al", "ar", "7"]);
+}
+
+#[test]
+fn played_sources_are_ordered_by_last_play_and_pruned() {
+    let t = Arc::new(AtomicI64::new(100));
+    let clock = t.clone();
+    let s = Store::open_in_memory()
+        .unwrap()
+        .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    let keys = |s: &Store| -> Vec<String> {
+        s.played_sources()
+            .unwrap()
+            .into_iter()
+            .map(|p| format!("{}:{}", p.kind, p.key))
+            .collect()
+    };
+    assert!(keys(&s).is_empty());
+    s.touch_played_source("album", "a1", "Albüm", "Albüm • X", "http://art/1")
+        .unwrap();
+    t.store(200, Ordering::SeqCst);
+    s.touch_played_source("local", "3", "", "", "").unwrap();
+    // Same clock tick: the later play is still on top.
+    s.touch_played_source("playlist", "PL1", "Liste", "Çalma listesi", "")
+        .unwrap();
+    assert_eq!(keys(&s), ["playlist:PL1", "local:3", "album:a1"]);
+    // Playing an old one again moves it to the top and keeps its stored title and art.
+    s.touch_played_source("album", "a1", "", "", "").unwrap();
+    assert_eq!(keys(&s), ["album:a1", "playlist:PL1", "local:3"]);
+    let top = &s.played_sources().unwrap()[0];
+    assert_eq!(
+        (
+            top.title.as_str(),
+            top.subtitle.as_str(),
+            top.art_url.as_str()
+        ),
+        ("Albüm", "Albüm • X", "http://art/1")
+    );
+    // The row on top stays put on repeat, without the clock running ahead.
+    let at = top.played_at;
+    s.touch_played_source("album", "a1", "", "", "").unwrap();
+    assert_eq!(s.played_sources().unwrap()[0].played_at, at);
+    // Pruned to the newest 200.
+    for i in 0..(flowy_store::MAX_PLAYED_SOURCES + 20) {
+        t.store(1000 + i, Ordering::SeqCst);
+        s.touch_played_source("album", &format!("m{i}"), "t", "", "")
+            .unwrap();
+    }
+    let all = s.played_sources().unwrap();
+    assert_eq!(all.len() as i64, flowy_store::MAX_PLAYED_SOURCES);
+    assert_eq!(
+        all[0].key,
+        format!("m{}", flowy_store::MAX_PLAYED_SOURCES + 19)
+    );
+    assert!(all.iter().all(|p| p.key != "a1" && p.key != "PL1"));
+}

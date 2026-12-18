@@ -228,7 +228,7 @@ component LibraryRowBody inherits Rectangle {
     function open-menu(x: length, y: length, kbd: bool) {
         MenuState.keyboard = kbd;
         Pages.card-menu({
-            kind: root.item.kind == "playlist" ? "local" : root.item.kind,
+            kind: root.item.kind == "playlist" ? "local" : (root.item.kind == "rplaylist" ? "playlist" : root.item.kind),
             id: root.item.kind == "liked" ? root.item.id : root.item.menu-id,
             title: root.item.title,
             subtitle: root.item.subtitle,
@@ -245,8 +245,8 @@ component LibraryRow inherits Rectangle {
     in property <bool> active;
     in property <bool> compact;
     in property <bool> gap;
-    // Sabitlenmemiş listeler sürükleyerek sıralanır: `index` sıralanan bölümdeki sıra
-    // (sabitlenenler sayılmaz), `count` o bölümün satır sayısı.
+    // Sabitlenenler (Beğenilenler ve akıllı listeler hariç) sürükleyerek sıralanır: `index`
+    // sıralanan bölümdeki sıra, `count` o bölümün satır sayısı.
     in property <int> index: -1;
     in property <bool> reorder: false;
     in property <int> count: 0;
@@ -443,14 +443,15 @@ export component Sidebar inherits GlassPanel {
             for item[i] in AppState.library: LibraryRow {
                 item: item;
                 compact: root.compact;
-                // Sabitlenenler üstte ve sıralanmaz; kalan yerel listeler sürüklenerek sıralanır.
-                reorder: i >= AppState.library-pinned && item.kind == "playlist";
-                index: i - AppState.library-pinned;
-                count: AppState.library.length - AppState.library-pinned;
+                // Sabitlenenler kendi aralarında sürüklenerek sıralanır (Beğenilenler ve akıllı
+                // listeler yerinde); altındaki karışık liste oynatma sırasına göre gelir.
+                reorder: i >= AppState.library-fixed && i < AppState.library-pinned;
+                index: i - AppState.library-fixed;
+                count: AppState.library-pinned - AppState.library-fixed;
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
                 gap: i > 0 && item.section != AppState.library[i - 1].section;
-                active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "liked" || item.kind == "smart") && AppState.page == Page.playlist));
+                active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "rplaylist" || item.kind == "liked" || item.kind == "smart") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
                         AppState.navigate(Page.album, item.id);

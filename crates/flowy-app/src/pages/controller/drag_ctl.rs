@@ -6,6 +6,7 @@
 use crate::i18n::{t, tf, tn};
 use flowy_core::{AppCommand, CollectionKind, QueueSource, track_key};
 use flowy_plugin_api::{MetadataProvider, Track};
+use flowy_store::PinKind;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::dl_ctl::DlTarget;
@@ -13,9 +14,9 @@ use super::{DialogCtx, PagesCtl, post_pages, toast, toast_owned, with_pages};
 use crate::bridge::with_shell;
 use crate::drag::{added_text, is_noop, moved_order, undo_order};
 use crate::meta::guarded;
+use crate::pages::PlaylistRoute;
 use crate::pages::downloads::{LibEntry, LibKind};
 use crate::pages::playlist::SortField;
-use crate::pages::{LOCAL_PREFIX, PlaylistRoute};
 use crate::{AppState, CardItem, DetailState, Drag, TrackRow, warn};
 
 /// Sürüklenen şey (başlarken anlık görüntü: kaynak satır sanal listede yok olsa da kalır).
@@ -37,8 +38,8 @@ pub(super) enum DragPayload {
     Card(CardItem),
     /// İndirilenler satırı: basıştaki kayıt (liste yenilense de aynı şarkı ya da koleksiyon).
     Download(Box<LibEntry>),
-    /// Kenar çubuğundaki yerel liste (kimlik; dizin yenilemede kayar).
-    Sidebar(i64),
+    /// Kenar çubuğundaki sabitlenmiş satır (tür ve anahtar; dizin yenilemede kayar).
+    Sidebar(PinKind, String),
 }
 
 /// Bırakmanın ne yapacağı.
@@ -161,15 +162,17 @@ impl PagesCtl {
             }
             "sidebar" => {
                 let source = d.get_source_id();
-                // `index` sıralanan bölümdeki sıra: model satırı sabitlenenlerden sonra gelir.
+                // `index` sıralanan bölümdeki sıra: model satırı sabit duran satırlardan sonra gelir.
                 let app = ui.global::<AppState>();
-                let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
-                let row = app.get_library().row_data(pinned + index);
-                let id = row
+                let fixed = usize::try_from(app.get_library_fixed()).unwrap_or(0);
+                let row = app.get_library().row_data(fixed + index);
+                let key = row
                     .filter(|it| it.id.as_str() == source.as_str())
-                    .and_then(|it| it.id.as_str().strip_prefix(LOCAL_PREFIX)?.parse().ok());
-                let Some(id) = id else { return false };
-                (DragPayload::Sidebar(id), 1, false)
+                    .and_then(|it| sidebar_pin_key(&it));
+                let Some((kind, key)) = key else {
+                    return false;
+                };
+                (DragPayload::Sidebar(kind, key), 1, false)
             }
             _ => return false,
         };
@@ -220,7 +223,7 @@ impl PagesCtl {
             }
             DragPayload::Card(card) => self.resolve_card(card, add),
             DragPayload::Download(entry) => self.resolve_download(*entry, add),
-            DragPayload::Sidebar(_) => {}
+            DragPayload::Sidebar(..) => {}
         }
     }
 
@@ -239,7 +242,7 @@ impl PagesCtl {
             ("queue", DragPayload::Queue { rows, from, .. }) => {
                 with_shell(|sh| sh.drop_queue_rows(rows, from, gap));
             }
-            ("sidebar", DragPayload::Sidebar(id)) => self.reorder_sidebar(id, gap),
+            ("sidebar", DragPayload::Sidebar(kind, key)) => self.reorder_sidebar((kind, key), gap),
             _ => {}
         }
     }
@@ -308,40 +311,54 @@ impl PagesCtl {
         });
     }
 
-    fn reorder_sidebar(&mut self, moved: i64, gap: usize) {
+    /// Sabitlenmiş satırı kendi aralarında taşır; yeni sıra `pins.pin_order`a yazılır.
+    fn reorder_sidebar(&mut self, moved: (PinKind, String), gap: usize) {
         let Some(ui) = self.ui() else { return };
         let app = ui.global::<AppState>();
         let model = app.get_library();
+        let fixed = usize::try_from(app.get_library_fixed()).unwrap_or(0);
         let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
-        let rows: Vec<Option<i64>> = model.iter().map(|it| sidebar_local_id(&it)).collect();
-        let Some(plan) = sidebar_reorder_plan(&rows, pinned, moved, gap) else {
+        let rows: Vec<Option<(PinKind, String)>> = model
+            .iter()
+            .enumerate()
+            .map(|(i, it)| {
+                (i >= fixed && i < pinned)
+                    .then(|| sidebar_pin_key(&it))
+                    .flatten()
+            })
+            .collect();
+        let Some(plan) = sidebar_reorder_plan(&rows, fixed, pinned, &moved, gap) else {
             return;
         };
         let SidebarPlan { rows: new, next } = plan;
         reorder_rows(&model, &new, false);
-        // Sabitlenmiş listeler kayıtlı sıradaki yerinde kalır (sabitleme kalkınca oraya döner);
-        // geri alma önceki tam sırayı yazar.
-        self.store(move |st| match st.reorder_sidebar_section(&next) {
-            Ok(before) => post_pages(move |p| {
-                p.reload_library_and_sidebar();
-                with_shell(|sh| {
-                    sh.show_undo_toast(t("Liste sırası değişti"), move || {
-                        post_pages(move |p| {
-                            p.store(move |st| {
-                                if let Err(e) = st.set_sidebar_order(&before) {
-                                    warn(format!("liste sırası geri alınamadı: {e:#}"));
-                                    toast(t("Liste sırası geri alınamadı"));
-                                }
-                                post_pages(|p| p.reload_library_and_sidebar());
+        // Gizli kalan sabitlenenler (engelli sanatçı) kayıtlı sırada yerinde durur; geri alma
+        // önceki tam sırayı yazar.
+        self.store(move |st| {
+            let before = st.pinned().unwrap_or_default();
+            let merged = merge_pin_order(&before, &next);
+            match st.set_pin_order(&merged) {
+                Ok(()) => post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    with_shell(|sh| {
+                        sh.show_undo_toast(t("Liste sırası değişti"), move || {
+                            post_pages(move |p| {
+                                p.store(move |st| {
+                                    if let Err(e) = st.set_pin_order(&before) {
+                                        warn(format!("liste sırası geri alınamadı: {e:#}"));
+                                        toast(t("Liste sırası geri alınamadı"));
+                                    }
+                                    post_pages(|p| p.reload_library_and_sidebar());
+                                });
                             });
-                        });
-                    })
-                });
-            }),
-            Err(e) => {
-                warn(format!("liste sırası kaydedilemedi: {e:#}"));
-                toast(t("Liste sırası kaydedilemedi"));
-                post_pages(|p| p.reload_library_and_sidebar());
+                        })
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("liste sırası kaydedilemedi: {e:#}"));
+                    toast(t("Liste sırası kaydedilemedi"));
+                    post_pages(|p| p.reload_library_and_sidebar());
+                }
             }
         });
     }
@@ -635,44 +652,79 @@ impl PagesCtl {
     }
 }
 
-/// Kenar çubuğu satırının yerel liste kimliği (`local:N`); başka tür satırda `None`.
-fn sidebar_local_id(it: &crate::SidebarItem) -> Option<i64> {
-    if it.kind.as_str() != "playlist" {
+/// Kenar çubuğu satırının sabitleme kaydı (tür, anahtar); sabitlenebilir türde değilse `None`.
+fn sidebar_pin_key(it: &crate::SidebarItem) -> Option<(PinKind, String)> {
+    if !it.pinned || it.menu_id.is_empty() {
         return None;
     }
-    it.id.as_str().strip_prefix(LOCAL_PREFIX)?.parse().ok()
+    let kind = match it.kind.as_str() {
+        "playlist" => PinKind::Playlist,
+        "album" => PinKind::Album,
+        "artist" => PinKind::Artist,
+        _ => return None,
+    };
+    Some((kind, it.menu_id.to_string()))
 }
 
 /// Kenar çubuğu sürüklemesinin sonucu.
 #[derive(Debug, PartialEq)]
 struct SidebarPlan {
-    /// Bütün modelin yeni sırası (eski dizinler; sabitlenenler yerinde kalır).
+    /// Bütün modelin yeni sırası (eski dizinler; sıralanan bölümün dışı yerinde kalır).
     rows: Vec<usize>,
-    /// Sıralanan bölümün (sabitlenmemiş listeler) yeni sırası, yukarıdan aşağı.
-    next: Vec<i64>,
+    /// Sıralanan bölümün (sabitlenenler) yeni sırası, yukarıdan aşağı.
+    next: Vec<(PinKind, String)>,
 }
 
-/// `rows`: kenar çubuğu modelindeki satırların yerel liste kimliği (sabitlenenler dahil, baştaki
-/// `pinned` satır). Sıralanan bölüm sabitlenenlerden sonraki satırlardır; içlerinde liste
-/// olmayan satır varsa (model beklenen biçimde değil) ya da sürüklenen liste bulunamazsa ya da
-/// sıra değişmiyorsa `None`. `gap` sıralanan bölümdeki aralık.
+/// `rows`: kenar çubuğu modelindeki satırların sabitleme kaydı. Sıralanan bölüm `fixed..end`
+/// satırlarıdır (baştaki Beğenilenler ve akıllı listeler ile alttaki karışık liste yerinde
+/// kalır). Bölümde sabitleme kaydı olmayan satır varsa (model beklenen biçimde değil), sürüklenen
+/// satır bulunamazsa ya da sıra değişmiyorsa `None`. `gap` sıralanan bölümdeki aralık.
 fn sidebar_reorder_plan(
-    rows: &[Option<i64>],
-    pinned: usize,
-    moved: i64,
+    rows: &[Option<(PinKind, String)>],
+    fixed: usize,
+    end: usize,
+    moved: &(PinKind, String),
     gap: usize,
 ) -> Option<SidebarPlan> {
-    let section = rows.get(pinned..)?;
-    let ids: Vec<i64> = section.iter().copied().collect::<Option<_>>()?;
-    // Sürüklenen liste kimlikle bulunur: yenileme araya liste eklediyse dizin kaymış olur.
-    let index = ids.iter().position(|&id| id == moved)?;
-    if is_noop(ids.len(), &[index], gap) {
+    let section = rows.get(fixed..end)?;
+    let keys: Vec<&(PinKind, String)> =
+        section.iter().map(Option::as_ref).collect::<Option<_>>()?;
+    // Sürüklenen satır anahtarla bulunur: yenileme araya satır eklediyse dizin kaymış olur.
+    let index = keys.iter().position(|k| *k == moved)?;
+    if is_noop(keys.len(), &[index], gap) {
         return None;
     }
-    let new = moved_order(ids.len(), &[index], gap);
-    let next: Vec<i64> = new.iter().map(|&i| ids[i]).collect();
-    let rows = (0..pinned).chain(new.iter().map(|&i| i + pinned)).collect();
+    let new = moved_order(keys.len(), &[index], gap);
+    let next = new.iter().map(|&i| keys[i].clone()).collect();
+    let total = rows.len();
+    let rows = (0..fixed)
+        .chain(new.iter().map(|&i| i + fixed))
+        .chain(end..total)
+        .collect();
     Some(SidebarPlan { rows, next })
+}
+
+/// `full` (kayıtlı sabitleme sırası) içinde `section` anahtarlarının yerleri `section` sırasıyla
+/// yeniden doldurulur; `section` dışındaki (gizli) kayıtlar yerinde kalır.
+fn merge_pin_order(
+    full: &[(PinKind, String)],
+    section: &[(PinKind, String)],
+) -> Vec<(PinKind, String)> {
+    let mut refill = section
+        .iter()
+        .filter(|k| full.contains(k))
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_iter();
+    full.iter()
+        .map(|k| {
+            if section.contains(k) {
+                refill.next().unwrap_or_else(|| k.clone())
+            } else {
+                k.clone()
+            }
+        })
+        .collect()
 }
 
 /// Modeli `order` sırasına dizer (eski dizinler). Şarkı satırlarında sıra numarası yenilenir.
@@ -726,90 +778,175 @@ pub(super) fn wire(ui: &crate::AppWindow) {
 mod sidebar_order_tests {
     use super::*;
     use crate::bridge::{SidebarEntry, load_sidebar};
-    use flowy_store::{PinKind, Store};
+    use flowy_store::Store;
 
-    fn rows(pinned: &[SidebarEntry], lists: &[SidebarEntry]) -> Vec<Option<i64>> {
-        pinned
-            .iter()
-            .chain(lists)
-            .map(|e| sidebar_local_id(&crate::SidebarItem::from(e.clone())))
-            .collect()
+    fn k(kind: PinKind, key: &str) -> (PinKind, String) {
+        (kind, key.to_string())
     }
 
     fn titles(entries: &[SidebarEntry]) -> Vec<String> {
         entries.iter().map(|e| e.title.clone()).collect()
     }
 
-    #[test]
-    fn plan_skips_pinned_rows_and_rejects_unexpected_models() {
-        // Beğenilenler (kimliksiz) ve sabitlenmiş 9 üstte; sıralanan bölüm 1, 2, 3.
-        let model = [None, Some(9), Some(1), Some(2), Some(3)];
-        let plan = sidebar_reorder_plan(&model, 2, 3, 0).unwrap();
-        assert_eq!(plan.next, [3, 1, 2]);
-        assert_eq!(plan.rows, [0, 1, 4, 2, 3]);
-        // Yerinde bırakma, bilinmeyen liste, bölümde liste olmayan satır: değişiklik yok.
-        assert!(sidebar_reorder_plan(&model, 2, 1, 0).is_none());
-        assert!(sidebar_reorder_plan(&model, 2, 42, 0).is_none());
-        assert!(sidebar_reorder_plan(&model, 0, 3, 0).is_none());
-        assert!(sidebar_reorder_plan(&model, 9, 3, 0).is_none());
+    fn pin_keys(entries: &[SidebarEntry]) -> Vec<Option<(PinKind, String)>> {
+        entries
+            .iter()
+            .map(|e| sidebar_pin_key(&crate::SidebarItem::from(e.clone())))
+            .collect()
     }
 
     #[test]
-    fn reordered_sidebar_keeps_its_order_after_reload() {
+    fn plan_reorders_only_the_pinned_section() {
+        // Beğenilenler (sabit) ve üç sabitlenmiş; altında karışık liste (anahtarsız satırlar).
+        let al = k(PinKind::Album, "al");
+        let ar = k(PinKind::Artist, "ar");
+        let pl = k(PinKind::Playlist, "7");
+        let model = [
+            None,
+            Some(al.clone()),
+            Some(ar.clone()),
+            Some(pl.clone()),
+            None,
+            None,
+        ];
+        // Playlist en üste (sıralanan bölümde aralık 0).
+        let plan = sidebar_reorder_plan(&model, 1, 4, &pl, 0).unwrap();
+        assert_eq!(plan.next, [pl.clone(), al.clone(), ar.clone()]);
+        assert_eq!(plan.rows, [0, 3, 1, 2, 4, 5]);
+        // Sona taşıma.
+        let plan = sidebar_reorder_plan(&model, 1, 4, &al, 3).unwrap();
+        assert_eq!(plan.next, [ar.clone(), pl.clone(), al.clone()]);
+        // Yerinde bırakma, bilinmeyen satır, bölümde anahtarsız satır: değişiklik yok.
+        assert!(sidebar_reorder_plan(&model, 1, 4, &al, 0).is_none());
+        assert!(sidebar_reorder_plan(&model, 1, 4, &al, 1).is_none());
+        assert!(sidebar_reorder_plan(&model, 1, 4, &k(PinKind::Album, "yok"), 0).is_none());
+        assert!(sidebar_reorder_plan(&model, 0, 4, &pl, 0).is_none());
+        assert!(sidebar_reorder_plan(&model, 1, 9, &pl, 0).is_none());
+    }
+
+    #[test]
+    fn merge_keeps_hidden_pins_in_their_slots() {
+        let a = k(PinKind::Album, "a");
+        let hidden = k(PinKind::Artist, "gizli");
+        let c = k(PinKind::Playlist, "3");
+        let full = [a.clone(), hidden.clone(), c.clone()];
+        // Görünenler (a, c) ters sırada: gizli olan ortada kalır.
+        assert_eq!(
+            merge_pin_order(&full, &[c.clone(), a.clone()]),
+            [c.clone(), hidden.clone(), a.clone()]
+        );
+        // Kayıtta olmayan anahtar yok sayılır.
+        assert_eq!(
+            merge_pin_order(&full, &[k(PinKind::Album, "yok"), c.clone(), a.clone()]),
+            [c, hidden, a]
+        );
+    }
+
+    #[test]
+    fn pinned_reorder_persists_and_unpinned_rows_follow_play_order() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flowy.db");
-        let (expected, pinned_before);
+        let expected_pinned;
         {
             let s = Store::open(&path).unwrap();
             for name in ["A", "B", "C", "D"] {
                 s.create_playlist(name, None).unwrap();
             }
-            let c = s
-                .playlists()
-                .unwrap()
-                .into_iter()
-                .find(|p| p.name == "C")
-                .unwrap()
-                .id;
-            s.set_pinned(PinKind::Liked, "", true).unwrap();
+            let id = |name: &str| {
+                s.playlists()
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.name == name)
+                    .unwrap()
+                    .id
+            };
+            let (a, b, c) = (id("A"), id("B"), id("C"));
+            s.set_pinned(PinKind::Playlist, &a.to_string(), true)
+                .unwrap();
+            s.set_pinned(PinKind::Playlist, &b.to_string(), true)
+                .unwrap();
             s.set_pinned(PinKind::Playlist, &c.to_string(), true)
                 .unwrap();
-            let (default_pinned, _) = load_sidebar(&s);
-            assert_eq!(default_pinned.len(), 2);
-            assert!(
-                titles(&default_pinned)
-                    .iter()
-                    .all(|title| !title.contains("favorileri")
-                        && title != "Unutulan beğeniler"
-                        && title != "Yeni keşifler")
-            );
-            s.set(crate::keys::SHOW_SMART_PLAYLISTS, &true).unwrap();
             let (pinned, lists) = load_sidebar(&s);
-            // Beğenilenler ve akıllı listeler sabit üstte; sabitlenmiş liste yalnız bir kez görünür.
-            assert_eq!(pinned.len(), 5);
-            assert!(titles(&pinned).contains(&"Son 30 günün favorileri".to_string()));
-            assert!(titles(&pinned).contains(&"Unutulan beğeniler".to_string()));
-            assert!(titles(&pinned).contains(&"Yeni keşifler".to_string()));
-            assert!(titles(&pinned).contains(&"C".to_string()));
-            assert_eq!(titles(&lists).len(), 3);
-            assert!(!titles(&lists).contains(&"C".to_string()));
-            // En alttaki liste en üste sürüklenir (sıralanan bölümde aralık 0).
-            let model = rows(&pinned, &lists);
-            let moved = model.last().copied().flatten().unwrap();
-            let plan = sidebar_reorder_plan(&model, pinned.len(), moved, 0).unwrap();
-            assert_eq!(plan.rows[..pinned.len()], [0, 1, 2, 3, 4]);
-            assert_eq!(plan.next[0], moved);
-            s.reorder_sidebar_section(&plan.next).unwrap();
-            expected = plan.rows.iter().map(|&i| model[i]).collect::<Vec<_>>();
-            pinned_before = titles(&pinned);
-            let (p2, l2) = load_sidebar(&s);
-            assert_eq!(rows(&p2, &l2), expected);
+            // Beğenilenler hep ilk; sabitlenenler sabitleme sırasında.
+            assert_eq!(titles(&pinned), ["Beğenilen şarkılar", "A", "B", "C"]);
+            // Sürükleme: C üste (Beğenilenlerden sonra).
+            let model = pin_keys(&pinned);
+            let moved = k(PinKind::Playlist, &c.to_string());
+            let plan = sidebar_reorder_plan(&model, 1, pinned.len(), &moved, 0).unwrap();
+            let merged = merge_pin_order(&s.pinned().unwrap(), &plan.next);
+            s.set_pin_order(&merged).unwrap();
+            let (pinned, _) = load_sidebar(&s);
+            expected_pinned = titles(&pinned);
+            assert_eq!(expected_pinned, ["Beğenilen şarkılar", "C", "A", "B"]);
+            assert_eq!(titles(&lists), ["D"]);
         }
-        // Veritabanı yeniden açılınca birleşik model aynı sırada: sabitlenenler üstte, sonra
-        // sürüklenen sıra.
+        // Yeniden açılınca sıra korunur.
         let s = Store::open(&path).unwrap();
+        let (pinned, _) = load_sidebar(&s);
+        assert_eq!(titles(&pinned), expected_pinned);
+    }
+
+    #[test]
+    fn mixed_list_is_ordered_by_last_play_with_unplayed_after() {
+        let s = Store::open_in_memory().unwrap();
+        for name in ["A", "B", "C"] {
+            s.create_playlist(name, None).unwrap();
+        }
+        let id = |name: &str| {
+            s.playlists()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .id
+        };
+        let (_, lists) = load_sidebar(&s);
+        let unplayed = titles(&lists);
+        assert_eq!(unplayed.len(), 3);
+        // Hiç oynatılmayanlar: tek liste, eski sırada (yeni liste üstte).
+        assert!(lists.iter().all(|e| e.section == 1));
+        // Çalınanlar öne geçer: B, sonra uzak albüm, sonra uzak liste, sonra C.
+        s.touch_played_source("local", &id("C").to_string(), "", "", "")
+            .unwrap();
+        s.touch_played_source("playlist", "PL9", "Uzak liste", "", "")
+            .unwrap();
+        s.touch_played_source("album", "MPREb_x", "Albüm Adı", "Sanatçı X", "")
+            .unwrap();
+        s.touch_played_source("local", &id("B").to_string(), "", "", "")
+            .unwrap();
+        // Başlığı olmayan kayıt (adı bilinmiyor) satır olmaz.
+        s.touch_played_source("album", "bos", "", "", "").unwrap();
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(titles(&lists), ["B", "Albüm Adı", "Uzak liste", "C", "A"]);
+        let album = &lists[1];
+        assert_eq!(
+            (album.kind.as_str(), album.id.as_str()),
+            ("album", "MPREb_x")
+        );
+        assert_eq!(album.subtitle, "Albüm • Sanatçı X");
+        let remote = &lists[2];
+        assert_eq!(
+            (
+                remote.kind.as_str(),
+                remote.id.as_str(),
+                remote.subtitle.as_str()
+            ),
+            ("rplaylist", "PL9", "Çalma listesi")
+        );
+        // Sabitlenen albüm karışık listede ikinci kez görünmez.
+        s.set_pinned(PinKind::Album, "MPREb_x", true).unwrap();
         let (pinned, lists) = load_sidebar(&s);
-        assert_eq!(titles(&pinned), pinned_before);
-        assert_eq!(rows(&pinned, &lists), expected);
+        assert!(!titles(&lists).contains(&"Albüm Adı".to_string()));
+        assert_eq!(pinned.len(), 2);
+        // Üst sınır: en fazla 30 uzak öğe.
+        for i in 0..40 {
+            s.touch_played_source("playlist", &format!("PL{i}"), &format!("L{i}"), "", "")
+                .unwrap();
+        }
+        let (_, lists) = load_sidebar(&s);
+        let remote_rows = lists.iter().filter(|e| e.kind == "rplaylist").count();
+        assert_eq!(remote_rows, 30);
+        assert_eq!(lists[0].title, "L39");
     }
 }

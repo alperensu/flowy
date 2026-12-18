@@ -258,13 +258,28 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Sidebar playlist order set by dragging (see library.rs `sidebar_playlists`). NULL: no
     // saved place, the playlist follows the recent order above the ordered ones.
     ("playlists", "sidebar_order", "INTEGER"),
+    // Pinned rows ordered by dragging (see library.rs `pinned`). NULL: no saved place, the pin
+    // follows the ones with a place in `seq` order.
+    ("pins", "pin_order", "INTEGER"),
 ];
 
-/// Indexes created outside the numbered migrations. An index changes no data, so it does not
+/// Indexes and tables created outside the numbered migrations. An index changes no data, so it does not
 /// claim a `user_version`: a database opened by this build stays readable by older releases.
 const ENSURED_INDEXES: &[&str] = &[
     // Latest play lookup for smart playlists (`smart_playlists.rs`).
     "CREATE INDEX IF NOT EXISTS plays_track ON plays(provider, id, at DESC, seq DESC);",
+    // Sources (album, playlist, artist) the user started playback from, for the sidebar's
+    // recent order (see library.rs `touch_played_source`). A new table changes no existing
+    // data, so it does not claim a `user_version` either.
+    "CREATE TABLE IF NOT EXISTS played_sources (
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        title TEXT,
+        subtitle TEXT,
+        art_url TEXT,
+        played_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, key)
+    ) WITHOUT ROWID;",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
@@ -411,6 +426,46 @@ mod tests {
         // The column is usable.
         conn.execute("UPDATE playlists SET sidebar_order = 3", [])
             .unwrap();
+    }
+
+    #[test]
+    fn pin_order_and_played_sources_are_added_without_a_version_bump() {
+        // A database from the release before this one: pins without `pin_order`, no
+        // `played_sources`, and the same `user_version` as now (older builds still open it).
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in MIGRATIONS {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", MIGRATIONS.len())
+                .unwrap();
+            conn.execute("INSERT INTO pins (kind, key) VALUES ('album', 'al')", [])
+                .unwrap();
+            conn.execute("INSERT INTO pins (kind, key) VALUES ('artist', 'ar')", [])
+                .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        let pins: Vec<(String, Option<i64>)> = conn
+            .prepare("SELECT key, pin_order FROM pins ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(pins, [("al".to_string(), None), ("ar".to_string(), None)]);
+        conn.execute(
+            "INSERT INTO played_sources (kind, key, played_at) VALUES ('album', 'al', 1)",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]

@@ -980,7 +980,7 @@ impl Shell {
 
     // --- Kenar çubuğu ---
 
-    /// Kenar çubuğu kitaplığı: sabitlenenler, sonra öteki listeler. Yüklü kapaklar aynı
+    /// Kenar çubuğu kitaplığı: sabitlenenler, sonra tek karışık yakın tarihli liste. Yüklü kapaklar aynı
     /// adresli satırlara taşınır (yeniden yüklemede küçük resimler sönüp yeniden gelmez).
     pub fn set_sidebar(&self, pinned: Vec<SidebarEntry>, playlists: Vec<SidebarEntry>) {
         self.state(|s| {
@@ -996,6 +996,11 @@ impl Shell {
                 }
             }
             let pinned_count = i32::try_from(pinned.len()).unwrap_or(i32::MAX);
+            // Başta sabit duranlar (Beğenilenler, akıllı listeler): sürüklenmez, sıralanmaz.
+            let fixed = pinned
+                .iter()
+                .take_while(|e| matches!(e.kind.as_str(), "liked" | "smart"))
+                .count();
             let rows: Vec<SidebarItem> = pinned
                 .into_iter()
                 .chain(playlists)
@@ -1008,6 +1013,7 @@ impl Shell {
                 })
                 .collect();
             s.set_library_pinned(pinned_count);
+            s.set_library_fixed(i32::try_from(fixed).unwrap_or(i32::MAX));
             s.set_library(ModelRc::new(VecModel::from(rows)));
         });
     }
@@ -1427,7 +1433,7 @@ pub struct SidebarEntry {
     pub art_url: String,
     pub pinned: bool,
     pub menu_id: String,
-    /// 0 beğenilenler ve sabitlenenler, 1 sanatçılar (takip edilen, otomatik), 2 listeler.
+    /// 0 beğenilenler ve sabitlenenler, 1 altındaki tek karışık liste (aralarında ayırıcı yok).
     pub section: i32,
     /// Otomatik sanatçı (son ve sık dinlenen): "Kitaplıktan kaldır" yalnız burada.
     pub auto: bool,
@@ -1463,7 +1469,7 @@ fn side_art(card_url: &str) -> String {
 pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<SidebarEntry>) {
     use crate::pages::library::{PIN_META_SCOPE, PinMeta, pin_meta_key};
     use flowy_store::PinKind;
-    // Kenar çubuğu sırası: kullanıcının sürükleyerek verdiği sıra (yoksa son değişen üstte).
+    // Yerel listelerin eski göreli sırası (oynatılmamışlar bu sırayla kalır).
     let playlists = store.sidebar_playlists().unwrap_or_else(|e| {
         crate::warn(format!("çalma listeleri okunamadı: {e:#}"));
         Vec::new()
@@ -1572,11 +1578,27 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
     for e in &mut pinned {
         e.section = 0;
     }
-    // Sanatçılar sabitlenenlerin altında: takip edilenler, sonra son ve sık dinlenenler.
+    // Sabitlenenlerin altında tek karışık liste (Spotify "Yakın tarihli" gibi): sabitlenmemiş
+    // yerel listeler, takip edilen ve otomatik sanatçılar, çalınmış albüm ve uzak listeler.
+    // Sıra: bir öğeden en son oynatma başlatılma anı (yeni üstte); hiç oynatılmayanlar sonra,
+    // eski göreli sıralarıyla (sanatçılar, sonra listeler).
     let pinned_artists: std::collections::HashSet<String> = pinned
         .iter()
         .filter(|e| e.kind == "artist")
         .map(|e| e.id.clone())
+        .collect();
+    let pinned_albums: std::collections::HashSet<String> = pinned
+        .iter()
+        .filter(|e| e.kind == "album")
+        .map(|e| e.id.clone())
+        .collect();
+    let played = store.played_sources().unwrap_or_else(|e| {
+        crate::warn(format!("çalınan kaynaklar okunamadı: {e:#}"));
+        Vec::new()
+    });
+    let played_at: std::collections::HashMap<(&str, &str), i64> = played
+        .iter()
+        .map(|p| ((p.kind.as_str(), p.key.as_str()), p.played_at))
         .collect();
     let (followed, auto) = crate::pages::sidebar_artists::sidebar_artists(store, &pinned_artists);
     let artist_row = |id: String, name: String, art: &str, auto: bool| SidebarEntry {
@@ -1590,19 +1612,62 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
         auto,
         ..Default::default()
     };
-    pinned.extend(
-        followed
-            .into_iter()
-            .map(|f| artist_row(f.id, f.name, &f.art_url, false)),
-    );
-    pinned.extend(
-        auto.into_iter()
-            .map(|a| artist_row(a.id, a.name, &a.art_url, true)),
-    );
-    // Sabitlenmiş listeler yalnız üstte (iki kez görünmez).
-    let lists = playlists.iter().filter(|p| !p.pinned).map(item).collect();
+    let mut mixed: Vec<(Option<i64>, SidebarEntry)> = Vec::new();
+    for e in followed
+        .into_iter()
+        .map(|f| artist_row(f.id, f.name, &f.art_url, false))
+        .chain(
+            auto.into_iter()
+                .map(|a| artist_row(a.id, a.name, &a.art_url, true)),
+        )
+    {
+        let at = played_at.get(&("artist", e.id.as_str())).copied();
+        mixed.push((at, e));
+    }
+    for p in playlists.iter().filter(|p| !p.pinned) {
+        let at = played_at
+            .get(&("local", p.id.to_string().as_str()))
+            .copied();
+        mixed.push((at, item(p)));
+    }
+    // Çalınmış albüm ve uzak çalma listeleri: ad ve kapak oynatırken kaydedilir, ağ gerekmez.
+    for p in played
+        .iter()
+        .filter(|p| {
+            !p.title.is_empty()
+                && ((p.kind == "album" && !pinned_albums.contains(&p.key)) || p.kind == "playlist")
+        })
+        .take(PLAYED_REMOTE_MAX)
+    {
+        let album = p.kind == "album";
+        let subtitle = match (album, p.subtitle.trim()) {
+            (true, artist) if !artist.is_empty() => tf("Albüm • {artist}", &[("artist", &artist)]),
+            (true, _) => t("Albüm").to_string(),
+            (false, _) => t("Çalma listesi").to_string(),
+        };
+        mixed.push((
+            Some(p.played_at),
+            SidebarEntry {
+                // "rplaylist": uzak çalma listesi (yerel liste "playlist").
+                kind: if album { "album" } else { "rplaylist" }.into(),
+                id: p.key.clone(),
+                title: p.title.clone(),
+                subtitle,
+                art_url: side_art(&p.art_url),
+                menu_id: p.key.clone(),
+                section: 1,
+                ..Default::default()
+            },
+        ));
+    }
+    // Kararlı sıralama: oynatılanlar (yeni üstte), sonra eski sırası korunan oynatılmamışlar.
+    mixed.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let lists = mixed.into_iter().map(|(_, e)| e).collect();
     (pinned, lists)
 }
+
+/// Kenar çubuğuna giren çalınmış albüm ve uzak liste sayısı üst sınırı.
+const PLAYED_REMOTE_MAX: usize = 30;
 
 /// "Çalma listesi • 12 şarkı" (sayı bilinmiyorsa yalnız tür).
 pub fn liked_subtitle(count: Option<usize>) -> String {
@@ -1621,7 +1686,7 @@ fn playlist_item(p: &flowy_store::LocalPlaylist, cover: &str) -> SidebarEntry {
         art_url: cover.into(),
         pinned: p.pinned,
         menu_id: p.id.to_string(),
-        section: 2,
+        section: 1,
         auto: false,
     }
 }

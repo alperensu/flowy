@@ -34,7 +34,7 @@ export struct NowPlayingView {
 }
 
 export struct SidebarItem {
-    // "playlist" | "liked" | "smart" | "album" | "artist"
+    // "playlist" (yerel liste) | "rplaylist" (uzak çalma listesi) | "liked" | "smart" | "album" | "artist"
     kind: string,
     // Rota kimliği (yerel liste `local:N`).
     id: string,
@@ -193,8 +193,11 @@ export global AppState {
     // Kenar çubuğu ve kuyruk
     // Kenar çubuğu kitaplığı: önce sabitlenenler, sonra öteki yerel listeler (tek kaydırma).
     in-out property <[SidebarItem]> library;
-    // `library`nin baştaki sabitlenmiş satır sayısı; kalanlar sürüklenerek sıralanır.
+    // `library`nin baştaki sabitlenmiş satır sayısı; kalanlar oynatma sırasıyla karışık listedir.
     in-out property <int> library-pinned;
+    // Sabitlenenlerin başındaki yerinde duran satırlar (Beğenilenler, akıllı listeler); sonrası
+    // (`library-pinned`e kadar) kendi aralarında sürüklenerek sıralanır.
+    in-out property <int> library-fixed;
     in-out property <[QueueItem]> queue;
     in-out property <int> queue-model-tick;
     // `queue`nun ilk `queue-manual` öğesi elle eklenenler (Sıradakiler), kalanı bağlamdan.
