@@ -305,7 +305,7 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     assert_eq!(items.len(), subs.len(), "her girişin alt menü yuvası var");
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
-        &labels[8..],
+        &labels[10..],
         [
             "Puan ver",
             "Notu düzenle",
@@ -316,12 +316,12 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     );
     let groups: Vec<i32> = items.iter().map(|e| e.group).collect();
     assert!(groups.windows(2).all(|w| w[0] <= w[1]), "gruplar sıralı");
-    assert_eq!(&groups[8..], [3, 3, 3, 4, 4]);
+    assert_eq!(&groups[10..], [3, 3, 3, 4, 4]);
     // Yalnız Puan ver ve Etiketler alt menü açar; eylem numaraları ana menüyle çakışmaz.
-    assert!(items[8].submenu && !items[9].submenu && items[10].submenu);
-    assert_eq!(subs[8][0].action, RATE_BASE + 1);
-    assert_eq!(subs[10][0].action, TAG_NEW);
-    assert!(subs[9].is_empty());
+    assert!(items[10].submenu && !items[11].submenu && items[12].submenu);
+    assert_eq!(subs[10][0].action, RATE_BASE + 1);
+    assert_eq!(subs[12][0].action, TAG_NEW);
+    assert!(subs[11].is_empty());
     for (i, e) in items.iter().enumerate() {
         assert!(MenuAction::from_index(e.action).is_some(), "{i}");
         assert_eq!(e.submenu, !subs[i].is_empty(), "{i}");
@@ -334,7 +334,7 @@ fn context_menu_personal_group_sits_before_the_destructive_group_with_submenus()
     ));
     // Kişisel olgu yoksa menü eskisi gibidir.
     let (plain, plain_subs) = menu_entries_with(&track("a", "x"), false, true, 0, None);
-    assert_eq!(plain.len(), 10);
+    assert_eq!(plain.len(), 12);
     assert!(plain_subs.iter().all(Vec::is_empty));
 }
 
