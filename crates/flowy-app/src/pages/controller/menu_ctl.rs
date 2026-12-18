@@ -644,6 +644,14 @@ impl PagesCtl {
             CARD_PLAY | CARD_SHUFFLE => {
                 if let Some(source) = source {
                     let shuffle = action == CARD_SHUFFLE;
+                    // Kenar çubuğunun yakın tarihli sırası için: oynatma bu kartın albümünden
+                    // ya da listesinden başlıyor.
+                    let meta = PinMeta {
+                        title: card.title.to_string(),
+                        subtitle: card.subtitle.to_string(),
+                        art_url: card.art_url.to_string(),
+                    };
+                    self.record_played(&source, Some(&meta));
                     self.resolve_card(card, Add::Play { shuffle, source });
                 }
             }

@@ -359,6 +359,8 @@ pub struct PagesCtl {
     /// Hazır ayar uygulanırken ayar yazıları burada toplanır, tek işlemde yazılır.
     batch: std::cell::RefCell<Option<Vec<(&'static str, serde_json::Value)>>>,
     detail_pin: Option<(PinKind, String, PinMeta)>,
+    /// Açık detay sayfasının adı ve kapağı: "çalınan kaynak" kaydı (kenar çubuğu) için.
+    detail_meta: Option<PinMeta>,
     local_view: Option<LocalPlaylistView>,
     playlist_selection: Selection,
     /// Detay sayfası ağ istemcisi hazır olmadan açıldı; `set_meta` gelince yüklenir.
@@ -819,6 +821,7 @@ impl PagesCtl {
             now_state: PlaybackState::Stopped,
             batch: std::cell::RefCell::new(None),
             detail_pin: None,
+            detail_meta: None,
             local_view: None,
             playlist_selection: Selection::default(),
             detail_waiting: false,
@@ -2805,6 +2808,7 @@ impl PagesCtl {
         d.set_can_pin(false);
         d.set_pinned(false);
         self.detail_pin = None;
+        self.detail_meta = None;
         self.detail_art_url.clear();
         let key = (page, id.to_string());
         let seq = self.route_gen;
@@ -3087,27 +3091,23 @@ impl PagesCtl {
             // Beğenilenler kenar çubuğunda hep ilk satırdır: sabitlenmez.
             _ => None,
         };
-        self.detail_pin = pin_kind.map(|(k, key)| {
-            (
-                k,
-                key,
-                PinMeta {
-                    title: vm.title.clone(),
-                    subtitle: if vm.subtitle.is_empty() {
-                        vm.eyebrow.clone()
-                    } else {
-                        vm.subtitle.clone()
-                    },
-                    art_url: vm
-                        .tracks
-                        .first()
-                        .and_then(|t| t.best_thumbnail(super::CARD_ART_PX))
-                        .map(|t| t.url.clone())
-                        .filter(|_| page != Page::Artist)
-                        .unwrap_or_default(),
-                },
-            )
-        });
+        let meta = PinMeta {
+            title: vm.title.clone(),
+            subtitle: if vm.subtitle.is_empty() {
+                vm.eyebrow.clone()
+            } else {
+                vm.subtitle.clone()
+            },
+            art_url: vm
+                .tracks
+                .first()
+                .and_then(|t| t.best_thumbnail(super::CARD_ART_PX))
+                .map(|t| t.url.clone())
+                .filter(|_| page != Page::Artist)
+                .unwrap_or_default(),
+        };
+        self.detail_pin = pin_kind.map(|(k, key)| (k, key, meta.clone()));
+        self.detail_meta = Some(meta);
         if let Some((k, key, _)) = &self.detail_pin {
             let (k, key, seq) = (*k, key.clone(), self.route_gen);
             self.store(move |st| {
@@ -3375,9 +3375,55 @@ impl PagesCtl {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
+        if list == "detail" {
+            let meta = self.detail_meta.clone();
+            self.record_played(&source, meta.as_ref());
+        }
         for cmd in play_context_commands(tracks, index, source, shuffle) {
             self.send(cmd);
         }
+    }
+
+    /// Oynatma bir albümden, çalma listesinden ya da sanatçıdan başladı: kenar çubuğunun yakın
+    /// tarihli sırası için kaydedilir (Beğenilenler, geçmiş, arama, radyo ve tek şarkı değil;
+    /// gizli oturumda da değil). Satırın yeri değişecekse (yeni ya da zaten en üstte değil)
+    /// kenar çubuğu yenilenir.
+    pub(super) fn record_played(&mut self, source: &QueueSource, meta: Option<&PinMeta>) {
+        let (kind, key) = match source {
+            QueueSource::Album(id) => ("album", id.clone()),
+            QueueSource::Artist(id) => ("artist", id.clone()),
+            QueueSource::Playlist(id) => match PlaylistRoute::parse(id) {
+                Some(PlaylistRoute::Local(n)) => ("local", n.to_string()),
+                Some(PlaylistRoute::Remote(id)) => ("playlist", id),
+                _ => return,
+            },
+            _ => return,
+        };
+        let Some(ui) = self.ui() else { return };
+        if key.is_empty() || ui.global::<SettingsState>().get_private_session() {
+            return;
+        }
+        let app = ui.global::<AppState>();
+        let rows: Vec<(String, String)> = app
+            .get_library()
+            .iter()
+            .map(|r| (r.kind.to_string(), r.menu_id.to_string()))
+            .collect();
+        let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
+        let refresh = played_changes_sidebar(&rows, pinned, kind, &key);
+        let (title, subtitle, art) = meta
+            .map(|m| (m.title.clone(), m.subtitle.clone(), m.art_url.clone()))
+            .unwrap_or_default();
+        let (kind, subtitle) = (kind.to_string(), played_subtitle(kind, &subtitle));
+        self.store(move |st| {
+            if let Err(e) = st.touch_played_source(&kind, &key, &title, &subtitle, &art) {
+                warn(format!("çalınan kaynak yazılamadı: {e:#}"));
+                return;
+            }
+            if refresh {
+                post_pages(|p| p.reload_library_and_sidebar());
+            }
+        });
     }
 
     fn toggle_pin(&mut self) {
@@ -6223,6 +6269,36 @@ mod home_refetch_tests {
     }
 }
 
+/// Albümde alt başlık "Tür · Yıl · Sanatçı" ya da "Sanatçı" gelir: kenar çubuğu yalnız sanatçıyı
+/// ister (son parça). Öteki türlerde alt başlık saklanmaz.
+fn played_subtitle(kind: &str, subtitle: &str) -> String {
+    if kind != "album" {
+        return String::new();
+    }
+    subtitle
+        .rsplit(" · ")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// Bu çalma kenar çubuğunu değiştirir mi? Satır sabitlenmişse (üstte ayrı blok) ya da karışık
+/// listenin zaten ilk satırıysa hayır. Başka yerdeyse evet; listede yoksa yalnız albüm ve uzak
+/// liste için evet (yeni satır olur; takip edilmeyen sanatçı ve silinmiş liste satır olmaz).
+fn played_changes_sidebar(rows: &[(String, String)], pinned: usize, kind: &str, key: &str) -> bool {
+    // Kenar çubuğu satır türü: yerel liste "playlist", uzak liste "rplaylist".
+    let row_kind = match kind {
+        "local" => "playlist",
+        "playlist" => "rplaylist",
+        other => other,
+    };
+    match rows.iter().position(|(k, id)| k == row_kind && id == key) {
+        Some(i) => i > pinned,
+        None => matches!(kind, "album" | "playlist"),
+    }
+}
+
 /// Komutlar: yalnız "Karıştır" düğmesi karıştırmayı açar (`Some(true)`); satır ve "Çal" (`None`)
 /// kullanıcının seçtiği karıştırma kipine dokunmaz, yalnızca bağlamı başlatır.
 fn play_context_commands(
@@ -6273,5 +6349,51 @@ mod play_context_tests {
         let cmds = play_context_commands(vec![track("a")], 0, QueueSource::Liked, Some(true));
         assert!(matches!(cmds[0], AppCommand::SetShuffle(true)));
         assert!(matches!(cmds[1], AppCommand::PlayContext { .. }));
+    }
+}
+
+#[cfg(test)]
+mod played_source_tests {
+    use super::*;
+
+    fn rows(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|(k, id)| (k.to_string(), id.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn album_subtitle_keeps_only_the_artist() {
+        assert_eq!(
+            played_subtitle("album", "Single · 2026 · Sanatçı"),
+            "Sanatçı"
+        );
+        assert_eq!(played_subtitle("album", "Sanatçı"), "Sanatçı");
+        assert_eq!(played_subtitle("playlist", "Ali · 12 şarkı"), "");
+        assert_eq!(played_subtitle("local", "x"), "");
+    }
+
+    #[test]
+    fn sidebar_refreshes_only_when_the_row_would_move() {
+        // 0 Beğenilenler, 1 sabitlenmiş albüm | karışık: 2 liste, 3 sanatçı, 4 uzak liste.
+        let model = rows(&[
+            ("liked", ""),
+            ("album", "pinned"),
+            ("playlist", "7"),
+            ("artist", "UC1"),
+            ("rplaylist", "PL1"),
+        ]);
+        // Zaten ilk karışık satır ya da sabitlenmiş: yenileme yok.
+        assert!(!played_changes_sidebar(&model, 2, "local", "7"));
+        assert!(!played_changes_sidebar(&model, 2, "album", "pinned"));
+        // Başka yerdeki satır öne geçer.
+        assert!(played_changes_sidebar(&model, 2, "artist", "UC1"));
+        assert!(played_changes_sidebar(&model, 2, "playlist", "PL1"));
+        // Yeni albüm / uzak liste satır olur; takip edilmeyen sanatçı ve silinmiş liste olmaz.
+        assert!(played_changes_sidebar(&model, 2, "album", "yeni"));
+        assert!(played_changes_sidebar(&model, 2, "playlist", "PL2"));
+        assert!(!played_changes_sidebar(&model, 2, "artist", "UC9"));
+        assert!(!played_changes_sidebar(&model, 2, "local", "99"));
     }
 }

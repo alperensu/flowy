@@ -159,11 +159,14 @@ fn drag_states_render_cleanly() {
             title: (*n).into(),
             subtitle: "12 şarkı".into(),
             menu_id: (i + 1).to_string().into(),
-            section: 2,
+            // İlk üçü sabitlenmiş (sürüklenerek sıralanır), kalanı karışık listede.
+            pinned: i < 3,
+            section: if i < 3 { 0 } else { 1 },
             ..Default::default()
         })
         .collect();
-    // Birleşik kitaplık modeli: sabitlenmiş beğenilenler üstte, sonra sıralanan listeler.
+    // Birleşik kitaplık modeli: Beğenilenler yerinde, sonra sıralanan sabitlenenler, sonra
+    // oynatma sırasıyla karışık liste.
     let mut library = vec![SidebarItem {
         kind: "liked".into(),
         id: "liked".into(),
@@ -174,7 +177,8 @@ fn drag_states_render_cleanly() {
     }];
     library.extend(lists);
     app.set_library(model(library));
-    app.set_library_pinned(1);
+    app.set_library_pinned(4);
+    app.set_library_fixed(1);
     let s = ui.global::<SearchState>();
     s.set_text("gece".into());
     s.set_result_query("gece".into());
@@ -212,16 +216,16 @@ fn drag_states_render_cleanly() {
         render(&window, w, h, &format!("surukle-calar-cubugu-{w}"));
         stop(&ui);
 
-        // 2) Kenar çubuğu sırası: "Yol" ikinci ile üçüncü arasına.
+        // 2) Sabitlenenlerin sırası: "Gece" (sabitlenenlerde 0.) Yol ile Sabah arasına.
         settle(&window, w, h);
         let side = find(&ui, "LibraryRow");
-        drag(&ui, "sidebar", "sidebar", 1, "Yol", "12 şarkı", 1);
-        let r = side[4]; // Spor (beğenilenler + 5 liste: Gece Yol Sabah Spor)
+        drag(&ui, "sidebar", "sidebar", 0, "Gece", "12 şarkı", 1);
+        let r = side[3]; // Sabah (beğenilenler, Gece, Yol, Sabah)
         point(&ui, r.0 + 60.0, r.1 + 4.0);
         settle(&window, w, h);
         assert_eq!(d.get_target().as_str(), "gap");
         assert_eq!(d.get_target_id().as_str(), "sidebar");
-        assert_eq!(d.get_gap(), 3);
+        assert_eq!(d.get_gap(), 2);
         render(&window, w, h, &format!("surukle-kenar-sira-{w}"));
         stop(&ui);
     }

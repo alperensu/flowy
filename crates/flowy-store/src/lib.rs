@@ -28,7 +28,9 @@ pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };
 pub use images::ImageCache;
-pub use library::{Folder, LibrarySort, LocalPlaylist, PinKind, PlaylistEntry};
+pub use library::{
+    Folder, LibrarySort, LocalPlaylist, MAX_PLAYED_SOURCES, PinKind, PlayedSource, PlaylistEntry,
+};
 pub use listening::{
     COUNTED_LISTEN_MS, COUNTER_ASKED_KEY, COUNTER_ENABLED_KEY, EndedReason, ImportStats,
     ListenArtist, ListenEvent, MIN_LISTEN_MS, RETENTION_MS, STATS_ENABLED_KEY, UNKNOWN_OFFSET,

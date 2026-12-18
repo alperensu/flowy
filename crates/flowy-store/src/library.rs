@@ -79,6 +79,20 @@ impl PinKind {
 }
 
 pub const MAX_PINS: i64 = 4;
+/// Rows kept in `played_sources` (the oldest are pruned).
+pub const MAX_PLAYED_SOURCES: i64 = 200;
+
+/// A source (album, playlist, artist) the user started playback from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayedSource {
+    /// "local" (local playlist, `key` its number), "playlist" (remote), "album" or "artist".
+    pub kind: String,
+    pub key: String,
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: String,
+    pub played_at: i64,
+}
 
 pub(crate) fn track_from_json(json: String) -> rusqlite::Result<Track> {
     serde_json::from_str(&json).map_err(|e| {
@@ -564,9 +578,12 @@ impl Store {
         Ok(())
     }
 
+    /// Pins in the order the user dragged them into; pins without a saved place (pinned
+    /// since) come after, oldest first.
     pub fn pinned(&self) -> anyhow::Result<Vec<(PinKind, String)>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT kind, key FROM pins ORDER BY seq")?;
+        let mut stmt =
+            conn.prepare("SELECT kind, key FROM pins ORDER BY pin_order IS NULL, pin_order, seq")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut out = Vec::new();
         for row in rows {
@@ -576,6 +593,102 @@ impl Store {
             }
         }
         Ok(out)
+    }
+}
+
+impl Store {
+    /// Saves the pin order: `order` top to bottom. Pins missing from `order` lose their saved
+    /// place (they follow the others in `seq` order); unknown entries are ignored.
+    pub fn set_pin_order(&self, order: &[(PinKind, String)]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("UPDATE pins SET pin_order = NULL", [])?;
+        {
+            let mut stmt =
+                tx.prepare("UPDATE pins SET pin_order = ?1 WHERE kind = ?2 AND key = ?3")?;
+            for (k, (kind, key)) in order.iter().enumerate() {
+                stmt.execute(params![i64::try_from(k)?, kind.as_str(), key])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // --- Played sources ---
+
+    /// Records that playback started from a source ("local" playlist, remote "playlist",
+    /// "album" or "artist"; `key` is its route id). The play time is strictly later than every
+    /// earlier one, so two plays within one clock tick keep their order. Empty `title`,
+    /// `subtitle` or `art_url` keep what is stored. The table keeps the newest
+    /// [`MAX_PLAYED_SOURCES`] rows.
+    pub fn touch_played_source(
+        &self,
+        kind: &str,
+        key: &str,
+        title: &str,
+        subtitle: &str,
+        art_url: &str,
+    ) -> anyhow::Result<()> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let newest: Option<i64> =
+            tx.query_row("SELECT MAX(played_at) FROM played_sources", [], |r| {
+                r.get(0)
+            })?;
+        let holds_newest = tx
+            .query_row(
+                "SELECT played_at FROM played_sources WHERE kind = ?1 AND key = ?2",
+                params![kind, key],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some_and(|at| Some(at) == newest);
+        let at = match newest {
+            // Already the latest: it stays on top without moving the clock forward.
+            Some(n) if holds_newest => n.max(now),
+            Some(n) => now.max(n + 1),
+            None => now,
+        };
+        tx.execute(
+            "INSERT INTO played_sources (kind, key, title, subtitle, art_url, played_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(kind, key) DO UPDATE SET
+                 title = COALESCE(NULLIF(excluded.title, ''), title),
+                 subtitle = COALESCE(NULLIF(excluded.subtitle, ''), subtitle),
+                 art_url = COALESCE(NULLIF(excluded.art_url, ''), art_url),
+                 played_at = excluded.played_at",
+            params![kind, key, title, subtitle, art_url, at],
+        )?;
+        tx.execute(
+            "DELETE FROM played_sources WHERE (kind, key) NOT IN
+                 (SELECT kind, key FROM played_sources
+                  ORDER BY played_at DESC, kind, key LIMIT ?1)",
+            params![MAX_PLAYED_SOURCES],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Played sources, most recent first.
+    pub fn played_sources(&self) -> anyhow::Result<Vec<PlayedSource>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT kind, key, COALESCE(title, ''), COALESCE(subtitle, ''),
+                    COALESCE(art_url, ''), played_at
+             FROM played_sources ORDER BY played_at DESC, kind, key",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlayedSource {
+                kind: r.get(0)?,
+                key: r.get(1)?,
+                title: r.get(2)?,
+                subtitle: r.get(3)?,
+                art_url: r.get(4)?,
+                played_at: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
