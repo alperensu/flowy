@@ -129,6 +129,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// How often each track was played (`provider:id` to count), in any context. Counts the
+    /// retained `plays` rows only (see `MAX_PLAYS`).
+    pub fn play_counts(&self) -> anyhow::Result<std::collections::HashMap<String, u32>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT provider, id, COUNT(*) FROM plays GROUP BY provider, id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                format!("{}:{}", r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                r.get::<_, i64>(2)?.clamp(0, i64::from(u32::MAX)) as u32,
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn add_search(&self, q: &str) -> anyhow::Result<()> {
         let q = q.trim();
         if q.is_empty() {

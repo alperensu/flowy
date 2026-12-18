@@ -1792,7 +1792,9 @@ impl Controller {
             return;
         }
         let (context, current) = self.queue.smart_context();
-        let seeds: Vec<_> = pick_seeds(&context, current, self.rec_round, SEEDS_PER_BATCH)
+        // The playlist's own play counts steer the seeds; no other taste data does.
+        let plays = self.store.play_counts().unwrap_or_default();
+        let seeds: Vec<_> = pick_seeds(&context, current, self.rec_round, SEEDS_PER_BATCH, &plays)
             .into_iter()
             .map(|track| track.id.clone())
             .collect();
@@ -1875,6 +1877,7 @@ impl Controller {
             ],
             &hidden,
             room,
+            &self.store.play_counts().unwrap_or_default(),
         );
         self.rec_pool.extend(fresh);
         let placed = self.place_pooled();

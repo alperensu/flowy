@@ -397,8 +397,14 @@ impl MetadataProvider for YtMusic {
         if seed_track_id.trim().is_empty() {
             return Err(empty_id("şarkı"));
         }
+        // Anonymous on purpose: with a signed-in account YouTube personalizes the radio by the
+        // account's general taste; smart shuffle must follow the playlist instead.
         let r = self
-            .run(self.query().music_radio_track(seed_track_id))
+            .run(
+                self.query()
+                    .unauthenticated()
+                    .music_radio_track(seed_track_id),
+            )
             .await?;
         Ok(r.items.iter().map(map_track).collect())
     }
