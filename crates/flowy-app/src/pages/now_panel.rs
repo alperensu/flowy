@@ -73,15 +73,25 @@ pub fn about_line(subscribers: Option<u64>, albums: usize) -> String {
     parts.join(" · ")
 }
 
+const MAX_BARS: usize = 100;
+
 /// Tepe vektörünü Slint `Path` komutlarına çevirir: 400x100 görünüm kutusunda, orta çizgi
 /// etrafında simetrik ince çubuklar. Boş girdide boş metin (çizilmez). En küçük çubuk
 /// görünür kalır (sessiz bölümler de çizgi olarak okunur).
 pub fn peaks_path(peaks: &[u8]) -> String {
     use std::fmt::Write as _;
-    let n = peaks.len();
-    if n == 0 {
+    if peaks.is_empty() {
         return String::new();
     }
+    // En çok `MAX_BARS` çubuk: 400 tepe ~390 px'e sıkışınca çubuklar birbirine karışıp bulanıyordu.
+    // Gruplar en yüksek tepeyle birleşir (zirveler korunur).
+    let per = peaks.len().div_ceil(MAX_BARS);
+    let grouped: Vec<u8> = peaks
+        .chunks(per)
+        .map(|c| c.iter().copied().max().unwrap_or(0))
+        .collect();
+    let peaks = &grouped[..];
+    let n = peaks.len();
     let width = 400.0 / n as f32;
     let bar = (width * 0.62).max(0.4);
     let mut out = String::with_capacity(n * 40);
@@ -218,7 +228,26 @@ mod tests {
             .collect();
         assert!(nums.iter().all(|n| (0.0..=400.0).contains(n)), "{nums:?}");
         let full = peaks_path(&vec![200; 400]);
-        assert_eq!(full.matches('M').count(), 400);
+        assert_eq!(full.matches('M').count(), MAX_BARS);
         assert!(full.len() < 40_000);
+        // Sınırlar: tüm koordinatlar 400x100 kutuda, ilk çubuk sola, son çubuk sağa yakın.
+        let mut xs = Vec::new();
+        let mut it = full.split_whitespace();
+        while let Some(tok) = it.next() {
+            if tok == "Z" {
+                continue;
+            }
+            let x: f32 = tok[1..].parse().unwrap();
+            let y: f32 = it.next().unwrap().parse().unwrap();
+            assert!(
+                (0.0..=400.0).contains(&x) && (0.0..=100.0).contains(&y),
+                "{x} {y}"
+            );
+            xs.push(x);
+        }
+        let (min, max) = xs
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        assert!(min < 1.0 && max > 399.0, "{min} {max}");
     }
 }

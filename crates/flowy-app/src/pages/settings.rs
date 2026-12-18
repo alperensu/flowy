@@ -211,7 +211,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         show_smart_playlists: st.get(keys::SHOW_SMART_PLAYLISTS).unwrap_or(false),
         spotify_listeners: st.get(keys::SPOTIFY_LISTENERS).unwrap_or(true),
         track_ratings: st.get(keys::TRACK_RATINGS).unwrap_or(false),
-        waveform: st.get(keys::WAVEFORM).unwrap_or(true),
+        waveform: st.get(keys::WAVEFORM).unwrap_or(false),
         now_panel_open: st.get(keys::NOW_PANEL_OPEN).unwrap_or(false),
         now_panel_width: clamp_panel_width(st.get::<u32>(keys::NOW_PANEL_WIDTH).unwrap_or(360)),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
@@ -443,15 +443,15 @@ mod tests {
     fn waveform_and_panel_prefs_default_and_round_trip() {
         let st = Store::open_in_memory().unwrap();
         let p = load_ui_prefs(&st);
-        // Dalga biçimi varsayılan açık, panel kapalı ve 360 px.
-        assert!(p.waveform);
+        // Dalga biçimi varsayılan kapalı, panel kapalı ve 360 px.
+        assert!(!p.waveform);
         assert!(!p.now_panel_open);
         assert_eq!(p.now_panel_width, 360);
-        st.set(keys::WAVEFORM, &false).unwrap();
+        st.set(keys::WAVEFORM, &true).unwrap();
         st.set(keys::NOW_PANEL_OPEN, &true).unwrap();
         st.set(keys::NOW_PANEL_WIDTH, &420u32).unwrap();
         let p = load_ui_prefs(&st);
-        assert!(!p.waveform && p.now_panel_open);
+        assert!(p.waveform && p.now_panel_open);
         assert_eq!(p.now_panel_width, 420);
         // Sınır dışı genişlik kırpılır.
         st.set(keys::NOW_PANEL_WIDTH, &9999u32).unwrap();
@@ -461,7 +461,7 @@ mod tests {
         // Sıfırlama üçünü de varsayılana döndürür.
         st.remove_settings(keys::RESETTABLE).unwrap();
         let p = load_ui_prefs(&st);
-        assert!(p.waveform && !p.now_panel_open && p.now_panel_width == 360);
+        assert!(!p.waveform && !p.now_panel_open && p.now_panel_width == 360);
     }
 
     #[test]
