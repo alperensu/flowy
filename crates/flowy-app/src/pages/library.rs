@@ -150,15 +150,51 @@ pub fn local_card(p: &LocalPlaylist, pinned: bool, cover: &str) -> CardItem {
     c
 }
 
-fn folder_card(f: &Folder, n: usize) -> CardItem {
+fn folder_card(f: &Folder, lists: usize, subfolders: usize) -> CardItem {
+    let sub = if subfolders == 0 {
+        tn("Klasör · {n} liste", lists)
+    } else {
+        format!(
+            "{} · {}",
+            tn("Klasör · {n} liste", lists),
+            tn("{n} alt klasör", subfolders)
+        )
+    };
     card(
         "folder",
         f.id.to_string(),
         f.name.clone(),
-        tn("Klasör · {n} liste", n),
+        sub,
         false,
         String::new(),
     )
+}
+
+/// Klasörün başlıktaki yolu: "Üst › Alt".
+pub fn folder_title(folders: &[Folder], id: i64) -> Option<String> {
+    let path = flowy_store::folder_path(folders, id);
+    (!path.is_empty()).then(|| path.join(" › "))
+}
+
+/// Klasör kartları: `parent` içindeki doğrudan alt klasörler (`None`: en üst düzey).
+fn folder_cards(inp: &LibraryInput, parent: Option<i64>) -> Vec<CardItem> {
+    inp.folders
+        .iter()
+        .filter(|f| f.parent == parent)
+        .map(|f| {
+            folder_card(
+                f,
+                inp.playlists
+                    .iter()
+                    .filter(|p| p.folder == Some(f.id))
+                    .count(),
+                inp.folders
+                    .iter()
+                    .filter(|c| c.parent == Some(f.id))
+                    .count(),
+            )
+        })
+        .collect()
 }
 
 const TR_ALPHABET: &str = "abcçdefgğhıijklmnoöprsştuüvyz";
@@ -247,35 +283,27 @@ fn sort_cards(v: &mut [CardItem], sort: LibrarySort) {
 /// Kütüphane ızgarası.
 pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     if let Some(fid) = inp.folder {
-        return inp
-            .playlists
-            .iter()
-            .filter(|p| p.folder == Some(fid))
-            .map(|p| {
-                local_card(
-                    p,
-                    is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()),
-                    inp.covers.get(&p.id).map_or("", String::as_str),
-                )
-            })
-            .collect();
+        // Önce alt klasörler, sonra klasörün kendi listeleri.
+        let mut v = folder_cards(inp, Some(fid));
+        sort_cards(&mut v, inp.sort);
+        v.extend(
+            inp.playlists
+                .iter()
+                .filter(|p| p.folder == Some(fid))
+                .map(|p| {
+                    local_card(
+                        p,
+                        is_pinned(inp.pins, PinKind::Playlist, &p.id.to_string()),
+                        inp.covers.get(&p.id).map_or("", String::as_str),
+                    )
+                }),
+        );
+        return v;
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
         v.extend(smart_playlist_cards(inp.smart));
-        let mut folders: Vec<CardItem> = inp
-            .folders
-            .iter()
-            .map(|f| {
-                folder_card(
-                    f,
-                    inp.playlists
-                        .iter()
-                        .filter(|p| p.folder == Some(f.id))
-                        .count(),
-                )
-            })
-            .collect();
+        let mut folders = folder_cards(inp, None);
         sort_cards(&mut folders, inp.sort);
         v.extend(folders);
         // Listeler Store'da sıralanmış gelir; klasördekiler klasörün içinde.

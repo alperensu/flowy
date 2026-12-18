@@ -61,6 +61,8 @@ const CARD_SET_OP: i32 = 125;
 const CARD_FROM_HISTORY: i32 = 126;
 /// Yerel liste: "Bu liste zevkimi etkilemesin" aç / kapat.
 const CARD_TASTE_OFF: i32 = 127;
+/// Klasör kartı: içinde alt klasör oluştur.
+const CARD_SUBFOLDER: i32 = 128;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -114,6 +116,9 @@ pub(super) struct CardFacts {
     pub lists: Vec<(i64, String)>,
     pub folders: Vec<(i64, String)>,
     pub in_folder: bool,
+    /// Klasör kartı: klasörün düzeyi (en üst düzey 1); alt klasör için en çok
+    /// `flowy_store::MAX_FOLDER_DEPTH`.
+    pub folder_depth: usize,
     /// Yerel liste bir YouTube listesinden geldi: "Sil" yerine "Kitaplıktan kaldır".
     pub yt_linked: bool,
     /// Paylaşılabilir bağlantı (yoksa Paylaş gösterilmez).
@@ -355,6 +360,16 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
                 it(t("Paylaş"), CARD_SHARE, "share-2", 6).key("S"),
                 share_sub(f),
             );
+        }
+        "folder" => {
+            if f.folder_depth > 0 && f.folder_depth < flowy_store::MAX_FOLDER_DEPTH {
+                b.push(it(
+                    t("Alt klasör oluştur"),
+                    CARD_SUBFOLDER,
+                    "folder-plus",
+                    0,
+                ));
+            }
         }
         "liked" => {
             if !f.empty {
@@ -752,6 +767,19 @@ impl PagesCtl {
                     );
                 }
             }
+            CARD_SUBFOLDER => {
+                if let Ok(parent) = card.id.parse::<i64>() {
+                    self.open_dialog(
+                        DialogCtx::NewSubfolder(parent),
+                        t("Yeni alt klasör"),
+                        "",
+                        true,
+                        "",
+                        t("Oluştur"),
+                        false,
+                    );
+                }
+            }
             CARD_FOLDER_NONE => self.move_to_folder(local_id, None),
             a if (CARD_FOLDER_BASE..CARD_FOLDER_BASE + SUB_MAX as i32).contains(&a) => {
                 if let Some((fid, _)) = subs.folders.get((a - CARD_FOLDER_BASE) as usize) {
@@ -1094,11 +1122,17 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
                 f.empty = tracks.is_empty();
                 keys = Some(tracks.iter().map(track_key).collect());
                 f.lists = lists(Some(n));
-                f.folders = st
-                    .folders()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|fo| (fo.id, fo.name))
+                // İç içe klasörler yolla gösterilir ("Üst › Alt"): taşıma listesinde ayırt edilir.
+                let all = st.folders().unwrap_or_default();
+                f.folders = all
+                    .iter()
+                    .map(|fo| {
+                        (
+                            fo.id,
+                            crate::pages::library::folder_title(&all, fo.id)
+                                .unwrap_or_else(|| fo.name.clone()),
+                        )
+                    })
                     .collect();
                 f.in_folder = st
                     .playlists()
@@ -1109,6 +1143,11 @@ fn read_facts(st: &flowy_store::Store, kind: &str, id: &str, name: &str, hint: b
                     f.link = share::playlist_url(&yt);
                     f.yt_linked = true;
                 }
+            }
+        }
+        "folder" => {
+            if let Ok(n) = id.parse::<i64>() {
+                f.folder_depth = flowy_store::folder_depth(&st.folders().unwrap_or_default(), n);
             }
         }
         "liked" => {

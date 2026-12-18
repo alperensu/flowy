@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 crossbeam-channel.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-chords = { path = "../flowy-chords" }
@@ -12,6 +13,7 @@ flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-sponsorblock = { path = "../flowy-sponsorblock" }
 flowy-store = { path = "../flowy-store" }
 rand.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
@@ -19,8 +21,6 @@ rusqlite.workspace = true
 tempfile.workspace = true
 tiny_http.workspace = true
 anyhow.workspace = true
-async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 crossbeam-channel.workspace = true
 rand.workspace = true
-serde_json.workspace = true

@@ -20,6 +20,7 @@ pub mod search;
 pub mod settings;
 pub mod share;
 pub mod sidebar_artists;
+pub mod track_details;
 
 use std::collections::HashSet;
 
@@ -657,10 +658,14 @@ pub enum MenuAction {
     Note,
     /// Alt menü: etiketler (eylemler `personal::TAG_NEW`, `TAG_BASE`..).
     Tags,
+    /// "Şarkı ayrıntıları": sağlayıcı, kimlik, akış ve önbellek bilgisi.
+    Details,
+    /// "Başka kayıt seç": aynı şarkının başka bir yüklemesini seç (hatırlanır).
+    OtherRecording,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 14] = [
+    pub const ALL: [MenuAction; 16] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -675,6 +680,8 @@ impl MenuAction {
         MenuAction::Rate,
         MenuAction::Note,
         MenuAction::Tags,
+        MenuAction::Details,
+        MenuAction::OtherRecording,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -690,6 +697,8 @@ impl MenuAction {
 
 /// Menü eyleminin sonucu.
 #[derive(Debug, Clone)]
+// Komut tek seferlik üretilir ve hemen gönderilir; kutulamak 7 çağrı yerini gereksiz büyütür.
+#[allow(clippy::large_enum_variant)]
 pub enum MenuEffect {
     Command(AppCommand),
     Navigate(Page, String),
@@ -700,6 +709,8 @@ pub enum MenuEffect {
     BlockTrack,
     /// Not ekle / düzenle iletişim kutusunu aç.
     EditNote,
+    Details,
+    OtherRecording,
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -811,6 +822,20 @@ pub fn menu_entries_with(
             "disc-album",
             2,
         ),
+        entry(
+            MenuAction::Details,
+            crate::i18n::t("Şarkı ayrıntıları"),
+            true,
+            "audio-lines",
+            2,
+        ),
+        entry(
+            MenuAction::OtherRecording,
+            crate::i18n::t("Başka kayıt seç"),
+            true,
+            "disc-3",
+            2,
+        ),
     ];
     if in_local_playlist {
         v.push(entry(
@@ -865,6 +890,8 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         // Alt menü girişi kendi başına bir şey yapmaz; seçimler `personal::*_BASE` eylemleridir.
         MenuAction::Rate | MenuAction::Tags => return None,
         MenuAction::Note => MenuEffect::EditNote,
+        MenuAction::Details => MenuEffect::Details,
+        MenuAction::OtherRecording => MenuEffect::OtherRecording,
     })
 }
 

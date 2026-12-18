@@ -22,6 +22,7 @@ pub mod motion;
 pub mod pages;
 pub mod prefs;
 pub mod pulse;
+pub mod queue_tools;
 pub mod reports;
 pub mod restart;
 mod selection;

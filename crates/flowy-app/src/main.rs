@@ -709,6 +709,8 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
             with_shell(|sh| sh.select_queue_row(i, ctrl, shift));
         }
     });
+    s.on_queue_filter(|text| with_shell(|sh| sh.set_queue_filter(&text)));
+    s.on_queue_save_list(|| with_shell(|sh| sh.queue_save_list()));
     s.on_queue_select_all(|| with_shell(|sh| sh.select_all_queue()));
     s.on_queue_clear_selection(|| with_shell(|sh| sh.clear_queue_selection()));
     s.on_queue_delete_selection(|i| {

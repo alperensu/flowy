@@ -1858,6 +1858,7 @@ impl ImportCtl {
             return;
         }
         let (id, known) = (c.id, c.known.clone());
+        let matches = import_match_rows(&pairs);
         if !self.flow.begin_create() {
             return;
         }
@@ -1875,6 +1876,7 @@ impl ImportCtl {
                 match done {
                     Ok(()) => {
                         guard.disarm();
+                        let _ = st.record_import_matches(&matches);
                         post_ctl(move |c| {
                             c.end_preview();
                             c.flow.finish_append(plan);
@@ -2487,6 +2489,7 @@ impl ImportCtl {
         }
         let known = Known::from_pairs(&pairs);
         let offer = self.flow.review.as_ref().is_some_and(Review::cap_warning);
+        let matches = import_match_rows(&pairs);
         let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
         if !self.flow.begin_create() {
             return;
@@ -2510,6 +2513,8 @@ impl ImportCtl {
                 match res {
                     Ok(id) => {
                         guard.disarm();
+                        // Eşleşme bilgisi yalnız "Şarkı ayrıntıları" içindir; yazılamazsa atlanır.
+                        let _ = st.record_import_matches(&matches);
                         let made = CreatedList::new(id, name.clone(), n, known, offer);
                         post_ctl(move |c| c.created(made));
                         post_pages(move |p| p.open_created_playlist(id, &name, n));
@@ -2688,6 +2693,29 @@ fn update_pick(m: &ModelRc<ImportRow>, item: usize, pick: &Pick) {
             return;
         }
     }
+}
+
+/// İçe aktarılan şarkıların eşleşme bilgisi ("Şarkı ayrıntıları"nda gösterilir): kaynak satır,
+/// eşleşme puanı ve süre farkı.
+fn import_match_rows(
+    pairs: &[(flowy_import::SourceTrack, Track)],
+) -> Vec<(String, String, flowy_store::ImportMatch)> {
+    pairs
+        .iter()
+        .map(|(src, t)| {
+            let sc = flowy_import::matching::score(src, t);
+            (
+                t.provider.clone(),
+                t.id.clone(),
+                flowy_store::ImportMatch {
+                    source_title: src.title.chars().take(200).collect(),
+                    source_artists: src.artists.join(", ").chars().take(200).collect(),
+                    score: sc.total.clamp(0.0, 1.0),
+                    duration_gap_ms: sc.duration_gap_ms,
+                },
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]

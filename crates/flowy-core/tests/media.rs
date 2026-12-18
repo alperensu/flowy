@@ -1345,3 +1345,132 @@ fn chords_start_by_themselves_when_the_cache_file_completes() {
         }
     }
 }
+
+struct CountingLyrics(Arc<Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl LyricsProvider for CountingLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    async fn lyrics(&self, track: &Track) -> ProviderResult<Option<Lyrics>> {
+        self.0.lock().unwrap().push(track.id.clone());
+        Ok(Some(Lyrics::Plain(format!("söz {}", track.id))))
+    }
+}
+
+#[test]
+fn lyrics_are_cached_on_disk_and_used_before_the_network() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let r = rig_with_lyrics(Arc::new(CountingLyrics(calls.clone())));
+    r.play(&["a"]);
+    r.wait_event(
+        "first lyrics",
+        |e| matches!(e, CoreEvent::Lyrics(Some(Lyrics::Plain(p))) if p == "söz a"),
+    );
+    assert_eq!(*calls.lock().unwrap(), ["a"]);
+    // The result reached the disk cache.
+    assert_eq!(
+        flowy_core::lyrics_cache::load(&r.store, &track("a")),
+        Some(Some(Lyrics::Plain("söz a".into())))
+    );
+    // Playing it again is answered from the cache: the provider is not asked twice.
+    r.handle.send(AppCommand::PlayTrack(track("b")));
+    r.wait_event(
+        "second track lyrics",
+        |e| matches!(e, CoreEvent::Lyrics(Some(Lyrics::Plain(p))) if p == "söz b"),
+    );
+    r.handle.send(AppCommand::PlayTrack(track("a")));
+    r.wait_event(
+        "cached lyrics",
+        |e| matches!(e, CoreEvent::Lyrics(Some(Lyrics::Plain(p))) if p == "söz a"),
+    );
+    assert_eq!(*calls.lock().unwrap(), ["a", "b"]);
+}
+
+/// Reports "no lyrics" but says it could not ask every source.
+struct InconclusiveLyrics;
+
+#[async_trait::async_trait]
+impl LyricsProvider for InconclusiveLyrics {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    async fn lyrics(&self, _: &Track) -> ProviderResult<Option<Lyrics>> {
+        Ok(None)
+    }
+
+    async fn lyrics_checked(&self, _: &Track) -> ProviderResult<(Option<Lyrics>, bool)> {
+        Ok((None, false))
+    }
+}
+
+#[test]
+fn a_none_after_a_partly_failed_lookup_is_not_cached() {
+    let r = rig_with_lyrics(Arc::new(InconclusiveLyrics));
+    r.play(&["a"]);
+    r.wait_event("empty lyrics", |e| matches!(e, CoreEvent::Lyrics(None)));
+    assert_eq!(
+        flowy_core::lyrics_cache::load(&r.store, &track("a")),
+        None,
+        "inconclusive none must not be remembered for days"
+    );
+}
+
+#[test]
+fn offline_playback_uses_cached_lyrics() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let r = rig_with_lyrics(Arc::new(CountingLyrics(calls.clone())));
+    r.cache_track("z", &[3u8; 2000]);
+    r.cache_track("w", &[4u8; 2000]);
+    flowy_core::lyrics_cache::save(
+        &r.store,
+        &track("w"),
+        Some(&Lyrics::Plain("kayıtlı".into())),
+    );
+    for id in ["x", "y"] {
+        r.audio.fail(id, ErrorKind::Network);
+    }
+    r.play(&["x", "y", "z"]);
+    r.wait_event("offline state", |e| {
+        matches!(e, CoreEvent::OfflineChanged(true))
+    });
+    r.handle.send(AppCommand::PlayTrack(track("w")));
+    r.wait_event(
+        "offline cached lyrics",
+        |e| matches!(e, CoreEvent::Lyrics(Some(Lyrics::Plain(p))) if p == "kayıtlı"),
+    );
+    assert!(!calls.lock().unwrap().contains(&"w".to_string()));
+}
+
+#[test]
+fn track_details_report_cache_and_stream_facts_without_the_network() {
+    let r = rig();
+    r.cache_track("a", &[1u8; 2000]);
+    r.play(&["a"]);
+    r.wait_event("stream info", |e| matches!(e, CoreEvent::StreamInfo(_)));
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::TrackDetails {
+        track: track("a"),
+        reply: tx,
+    });
+    let d = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(d.key, "fake:a");
+    let stream = d.stream.expect("stream of this session");
+    assert!(stream.from_cache, "played from the complete cache file");
+    let cache = d.cache.expect("cache row");
+    assert!(cache.bytes >= 2000);
+    assert!(!cache.pinned);
+    assert_eq!(d.alternative, None);
+    assert_eq!(d.import, None);
+    // A track never loaded in this session has no stream facts.
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    r.handle.send(AppCommand::TrackDetails {
+        track: track("zzz"),
+        reply: tx,
+    });
+    let other = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(other.stream.is_none() && other.cache.is_none());
+}

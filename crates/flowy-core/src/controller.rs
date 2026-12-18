@@ -172,6 +172,7 @@ enum Internal {
     },
     Prefetched {
         generation: u64,
+        alt_epoch: u64,
         track: Track,
         result: ProviderResult<Vec<AudioStream>>,
     },
@@ -326,6 +327,12 @@ pub struct Controller {
     preload_mode: PreloadMode,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
+    /// Stream facts of the last load (for the track details panel).
+    /// Streams handed to or prepared for the engine this session (newest last, bounded).
+    known_streams: Vec<crate::stream_info::StreamInfo>,
+    /// Bumped whenever a track's "other recording" changes; results resolved under an older
+    /// choice are dropped.
+    alt_epoch: u64,
     /// Mirrors the engine's buffering flag.
     buffering: bool,
     /// The current track instance for the listening statistics.
@@ -564,6 +571,12 @@ impl Controller {
         media: Option<MediaOptions>,
         segments: Option<Arc<dyn SegmentSource>>,
     ) -> (Wiring, ControllerHandle, Receiver<CoreEvent>) {
+        // Every stream (playback, prefetch, preload, downloads) honours the user's "other
+        // recording" choice.
+        let audio_src: Arc<dyn AudioProvider> = Arc::new(crate::alternatives::OverrideAudio::new(
+            audio_src,
+            store.clone(),
+        ));
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
         let (internal_tx, internal_rx) = unbounded_channel();
@@ -685,6 +698,8 @@ impl Controller {
             restored_awaiting_play: false,
             preload_mode: PreloadMode::default(),
             last_active: PlaybackState::Playing,
+            known_streams: Vec::new(),
+            alt_epoch: 0,
             buffering: false,
             listen: None,
             clock,
@@ -1484,6 +1499,10 @@ impl Controller {
             }
             AppCommand::SetAutoRadio(on) => self.auto_radio = on,
             AppCommand::SetSponsorBlock(on) => self.set_sponsorblock(on),
+            AppCommand::AlternativeChanged(track) => self.alternative_changed(track),
+            AppCommand::TrackDetails { track, reply } => {
+                let _ = reply.send(self.track_details(&track));
+            }
             AppCommand::TrackBlockChanged { track, blocked } => {
                 let key = track_key(&track);
                 if !blocked {
@@ -2636,6 +2655,13 @@ impl Controller {
         start_ms: u64,
         autoplay: bool,
     ) {
+        if let Some(current) = self.queue.current() {
+            let key = track_key(current);
+            let from_cache = self.disk_load.as_ref().is_some_and(|(k, _)| *k == key);
+            let info = crate::stream_info::StreamInfo::new(key, &stream, from_cache);
+            self.remember_stream(info.clone());
+            self.emit(CoreEvent::StreamInfo(info));
+        }
         // The load reaches the engine now: a later Play goes straight to it.
         self.paused_resolve = false;
         // A Load empties the engine's next slot (without an answer): forget its preloads.
@@ -2872,6 +2898,7 @@ impl Controller {
             let src = self.audio_src.clone();
             let tx = self.internal_tx.clone();
             let generation = self.track_gen;
+            let alt_epoch = self.alt_epoch;
             tokio::spawn(async move {
                 let t2 = t.clone();
                 let result =
@@ -2879,6 +2906,7 @@ impl Controller {
                         .await;
                 let _ = tx.send(Internal::Prefetched {
                     generation,
+                    alt_epoch,
                     track: t,
                     result,
                 });
@@ -2939,8 +2967,111 @@ impl Controller {
         });
     }
 
+    /// The "other recording" choice of `track` changed. Streams resolved or cached for the old
+    /// recording are dropped; the playing track continues from the same spot on the new one.
+    fn alternative_changed(&mut self, track: Track) {
+        self.alt_epoch += 1;
+        self.prefetched_gen = u64::MAX;
+        self.known_streams.retain(|s| s.key != track_key(&track));
+        let key = track_key(&track);
+        self.memo.remove(&key);
+        for slot in self.resolved_ahead.iter_mut() {
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = None;
+            }
+        }
+        let mut kept_download = false;
+        if let Some(m) = self.media.clone()
+            && let Some(hit) = m.lookup(&track)
+        {
+            // A downloaded (pinned) file stays: it is the recording the user saved.
+            if self
+                .store
+                .audio_cache_get(&hit.key.stem())
+                .is_some_and(|r| r.pinned)
+            {
+                kept_download = true;
+            } else {
+                m.invalidate(&track.provider, &track.id, &hit.key.stem());
+            }
+        }
+        if kept_download {
+            self.toast("Bu şarkı indirilmiş: yeni kayıt, indirme kaldırılınca çalar");
+        }
+        let is_current = self
+            .queue
+            .current()
+            .is_some_and(|c| track_key(c) == key && !kept_download);
+        if is_current {
+            let mut at_ms = self.snapshot_position();
+            // A shorter recording must not start past its own end.
+            if let Some(d) = self
+                .store
+                .alternative(&track.provider, &track.id)
+                .and_then(|a| a.duration_ms)
+                && at_ms + 2_000 >= d
+            {
+                at_ms = 0;
+            }
+            // A stopped or paused session stays silent; only a playing one carries on.
+            let autoplay = self.state == PlaybackState::Playing;
+            self.load_gen += 1;
+            self.clear_preload();
+            self.engine_ready = false;
+            self.reset_preload();
+            self.near_end_seen = false;
+            self.last_pos = at_ms;
+            self.position_ms = at_ms;
+            self.paused_resolve = !autoplay || self.restored_awaiting_play;
+            self.disk_load = None;
+            self.spawn_resolve(track, at_ms, autoplay);
+        } else {
+            // A preload of this track in the engine's next slot used the old recording.
+            self.clear_preload();
+            self.request_preload();
+        }
+    }
+
+    /// Facts for the details panel: only local state, never the network.
+    fn track_details(&self, track: &Track) -> crate::stream_info::TrackDetails {
+        use crate::stream_info::{CacheDetails, TrackDetails, read_mp4_audio};
+        let key = track_key(track);
+        let row = self.store.audio_cache_find(&track.provider, &track.id);
+        let audio = row.as_ref().and_then(|r| {
+            let media = self.media.as_ref()?;
+            let ck = CacheKey::new(&r.provider, &r.track_id, &r.format);
+            read_mp4_audio(&media.complete_file(&ck))
+        });
+        TrackDetails {
+            stream: self
+                .known_streams
+                .iter()
+                .rev()
+                .find(|s| s.key == key)
+                .cloned(),
+            cache: row.map(|r| CacheDetails {
+                bytes: r.bytes,
+                pinned: r.pinned,
+                itag: r.format,
+                loudness_db: r.loudness_db,
+            }),
+            audio,
+            alternative: self.store.alternative(&track.provider, &track.id),
+            import: self.store.import_match(&track.provider, &track.id),
+            key,
+        }
+    }
+
     fn spawn_lyrics(&self, track: Track) {
         let epoch = self.track_gen;
+        // Disk cache first (also the only source offline): a cached "not found" counts too.
+        if let Some(cached) = crate::lyrics_cache::load(&self.store, &track) {
+            let _ = self.internal_tx.send(Internal::Lyrics {
+                epoch,
+                lyrics: cached,
+            });
+            return;
+        }
         if self.known_offline() {
             let _ = self.internal_tx.send(Internal::Lyrics {
                 epoch,
@@ -2950,12 +3081,25 @@ impl Controller {
         }
         let p = self.lyrics.clone();
         let tx = self.internal_tx.clone();
+        let store = self.store.clone();
         tokio::spawn(async move {
-            let lyrics =
-                guarded(async move { with_timeout(LYRICS_TIMEOUT, p.lyrics(&track)).await })
-                    .await
-                    .ok()
-                    .flatten();
+            let fetched = guarded({
+                let track = track.clone();
+                async move { with_timeout(LYRICS_TIMEOUT, p.lyrics_checked(&track)).await }
+            })
+            .await;
+            // A failed fetch (timeout, network, provider panic) is never cached.
+            let lyrics = match fetched {
+                Ok((found, conclusive)) => {
+                    // "None" after a partly failed lookup is not remembered (a source may have
+                    // had the lyrics but was unreachable).
+                    if found.is_some() || conclusive {
+                        crate::lyrics_cache::save(&store, &track, found.as_ref());
+                    }
+                    found
+                }
+                Err(_) => None,
+            };
             let _ = tx.send(Internal::Lyrics { epoch, lyrics });
         });
     }
@@ -3073,7 +3217,17 @@ impl Controller {
         }
     }
 
+    fn remember_stream(&mut self, info: crate::stream_info::StreamInfo) {
+        self.known_streams.retain(|s| s.key != info.key);
+        if self.known_streams.len() >= 16 {
+            self.known_streams.remove(0);
+        }
+        self.known_streams.push(info);
+    }
+
     fn preload_resolved(&mut self, slot: usize, track: &Track, stream: AudioStream) {
+        let info = crate::stream_info::StreamInfo::new(track_key(track), &stream, false);
+        self.remember_stream(info);
         if self.preload_mode != PreloadMode::UrlOnly {
             let cache = self.cache_key(track, &stream);
             if slot == 0 {
@@ -3292,6 +3446,22 @@ impl Controller {
                     // Only a corrupt file is dropped; an unreadable one stays on disk.
                     let io_error = msg.starts_with(IO_ERROR_PREFIX);
                     m.playback_failed(&key.provider, &key.track_id, &key.stem(), io_error);
+                    self.load_gen += 1;
+                    self.engine_ready = false;
+                    let at = self.position_ms;
+                    self.start_load(track, at, true);
+                    return;
+                }
+                // A chosen other recording that resolved but will not play is dropped for
+                // good, so the track cannot fail the same way on every play.
+                if !device
+                    && let Some(track) = self.queue.current().cloned()
+                    && self.store.alternative(&track.provider, &track.id).is_some()
+                {
+                    let _ = self.store.clear_alternative(&track.provider, &track.id);
+                    self.alt_epoch += 1;
+                    self.memo.remove(&track_key(&track));
+                    self.toast("Seçilen kayıt çalınamadı, varsayılana dönüldü");
                     self.load_gen += 1;
                     self.engine_ready = false;
                     let at = self.position_ms;
@@ -3794,10 +3964,12 @@ impl Controller {
             }
             Internal::Prefetched {
                 generation,
+                alt_epoch,
                 track,
                 result,
             } => {
-                if generation != self.track_gen {
+                // Resolved under an older "other recording" choice: never cache it.
+                if generation != self.track_gen || alt_epoch != self.alt_epoch {
                     return;
                 }
                 if let Err(e) = &result {

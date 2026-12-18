@@ -1,5 +1,6 @@
 //! Local data store (SQLite) and image cache.
 
+mod alternatives;
 mod audio_cache;
 mod cache;
 mod chords;
@@ -21,6 +22,7 @@ mod taste;
 mod worker;
 mod yt_sync;
 
+pub use alternatives::{Alternative, ImportMatch, MAX_IMPORT_MATCHES};
 pub use audio_cache::{
     CACHE_MAX_BYTES_DEFAULT, CACHE_MAX_BYTES_KEY, CACHE_PREFETCH_KEY, CacheRow, CacheUsage,
     DOWNLOADS_QUALITY_KEY,
@@ -32,7 +34,8 @@ pub use home::{
 pub use images::ImageCache;
 
 pub use library::{
-    Folder, LibrarySort, LocalPlaylist, MAX_PLAYED_SOURCES, PinKind, PlayedSource, PlaylistEntry,
+    Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
+    PlayedSource, PlaylistEntry, folder_depth, folder_path,
 };
 pub use list_tools::{
     DUPLICATE_DURATION_TOLERANCE_MS, DuplicateGroup, DuplicateScan, HISTORY_PLAYLIST_MAX,

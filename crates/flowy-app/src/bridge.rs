@@ -326,6 +326,8 @@ pub struct Shell {
     queue_manual: usize,
     /// Sıradakiler satır satır: akıllı karıştırma önerisi mi.
     queue_recommended: Vec<bool>,
+    /// Kuyruk arama kutusundaki metin (kuyruğu değiştirmez, satırları gizler).
+    queue_filter: String,
     /// Gönderilmiş toplu silmelerin işlem kimlikleri. "Geri al" yalnız çekirdeğin o işlem için
     /// `QueueRemoved` onayıyla gösterilir; `QueueRemoveRejected` kimliği atar.
     pending_queue_ops: std::collections::HashSet<u64>,
@@ -402,6 +404,7 @@ impl Shell {
             queue_tracks: Vec::new(),
             queue_manual: 0,
             queue_recommended: Vec::new(),
+            queue_filter: String::new(),
             pending_queue_ops: std::collections::HashSet::new(),
             next_queue_op: 0,
             ui: ui.as_weak(),
@@ -698,7 +701,56 @@ impl Shell {
         self.publish_queue_selection();
     }
 
+    /// Kuyruk arama kutusu değişti: satırlar anında süzülür; seçim ve sürükleme sıfırlanır
+    /// (gizli satırlar yanlışlıkla silinmesin).
+    pub fn set_queue_filter(&mut self, text: &str) {
+        let text: String = text.chars().take(100).collect();
+        if text == self.queue_filter {
+            return;
+        }
+        self.queue_filter = text;
+        self.clear_queue_selection();
+        self.publish_queue_filter();
+    }
+
+    fn publish_queue_filter(&self) {
+        let active = crate::queue_tools::is_active(&self.queue_filter);
+        let hidden = if active {
+            crate::queue_tools::hidden_mask(&self.queue_filter, &self.queue_tracks)
+        } else {
+            Vec::new()
+        };
+        let matched = if active {
+            hidden.iter().filter(|h| !**h).count()
+        } else {
+            self.queue_tracks.len()
+        };
+        self.state(|s| {
+            s.set_queue_hidden(ModelRc::new(VecModel::from(hidden)));
+            s.set_queue_filter_active(active);
+            s.set_queue_match_count(matched as i32);
+        });
+    }
+
+    /// "Kuyruğu liste olarak kaydet": çalan + sıradaki şarkılarla yeni yerel liste; ad sorulur.
+    pub fn queue_save_list(&mut self) {
+        let tracks = crate::queue_tools::list_tracks(
+            self.track.as_ref(),
+            &self.queue_tracks,
+            &self.queue_recommended,
+        );
+        if tracks.is_empty() {
+            self.show_toast(t("Kaydedilecek şarkı yok"));
+            return;
+        }
+        crate::pages::controller::with_pages(|p| p.queue_list_dialog(tracks));
+    }
+
     pub fn select_all_queue(&mut self) {
+        // Süzgeç açıkken gizli satırlar da seçilirdi: Ctrl+A yok sayılır.
+        if crate::queue_tools::is_active(&self.queue_filter) {
+            return;
+        }
         self.queue_selection.select_all(self.queue_size);
         self.publish_queue_selection();
     }
@@ -1089,6 +1141,7 @@ impl Shell {
                     s.set_queue(ModelRc::new(VecModel::from(items)));
                     s.set_queue_manual(manual as i32);
                 });
+                self.publish_queue_filter();
             }
             CoreEvent::QueueRemoved { op_id, count } => {
                 if self.pending_queue_ops.remove(&op_id) && count > 0 {
@@ -1133,7 +1186,7 @@ impl Shell {
             CoreEvent::Toast(msg) => self.show_toast(t(&msg)),
             CoreEvent::SleepTimerChanged(rem) => self.on_sleep(rem),
             // Sözler sayfalar tarafında (pages::controller).
-            CoreEvent::Lyrics(_) => {}
+            CoreEvent::Lyrics(_) | CoreEvent::StreamInfo(_) => {}
             // İndirme hatası (ör. "Disk dolu") kullanıcıya bildirilir; ilerleme sayfalarda.
             CoreEvent::DownloadChanged(u) if u.state == flowy_core::DownloadState::Failed => {
                 if let Some(msg) = &u.error {
@@ -1487,8 +1540,17 @@ pub fn load_sidebar(store: &flowy_store::Store) -> (Vec<SidebarEntry>, Vec<Sideb
             )
         })
         .collect();
+    // Klasördeki listelerin altyazısında klasör yolu ("Üst › Alt") görünür.
+    let folders = store.folders().unwrap_or_default();
     let item = |p: &flowy_store::LocalPlaylist| {
-        playlist_item(p, covers.get(&p.id).map_or("", String::as_str))
+        let path = p
+            .folder
+            .and_then(|f| crate::pages::library::folder_title(&folders, f));
+        playlist_item(
+            p,
+            covers.get(&p.id).map_or("", String::as_str),
+            path.as_deref(),
+        )
     };
     // Eski sürümlerde Beğenilenler sabitlenebilirdi: o kayıt yerini ve sabitleme hakkını
     // boşuna tutmasın (Beğenilenler her zaman en üsttedir).
@@ -1677,12 +1739,19 @@ pub fn liked_subtitle(count: Option<usize>) -> String {
     }
 }
 
-fn playlist_item(p: &flowy_store::LocalPlaylist, cover: &str) -> SidebarEntry {
+fn playlist_item(
+    p: &flowy_store::LocalPlaylist,
+    cover: &str,
+    folder_path: Option<&str>,
+) -> SidebarEntry {
     SidebarEntry {
         kind: "playlist".into(),
         id: crate::pages::controller::local_route(p.id),
         title: p.name.clone(),
-        subtitle: tn("Çalma listesi • {n} şarkı", p.track_count as usize),
+        subtitle: match folder_path {
+            Some(path) => format!("{path} • {}", tn("{n} şarkı", p.track_count as usize)),
+            None => tn("Çalma listesi • {n} şarkı", p.track_count as usize),
+        },
         art_url: cover.into(),
         pinned: p.pinned,
         menu_id: p.id.to_string(),

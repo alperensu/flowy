@@ -1444,6 +1444,34 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
+                    if SettingsState.shown("sleep-fade", 2): Row {
+                        sid: "sleep-fade";
+                        eyebrow: root.eyebrow(2);
+                        label: @tr("Uyku zamanlayıcısı sönümleme süresi");
+                        hint: @tr("Süre dolmadan önce ses bu kadar sürede yavaşça kısılır, sonra çalma duraklar.");
+                        HorizontalLayout {
+                            spacing: Theme.sp-12;
+                            width: root.narrow ? 200px : 260px;
+                            Text {
+                                width: 48px;
+                                text: AudioState.sleep-fade-secs + " " + @tr("sn");
+                                font-size: Theme.fs-13;
+                                color: Theme.text-2;
+                                horizontal-alignment: left;
+                                vertical-alignment: center;
+                            }
+                            Slider {
+                                y: (parent.height - self.height) / 2;
+                                value: (AudioState.sleep-fade-secs - 10) / 20;
+                                label: @tr("Sönümleme süresi");
+                                always-knob: true;
+                                key-step: 1 / 20;
+                                moved(v) => { AudioState.sleep-fade-secs = round(10 + v * 20); }
+                                released(v) => { AudioState.set-sleep-fade-secs(round(10 + v * 20)); }
+                            }
+                        }
+                    }
+
                     // --- Ses (3) ---
                     if SettingsState.shown("output-device", 3): Row {
                         sid: "output-device";
@@ -1633,12 +1661,12 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("audio-prefetch", 4): Row {
                         sid: "audio-prefetch";
                         eyebrow: root.eyebrow(4);
-                        label: @tr("Sıradaki şarkıyı önceden getir");
-                        hint: @tr("Uygun bağlantıda sıradaki şarkının sesini önbelleğe alır.");
-                        Toggle {
-                            label: @tr("Sıradaki şarkıyı önceden getir");
-                            on: SettingsState.audio-prefetch;
-                            toggled(v) => { SettingsState.set-audio-prefetch(v); }
+                        label: @tr("Sıradaki şarkıları önceden getir");
+                        hint: @tr("Uygun bağlantıda sıradaki şarkının sesini önbelleğe alır. İki şarkı seçeneği, bağlantı zayıfken kesintiyi azaltır ama daha çok veri kullanır.");
+                        for p[i] in [@tr("Kapalı"), @tr("Sıradaki"), @tr("Sıradaki iki")]: Chip {
+                            text: p;
+                            selected: SettingsState.audio-prefetch-mode == i;
+                            clicked => { SettingsState.set-audio-prefetch-mode(i); }
                         }
                     }
 

@@ -202,7 +202,7 @@ fn track_row_maps_fields() {
 // --- Bağlam menüsü ---
 
 #[test]
-fn context_menu_has_nine_actions() {
+fn context_menu_has_eleven_actions() {
     let items = menu_entries(&track("a", "Gidiyorum"), false, false, 0);
     let labels: Vec<String> = items.iter().map(|e| e.label.to_string()).collect();
     assert_eq!(
@@ -216,14 +216,16 @@ fn context_menu_has_nine_actions() {
             "İndir",
             "Sanatçıya git",
             "Albüme git",
+            "Şarkı ayrıntıları",
+            "Başka kayıt seç",
             "Bunu bir daha çalma"
         ]
     );
     assert!(items.iter().all(|e| e.enabled));
     let liked = menu_entries(&track("a", "x"), true, true, 0);
     assert_eq!(liked[3].label, "Beğeniyi kaldır");
-    assert_eq!(liked.len(), 10);
-    assert_eq!(liked[8].label, "Listeden çıkar");
+    assert_eq!(liked.len(), 12);
+    assert_eq!(liked[10].label, "Listeden çıkar");
 }
 
 #[test]
@@ -982,4 +984,76 @@ fn smart_entries_of_an_empty_history_are_the_three_always_visible_lists() {
         SmartPlaylist::ALL[..3]
     );
     assert!(entries.iter().all(|e| e.cover.is_empty()));
+}
+
+#[test]
+fn nested_folders_show_under_their_parent_with_a_path_title() {
+    use flowy_app::pages::library::folder_title;
+    let folders = vec![
+        flowy_store::Folder {
+            id: 1,
+            name: "Müzik".into(),
+            parent: None,
+        },
+        flowy_store::Folder {
+            id: 2,
+            name: "Rock".into(),
+            parent: Some(1),
+        },
+        flowy_store::Folder {
+            id: 3,
+            name: "90lar".into(),
+            parent: Some(2),
+        },
+    ];
+    let playlists = vec![
+        lp(10, "Yol", Some(1)),
+        lp(11, "Gece", Some(2)),
+        lp(12, "Düz", None),
+    ];
+    let covers = HashMap::new();
+    let meta = HashMap::new();
+    let input = |folder| LibraryInput {
+        liked: &[],
+        playlists: &playlists,
+        folders: &folders,
+        pins: &[],
+        pin_meta: &meta,
+        filter: LibraryFilter::Lists,
+        sort: LibrarySort::Recent,
+        folder,
+        smart: &[],
+        covers: &covers,
+    };
+    let titles = |folder| -> Vec<(String, String)> {
+        library_cards(&input(folder))
+            .iter()
+            .map(|c| (c.kind.to_string(), c.title.to_string()))
+            .collect()
+    };
+    // Kök: yalnız üst düzey klasör (alt klasörler içinde kalır), klasörsüz liste.
+    assert_eq!(
+        titles(None),
+        [
+            ("liked".to_string(), "Beğenilen şarkılar".to_string()),
+            ("folder".to_string(), "Müzik".to_string()),
+            ("local".to_string(), "Düz".to_string())
+        ]
+    );
+    // Klasörün içinde önce alt klasör, sonra kendi listeleri.
+    assert_eq!(
+        titles(Some(1)),
+        [
+            ("folder".to_string(), "Rock".to_string()),
+            ("local".to_string(), "Yol".to_string())
+        ]
+    );
+    let root = library_cards(&input(None));
+    assert_eq!(root[1].subtitle, "Klasör · 1 liste · 1 alt klasör");
+    assert_eq!(titles(Some(3)), []);
+    assert_eq!(
+        folder_title(&folders, 3).as_deref(),
+        Some("Müzik › Rock › 90lar")
+    );
+    assert_eq!(folder_title(&folders, 99), None);
 }
