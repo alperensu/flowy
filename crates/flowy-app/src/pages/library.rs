@@ -11,7 +11,7 @@ use flowy_store::{Folder, LibrarySort, LocalPlaylist, PinKind};
 use serde::{Deserialize, Serialize};
 use slint::Image;
 
-use super::{CARD_ART_PX, LIKED_ROUTE, SmartPlaylist};
+use super::{CARD_ART_PX, LIKED_ROUTE, SmartEntry};
 use crate::CardItem;
 
 /// Filtre çipleri. `None` = hepsi.
@@ -76,7 +76,8 @@ pub struct LibraryInput<'a> {
     /// Açık klasör (yalnız o klasörün listeleri).
     pub folder: Option<i64>,
     /// Akıllı listeler kitaplıkta gösterilsin mi.
-    pub show_smart_playlists: bool,
+    /// Kitaplıkta gösterilecek akıllı listeler (ayar kapalıysa boş).
+    pub smart: &'a [SmartEntry],
     /// Yerel liste kapakları (mozaik adresi, `pages::mosaic_art_url`); yoksa simge.
     pub covers: &'a HashMap<i64, String>,
 }
@@ -116,24 +117,19 @@ pub fn liked_card(count: usize) -> CardItem {
     )
 }
 
-fn smart_card(playlist: SmartPlaylist) -> CardItem {
-    let title = match playlist {
-        SmartPlaylist::RecentFavorites => t("Son 30 günün favorileri"),
-        SmartPlaylist::ForgottenLikes => t("Unutulan beğeniler"),
-        SmartPlaylist::NewDiscoveries => t("Yeni keşifler"),
-    };
+fn smart_card(entry: &SmartEntry) -> CardItem {
     card(
         "smart",
-        playlist.route_id().into(),
-        title.into(),
-        t("Akıllı liste").into(),
+        entry.playlist.route_id().into(),
+        entry.playlist.display_title().into(),
+        entry.playlist.description().into(),
         false,
-        String::new(),
+        entry.cover.clone(),
     )
 }
 
-pub fn smart_playlist_cards() -> Vec<CardItem> {
-    SmartPlaylist::ALL.into_iter().map(smart_card).collect()
+pub fn smart_playlist_cards(entries: &[SmartEntry]) -> Vec<CardItem> {
+    entries.iter().map(smart_card).collect()
 }
 
 pub fn local_card(p: &LocalPlaylist, pinned: bool, cover: &str) -> CardItem {
@@ -266,9 +262,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
-        if inp.show_smart_playlists {
-            v.extend(smart_playlist_cards());
-        }
+        v.extend(smart_playlist_cards(inp.smart));
         let mut folders: Vec<CardItem> = inp
             .folders
             .iter()

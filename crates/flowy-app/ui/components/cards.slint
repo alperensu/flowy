@@ -2,6 +2,7 @@ import { Theme, Motion, Animations } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
 import { MenuState } from "../state.slint";
 import { Drag } from "drag.slint";
+import { SmartCoverOverlay } from "smart_cover.slint";
 
 // Beğenilenler karosu: mor-mavi degrade üzerinde dolu kalp (kenar çubuğu, kütüphane, başlık).
 export component LikedTile inherits Rectangle {
@@ -26,6 +27,8 @@ export component Card inherits Rectangle {
     in property <image> placeholder-icon;
     // Beğenilenler: kapak yerine degrade kalp karosu.
     in property <bool> liked-tile: false;
+    // Akıllı liste: kapağın üstüne bu adresin tonu ve parıltı rozeti biner ("" = akıllı değil).
+    in property <string> smart-id: "";
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
     // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
@@ -96,6 +99,13 @@ export component Card inherits Rectangle {
             image-fit: ImageFit.cover;
             opacity: self.source.width > 0 ? 1 : 0;
             animate opacity { duration: Motion.cards; easing: Motion.ease; }
+        }
+
+        if root.smart-id != "": SmartCoverOverlay {
+            width: 100%;
+            height: 100%;
+            list-id: root.smart-id;
+            border-radius: Theme.r-cover-s;
         }
 
         if root.play-hint: Rectangle {

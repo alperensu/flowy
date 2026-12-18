@@ -3,6 +3,7 @@ import { Theme, Motion, Settings, Animations } from "../theme.slint";
 import { AppState, Page, SidebarItem, FeedbackState, Pages, MenuState } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { LikedTile } from "../components/cards.slint";
+import { SmartCoverOverlay } from "../components/smart_cover.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton } from "../components/buttons.slint";
 import { ImportState } from "../pages/import.slint";
@@ -137,7 +138,7 @@ component LibraryRowBody inherits Rectangle {
             if root.item.art.width == 0: Image {
                 width: 45%;
                 height: 45%;
-                source: root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/music-2.svg");
+                source: root.item.kind == "album" ? @image-url("../icons/disc-album.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/music-2.svg");
                 colorize: Theme.text-3;
             }
             Image {
@@ -147,6 +148,12 @@ component LibraryRowBody inherits Rectangle {
                 image-fit: ImageFit.cover;
                 opacity: self.source.width > 0 ? 1 : 0;
                 animate opacity { duration: Motion.sidebar; easing: Motion.ease; }
+            }
+            if root.item.kind == "smart": SmartCoverOverlay {
+                width: 100%;
+                height: 100%;
+                list-id: root.item.id;
+                badge: 12px;
             }
         }
     }

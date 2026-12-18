@@ -447,18 +447,31 @@ pub const LOCAL_PREFIX: &str = "local:";
 pub const FOLDER_PREFIX: &str = "folder:";
 pub const SMART_PREFIX: &str = "smart:";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SmartPlaylist {
     RecentFavorites,
     ForgottenLikes,
     NewDiscoveries,
+    ReplayedLately,
+    NightListens,
+    OldFlames,
+    NeverSkipped,
+    MonthDiscoveries,
 }
 
+/// Yeni akıllı listelerin görünmesi için gereken en az şarkı sayısı.
+pub const SMART_MIN_TRACKS: usize = 5;
+
 impl SmartPlaylist {
-    pub const ALL: [SmartPlaylist; 3] = [
+    pub const ALL: [SmartPlaylist; 8] = [
         SmartPlaylist::RecentFavorites,
         SmartPlaylist::ForgottenLikes,
         SmartPlaylist::NewDiscoveries,
+        SmartPlaylist::ReplayedLately,
+        SmartPlaylist::NightListens,
+        SmartPlaylist::OldFlames,
+        SmartPlaylist::NeverSkipped,
+        SmartPlaylist::MonthDiscoveries,
     ];
 
     pub fn route_id(self) -> &'static str {
@@ -466,14 +479,78 @@ impl SmartPlaylist {
             SmartPlaylist::RecentFavorites => "smart:recent-favorites",
             SmartPlaylist::ForgottenLikes => "smart:forgotten-likes",
             SmartPlaylist::NewDiscoveries => "smart:new-discoveries",
+            SmartPlaylist::ReplayedLately => "smart:replayed-lately",
+            SmartPlaylist::NightListens => "smart:night-listens",
+            SmartPlaylist::OldFlames => "smart:old-flames",
+            SmartPlaylist::NeverSkipped => "smart:never-skipped",
+            SmartPlaylist::MonthDiscoveries => "smart:month-discoveries",
         }
     }
 
+    /// Kaynak (Türkçe) ad; çeviri için `display_title`.
     pub fn title(self) -> &'static str {
         match self {
             SmartPlaylist::RecentFavorites => "Son 30 günün favorileri",
             SmartPlaylist::ForgottenLikes => "Unutulan beğeniler",
             SmartPlaylist::NewDiscoveries => "Yeni keşifler",
+            SmartPlaylist::ReplayedLately => "Tekrar tekrar",
+            SmartPlaylist::NightListens => "Gece dinlediklerin",
+            SmartPlaylist::OldFlames => "Eski aşklar",
+            SmartPlaylist::NeverSkipped => "Hiç atlamadıkların",
+            SmartPlaylist::MonthDiscoveries => "Bu ayın keşifleri",
+        }
+    }
+
+    /// Arayüz dilindeki ad.
+    pub fn display_title(self) -> &'static str {
+        match self {
+            SmartPlaylist::RecentFavorites => t("Son 30 günün favorileri"),
+            SmartPlaylist::ForgottenLikes => t("Unutulan beğeniler"),
+            SmartPlaylist::NewDiscoveries => t("Yeni keşifler"),
+            SmartPlaylist::ReplayedLately => t("Tekrar tekrar"),
+            SmartPlaylist::NightListens => t("Gece dinlediklerin"),
+            SmartPlaylist::OldFlames => t("Eski aşklar"),
+            SmartPlaylist::NeverSkipped => t("Hiç atlamadıkların"),
+            SmartPlaylist::MonthDiscoveries => t("Bu ayın keşifleri"),
+        }
+    }
+
+    /// Tek satırlık açıklama (arayüz dilinde).
+    pub fn description(self) -> &'static str {
+        match self {
+            SmartPlaylist::RecentFavorites => t("Son 30 günde en çok çaldıkların"),
+            SmartPlaylist::ForgottenLikes => t("Beğendiğin ama uzun süredir açmadıkların"),
+            SmartPlaylist::NewDiscoveries => t("Son iki haftada ilk kez dinlediklerin"),
+            SmartPlaylist::ReplayedLately => t("Son iki haftada defalarca açtıkların"),
+            SmartPlaylist::NightListens => t("Gece 22.00 ile 04.00 arasında çaldıkların"),
+            SmartPlaylist::OldFlames => t("Aylar önce çok çaldığın, sonra unuttukların"),
+            SmartPlaylist::NeverSkipped => t("Hep sonuna kadar dinlediğin şarkılar"),
+            SmartPlaylist::MonthDiscoveries => t("Bu ay ilk kez duyup tekrar açtıkların"),
+        }
+    }
+
+    /// Listenin görünmesi için gereken en az şarkı: ilk üçü hep görünür, yenileri yeterli
+    /// geçmiş birikince.
+    pub fn min_tracks(self) -> usize {
+        match self {
+            SmartPlaylist::RecentFavorites
+            | SmartPlaylist::ForgottenLikes
+            | SmartPlaylist::NewDiscoveries => 0,
+            _ => SMART_MIN_TRACKS,
+        }
+    }
+
+    /// Şarkıları cihazdaki dinleme geçmişinden okur (en çok 50-100 şarkı).
+    pub fn tracks(self, st: &flowy_store::Store) -> anyhow::Result<Vec<Track>> {
+        match self {
+            SmartPlaylist::RecentFavorites => st.recent_favorites(),
+            SmartPlaylist::ForgottenLikes => st.forgotten_likes(),
+            SmartPlaylist::NewDiscoveries => st.new_discoveries(),
+            SmartPlaylist::ReplayedLately => st.replayed_lately(),
+            SmartPlaylist::NightListens => st.night_listens(),
+            SmartPlaylist::OldFlames => st.old_flames(),
+            SmartPlaylist::NeverSkipped => st.never_skipped(),
+            SmartPlaylist::MonthDiscoveries => st.month_discoveries(),
         }
     }
 
@@ -482,6 +559,37 @@ impl SmartPlaylist {
             .into_iter()
             .find(|playlist| playlist.route_id() == id)
     }
+}
+
+/// Görünen bir akıllı liste ve kapağı (`mosaic_art_url`: ilk dört farklı şarkının kapağı;
+/// kapak yoksa boş, arayüz simgeyi gösterir).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmartEntry {
+    pub playlist: SmartPlaylist,
+    pub cover: String,
+}
+
+/// Şarkıları okunmuş bir akıllı listeyi kapağıyla birlikte döndürür; yeterli şarkı yoksa `None`.
+pub fn smart_entry(playlist: SmartPlaylist, tracks: &[Track], tile_px: u32) -> Option<SmartEntry> {
+    (tracks.len() >= playlist.min_tracks()).then(|| SmartEntry {
+        playlist,
+        cover: mosaic_art_url(tracks, tile_px),
+    })
+}
+
+/// Görünür akıllı listeler (şarkı sayısı yetmeyenler gizlenir), sırayla. Okuma hatası listeyi
+/// boş sayar.
+pub fn smart_entries(st: &flowy_store::Store, tile_px: u32) -> Vec<SmartEntry> {
+    SmartPlaylist::ALL
+        .into_iter()
+        .filter_map(|playlist| {
+            let tracks = playlist.tracks(st).unwrap_or_else(|e| {
+                crate::warn(format!("akıllı liste okunamadı: {e:#}"));
+                Vec::new()
+            });
+            smart_entry(playlist, &tracks, tile_px)
+        })
+        .collect()
 }
 
 /// Çalma listesi sayfasının kaynağı.

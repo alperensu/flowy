@@ -217,7 +217,7 @@ msgstr "Lecture aléatoire intelligente : ajoute des recommandations. Cliquer po
 msgid "Akıllı karıştırma önerisi"
 msgstr "Suggestion de lecture aléatoire intelligente"
 
-#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/controller.rs
 msgid "Akıllı liste"
 msgstr "Playlist intelligente"
 
@@ -400,6 +400,10 @@ msgstr "Réinitialiser les paramètres"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ayarları taşı"
 msgstr "Déplacer les réglages"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Aylar önce çok çaldığın, sonra unuttukların"
+msgstr "Beaucoup écoutés il y a des mois, puis oubliés"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Ayrıntılı ayarlar"
@@ -591,6 +595,10 @@ msgstr "Artistes similaires"
 msgid "Beğen"
 msgstr "J’aime"
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Beğendiğin ama uzun süredir açmadıkların"
+msgstr "Aimés, mais pas écoutés depuis longtemps"
+
 #: crates/flowy-app/src/pages/library.rs
 msgid "Beğendiğin şarkılardan"
 msgstr "D’après vos titres aimés"
@@ -766,6 +774,14 @@ msgstr "Aucun enregistrement sur cette période."
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Bu ay"
 msgstr "Ce mois-ci"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Bu ay ilk kez duyup tekrar açtıkların"
+msgstr "Découverts ce mois-ci et réécoutés"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Bu ayın keşifleri"
+msgstr "Découvertes du mois"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
@@ -1355,6 +1371,10 @@ msgstr "Instrument"
 msgid "Enstrüman bölümü"
 msgstr "Panneau d’instrument"
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Eski aşklar"
+msgstr "Vieux amours"
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Evet, katıl"
 msgstr "Oui, participer"
@@ -1475,9 +1495,17 @@ msgstr "Lire dans Flowy"
 msgid "GPL-3.0-or-later lisanslı özgür yazılım. Müzik bilgisi YouTube Music'ten, senkron sözler LRCLib'den gelir. İkonlar: Lucide (ISC). Arayüz Slint ile yapıldı."
 msgstr "Logiciel libre sous licence GPL-3.0-or-later. Données musicales issues de YouTube Music, paroles synchronisées de LRCLIB. Icônes : Lucide (ISC). Interface réalisée avec Slint."
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Gece 22.00 ile 04.00 arasında çaldıkların"
+msgstr "Écoutés entre 22 h et 4 h"
+
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Gece Kuşu"
 msgstr "Oiseau de nuit"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Gece dinlediklerin"
+msgstr "Tes écoutes de nuit"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Gelişmiş"
@@ -1855,6 +1883,10 @@ msgstr "Aucune playlist pour l’instant"
 msgid "Henüz öneri yok"
 msgstr "Aucune recommandation pour l’instant"
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Hep sonuna kadar dinlediğin şarkılar"
+msgstr "Chansons que tu écoutes toujours jusqu'au bout"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Hepsini en iyi tahminle kabul et"
 msgstr "Tout accepter avec la meilleure correspondance"
@@ -1906,6 +1938,10 @@ msgstr "Calcul…"
 #: crates/flowy-app/src/pages/import.rs
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Sans compte Spotify, un lien de playlist ne fournit que 100 titres au maximum. Pour toute la playlist : ouvrez-la dans Spotify → Ctrl+A → Ctrl+C."
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Hiç atlamadıkların"
+msgstr "Jamais passées"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Hiçbiri"
@@ -3213,13 +3249,25 @@ msgstr "Fondu"
 msgid "Son"
 msgstr "Fin"
 
-#: crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Son 30 günde en çok çaldıkların"
+msgstr "Ce que tu as le plus écouté ces 30 derniers jours"
+
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Son 30 günün favorileri"
 msgstr "Favoris des 30 derniers jours"
 
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Son aramalar"
 msgstr "Recherches récentes"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Son iki haftada defalarca açtıkların"
+msgstr "Réécoutés encore et encore ces deux dernières semaines"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Son iki haftada ilk kez dinlediklerin"
+msgstr "Écoutés pour la première fois ces deux dernières semaines"
 
 #: crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
@@ -3545,6 +3593,10 @@ msgstr "Réessayer"
 msgid "Tekrar dene ("
 msgstr "Réessayer ("
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Tekrar tekrar"
+msgstr "En boucle"
+
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "Tekrarcı"
 msgstr "Adepte de la répétition"
@@ -3609,7 +3661,7 @@ msgstr "Rap turc"
 msgid "Ukulele"
 msgstr "Ukulélé"
 
-#: crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Unutulan beğeniler"
 msgstr "Coups de cœur oubliés"
 
@@ -3777,7 +3829,7 @@ msgstr "Commencez à saisir pour voir des suggestions. Appuyez sur Entrée pour 
 msgid "Yazı boyutu"
 msgstr "Taille du texte"
 
-#: crates/flowy-app/src/pages/library.rs
+#: crates/flowy-app/src/pages/mod.rs
 msgid "Yeni keşifler"
 msgstr "Nouvelles découvertes"
 

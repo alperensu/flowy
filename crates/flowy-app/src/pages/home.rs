@@ -69,19 +69,23 @@ pub struct ShelfVm {
 }
 
 /// Yerel "Son çalınanlar" rafı (geçmiş varsa) + sağlayıcı rafları. Boş raflar atlanır.
-pub fn home_shelves(recent: &[Track], remote: &[HomeShelf]) -> Vec<ShelfVm> {
-    home_shelves_with_smart(recent, remote, true)
+pub fn home_shelves(
+    recent: &[Track],
+    remote: &[HomeShelf],
+    smart: &[super::SmartEntry],
+) -> Vec<ShelfVm> {
+    home_shelves_with_smart(recent, remote, Some(smart))
 }
 
 /// Rafları ilk açılış seçicisi için kurar; seçici görünürken akıllı rafı göstermez.
 pub fn picker_shelves(recent: &[Track], remote: &[HomeShelf]) -> Vec<ShelfVm> {
-    home_shelves_with_smart(recent, remote, false)
+    home_shelves_with_smart(recent, remote, None)
 }
 
 fn home_shelves_with_smart(
     recent: &[Track],
     remote: &[HomeShelf],
-    show_smart: bool,
+    smart: Option<&[super::SmartEntry]>,
 ) -> Vec<ShelfVm> {
     let mut out = Vec::new();
     if !recent.is_empty() {
@@ -90,10 +94,10 @@ fn home_shelves_with_smart(
             items: recent.iter().take(SHELF_LIMIT).map(track_card).collect(),
         });
     }
-    if show_smart {
+    if let Some(smart) = smart {
         out.push(ShelfVm {
             title: SHELF_SMART.into(),
-            items: super::library::smart_playlist_cards(),
+            items: super::library::smart_playlist_cards(smart),
         });
     }
     for s in remote {
