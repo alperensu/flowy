@@ -338,6 +338,13 @@ impl AudioProvider for YtMusic {
     }
 
     async fn resolve_streams(&self, track: &Track) -> ProviderResult<Vec<AudioStream>> {
+        // Another provider's id (e.g. a local library UUID) is never sent to YouTube.
+        if track.provider != crate::PROVIDER_ID {
+            return Err(ProviderError::new(
+                ErrorKind::NotFound,
+                "bu şarkı YouTube Music'ten değil",
+            ));
+        }
         if track.id.trim().is_empty() {
             return Err(ProviderError::new(ErrorKind::NotFound, "şarkı kimliği boş"));
         }

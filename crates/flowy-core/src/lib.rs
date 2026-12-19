@@ -8,6 +8,7 @@ mod chords;
 mod controller;
 mod downloads;
 mod listen;
+mod local;
 pub mod lyrics_cache;
 mod media;
 mod peaks;
@@ -36,6 +37,7 @@ pub use flowy_store::{CollectionKind, DownloadCollection, DownloadRow, DownloadS
 pub use listen::{
     LISTEN_COMPLETE_MS, ListenClock, counter_target, is_channel_id, is_video_id, listen_complete,
 };
+pub use local::{LOCAL_PROVIDER, LibraryFiles, LocalFirstAudio, is_local};
 pub use media::{CacheHit, DownloadQuality, MAX_IDLE_PARTIALS, MediaCache, PrefetchMode};
 pub use peaks::{BUCKETS as PEAK_BUCKETS, PEAKS_VERSION, PeakBuilder};
 pub use personalize::{

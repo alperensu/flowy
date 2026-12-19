@@ -234,6 +234,11 @@ impl DownloadManager {
     }
 
     pub fn download_track(&self, t: &Track) {
+        if crate::local::is_local(t) {
+            self.inner
+                .toast("Yerel şarkılar zaten bu cihazda, indirilmez");
+            return;
+        }
         match self.inner.store.download_enqueue(t) {
             Ok(_) => {
                 self.emit_row(&t.provider, &t.id);
@@ -250,6 +255,13 @@ impl DownloadManager {
         title: &str,
         tracks: &[Track],
     ) {
+        // Local files are already on this device: only online tracks are downloaded.
+        let online: Vec<Track> = tracks
+            .iter()
+            .filter(|t| !crate::local::is_local(t))
+            .cloned()
+            .collect();
+        let tracks = &online[..];
         if self
             .inner
             .store

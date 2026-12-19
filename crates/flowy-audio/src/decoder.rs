@@ -61,6 +61,18 @@ fn map_sym(e: SymError) -> DecodeError {
     }
 }
 
+/// Decoders: everything symphonia ships with the enabled features, plus libopus for Opus.
+fn codecs() -> &'static symphonia::core::codecs::registry::CodecRegistry {
+    static REGISTRY: std::sync::OnceLock<symphonia::core::codecs::registry::CodecRegistry> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = symphonia::core::codecs::registry::CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
+        registry
+    })
+}
+
 /// Extra duration sources for streams whose container does not report a usable duration
 /// (fragmented MP4 reports only the first fragment).
 #[derive(Debug, Default, Clone, Copy)]
@@ -212,26 +224,42 @@ pub struct TrackDecoder {
 impl TrackDecoder {
     pub fn open(reader: RangeReader, hints: DurationHints) -> Result<Self, DecodeError> {
         let expired = reader.expired_flag();
-        Self::open_media(Box::new(reader), expired, hints)
+        let mut probe_hint = Hint::new();
+        probe_hint.mime_type("audio/mp4");
+        Self::open_media(Box::new(reader), expired, hints, probe_hint)
+    }
+
+    /// Opens a local media source (a complete, seekable file). The container is detected from
+    /// the content; `ext` (file extension) only orders the probe candidates.
+    pub fn open_local(
+        media: Box<dyn symphonia::core::io::MediaSource>,
+        ext: Option<&str>,
+    ) -> Result<Self, DecodeError> {
+        let mut probe_hint = Hint::new();
+        if let Some(ext) = ext {
+            probe_hint.with_extension(ext);
+        }
+        Self::open_media(
+            media,
+            Arc::new(AtomicBool::new(false)),
+            DurationHints::default(),
+            probe_hint,
+        )
     }
 
     /// Opens a complete local audio file (no network, no cache entry).
     pub fn open_file(path: &std::path::Path) -> Result<Self, DecodeError> {
         let file = std::fs::File::open(path)?;
-        catch_unwind(AssertUnwindSafe(|| {
-            Self::open_media(
-                Box::new(file),
-                Arc::new(AtomicBool::new(false)),
-                DurationHints::default(),
-            )
-        }))
-        .unwrap_or_else(|_| Err(panic_error()))
+        let ext = path.extension().and_then(|e| e.to_str());
+        catch_unwind(AssertUnwindSafe(|| Self::open_local(Box::new(file), ext)))
+            .unwrap_or_else(|_| Err(panic_error()))
     }
 
     fn open_media(
         media: Box<dyn symphonia::core::io::MediaSource>,
         expired: Arc<AtomicBool>,
         hints: DurationHints,
+        probe_hint: Hint,
     ) -> Result<Self, DecodeError> {
         let with_flag = |e: SymError| {
             if expired.load(Ordering::SeqCst) {
@@ -241,11 +269,9 @@ impl TrackDecoder {
             }
         };
         let mss = MediaSourceStream::new(media, Default::default());
-        let mut hint = Hint::new();
-        hint.mime_type("audio/mp4");
         let format = symphonia::default::get_probe()
             .probe(
-                &hint,
+                &probe_hint,
                 mss,
                 FormatOptions::default(),
                 MetadataOptions::default(),
@@ -279,7 +305,7 @@ impl TrackDecoder {
                     .map(|n| n.saturating_mul(1000) / sample_rate as u64)
             });
         let duration_ms = hints.resolve(probed);
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
         let codec = decoder.codec_info().short_name;
@@ -830,6 +856,14 @@ impl TrackSource {
         cache: Option<Arc<CacheEntry>>,
         reader: Option<RangeReader>,
     ) -> Result<Self, DecodeError> {
+        if let Some(id) = crate::local::track_id_of(&stream.url) {
+            let Some(files) = crate::local::installed() else {
+                return Err(DecodeError::Other(
+                    "yerel dosya kaynağı kurulu değil".into(),
+                ));
+            };
+            return Self::open_local(files, id, device, start_ms, opts);
+        }
         // A demuxer panic on hostile media becomes a load failure instead of a stalled track.
         catch_unwind(AssertUnwindSafe(|| {
             Self::open_inner(
@@ -877,6 +911,54 @@ impl TrackSource {
             estimate_ms,
         };
         let dec = TrackDecoder::open(reader, hints)?;
+        let reopen = Box::new(move || {
+            let r = RangeReader::with_cache(
+                client.clone(),
+                stream.clone(),
+                rewriter.clone(),
+                cache.clone(),
+            )?;
+            TrackDecoder::open(r, hints)
+        });
+        Self::start(dec, reopen, loudness_db, (dev_rate, dev_ch), start_ms, opts)
+    }
+
+    /// Opens a local file through the installed [`crate::local::LocalFiles`]: complete and
+    /// seekable, no network and no cache.
+    pub fn open_local(
+        files: Arc<dyn crate::local::LocalFiles>,
+        track_id: &str,
+        device: (u32, usize),
+        start_ms: u64,
+        opts: SourceOptions,
+    ) -> Result<Self, DecodeError> {
+        let open = {
+            let (files, id) = (files, track_id.to_string());
+            move || -> Result<TrackDecoder, DecodeError> {
+                let f = files.open(&id).map_err(|e| match e {
+                    crate::local::LocalOpenError::Missing(m) => DecodeError::Other(m),
+                    crate::local::LocalOpenError::Failed(m) => DecodeError::Io(m),
+                })?;
+                let src = crate::local::FileSource::new(f.file, f.len);
+                catch_unwind(AssertUnwindSafe(|| {
+                    TrackDecoder::open_local(Box::new(src), f.ext.as_deref())
+                }))
+                .unwrap_or_else(|_| Err(panic_error()))
+            }
+        };
+        let dec = open()?;
+        Self::start(dec, Box::new(open), None, device, start_ms, opts)
+    }
+
+    /// Starts the decode thread on an opened decoder.
+    fn start(
+        dec: TrackDecoder,
+        reopen: Box<dyn Fn() -> Result<TrackDecoder, DecodeError> + Send>,
+        loudness_db: Option<f32>,
+        (dev_rate, dev_ch): (u32, usize),
+        start_ms: u64,
+        opts: SourceOptions,
+    ) -> Result<Self, DecodeError> {
         eprintln!(
             "[uyarı] flowy-audio: parça kaynağı codec={}, kaynak_hız={}, kaynak_kanal={}, çıkış_hız={dev_rate}, çıkış_kanal={}, yeniden_örnekleme={}",
             dec.codec,
@@ -889,15 +971,6 @@ impl TrackSource {
                 "evet"
             },
         );
-        let reopen = Box::new(move || {
-            let r = RangeReader::with_cache(
-                client.clone(),
-                stream.clone(),
-                rewriter.clone(),
-                cache.clone(),
-            )?;
-            TrackDecoder::open(r, hints)
-        });
         let duration_ms = dec.duration_ms;
         let dev_ch = dev_ch.max(1);
         let mut d = Decoding {

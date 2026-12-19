@@ -27,6 +27,7 @@ use tokio::sync::watch;
 use crate::audio_extras::AudioExtras;
 use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
+use crate::local::is_local;
 use crate::media::MediaCache;
 use crate::queue::{Queue, QueueSource, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
@@ -354,6 +355,8 @@ pub struct Controller {
     paused_resolve: bool,
     pending_play: bool,
     restored_awaiting_play: bool,
+    /// Why the current track cannot play (shown once when it is skipped).
+    unplayable_reason: Option<String>,
     preload_mode: PreloadMode,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
@@ -614,6 +617,13 @@ impl Controller {
             audio_src,
             store.clone(),
         ));
+        // Local tracks never reach the online provider: they resolve to a file of the local
+        // library (and the engine opens that file through the same library).
+        let local_files: Arc<dyn flowy_audio::local::LocalFiles> =
+            Arc::new(crate::local::LibraryFiles::new(store.clone()));
+        flowy_audio::local::install(local_files.clone());
+        let audio_src: Arc<dyn AudioProvider> =
+            Arc::new(crate::local::LocalFirstAudio::new(audio_src, local_files));
         let (cmd_tx, cmd_rx) = unbounded_channel();
         let (player_tx, player_rx) = unbounded_channel();
         let (internal_tx, internal_rx) = unbounded_channel();
@@ -734,6 +744,7 @@ impl Controller {
             paused_resolve: false,
             pending_play: false,
             restored_awaiting_play: false,
+            unplayable_reason: None,
             preload_mode: PreloadMode::default(),
             last_active: PlaybackState::Playing,
             known_streams: Vec::new(),
@@ -883,7 +894,10 @@ fn now_unix() -> i64 {
 
 /// The engine decodes AAC only; resolve results come sorted AAC-first.
 fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
-    streams.into_iter().find(|s| s.codec == AudioCodec::Aac)
+    // AAC for online tracks; a local file is accepted in any format (the engine probes it).
+    streams
+        .into_iter()
+        .find(|s| s.codec == AudioCodec::Aac || flowy_audio::local::track_id_of(&s.url).is_some())
 }
 
 impl Controller {
@@ -2121,6 +2135,7 @@ impl Controller {
         let plays = self.store.play_counts().unwrap_or_default();
         let seeds: Vec<_> = pick_seeds(&context, current, self.rec_round, SEEDS_PER_BATCH, &plays)
             .into_iter()
+            .filter(|track| !is_local(track))
             .map(|track| track.id.clone())
             .collect();
         if seeds.is_empty() {
@@ -2429,6 +2444,13 @@ impl Controller {
     }
 
     fn start_radio(&mut self, seed: Track, automatic: bool) {
+        // A local track has no online radio (its id is no provider id).
+        if is_local(&seed) {
+            if !automatic {
+                self.toast("Yerel şarkılar için radyo yok");
+            }
+            return;
+        }
         self.radio_epoch += 1;
         let epoch = self.radio_epoch;
         let meta = self.meta.clone();
@@ -3078,7 +3100,7 @@ impl Controller {
         }
         // Known to be offline: go straight to the next cached track instead of waiting for
         // a resolve that cannot work.
-        if self.known_offline() && self.skip_to_cached(autoplay) {
+        if self.known_offline() && !is_local(&track) && self.skip_to_cached(autoplay) {
             return;
         }
         self.ttfa = Some((Instant::now(), "ağ"));
@@ -3164,6 +3186,9 @@ impl Controller {
 
     /// Cache key of a resolved stream when played tracks are cached.
     fn cache_key(&self, track: &Track, stream: &AudioStream) -> Option<CacheKey> {
+        if is_local(track) {
+            return None; // a local file is read in place, never copied into the cache
+        }
         let m = self.media.as_ref().filter(|m| m.enabled())?;
         let key = CacheKey::new(&track.provider, &track.id, &format_of(&stream.url));
         // A corrupt file that is still open would be read again: play without the cache.
@@ -3260,7 +3285,8 @@ impl Controller {
         let offline = self.known_offline();
         let timeout = self.resolve_timeout();
         for t in upcoming {
-            if media.lookup(&t).is_some() || offline {
+            // A local file needs no look-ahead (nothing to resolve or fetch).
+            if is_local(&t) || media.lookup(&t).is_some() || offline {
                 continue;
             }
             if let Some((s, at)) = self.memo.get(&track_key(&t))
@@ -3301,7 +3327,7 @@ impl Controller {
         let mut found = false;
         for _ in 0..limit {
             match probe.skip() {
-                Some(t) if media.lookup(&t).is_some() => {
+                Some(t) if is_local(&t) || media.lookup(&t).is_some() => {
                     found = true;
                     break;
                 }
@@ -3579,7 +3605,7 @@ impl Controller {
                 self.preload_resolved(slot, &next, stream);
                 continue;
             }
-            if self.known_offline() {
+            if self.known_offline() && !is_local(&next) {
                 continue; // TrackEnded then skips to the next cached track
             }
             let src = self.audio_src.clone();
@@ -3722,8 +3748,12 @@ impl Controller {
             return;
         }
         // Only the first skip of a run is announced.
+        let reason = self.unplayable_reason.take();
         if self.skips == 1 {
-            self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor");
+            match reason {
+                Some(r) => self.toast(&format!("{r}; sıradakine geçiliyor")),
+                None => self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor"),
+            }
         }
         match self.queue.skip() {
             Some(_) => self.enter_current_with(true, autoplay),
@@ -3854,6 +3884,9 @@ impl Controller {
                 }
                 // The engine stopped on this track; skip it like an unplayable one.
                 if self.queue.current().is_some() {
+                    if self.queue.current().is_some_and(is_local) {
+                        self.unplayable_reason = Some(format!("Yerel dosya çalınamadı: {msg}"));
+                    }
                     self.on_unplayable();
                 }
             }
@@ -3968,6 +4001,9 @@ impl Controller {
     /// the chosen alternative, unless a downloaded copy of the original plays instead. Empty
     /// when that recording is not a YouTube Music one.
     fn segment_video_id(&self, track: &Track) -> String {
+        if track.provider != SEGMENT_PROVIDER {
+            return String::new(); // SponsorBlock knows YouTube video ids only
+        }
         let alt = self.store.alternative(&track.provider, &track.id);
         let downloaded_original = alt.is_some()
             && self
@@ -4161,7 +4197,7 @@ impl Controller {
         ev.duration_ms = duration;
         let counted = ev.counts();
         let prepared_at = Instant::now();
-        let target = counted
+        let target = (counted && !is_local(&s.track))
             .then(|| {
                 crate::listen::counter_target(
                     self.private_session,
@@ -4305,8 +4341,17 @@ impl Controller {
                 if epoch != self.load_gen || self.is_blocked(&track) {
                     return;
                 }
-                if let Err(e) = &result {
+                // A local file says nothing about the network: it never marks the app online
+                // or offline.
+                let local = is_local(&track);
+                if let Err(e) = &result
+                    && !local
+                {
                     self.note_resolve_failure(e.kind, &track);
+                }
+                if local && let Err(e) = &result {
+                    // A missing or unreadable file is skipped once (no retry, no re-resolve).
+                    self.unplayable_reason = Some(e.message.clone());
                 }
                 // A Play pressed while this paused load was resolving starts it now. After the
                 // sleep timer stopped playback nothing starts by itself.
@@ -4317,7 +4362,9 @@ impl Controller {
                 match result {
                     Ok(streams) => match pick_stream(streams) {
                         Some(stream) => {
-                            self.set_online();
+                            if !local {
+                                self.set_online();
+                            }
                             self.send_load(&track, stream, start_ms, autoplay);
                         }
                         None => self.on_unplayable_with(autoplay),
@@ -4381,13 +4428,17 @@ impl Controller {
                 {
                     return;
                 }
-                if let Err(e) = &result {
+                if let Err(e) = &result
+                    && !is_local(&track)
+                {
                     self.note_resolve_failure(e.kind, &track);
                 }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)
                 {
-                    self.set_online();
+                    if !is_local(&track) {
+                        self.set_online();
+                    }
                     self.preload_resolved(slot, &track, stream);
                 }
             }

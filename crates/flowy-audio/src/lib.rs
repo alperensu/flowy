@@ -9,6 +9,7 @@ pub mod eq;
 pub mod eq_book;
 pub mod fade;
 pub mod gain;
+pub mod local;
 pub mod mixer;
 pub mod output;
 pub use output::{output_devices, read_level};

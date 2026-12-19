@@ -773,11 +773,16 @@ impl Engine {
             self.prime_tx.clone(),
             stream.clone(),
         );
-        std::thread::spawn(move || {
-            crate::realtime::raise_producer_thread();
-            let reader = RangeReader::prime(client, request, rewriter, entry).ok();
-            let _ = tx.send((token, reader));
-        });
+        if crate::local::track_id_of(&request.url).is_some() {
+            // A local file has no connection to warm: it is ready at once (opened at the handover).
+            let _ = tx.send((token, None));
+        } else {
+            std::thread::spawn(move || {
+                crate::realtime::raise_producer_thread();
+                let reader = RangeReader::prime(client, request, rewriter, entry).ok();
+                let _ = tx.send((token, reader));
+            });
+        }
         self.primes[slot] = Some(Priming {
             token,
             stream,
@@ -891,6 +896,9 @@ impl Engine {
             } => self.load(stream, Some(key), start_ms, autoplay),
             PlayerCommand::Preload { stream, id } => self.preload(stream, None, id),
             PlayerCommand::PreloadCached { stream, key, id } => self.preload(stream, Some(key), id),
+            // A local file has nothing to fetch ahead of time.
+            PlayerCommand::Prefetch { stream, .. }
+                if crate::local::track_id_of(&stream.url).is_some() => {}
             PlayerCommand::Prefetch { stream, key } => {
                 let entry = key.and_then(|k| self.cfg.cache.as_ref().map(|c| c.entry(&k)));
                 let (client, rewriter) = (self.client.clone(), self.cfg.rewriter.clone());
@@ -1850,5 +1858,123 @@ mod tests {
             "{evs:?}"
         );
         assert!(e.ends.is_empty());
+    }
+
+    /// Local files through the engine's own load, seek, preload and handover paths (no device).
+    struct OneDir(std::path::PathBuf);
+
+    impl crate::local::LocalFiles for OneDir {
+        fn open(&self, id: &str) -> Result<crate::local::LocalFile, crate::local::LocalOpenError> {
+            let path = self.0.join(id);
+            let file = std::fs::File::open(&path)
+                .map_err(|_| crate::local::LocalOpenError::Missing("dosya yok".into()))?;
+            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            Ok(crate::local::LocalFile {
+                file,
+                len,
+                ext: Some("wav".into()),
+            })
+        }
+    }
+
+    fn tiny_wav(secs: f32) -> Vec<u8> {
+        let rate = 44_100u32;
+        let frames = (rate as f32 * secs) as usize;
+        let mut data = Vec::new();
+        for i in 0..frames {
+            let v =
+                ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 9000.0) as i16;
+            data.extend(v.to_le_bytes());
+            data.extend(v.to_le_bytes());
+        }
+        let mut w = Vec::new();
+        w.extend(b"RIFF");
+        w.extend((36 + data.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(2u16.to_le_bytes());
+        w.extend(rate.to_le_bytes());
+        w.extend((rate * 4).to_le_bytes());
+        w.extend(4u16.to_le_bytes());
+        w.extend(16u16.to_le_bytes());
+        w.extend(b"data");
+        w.extend((data.len() as u32).to_le_bytes());
+        w.extend(data);
+        w
+    }
+
+    fn wait_loaded(e: &mut Engine) {
+        let l = e
+            .load_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a source finished opening");
+        e.on_loaded(l);
+    }
+
+    #[test]
+    fn local_files_play_through_load_seek_preload_and_handover() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(1.5)).unwrap();
+        std::fs::write(dir.path().join("two"), tiny_wav(1.5)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
+
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+
+        // Load: no network, no cache.
+        e.handle(PlayerCommand::Load {
+            stream: local("one"),
+            start_ms: 0,
+            autoplay: true,
+        });
+        wait_loaded(&mut e);
+        assert!(e.mixer.current().is_some());
+        assert_eq!(e.state, PlaybackState::Playing);
+        let dur = e.mixer.current().unwrap().duration_ms().unwrap();
+        assert!((1450..=1550).contains(&dur), "duration {dur}");
+
+        // Seek.
+        e.handle(PlayerCommand::Seek(900));
+        assert_eq!(e.mixer.current().unwrap().position_ms(), 900);
+
+        // Preload: ready at once (nothing to warm), opened at the handover.
+        e.handle(PlayerCommand::Preload {
+            stream: local("two"),
+            id: 7,
+        });
+        let (token, reader) = e.prime_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(reader.is_none());
+        let prime = e
+            .primes
+            .iter_mut()
+            .flatten()
+            .find(|p| p.token == token)
+            .unwrap();
+        prime.ready = true;
+        e.prepare_next();
+        wait_loaded(&mut e);
+        assert!(
+            e.mixer.has_next(),
+            "the next local file is queued for the handover"
+        );
+
+        // A file that vanished reports a load failure for the current track.
+        std::fs::remove_file(dir.path().join("one")).unwrap();
+        e.handle(PlayerCommand::Load {
+            stream: local("one"),
+            start_ms: 0,
+            autoplay: true,
+        });
+        wait_loaded(&mut e);
+        let evs: Vec<PlayerEvent> = ev_rx.try_iter().collect();
+        assert!(
+            evs.iter().any(|ev| matches!(ev, PlayerEvent::Error(_))),
+            "{evs:?}"
+        );
+        assert_eq!(e.state, PlaybackState::Stopped);
     }
 }

@@ -9,6 +9,7 @@ async-trait.workspace = true
 crossbeam-channel.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-chords = { path = "../flowy-chords" }
+flowy-local = { path = "../flowy-local", default-features = false }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
 flowy-sponsorblock = { path = "../flowy-sponsorblock" }
 flowy-store = { path = "../flowy-store" }

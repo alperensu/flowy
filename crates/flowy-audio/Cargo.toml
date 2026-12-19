@@ -15,7 +15,8 @@ rubato = "5.1"
 rustfft = "6"
 serde.workspace = true
 sha2.workspace = true
-symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["isomp4", "aac", "alac", "mp3", "flac", "ogg", "vorbis", "wav", "pcm", "id3v2"] }
+symphonia-adapter-libopus = "0.3.0"
 thiserror.workspace = true
 
 [dev-dependencies]
