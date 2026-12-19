@@ -277,13 +277,9 @@ msgstr "アルバム • {artist}"
 msgid "Albüme git"
 msgstr "アルバムへ移動"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/detail.rs
 msgid "Albümler"
 msgstr "アルバム"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Albümler "
-msgstr "アルバム "
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Alfabetik"
@@ -3114,13 +3110,9 @@ msgstr "リストで再生中の曲の横に表示されるバー：静止、音
 msgid "Listeden çıkar"
 msgstr "プレイリストから削除"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
 msgstr "プレイリスト"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Listeler "
-msgstr "プレイリスト "
 
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Listelerde ara"
@@ -3804,13 +3796,9 @@ msgstr "アーティストページでは、アーティスト名が MusicBrainz
 msgid "Sanatçı yüklenemedi"
 msgstr "アーティストを読み込めませんでした"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Sanatçılar"
 msgstr "アーティスト"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Sanatçılar "
-msgstr "アーティスト "
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Sanatçıya git"
@@ -6055,13 +6043,9 @@ msgstr "再生はそのまま続きます。解析が終わるとここに表示
 msgid "Şarkı, sanatçı, albüm ya da liste ara"
 msgstr "曲、アーティスト、アルバム、プレイリストを検索"
 
-#: crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Şarkılar"
 msgstr "曲"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Şarkılar "
-msgstr "曲 "
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkılar ("

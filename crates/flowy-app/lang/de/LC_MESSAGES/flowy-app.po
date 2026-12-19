@@ -281,13 +281,9 @@ msgstr "Album • {artist}"
 msgid "Albüme git"
 msgstr "Zum Album"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/detail.rs
 msgid "Albümler"
 msgstr "Alben"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Albümler "
-msgstr "Alben "
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Alfabetik"
@@ -3123,13 +3119,9 @@ msgstr "Die Balken neben dem laufenden Titel in Listen: ruhend, dem Pegel folgen
 msgid "Listeden çıkar"
 msgstr "Aus Playlist entfernen"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
 msgstr "Playlists"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Listeler "
-msgstr "Playlists "
 
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Listelerde ara"
@@ -3815,13 +3807,9 @@ msgstr "Auf Künstlerseiten wird der Künstlername bei MusicBrainz und Spotify g
 msgid "Sanatçı yüklenemedi"
 msgstr "Künstler konnte nicht geladen werden"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Sanatçılar"
 msgstr "Künstler"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Sanatçılar "
-msgstr "Künstler "
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Sanatçıya git"
@@ -6101,13 +6089,9 @@ msgstr "Die Wiedergabe läuft weiter; sobald die Ergebnisse bereit sind, erschei
 msgid "Şarkı, sanatçı, albüm ya da liste ara"
 msgstr "Nach Titel, Künstler, Album oder Playlist suchen"
 
-#: crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Şarkılar"
 msgstr "Titel"
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Şarkılar "
-msgstr "Titel "
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkılar ("

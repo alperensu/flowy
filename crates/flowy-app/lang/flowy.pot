@@ -279,12 +279,8 @@ msgstr ""
 msgid "Albüme git"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/src/pages/detail.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/src/pages/detail.rs
 msgid "Albümler"
-msgstr ""
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Albümler "
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
@@ -3121,12 +3117,8 @@ msgstr ""
 msgid "Listeden çıkar"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
-msgstr ""
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Listeler "
 msgstr ""
 
 #: crates/flowy-app/ui/components/overlays.slint
@@ -3813,12 +3805,8 @@ msgstr ""
 msgid "Sanatçı yüklenemedi"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Sanatçılar"
-msgstr ""
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Sanatçılar "
 msgstr ""
 
 #: crates/flowy-app/src/pages/mod.rs
@@ -6099,12 +6087,8 @@ msgstr ""
 msgid "Şarkı, sanatçı, albüm ya da liste ara"
 msgstr ""
 
-#: crates/flowy-app/ui/pages/quick_search.slint
+#: crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Şarkılar"
-msgstr ""
-
-#: crates/flowy-app/ui/pages/search.slint
-msgid "Şarkılar "
 msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint

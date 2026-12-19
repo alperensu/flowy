@@ -209,7 +209,10 @@ export component DetailHeader inherits Rectangle {
             }
             Rectangle { height: Theme.sp-12; }
             Rectangle {
-                height: root.actions-h;
+                // Boş "Yerel müzik" sayfasında çalacak şey yok: Çal ve Karıştır hiç çizilmez.
+                property <bool> none: DetailState.kind == "locallib" && DetailState.tracks.length == 0;
+                height: self.none ? 0px : root.actions-h;
+                visible: !self.none;
                 play := ActionButton {
                     // Sayfanın kaynağı çalıyorsa düğme duraklat/devam eder (baştan başlatmaz).
                     property <bool> pausable: DetailState.source-active && AppState.now.playing;

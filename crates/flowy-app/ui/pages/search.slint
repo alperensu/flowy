@@ -203,22 +203,22 @@ export component SearchPage inherits Rectangle {
                 spacing: Theme.sp-8;
                 alignment: start;
                 t0 := Chip {
-                    text: @tr("Şarkılar ") + SearchState.tab-counts[0];
+                    text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
                     clicked => { SearchState.tab = 0; }
                 }
                 t1 := Chip {
-                    text: @tr("Sanatçılar ") + SearchState.tab-counts[1];
+                    text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
                     clicked => { SearchState.tab = 1; }
                 }
                 t2 := Chip {
-                    text: @tr("Albümler ") + SearchState.tab-counts[2];
+                    text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
                     clicked => { SearchState.tab = 2; }
                 }
                 t3 := Chip {
-                    text: @tr("Listeler ") + SearchState.tab-counts[3];
+                    text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
                     clicked => { SearchState.tab = 3; }
                 }

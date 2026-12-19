@@ -982,6 +982,8 @@ component TrackRowBody inherits Rectangle {
                     color: root.playing ? Theme.accent : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
+                    min-width: 0px;
+                    horizontal-stretch: 0;
                 }
                 // Dosyası bulunamayan yerel şarkı: satır soluk, başlıkta etiket; tıklayınca nedenini açıklar.
                 if root.track.unavailable: Rectangle {
@@ -1000,6 +1002,7 @@ component TrackRowBody inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
+                Rectangle { horizontal-stretch: 1; min-width: 0px; }
                 if root.track.explicit: Rectangle {
                     width: 16px;
                     height: 16px;
