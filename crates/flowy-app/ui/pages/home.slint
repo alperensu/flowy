@@ -1,5 +1,5 @@
 import { ListView, AutoScrollView } from "../components/autoscroll.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Phone } from "../theme.slint";
 import { HomeState } from "../state.slint";
 import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -36,7 +36,7 @@ component Onboarding inherits VerticalLayout {
     }
 
     // Türler (`home::GENRES` ile aynı sıra).
-    VerticalLayout {
+    if !Phone.active: VerticalLayout {
         spacing: Theme.sp-8;
         GenreRow {
             base: 0;
@@ -49,6 +49,26 @@ component Onboarding inherits VerticalLayout {
         GenreRow {
             base: 8;
             names: [@tr("Lo-fi"), @tr("Caz"), @tr("Klasik"), @tr("Metal")];
+        }
+    }
+    // Telefon: dar ekrana sığması için satır başına üç çip.
+    if Phone.active: VerticalLayout {
+        spacing: Theme.sp-8;
+        GenreRow {
+            base: 0;
+            names: [@tr("Türkçe rap"), @tr("Türkçe pop"), @tr("Türk rock")];
+        }
+        GenreRow {
+            base: 3;
+            names: [@tr("Arabesk"), @tr("Anadolu rock"), @tr("Elektronik")];
+        }
+        GenreRow {
+            base: 6;
+            names: [@tr("Yabancı pop"), @tr("Yabancı rap"), @tr("Lo-fi")];
+        }
+        GenreRow {
+            base: 9;
+            names: [@tr("Caz"), @tr("Klasik"), @tr("Metal")];
         }
     }
 
@@ -64,7 +84,8 @@ component Onboarding inherits VerticalLayout {
         HorizontalLayout {
             alignment: start;
             TextField {
-                width: 420px;
+                preferred-width: 420px;
+                min-width: 0px;
                 icon: @image-url("../icons/search.svg");
                 placeholder: @tr("Sanatçı ara");
                 edited(t) => { HomeState.seed-search(t); }

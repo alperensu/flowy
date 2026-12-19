@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion } from "../theme.slint";
+import { Theme, Motion, Phone } from "../theme.slint";
 import { SearchState, Pages } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
@@ -87,7 +87,7 @@ export component SearchPage inherits Rectangle {
         }
 
         HorizontalLayout {
-            padding-right: Theme.sp-16;
+            padding-right: Phone.active ? 0px : Theme.sp-16;
             field := TextField {
                 max-width: 640px;
                 icon: @image-url("../icons/search.svg");
@@ -156,7 +156,7 @@ export component SearchPage inherits Rectangle {
                 brand: true;
                 top: true;
                 title: @tr("Ne dinlemek istersin?");
-                body: @tr("Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.");
+                body: Phone.active ? @tr("Şarkı, sanatçı veya albüm adı yazmaya başla; öneriler belirir.") : @tr("Yazmaya başla; öneriler belirir. Enter ile tüm sonuçları gör. Her yerden Ctrl+K ile hızlı arama açılır.");
             }
         }
 

@@ -6448,6 +6448,10 @@ msgid "Şarkı çalmaya devam eder; sonuç hazır olunca burada akar."
 msgstr "La reproducción continúa. Los resultados aparecerán sincronizados cuando estén listos."
 
 #: crates/flowy-app/ui/pages/search.slint
+msgid "Şarkı, sanatçı veya albüm adı yazmaya başla; öneriler belirir."
+msgstr "Empieza a escribir el nombre de una canción, artista o álbum; aparecerán sugerencias."
+
+#: crates/flowy-app/ui/pages/search.slint
 msgid "Şarkı, sanatçı, albüm ya da liste ara"
 msgstr "Busca una canción, un artista, un álbum o una lista"
 

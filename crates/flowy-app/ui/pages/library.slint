@@ -234,7 +234,7 @@ export component LibraryPage inherits Rectangle {
 
         HorizontalLayout {
             spacing: Theme.sp-12;
-            padding-right: Theme.sp-16;
+            padding-right: Phone.active ? 0px : Theme.sp-16;
             PageTitle {
                 text: LibraryState.in-folder ? LibraryState.folder-name : @tr("Kütüphane");
                 sub: LibraryState.in-folder ? @tr("Klasör") : "";
