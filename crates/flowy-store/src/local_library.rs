@@ -201,11 +201,11 @@ fn root_from_row(r: &Row) -> rusqlite::Result<LocalRoot> {
     })
 }
 
-const TRACK_COLUMNS: &str = "id, root_id, rel_path, size_bytes, mtime_ms, container, duration_ms, \
+pub(crate) const TRACK_COLUMNS: &str = "id, root_id, rel_path, size_bytes, mtime_ms, container, duration_ms, \
      title, artists_json, album, album_artist, disc_no, track_no, year, tag_sig, cover_key, \
      availability, native_file_key";
 
-fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
+pub(crate) fn track_from_row(r: &Row) -> rusqlite::Result<LocalTrackRecord> {
     let artists_json: String = r.get(8)?;
     let artists: Vec<String> = serde_json::from_str(&artists_json).unwrap_or_default();
     let availability: String = r.get(16)?;

@@ -1,0 +1,849 @@
+//! The receiver: pairing with a host, refreshing the read-only mirror of its published library
+//! (staged, then activated atomically) and explicit offline downloads.
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
+use flowy_store::{
+    LAN_PROVIDER, LanEntry, LanHostRecord, LanOfflineRow, MirrorPlaylist, MirrorTrack,
+    OFFLINE_COMPLETE, OFFLINE_PARTIAL, Store, is_uuid_like, split_lan_track_id,
+};
+
+use crate::client::{Endpoint, LanClient, LanError};
+use crate::token::TokenStore;
+use crate::wire::{CatalogRow, MAX_PAGE, PairingString};
+
+/// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
+pub const MAX_MIRROR_TRACKS: u64 = 500_000;
+pub const MAX_MIRROR_ROWS: u64 = 2_000_000;
+pub const MAX_OFFLINE_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Default room for offline copies.
+pub const DEFAULT_OFFLINE_QUOTA: u64 = 20 * 1024 * 1024 * 1024;
+
+const PART_SUFFIX: &str = ".part";
+const AUDIO_SUFFIX: &str = ".audio";
+
+#[derive(Debug, Clone)]
+pub struct ReceiverConfig {
+    /// Total bytes the offline copies may take.
+    pub offline_quota: u64,
+    /// Timeout of a whole offline download request.
+    pub download_timeout: Duration,
+}
+
+impl Default for ReceiverConfig {
+    fn default() -> Self {
+        Self {
+            offline_quota: DEFAULT_OFFLINE_QUOTA,
+            download_timeout: Duration::from_secs(60 * 60),
+        }
+    }
+}
+
+/// What a refresh did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshReport {
+    pub revision: i64,
+    /// The host reported no change; the active mirror was kept.
+    pub unchanged: bool,
+    pub tracks: u64,
+    pub playlists: u64,
+}
+
+pub struct LanReceiver {
+    store: Store,
+    tokens: Arc<dyn TokenStore>,
+    offline_dir: PathBuf,
+    cfg: ReceiverConfig,
+}
+
+fn endpoint_of(h: &LanHostRecord) -> Result<Endpoint, LanError> {
+    let address: IpAddr = h
+        .address
+        .parse()
+        .map_err(|_| LanError::Other("kayıtlı adres geçersiz".into()))?;
+    Ok(Endpoint {
+        address,
+        port: h.port,
+        fingerprint: h.fingerprint.clone(),
+    })
+}
+
+fn other(e: impl std::fmt::Display) -> LanError {
+    LanError::Other(e.to_string())
+}
+
+impl LanReceiver {
+    pub fn new(
+        store: Store,
+        tokens: Arc<dyn TokenStore>,
+        offline_dir: impl Into<PathBuf>,
+        cfg: ReceiverConfig,
+    ) -> Self {
+        Self {
+            store,
+            tokens,
+            offline_dir: offline_dir.into(),
+            cfg,
+        }
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn offline_dir(&self) -> &Path {
+        &self.offline_dir
+    }
+
+    // ----- pairing -----
+
+    /// Pairs with the host described by a `flowy-pair:v1:...` string. The connection is made
+    /// only to the fingerprint in the string; the host then waits for its owner's approval.
+    pub fn pair(&self, pairing: &str, device_label: &str) -> Result<LanHostRecord, LanError> {
+        let p = PairingString::parse(pairing)
+            .ok_or_else(|| LanError::Other("eşleşme kodu okunamadı".into()))?;
+        let endpoint = Endpoint {
+            address: IpAddr::V4(p.address),
+            port: p.port,
+            fingerprint: p.fingerprint.clone(),
+        };
+        let client = LanClient::new(&endpoint, None)?;
+        let resp = client.pair(&p.code, device_label)?;
+        if resp.host_id != p.host_id {
+            return Err(LanError::Protocol("cihaz kimliği eşleşmedi".into()));
+        }
+        if !is_uuid_like(&resp.host_id) || resp.token.is_empty() || resp.token.len() > 128 {
+            return Err(LanError::Protocol("geçersiz eşleşme yanıtı".into()));
+        }
+        self.tokens.set(&resp.host_id, &resp.token).map_err(other)?;
+        let label: String = resp
+            .host_label
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(48)
+            .collect();
+        let record = LanHostRecord {
+            host_id: resp.host_id,
+            label: if label.trim().is_empty() {
+                "Flowy".into()
+            } else {
+                label
+            },
+            address: p.address.to_string(),
+            port: p.port,
+            fingerprint: p.fingerprint,
+            device_id: resp.device_id,
+            paired_at: 0,
+            active_snapshot: None,
+            catalog_revision: 0,
+            refreshed_at: None,
+            stale: false,
+        };
+        self.store.lan_host_put(&record).map_err(other)?;
+        self.store
+            .lan_host(&record.host_id)
+            .map_err(other)?
+            .ok_or_else(|| LanError::Other("eşleşme kaydedilemedi".into()))
+    }
+
+    pub fn hosts(&self) -> anyhow::Result<Vec<LanHostRecord>> {
+        self.store.lan_hosts()
+    }
+
+    /// Changes where a paired host is reached; the pinned certificate stays.
+    pub fn set_endpoint(&self, host_id: &str, address: IpAddr, port: u16) -> anyhow::Result<bool> {
+        self.store
+            .lan_host_set_endpoint(host_id, &address.to_string(), port)
+    }
+
+    /// Forgets a host: token, mirror and offline copies are removed.
+    pub fn forget(&self, host_id: &str) -> anyhow::Result<()> {
+        let rows = self.store.lan_host_remove(host_id)?;
+        for r in rows {
+            self.delete_offline_files(&r.file_name);
+        }
+        self.tokens.delete(host_id)?;
+        Ok(())
+    }
+
+    /// A client for a paired host (reads the token from the token store).
+    pub fn client(&self, host_id: &str) -> Result<LanClient, LanError> {
+        self.client_with_timeout(host_id, Duration::from_secs(30))
+    }
+
+    fn client_with_timeout(&self, host_id: &str, t: Duration) -> Result<LanClient, LanError> {
+        let host = self
+            .store
+            .lan_host(host_id)
+            .map_err(other)?
+            .ok_or(LanError::NotFound)?;
+        let token = self
+            .tokens
+            .get(host_id)
+            .map_err(other)?
+            .ok_or(LanError::Unauthorized)?;
+        LanClient::with_timeout(&endpoint_of(&host)?, Some(token), t)
+    }
+
+    /// A client with a long timeout for audio streams.
+    pub fn stream_client(&self, host_id: &str) -> Result<LanClient, LanError> {
+        self.client_with_timeout(host_id, self.cfg.download_timeout)
+    }
+
+    // ----- refresh -----
+
+    /// Pulls the host's published catalog into a staged snapshot and activates it atomically.
+    /// A failure leaves the previous snapshot in place, marked stale.
+    pub fn refresh(&self, host_id: &str) -> Result<RefreshReport, LanError> {
+        let client = self.client(host_id)?;
+        let host = self
+            .store
+            .lan_host(host_id)
+            .map_err(other)?
+            .ok_or(LanError::NotFound)?;
+        let mut restarts = 0;
+        loop {
+            match self.refresh_once(&client, &host) {
+                Err(LanError::StaleCursor(_)) if restarts < 3 => restarts += 1,
+                Err(e) => {
+                    let _ = self.store.lan_host_mark_stale(host_id, true);
+                    return Err(e);
+                }
+                Ok(r) => return Ok(r),
+            }
+        }
+    }
+
+    fn refresh_once(
+        &self,
+        client: &LanClient,
+        host: &LanHostRecord,
+    ) -> Result<RefreshReport, LanError> {
+        let host_id = host.host_id.as_str();
+        let since = host.active_snapshot.map(|_| host.catalog_revision);
+        let mut page = client.catalog(since, None, MAX_PAGE)?;
+        if page.host_id != host_id {
+            return Err(LanError::Protocol("cihaz kimliği değişmiş".into()));
+        }
+        if page.unchanged && host.active_snapshot.is_some() {
+            self.store
+                .lan_host_mark_stale(host_id, false)
+                .map_err(other)?;
+            return Ok(RefreshReport {
+                revision: page.revision,
+                unchanged: true,
+                tracks: self.store.lan_mirror_track_count(host_id).map_err(other)?,
+                playlists: self
+                    .store
+                    .lan_mirror_playlists(host_id)
+                    .map_err(other)?
+                    .len() as u64,
+            });
+        }
+        let snapshot = self.store.lan_mirror_begin(host_id).map_err(other)?;
+        let revision = page.revision;
+        let staged = self.stage(client, host_id, snapshot, &mut page);
+        match staged {
+            Ok((tracks, playlists)) => {
+                self.store
+                    .lan_mirror_activate(host_id, snapshot, revision)
+                    .map_err(other)?;
+                Ok(RefreshReport {
+                    revision,
+                    unchanged: false,
+                    tracks,
+                    playlists,
+                })
+            }
+            Err(e) => {
+                let _ = self.store.lan_mirror_abort(host_id, snapshot);
+                Err(e)
+            }
+        }
+    }
+
+    fn stage(
+        &self,
+        client: &LanClient,
+        host_id: &str,
+        snapshot: i64,
+        first: &mut crate::wire::CatalogPage,
+    ) -> Result<(u64, u64), LanError> {
+        let revision = first.revision;
+        let (mut tracks, mut playlists, mut rows_total) = (0u64, 0u64, 0u64);
+        let mut like_pos = 0i64;
+        let mut known_playlists = std::collections::HashSet::new();
+        let mut page_count = 0;
+        let mut current = std::mem::replace(
+            first,
+            crate::wire::CatalogPage {
+                host_id: String::new(),
+                revision,
+                unchanged: false,
+                rows: Vec::new(),
+                next: None,
+            },
+        );
+        loop {
+            page_count += 1;
+            if current.revision != revision {
+                return Err(LanError::StaleCursor(current.revision));
+            }
+            rows_total += current.rows.len() as u64;
+            if rows_total > MAX_MIRROR_ROWS || page_count > 20_000 {
+                return Err(LanError::Protocol("katalog çok büyük".into()));
+            }
+            let mut batch: Vec<MirrorTrack> = Vec::new();
+            for row in current.rows {
+                match row {
+                    CatalogRow::Track {
+                        id,
+                        title,
+                        artists,
+                        album,
+                        duration_ms,
+                        container,
+                        size,
+                        rev,
+                        cover,
+                    } => {
+                        if !is_uuid_like(&id)
+                            || !matches!(
+                                container.as_str(),
+                                "mp3" | "flac" | "m4a" | "ogg" | "opus" | "wav"
+                            )
+                            || rev.len() > 32
+                        {
+                            return Err(LanError::Protocol("geçersiz parça satırı".into()));
+                        }
+                        tracks += 1;
+                        if tracks > MAX_MIRROR_TRACKS {
+                            return Err(LanError::Protocol("katalog çok büyük".into()));
+                        }
+                        batch.push(MirrorTrack {
+                            track_id: id,
+                            title: title.chars().take(512).collect(),
+                            artists: artists
+                                .into_iter()
+                                .take(32)
+                                .map(|a| a.chars().take(256).collect())
+                                .collect(),
+                            album: album.map(|a| a.chars().take(512).collect()),
+                            duration_ms,
+                            container,
+                            size_bytes: size,
+                            media_rev: rev,
+                            has_cover: cover,
+                        });
+                    }
+                    CatalogRow::Playlist { id, name, count } => {
+                        if id.is_empty() || id.len() > 64 {
+                            return Err(LanError::Protocol("geçersiz liste".into()));
+                        }
+                        playlists += 1;
+                        known_playlists.insert(id.clone());
+                        self.store
+                            .lan_mirror_put_playlist(
+                                host_id,
+                                snapshot,
+                                &MirrorPlaylist {
+                                    playlist_id: id,
+                                    name: name.chars().take(256).collect(),
+                                    track_count: count,
+                                },
+                            )
+                            .map_err(other)?;
+                    }
+                    CatalogRow::PlaylistEntry {
+                        playlist,
+                        pos,
+                        entry,
+                    } => {
+                        if !known_playlists.contains(&playlist) {
+                            return Err(LanError::Protocol("bilinmeyen liste girdisi".into()));
+                        }
+                        self.store
+                            .lan_mirror_put_entry(
+                                host_id,
+                                snapshot,
+                                &playlist,
+                                i64::from(pos),
+                                &entry_json(&entry)?,
+                            )
+                            .map_err(other)?;
+                    }
+                    CatalogRow::Like { pos: _, entry } => {
+                        self.store
+                            .lan_mirror_put_like(host_id, snapshot, like_pos, &entry_json(&entry)?)
+                            .map_err(other)?;
+                        like_pos += 1;
+                    }
+                }
+            }
+            self.store
+                .lan_mirror_put_tracks(host_id, snapshot, &batch)
+                .map_err(other)?;
+            let Some(next) = current.next.clone() else {
+                break;
+            };
+            current = client.catalog(None, Some(&next), MAX_PAGE)?;
+        }
+        Ok((tracks, playlists))
+    }
+
+    // ----- reading the mirror -----
+
+    pub fn tracks(
+        &self,
+        host_id: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<Track>> {
+        Ok(self
+            .store
+            .lan_mirror_tracks(host_id, after, limit)?
+            .iter()
+            .map(|t| t.to_track(host_id))
+            .collect())
+    }
+
+    pub fn playlists(&self, host_id: &str) -> anyhow::Result<Vec<MirrorPlaylist>> {
+        self.store.lan_mirror_playlists(host_id)
+    }
+
+    fn entries_to_tracks(&self, host_id: &str, jsons: Vec<String>) -> anyhow::Result<Vec<Track>> {
+        let mut out = Vec::new();
+        for j in jsons {
+            let Ok(entry) = serde_json::from_str::<LanEntry>(&j) else {
+                continue;
+            };
+            match entry {
+                LanEntry::Local { track_id } => {
+                    if let Some(t) = self.store.lan_mirror_track(host_id, &track_id)? {
+                        out.push(t.to_track(host_id));
+                    }
+                }
+                LanEntry::Ref {
+                    provider,
+                    id,
+                    title,
+                    artists,
+                    album,
+                    duration_ms,
+                } => {
+                    // A reference never becomes a `lan` or `local` track.
+                    if provider == LAN_PROVIDER || provider == flowy_store::LOCAL_PROVIDER {
+                        continue;
+                    }
+                    out.push(Track {
+                        provider,
+                        id,
+                        title,
+                        artists: artists
+                            .into_iter()
+                            .map(|name| ArtistRef { id: None, name })
+                            .collect(),
+                        album: album.map(|name| AlbumRef {
+                            id: String::new(),
+                            name,
+                        }),
+                        duration_ms,
+                        thumbnails: Vec::new(),
+                        explicit: false,
+                        view_count: None,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn playlist_tracks(&self, host_id: &str, playlist_id: &str) -> anyhow::Result<Vec<Track>> {
+        let jsons = self
+            .store
+            .lan_mirror_playlist_entries(host_id, playlist_id)?;
+        self.entries_to_tracks(host_id, jsons)
+    }
+
+    pub fn liked_tracks(&self, host_id: &str) -> anyhow::Result<Vec<Track>> {
+        let jsons = self.store.lan_mirror_likes(host_id)?;
+        self.entries_to_tracks(host_id, jsons)
+    }
+
+    /// The mirrored track behind a `lan` track id, if it is in the active snapshot.
+    pub fn mirror_track(
+        &self,
+        lan_track_id: &str,
+    ) -> anyhow::Result<Option<(String, MirrorTrack)>> {
+        let Some((host, track)) = split_lan_track_id(lan_track_id) else {
+            return Ok(None);
+        };
+        Ok(self
+            .store
+            .lan_mirror_track(host, track)?
+            .map(|t| (host.to_string(), t)))
+    }
+
+    // ----- offline copies -----
+
+    fn paths(&self, file_name: &str) -> (PathBuf, PathBuf) {
+        let done = self.offline_dir.join(file_name);
+        let part = self.offline_dir.join(format!("{file_name}{PART_SUFFIX}"));
+        (done, part)
+    }
+
+    fn delete_offline_files(&self, file_name: &str) {
+        if !valid_file_name(file_name) {
+            return;
+        }
+        let (done, part) = self.paths(file_name);
+        let _ = std::fs::remove_file(done);
+        let _ = std::fs::remove_file(part);
+    }
+
+    /// Path of a complete offline copy, if there is one.
+    pub fn offline_file(&self, host_id: &str, track_id: &str) -> Option<(PathBuf, LanOfflineRow)> {
+        let row = self.store.lan_offline_get(host_id, track_id).ok()??;
+        if row.state != OFFLINE_COMPLETE || !valid_file_name(&row.file_name) {
+            return None;
+        }
+        let (done, _) = self.paths(&row.file_name);
+        let len = std::fs::metadata(&done).ok()?.len();
+        (len == row.expected_len).then_some((done, row))
+    }
+
+    pub fn offline_rows(&self, host_id: Option<&str>) -> anyhow::Result<Vec<LanOfflineRow>> {
+        self.store.lan_offline_list(host_id)
+    }
+
+    /// Deletes an offline copy (complete or partial) and its row.
+    pub fn remove_offline(&self, host_id: &str, track_id: &str) -> anyhow::Result<()> {
+        if let Some(row) = self.store.lan_offline_get(host_id, track_id)? {
+            self.delete_offline_files(&row.file_name);
+        }
+        self.store.lan_offline_remove(host_id, track_id)?;
+        Ok(())
+    }
+
+    /// Brings the offline rows and files back in step (run at startup): rows whose file is
+    /// gone or the wrong size are dropped, partial progress follows the real `.part` size, and
+    /// files nobody owns are deleted.
+    pub fn reconcile_offline(&self) -> anyhow::Result<()> {
+        let rows = self.store.lan_offline_list(None)?;
+        let mut owned = std::collections::HashSet::new();
+        for r in rows {
+            if !valid_file_name(&r.file_name) {
+                self.store.lan_offline_remove(&r.host_id, &r.track_id)?;
+                continue;
+            }
+            owned.insert(r.file_name.clone());
+            let (done, part) = self.paths(&r.file_name);
+            let done_len = std::fs::metadata(&done).ok().map(|m| m.len());
+            let part_len = std::fs::metadata(&part).ok().map(|m| m.len());
+            if r.state == OFFLINE_COMPLETE {
+                if done_len != Some(r.expected_len) {
+                    self.delete_offline_files(&r.file_name);
+                    self.store.lan_offline_remove(&r.host_id, &r.track_id)?;
+                }
+                let _ = std::fs::remove_file(&part);
+            } else {
+                match part_len {
+                    Some(n) if n <= r.expected_len => self.store.lan_offline_set_progress(
+                        &r.host_id,
+                        &r.track_id,
+                        n,
+                        OFFLINE_PARTIAL,
+                    )?,
+                    Some(_) => {
+                        let _ = std::fs::remove_file(&part);
+                        self.store.lan_offline_set_progress(
+                            &r.host_id,
+                            &r.track_id,
+                            0,
+                            OFFLINE_PARTIAL,
+                        )?;
+                    }
+                    None => self.store.lan_offline_set_progress(
+                        &r.host_id,
+                        &r.track_id,
+                        0,
+                        OFFLINE_PARTIAL,
+                    )?,
+                }
+            }
+        }
+        if let Ok(dir) = std::fs::read_dir(&self.offline_dir) {
+            for e in dir.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let base = name.strip_suffix(PART_SUFFIX).unwrap_or(&name);
+                if valid_file_name(base) && !owned.contains(base) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Downloads one track for offline use: into a generated temp file, resuming a partial
+    /// one when the revision and length agree, verified, then renamed into place. Returns the
+    /// path of the complete copy. `progress(done, total)` is called as bytes arrive; set
+    /// `cancel` to stop (the partial file is kept for a later resume).
+    pub fn download(
+        &self,
+        host_id: &str,
+        track_id: &str,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<PathBuf, LanError> {
+        if !is_uuid_like(host_id) || !is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let track = self
+            .store
+            .lan_mirror_track(host_id, track_id)
+            .map_err(other)?
+            .ok_or(LanError::NotFound)?;
+        let expected = track.size_bytes;
+        if expected > MAX_OFFLINE_TRACK_BYTES {
+            return Err(LanError::Other("dosya çok büyük".into()));
+        }
+        if let Some((path, row)) = self.offline_file(host_id, track_id)
+            && row.media_rev == track.media_rev
+        {
+            return Ok(path);
+        }
+        let existing = self
+            .store
+            .lan_offline_get(host_id, track_id)
+            .map_err(other)?;
+        let used: u64 = self
+            .store
+            .lan_offline_list(None)
+            .map_err(other)?
+            .iter()
+            .filter(|r| !(r.host_id == host_id && r.track_id == track_id))
+            .map(|r| r.expected_len)
+            .sum();
+        if used.saturating_add(expected) > self.cfg.offline_quota {
+            return Err(LanError::Other("çevrimdışı alan kotası dolu".into()));
+        }
+        std::fs::create_dir_all(&self.offline_dir).map_err(other)?;
+        // A copy of another revision is stale: start over under a fresh name.
+        let reusable = existing
+            .as_ref()
+            .filter(|r| r.media_rev == track.media_rev && valid_file_name(&r.file_name));
+        if let Some(old) = existing.as_ref()
+            && reusable.is_none()
+        {
+            self.delete_offline_files(&old.file_name);
+        }
+        let file_name = reusable
+            .map(|r| r.file_name.clone())
+            .unwrap_or_else(|| format!("{}{AUDIO_SUFFIX}", uuid::Uuid::new_v4()));
+        let (done_path, part_path) = self.paths(&file_name);
+        let mut have = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if have > expected || reusable.is_none() {
+            have = 0;
+        }
+        let mut row = LanOfflineRow {
+            host_id: host_id.to_string(),
+            track_id: track_id.to_string(),
+            media_rev: track.media_rev.clone(),
+            expected_len: expected,
+            file_name: file_name.clone(),
+            state: OFFLINE_PARTIAL.to_string(),
+            bytes_done: have,
+            title: track.title.clone(),
+            artists: track.artists.clone(),
+            album: track.album.clone(),
+            duration_ms: track.duration_ms,
+            container: track.container.clone(),
+            updated_at: 0,
+        };
+        self.store.lan_offline_put(&row).map_err(other)?;
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&part_path)
+            .map_err(other)?;
+        if have < expected || expected == 0 {
+            let client = self.stream_client(host_id)?;
+            let etag = format!("\"{}\"", track.media_rev);
+            let range = (have > 0).then(|| format!("bytes={have}-"));
+            let resp = client.audio(
+                track_id,
+                range.as_deref(),
+                (have > 0).then_some(etag.as_str()),
+            )?;
+            let status = resp.status().as_u16();
+            let resp_etag = resp
+                .headers()
+                .get("etag")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            if resp_etag.as_deref() != Some(etag.as_str()) {
+                // The host serves another revision than the catalog said.
+                let _ = std::fs::remove_file(&part_path);
+                self.store
+                    .lan_offline_remove(host_id, track_id)
+                    .map_err(other)?;
+                return Err(LanError::Changed);
+            }
+            match status {
+                206 => {
+                    let ok = resp
+                        .headers()
+                        .get("content-range")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(parse_content_range)
+                        .is_some_and(|(a, total)| a == have && total == expected);
+                    if !ok {
+                        return Err(LanError::Changed);
+                    }
+                }
+                200 => {
+                    // No (or refused) range: the whole file comes again.
+                    if resp.content_length() != Some(expected) {
+                        return Err(LanError::Changed);
+                    }
+                    have = 0;
+                }
+                _ => return Err(LanError::Changed),
+            }
+            file.set_len(have).map_err(other)?;
+            file.seek(SeekFrom::Start(have)).map_err(other)?;
+            let mut written = have;
+            let mut body = resp;
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut last_saved = written;
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    let _ = file.sync_all();
+                    let _ = self.store.lan_offline_set_progress(
+                        host_id,
+                        track_id,
+                        written,
+                        OFFLINE_PARTIAL,
+                    );
+                    return Err(LanError::Cancelled);
+                }
+                let n = match body.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        let _ = file.sync_all();
+                        let _ = self.store.lan_offline_set_progress(
+                            host_id,
+                            track_id,
+                            written,
+                            OFFLINE_PARTIAL,
+                        );
+                        return Err(LanError::Network(e.to_string()));
+                    }
+                };
+                if written + n as u64 > expected {
+                    let _ = std::fs::remove_file(&part_path);
+                    let _ =
+                        self.store
+                            .lan_offline_set_progress(host_id, track_id, 0, OFFLINE_PARTIAL);
+                    return Err(LanError::Changed);
+                }
+                file.write_all(&buf[..n]).map_err(other)?;
+                written += n as u64;
+                progress(written, expected);
+                if written - last_saved >= 1024 * 1024 {
+                    last_saved = written;
+                    let _ = self.store.lan_offline_set_progress(
+                        host_id,
+                        track_id,
+                        written,
+                        OFFLINE_PARTIAL,
+                    );
+                }
+            }
+            file.sync_all().map_err(other)?;
+            if written != expected {
+                // Short body: keep the partial for a resume.
+                let _ = self.store.lan_offline_set_progress(
+                    host_id,
+                    track_id,
+                    written,
+                    OFFLINE_PARTIAL,
+                );
+                return Err(LanError::Network("akış erken bitti".into()));
+            }
+        }
+        drop(file);
+        // Verify before promoting.
+        let len = std::fs::metadata(&part_path).map_err(other)?.len();
+        if len != expected {
+            let _ = std::fs::remove_file(&part_path);
+            let _ = self
+                .store
+                .lan_offline_set_progress(host_id, track_id, 0, OFFLINE_PARTIAL);
+            return Err(LanError::Changed);
+        }
+        let _ = std::fs::remove_file(&done_path);
+        std::fs::rename(&part_path, &done_path).map_err(other)?;
+        row.state = OFFLINE_COMPLETE.to_string();
+        row.bytes_done = expected;
+        self.store.lan_offline_put(&row).map_err(other)?;
+        progress(expected, expected);
+        Ok(done_path)
+    }
+
+    /// Opens a complete offline copy for reading.
+    pub fn open_offline(&self, host_id: &str, track_id: &str) -> Option<(File, u64, String)> {
+        let (path, row) = self.offline_file(host_id, track_id)?;
+        let f = File::open(path).ok()?;
+        Some((f, row.expected_len, row.container))
+    }
+}
+
+fn entry_json(e: &LanEntry) -> Result<String, LanError> {
+    serde_json::to_string(e).map_err(other)
+}
+
+/// `<uuid>.audio` only: the one shape this module ever generates.
+fn valid_file_name(name: &str) -> bool {
+    name.strip_suffix(AUDIO_SUFFIX).is_some_and(is_uuid_like)
+}
+
+/// `bytes A-B/T` -> (A, T).
+fn parse_content_range(v: &str) -> Option<(u64, u64)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let a = range.split_once('-')?.0.trim().parse().ok()?;
+    Some((a, total.trim().parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_file_names_are_generated_shapes_only() {
+        assert!(valid_file_name(&format!("{}.audio", uuid::Uuid::new_v4())));
+        assert!(!valid_file_name("../x.audio"));
+        assert!(!valid_file_name("song.mp3"));
+        assert!(!valid_file_name(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.audio.part"
+        ));
+    }
+
+    #[test]
+    fn content_range_parses() {
+        assert_eq!(parse_content_range("bytes 5-9/10"), Some((5, 10)));
+        assert_eq!(parse_content_range("bytes */10"), None);
+    }
+}

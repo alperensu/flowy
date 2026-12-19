@@ -8,6 +8,7 @@ mod downloads;
 mod history;
 mod home;
 mod images;
+mod lan;
 mod library;
 mod list_tools;
 mod listening;
@@ -34,6 +35,12 @@ pub use home::{
     HIDDEN_ARTISTS_CAP, HISTORY_CLEARED_AT_KEY, HiddenArtist, TopArtist, hidden_artist_key,
 };
 pub use images::ImageCache;
+pub use lan::{
+    DEVICE_ACTIVE, DEVICE_REVOKED, LAN_COVER_URL_PREFIX, LAN_PROVIDER, LAN_STREAM_HEADER,
+    LanDevice, LanEntry, LanHostPlaylist, LanHostRecord, LanHostState, LanOfflineRow,
+    MirrorPlaylist, MirrorTrack, OFFLINE_COMPLETE, OFFLINE_PARTIAL, is_uuid_like, lan_track_id,
+    media_rev, split_lan_track_id,
+};
 
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,

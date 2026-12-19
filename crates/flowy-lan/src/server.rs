@@ -1,0 +1,1331 @@
+//! The host: an HTTPS server inside Flowy that exposes the published library to paired devices.
+//!
+//! Off until [`LanHost::start`]; binds only the chosen private IPv4 address; closes the socket
+//! on [`LanHost::stop`]. Every request except pairing needs a device token. Files are opened
+//! only through `flowy-local`'s safe opener, by opaque track id.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, bail};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bytes::Bytes;
+use flowy_local::{LocalError, LocalLibrary};
+use flowy_store::{LanDevice, LocalTrackRecord, Store, is_uuid_like, media_rev};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::{Body, Frame, Incoming, SizeHint};
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use rand::RngCore;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use tokio::net::TcpListener;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio_rustls::TlsAcceptor;
+
+use crate::pairing::{Attempt, PairApproval, PairApprover, Pairing, PairingOffer};
+use crate::tls::HostIdentity;
+use crate::wire::{
+    CatalogPage, CatalogRow, DEFAULT_PAGE, ErrorBody, MAX_CONNECTIONS, MAX_COVER_BYTES,
+    MAX_HEADER_BYTES, MAX_PAGE, MAX_PAIR_BODY, MAX_STREAMS, MAX_STREAMS_PER_DEVICE,
+    PAIR_WINDOW_SECS, PairRequest, PairResponse, PairingString, audio_mime, clean_label,
+    is_private_lan_ipv4,
+};
+
+/// Host tuning. The defaults are the product values; tests shorten the timers.
+#[derive(Debug, Clone)]
+pub struct HostConfig {
+    /// Allow binding 127.0.0.1 (tests only; the app leaves this off).
+    pub allow_loopback: bool,
+    /// Pairing code lifetime.
+    pub pair_window: Duration,
+    /// How long the owner has to approve a device.
+    pub approve_timeout: Duration,
+    /// How long a computed catalog revision is reused for paged requests. The first page of a
+    /// catalog request always recomputes.
+    pub revision_recheck: Duration,
+    /// A media response that makes no progress for this long is dropped.
+    pub stall_timeout: Duration,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            allow_loopback: false,
+            pair_window: Duration::from_secs(PAIR_WINDOW_SECS),
+            approve_timeout: Duration::from_secs(60),
+            revision_recheck: Duration::from_secs(2),
+            stall_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+struct Shared {
+    store: Store,
+    library: LocalLibrary,
+    host_id: String,
+    cfg: HostConfig,
+    approver: Arc<dyn PairApprover>,
+    pairing: Pairing,
+    /// Per-device cut-off flags of live streams; set on revoke.
+    cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    stream_counts: Mutex<HashMap<String, usize>>,
+    media_slots: Arc<Semaphore>,
+    revision: Mutex<Option<(Instant, i64)>>,
+    /// Set on stop: every live stream ends.
+    stopped: Mutex<Arc<AtomicBool>>,
+}
+
+struct Running {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    shutdown: watch::Sender<bool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// The LAN host. Cheap to share behind an `Arc`.
+pub struct LanHost {
+    shared: Arc<Shared>,
+    data_dir: PathBuf,
+    run: Mutex<Option<Running>>,
+}
+
+impl LanHost {
+    /// Creates the host object. Nothing is bound and no certificate is made until `start`.
+    pub fn new(
+        store: Store,
+        library: LocalLibrary,
+        data_dir: impl Into<PathBuf>,
+        approver: Arc<dyn PairApprover>,
+        cfg: HostConfig,
+    ) -> anyhow::Result<Self> {
+        let state = store.lan_host_state(&uuid::Uuid::new_v4().to_string())?;
+        Ok(Self {
+            shared: Arc::new(Shared {
+                pairing: Pairing::new(cfg.pair_window),
+                store,
+                library,
+                host_id: state.host_id,
+                cfg,
+                approver,
+                cancel: Mutex::default(),
+                stream_counts: Mutex::default(),
+                media_slots: Arc::new(Semaphore::new(MAX_STREAMS)),
+                revision: Mutex::default(),
+                stopped: Mutex::new(Arc::new(AtomicBool::new(false))),
+            }),
+            data_dir: data_dir.into(),
+            run: Mutex::new(None),
+        })
+    }
+
+    pub fn host_id(&self) -> &str {
+        &self.shared.host_id
+    }
+
+    fn run(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
+        self.run.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.run().is_some()
+    }
+
+    /// The bound address while running.
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.run().as_ref().map(|r| r.addr)
+    }
+
+    /// Fingerprint of the host certificate (creates the identity files on first use).
+    pub fn fingerprint(&self) -> anyhow::Result<String> {
+        Ok(HostIdentity::load_or_create(&self.data_dir)?
+            .fingerprint()
+            .to_string())
+    }
+
+    /// Binds `bind` (a private IPv4 address; loopback only when the config allows it) and
+    /// starts serving. `port` `None` uses the persisted port (0 = let the OS pick); the port
+    /// actually bound is persisted. Marks the host enabled in the store.
+    pub fn start(&self, bind: Ipv4Addr, port: Option<u16>) -> anyhow::Result<SocketAddr> {
+        let allowed =
+            is_private_lan_ipv4(bind) || (self.shared.cfg.allow_loopback && bind.is_loopback());
+        if !allowed {
+            bail!("yalnız yerel ağ (özel) IPv4 adresleri kullanılabilir");
+        }
+        let mut run = self.run();
+        if run.is_some() {
+            bail!("LAN sunucusu zaten çalışıyor");
+        }
+        let identity = HostIdentity::load_or_create(&self.data_dir)?;
+        let tls = identity.server_config()?;
+        let persisted = self.shared.store.lan_host_state(&self.shared.host_id)?.port;
+        let want = port.unwrap_or(persisted);
+        let listener = match std::net::TcpListener::bind((bind, want)) {
+            Ok(l) => l,
+            // The remembered port is taken by something else: let the OS pick another.
+            Err(_) if want != 0 && port.is_none() => std::net::TcpListener::bind((bind, 0))
+                .context("LAN sunucusu için bağlantı noktası açılamadı")?,
+            Err(e) => return Err(e).context("LAN sunucusu için bağlantı noktası açılamadı"),
+        };
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        self.shared
+            .store
+            .lan_set_host_endpoint(&bind.to_string(), addr.port())?;
+        self.shared.store.lan_set_host_enabled(true)?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        *self
+            .shared
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = stop.clone();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let shared = self.shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("flowy-lan-host".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(_) => return,
+                };
+                rt.block_on(serve(shared, listener, tls, shutdown_rx));
+                rt.shutdown_timeout(Duration::from_secs(2));
+            })
+            .context("LAN sunucu iş parçacığı başlatılamadı")?;
+        *run = Some(Running {
+            addr,
+            stop,
+            shutdown,
+            thread,
+        });
+        Ok(addr)
+    }
+
+    /// Closes the socket, ends every live stream and closes the pairing window. The enabled
+    /// flag in the store is cleared too (a deliberate stop). Use [`LanHost::shutdown`] to stop
+    /// on app exit while keeping the setting.
+    pub fn stop(&self) {
+        self.shutdown();
+        let _ = self.shared.store.lan_set_host_enabled(false);
+    }
+
+    /// Like [`LanHost::stop`] but leaves the persisted enabled flag (app exit).
+    pub fn shutdown(&self) {
+        let running = self.run().take();
+        self.shared.pairing.close();
+        if let Some(r) = running {
+            r.stop.store(true, Ordering::SeqCst);
+            let _ = r.shutdown.send(true);
+            let _ = r.thread.join();
+        }
+    }
+
+    /// Opens a pairing window and returns the code and, when running, the string to show
+    /// (or encode as a QR).
+    pub fn open_pairing(&self) -> anyhow::Result<(PairingOffer, String)> {
+        let Some(addr) = self.local_addr() else {
+            bail!("LAN sunucusu çalışmıyor");
+        };
+        let IpAddr::V4(ip) = addr.ip() else {
+            bail!("yalnız IPv4 desteklenir");
+        };
+        let fingerprint = self.fingerprint()?;
+        let offer = self.shared.pairing.open();
+        let s = PairingString {
+            address: ip,
+            port: addr.port(),
+            host_id: self.shared.host_id.clone(),
+            fingerprint,
+            code: offer.code.clone(),
+        }
+        .format();
+        Ok((offer, s))
+    }
+
+    pub fn close_pairing(&self) {
+        self.shared.pairing.close();
+    }
+
+    pub fn pairing_open(&self) -> bool {
+        self.shared.pairing.is_open()
+    }
+
+    pub fn devices(&self) -> anyhow::Result<Vec<LanDevice>> {
+        self.shared.store.lan_devices()
+    }
+
+    /// Revokes a device: its token stops working at once and its live streams are cut.
+    pub fn revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
+        let done = self.shared.store.lan_revoke_device(device_id)?;
+        if let Some(flag) = self
+            .shared
+            .cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(device_id)
+        {
+            flag.store(true, Ordering::SeqCst);
+        }
+        Ok(done)
+    }
+
+    /// Forces the next catalog request to recompute the revision (call after the library or
+    /// the publish scope changes).
+    pub fn invalidate_catalog(&self) {
+        *self
+            .shared
+            .revision
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The current catalog revision (recomputed now).
+    pub fn catalog_revision(&self) -> anyhow::Result<i64> {
+        current_revision(&self.shared, true)
+    }
+}
+
+impl Drop for LanHost {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Response plumbing
+
+enum HostBody {
+    Empty,
+    Full(Option<Bytes>),
+    Stream(mpsc::Receiver<io::Result<Bytes>>),
+}
+
+impl Body for HostBody {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        match &mut *self {
+            HostBody::Empty => Poll::Ready(None),
+            HostBody::Full(b) => Poll::Ready(b.take().map(|b| Ok(Frame::data(b)))),
+            HostBody::Stream(rx) => rx.poll_recv(cx).map(|o| o.map(|r| r.map(Frame::data))),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            HostBody::Empty => true,
+            HostBody::Full(b) => b.is_none(),
+            HostBody::Stream(_) => false,
+        }
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            HostBody::Full(Some(b)) => SizeHint::with_exact(b.len() as u64),
+            HostBody::Empty | HostBody::Full(None) => SizeHint::with_exact(0),
+            HostBody::Stream(_) => SizeHint::default(),
+        }
+    }
+}
+
+type Resp = Response<HostBody>;
+
+struct ApiErr {
+    status: StatusCode,
+    code: &'static str,
+    revision: Option<i64>,
+}
+
+fn internal_err<E>(_: E) -> ApiErr {
+    ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+}
+
+impl ApiErr {
+    fn new(status: StatusCode, code: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            revision: None,
+        }
+    }
+}
+
+fn base_builder(status: StatusCode) -> hyper::http::response::Builder {
+    Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+}
+
+fn json_resp<T: serde::Serialize>(status: StatusCode, value: &T) -> Resp {
+    let body = serde_json::to_vec(value).unwrap_or_default();
+    base_builder(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(HostBody::Full(Some(Bytes::from(body))))
+        .expect("static response")
+}
+
+fn err_resp(e: ApiErr) -> Resp {
+    let mut r = json_resp(
+        e.status,
+        &ErrorBody {
+            error: e.code.to_string(),
+            revision: e.revision,
+        },
+    );
+    if e.status == StatusCode::UNAUTHORIZED {
+        r.headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------------------------
+// Accept loop
+
+async fn serve(
+    shared: Arc<Shared>,
+    listener: std::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let Ok(listener) = TcpListener::from_std(listener) else {
+        return;
+    };
+    let acceptor = TlsAcceptor::from(tls);
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            accepted = listener.accept() => {
+                let Ok((tcp, peer)) = accepted else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                };
+                // Over the connection limit: refuse by closing at once.
+                let Ok(permit) = slots.clone().try_acquire_owned() else {
+                    drop(tcp);
+                    continue;
+                };
+                let _ = tcp.set_nodelay(true);
+                tokio::spawn(connection(
+                    shared.clone(),
+                    acceptor.clone(),
+                    tcp,
+                    peer,
+                    permit,
+                    shutdown.clone(),
+                ));
+            }
+        }
+    }
+}
+
+async fn connection(
+    shared: Arc<Shared>,
+    acceptor: TlsAcceptor,
+    tcp: tokio::net::TcpStream,
+    peer: SocketAddr,
+    _permit: OwnedSemaphorePermit,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let tls = match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
+        Ok(Ok(t)) => t,
+        _ => return,
+    };
+    let service = service_fn(move |req: Request<Incoming>| {
+        let shared = shared.clone();
+        async move { Ok::<_, Infallible>(route(shared, peer, req).await) }
+    });
+    let conn = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10))
+        .max_buf_size(MAX_HEADER_BYTES)
+        .keep_alive(true)
+        .serve_connection(TokioIo::new(tls), service);
+    tokio::pin!(conn);
+    tokio::select! {
+        _ = &mut conn => {}
+        _ = shutdown.changed() => {}
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Routing
+
+async fn route(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> Resp {
+    // A browser page must not be able to reach the host.
+    if req.headers().contains_key(header::ORIGIN) {
+        return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    let path = req.uri().path().to_string();
+    if path == "/v1/pair" {
+        if req.method() != Method::POST {
+            return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
+        }
+        return pair(shared, peer, req).await;
+    }
+    let known = path == "/v1/catalog" || path.starts_with("/v1/tracks/");
+    if !known {
+        return err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found"));
+    }
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
+    }
+    // Authorization comes before anything else is looked at.
+    let token = bearer(req.headers());
+    let device = {
+        let sh = shared.clone();
+        tokio::task::spawn_blocking(move || authenticate(&sh, token.as_deref())).await
+    };
+    let Ok(Some(device_id)) = device else {
+        return err_resp(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
+    };
+    if path == "/v1/catalog" {
+        if req.method() != Method::GET {
+            return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
+        }
+        return catalog_route(shared, req.uri().query().map(str::to_string)).await;
+    }
+    // /v1/tracks/{id}/audio | cover
+    let parts: Vec<&str> = path.split('/').collect();
+    let (id, what) = match parts.as_slice() {
+        ["", "v1", "tracks", id, what] if is_uuid_like(id) => (id.to_string(), *what),
+        _ => return err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found")),
+    };
+    match what {
+        "audio" => audio_route(shared, device_id, id, req).await,
+        "cover" => cover_route(shared, id).await,
+        _ => err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found")),
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let t = v.strip_prefix("Bearer ")?.trim();
+    (!t.is_empty() && t.len() <= 128).then(|| t.to_string())
+}
+
+/// The device a token belongs to. Compares against every active digest with no early exit.
+fn authenticate(shared: &Shared, token: Option<&str>) -> Option<String> {
+    let token = token?;
+    let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    let devices = shared.store.lan_active_device_digests().ok()?;
+    let mut found: Option<String> = None;
+    for (id, d) in devices {
+        if bool::from(d.ct_eq(&digest)) {
+            found = Some(id);
+        }
+    }
+    if let Some(id) = &found {
+        let _ = shared.store.lan_touch_device(id);
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pairing
+
+async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> Resp {
+    let too_big = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > MAX_PAIR_BODY);
+    if too_big {
+        return err_resp(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large"));
+    }
+    let body = Limited::new(req.into_body(), MAX_PAIR_BODY);
+    let collected = tokio::time::timeout(Duration::from_secs(10), body.collect()).await;
+    let bytes = match collected {
+        Ok(Ok(c)) => c.to_bytes(),
+        Ok(Err(_)) => return err_resp(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large")),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::REQUEST_TIMEOUT, "timeout")),
+    };
+    let Ok(request) = serde_json::from_slice::<PairRequest>(&bytes) else {
+        return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    };
+    if request.code.len() > 16 {
+        return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
+    }
+    match shared.pairing.attempt(peer.ip(), &request.code) {
+        Attempt::Accepted => {}
+        Attempt::Closed | Attempt::Expired => {
+            return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "pairing_closed"));
+        }
+        Attempt::Wrong => return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "invalid_code")),
+        Attempt::RateLimited => {
+            return err_resp(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+        }
+    }
+    // The code was right and is spent. The owner now decides.
+    let label = clean_label(&request.label, "Cihaz");
+    let approval = PairApproval {
+        label: label.clone(),
+        peer: peer.ip(),
+    };
+    let approver = shared.approver.clone();
+    let asked = tokio::task::spawn_blocking(move || approver.approve(&approval));
+    let approved = matches!(
+        tokio::time::timeout(shared.cfg.approve_timeout + Duration::from_secs(5), asked).await,
+        Ok(Ok(true))
+    );
+    if !approved {
+        return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "denied"));
+    }
+    let mut rng = StdRng::from_os_rng();
+    let mut raw = [0u8; 32];
+    rng.fill_bytes(&mut raw);
+    let token = URL_SAFE_NO_PAD.encode(raw);
+    let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    let device_id = uuid::Uuid::new_v4().to_string();
+    let host_label = {
+        let sh = shared.clone();
+        let (did, lbl) = (device_id.clone(), label.clone());
+        let stored = tokio::task::spawn_blocking(move || {
+            sh.store.lan_add_device(&did, &lbl, &digest)?;
+            sh.store.lan_host_state(&sh.host_id)
+        })
+        .await;
+        match stored {
+            Ok(Ok(state)) => state.label,
+            _ => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+        }
+    };
+    json_resp(
+        StatusCode::OK,
+        &PairResponse {
+            host_id: shared.host_id.clone(),
+            host_label: clean_label(&host_label, "Flowy"),
+            device_id,
+            token,
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Catalog
+
+struct CatalogQuery {
+    since: Option<i64>,
+    cursor: Option<String>,
+    limit: usize,
+}
+
+fn parse_query(q: Option<&str>) -> Result<CatalogQuery, ApiErr> {
+    let bad = || ApiErr::new(StatusCode::BAD_REQUEST, "bad_request");
+    let mut out = CatalogQuery {
+        since: None,
+        cursor: None,
+        limit: DEFAULT_PAGE,
+    };
+    for pair in q.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if v.len() > 160 {
+            return Err(bad());
+        }
+        match k {
+            "since" => out.since = Some(v.parse().map_err(|_| bad())?),
+            "limit" => out.limit = v.parse::<usize>().map_err(|_| bad())?.clamp(1, MAX_PAGE),
+            "cursor" => {
+                if v.is_empty()
+                    || !v
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                {
+                    return Err(bad());
+                }
+                out.cursor = Some(v.to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Section {
+    Tracks(Option<String>),
+    Rest(usize),
+}
+
+fn encode_cursor(rev: i64, s: &Section) -> String {
+    match s {
+        Section::Tracks(after) => format!("v1.{rev}.t.{}", after.as_deref().unwrap_or("")),
+        Section::Rest(off) => format!("v1.{rev}.r.{off}"),
+    }
+}
+
+fn parse_cursor(c: &str) -> Option<(i64, Section)> {
+    let mut it = c.split('.');
+    (it.next()? == "v1").then_some(())?;
+    let rev: i64 = it.next()?.parse().ok()?;
+    let kind = it.next()?;
+    let val = it.next().unwrap_or("");
+    if it.next().is_some() {
+        return None;
+    }
+    match kind {
+        "t" => (val.is_empty() || is_uuid_like(val)).then(|| {
+            (
+                rev,
+                Section::Tracks(Some(val.to_string()).filter(|v| !v.is_empty())),
+            )
+        }),
+        "r" => Some((rev, Section::Rest(val.parse().ok()?))),
+        _ => None,
+    }
+}
+
+fn current_revision(shared: &Shared, force: bool) -> anyhow::Result<i64> {
+    let mut cache = shared.revision.lock().unwrap_or_else(|e| e.into_inner());
+    if !force
+        && let Some((at, rev)) = *cache
+        && at.elapsed() < shared.cfg.revision_recheck
+    {
+        return Ok(rev);
+    }
+    let rev = shared.store.lan_sync_revision()?;
+    *cache = Some((Instant::now(), rev));
+    Ok(rev)
+}
+
+fn cap(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn track_row(t: &LocalTrackRecord) -> CatalogRow {
+    CatalogRow::Track {
+        id: t.id.clone(),
+        title: cap(&t.title, 512),
+        artists: t.artists.iter().take(32).map(|a| cap(a, 256)).collect(),
+        album: t.album.as_deref().map(|a| cap(a, 512)),
+        duration_ms: t.duration_ms,
+        container: t.container.clone(),
+        size: t.size_bytes,
+        rev: media_rev(t),
+        cover: t.cover_key.is_some(),
+    }
+}
+
+/// Rows of the playlists-then-likes section, `[off, off + n)`, and whether more follow.
+fn rest_rows(shared: &Shared, off: usize, n: usize) -> anyhow::Result<(Vec<CatalogRow>, bool)> {
+    struct Window {
+        off: usize,
+        n: usize,
+        idx: usize,
+        out: Vec<CatalogRow>,
+        more: bool,
+    }
+    impl Window {
+        fn push(&mut self, row: CatalogRow) {
+            if !self.more {
+                if self.idx >= self.off {
+                    if self.out.len() < self.n {
+                        self.out.push(row);
+                    } else {
+                        self.more = true;
+                    }
+                }
+                self.idx += 1;
+            }
+        }
+    }
+    let mut w = Window {
+        off,
+        n,
+        idx: 0,
+        out: Vec::new(),
+        more: false,
+    };
+    for p in shared.store.lan_published_playlists()? {
+        if w.more {
+            break;
+        }
+        let entries = shared.store.lan_playlist_entries(p.playlist_id)?;
+        w.push(CatalogRow::Playlist {
+            id: p.public_id.clone(),
+            name: cap(&p.name, 256),
+            count: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+        });
+        for (i, entry) in entries.into_iter().enumerate() {
+            w.push(CatalogRow::PlaylistEntry {
+                playlist: p.public_id.clone(),
+                pos: u32::try_from(i).unwrap_or(u32::MAX),
+                entry,
+            });
+        }
+    }
+    if !w.more {
+        for (i, entry) in shared.store.lan_likes_entries()?.into_iter().enumerate() {
+            w.push(CatalogRow::Like {
+                pos: u32::try_from(i).unwrap_or(u32::MAX),
+                entry,
+            });
+        }
+    }
+    Ok((w.out, w.more))
+}
+
+fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr> {
+    let first = q.cursor.is_none();
+    let rev = current_revision(shared, first).map_err(internal_err)?;
+    let section = match &q.cursor {
+        None => Section::Tracks(None),
+        Some(c) => {
+            let (cursor_rev, section) = parse_cursor(c)
+                .ok_or_else(|| ApiErr::new(StatusCode::BAD_REQUEST, "bad_cursor"))?;
+            if cursor_rev != rev {
+                return Err(ApiErr {
+                    status: StatusCode::CONFLICT,
+                    code: "stale_cursor",
+                    revision: Some(rev),
+                });
+            }
+            section
+        }
+    };
+    let host_id = shared.host_id.clone();
+    if first && q.since == Some(rev) {
+        return Ok(CatalogPage {
+            host_id,
+            revision: rev,
+            unchanged: true,
+            rows: Vec::new(),
+            next: None,
+        });
+    }
+    let mut rows = Vec::new();
+    let next;
+    match section {
+        Section::Tracks(after) => {
+            let page = shared
+                .store
+                .lan_published_tracks_page(after.as_deref(), q.limit + 1)
+                .map_err(internal_err)?;
+            if page.len() > q.limit {
+                let kept = &page[..q.limit];
+                rows.extend(kept.iter().map(track_row));
+                next = Some(encode_cursor(
+                    rev,
+                    &Section::Tracks(kept.last().map(|t| t.id.clone())),
+                ));
+            } else {
+                rows.extend(page.iter().map(track_row));
+                let (rest, more) =
+                    rest_rows(shared, 0, q.limit - rows.len()).map_err(internal_err)?;
+                let taken = rest.len();
+                rows.extend(rest);
+                next = more.then(|| encode_cursor(rev, &Section::Rest(taken)));
+            }
+        }
+        Section::Rest(off) => {
+            let (rest, more) = rest_rows(shared, off, q.limit).map_err(internal_err)?;
+            let taken = rest.len();
+            rows.extend(rest);
+            next = more.then(|| encode_cursor(rev, &Section::Rest(off + taken)));
+        }
+    }
+    Ok(CatalogPage {
+        host_id,
+        revision: rev,
+        unchanged: false,
+        rows,
+        next,
+    })
+}
+
+async fn catalog_route(shared: Arc<Shared>, query: Option<String>) -> Resp {
+    let q = match parse_query(query.as_deref()) {
+        Ok(q) => q,
+        Err(e) => return err_resp(e),
+    };
+    let work = tokio::task::spawn_blocking(move || catalog_page(&shared, q)).await;
+    match work {
+        Ok(Ok(page)) => json_resp(StatusCode::OK, &page),
+        Ok(Err(e)) => err_resp(e),
+        Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audio
+
+/// What a Range request asks for, against a file of `len` bytes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RangePlan {
+    /// No usable Range (or `If-Range` did not match): the whole file, status 200.
+    Full,
+    /// Inclusive byte range, status 206.
+    Partial(u64, u64),
+    /// Status 416.
+    Unsatisfiable,
+}
+
+/// Interprets `Range` and `If-Range` (single range only; several ranges are refused).
+pub(crate) fn plan_range(
+    range: Option<&str>,
+    if_range: Option<&str>,
+    etag: &str,
+    len: u64,
+) -> RangePlan {
+    let Some(range) = range else {
+        return RangePlan::Full;
+    };
+    // `If-Range` compares an entity tag strongly; anything else means the whole file.
+    if let Some(cond) = if_range
+        && cond.trim() != etag
+    {
+        return RangePlan::Full;
+    }
+    let Some(spec) = range.trim().strip_prefix("bytes=") else {
+        return RangePlan::Full;
+    };
+    if spec.contains(',') {
+        return RangePlan::Unsatisfiable;
+    }
+    let Some((a, b)) = spec.trim().split_once('-') else {
+        return RangePlan::Full;
+    };
+    let (a, b) = (a.trim(), b.trim());
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if a.is_empty() {
+        // Suffix range: the last `n` bytes.
+        if !digits(b) {
+            return RangePlan::Full;
+        }
+        let Ok(n) = b.parse::<u64>() else {
+            return RangePlan::Unsatisfiable;
+        };
+        if n == 0 || len == 0 {
+            return RangePlan::Unsatisfiable;
+        }
+        return RangePlan::Partial(len.saturating_sub(n), len - 1);
+    }
+    if !digits(a) || !(b.is_empty() || digits(b)) {
+        return RangePlan::Full;
+    }
+    let Ok(start) = a.parse::<u64>() else {
+        return RangePlan::Unsatisfiable;
+    };
+    let end = if b.is_empty() {
+        u64::MAX
+    } else {
+        b.parse::<u64>().unwrap_or(u64::MAX)
+    };
+    if end < start {
+        // Syntactically invalid: ignore the header.
+        return RangePlan::Full;
+    }
+    if start >= len {
+        return RangePlan::Unsatisfiable;
+    }
+    RangePlan::Partial(start, end.min(len - 1))
+}
+
+struct StreamGuard {
+    shared: Arc<Shared>,
+    device: String,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        let mut counts = self
+            .shared
+            .stream_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = counts.get_mut(&self.device) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                counts.remove(&self.device);
+            }
+        }
+    }
+}
+
+fn admit_stream(shared: &Arc<Shared>, device: &str) -> Result<StreamGuard, ApiErr> {
+    let mut counts = shared
+        .stream_counts
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if counts.get(device).copied().unwrap_or(0) >= MAX_STREAMS_PER_DEVICE {
+        return Err(ApiErr::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_streams",
+        ));
+    }
+    let permit = shared
+        .media_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"))?;
+    *counts.entry(device.to_string()).or_insert(0) += 1;
+    Ok(StreamGuard {
+        shared: shared.clone(),
+        device: device.to_string(),
+        _permit: permit,
+    })
+}
+
+fn device_flag(shared: &Shared, device: &str) -> Arc<AtomicBool> {
+    shared
+        .cancel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(device.to_string())
+        .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+        .clone()
+}
+
+struct OpenedAudio {
+    rec: LocalTrackRecord,
+    file: File,
+    len: u64,
+}
+
+fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
+    let rec = shared
+        .store
+        .lan_published_track(id)
+        .map_err(internal_err)?
+        .ok_or_else(|| ApiErr::new(StatusCode::NOT_FOUND, "not_found"))?;
+    let opened = shared.library.open_track(id).map_err(|e| match e {
+        LocalError::UnknownTrack | LocalError::Unavailable => {
+            ApiErr::new(StatusCode::NOT_FOUND, "not_found")
+        }
+        _ => ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    })?;
+    // The file changed since it was indexed: it can no longer supply the agreed revision.
+    if opened.len != rec.size_bytes {
+        return Err(ApiErr::new(StatusCode::CONFLICT, "changed"));
+    }
+    Ok(OpenedAudio {
+        len: opened.len,
+        file: opened.file,
+        rec,
+    })
+}
+
+async fn audio_route(
+    shared: Arc<Shared>,
+    device: String,
+    id: String,
+    req: Request<Incoming>,
+) -> Resp {
+    let head = req.method() == Method::HEAD;
+    let guard = if head {
+        None
+    } else {
+        match admit_stream(&shared, &device) {
+            Ok(g) => Some(g),
+            Err(e) => return err_resp(e),
+        }
+    };
+    let opened = {
+        let sh = shared.clone();
+        tokio::task::spawn_blocking(move || open_audio(&sh, &id)).await
+    };
+    let OpenedAudio { rec, file, len } = match opened {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return err_resp(e),
+        Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    };
+    let etag = format!("\"{}\"", media_rev(&rec));
+    let header_str = |name: header::HeaderName| {
+        req.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let plan = plan_range(
+        header_str(header::RANGE).as_deref(),
+        header_str(header::IF_RANGE).as_deref(),
+        &etag,
+        len,
+    );
+    let mime = audio_mime(&rec.container);
+    let common = |status: StatusCode| {
+        base_builder(status)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::ETAG, etag.as_str())
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "private, no-store")
+    };
+    let (status, start, count) = match plan {
+        RangePlan::Unsatisfiable => {
+            return base_builder(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::ETAG, etag.as_str())
+                .header(header::CONTENT_LENGTH, 0)
+                .body(HostBody::Empty)
+                .expect("static response");
+        }
+        RangePlan::Full => (StatusCode::OK, 0, len),
+        RangePlan::Partial(a, b) => (StatusCode::PARTIAL_CONTENT, a, b - a + 1),
+    };
+    let mut builder = common(status).header(header::CONTENT_LENGTH, count);
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{len}", start + count - 1),
+        );
+    }
+    let Some(guard) = guard else {
+        return builder.body(HostBody::Empty).expect("static response");
+    };
+    if count == 0 {
+        return builder.body(HostBody::Empty).expect("static response");
+    }
+    let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(2);
+    let cancel = [
+        device_flag(&shared, &device),
+        shared
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+    ];
+    let stall = shared.cfg.stall_timeout;
+    tokio::task::spawn_blocking(move || {
+        pump_file(file, start, count, &tx, &cancel, stall);
+        drop(guard);
+    });
+    builder.body(HostBody::Stream(rx)).expect("static response")
+}
+
+/// Reads `count` bytes from `start` and feeds the body channel. Ends early (so the connection
+/// is cut and the client sees a short body) when cancelled, when the peer stalls, or when the
+/// file turns out shorter than agreed.
+fn pump_file(
+    mut file: File,
+    start: u64,
+    count: u64,
+    tx: &mpsc::Sender<io::Result<Bytes>>,
+    cancel: &[Arc<AtomicBool>],
+    stall: Duration,
+) {
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        let _ = tx.try_send(Err(io::Error::other("seek")));
+        return;
+    }
+    let mut left = count;
+    let mut buf = vec![0u8; 64 * 1024];
+    while left > 0 {
+        if cancel.iter().any(|c| c.load(Ordering::SeqCst)) {
+            let _ = tx.try_send(Err(io::Error::other("revoked")));
+            return;
+        }
+        let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = match file.read(&mut buf[..want]) {
+            Ok(0) => {
+                let _ = tx.try_send(Err(io::Error::other("file shrank")));
+                return;
+            }
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                let _ = tx.try_send(Err(io::Error::other("read")));
+                return;
+            }
+        };
+        left -= n as u64;
+        let mut chunk = Some(Ok(Bytes::copy_from_slice(&buf[..n])));
+        let mut waited = Instant::now();
+        while let Some(c) = chunk.take() {
+            if cancel.iter().any(|c| c.load(Ordering::SeqCst)) {
+                return;
+            }
+            match tx.try_send(c) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Closed(_)) => return,
+                Err(mpsc::error::TrySendError::Full(c)) => {
+                    if waited.elapsed() >= stall {
+                        return;
+                    }
+                    chunk = Some(c);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            if chunk.is_none() {
+                waited = Instant::now();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cover
+
+async fn cover_route(shared: Arc<Shared>, id: String) -> Resp {
+    let work = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, String), ApiErr> {
+        let not_found = || ApiErr::new(StatusCode::NOT_FOUND, "not_found");
+        let rec = shared
+            .store
+            .lan_published_track(&id)
+            .map_err(internal_err)?
+            .ok_or_else(not_found)?;
+        let key = rec.cover_key.ok_or_else(not_found)?;
+        let path = shared.library.cover_file(&key).ok_or_else(not_found)?;
+        let mut f = File::open(path).map_err(|_| not_found())?;
+        let mut data = Vec::new();
+        (&mut f)
+            .take(MAX_COVER_BYTES + 1)
+            .read_to_end(&mut data)
+            .map_err(internal_err)?;
+        if data.len() as u64 > MAX_COVER_BYTES {
+            return Err(not_found());
+        }
+        let mime = shared
+            .store
+            .local_artwork(&key)
+            .map_err(internal_err)?
+            .map(|a| a.mime)
+            .filter(|m| matches!(m.as_str(), "image/jpeg" | "image/png" | "image/webp"))
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        Ok((data, mime))
+    })
+    .await;
+    match work {
+        Ok(Ok((data, mime))) => base_builder(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_LENGTH, data.len())
+            .header(header::CACHE_CONTROL, "private, max-age=3600")
+            .body(HostBody::Full(Some(Bytes::from(data))))
+            .expect("static response"),
+        Ok(Err(e)) => err_resp(e),
+        Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const E: &str = "\"abc\"";
+
+    #[test]
+    fn range_boundaries() {
+        // 10-byte file.
+        assert_eq!(plan_range(None, None, E, 10), RangePlan::Full);
+        assert_eq!(
+            plan_range(Some("bytes=0-0"), None, E, 10),
+            RangePlan::Partial(0, 0)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=9-9"), None, E, 10),
+            RangePlan::Partial(9, 9)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=0-"), None, E, 10),
+            RangePlan::Partial(0, 9)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=5-999"), None, E, 10),
+            RangePlan::Partial(5, 9)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=-3"), None, E, 10),
+            RangePlan::Partial(7, 9)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=-99"), None, E, 10),
+            RangePlan::Partial(0, 9)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=10-"), None, E, 10),
+            RangePlan::Unsatisfiable
+        );
+        assert_eq!(
+            plan_range(Some("bytes=10-12"), None, E, 10),
+            RangePlan::Unsatisfiable
+        );
+        assert_eq!(
+            plan_range(Some("bytes=-0"), None, E, 10),
+            RangePlan::Unsatisfiable
+        );
+        assert_eq!(
+            plan_range(Some("bytes=0-1,3-4"), None, E, 10),
+            RangePlan::Unsatisfiable
+        );
+        assert_eq!(
+            plan_range(Some("bytes=0-"), None, E, 0),
+            RangePlan::Unsatisfiable
+        );
+        // Garbage is ignored, not an error.
+        assert_eq!(plan_range(Some("bytes=a-b"), None, E, 10), RangePlan::Full);
+        assert_eq!(plan_range(Some("bytes=5-2"), None, E, 10), RangePlan::Full);
+        assert_eq!(plan_range(Some("items=0-1"), None, E, 10), RangePlan::Full);
+    }
+
+    #[test]
+    fn if_range_must_match_the_etag() {
+        assert_eq!(
+            plan_range(Some("bytes=2-3"), Some(E), E, 10),
+            RangePlan::Partial(2, 3)
+        );
+        assert_eq!(
+            plan_range(Some("bytes=2-3"), Some("\"other\""), E, 10),
+            RangePlan::Full
+        );
+    }
+
+    #[test]
+    fn cursors_round_trip_and_reject_junk() {
+        let t = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_string();
+        for s in [
+            Section::Tracks(None),
+            Section::Tracks(Some(t)),
+            Section::Rest(0),
+            Section::Rest(250),
+        ] {
+            assert_eq!(parse_cursor(&encode_cursor(7, &s)), Some((7, s)));
+        }
+        for bad in [
+            "",
+            "v2.1.t.",
+            "v1.x.t.",
+            "v1.1.q.1",
+            "v1.1.t.../..",
+            "v1.1.r.-1",
+            "v1.1.r.1.2",
+        ] {
+            assert!(parse_cursor(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn queries_are_checked() {
+        assert!(parse_query(Some("since=3&limit=500")).is_ok_and(|q| q.limit == MAX_PAGE));
+        assert!(parse_query(Some("limit=abc")).is_err());
+        assert!(parse_query(Some("cursor=a/b")).is_err());
+        assert!(parse_query(None).is_ok_and(|q| q.limit == DEFAULT_PAGE));
+    }
+}

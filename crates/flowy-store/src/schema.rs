@@ -433,6 +433,104 @@ const ENSURED_TABLES: &[&str] = &[
             VALUES ('delete', old.rowid, old.search_text);
         INSERT INTO local_search(rowid, search_text) VALUES (new.rowid, new.search_text);
     END;",
+    // LAN device sync (`lan.rs`). Host side: singleton settings, what is published and the
+    // paired devices (only the SHA-256 of a device token is kept). Off and empty by default.
+    "CREATE TABLE IF NOT EXISTS lan_host_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        host_id TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 0,
+        bind_addr TEXT,
+        port INTEGER NOT NULL DEFAULT 0,
+        publish_likes INTEGER NOT NULL DEFAULT 0,
+        catalog_revision INTEGER NOT NULL DEFAULT 0,
+        catalog_digest TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS lan_published_roots (
+        root_id TEXT PRIMARY KEY REFERENCES local_roots(id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_published_playlists (
+        playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+        public_id TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS lan_devices (
+        device_id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        token_digest BLOB,
+        state TEXT NOT NULL DEFAULT 'active',
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER,
+        revoked_at INTEGER
+    ) WITHOUT ROWID;",
+    // LAN device sync, receiver side: paired hosts, the staged/active mirror of their published
+    // library (keyed by host and snapshot) and explicit offline copies.
+    "CREATE TABLE IF NOT EXISTS lan_hosts (
+        host_id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        address TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        paired_at INTEGER NOT NULL,
+        active_snapshot INTEGER,
+        catalog_revision INTEGER NOT NULL DEFAULT 0,
+        refreshed_at INTEGER,
+        stale INTEGER NOT NULL DEFAULT 0,
+        next_snapshot INTEGER NOT NULL DEFAULT 1
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_mirror_tracks (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        snapshot_id INTEGER NOT NULL,
+        track_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artists_json TEXT NOT NULL,
+        album TEXT,
+        duration_ms INTEGER,
+        container TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        media_rev TEXT NOT NULL,
+        has_cover INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (host_id, snapshot_id, track_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_mirror_playlists (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        snapshot_id INTEGER NOT NULL,
+        playlist_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        track_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (host_id, snapshot_id, playlist_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_mirror_entries (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        snapshot_id INTEGER NOT NULL,
+        playlist_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        entry_json TEXT NOT NULL,
+        PRIMARY KEY (host_id, snapshot_id, playlist_id, position)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_mirror_likes (
+        host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
+        snapshot_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        entry_json TEXT NOT NULL,
+        PRIMARY KEY (host_id, snapshot_id, position)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS lan_offline (
+        host_id TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        media_rev TEXT NOT NULL,
+        expected_len INTEGER NOT NULL,
+        file_name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        bytes_done INTEGER NOT NULL DEFAULT 0,
+        title TEXT NOT NULL DEFAULT '',
+        artists_json TEXT NOT NULL DEFAULT '[]',
+        album TEXT,
+        duration_ms INTEGER,
+        container TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (host_id, track_id)
+    ) WITHOUT ROWID;",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
