@@ -39,6 +39,7 @@ fn plays_seeks_and_ends() {
         stream: stream(srv.url("/tone.m4a"), Some(body.len() as u64)),
         start_ms: 0,
         autoplay: true,
+        id: 1,
     });
 
     let t = Instant::now();
@@ -84,6 +85,7 @@ fn crossfades_into_preloaded_track() {
         stream: st(),
         start_ms: 0,
         autoplay: true,
+        id: 1,
     });
     handle.send(PlayerCommand::Preload {
         stream: st(),
@@ -128,6 +130,7 @@ fn stays_responsive_while_network_stalls() {
         stream: stream(srv.url("/long.m4a"), Some(body.len() as u64)),
         start_ms: 36_000,
         autoplay: true,
+        id: 1,
     });
     // Wait for a starvation Buffering(true) after playback started.
     let mut started = false;
@@ -176,11 +179,12 @@ fn every_load_emits_load_started() {
             stream: stream(srv.url("/tone.m4a"), Some(body.len() as u64)),
             start_ms: 0,
             autoplay: true,
+            id: 1,
         });
     }
     let mut started = 0;
     wait_for(&rx, 5, |e| {
-        if matches!(e, PlayerEvent::LoadStarted) {
+        if matches!(e, PlayerEvent::LoadStarted { .. }) {
             started += 1;
         }
         started == 2
@@ -201,6 +205,7 @@ fn stop_after_current_during_a_crossfade_applies_to_the_incoming_track() {
         stream: s(),
         start_ms: 0,
         autoplay: true,
+        id: 1,
     });
     // Preload once the current track plays (as the core does after NearEnd): a preload that
     // finishes opening first would otherwise be taken as the current track.
@@ -262,6 +267,7 @@ fn crossfade_start_and_a_seek_drop_echo_the_preload_id() {
         stream: s(),
         start_ms: 0,
         autoplay: true,
+        id: 1,
     });
     assert!(wait_for(&rx, 10, |e| matches!(e, PlayerEvent::Position { .. })).is_some());
     handle.send(PlayerCommand::Preload { stream: s(), id: 7 });
