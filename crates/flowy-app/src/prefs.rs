@@ -973,6 +973,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "puan yıldız derece not etiket kişisel kitaplık",
     ),
     e(
+        "share-file-export",
+        13,
+        "Arkadaşa paylaşım dosyası",
+        "arkadaşa gönder paylaş dosya flowy-share liste şarkı dışa aktar",
+    ),
+    e(
         "track-tags",
         13,
         "Etiketler",

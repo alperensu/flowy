@@ -121,6 +121,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
     (keys::HOME_SHOW_GENERIC, Rule::Bool),
     (keys::HOME_PERSONALIZE, Rule::Bool),
+    (keys::SHARE_FILE_EXPORT, Rule::Bool),
     (
         crate::pages::settings::CROSSFADE_KEY,
         Rule::Int(0, crate::pages::settings::CROSSFADE_MAX_MS as i64),
@@ -433,7 +434,7 @@ fn m3u8(tracks: &[Track]) -> anyhow::Result<(String, usize)> {
     Ok((out, skipped))
 }
 
-fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path.parent().context("Dosya klasörü yok")?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
@@ -479,9 +480,8 @@ fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathB
         CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
         OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
-    let filter: Vec<_> = format!("{} dosyası\0*.{ext}\0\0", ext.to_uppercase())
-        .encode_utf16()
-        .collect();
+    let label = crate::i18n::tf("{ext} dosyası", &[("ext", &ext.to_uppercase())]);
+    let filter: Vec<_> = format!("{label}\0*.{ext}\0\0").encode_utf16().collect();
     let extension: Vec<_> = ext.encode_utf16().chain([0]).collect();
     let mut path = vec![0u16; 32768];
     if write {

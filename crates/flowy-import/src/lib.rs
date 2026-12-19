@@ -12,6 +12,7 @@ pub mod http;
 pub mod link;
 pub mod matching;
 mod read;
+pub mod share_file;
 pub mod spotify;
 pub mod spotify_export;
 mod types;

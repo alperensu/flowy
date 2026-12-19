@@ -8,8 +8,8 @@ use flowy_app::pages::search::{debounce_key, search_tabs, tab_label};
 use flowy_app::pages::settings::{crossfade_ms, format_bytes, sleep_option};
 use flowy_app::pages::{
     LYRICS_NOT_FOUND, LyricsTracker, LyricsView, MenuAction, MenuEffect, PlaylistRoute,
-    active_line, card_route, drag_target, menu_effect, menu_entries, move_selection, palette_items,
-    queue_sections, track_row,
+    active_line, card_route, drag_target, menu_effect, menu_entries, menu_entries_with_share,
+    move_selection, palette_items, queue_sections, track_row,
 };
 use flowy_app::pages::{SMART_MIN_TRACKS, SmartEntry, SmartPlaylist, smart_entries, smart_entry};
 use flowy_core::{AppCommand, SleepTimer};
@@ -226,6 +226,36 @@ fn context_menu_has_eleven_actions() {
     assert_eq!(liked[3].label, "Beğeniyi kaldır");
     assert_eq!(liked.len(), 12);
     assert_eq!(liked[10].label, "Listeden çıkar");
+}
+
+#[test]
+fn share_for_a_friend_entry_follows_the_setting_and_is_a_file_action() {
+    let t = track("a", "Gidiyorum");
+    // Ayar kapalıyken (varsayılan) giriş yok.
+    let (off, _) = menu_entries_with_share(&t, false, false, 0, None, false);
+    assert!(off.iter().all(|e| e.label != "Arkadaşa gönder"));
+    assert_eq!(off.len(), 11);
+    let (on, subs) = menu_entries_with_share(&t, false, true, 0, None, true);
+    assert_eq!(on.len(), 13);
+    assert_eq!(subs.len(), on.len());
+    let at = on
+        .iter()
+        .position(|e| e.label == "Arkadaşa gönder")
+        .unwrap();
+    assert!(on[at].enabled);
+    // Gezinme grubunda kalır, yıkıcı gruptan (Listeden çıkar) önce gelir.
+    assert_eq!(on[at].group, 2);
+    assert!(on.iter().position(|e| e.label == "Listeden çıkar").unwrap() > at);
+    assert_eq!(on[at].action, MenuAction::ShareFile.index());
+    assert!(matches!(
+        menu_effect(MenuAction::ShareFile, &t),
+        Some(MenuEffect::ShareFile)
+    ));
+    // Eylem numaraları benzersiz.
+    let mut actions: Vec<i32> = on.iter().map(|e| e.action).collect();
+    actions.sort_unstable();
+    actions.dedup();
+    assert_eq!(actions.len(), on.len());
 }
 
 #[test]

@@ -50,6 +50,8 @@ pub mod keys {
     pub const CLOSE_TO_TRAY: &str = "ui.close_to_tray";
     /// `bool` (varsayılan açık): Windows medya oturumunu göster.
     pub const MEDIA_CONTROLS: &str = "ui.media_controls";
+    /// `bool` (varsayılan kapalı): şarkı ve liste menülerinde "Arkadaşa gönder" (`.flowy-share`).
+    pub const SHARE_FILE_EXPORT: &str = crate::pages::share_file::SETTING_KEY;
     /// `bool` (varsayılan kapalı): uygulama odakta değilken de çalışan genel kısayollar.
     pub const GLOBAL_HOTKEYS: &str = "ui.global_hotkeys";
     /// `bool`: "tepsiye küçültüldü" bildirimi bir kez gösterildi.
@@ -162,6 +164,7 @@ pub mod keys {
         HOME_SHOW_GENERIC,
         HOME_PERSONALIZE,
         CRASH_REPORTS,
+        SHARE_FILE_EXPORT,
         crate::pages::settings::CROSSFADE_KEY,
         crate::pages::settings::NORMALIZE_KEY,
         flowy_core::SEARCH_PERSONALIZE_KEY,

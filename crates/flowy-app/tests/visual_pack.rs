@@ -604,6 +604,58 @@ fn visual_pack_screens() {
         );
     }
 
+    // --- 4b: arkadaşın paylaşım dosyası: önizleme (eşleştirme yok, tek sütun, Çal + Kaydet) ---
+    let import_row = |i: i32, title: &str, artist: &str, duration: &str| ImportRow {
+        index: i,
+        title: title.into(),
+        artist: artist.into(),
+        duration: duration.into(),
+        note: SharedString::new(),
+        cands: model(vec![ImportCandidate {
+            title: title.into(),
+            artist: artist.into(),
+            duration: duration.into(),
+            art: Image::default(),
+            art_url: SharedString::new(),
+            selected: true,
+        }]),
+        picked: 0,
+    };
+    im.set_step(2);
+    im.set_has_source(false);
+    im.set_text(SharedString::new());
+    im.set_share_file(true);
+    im.set_list_title("Yol şarkıları".into());
+    im.set_notes(
+        "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar.".into(),
+    );
+    im.set_name("Yol şarkıları".into());
+    im.set_matched(model(vec![
+        import_row(0, "Gülümse", "Örnek Sanatçı", "3:07"),
+        import_row(1, "Mendil", "Örnek Sanatçı, Konuk", "2:54"),
+        import_row(2, "Yanıyoruz", "Örnek Sanatçı", "3:21"),
+        import_row(3, "Gülümse", "Örnek Sanatçı", "3:07"),
+        import_row(4, "en derine", "Başka Sanatçı", "4:02"),
+    ]));
+    im.set_n_matched(5);
+    im.set_n_final(5);
+    im.set_create_hint("5 şarkı kaydedilecek.".into());
+    for width in [640u32, 1280] {
+        window.set_size(PhysicalSize::new(width, 720));
+        render(&window, width, 720, "");
+        render(&window, width, 720, &format!("paylasim-onizleme-{width}"));
+        assert!(
+            !by_label(&ui, "Listeyi kaydetmeden çal").is_empty(),
+            "paylaşım önizlemesi {width}px: Çal düğmesi görünmeli"
+        );
+        assert!(
+            by_label(&ui, "Eşleşmeyenler (0)").is_empty()
+                && by_label(&ui, "Emin değilim (0)").is_empty(),
+            "paylaşım önizlemesinde eşleştirme sekmeleri yok"
+        );
+    }
+    im.set_share_file(false);
+
     // --- 5: bağlam menüsü ve boş durum ---
     let menu = ui.global::<MenuState>();
     menu.set_title("16. Çalma Listem".into());

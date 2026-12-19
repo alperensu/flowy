@@ -826,6 +826,7 @@ export global SettingsState {
     callback unblock-track(int);
     in property <bool> close-to-tray;
     in property <bool> global-hotkeys;
+    in property <bool> share-file-export;
     in property <bool> startup;
     in property <bool> startup-supported;
     in property <bool> media-controls: true;
@@ -838,6 +839,7 @@ export global SettingsState {
     in property <string> audio-cache-used: "?";
     callback set-close-to-tray(bool);
     callback set-global-hotkeys(bool);
+    callback set-share-file-export(bool);
     callback set-startup(bool);
     callback set-media-controls(bool);
     callback set-auto-radio(bool);
