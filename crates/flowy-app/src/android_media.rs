@@ -56,8 +56,13 @@ struct Hub {
     /// Sink'e son bildirilen konum ve anı (çalarken ileri sararak tahmin edilir).
     pushed_pos: i64,
     pushed_at: Instant,
+    /// Kullanıcının seçtiği ses düzeyi (kısma çarpanı hariç).
     volume: f32,
     ducked: bool,
+    /// Kısma sırasında uygulanan düzey (kullanıcı değişikliğini kendi komutumuzdan ayırmak için).
+    duck_level: f32,
+    /// Bir sonraki konum olayı (kullanıcı araması) eşiğe bakılmadan bildirilsin.
+    force_position: bool,
 }
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
@@ -76,6 +81,8 @@ fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
         pushed_at: Instant::now(),
         volume: 0.6,
         ducked: false,
+        duck_level: 0.0,
+        force_position: false,
     });
     f(hub)
 }
@@ -151,6 +158,7 @@ pub fn teardown() {
             ..Default::default()
         };
         h.ducked = false;
+        h.force_position = false;
         (handle, push(h))
     });
     if let Some(handle) = handle {
@@ -180,7 +188,12 @@ pub fn on_event(ev: &CoreEvent) {
 fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
     match ev {
         CoreEvent::NowPlaying(np) => {
-            if !h.ducked {
+            // Kısılmışken gelen düzey ya bizim kıstığımız düzeydir ya da eski düzeyin gecikmiş
+            // yankısıdır; ikisinden farklıysa kullanıcı sesi değiştirmiştir ve yeni seçim korunur.
+            if !h.ducked
+                || ((np.volume - h.duck_level).abs() > 0.001
+                    && (np.volume - h.volume).abs() > 0.001)
+            {
                 h.volume = np.volume;
             }
             let before = h.snap.clone();
@@ -199,7 +212,7 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
                     h.snap.album = t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default();
                     h.snap.art_url = t
                         .best_thumbnail(512)
-                        .map(|x| x.url.clone())
+                        .map(|x| art_for_session(&x.url))
                         .unwrap_or_default();
                 }
                 None => {
@@ -219,12 +232,22 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
         }
         CoreEvent::Position { ms, duration_ms } => {
             let ms = (*ms).min(i64::MAX as u64) as i64;
+            let before_duration = h.snap.duration_ms;
             if let Some(d) = duration_ms {
                 h.snap.duration_ms = (*d).min(i64::MAX as u64) as i64;
             }
+            let duration_changed = h.snap.duration_ms != before_duration;
             h.snap.position_ms = ms;
             if !h.snap.has_track {
                 return None;
+            }
+            // Duraklatılmışken motor konumu yalnız arama/atlama sonrası bildirir: küçük de olsa
+            // oturum eski konumda kalmasın. Kullanıcı aramaları ve süre değişimi de zorunludur.
+            if std::mem::take(&mut h.force_position)
+                || duration_changed
+                || (!h.snap.playing && ms != h.pushed_pos)
+            {
+                return push(h);
             }
             let expected = h.pushed_pos
                 + if h.snap.playing {
@@ -249,29 +272,40 @@ fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
     }
 }
 
-/// Oturumdan gelen komut: aynı denetleyiciye gider.
+/// Oturuma gidecek kapak adresi: uzak kapaklar olduğu gibi; yerel kitaplığın `local-cover:`
+/// adresleri uygulamanın kendi önbellek dosyasına (`file://`) çevrilir; çözülemezse boş.
+fn art_for_session(url: &str) -> String {
+    if url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX) {
+        return crate::images::local_cover_file(url)
+            .filter(|p| p.is_file())
+            .map(|p| format!("file://{}", p.to_string_lossy().replace('\\', "/")))
+            .unwrap_or_default();
+    }
+    url.to_string()
+}
+
+/// Oturumdan gelen komut: aynı denetleyiciye gider. Oynat/duraklat/durdur denetleyicinin güncel
+/// durumuna göre karar veren (idempotent) komutlardır; gecikmiş bir anlık görüntü onları ters çevirmez.
 pub fn command(cmd: MediaCommand) {
-    let (handle, playing, volume, ducked) =
-        with(|h| (h.handle.clone(), h.snap.playing, h.volume, h.ducked));
+    let (handle, volume, ducked) = with(|h| (h.handle.clone(), h.volume, h.ducked));
     let Some(handle) = handle else { return };
     match cmd {
-        MediaCommand::Play => {
-            if !playing {
-                handle.send(AppCommand::TogglePlay);
-            }
-        }
-        MediaCommand::Pause | MediaCommand::Stop => {
-            if playing {
-                handle.send(AppCommand::TogglePlay);
-            }
-        }
+        MediaCommand::Play => handle.send(AppCommand::Play),
+        MediaCommand::Pause | MediaCommand::Stop => handle.send(AppCommand::Pause),
         MediaCommand::Next => handle.send(AppCommand::Next),
         MediaCommand::Prev => handle.send(AppCommand::Prev),
-        MediaCommand::Seek(ms) => handle.send(AppCommand::Seek(ms)),
+        MediaCommand::Seek(ms) => {
+            with(|h| h.force_position = true);
+            handle.send(AppCommand::Seek(ms));
+        }
         MediaCommand::Duck(on) => {
             if on && !ducked {
-                with(|h| h.ducked = true);
-                handle.send(AppCommand::SetVolume(volume * DUCK_FACTOR));
+                let level = volume * DUCK_FACTOR;
+                with(|h| {
+                    h.ducked = true;
+                    h.duck_level = level;
+                });
+                handle.send(AppCommand::SetVolume(level));
             } else if !on && ducked {
                 with(|h| h.ducked = false);
                 handle.send(AppCommand::SetVolume(volume));
@@ -296,6 +330,8 @@ mod tests {
             pushed_at: Instant::now(),
             volume: 0.6,
             ducked: false,
+            duck_level: 0.0,
+            force_position: false,
         }
     }
 
@@ -304,6 +340,8 @@ mod tests {
         let mut h = hub();
         h.snap.has_track = true;
         h.snap.playing = true;
+        // Süre zaten biliniyor: yalnız küçük konum adımları bildirilmez (süre değişimi bildirilir).
+        h.snap.duration_ms = 200_000;
         assert!(
             apply(
                 &mut h,
@@ -334,6 +372,92 @@ mod tests {
         .expect("atlama bildirilir");
         assert_eq!(s.position_ms, 90_000);
         assert_eq!(s.duration_ms, 200_000);
+    }
+
+    #[test]
+    fn paused_small_seek_and_duration_change_are_pushed() {
+        let mut h = hub();
+        h.snap.has_track = true;
+        h.snap.playing = false;
+        h.snap.position_ms = 10_000;
+        h.snap.duration_ms = 200_000;
+        h.pushed_pos = 10_000;
+        let s = apply(
+            &mut h,
+            &CoreEvent::Position {
+                ms: 11_000,
+                duration_ms: None,
+            },
+        )
+        .expect("duraklatılmışken 1 sn'lik arama da bildirilir");
+        assert_eq!(s.position_ms, 11_000);
+        // Aynı konum tekrar bildirilmez; süre değişirse bildirilir.
+        assert!(
+            apply(
+                &mut h,
+                &CoreEvent::Position {
+                    ms: 11_000,
+                    duration_ms: Some(200_000)
+                }
+            )
+            .is_none()
+        );
+        let s = apply(
+            &mut h,
+            &CoreEvent::Position {
+                ms: 11_000,
+                duration_ms: Some(180_000),
+            },
+        )
+        .expect("süre değişimi bildirilir");
+        assert_eq!(s.duration_ms, 180_000);
+    }
+
+    #[test]
+    fn forced_position_after_seek_command_even_when_playing() {
+        let mut h = hub();
+        h.snap.has_track = true;
+        h.snap.playing = true;
+        h.force_position = true;
+        let s = apply(
+            &mut h,
+            &CoreEvent::Position {
+                ms: 500,
+                duration_ms: None,
+            },
+        );
+        assert!(s.is_some());
+        assert!(!h.force_position);
+    }
+
+    #[test]
+    fn user_volume_change_while_ducked_is_kept() {
+        let np = |v: f32| {
+            CoreEvent::NowPlaying(flowy_core::NowPlaying {
+                track: None,
+                state: PlaybackState::Stopped,
+                repeat: flowy_core::RepeatMode::Off,
+                shuffle: false,
+                volume: v,
+                liked: false,
+                private_session: false,
+                source: None,
+                recommended: false,
+                smart: false,
+                smart_status: Default::default(),
+            })
+        };
+        let mut h = hub();
+        h.volume = 0.6;
+        h.ducked = true;
+        h.duck_level = 0.15;
+        // Kıstığımız düzey ve eski düzeyin gecikmiş yankısı seçim sayılmaz.
+        apply(&mut h, &np(0.15));
+        apply(&mut h, &np(0.6));
+        assert!((h.volume - 0.6).abs() < 1e-6);
+        // Kullanıcı kısılmışken sesi 0.9 yaptı: odak dönünce 0.9'a dönülmeli.
+        apply(&mut h, &np(0.9));
+        assert!((h.volume - 0.9).abs() < 1e-6);
     }
 
     #[test]

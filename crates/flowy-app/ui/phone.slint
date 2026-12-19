@@ -97,6 +97,7 @@ export component PhoneMini inherits Rectangle {
             clip: true;
             background: Theme.text.with-alpha(0.051);
             art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
+            placeholder: true;
             track-key: AppState.now.track-key;
         }
         VerticalLayout {
@@ -184,6 +185,8 @@ export component PhoneNowPlaying inherits Rectangle {
                 clip: true;
                 background: Theme.text.with-alpha(0.051);
                 art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
+                placeholder: true;
+                placeholder-size: self.side * 0.3;
                 track-key: AppState.now.track-key;
             }
         }

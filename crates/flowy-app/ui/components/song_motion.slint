@@ -9,6 +9,7 @@ import { Marquee } from "marquee.slint";
 export component SongCover inherits Rectangle {
     in property <image> art;
     in property <bool> placeholder: false;
+    in property <length> placeholder-size: 22px;
     in property <string> track-key: AppState.now.track-key;
     property <image> a;
     property <image> b;
@@ -47,8 +48,8 @@ export component SongCover inherits Rectangle {
 
     if root.placeholder: Image {
         source: @image-url("../icons/music-2.svg");
-        width: 22px;
-        height: 22px;
+        width: root.placeholder-size;
+        height: root.placeholder-size;
         colorize: Theme.text-3;
         opacity: root.art.width == 0 ? 1 : 0;
         animate opacity { duration: Motion.song; easing: Motion.ease; }

@@ -962,6 +962,15 @@ component TrackRowBody inherits Rectangle {
             border-radius: 6px;
             clip: !Theme.lite;
             background: Theme.text.with-alpha(0.051);
+            // Telefon: kapağı olmayan parça (yerel dosya, Cihazlarımdan) gri kare yerine nota simgesi gösterir.
+            if Phone.enabled && root.track.art-url == "" && root.track.art.width == 0: Image {
+                source: @image-url("../icons/music-2.svg");
+                width: 18px;
+                height: 18px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-3;
+            }
             Image {
                 source: root.track.art;
                 width: 100%;

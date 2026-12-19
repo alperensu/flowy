@@ -35,6 +35,9 @@ class FlowyPlaybackService : MediaSessionService() {
         const val ACTION_NEXT = "app.flowy.NEXT"
         const val ACTION_TOGGLE = "app.flowy.TOGGLE"
         const val ACTION_STOP = "app.flowy.STOP"
+        const val EXTRA_TOKEN = "tok"
+        /** Durdurmadan sonra bu süre içinde gelen (gecikmiş) "çalıyor" anlık görüntüleri yok sayılır. */
+        private const val STOP_QUIET_MS = 1500L
     }
 
     private var player: BridgePlayer? = null
@@ -43,6 +46,9 @@ class FlowyPlaybackService : MediaSessionService() {
     private var focus: AudioFocusRequest? = null
     private var resumeOnGain = false
     private var ducked = false
+    /** Durdur istendi: hizmet kapanıyor, bildirim yeniden ön plana alınmaz. */
+    private var stopping = false
+    private var stoppedAt = 0L
     private val main = Handler(Looper.getMainLooper())
     private var largeIcon: Bitmap? = null
     private var largeIconUri = ""
@@ -93,13 +99,29 @@ class FlowyPlaybackService : MediaSessionService() {
      * kilit ekranı ve ayar panelindeki medya kartı oturuma bağlanır).
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val act = intent?.action
+        if (act != null && act.startsWith("app.flowy.") &&
+            intent.getStringExtra(EXTRA_TOKEN) != MediaBridge.token
+        ) {
+            // Başka bir uygulamanın gönderdiği özel eylem: yok say (yalnız ön plan yükümlülüğü).
+            android.util.Log.w("flowy", "güvenilmeyen hizmet eylemi yok sayıldı")
+            stopping = false
+            settleForeground()
+            return START_NOT_STICKY
+        }
+        stopping = false
+        when (act) {
             ACTION_PREV -> MediaBridge.command(MediaBridge.CMD_PREV)
             ACTION_NEXT -> MediaBridge.command(MediaBridge.CMD_NEXT)
             ACTION_TOGGLE -> {
-                val playing = MediaBridge.snapshot.playing
-                MediaBridge.optimisticPlaying(!playing)
-                MediaBridge.command(if (playing) MediaBridge.CMD_PAUSE else MediaBridge.CMD_PLAY)
+                // Karar Rust'ta verilir (Oynat/Duraklat idempotenttir): gecikmiş durum ters çevirmez.
+                if (MediaBridge.snapshot.playing) {
+                    MediaBridge.optimisticPlaying(false)
+                    MediaBridge.command(MediaBridge.CMD_PAUSE)
+                } else if (requestFocus()) {
+                    MediaBridge.optimisticPlaying(true)
+                    MediaBridge.command(MediaBridge.CMD_PLAY)
+                }
                 player?.refresh()
             }
             ACTION_STOP -> {
@@ -107,14 +129,37 @@ class FlowyPlaybackService : MediaSessionService() {
                 MediaBridge.command(MediaBridge.CMD_STOP)
                 // Bu çağrı startForegroundService ile geldiyse önce startForeground gerekir.
                 postNotification()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopPlayback()
                 return START_NOT_STICKY
             }
         }
         val r = super.onStartCommand(intent, flags, startId)
-        postNotification()
+        // Hizmet, çalma başladıktan sonra açılır: ses odağı burada da alınmalı; alınamazsa duraklat.
+        if (MediaBridge.snapshot.playing && !requestFocus()) {
+            resumeOnGain = false
+            pauseForFocus()
+        }
+        settleForeground()
         return r
+    }
+
+    /** Ön plan yükümlülüğünü yerine getirir; çalacak parça yoksa hemen kapanır (boş bildirim kalmaz). */
+    private fun settleForeground() {
+        postNotification()
+        if (!MediaBridge.snapshot.hasTrack) stopPlayback()
+    }
+
+    /**
+     * Hizmeti ve bildirimi kesin kapatır (bildirim, medya oturumu ve kuyruk boşalması ortak yolu).
+     * Bağlı bir MediaController hizmeti ayakta tutsa da ön plan kalkar ve bildirim yeniden gelmez.
+     */
+    fun stopPlayback() {
+        stopping = true
+        stoppedAt = android.os.SystemClock.uptimeMillis()
+        resumeOnGain = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        abandonFocus()
+        stopSelf()
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
@@ -122,18 +167,40 @@ class FlowyPlaybackService : MediaSessionService() {
     }
 
     private fun action(code: Int, icon: Int, title: String, act: String): NotificationCompat.Action {
+        // Bildirim düğmeleri süreç başına rastgele belirteç taşır; belirtecsiz özel eylemler yok sayılır.
         val pi = PendingIntent.getForegroundService(
-            this, code, Intent(this, FlowyPlaybackService::class.java).setAction(act),
+            this, code,
+            Intent(this, FlowyPlaybackService::class.java).setAction(act)
+                .putExtra(EXTRA_TOKEN, MediaBridge.token),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Action.Builder(icon, title, pi).build()
     }
 
+    /** Kapak yalnız https ya da uygulamanın kendi dosya klasöründeki (yerel kapak önbelleği) dosyadır. */
+    private fun artAllowed(u: Uri): Boolean = when (u.scheme) {
+        "https" -> true
+        "file" -> try {
+            val base = filesDir.canonicalFile.path + java.io.File.separator
+            java.io.File(u.path ?: "").canonicalFile.path.startsWith(base)
+        } catch (_: Exception) {
+            false
+        }
+        else -> false
+    }
+
     private fun loadArtwork(uri: String) {
-        if (uri.isEmpty() || uri == largeIconUri) return
+        if (uri == largeIconUri) return
         largeIconUri = uri
+        // Kapaksız parçaya geçildiğinde önceki parçanın kapağı kalmasın.
         largeIcon = null
-        val f = bitmaps.loadBitmap(Uri.parse(uri))
+        if (uri.isEmpty()) return
+        val parsed = Uri.parse(uri)
+        if (!artAllowed(parsed)) {
+            android.util.Log.w("flowy", "kapak adresi reddedildi (şema)")
+            return
+        }
+        val f = bitmaps.loadBitmap(parsed)
         f.addListener({
             try {
                 val bmp = f.get()
@@ -149,6 +216,7 @@ class FlowyPlaybackService : MediaSessionService() {
 
     private fun postNotification() {
         val sess = session ?: return
+        if (stopping) return
         val s = MediaBridge.snapshot
         loadArtwork(s.artUri)
         val launch = packageManager.getLaunchIntentForPackage(packageName)
@@ -186,16 +254,30 @@ class FlowyPlaybackService : MediaSessionService() {
     /** Rust'tan yeni anlık görüntü geldi. */
     fun refresh() {
         val s = MediaBridge.snapshot
+        if (stopping) {
+            // Durdurulduktan hemen sonra gelen gecikmiş "çalıyor" durumu hizmeti geri getirmez; yeni
+            // bir çalma isteği ise hizmeti yeniden ön plana alır.
+            if (!s.playing || !s.hasTrack ||
+                android.os.SystemClock.uptimeMillis() - stoppedAt < STOP_QUIET_MS
+            ) return
+            stopping = false
+            ContextCompat.startForegroundService(this, Intent(this, FlowyPlaybackService::class.java))
+            return
+        }
         if (s.playing) {
-            requestFocus()
+            // Ses odağı alınamazsa (arama, başka uygulama) Rust çalması başlamış olsa da duraklatılır.
+            if (!requestFocus()) {
+                android.util.Log.i("flowy", "ses odağı verilmedi: çalma duraklatılıyor")
+                resumeOnGain = false
+                pauseForFocus()
+            }
         } else if (!resumeOnGain) {
             abandonFocus()
         }
         player?.refresh()
         if (!s.hasTrack) {
             // Kuyruk boşaldı: hizmet ve bildirim kalkar; sonraki çalmada yeniden başlar.
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopPlayback()
             return
         }
         postNotification()
@@ -227,11 +309,13 @@ class FlowyPlaybackService : MediaSessionService() {
         android.util.Log.i("flowy", "ses odağı değişti: $change")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                restoreDuck()
                 resumeOnGain = false
                 pauseForFocus()
                 abandonFocus()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                restoreDuck()
                 resumeOnGain = MediaBridge.snapshot.playing || resumeOnGain
                 pauseForFocus()
             }
@@ -242,10 +326,7 @@ class FlowyPlaybackService : MediaSessionService() {
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                if (ducked) {
-                    ducked = false
-                    MediaBridge.command(MediaBridge.CMD_DUCK, 0)
-                }
+                restoreDuck()
                 if (resumeOnGain) {
                     resumeOnGain = false
                     MediaBridge.optimisticPlaying(true)
@@ -254,6 +335,14 @@ class FlowyPlaybackService : MediaSessionService() {
                     postNotification()
                 }
             }
+        }
+    }
+
+    /** Kısılmış ses varsa kullanıcının düzeyine döndürür (kalıcı/geçici kayıpta kısık kalmasın). */
+    private fun restoreDuck() {
+        if (ducked) {
+            ducked = false
+            MediaBridge.command(MediaBridge.CMD_DUCK, 0)
         }
     }
 
@@ -268,10 +357,7 @@ class FlowyPlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Uygulama son uygulamalardan kaydırıldı: çalmıyorsa hizmet kalmasın.
-        if (!MediaBridge.snapshot.playing) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+        if (!MediaBridge.snapshot.playing) stopPlayback()
     }
 
     override fun onDestroy() {

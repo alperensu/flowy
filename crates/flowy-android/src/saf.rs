@@ -155,6 +155,19 @@ impl DocProvider for Saf {
         }
     }
 
+    fn release(&self, root: &str) {
+        let _ = self.call(|env, cls| {
+            let r = env.new_string(root)?;
+            env.call_static_method(
+                cls,
+                "release",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&r)],
+            )?;
+            Ok(())
+        });
+    }
+
     fn pick_folder(&self, done: PickDone) -> bool {
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
         let ok = self

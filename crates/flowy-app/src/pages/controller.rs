@@ -1218,6 +1218,14 @@ impl PagesCtl {
         self.route_changed();
     }
 
+    /// Android: çekirdek (ses motoru ya da iş parçacığı) kurulamadı; ağ istemcisi önceden bağlanmış
+    /// olabilir, bu yüzden "Yeniden dene" yolunun açılması için unutulur.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_core_failed(&mut self) {
+        self.meta = None;
+        self.set_meta_failed();
+    }
+
     pub fn set_core_retry(&mut self, f: std::rc::Rc<dyn Fn()>) {
         self.core_retry = Some(f);
     }

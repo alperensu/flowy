@@ -41,6 +41,9 @@ pub trait DocProvider: Send + Sync {
     fn list(&self, root: &str, rel_dir: &str) -> Result<Vec<DocEntry>, DocError>;
     /// `rel` dosyasını okumak için, çağırana ait yeni bir tanıtıcıyla açar.
     fn open(&self, root: &str, rel: &str) -> Result<File, DocError>;
+    /// Kök kitaplıktan kaldırıldı: bu ağaç için tutulan kalıcı okuma iznini bırakır (en az
+    /// ayrıcalık). Varsayılan: bir şey yapmaz.
+    fn release(&self, _root: &str) {}
     /// Sistem klasör seçicisini açar; sonuç (iptalde `None`) `done` ile bildirilir. Açılamazsa `false`.
     fn pick_folder(&self, done: Box<dyn FnOnce(Option<String>) + Send>) -> bool;
 }

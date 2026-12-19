@@ -188,9 +188,53 @@ fn comparable(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// `content://<yetkili>/tree/<kodlanmış belge kimliği>[/document/…]` → (yetkili, çözülmüş kimlik).
+fn saf_tree(p: &str) -> Option<(String, String)> {
+    let rest = p.strip_prefix("content://")?;
+    let (authority, tail) = rest.split_once('/')?;
+    let id = tail.strip_prefix("tree/")?.split('/').next()?;
+    let bytes = id.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 3 <= bytes.len()
+            && let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some((
+        authority.to_ascii_lowercase(),
+        String::from_utf8_lossy(&out).into_owned(),
+    ))
+}
+
+/// `parent` belge kimliği `child` ile aynı ya da onun üstü mü (yol benzeri kimlikler: `a:b/c`).
+fn doc_id_contains(parent: &str, child: &str) -> bool {
+    child == parent
+        || child.strip_prefix(parent).is_some_and(|rest| {
+            parent.ends_with(':') || parent.ends_with('/') || rest.starts_with('/')
+        })
+}
+
 /// True when one path contains the other or they are the same folder (component-wise; case
-/// folded on Windows). Inputs are expected to be canonical already.
+/// folded on Windows). Inputs are expected to be canonical already. SAF ağaçları (`content://…`)
+/// sağlayıcı ve belge kimliğiyle karşılaştırılır; masaüstü yolu ile SAF ağacı örtüşmez.
 pub fn local_paths_overlap(a: &str, b: &str) -> bool {
+    match (saf_tree(a), saf_tree(b)) {
+        (Some((aa, ai)), Some((ba, bi))) => {
+            return aa == ba && (doc_id_contains(&ai, &bi) || doc_id_contains(&bi, &ai));
+        }
+        (None, None) => {}
+        _ => return false,
+    }
     let (a, b) = (comparable(Path::new(a)), comparable(Path::new(b)));
     let n = a.len().min(b.len());
     a[..n] == b[..n]
@@ -790,6 +834,32 @@ mod tests {
         assert!(local_paths_overlap("C:/Müzik", "C:/Müzik"));
         assert!(!local_paths_overlap("C:/Müzik", "C:/Müzik2"));
         assert!(!local_paths_overlap("C:/Müzik/A", "C:/Müzik/B"));
+    }
+
+    #[test]
+    fn saf_trees_overlap_by_document_id() {
+        let a = "content://com.android.externalstorage.documents/tree/primary%3AMusic";
+        let nested = "content://com.android.externalstorage.documents/tree/primary%3AMusic%2FAlbum";
+        let sibling = "content://com.android.externalstorage.documents/tree/primary%3AMusic2";
+        let volume = "content://com.android.externalstorage.documents/tree/primary%3A";
+        let other = "content://com.other.provider/tree/primary%3AMusic%2FAlbum";
+        assert!(local_paths_overlap(a, nested));
+        assert!(local_paths_overlap(nested, a));
+        assert!(local_paths_overlap(a, a));
+        assert!(local_paths_overlap(volume, a));
+        assert!(!local_paths_overlap(a, sibling));
+        assert!(!local_paths_overlap(a, other));
+        // Masaüstü yolu ile SAF ağacı karşılaştırılmaz.
+        assert!(!local_paths_overlap(a, "C:/Müzik"));
+    }
+
+    #[test]
+    fn nested_saf_root_is_refused() {
+        let store = Store::open_in_memory().unwrap();
+        let parent = "content://p.documents/tree/primary%3AMusic";
+        let child = "content://p.documents/tree/primary%3AMusic%2FAlbum";
+        store.add_local_root("r1", parent, "Müzik", None).unwrap();
+        assert!(store.add_local_root("r2", child, "Albüm", None).is_err());
     }
 
     #[test]

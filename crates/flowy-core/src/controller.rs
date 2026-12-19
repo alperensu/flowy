@@ -1174,6 +1174,7 @@ impl Controller {
                 | AppCommand::Next
                 | AppCommand::Prev
                 | AppCommand::TogglePlay
+                | AppCommand::Play
                 | AppCommand::StartRadio(_)
                 | AppCommand::Preview(_)
         ) {
@@ -1297,6 +1298,9 @@ impl Controller {
                     self.seek(0);
                 }
             }
+            AppCommand::Play if self.state == PlaybackState::Playing => {}
+            AppCommand::Pause if self.state != PlaybackState::Playing => {}
+            AppCommand::Play | AppCommand::Pause => self.on_command(AppCommand::TogglePlay),
             AppCommand::TogglePlay => match self.state {
                 PlaybackState::Playing if self.paused_resolve => {
                     self.pending_play = false;

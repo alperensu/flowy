@@ -924,6 +924,45 @@ fn state_events_reach_now_playing() {
 }
 
 #[test]
+fn play_and_pause_commands_are_idempotent() {
+    let r = rig();
+    r.play(&["a"]);
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+    // Playing already: Play does nothing. Pause pauses; once the engine confirms, a second
+    // (late or repeated) Pause must not toggle the track back to playing.
+    r.handle.send(AppCommand::Play);
+    r.handle.send(AppCommand::Pause);
+    r.sink
+        .wait_for("pause", |c| matches!(c, PlayerCommand::Pause));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Paused))
+        .unwrap();
+    r.wait_event(
+        "paused",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused),
+    );
+    r.handle.send(AppCommand::Pause);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !r.sink
+            .snapshot()
+            .iter()
+            .any(|c| matches!(c, PlayerCommand::Play)),
+        "tekrarlanan Duraklat ve çalarken Oynat ters işlem yapmamalı"
+    );
+    // Play resumes exactly once.
+    r.handle.send(AppCommand::Play);
+    r.sink
+        .wait_for("play", |c| matches!(c, PlayerCommand::Play));
+}
+
+#[test]
 fn network_error_stops_the_old_track_and_play_retries() {
     let audio = FakeAudio::new();
     audio.fail("a", ErrorKind::Network);

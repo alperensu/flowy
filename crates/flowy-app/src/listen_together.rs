@@ -1586,6 +1586,8 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::Next
             | AppCommand::Prev
             | AppCommand::TogglePlay
+            | AppCommand::Play
+            | AppCommand::Pause
             | AppCommand::Seek(_)
             | AppCommand::StartRadio(_)
             | AppCommand::Preview(_)

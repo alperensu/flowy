@@ -51,7 +51,25 @@ enum CoreState {
     Idle,
     Starting,
     Ready(Core),
+    /// Kapanıyor: eski denetleyici ve ses motoru tam bitene kadar yeni çekirdek başlamaz
+    /// (istek [`PENDING_START`]'ta bekler ve kapanış bitince başlar).
+    Stopping,
 }
+
+/// `start_core` argümanları (kapanış sürerken gelen başlatma isteği için saklanır).
+struct StartArgs {
+    store: Store,
+    volume: f32,
+    ytmusic_dir: PathBuf,
+    media: Option<Arc<MediaCache>>,
+    images_dir: PathBuf,
+}
+
+static PENDING_START: std::sync::Mutex<Option<StartArgs>> = std::sync::Mutex::new(None);
+
+/// Çekirdek nesli: her kapatmada artar. Eski nesil çekirdeğin olay iş parçacığı, yeni nesle ait
+/// medya oturumuna ya da arayüze olay iletmez.
+static CORE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct Core {
     handle: ControllerHandle,
@@ -143,17 +161,41 @@ fn request_attach() {
 }
 
 /// Etkinlik de hizmet de yok: kuyruğu kaydet, çekirdeği kapat (ses motoru, ağ, oturum).
+/// Durum geçişi ve "gerçekten boşta mı" denetimi aynı kilit altındadır: bu sırada yeni bir
+/// etkinlik/hizmet geldiyse çekirdek kapatılmaz; kapanış sürerken gelen başlatma isteği
+/// `Stopping` durumunda bekler.
 fn shutdown_core() {
-    let mut g = core_lock();
-    if !matches!(*g, CoreState::Ready(_)) {
-        return;
-    }
-    let CoreState::Ready(core) = std::mem::replace(&mut *g, CoreState::Idle) else {
-        return;
+    let core = {
+        let mut g = core_lock();
+        if !crate::android_media::is_idle() || !matches!(*g, CoreState::Ready(_)) {
+            return;
+        }
+        let CoreState::Ready(core) = std::mem::replace(&mut *g, CoreState::Stopping) else {
+            return;
+        };
+        CORE_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        core
     };
     save_queue(&core.store, &core.handle);
     crate::android_media::teardown();
-    log::info!("çekirdek kapatıldı (etkinlik ve hizmet yok)");
+    log::info!("çekirdek kapatılıyor (etkinlik ve hizmet yok)");
+}
+
+/// Eski çekirdeğin olay iş parçacığı bitti: bekleyen başlatma varsa şimdi başlar, yoksa `Idle`.
+fn core_stopped() {
+    let pending = PENDING_START
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let mut g = core_lock();
+    match pending {
+        Some(args) => {
+            *g = CoreState::Starting;
+            drop(g);
+            spawn_core(args);
+        }
+        None => *g = CoreState::Idle,
+    }
 }
 
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
@@ -351,7 +393,9 @@ fn save_queue(store: &Store, handle: &ControllerHandle) {
     }
 }
 
-/// Arka ucu (YouTube Music, ses motoru, denetleyici) ayrı iş parçacığında kurar.
+/// Arka ucu (YouTube Music, ses motoru, denetleyici) ayrı iş parçacığında kurar. Çekirdek zaten
+/// kuruluyorsa ya da hazırsa bir şey yapmaz; eski çekirdek kapanıyorsa (`Stopping`) kapanış
+/// bitince başlamak üzere bekletilir.
 fn start_core(
     store: Store,
     volume: f32,
@@ -359,21 +403,54 @@ fn start_core(
     media: Option<Arc<MediaCache>>,
     images_dir: PathBuf,
 ) {
-    {
-        let mut g = core_lock();
-        if !matches!(*g, CoreState::Idle) {
-            return;
+    let args = StartArgs {
+        store,
+        volume,
+        ytmusic_dir,
+        media,
+        images_dir,
+    };
+    let mut g = core_lock();
+    match *g {
+        CoreState::Idle => {
+            *g = CoreState::Starting;
+            drop(g);
+            spawn_core(args);
         }
-        *g = CoreState::Starting;
+        CoreState::Stopping => {
+            *PENDING_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(args);
+        }
+        CoreState::Starting | CoreState::Ready(_) => {}
     }
-    let _ = std::thread::Builder::new()
+}
+
+/// Durum `Starting`'e alındıktan sonra başlatma iş parçacığını açar. İş parçacığı açılamazsa
+/// durum `Idle`'a döner ve yeniden denenebilir (sonsuza dek `Starting` kalmaz).
+fn spawn_core(args: StartArgs) {
+    let gen_id = CORE_GEN.load(std::sync::atomic::Ordering::Acquire);
+    let spawned = std::thread::Builder::new()
         .name("flowy-startup".into())
         .spawn(move || {
-            let ok = start_core_inner(store, volume, ytmusic_dir, media, images_dir);
+            let ok = start_core_inner(
+                args.store,
+                args.volume,
+                args.ytmusic_dir,
+                args.media,
+                args.images_dir,
+                gen_id,
+            );
             if !ok {
                 *core_lock() = CoreState::Idle;
+            } else {
+                core_stopped();
             }
         });
+    if let Err(e) = spawned {
+        warn(format!("çekirdek iş parçacığı açılamadı: {e}"));
+        *core_lock() = CoreState::Idle;
+        post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
+        post_pages(|p| p.set_core_failed());
+    }
 }
 
 /// `start_core` iş parçacığının gövdesi; kurulamazsa `false` (durum `Idle`'a döner).
@@ -383,6 +460,7 @@ fn start_core_inner(
     ytmusic_dir: PathBuf,
     media: Option<Arc<MediaCache>>,
     images_dir: PathBuf,
+    gen_id: u64,
 ) -> bool {
     {
         {
@@ -424,6 +502,8 @@ fn start_core_inner(
                 Err(e) => {
                     warn(format!("ses aygıtı açılamadı: {e:#}"));
                     post(|sh| sh.show_toast(t("Ses aygıtı açılamadı")));
+                    // Ağ iş parçacığı önceden bağlandı: sayfaların "yeniden dene" yolu açılsın.
+                    post_pages(|p| p.set_core_failed());
                     return false;
                 }
             };
@@ -482,14 +562,46 @@ fn start_core_inner(
             if crate::android_media::is_idle() {
                 shutdown_core();
             }
-            while let Ok(ev) = events.recv() {
-                replay.lock().unwrap_or_else(|e| e.into_inner()).note(&ev);
-                integrations.feed(&ev);
-                // Medya oturumu (bildirim/kilit ekranı) arayüzden bağımsız, doğrudan beslenir.
-                crate::android_media::on_event(&ev);
-                let _ = slint::invoke_from_event_loop(move || {
-                    with_shell(|sh| sh.apply(ev));
-                });
+            // Olay döngüsü süreç ömürlü çekirdeğe aittir: son kuyruk kaydı da burada, etkinlik
+            // olmasa bile düzenli yapılır (son uygulamalardan kaydırıldıktan sonra çalarken de).
+            let mut last_save = std::time::Instant::now();
+            let mut stopped_since: Option<std::time::Instant> = None;
+            loop {
+                let ev = match events.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok(ev) => Some(ev),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                };
+                let current = CORE_GEN.load(std::sync::atomic::Ordering::Acquire) == gen_id;
+                if let Some(ev) = ev {
+                    integrations.feed(&ev);
+                    if current {
+                        replay.lock().unwrap_or_else(|e| e.into_inner()).note(&ev);
+                        // Medya oturumu (bildirim/kilit ekranı) arayüzden bağımsız, doğrudan beslenir.
+                        crate::android_media::on_event(&ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_shell(|sh| sh.apply(ev));
+                        });
+                    }
+                }
+                if !current {
+                    // Kapanıyor: eski nesil olayları yeni nesle ulaşmaz; denetleyici kapanışı
+                    // sonsuza dek sürmesin diye üst sınır var.
+                    let since = *stopped_since.get_or_insert_with(std::time::Instant::now);
+                    if since.elapsed() > std::time::Duration::from_secs(8) {
+                        warn("eski çekirdeğin olay akışı kapanmadı, zorla bırakılıyor".to_string());
+                        break;
+                    }
+                    continue;
+                }
+                if last_save.elapsed() >= std::time::Duration::from_secs(15) {
+                    last_save = std::time::Instant::now();
+                    save_queue(&store, &handle);
+                }
+            }
+            if CORE_GEN.load(std::sync::atomic::Ordering::Acquire) == gen_id {
+                // Denetleyici kendiliğinden bitti (beklenmedik): oturumdan sapı kaldır.
+                crate::android_media::set_handle(None);
             }
             crate::connections::set_integrations(None);
             integrations.shutdown();
@@ -510,7 +622,16 @@ pub fn run(paths: AndroidPaths) {
     for d in [&dirs.images, &dirs.ytmusic, &dirs.logs] {
         let _ = std::fs::create_dir_all(d);
     }
-    std::panic::set_hook(Box::new(|info| log::error!("PANIK: {info}")));
+    crate::diag::init(&dirs.logs, env!("CARGO_PKG_VERSION"));
+    // Panik metni yol/adres içerebilir: logcat'e yalnız konum gider, tam metin maskelenerek
+    // dosya günlüğüne yazılır.
+    std::panic::set_hook(Box::new(|info| {
+        match info.location() {
+            Some(l) => log::error!("PANIK: {}:{}", l.file(), l.line()),
+            None => log::error!("PANIK"),
+        }
+        crate::diag::log("panik", info);
+    }));
     let (store, store_error) = match Store::open(&dirs.db) {
         Ok(s) => (s, false),
         Err(e) => {
@@ -610,9 +731,18 @@ pub fn run(paths: AndroidPaths) {
     }
     crate::android_media::set_idle_hook(shutdown_core);
     crate::android_media::activity_alive(true);
-    let starting = matches!(*core_lock(), CoreState::Starting);
-    if starting {
-        // Çekirdek henüz kuruluyor (etkinlik çok çabuk yeniden yaratıldı): hazır olunca bağlan.
+    // Çekirdek yoksa kurar; hazırsa ya da kuruluyorsa dokunmaz; eski çekirdek kapanıyorsa kapanış
+    // bitince başlamak üzere sıraya girer. Hazır olunca (ya da hazırsa hemen) bu arayüze bağlanır.
+    start_core(
+        store.clone(),
+        volume,
+        dirs.ytmusic.clone(),
+        media,
+        dirs.images.clone(),
+    );
+    if matches!(*core_lock(), CoreState::Ready(_)) {
+        request_attach();
+    } else {
         let _ = std::thread::Builder::new()
             .name("flowy-attach".into())
             .spawn(|| {
@@ -623,21 +753,11 @@ pub fn run(paths: AndroidPaths) {
                             return;
                         }
                         CoreState::Idle => return,
-                        CoreState::Starting => {}
+                        CoreState::Starting | CoreState::Stopping => {}
                     }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             });
-    } else {
-        // Çekirdek yoksa kurar; varsa (etkinlik yeniden yaratıldı) mevcut çalara bağlanır.
-        start_core(
-            store.clone(),
-            volume,
-            dirs.ytmusic.clone(),
-            media,
-            dirs.images.clone(),
-        );
-        request_attach();
     }
     if store_error {
         with_shell(|sh| {
@@ -645,25 +765,6 @@ pub fn run(paths: AndroidPaths) {
                 "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
             ))
         });
-    }
-    // Son kuyruk: 15 sn'de bir (uygulama arka planda öldürülse de kaybolmasın).
-    let queue_timer = slint::Timer::default();
-    {
-        let store = store.clone();
-        queue_timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_secs(15),
-            move || {
-                // Denetleyici sapı kabukta (UI iş parçacığı) durur; kayıt işi ayrı iş parçacığında.
-                let mut handle = None;
-                with_shell(|sh| handle = sh.handle.clone());
-                let Some(handle) = handle else { return };
-                let store = store.clone();
-                let _ = std::thread::Builder::new()
-                    .name("flowy-queue-save".into())
-                    .spawn(move || save_queue(&store, &handle));
-            },
-        );
     }
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");

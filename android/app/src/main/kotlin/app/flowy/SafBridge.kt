@@ -4,7 +4,11 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -16,6 +20,9 @@ object SafBridge {
     private const val ERR_NOT_FOUND = -1
     private const val ERR_PERMISSION = -2
     private const val ERR_OTHER = -3
+
+    /** Aranamayan (pipe/soket) kaynağın aranabilir geçici kopyası için üst sınır. */
+    private const val MAX_COPY_BYTES = 512L * 1024 * 1024
 
     /** "kök|göreli yol" → belge kimliği (listelemelerde dolar, bayatlarsa yeniden çözülür). */
     private val ids = ConcurrentHashMap<String, String>()
@@ -94,10 +101,10 @@ object SafBridge {
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        val out = ArrayList<Child>()
+        val raw = ArrayList<Child>()
         r.query(uri, cols, null, null, null)?.use { c ->
             while (c.moveToNext()) {
-                out.add(
+                raw.add(
                     Child(
                         c.getString(0), c.getString(1) ?: continue,
                         c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
@@ -107,6 +114,28 @@ object SafBridge {
                 )
             }
         } ?: return null
+        return uniqueNames(raw)
+    }
+
+    /**
+     * Aynı klasörde aynı görünen ada sahip belgeler aynı göreli yola düşmesin: belge kimliğine göre
+     * sıralanır, ilki adını korur, diğerlerine "ad (2).uzantı" verilir. Çözümleme de bu adları
+     * kullanır; kimlikler böylece her belgeyi ayrı adresler.
+     */
+    private fun uniqueNames(kids: List<Child>): List<Child> {
+        val seen = HashSet<String>()
+        val out = ArrayList<Child>(kids.size)
+        for (k in kids.sortedBy { it.id }) {
+            var name = k.name
+            var n = 2
+            while (!seen.add(name)) {
+                val dot = k.name.lastIndexOf('.')
+                name = if (dot > 0) "${k.name.substring(0, dot)} ($n)${k.name.substring(dot)}"
+                else "${k.name} ($n)"
+                n++
+            }
+            out.add(if (name == k.name) k else Child(k.id, name, k.isDir, k.size, k.mtime))
+        }
         return out
     }
 
@@ -169,7 +198,7 @@ object SafBridge {
                 val id = resolve(root, rel, fresh) ?: continue
                 val doc = DocumentsContract.buildDocumentUriUsingTree(treeUri(root), id)
                 val pfd = r.openFileDescriptor(doc, "r") ?: continue
-                return pfd.detachFd()
+                return seekableFd(pfd)
             } catch (e: SecurityException) {
                 return ERR_PERMISSION
             } catch (e: java.io.FileNotFoundException) {
@@ -180,6 +209,64 @@ object SafBridge {
             }
         }
         return ERR_NOT_FOUND
+    }
+
+    private fun isSeekable(pfd: ParcelFileDescriptor): Boolean = try {
+        Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_CUR)
+        true
+    } catch (_: ErrnoException) {
+        false
+    }
+
+    /**
+     * Rust arama (seek) ister. Sağlayıcı pipe/soket verdiyse içerik, boyutu sınırlı geçici bir
+     * dosyaya aktarılır ve onun tanıtıcısı verilir (dosya açıldıktan hemen sonra silinir). Sınır
+     * aşılır ya da okuma başarısız olursa hata kodu döner; çalma/tarama bu dosyayı temiz hatayla atlar.
+     */
+    internal fun seekableFd(pfd: ParcelFileDescriptor): Int {
+        if (isSeekable(pfd)) return pfd.detachFd()
+        val dir = ctx()?.cacheDir
+        if (dir == null) {
+            pfd.close()
+            return ERR_OTHER
+        }
+        val tmp = java.io.File.createTempFile("saf-", ".tmp", dir)
+        try {
+            var total = 0L
+            ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_COPY_BYTES) {
+                            android.util.Log.w("flowy", "aranamayan SAF kaynağı çok büyük, atlandı")
+                            return ERR_OTHER
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "aranamayan SAF kaynağı kopyalanamadı: $e")
+            return ERR_OTHER
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Kök kitaplıktan kaldırıldı: yalnız o ağacın kalıcı okuma iznini bırakır. */
+    @JvmStatic
+    fun release(root: String) {
+        val r = resolver() ?: return
+        try {
+            r.releasePersistableUriPermission(treeUri(root), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            android.util.Log.w("flowy", "klasör izni bırakılamadı: $e")
+        }
+        ids.keys.removeIf { it.startsWith("$root|") }
     }
 
     /** Hata ayıklama: kalıcı izni geri bırakır (kurtarma durumunu denemek için). */

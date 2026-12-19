@@ -16,6 +16,7 @@ const URI: &str = "content://sahte/tree/muzik";
 struct Fake {
     dir: Mutex<Option<PathBuf>>,
     granted: AtomicBool,
+    released: std::sync::atomic::AtomicUsize,
 }
 
 impl DocProvider for Fake {
@@ -23,7 +24,7 @@ impl DocProvider for Fake {
         Some("Sahte müzik".into())
     }
     fn root_status(&self, root: &str) -> Result<(), DocError> {
-        if root != URI || !self.granted.load(Ordering::SeqCst) {
+        if !root.starts_with(URI) || !self.granted.load(Ordering::SeqCst) {
             return Err(DocError::PermissionLost);
         }
         Ok(())
@@ -55,6 +56,9 @@ impl DocProvider for Fake {
         let base = self.dir.lock().unwrap().clone().ok_or(DocError::NotFound)?;
         File::open(base.join(rel)).map_err(|_| DocError::NotFound)
     }
+    fn release(&self, _root: &str) {
+        self.released.fetch_add(1, Ordering::SeqCst);
+    }
     fn pick_folder(&self, done: Box<dyn FnOnce(Option<String>) + Send>) -> bool {
         done(Some(URI.into()));
         true
@@ -80,6 +84,7 @@ fn saf_root_scans_opens_and_recovers_after_permission_loss() {
     let fake = Arc::new(Fake {
         dir: Mutex::new(Some(e.root.clone())),
         granted: AtomicBool::new(true),
+        released: std::sync::atomic::AtomicUsize::new(0),
     });
     flowy_local::saf::set_provider(fake.clone());
 
@@ -125,4 +130,31 @@ fn saf_root_scans_opens_and_recovers_after_permission_loss() {
         .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
         .unwrap();
     assert_eq!(r2.missing, 1);
+
+    // Yeniden adlandırma: SAF'ta dosya sistemi kimliği kalıcı kimlik sayılmaz; boyut/süre/etiket
+    // imzasıyla aynı parça (aynı kimlik) kalır, kayıtlı listeler ve beğeniler korunur.
+    std::fs::rename(
+        e.root.join("Albüm/Gece.mp3"),
+        e.root.join("Albüm/Gece yeni.mp3"),
+    )
+    .unwrap();
+    e.lib
+        .scan(&root.id, &opts, &mut |_: &ScanProgress| {})
+        .unwrap();
+    let after = e.lib.search("gece", 10).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0].id, id,
+        "yeniden adlandırma parça kimliğini korumalı"
+    );
+    assert!(e.lib.open_track(&id).is_ok());
+
+    // İç içe SAF klasörü (aynı sağlayıcıda alt klasör) iki kez indekslenmez.
+    let nested = format!("{URI}%2FAlb%C3%BCm");
+    assert!(e.lib.add_root(std::path::Path::new(&nested), None).is_err());
+    // Reddedilen klasörün izni de bırakılır (gerçek sağlayıcıda seçici izni almış olurdu).
+    assert_eq!(fake.released.load(Ordering::SeqCst), 1);
+    // Kök kaldırılınca kalıcı izin bırakılır.
+    assert!(e.lib.remove_root(&root.id).unwrap());
+    assert_eq!(fake.released.load(Ordering::SeqCst), 2);
 }

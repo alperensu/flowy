@@ -333,7 +333,10 @@ impl RootHandle {
         Ok(VerifiedFile {
             len: meta.len(),
             mtime_ms,
-            file_key: file_key_of(&file),
+            // Belge sağlayıcı aynı belgeyi her açışta farklı (geçici) dosyaya çevirebilir: açık
+            // dosyanın dosya sistemi kimliği kalıcı parça kimliği değildir. SAF'ta kimlik yoktur;
+            // taşıma/yeniden adlandırma boyut, süre ve etiket imzasıyla eşlenir.
+            file_key: None,
             file,
         })
     }

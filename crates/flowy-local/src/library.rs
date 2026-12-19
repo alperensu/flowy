@@ -78,7 +78,14 @@ impl LocalLibrary {
     /// folder, or the same as / inside / above an existing root.
     pub fn add_root(&self, path: &Path, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
         if let Some(uri) = path.to_str().filter(|p| crate::saf::is_saf(p)) {
-            return self.add_saf_root(uri, display_name);
+            let res = self.add_saf_root(uri, display_name);
+            if res.is_err()
+                && let Some(provider) = crate::saf::provider()
+            {
+                // Reddedilen klasör (iç içe, izin yok): seçicinin aldığı kalıcı izin tutulmaz.
+                provider.release(uri);
+            }
+            return res;
         }
         let canon = access::canonical_root(path)?;
         let canon_str = canon.to_string_lossy().into_owned();
@@ -124,7 +131,22 @@ impl LocalLibrary {
 
     /// Removes the root and its catalog rows; files on disk are untouched.
     pub fn remove_root(&self, root_id: &str) -> anyhow::Result<bool> {
-        self.store.remove_local_root(root_id)
+        let saf_uri = self
+            .store
+            .local_roots()?
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .map(|r| r.path)
+            .filter(|p| crate::saf::is_saf(p));
+        let removed = self.store.remove_local_root(root_id)?;
+        if removed
+            && let Some(uri) = saf_uri
+            && let Some(provider) = crate::saf::provider()
+        {
+            // Kalıcı klasör izni de bırakılır (aynı ağaç başka bir kök olarak kayıtlı olamaz).
+            provider.release(&uri);
+        }
+        Ok(removed)
     }
 
     /// Scans one registered root on the calling thread (the path always comes from the store).

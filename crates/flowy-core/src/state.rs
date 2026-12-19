@@ -77,6 +77,11 @@ pub enum AppCommand {
     Next,
     Prev,
     TogglePlay,
+    /// Idempotent: starts (or resumes) playback; does nothing when already playing. Media
+    /// sessions (Android) use it so a late or repeated command never inverts the state.
+    Play,
+    /// Idempotent: pauses; does nothing unless playing.
+    Pause,
     Seek(u64),
     /// Analyses the chords of the track from its cached audio file (`None` cancels a running
     /// analysis). Answered with `CoreEvent::Chords`; never downloads anything.

@@ -17,6 +17,29 @@ class DebugFocusReceiver : BroadcastReceiver() {
             SafBridge.releaseGrants()
             return
         }
+        if (i.getStringExtra("kind") == "pipe_test") {
+            // Aranamayan (pipe) kaynak: SafBridge.seekableFd kopyalayıp aranabilir dosya vermeli.
+            val path = i.getStringExtra("path") ?: return
+            val pipe = android.os.ParcelFileDescriptor.createPipe()
+            val writer = Thread {
+                try {
+                    java.io.FileInputStream(path).use { src ->
+                        android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { src.copyTo(it) }
+                    }
+                } catch (e: Exception) { android.util.Log.w("flowy", "pipe yazıcı: $e") }
+            }
+            writer.start()
+            val fd = SafBridge.seekableFd(pipe[0])
+            if (fd < 0) {
+                android.util.Log.i("flowy", "pipe_test: hata kodu $fd")
+            } else {
+                val pfd = android.os.ParcelFileDescriptor.adoptFd(fd)
+                val seek = try { android.system.Os.lseek(pfd.fileDescriptor, 0, android.system.OsConstants.SEEK_END) } catch (e: Exception) { -1L }
+                android.util.Log.i("flowy", "pipe_test: aranabilir boyut=$seek (kaynak=${java.io.File(path).length()})")
+                pfd.close()
+            }
+            return
+        }
         if (i.getStringExtra("kind") == "noisy") {
             // Sistem yayını kabuktan gönderilemez: aynı işleyiciyi doğrudan çağır.
             MediaBridge.service?.onBecomingNoisy()

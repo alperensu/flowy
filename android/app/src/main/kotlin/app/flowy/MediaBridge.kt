@@ -39,6 +39,9 @@ object MediaBridge {
     @Volatile private var appContext: Context? = null
     @Volatile var service: FlowyPlaybackService? = null
     @Volatile private var starting = false
+
+    /** Bildirim düğmeleri için süreç başına rastgele belirteç (dışarıdan özel eylem gönderilemesin). */
+    val token: String = java.util.UUID.randomUUID().toString()
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
@@ -47,6 +50,9 @@ object MediaBridge {
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
         activity = (ctx as? android.app.Activity)?.let { java.lang.ref.WeakReference(it) }
+        // Yerel kitaplık hizmetten sonra yüklendiyse (ya da JNI yeniden bağlandıysa) Rust hizmet
+        // durumunu henüz bilmiyordur: mevcut/bekleyen hizmeti şimdi bildir.
+        if (service != null || starting) command0Service(true)
     }
 
     internal fun context(): Context? = appContext
@@ -99,10 +105,20 @@ object MediaBridge {
         if (snapshot.playing && snapshot.hasTrack && !starting) {
             val ctx = appContext ?: return
             starting = true
+            // Bekleyen başlangıç de yaşam döngüsüne sayılır: onCreate'ten önce Activity yok edilse de
+            // Rust çekirdeği (çalar) kapatmaz.
+            command0Service(true)
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, FlowyPlaybackService::class.java))
+                main.postDelayed({
+                    if (starting && service == null) {
+                        starting = false
+                        command0Service(false)
+                    }
+                }, 15_000)
             } catch (e: Exception) {
                 starting = false
+                command0Service(false)
                 android.util.Log.w("flowy", "medya hizmeti başlatılamadı: $e")
             }
         }

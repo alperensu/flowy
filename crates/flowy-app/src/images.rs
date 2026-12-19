@@ -233,6 +233,17 @@ pub fn set_local_cover_dir(dir: PathBuf) {
     *LOCAL_COVER_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
 }
 
+/// `local-cover:<anahtar>` adresinin önbellek dosyasının yolu (geçersiz anahtarda ya da klasör
+/// kurulmadıysa `None`).
+pub fn local_cover_file(url: &str) -> Option<PathBuf> {
+    let key = url.strip_prefix(flowy_store::LOCAL_COVER_URL_PREFIX)?;
+    let dir = LOCAL_COVER_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    flowy_local::cover_path(&dir, key)
+}
+
 /// `local-cover:<anahtar>` adresinin görseli: uygulamanın kendi önbellek klasöründeki küçük
 /// JPEG (tarayıcı yazar); ağ hiç kullanılmaz. Diğer adreslerde `None`.
 fn local_cover(url: &str, px: u32) -> Option<anyhow::Result<Arc<RgbaImage>>> {

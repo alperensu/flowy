@@ -42,7 +42,8 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
             .setArtist(s.artist)
             .setAlbumTitle(s.album.ifEmpty { null })
             .setIsPlayable(true)
-        if (s.artUri.isNotEmpty()) meta.setArtworkUri(Uri.parse(s.artUri))
+        // Oturum meta verisine yalnız uzak (https) kapak adresi girer; yerel dosya yolu dışarı verilmez.
+        if (s.artUri.startsWith("https://")) meta.setArtworkUri(Uri.parse(s.artUri))
         val item = MediaItemData.Builder(s.key)
             .setMediaItem(MediaItem.Builder().setMediaId(s.key).setMediaMetadata(meta.build()).build())
             .setMediaMetadata(meta.build())
@@ -100,8 +101,8 @@ class BridgePlayer(looper: Looper, private val onWantPlay: () -> Boolean) : Simp
     override fun handleStop(): ListenableFuture<*> {
         MediaBridge.optimisticPlaying(false)
         MediaBridge.command(MediaBridge.CMD_STOP)
-        // Durdurma: hizmet ve bildirim kalkar; sonraki çalmada yeniden baþlar.
-        MediaBridge.service?.stopSelf()
+        // Durdurma: hizmet ve bildirim kesin kalkar (bağlı denetleyici olsa da); sonraki çalmada yeniden başlar.
+        MediaBridge.service?.stopPlayback()
         return Futures.immediateVoidFuture()
     }
 }
