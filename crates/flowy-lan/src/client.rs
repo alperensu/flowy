@@ -87,6 +87,7 @@ pub struct LanClient {
     http: Client,
     base: String,
     token: Option<String>,
+    fingerprint: String,
 }
 
 fn build_http(fingerprint: &str, read_timeout: Duration) -> Result<Client, LanError> {
@@ -123,6 +124,7 @@ impl LanClient {
             http: build_http(&endpoint.fingerprint, timeout)?,
             base: format!("https://{host}:{}", endpoint.port),
             token,
+            fingerprint: endpoint.fingerprint.clone(),
         })
     }
 
@@ -242,6 +244,52 @@ impl LanClient {
         match resp.status().as_u16() {
             200 | 206 | 416 => Ok(resp),
             _ => Err(Self::fail(resp)),
+        }
+    }
+
+    /// The audio request for the gateway, on the async client: the body is read chunk by chunk
+    /// under a progress timeout and stops the moment the caller drops it (no blocking reader
+    /// is left behind). `head` sends a HEAD; 200, 206 and 416 come back as responses.
+    pub async fn audio_async(
+        &self,
+        head: bool,
+        track_id: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+        progress_timeout: Duration,
+    ) -> Result<reqwest::Response, LanError> {
+        if !flowy_store::is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let cfg =
+            pinned_client_config(&self.fingerprint).map_err(|e| LanError::Other(e.to_string()))?;
+        let http = reqwest::Client::builder()
+            .use_preconfigured_tls(cfg)
+            .https_only(true)
+            .no_proxy()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(4))
+            .read_timeout(progress_timeout)
+            .build()
+            .map_err(|e| LanError::Other(e.without_url().to_string()))?;
+        let url = format!("{}/v1/tracks/{track_id}/audio", self.base);
+        let mut rb = if head { http.head(url) } else { http.get(url) };
+        if let Some(t) = &self.token {
+            rb = rb.bearer_auth(t);
+        }
+        if let Some(r) = range {
+            rb = rb.header("Range", r);
+        }
+        if let Some(r) = if_range {
+            rb = rb.header("If-Range", r);
+        }
+        let resp = rb.send().await.map_err(LanError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200 | 206 | 416 => Ok(resp),
+            401 => Err(LanError::Unauthorized),
+            404 => Err(LanError::NotFound),
+            409 => Err(LanError::Changed),
+            other => Err(LanError::Refused(format!("HTTP {other}"))),
         }
     }
 

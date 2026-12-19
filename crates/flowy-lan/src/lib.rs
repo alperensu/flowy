@@ -15,7 +15,7 @@ pub mod wire;
 
 pub use audio::LanAudio;
 pub use client::{Endpoint, LanClient, LanError};
-pub use gateway::{GATEWAY_HEADER, LanGateway};
+pub use gateway::{GATEWAY_HEADER, LanGateway, upstream_readers};
 pub use pairing::{
     ApprovalRequest, Attempt, ChannelApprover, FixedApprover, PairApproval, PairApprover,
     PairingOffer,

@@ -871,21 +871,30 @@ impl Store {
         host_id: &str,
         snapshot: i64,
         revision: i64,
+        device_id: &str,
     ) -> anyhow::Result<()> {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         // Only the newest staged snapshot may become active: a refresh that was superseded by
         // a later `lan_mirror_begin` has lost its rows and must not activate what is left.
-        let next: Option<i64> = tx
+        let row: Option<(i64, String)> = tx
             .query_row(
-                "SELECT next_snapshot FROM lan_hosts WHERE host_id = ?1",
+                "SELECT next_snapshot, device_id FROM lan_hosts WHERE host_id = ?1",
                 [host_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if next != Some(snapshot + 1) {
+        let Some((next, current_device)) = row else {
+            bail!("eşleşmiş cihaz bulunamadı");
+        };
+        if next != snapshot + 1 {
             bail!("yenileme başka bir yenilemeyle değiştirildi");
+        }
+        // The refresh began under a pairing that has since been replaced (re-pair): its data
+        // came through the old identity and must not become the active mirror.
+        if current_device != device_id {
+            bail!("eşleşme değişti; yenileme geçersiz");
         }
         let n = tx.execute(
             "UPDATE lan_hosts SET active_snapshot = ?1, catalog_revision = ?2, refreshed_at = ?3,
@@ -1251,7 +1260,7 @@ mod tests {
         s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "Eski")]).unwrap();
         // Not active yet: nothing is visible.
         assert!(s.lan_mirror_tracks(HOST, None, 10).unwrap().is_empty());
-        s.lan_mirror_activate(HOST, a, 3).unwrap();
+        s.lan_mirror_activate(HOST, a, 3, "dev").unwrap();
         assert_eq!(
             s.lan_mirror_tracks(HOST, None, 10).unwrap()[0].title,
             "Eski"
@@ -1272,7 +1281,7 @@ mod tests {
         );
         let c = s.lan_mirror_begin(HOST).unwrap();
         s.lan_mirror_put_tracks(HOST, c, &[mt(T1, "Yeni")]).unwrap();
-        s.lan_mirror_activate(HOST, c, 4).unwrap();
+        s.lan_mirror_activate(HOST, c, 4, "dev").unwrap();
         let host = s.lan_host(HOST).unwrap().unwrap();
         assert!(!host.stale);
         assert_eq!(host.catalog_revision, 4);
@@ -1284,6 +1293,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_from_before_a_re_pair_cannot_activate() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "a")]).unwrap();
+        // Re-pairing replaces the device identity while the refresh is in flight.
+        let mut again = host_record();
+        again.device_id = "dev2".into();
+        s.lan_host_put(&again).unwrap();
+        assert!(s.lan_mirror_activate(HOST, a, 1, "dev").is_err());
+        assert!(s.lan_host(HOST).unwrap().unwrap().active_snapshot.is_none());
+    }
+
+    #[test]
     fn a_superseded_refresh_cannot_activate() {
         let s = Store::open_in_memory().unwrap();
         s.lan_host_put(&host_record()).unwrap();
@@ -1291,9 +1314,9 @@ mod tests {
         s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "a")]).unwrap();
         let b = s.lan_mirror_begin(HOST).unwrap();
         s.lan_mirror_put_tracks(HOST, b, &[mt(T1, "b")]).unwrap();
-        assert!(s.lan_mirror_activate(HOST, a, 1).is_err());
+        assert!(s.lan_mirror_activate(HOST, a, 1, "dev").is_err());
         assert!(s.lan_mirror_tracks(HOST, None, 10).unwrap().is_empty());
-        s.lan_mirror_activate(HOST, b, 2).unwrap();
+        s.lan_mirror_activate(HOST, b, 2, "dev").unwrap();
         assert_eq!(s.lan_mirror_tracks(HOST, None, 10).unwrap()[0].title, "b");
     }
 
@@ -1303,7 +1326,7 @@ mod tests {
         s.lan_host_put(&host_record()).unwrap();
         let a = s.lan_mirror_begin(HOST).unwrap();
         s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "x")]).unwrap();
-        s.lan_mirror_activate(HOST, a, 1).unwrap();
+        s.lan_mirror_activate(HOST, a, 1, "dev").unwrap();
         s.lan_offline_put(&LanOfflineRow {
             host_id: HOST.into(),
             track_id: T1.into(),

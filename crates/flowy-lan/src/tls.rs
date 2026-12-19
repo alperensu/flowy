@@ -236,20 +236,13 @@ pub fn ensure_private(path: &Path) -> anyhow::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-        {
-            let done = DONE.lock().unwrap_or_else(|e| e.into_inner());
-            if done.iter().any(|p| p == path) {
-                return Ok(());
-            }
-        }
-        let bytes = std::fs::read(path)?;
-        write_private(path, &bytes)?;
-        DONE.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(path.to_path_buf());
+        restrict_to_owner(path).context("gizli dosyanın izinleri sıkılaştırılamadı")
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
         Ok(())
     }
 }
@@ -269,52 +262,18 @@ fn create_private_new(path: &Path) -> std::io::Result<std::fs::File> {
     use std::io::Error;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree,
-    };
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SDDL_REVISION_1,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
-    };
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     // SAFETY: plain Win32 calls with buffers owned here; every handle and allocation is
     // released before returning.
     unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(Error::last_os_error());
-        }
-        let mut len = 0u32;
-        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
-        let mut buf = vec![0u8; len.max(1) as usize];
-        if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
-            let e = Error::last_os_error();
-            CloseHandle(token);
-            return Err(e);
-        }
-        CloseHandle(token);
-        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
-        let mut sid_w: *mut u16 = std::ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut sid_w) == 0 {
-            return Err(Error::last_os_error());
-        }
-        let mut n = 0;
-        while *sid_w.add(n) != 0 {
-            n += 1;
-        }
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid_w, n));
-        LocalFree(sid_w.cast());
-
-        // Protected DACL (no inheritance), full access for this user only.
-        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{sid})")
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
+        let buf = token_user()?;
+        let sddl = owner_sddl(&buf)?;
         let mut sd = std::ptr::null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -346,6 +305,120 @@ fn create_private_new(path: &Path) -> std::io::Result<std::fs::File> {
             return Err(err);
         }
         Ok(std::fs::File::from_raw_handle(h))
+    }
+}
+
+/// `D:P(A;;FA;;;<SID>)` for the current user, from the token buffer (`TOKEN_USER`).
+#[cfg(windows)]
+unsafe fn owner_sddl(buf: &[u8]) -> std::io::Result<Vec<u16>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::TOKEN_USER;
+    // SAFETY: `buf` came from GetTokenInformation(TokenUser); the SID string is freed here.
+    unsafe {
+        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
+        let mut sid_w: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut sid_w) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut n = 0;
+        while *sid_w.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid_w, n));
+        LocalFree(sid_w.cast());
+        Ok(format!("D:P(A;;FA;;;{sid})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect())
+    }
+}
+
+/// The current user's `TOKEN_USER` bytes.
+#[cfg(windows)]
+unsafe fn token_user() -> std::io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenUser};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: plain Win32 calls; the token handle is closed before returning.
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0u8; len.max(1) as usize];
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len);
+        let err = std::io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 {
+            return Err(err);
+        }
+        Ok(buf)
+    }
+}
+
+/// Replaces the DACL of an existing file with an owner-only protected one, through a handle
+/// opened with WRITE_DAC (no rewrite, no rename: nothing else can race a delete into it).
+#[cfg(windows)]
+fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetSecurityInfo,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WRITE_DAC: u32 = 0x0004_0000;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .access_mode(READ_CONTROL | WRITE_DAC)
+        .open(path)?;
+    // SAFETY: the descriptor is created and freed here; the DACL pointer points into it and
+    // is used only before the free.
+    unsafe {
+        let buf = token_user()?;
+        let sddl = owner_sddl(&buf)?;
+        let mut sd = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let (mut present, mut defaulted) = (0i32, 0i32);
+        let mut dacl = std::ptr::null_mut();
+        let mut res = if GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) == 0
+            || present == 0
+        {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
+        if res.is_ok() {
+            let code = SetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null_mut(),
+            );
+            if code != 0 {
+                res = Err(std::io::Error::from_raw_os_error(code as i32));
+            }
+        }
+        LocalFree(sd);
+        res
     }
 }
 

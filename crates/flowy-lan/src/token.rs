@@ -50,11 +50,16 @@ impl TokenStore for MemoryTokenStore {
 /// path can be built from a hostile id).
 pub struct FileTokenStore {
     dir: PathBuf,
+    /// Serializes get/set/delete: a `get` that tightens permissions can never undo a `delete`.
+    io: std::sync::Mutex<()>,
 }
 
 impl FileTokenStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            io: std::sync::Mutex::new(()),
+        }
     }
 
     fn path(&self, host_id: &str) -> anyhow::Result<PathBuf> {
@@ -66,6 +71,7 @@ impl FileTokenStore {
 impl TokenStore for FileTokenStore {
     fn get(&self, host_id: &str) -> anyhow::Result<Option<String>> {
         let path = self.path(host_id)?;
+        let _io = self.io.lock().unwrap_or_else(|e| e.into_inner());
         if path.exists() {
             crate::tls::ensure_private(&path)?;
         }
@@ -78,11 +84,13 @@ impl TokenStore for FileTokenStore {
 
     fn set(&self, host_id: &str, token: &str) -> anyhow::Result<()> {
         let path = self.path(host_id)?;
+        let _io = self.io.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(&self.dir)?;
         write_private(&path, token.as_bytes())
     }
 
     fn delete(&self, host_id: &str) -> anyhow::Result<()> {
+        let _io = self.io.lock().unwrap_or_else(|e| e.into_inner());
         match std::fs::remove_file(self.path(host_id)?) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -108,5 +116,33 @@ mod tests {
         assert_eq!(s.get(HOST).unwrap(), None);
         assert!(s.set("../evil", "x").is_err());
         assert!(s.get("..\\evil").is_err());
+    }
+
+    #[test]
+    fn a_delete_is_never_undone_by_a_concurrent_get() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = std::sync::Arc::new(FileTokenStore::new(dir.path()));
+        for _ in 0..30 {
+            s.set(HOST, "tok").unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let getters: Vec<_> = (0..4)
+                .map(|_| {
+                    let (s, stop) = (s.clone(), stop.clone());
+                    std::thread::spawn(move || {
+                        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            let _ = s.get(HOST);
+                        }
+                    })
+                })
+                .collect();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            s.delete(HOST).unwrap();
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            for g in getters {
+                g.join().unwrap();
+            }
+            assert_eq!(s.get(HOST).unwrap(), None);
+            assert!(!dir.path().join(format!("lan-token-{HOST}.txt")).exists());
+        }
     }
 }

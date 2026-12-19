@@ -19,6 +19,12 @@ use tokio::sync::mpsc;
 pub(crate) enum HostBody {
     Empty,
     Full(Option<Bytes>),
+    /// Complete bytes that are sent only while `cancel` is still clear: a revoke that lands
+    /// after the check but before the first byte aborts the response (no protected bytes).
+    Guarded {
+        bytes: Option<Bytes>,
+        cancel: Arc<AtomicBool>,
+    },
     Stream {
         rx: mpsc::Receiver<io::Result<Bytes>>,
         _hold: Option<Box<dyn Send>>,
@@ -45,6 +51,13 @@ impl Body for HostBody {
         match &mut *self {
             HostBody::Empty => Poll::Ready(None),
             HostBody::Full(b) => Poll::Ready(b.take().map(|b| Ok(Frame::data(b)))),
+            HostBody::Guarded { bytes, cancel } => {
+                if cancel.load(Ordering::SeqCst) {
+                    *bytes = None;
+                    return Poll::Ready(Some(Err(io::Error::other("revoked"))));
+                }
+                Poll::Ready(bytes.take().map(|b| Ok(Frame::data(b))))
+            }
             HostBody::Stream { rx, .. } => rx.poll_recv(cx).map(|o| o.map(|r| r.map(Frame::data))),
         }
     }
@@ -53,6 +66,7 @@ impl Body for HostBody {
         match self {
             HostBody::Empty => true,
             HostBody::Full(b) => b.is_none(),
+            HostBody::Guarded { bytes, .. } => bytes.is_none(),
             HostBody::Stream { .. } => false,
         }
     }
@@ -60,6 +74,8 @@ impl Body for HostBody {
     fn size_hint(&self) -> SizeHint {
         match self {
             HostBody::Full(Some(b)) => SizeHint::with_exact(b.len() as u64),
+            HostBody::Guarded { bytes: Some(b), .. } => SizeHint::with_exact(b.len() as u64),
+            HostBody::Guarded { bytes: None, .. } => SizeHint::with_exact(0),
             HostBody::Empty | HostBody::Full(None) => SizeHint::with_exact(0),
             HostBody::Stream { .. } => SizeHint::default(),
         }

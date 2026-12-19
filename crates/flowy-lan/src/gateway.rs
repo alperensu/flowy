@@ -43,6 +43,8 @@ use crate::wire::{MAX_HEADER_BYTES, audio_mime};
 const MAX_INFLIGHT: usize = 8;
 /// A peer (the player) that makes no progress reading for this long is dropped.
 const STALL: Duration = Duration::from_secs(30);
+/// Upstream with no progress for this long is cut (readers cannot pile up).
+const UPSTREAM_PROGRESS: Duration = Duration::from_secs(30);
 /// Header carrying the gateway secret.
 pub const GATEWAY_HEADER: &str = "X-Flowy-Gateway";
 
@@ -185,18 +187,13 @@ async fn connection(
     port: u16,
     stop: Arc<AtomicBool>,
     tcp: tokio::net::TcpStream,
-    permit: OwnedSemaphorePermit,
+    // Held until the connection closes.
+    _permit: OwnedSemaphorePermit,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let permit = Arc::new(permit);
     let service = service_fn(move |req: Request<Incoming>| {
-        let (receiver, secret, stop, permit) = (
-            receiver.clone(),
-            secret.clone(),
-            stop.clone(),
-            permit.clone(),
-        );
-        async move { Ok::<_, Infallible>(handle(receiver, secret, port, stop, permit, req).await) }
+        let (receiver, secret, stop) = (receiver.clone(), secret.clone(), stop.clone());
+        async move { Ok::<_, Infallible>(handle(receiver, secret, port, stop, req).await) }
     });
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -217,7 +214,6 @@ async fn handle(
     secret: String,
     port: u16,
     stop: Arc<AtomicBool>,
-    permit: Arc<OwnedSemaphorePermit>,
     req: Request<Incoming>,
 ) -> Resp {
     let head = req.method() == Method::HEAD;
@@ -249,29 +245,29 @@ async fn handle(
     let (host, track) = (host.to_string(), track.to_string());
     let range = hdr(&req, header::RANGE);
     let if_range = hdr(&req, header::IF_RANGE);
-    tokio::task::spawn_blocking(move || {
-        // A complete offline copy wins: it plays with the host away.
-        if let Some((path, row)) = receiver.offline_file(&host, &track)
-            && let Ok(file) = File::open(path)
-        {
-            return serve_file(
-                file,
-                row.expected_len,
-                &row.container,
-                &row.media_rev,
-                range,
-                if_range,
-                head,
-                &stop,
-                permit,
-            );
-        }
-        proxy(
-            &receiver, &host, &track, range, if_range, head, &stop, permit,
-        )
-    })
-    .await
-    .unwrap_or_else(|_| status_only(StatusCode::INTERNAL_SERVER_ERROR))
+    // A complete offline copy wins: it plays with the host away.
+    let offline = {
+        let (receiver, host, track) = (receiver.clone(), host.clone(), track.clone());
+        tokio::task::spawn_blocking(move || receiver.offline_file(&host, &track))
+            .await
+            .ok()
+            .flatten()
+    };
+    if let Some((path, row)) = offline
+        && let Ok(file) = File::open(path)
+    {
+        return serve_file(
+            file,
+            row.expected_len,
+            &row.container,
+            &row.media_rev,
+            range,
+            if_range,
+            head,
+            &stop,
+        );
+    }
+    proxy(&receiver, &host, &track, range, if_range, head, &stop).await
 }
 
 fn put(b: hyper::http::response::Builder, name: &str, v: &str) -> hyper::http::response::Builder {
@@ -288,7 +284,6 @@ fn serve_file(
     if_range: Option<String>,
     head: bool,
     stop: &Arc<AtomicBool>,
-    permit: Arc<OwnedSemaphorePermit>,
 ) -> Resp {
     // The copy on disk must still be the size the row promised.
     if file.metadata().map(|m| m.len()).ok() != Some(len) {
@@ -332,27 +327,40 @@ fn serve_file(
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(2);
     let cancel = [stop.clone()];
     std::thread::spawn(move || pump_reader(file, count, &tx, &cancel, STALL));
-    b.body(HostBody::stream(rx, Some(Box::new(permit))))
-        .expect("static response")
+    b.body(HostBody::stream(rx, None)).expect("static response")
 }
 
 #[allow(clippy::too_many_arguments)]
-fn proxy(
-    receiver: &LanReceiver,
+async fn proxy(
+    receiver: &Arc<LanReceiver>,
     host: &str,
     track: &str,
     range: Option<String>,
     if_range: Option<String>,
     head: bool,
     stop: &Arc<AtomicBool>,
-    permit: Arc<OwnedSemaphorePermit>,
 ) -> Resp {
+    let client = {
+        let (receiver, host) = (receiver.clone(), host.to_string());
+        match tokio::task::spawn_blocking(move || receiver.stream_client(&host)).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(LanError::NotFound)) => return status_only(StatusCode::NOT_FOUND),
+            Ok(Err(LanError::Unauthorized)) => return status_only(StatusCode::UNAUTHORIZED),
+            _ => return status_only(StatusCode::BAD_GATEWAY),
+        }
+    };
     // HEAD goes upstream as a HEAD: the host answers it with the same status and headers a
     // GET would carry (206/416 included), so nothing is invented here.
-    let upstream = receiver
-        .stream_client(host)
-        .and_then(|c| c.audio_with(head, track, range.as_deref(), if_range.as_deref()));
-    let resp = match upstream {
+    let upstream = client
+        .audio_async(
+            head,
+            track,
+            range.as_deref(),
+            if_range.as_deref(),
+            UPSTREAM_PROGRESS,
+        )
+        .await;
+    let mut resp = match upstream {
         Ok(r) => r,
         Err(LanError::NotFound) => return status_only(StatusCode::NOT_FOUND),
         Err(LanError::Unauthorized) => return status_only(StatusCode::UNAUTHORIZED),
@@ -384,8 +392,43 @@ fn proxy(
         return b.body(HostBody::Empty).expect("static response");
     }
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(2);
-    let cancel = [stop.clone()];
-    std::thread::spawn(move || pump_reader(resp, count, &tx, &cancel, STALL));
-    b.body(HostBody::stream(rx, Some(Box::new(permit))))
-        .expect("static response")
+    let stop = stop.clone();
+    UPSTREAM_READERS.fetch_add(1, Ordering::SeqCst);
+    tokio::spawn(async move {
+        let mut left = count;
+        // Ends when the player's connection goes away (the body, and with it `rx`, is
+        // dropped), when upstream makes no progress for the timeout, or on stop.
+        loop {
+            if left == 0 || stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let chunk = tokio::select! {
+                _ = tx.closed() => break,
+                c = tokio::time::timeout(UPSTREAM_PROGRESS, resp.chunk()) => c,
+            };
+            match chunk {
+                Ok(Ok(Some(c))) if c.len() as u64 <= left => {
+                    left -= c.len() as u64;
+                    if tx.send(Ok(c)).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(Ok(None)) if left == 0 => break,
+                _ => {
+                    let _ = tx.send(Err(io::Error::other("upstream"))).await;
+                    break;
+                }
+            }
+        }
+        UPSTREAM_READERS.fetch_sub(1, Ordering::SeqCst);
+    });
+    b.body(HostBody::stream(rx, None)).expect("static response")
+}
+
+/// Upstream readers alive right now (tests check that closing the client ends them).
+static UPSTREAM_READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[doc(hidden)]
+pub fn upstream_readers() -> usize {
+    UPSTREAM_READERS.load(Ordering::SeqCst)
 }

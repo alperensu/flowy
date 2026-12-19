@@ -143,6 +143,11 @@ impl LanReceiver {
             port: p.port,
             fingerprint: p.fingerprint.clone(),
         };
+        // Pairing takes the host's refresh lock: a refresh that started with the old pairing
+        // finishes (and cannot activate afterwards, see `lan_mirror_activate`) before the new
+        // identity is written.
+        let lock = self.host_lock(&p.host_id);
+        let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
         let client = LanClient::new(&endpoint, None)?;
         let resp = client.pair(&p.code, device_label)?;
         if resp.host_id != p.host_id {
@@ -182,6 +187,16 @@ impl LanReceiver {
             .ok_or_else(|| LanError::Other("eşleşme kaydedilemedi".into()))
     }
 
+    /// The per-host lock shared by refresh and (re)pairing.
+    fn host_lock(&self, host_id: &str) -> Arc<Mutex<()>> {
+        self.refreshing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(host_id.to_string())
+            .or_default()
+            .clone()
+    }
+
     pub fn hosts(&self) -> anyhow::Result<Vec<LanHostRecord>> {
         self.store.lan_hosts()
     }
@@ -194,11 +209,15 @@ impl LanReceiver {
 
     /// Forgets a host: token, mirror and offline copies are removed.
     pub fn forget(&self, host_id: &str) -> anyhow::Result<()> {
-        self.stop_downloads(|(h, _)| h == host_id);
+        // The download lock is held across the cancel scan, the row removal and the file
+        // deletions, so a download cannot start (and reserve) in between.
+        let map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+        Self::stop_downloads(&map, |(h, _)| h == host_id);
         let rows = self.store.lan_host_remove(host_id)?;
         for r in rows {
             self.delete_offline_files(&r.file_name);
         }
+        drop(map);
         self.tokens.delete(host_id)?;
         Ok(())
     }
@@ -234,13 +253,7 @@ impl LanReceiver {
     pub fn refresh(&self, host_id: &str) -> Result<RefreshReport, LanError> {
         // One refresh per host at a time; a second caller waits and then sees the first one's
         // result (usually "unchanged").
-        let lock = self
-            .refreshing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(host_id.to_string())
-            .or_default()
-            .clone();
+        let lock = self.host_lock(host_id);
         let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
         let client = self.client(host_id)?;
         let host = self
@@ -293,7 +306,7 @@ impl LanReceiver {
         match staged {
             Ok((tracks, playlists)) => {
                 self.store
-                    .lan_mirror_activate(host_id, snapshot, revision)
+                    .lan_mirror_activate(host_id, snapshot, revision, &host.device_id)
                     .map_err(other)?;
                 Ok(RefreshReport {
                     revision,
@@ -565,13 +578,11 @@ impl LanReceiver {
     }
 
     /// Tells in-flight downloads that match to stop and clean up after themselves.
-    fn stop_downloads(&self, pick: impl Fn(&(String, String)) -> bool) {
-        for (k, flag) in self
-            .downloading
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-        {
+    fn stop_downloads(
+        map: &HashMap<(String, String), Arc<AtomicBool>>,
+        pick: impl Fn(&(String, String)) -> bool,
+    ) {
+        for (k, flag) in map {
             if pick(k) {
                 flag.store(true, Ordering::SeqCst);
             }
@@ -595,11 +606,13 @@ impl LanReceiver {
 
     /// Deletes an offline copy (complete or partial) and its row.
     pub fn remove_offline(&self, host_id: &str, track_id: &str) -> anyhow::Result<()> {
-        self.stop_downloads(|(h, t)| h == host_id && t == track_id);
+        let map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+        Self::stop_downloads(&map, |(h, t)| h == host_id && t == track_id);
         if let Some(row) = self.store.lan_offline_get(host_id, track_id)? {
             self.delete_offline_files(&row.file_name);
         }
         self.store.lan_offline_remove(host_id, track_id)?;
+        drop(map);
         Ok(())
     }
 
@@ -691,6 +704,52 @@ impl LanReceiver {
             return Ok(path);
         }
         let slot = self.begin_download(host_id, track_id)?;
+        let mut file_name = None;
+        let result = self.download_inner(
+            host_id,
+            track_id,
+            &track,
+            &slot,
+            &mut file_name,
+            cancel,
+            progress,
+        );
+        if result.is_err() {
+            // Whatever way it failed: when the copy was removed or its reservation is gone, no
+            // `.part` stays behind uncounted. Same lock as `remove_offline`, so the two
+            // cannot interleave.
+            let _map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+            let reserved = self
+                .store
+                .lan_offline_get(host_id, track_id)
+                .ok()
+                .flatten()
+                .is_some_and(|r| Some(&r.file_name) == file_name.as_ref());
+            if let Some(name) = &file_name
+                && (slot.removed.load(Ordering::SeqCst) || !reserved)
+            {
+                self.delete_offline_files(name);
+                if reserved {
+                    // Release the reservation too (it was written after the removal).
+                    let _ = self.store.lan_offline_remove(host_id, track_id);
+                }
+            }
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn download_inner(
+        &self,
+        host_id: &str,
+        track_id: &str,
+        track: &MirrorTrack,
+        slot: &DownloadSlot,
+        file_name_out: &mut Option<String>,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<PathBuf, LanError> {
+        let expected = track.size_bytes;
         let existing = self
             .store
             .lan_offline_get(host_id, track_id)
@@ -708,6 +767,7 @@ impl LanReceiver {
         let file_name = reusable
             .map(|r| r.file_name.clone())
             .unwrap_or_else(|| format!("{}{AUDIO_SUFFIX}", uuid::Uuid::new_v4()));
+        *file_name_out = Some(file_name.clone());
         let (done_path, part_path) = self.paths(&file_name);
         let mut have = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
         if have > expected || reusable.is_none() {

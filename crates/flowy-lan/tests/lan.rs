@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use flowy_lan::{
-    Endpoint, FixedApprover, HostConfig, HostIdentity, LanClient, LanError, LanGateway, LanHost,
-    LanReceiver, MemoryTokenStore, PairApprover, ReceiverConfig, TokenStore,
+    Endpoint, FileTokenStore, FixedApprover, HostConfig, HostIdentity, LanClient, LanError,
+    LanGateway, LanHost, LanReceiver, MemoryTokenStore, PairApprover, ReceiverConfig, TokenStore,
 };
 use flowy_local::LocalLibrary;
 use flowy_plugin_api::Track;
@@ -111,6 +111,8 @@ impl Fixture {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_millis() as i64;
+            rec.native_file_key =
+                flowy_local::file_key(&std::fs::File::open(root.join(&rel)).unwrap());
             records.push(rec);
             published.push((id, bytes));
         }
@@ -1434,4 +1436,242 @@ fn secret_files_are_private_to_the_current_user() {
             "{text}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 3
+
+/// Gives the first published track a cover file on the host.
+fn add_cover(fx: &Fixture) -> String {
+    let id = fx.published[0].0.clone();
+    let key = "0123456789abcdef0123456789abcdef".to_string();
+    let dir = fx._dir.path().join("covers");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{key}.jpg")), payload(500, 3)).unwrap();
+    let mut rec = fx.host_store.lan_published_track(&id).unwrap().unwrap();
+    rec.cover_key = Some(key);
+    fx.host_store.local_upsert_tracks(&[rec]).unwrap();
+    id
+}
+
+#[test]
+fn a_revoke_after_the_check_cuts_the_catalog_body() {
+    let fx = fixture_with(5000, 700, &[1000]);
+    fx.start();
+    fx.pair();
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    // Works before the revoke (so the failure below is the revoke, nothing else).
+    assert!(client.catalog(None, None, 10).unwrap().rows.len() == 1);
+    let worker = std::thread::spawn(move || client.catalog(None, None, 10).map(|p| p.rows.len()));
+    std::thread::sleep(Duration::from_millis(250));
+    let device = fx.host.devices().unwrap()[0].device_id.clone();
+    assert!(fx.host.revoke_device(&device).unwrap());
+    // No protected bytes: the response is cut before its first body byte.
+    assert!(worker.join().unwrap().is_err());
+}
+
+#[test]
+fn a_revoke_after_the_check_cuts_the_cover_body() {
+    let fx = fixture_with(5000, 700, &[1000]);
+    let id = add_cover(&fx);
+    fx.start();
+    fx.pair();
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert_eq!(client.cover(&id).unwrap().len(), 500);
+    let id2 = id.clone();
+    let worker = std::thread::spawn(move || client.cover(&id2).map(|b| b.len()));
+    std::thread::sleep(Duration::from_millis(250));
+    let device = fx.host.devices().unwrap()[0].device_id.clone();
+    assert!(fx.host.revoke_device(&device).unwrap());
+    assert!(worker.join().unwrap().is_err());
+}
+
+#[test]
+fn the_stream_slot_is_held_until_the_connection_closes() {
+    let fx = fixture_with(5000, 0, &[300 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let id = fx.published[0].0.clone();
+    let client = fx.receiver.stream_client(&hid).unwrap();
+    // Two readers that do not read: the host has long handed their whole body to the socket.
+    let a = client.audio(&id, None, None).unwrap();
+    let b = client.audio(&id, None, None).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        client.audio(&id, None, None).map(|_| ()).unwrap_err(),
+        LanError::Refused("too_many_streams".into())
+    );
+    // Closing one connection frees its slot.
+    drop(a);
+    let mut ok = false;
+    for _ in 0..40 {
+        if client.audio(&id, Some("bytes=0-0"), None).is_ok() {
+            ok = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(ok);
+    drop(b);
+}
+
+#[test]
+fn the_etag_follows_the_file_that_is_opened() {
+    let fx = fixture_with(5000, 0, &[1000]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let id = fx.published[0].0.clone();
+    let client = fx.receiver.client(&hid).unwrap();
+    let etag_of = || {
+        let r = client.audio(&id, Some("bytes=0-0"), None).unwrap();
+        r.headers()["etag"].to_str().unwrap().to_string()
+    };
+    let before = etag_of();
+    // Another file, same size, same mtime, put in the same place.
+    let path = fx.pub_root.join("p0.mp3");
+    let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let other = fx.pub_root.join("p0.new");
+    std::fs::write(&other, payload(1000, 77)).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    assert_ne!(etag_of(), before);
+}
+
+#[test]
+fn re_pairing_between_refreshes_keeps_the_mirror_consistent() {
+    let fx = fixture_with(5000, 0, &[1000, 2000]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let first = fx.recv_store.lan_host(&hid).unwrap().unwrap().device_id;
+    fx.pair();
+    let second = fx.recv_store.lan_host(&hid).unwrap().unwrap().device_id;
+    assert_ne!(first, second);
+    let handles: Vec<_> = (0..3)
+        .map(|_| {
+            let (r, h) = (fx.receiver.clone(), hid.clone());
+            std::thread::spawn(move || r.refresh(&h))
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap().unwrap();
+    }
+    assert_eq!(fx.receiver.tracks(&hid, None, 10).unwrap().len(), 2);
+}
+
+#[test]
+fn deleting_an_offline_copy_while_it_starts_leaves_no_stray_state() {
+    let fx = fixture_with(5000, 0, &[1024 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let tid = fx.published[0].0.clone();
+    for round in 0..12u64 {
+        let (r, h, t) = (fx.receiver.clone(), hid.clone(), tid.clone());
+        let dl =
+            std::thread::spawn(move || r.download(&h, &t, &AtomicBool::new(false), &mut |_, _| {}));
+        std::thread::sleep(Duration::from_millis(round * 3));
+        fx.receiver.remove_offline(&hid, &tid).unwrap();
+        let _ = dl.join().unwrap();
+        // Either the copy is complete and owned by its row, or nothing is left at all; never
+        // a file without a row or a row without its file.
+        let row = fx.recv_store.lan_offline_get(&hid, &tid).unwrap();
+        let files: Vec<String> = std::fs::read_dir(&fx.offline_dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        match row {
+            None => assert!(files.is_empty(), "round {round}: stray {files:?}"),
+            Some(r) => {
+                assert!(
+                    files.iter().all(|f| f.starts_with(&r.file_name)),
+                    "round {round}: {files:?} vs {}",
+                    r.file_name
+                );
+                // And it is counted against the quota.
+                assert!(r.expected_len > 0);
+            }
+        }
+        fx.receiver.remove_offline(&hid, &tid).unwrap();
+    }
+}
+
+#[test]
+fn closing_the_player_connection_stops_the_upstream_reader() {
+    let fx = fixture_with(5000, 0, &[24 * 1024 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let tid = fx.published[0].0.clone();
+    let lan_id = flowy_store::lan_track_id(&hid, &tid);
+    let gw = LanGateway::start(fx.receiver.clone()).unwrap();
+    let url = gw.url_for(&lan_id).unwrap();
+    let (n, v) = gw.stream_headers().remove(0);
+    let http = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let mut resp = http
+        .get(&url)
+        .header(n.as_str(), v.as_str())
+        .send()
+        .unwrap();
+    let mut buf = vec![0u8; 100 * 1024];
+    resp.read_exact(&mut buf).unwrap();
+    assert!(flowy_lan::upstream_readers() >= 1);
+    drop(resp);
+    let mut gone = false;
+    for _ in 0..100 {
+        if flowy_lan::upstream_readers() == 0 {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(gone, "upstream reader outlived the player connection");
+    gw.stop();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_loosened_token_file_is_tightened_through_its_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileTokenStore::new(dir.path());
+    let host = "11111111-1111-4111-8111-111111111111";
+    store.set(host, "tok").unwrap();
+    let path = dir.path().join(format!("lan-token-{host}.txt"));
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new("icacls")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    // Someone widens the file's access.
+    run(&[path.to_str().unwrap(), "/grant", "*S-1-1-0:R"]);
+    assert!(
+        run(&[path.to_str().unwrap()]).contains("Everyone")
+            || run(&[path.to_str().unwrap()]).contains("Herkes")
+    );
+    assert_eq!(store.get(host).unwrap().as_deref(), Some("tok"));
+    let after = run(&[path.to_str().unwrap()]);
+    assert!(
+        !after.contains("Everyone") && !after.contains("Herkes"),
+        "{after}"
+    );
 }

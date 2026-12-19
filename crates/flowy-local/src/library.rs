@@ -22,6 +22,16 @@ pub struct OpenedTrack {
     /// `mp3`, `flac`, `m4a`, `ogg`, `opus` or `wav`.
     pub container: String,
     pub root_id: String,
+    /// The file system's id of the opened handle (volume + file id), when it has one.
+    pub file_key: Option<String>,
+    /// Modification time (ms since the epoch) read from the opened handle.
+    pub mtime_ms: i64,
+}
+
+/// The file-system id a scan records for an open file (tests build index rows with it).
+#[doc(hidden)]
+pub fn file_key(file: &std::fs::File) -> Option<String> {
+    crate::access::file_key_of(file)
 }
 
 #[derive(Clone)]
@@ -132,8 +142,8 @@ impl LocalLibrary {
         }
         let opened = RootHandle::open(Path::new(&loc.root_path), loc.root_identity.as_deref())
             .and_then(|root| root.open_file(&loc.rel_path));
-        let (file, len) = match opened {
-            Ok(v) => (v.file, v.len),
+        let (file, len, file_key, mtime_ms) = match opened {
+            Ok(v) => (v.file, v.len, v.file_key, v.mtime_ms),
             Err(LocalError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(LocalError::Unavailable);
             }
@@ -149,6 +159,8 @@ impl LocalLibrary {
             len,
             container,
             root_id: loc.root_id,
+            file_key,
+            mtime_ms,
         })
     }
 

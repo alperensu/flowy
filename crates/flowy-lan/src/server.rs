@@ -433,10 +433,16 @@ async fn connection(
         _ => return,
     };
     let shared_stall = shared.cfg.stall_timeout;
-    let service = service_fn(move |req: Request<Incoming>| {
-        let shared = shared.clone();
-        async move { Ok::<_, Infallible>(route(shared, peer, req).await) }
-    });
+    // The stream slot of this connection: held until the connection closes (or a new request
+    // arrives on it), not merely until the body is handed to the socket.
+    let slot: ConnSlot = Arc::default();
+    let service = {
+        let slot = slot.clone();
+        service_fn(move |req: Request<Incoming>| {
+            let (shared, slot) = (shared.clone(), slot.clone());
+            async move { Ok::<_, Infallible>(route(shared, peer, req, slot).await) }
+        })
+    };
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(Duration::from_secs(10))
@@ -448,12 +454,22 @@ async fn connection(
         _ = &mut conn => {}
         _ = shutdown.changed() => {}
     }
+    slot.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
+
+type ConnSlot = Arc<Mutex<Option<StreamGuard>>>;
 
 // ---------------------------------------------------------------------------------------------
 // Routing
 
-async fn route(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> Resp {
+async fn route(
+    shared: Arc<Shared>,
+    peer: SocketAddr,
+    req: Request<Incoming>,
+    slot: ConnSlot,
+) -> Resp {
+    // A new request on this connection means the previous response is finished.
+    slot.lock().unwrap_or_else(|e| e.into_inner()).take();
     // A browser page must not be able to reach the host.
     if req.headers().contains_key(header::ORIGIN) {
         return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "forbidden"));
@@ -494,7 +510,7 @@ async fn route(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) ->
         _ => return err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found")),
     };
     match what {
-        "audio" => audio_route(shared, device_id, id, req).await,
+        "audio" => audio_route(shared, device_id, id, req, slot).await,
         "cover" => cover_route(shared, device_id, id).await,
         _ => err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found")),
     }
@@ -888,15 +904,28 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
 /// Largest JSON a catalog page may reach (the receiver refuses more than 256 KiB).
 const CATALOG_PAGE_BUDGET: usize = 240 * 1024;
 
-/// Under the gate: the device is still active. Called right before a response is produced,
-/// so a revoke that came after authentication is honoured.
-fn ensure_active(shared: &Shared, device: &str) -> Result<(), ApiErr> {
+/// Under the gate: the device is still active (and, for a track, the track is still
+/// published). Returns the device's cancellation flag, registered in the same critical
+/// section, so a revoke that comes later cuts the response body before its first byte.
+fn ensure_active(
+    shared: &Shared,
+    device: &str,
+    track: Option<&str>,
+) -> Result<Arc<AtomicBool>, ApiErr> {
     let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
-    if shared.store.lan_device_active(device).unwrap_or(false) {
-        Ok(())
-    } else {
-        Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"))
+    if !shared.store.lan_device_active(device).unwrap_or(false) {
+        return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
+    if let Some(t) = track
+        && shared
+            .store
+            .lan_published_track(t)
+            .map_err(internal_err)?
+            .is_none()
+    {
+        return Err(ApiErr::new(StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(device_flag(shared, device))
 }
 
 async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String>) -> Resp {
@@ -906,12 +935,23 @@ async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String
     };
     let work = tokio::task::spawn_blocking(move || {
         let page = catalog_page(&shared, q)?;
-        ensure_active(&shared, &device)?;
-        Ok::<_, ApiErr>(page)
+        let flag = ensure_active(&shared, &device, None)?;
+        if !shared.cfg.admit_delay.is_zero() {
+            std::thread::sleep(shared.cfg.admit_delay);
+        }
+        let body = serde_json::to_vec(&page).map_err(internal_err)?;
+        Ok::<_, ApiErr>((body, flag))
     })
     .await;
     match work {
-        Ok(Ok(page)) => json_resp(StatusCode::OK, &page),
+        Ok(Ok((body, flag))) => base_builder(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_LENGTH, body.len())
+            .body(HostBody::Guarded {
+                bytes: Some(Bytes::from(body)),
+                cancel: flag,
+            })
+            .expect("static response"),
         Ok(Err(e)) => err_resp(e),
         Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     }
@@ -1056,15 +1096,6 @@ struct OpenedAudio {
     etag: String,
 }
 
-fn mtime_ms(file: &File) -> i64 {
-    file.metadata()
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
     let rec = shared
         .store
@@ -1082,7 +1113,9 @@ fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
     // catalog is announced as stale (once per change).
     let mut live = rec.clone();
     live.size_bytes = opened.len;
-    live.mtime_ms = mtime_ms(&opened.file);
+    live.mtime_ms = opened.mtime_ms;
+    // The file key comes from the handle that will be served, never from the catalog row.
+    live.native_file_key = opened.file_key.clone();
     let etag = format!("\"{}\"", media_rev(&live));
     if media_rev(&live) != media_rev(&rec) {
         let key = format!("{id}:{etag}");
@@ -1148,6 +1181,7 @@ async fn audio_route(
     device: String,
     id: String,
     req: Request<Incoming>,
+    slot: ConnSlot,
 ) -> Resp {
     let head = req.method() == Method::HEAD;
     let work = {
@@ -1236,17 +1270,20 @@ async fn audio_route(
         }
         pump_reader(file, count, &tx, &cancel, stall);
     });
-    // The stream slot lives as long as the body: until it is sent or the connection drops.
+    // The stream slot belongs to the connection (released when it closes).
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     builder
-        .body(HostBody::stream(rx, Some(Box::new(guard))))
+        .body(HostBody::stream(rx, None))
         .expect("static response")
 }
 
 // ---------------------------------------------------------------------------------------------
 // Cover
 
+type CoverOut = (Vec<u8>, String, Arc<AtomicBool>);
+
 async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
-    let work = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, String), ApiErr> {
+    let work = tokio::task::spawn_blocking(move || -> Result<CoverOut, ApiErr> {
         let not_found = || ApiErr::new(StatusCode::NOT_FOUND, "not_found");
         let rec = shared
             .store
@@ -1254,7 +1291,6 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
             .map_err(internal_err)?
             .ok_or_else(not_found)?;
         let key = rec.cover_key.ok_or_else(not_found)?;
-        ensure_active(&shared, &device)?;
         let path = shared.library.cover_file(&key).ok_or_else(not_found)?;
         let mut f = File::open(path).map_err(|_| not_found())?;
         let mut data = Vec::new();
@@ -1272,15 +1308,23 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
             .map(|a| a.mime)
             .filter(|m| matches!(m.as_str(), "image/jpeg" | "image/png" | "image/webp"))
             .unwrap_or_else(|| "application/octet-stream".to_string());
-        Ok((data, mime))
+        // The last check comes after the bytes are read and registers the cut-off flag.
+        let flag = ensure_active(&shared, &device, Some(&id))?;
+        if !shared.cfg.admit_delay.is_zero() {
+            std::thread::sleep(shared.cfg.admit_delay);
+        }
+        Ok((data, mime, flag))
     })
     .await;
     match work {
-        Ok(Ok((data, mime))) => base_builder(StatusCode::OK)
+        Ok(Ok((data, mime, flag))) => base_builder(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
             .header(header::CONTENT_LENGTH, data.len())
             .header(header::CACHE_CONTROL, "private, max-age=3600")
-            .body(HostBody::Full(Some(Bytes::from(data))))
+            .body(HostBody::Guarded {
+                bytes: Some(Bytes::from(data)),
+                cancel: flag,
+            })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
         Err(_) => err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
