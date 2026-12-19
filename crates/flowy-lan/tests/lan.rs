@@ -947,10 +947,13 @@ fn a_changed_file_is_not_promoted() {
         "{err:?}"
     );
     assert!(fx.receiver.offline_file(&hid, &tid).is_none());
-    // Nothing half-made is left that claims to be complete.
-    if let Some(row) = fx.recv_store.lan_offline_get(&hid, &tid).unwrap() {
-        assert_eq!(row.state, flowy_store::OFFLINE_PARTIAL);
-    }
+    // An ETag mismatch removes the `.part`, the row and the reservation together.
+    assert!(fx.recv_store.lan_offline_get(&hid, &tid).unwrap().is_none());
+    let left: Vec<_> = std::fs::read_dir(&fx.offline_dir)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "stray files: {left:?}");
+    assert!(fx.recv_store.lan_offline_list(None).unwrap().is_empty());
 }
 
 #[test]
@@ -1674,4 +1677,55 @@ fn a_loosened_token_file_is_tightened_through_its_handle() {
         !after.contains("Everyone") && !after.contains("Herkes"),
         "{after}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4
+
+#[test]
+fn unpublishing_after_the_check_cuts_the_catalog_body() {
+    let fx = fixture_with(5000, 700, &[1000]);
+    fx.start();
+    fx.pair();
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert_eq!(client.catalog(None, None, 10).unwrap().rows.len(), 1);
+    let worker = std::thread::spawn(move || client.catalog(None, None, 10).map(|p| p.rows.len()));
+    // Past the final check, inside the admit window.
+    std::thread::sleep(Duration::from_millis(250));
+    fx.host.set_root_published(&fx.pub_root_id, false).unwrap();
+    assert!(worker.join().unwrap().is_err(), "no protected bytes");
+    // The next page reflects the new scope.
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert!(client.catalog(None, None, 10).unwrap().rows.is_empty());
+}
+
+#[test]
+fn unpublishing_after_the_check_cuts_the_cover_body() {
+    let fx = fixture_with(5000, 700, &[1000]);
+    let id = add_cover(&fx);
+    fx.start();
+    fx.pair();
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert_eq!(client.cover(&id).unwrap().len(), 500);
+    let id2 = id.clone();
+    let worker = std::thread::spawn(move || client.cover(&id2).map(|b| b.len()));
+    std::thread::sleep(Duration::from_millis(250));
+    fx.host.set_root_published(&fx.pub_root_id, false).unwrap();
+    assert!(worker.join().unwrap().is_err());
+    // And the cover is simply gone afterwards.
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert!(client.cover(&id).is_err());
+}
+
+#[test]
+fn a_scope_change_that_lands_before_the_check_is_seen_by_it() {
+    let fx = fixture_with(5000, 0, &[1000]);
+    fx.start();
+    fx.pair();
+    let client = fx.receiver.client(&fx.host_id()).unwrap();
+    assert_eq!(client.catalog(None, None, 10).unwrap().rows.len(), 1);
+    fx.host.set_root_published(&fx.pub_root_id, false).unwrap();
+    assert!(client.catalog(None, None, 10).unwrap().rows.is_empty());
+    fx.host.set_root_published(&fx.pub_root_id, true).unwrap();
+    assert_eq!(client.catalog(None, None, 10).unwrap().rows.len(), 1);
 }

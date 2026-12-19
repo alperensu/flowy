@@ -714,23 +714,26 @@ impl LanReceiver {
             cancel,
             progress,
         );
-        if result.is_err() {
-            // Whatever way it failed: when the copy was removed or its reservation is gone, no
-            // `.part` stays behind uncounted. Same lock as `remove_offline`, so the two
-            // cannot interleave.
+        if let Err(e) = &result {
+            // Whatever way it failed, the cleanup runs under the same lock as `remove_offline`
+            // and the reservation, so the three cannot interleave. A plain cancel or a dropped
+            // connection keeps the `.part` and the row for a later resume (the reservation
+            // stays counted); every other failure (changed file, ETag mismatch, quota, copy
+            // removed meanwhile) removes the `.part`, the row and the reservation together.
             let _map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
-            let reserved = self
-                .store
-                .lan_offline_get(host_id, track_id)
-                .ok()
-                .flatten()
-                .is_some_and(|r| Some(&r.file_name) == file_name.as_ref());
+            let removed = slot.removed.load(Ordering::SeqCst);
+            let resumable = !removed && matches!(e, LanError::Cancelled | LanError::Network(_));
             if let Some(name) = &file_name
-                && (slot.removed.load(Ordering::SeqCst) || !reserved)
+                && !resumable
             {
+                let owns_row = self
+                    .store
+                    .lan_offline_get(host_id, track_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|r| &r.file_name == name);
                 self.delete_offline_files(name);
-                if reserved {
-                    // Release the reservation too (it was written after the removal).
+                if owns_row {
                     let _ = self.store.lan_offline_remove(host_id, track_id);
                 }
             }
@@ -750,66 +753,78 @@ impl LanReceiver {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<PathBuf, LanError> {
         let expected = track.size_bytes;
-        let existing = self
-            .store
-            .lan_offline_get(host_id, track_id)
-            .map_err(other)?;
         std::fs::create_dir_all(&self.offline_dir).map_err(other)?;
-        // A copy of another revision is stale: start over under a fresh name.
-        let reusable = existing
-            .as_ref()
-            .filter(|r| r.media_rev == track.media_rev && valid_file_name(&r.file_name));
-        if let Some(old) = existing.as_ref()
-            && reusable.is_none()
-        {
-            self.delete_offline_files(&old.file_name);
-        }
-        let file_name = reusable
-            .map(|r| r.file_name.clone())
-            .unwrap_or_else(|| format!("{}{AUDIO_SUFFIX}", uuid::Uuid::new_v4()));
-        *file_name_out = Some(file_name.clone());
-        let (done_path, part_path) = self.paths(&file_name);
-        let mut have = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-        if have > expected || reusable.is_none() {
-            have = 0;
-        }
-        let mut row = LanOfflineRow {
-            host_id: host_id.to_string(),
-            track_id: track_id.to_string(),
-            media_rev: track.media_rev.clone(),
-            expected_len: expected,
-            file_name: file_name.clone(),
-            state: OFFLINE_PARTIAL.to_string(),
-            bytes_done: have,
-            title: track.title.clone(),
-            artists: track.artists.clone(),
-            album: track.album.clone(),
-            duration_ms: track.duration_ms,
-            container: track.container.clone(),
-            updated_at: 0,
-        };
-        // Room is reserved and the row written in one transaction: two downloads near the
-        // quota cannot both pass, and a forgotten host is not recreated.
-        match self
-            .store
-            .lan_offline_reserve(&row, self.cfg.offline_quota)
-            .map_err(other)?
-        {
-            LanReserve::Reserved => {}
-            LanReserve::QuotaFull => {
-                if reusable.is_none() {
-                    let _ = std::fs::remove_file(&part_path);
-                }
-                return Err(LanError::Other("çevrimdışı alan kotası dolu".into()));
+        // Everything that decides the row and the file name happens under the same lock as
+        // `remove_offline` / `forget`: a removal that already ran is seen (`removed`), one that
+        // comes later waits and then cancels and cleans this reservation.
+        let (file_name, have) = {
+            let _map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.removed.load(Ordering::SeqCst) {
+                return Err(LanError::Cancelled);
             }
-            LanReserve::HostGone => return Err(LanError::NotFound),
-        }
+            let existing = self
+                .store
+                .lan_offline_get(host_id, track_id)
+                .map_err(other)?;
+            // A copy of another revision is stale: start over under a fresh name.
+            let reusable = existing
+                .as_ref()
+                .filter(|r| r.media_rev == track.media_rev && valid_file_name(&r.file_name));
+            if let Some(old) = existing.as_ref()
+                && reusable.is_none()
+            {
+                self.delete_offline_files(&old.file_name);
+            }
+            let file_name = reusable
+                .map(|r| r.file_name.clone())
+                .unwrap_or_else(|| format!("{}{AUDIO_SUFFIX}", uuid::Uuid::new_v4()));
+            *file_name_out = Some(file_name.clone());
+            let (_, part_path) = self.paths(&file_name);
+            let mut have = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if have > expected || reusable.is_none() {
+                have = 0;
+            }
+            let row = LanOfflineRow {
+                host_id: host_id.to_string(),
+                track_id: track_id.to_string(),
+                media_rev: track.media_rev.clone(),
+                expected_len: expected,
+                file_name: file_name.clone(),
+                state: OFFLINE_PARTIAL.to_string(),
+                bytes_done: have,
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                album: track.album.clone(),
+                duration_ms: track.duration_ms,
+                container: track.container.clone(),
+                updated_at: 0,
+            };
+            // Room is reserved and the row written in one transaction: two downloads near the
+            // quota cannot both pass, and a forgotten host is not recreated.
+            match self
+                .store
+                .lan_offline_reserve(&row, self.cfg.offline_quota)
+                .map_err(other)?
+            {
+                LanReserve::Reserved => {}
+                LanReserve::QuotaFull => {
+                    if reusable.is_none() {
+                        let _ = std::fs::remove_file(&part_path);
+                    }
+                    return Err(LanError::Other("çevrimdışı alan kotası dolu".into()));
+                }
+                LanReserve::HostGone => return Err(LanError::NotFound),
+            }
+            (file_name, have)
+        };
+        let (done_path, part_path) = self.paths(&file_name);
+        let mut have = have;
         let removed = slot.removed.clone();
         let cancel_now = || cancel.load(Ordering::SeqCst) || removed.load(Ordering::SeqCst);
+        // A removed copy is cleaned by `download` under the shared lock; here it only
+        // reports the cancellation.
         let gone = |e: LanError| -> LanError {
             if removed.load(Ordering::SeqCst) {
-                let _ = std::fs::remove_file(&part_path);
-                let _ = std::fs::remove_file(&done_path);
                 LanError::Cancelled
             } else {
                 e
@@ -838,11 +853,8 @@ impl LanReceiver {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
             if resp_etag.as_deref() != Some(etag.as_str()) {
-                // The host serves another revision than the catalog said.
-                let _ = std::fs::remove_file(&part_path);
-                self.store
-                    .lan_offline_remove(host_id, track_id)
-                    .map_err(other)?;
+                // The host serves another revision than the catalog said; `download` removes
+                // the `.part`, the row and the reservation under the shared lock.
                 return Err(LanError::Changed);
             }
             match status {
@@ -899,10 +911,6 @@ impl LanReceiver {
                     }
                 };
                 if written + n as u64 > expected {
-                    let _ = std::fs::remove_file(&part_path);
-                    let _ =
-                        self.store
-                            .lan_offline_set_progress(host_id, track_id, 0, OFFLINE_PARTIAL);
                     return Err(LanError::Changed);
                 }
                 file.write_all(&buf[..n]).map_err(other)?;
@@ -934,10 +942,6 @@ impl LanReceiver {
         // Verify before promoting.
         let len = std::fs::metadata(&part_path).map_err(other)?.len();
         if len != expected {
-            let _ = std::fs::remove_file(&part_path);
-            let _ = self
-                .store
-                .lan_offline_set_progress(host_id, track_id, 0, OFFLINE_PARTIAL);
             return Err(LanError::Changed);
         }
         if cancel_now() {
@@ -953,7 +957,6 @@ impl LanReceiver {
             let _ = std::fs::remove_file(&done_path);
             return Err(LanError::Cancelled);
         }
-        row.state = OFFLINE_COMPLETE.to_string();
         progress(expected, expected);
         Ok(done_path)
     }

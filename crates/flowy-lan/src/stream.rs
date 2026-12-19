@@ -5,7 +5,7 @@ use std::future::Future;
 use std::io::{self, Read};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,8 @@ pub(crate) enum HostBody {
     Guarded {
         bytes: Option<Bytes>,
         cancel: Arc<AtomicBool>,
+        /// The publish scope the bytes were checked against: (live epoch, checked epoch).
+        scope: (Arc<AtomicU64>, u64),
     },
     Stream {
         rx: mpsc::Receiver<io::Result<Bytes>>,
@@ -51,8 +53,12 @@ impl Body for HostBody {
         match &mut *self {
             HostBody::Empty => Poll::Ready(None),
             HostBody::Full(b) => Poll::Ready(b.take().map(|b| Ok(Frame::data(b)))),
-            HostBody::Guarded { bytes, cancel } => {
-                if cancel.load(Ordering::SeqCst) {
+            HostBody::Guarded {
+                bytes,
+                cancel,
+                scope,
+            } => {
+                if cancel.load(Ordering::SeqCst) || scope.0.load(Ordering::SeqCst) != scope.1 {
                     *bytes = None;
                     return Poll::Ready(Some(Err(io::Error::other("revoked"))));
                 }

@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -95,6 +95,9 @@ struct Shared {
     stream_counts: Mutex<HashMap<String, usize>>,
     media_slots: Arc<Semaphore>,
     revision: Mutex<Option<(Instant, i64)>>,
+    /// Bumped (under the gate) whenever the publish scope changes; catalog and cover bodies
+    /// carry the value they were checked against and fail once it moves.
+    scope_epoch: Arc<AtomicU64>,
     /// Set on stop: every live stream ends.
     stopped: Mutex<Arc<AtomicBool>>,
 }
@@ -137,6 +140,7 @@ impl LanHost {
                 stream_counts: Mutex::default(),
                 media_slots: Arc::new(Semaphore::new(MAX_STREAMS)),
                 revision: Mutex::default(),
+                scope_epoch: Arc::new(AtomicU64::new(0)),
                 stopped: Mutex::new(Arc::new(AtomicBool::new(false))),
             }),
             data_dir: data_dir.into(),
@@ -304,6 +308,60 @@ impl LanHost {
     /// Forces the next catalog request to recompute the revision (call after the library or
     /// the publish scope changes).
     pub fn invalidate_catalog(&self) {
+        // A scope change may be behind this call: bodies already checked against the old
+        // scope are cut.
+        self.bump_scope();
+        *self
+            .shared
+            .revision
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn bump_scope(&self) {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared.scope_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Publishes or unpublishes a local folder. Catalog and cover responses that were already
+    /// checked against the old scope are cut before their first byte.
+    pub fn set_root_published(&self, root_id: &str, published: bool) -> anyhow::Result<()> {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared.store.lan_set_root_published(root_id, published)?;
+        self.shared.scope_epoch.fetch_add(1, Ordering::SeqCst);
+        drop(_gate);
+        self.invalidate_revision();
+        Ok(())
+    }
+
+    /// Publishes or unpublishes a playlist (see [`LanHost::set_root_published`]).
+    pub fn set_playlist_published(
+        &self,
+        playlist_id: i64,
+        public_id: &str,
+        published: bool,
+    ) -> anyhow::Result<()> {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared
+            .store
+            .lan_set_playlist_published(playlist_id, public_id, published)?;
+        self.shared.scope_epoch.fetch_add(1, Ordering::SeqCst);
+        drop(_gate);
+        self.invalidate_revision();
+        Ok(())
+    }
+
+    /// Turns sharing of liked tracks on or off (see [`LanHost::set_root_published`]).
+    pub fn set_publish_likes(&self, publish: bool) -> anyhow::Result<()> {
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared.store.lan_set_publish_likes(publish)?;
+        self.shared.scope_epoch.fetch_add(1, Ordering::SeqCst);
+        drop(_gate);
+        self.invalidate_revision();
+        Ok(())
+    }
+
+    fn invalidate_revision(&self) {
         *self
             .shared
             .revision
@@ -454,10 +512,30 @@ async fn connection(
         _ = &mut conn => {}
         _ = shutdown.changed() => {}
     }
-    slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    slot.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-type ConnSlot = Arc<Mutex<Option<StreamGuard>>>;
+/// The stream permits of one connection. A permit is released when the response that holds it
+/// has finished (its body was dropped by hyper) and the peer has moved on (a later request on
+/// the connection), or when the connection closes. A later request never releases the permit
+/// of a response that is still being sent.
+type ConnSlot = Arc<Mutex<Vec<(Box<dyn Send>, Arc<AtomicBool>)>>>;
+
+/// Releases the permits of the responses on a connection that are finished.
+fn release_finished(slot: &ConnSlot) {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(_, done)| !done.load(Ordering::SeqCst));
+}
+
+/// Dropped together with a response body: marks that response as finished.
+struct Finished(Arc<AtomicBool>);
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Routing
@@ -468,8 +546,9 @@ async fn route(
     req: Request<Incoming>,
     slot: ConnSlot,
 ) -> Resp {
-    // A new request on this connection means the previous response is finished.
-    slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+    // A new request on this connection releases the permits of responses that are finished,
+    // and only those.
+    release_finished(&slot);
     // A browser page must not be able to reach the host.
     if req.headers().contains_key(header::ORIGIN) {
         return err_resp(ApiErr::new(StatusCode::FORBIDDEN, "forbidden"));
@@ -623,6 +702,7 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
 // ---------------------------------------------------------------------------------------------
 // Catalog
 
+#[derive(Clone)]
 struct CatalogQuery {
     since: Option<i64>,
     cursor: Option<String>,
@@ -911,7 +991,7 @@ fn ensure_active(
     shared: &Shared,
     device: &str,
     track: Option<&str>,
-) -> Result<Arc<AtomicBool>, ApiErr> {
+) -> Result<(Arc<AtomicBool>, u64), ApiErr> {
     let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
     if !shared.store.lan_device_active(device).unwrap_or(false) {
         return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
@@ -925,7 +1005,10 @@ fn ensure_active(
     {
         return Err(ApiErr::new(StatusCode::NOT_FOUND, "not_found"));
     }
-    Ok(device_flag(shared, device))
+    Ok((
+        device_flag(shared, device),
+        shared.scope_epoch.load(Ordering::SeqCst),
+    ))
 }
 
 async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String>) -> Resp {
@@ -933,23 +1016,38 @@ async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String
         Ok(q) => q,
         Err(e) => return err_resp(e),
     };
+    let scope_epoch = shared.scope_epoch.clone();
     let work = tokio::task::spawn_blocking(move || {
-        let page = catalog_page(&shared, q)?;
-        let flag = ensure_active(&shared, &device, None)?;
+        // The page is computed against one publish scope; the final check (under the gate)
+        // must see the same scope, otherwise it is computed again.
+        let mut attempts = 0;
+        let (page, flag, epoch) = loop {
+            let before = shared.scope_epoch.load(Ordering::SeqCst);
+            let page = catalog_page(&shared, q.clone())?;
+            let (flag, epoch) = ensure_active(&shared, &device, None)?;
+            if epoch == before {
+                break (page, flag, epoch);
+            }
+            attempts += 1;
+            if attempts >= 3 {
+                return Err(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "busy"));
+            }
+        };
         if !shared.cfg.admit_delay.is_zero() {
             std::thread::sleep(shared.cfg.admit_delay);
         }
         let body = serde_json::to_vec(&page).map_err(internal_err)?;
-        Ok::<_, ApiErr>((body, flag))
+        Ok::<_, ApiErr>((body, flag, epoch))
     })
     .await;
     match work {
-        Ok(Ok((body, flag))) => base_builder(StatusCode::OK)
+        Ok(Ok((body, flag, epoch))) => base_builder(StatusCode::OK)
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::CONTENT_LENGTH, body.len())
             .body(HostBody::Guarded {
                 bytes: Some(Bytes::from(body)),
                 cancel: flag,
+                scope: (scope_epoch, epoch),
             })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
@@ -1270,19 +1368,24 @@ async fn audio_route(
         }
         pump_reader(file, count, &tx, &cancel, stall);
     });
-    // The stream slot belongs to the connection (released when it closes).
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    // The permit follows its response; it is released once that response is finished and the
+    // peer sent another request, or when the connection closes.
+    let done = Arc::new(AtomicBool::new(false));
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((Box::new(guard), done.clone()));
     builder
-        .body(HostBody::stream(rx, None))
+        .body(HostBody::stream(rx, Some(Box::new(Finished(done)))))
         .expect("static response")
 }
 
 // ---------------------------------------------------------------------------------------------
 // Cover
 
-type CoverOut = (Vec<u8>, String, Arc<AtomicBool>);
+type CoverOut = (Vec<u8>, String, Arc<AtomicBool>, u64);
 
 async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
+    let scope_epoch = shared.scope_epoch.clone();
     let work = tokio::task::spawn_blocking(move || -> Result<CoverOut, ApiErr> {
         let not_found = || ApiErr::new(StatusCode::NOT_FOUND, "not_found");
         let rec = shared
@@ -1309,21 +1412,22 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
             .filter(|m| matches!(m.as_str(), "image/jpeg" | "image/png" | "image/webp"))
             .unwrap_or_else(|| "application/octet-stream".to_string());
         // The last check comes after the bytes are read and registers the cut-off flag.
-        let flag = ensure_active(&shared, &device, Some(&id))?;
+        let (flag, epoch) = ensure_active(&shared, &device, Some(&id))?;
         if !shared.cfg.admit_delay.is_zero() {
             std::thread::sleep(shared.cfg.admit_delay);
         }
-        Ok((data, mime, flag))
+        Ok((data, mime, flag, epoch))
     })
     .await;
     match work {
-        Ok(Ok((data, mime, flag))) => base_builder(StatusCode::OK)
+        Ok(Ok((data, mime, flag, epoch))) => base_builder(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
             .header(header::CONTENT_LENGTH, data.len())
             .header(header::CACHE_CONTROL, "private, max-age=3600")
             .body(HostBody::Guarded {
                 bytes: Some(Bytes::from(data)),
                 cancel: flag,
+                scope: (scope_epoch, epoch),
             })
             .expect("static response"),
         Ok(Err(e)) => err_resp(e),
@@ -1333,6 +1437,38 @@ async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_later_request_releases_only_finished_responses() {
+        struct Permit(Arc<AtomicBool>);
+        impl Drop for Permit {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let slot: ConnSlot = Arc::default();
+        let mut released = Vec::new();
+        let mut done = Vec::new();
+        for _ in 0..2 {
+            let (r, d) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+            slot.lock()
+                .unwrap()
+                .push((Box::new(Permit(r.clone())), d.clone()));
+            released.push(r);
+            done.push(d);
+        }
+        // Response 0 is still being sent, response 1 finished.
+        done[1].store(true, Ordering::SeqCst);
+        release_finished(&slot);
+        assert!(!released[0].load(Ordering::SeqCst), "in-flight permit kept");
+        assert!(released[1].load(Ordering::SeqCst), "finished permit released");
+        // Another request while response 0 is still in flight changes nothing.
+        release_finished(&slot);
+        assert!(!released[0].load(Ordering::SeqCst));
+        // Closing the connection releases the rest.
+        slot.lock().unwrap().clear();
+        assert!(released[0].load(Ordering::SeqCst));
+    }
+
     use super::*;
 
     const E: &str = "\"abc\"";
