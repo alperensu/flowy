@@ -235,11 +235,13 @@ export global Phone {
     out property <length> nav-h: 64px;
     out property <length> mini-h: 64px;
     // Android'de anlamsız masaüstü ayarları gizlenir (devre dışı bırakılmaz): kategori ya da satır.
+    // Telefon yalnız LAN istemcisidir: "bu bilgisayarı paylaş" tarafı (lan-share/network/publish/pair) gizli.
     public pure function hidden(id: string, cat: int) -> bool {
         return self.enabled && (cat == 7 || cat == 9 || cat == 11
             || id == "titlebar" || id == "backdrop" || id == "transparency" || id == "render"
             || id == "data-folder" || id == "transfer-settings" || id == "dl-folder" || id == "share-file-export"
             || id == "conn-mcp" || id == "conn-mcp-config" || id == "conn-discord" || id == "conn-discord-advanced"
+            || id == "lan-share" || id == "lan-network" || id == "lan-publish" || id == "lan-pair"
             || id == "conn-discord-paused" || id == "conn-discord-status" || id == "conn-discord-together");
     }
 }

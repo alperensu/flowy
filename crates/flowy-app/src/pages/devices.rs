@@ -378,6 +378,12 @@ pub fn qr_image(text: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
 }
 
 fn computer_name() -> String {
+    // Telefonda bilgisayar adı yok; host onay penceresinde anlaşılır bir ad görünsün.
+    #[cfg(target_os = "android")]
+    {
+        return "Android telefon".to_string();
+    }
+    #[cfg(not(target_os = "android"))]
     std::env::var("COMPUTERNAME")
         .ok()
         .filter(|n| !n.trim().is_empty())
