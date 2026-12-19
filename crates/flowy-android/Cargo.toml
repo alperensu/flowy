@@ -14,3 +14,5 @@ flowy-app = { path = "../flowy-app" }
 slint = { workspace = true, features = ["backend-android-activity-06", "renderer-femtovg"] }
 log = "0.4"
 android_logger = "0.15"
+jni = "0.21"
+ndk-context = "0.1"

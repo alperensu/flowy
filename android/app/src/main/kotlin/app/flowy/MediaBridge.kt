@@ -1,0 +1,133 @@
+package app.flowy
+
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+
+/** Rust çalarının anlık görüntüsü (Rust → Kotlin). Tek doğruluk kaynağı Rust'tır. */
+data class MediaSnapshot(
+    val hasTrack: Boolean = false,
+    val key: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val artUri: String = "",
+    val durationMs: Long = -1,
+    val positionMs: Long = 0,
+    val playing: Boolean = false,
+    val hasNext: Boolean = false,
+    val hasPrev: Boolean = true,
+)
+
+/**
+ * Rust ↔ Kotlin köprüsü. Rust, [update] ile durumu iletir; Kotlin komutları [nativeCommand] ile
+ * aynı Rust kuyruğuna/çaları gönderir. Burada ikinci bir kuyruk ya da çalar yoktur.
+ */
+object MediaBridge {
+    const val CMD_PLAY = 1
+    const val CMD_PAUSE = 2
+    const val CMD_NEXT = 3
+    const val CMD_PREV = 4
+    const val CMD_SEEK = 5
+    const val CMD_STOP = 6
+    const val CMD_DUCK = 7
+
+    @Volatile var snapshot = MediaSnapshot()
+        private set
+    @Volatile private var appContext: Context? = null
+    @Volatile var service: FlowyPlaybackService? = null
+    @Volatile private var starting = false
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    @JvmStatic
+    fun init(ctx: Context) {
+        appContext = ctx.applicationContext
+        activity = (ctx as? android.app.Activity)?.let { java.lang.ref.WeakReference(it) }
+    }
+
+    /**
+     * Android 13+: bildirim izni ilk çalmada bir kez istenir. Çalma izne bağlı değildir; reddedilirse
+     * ses ve oturum çalışır, yalnız bildirim/kilit ekranı kartı görünmez.
+     */
+    private fun askNotificationPermissionOnce() {
+        val ctx = appContext ?: return
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        if (ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        val prefs = ctx.getSharedPreferences("media", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notif", false)) return
+        val act = activity?.get()
+        if (act == null) {
+            android.util.Log.w("flowy", "bildirim izni: etkinlik yok (bağlam=${ctx.javaClass.name})")
+            return
+        }
+        prefs.edit().putBoolean("asked_notif", true).apply()
+        act.runOnUiThread {
+            try {
+                act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4101)
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "bildirim izni istenemedi: $e")
+            }
+        }
+    }
+
+    @JvmStatic
+    fun update(
+        hasTrack: Boolean, key: String, title: String, artist: String, album: String, artUri: String,
+        durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean,
+    ) {
+        snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev)
+        main.post { onSnapshot() }
+    }
+
+    private fun onSnapshot() {
+        if (snapshot.playing && snapshot.hasTrack) askNotificationPermissionOnce()
+        val svc = service
+        if (svc != null) {
+            svc.refresh()
+            return
+        }
+        // Hizmet yalnız çalma başladığında (kullanıcının çal eylemi) başlatılır.
+        if (snapshot.playing && snapshot.hasTrack && !starting) {
+            val ctx = appContext ?: return
+            starting = true
+            try {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, FlowyPlaybackService::class.java))
+            } catch (e: Exception) {
+                starting = false
+                android.util.Log.w("flowy", "medya hizmeti başlatılamadı: $e")
+            }
+        }
+    }
+
+    internal fun serviceCreated(s: FlowyPlaybackService) {
+        service = s
+        starting = false
+    }
+
+    internal fun serviceDestroyed(s: FlowyPlaybackService) {
+        if (service === s) service = null
+        starting = false
+    }
+
+    /** Oturum eylemi hemen yansısın diye yerel (iyimser) güncelleme; Rust'ın bildirimi düzeltir. */
+    internal fun optimisticPlaying(playing: Boolean) {
+        snapshot = snapshot.copy(playing = playing)
+    }
+
+    internal fun command(cmd: Int, arg: Long = 0) {
+        try {
+            nativeCommand(cmd, arg)
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        }
+    }
+
+    @JvmStatic
+    external fun nativeCommand(cmd: Int, arg: Long)
+}

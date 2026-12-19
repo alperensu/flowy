@@ -17,7 +17,9 @@ use crate::i18n::t;
 use crate::images::ImageLoader;
 use crate::meta::Meta;
 use crate::pages::controller::{PagesCtl, post_pages, with_pages};
-use crate::pages::settings::{CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs};
+use crate::pages::settings::{
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs,
+};
 use crate::{AppState, AppWindow, DataDirs, StoreJob, data_dirs, keys, warn};
 use flowy_audio::{AudioEngine, EngineConfig};
 use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions};
@@ -78,10 +80,7 @@ fn persist<T: serde::Serialize + Send + 'static>(
 fn cover_urls(t: &flowy_plugin_api::Track) -> Vec<(String, Option<u32>)> {
     use crate::pages::{LARGE_ART_PX, NOW_ART_PX, ROW_ART_PX};
     let mut v = vec![
-        (
-            crate::pages::row_art_url(t).to_string(),
-            Some(ROW_ART_PX),
-        ),
+        (crate::pages::row_art_url(t).to_string(), Some(ROW_ART_PX)),
         (
             crate::pages::large_art_url(&t.thumbnails),
             Some(LARGE_ART_PX),
@@ -193,8 +192,6 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
         .on_set_fullscreen(|on| with_shell(|sh| sh.set_lyrics_fullscreen(on)));
 }
 
-
-
 /// Son kuyruğu (duraklatılmış) geri yükler.
 fn restore_queue(store: &Store, handle: &ControllerHandle) {
     if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
@@ -231,7 +228,10 @@ fn save_queue(store: &Store, handle: &ControllerHandle) {
     handle.send(AppCommand::SnapshotQueue(tx));
     match rx.recv_timeout(std::time::Duration::from_millis(800)) {
         Ok(Some(snap)) => {
-            if let Err(e) = store.set(keys::LAST_QUEUE, &crate::bridge::SavedQueue::from_snapshot(snap)) {
+            if let Err(e) = store.set(
+                keys::LAST_QUEUE,
+                &crate::bridge::SavedQueue::from_snapshot(snap),
+            ) {
                 warn(format!("son kuyruk kaydedilemedi: {e:#}"));
             }
         }
@@ -332,6 +332,7 @@ fn start_core(
                     .effective_preload_mode(crate::game::engaged()),
             ));
             restore_queue(&store, &handle);
+            crate::android_media::set_handle(Some(handle.clone()));
             {
                 let h2 = handle.clone();
                 post_pages(move |p| p.set_handle(h2));
@@ -347,6 +348,8 @@ fn start_core(
             crate::connections::set_integrations(Some(integrations.clone()));
             while let Ok(ev) = events.recv() {
                 integrations.feed(&ev);
+                // Medya oturumu (bildirim/kilit ekranı) arayüzden bağımsız, doğrudan beslenir.
+                crate::android_media::on_event(&ev);
                 let _ = slint::invoke_from_event_loop(move || {
                     with_shell(|sh| sh.apply(ev));
                 });
@@ -373,13 +376,19 @@ pub fn run(paths: AndroidPaths) {
         Ok(s) => (s, false),
         Err(e) => {
             warn(format!("veritabanı açılamadı: {e:#}"));
-            (Store::open_in_memory().expect("bellek içi veritabanı"), true)
+            (
+                Store::open_in_memory().expect("bellek içi veritabanı"),
+                true,
+            )
         }
     };
     log::info!("depo açıldı: flowy.db (hata={store_error})");
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = crate::i18n::option_index(&language);
-    let volume: f32 = store.get::<f32>(keys::VOLUME).unwrap_or(0.6).clamp(0.0, 1.0);
+    let volume: f32 = store
+        .get::<f32>(keys::VOLUME)
+        .unwrap_or(0.6)
+        .clamp(0.0, 1.0);
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -394,7 +403,8 @@ pub fn run(paths: AndroidPaths) {
     }
     log::info!("arayüz dili: {}", crate::i18n::active());
     let prefs = load_ui_prefs(&store);
-    ui.global::<crate::SettingsState>().set_language(language_index);
+    ui.global::<crate::SettingsState>()
+        .set_language(language_index);
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     let settings = ui.global::<crate::Settings>();
     settings.set_japanese_font(crate::i18n::active() == "ja");
@@ -435,7 +445,11 @@ pub fn run(paths: AndroidPaths) {
         let (pinned, lists) = crate::bridge::load_sidebar(st);
         post(move |sh| sh.set_sidebar(pinned, lists));
     }));
-    let media = if store_error { None } else { open_media(&store, &dirs.images) };
+    let media = if store_error {
+        None
+    } else {
+        open_media(&store, &dirs.images)
+    };
     {
         let (store, dir, media, images) = (
             store.clone(),
@@ -445,11 +459,23 @@ pub fn run(paths: AndroidPaths) {
         );
         with_pages(|p| {
             p.set_core_retry(std::rc::Rc::new(move || {
-                start_core(store.clone(), volume, dir.clone(), media.clone(), images.clone())
+                start_core(
+                    store.clone(),
+                    volume,
+                    dir.clone(),
+                    media.clone(),
+                    images.clone(),
+                )
             }))
         });
     }
-    start_core(store.clone(), volume, dirs.ytmusic.clone(), media, dirs.images.clone());
+    start_core(
+        store.clone(),
+        volume,
+        dirs.ytmusic.clone(),
+        media,
+        dirs.images.clone(),
+    );
     if store_error {
         with_shell(|sh| {
             sh.show_toast(t(
@@ -461,18 +487,30 @@ pub fn run(paths: AndroidPaths) {
     let queue_timer = slint::Timer::default();
     {
         let store = store.clone();
-        queue_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(15), move || {
-            // Denetleyici sapı kabukta (UI iş parçacığı) durur; kayıt işi ayrı iş parçacığında.
-            let mut handle = None;
-            with_shell(|sh| handle = sh.handle.clone());
-            let Some(handle) = handle else { return };
-            let store = store.clone();
-            let _ = std::thread::Builder::new()
-                .name("flowy-queue-save".into())
-                .spawn(move || save_queue(&store, &handle));
-        });
+        queue_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(15),
+            move || {
+                // Denetleyici sapı kabukta (UI iş parçacığı) durur; kayıt işi ayrı iş parçacığında.
+                let mut handle = None;
+                with_shell(|sh| handle = sh.handle.clone());
+                let Some(handle) = handle else { return };
+                let store = store.clone();
+                let _ = std::thread::Builder::new()
+                    .name("flowy-queue-save".into())
+                    .spawn(move || save_queue(&store, &handle));
+            },
+        );
     }
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");
     }
+    // Etkinlik yok edildi (ör. yeniden yaratma): son kuyruğu kaydet, eski çekirdeği kapat ki yeni
+    // etkinlik ikinci bir çalar/oturum açmasın.
+    let mut handle = None;
+    with_shell(|sh| handle = sh.handle.clone());
+    if let Some(handle) = handle {
+        save_queue(&store, &handle);
+    }
+    crate::android_media::teardown();
 }

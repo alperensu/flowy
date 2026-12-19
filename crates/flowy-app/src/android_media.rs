@@ -1,0 +1,306 @@
+//! Android medya oturumu için çalar durumu ve komut köprüsü (platformdan bağımsız, test edilebilir).
+//!
+//! Tek çalar ve tek kuyruk Rust denetleyicisindedir. Kotlin `MediaSessionService` yalnız platform
+//! oturumudur: durum buradan [`set_sink`] ile ona akar, bildirim/kilit ekranı/kulaklık komutları
+//! [`command`] ile aynı denetleyiciye döner.
+
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use flowy_audio::PlaybackState;
+use flowy_core::{AppCommand, ControllerHandle, CoreEvent};
+
+/// Oturumun gördüğü çalar durumu.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MediaSnapshot {
+    pub has_track: bool,
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub art_url: String,
+    /// Süre bilinmiyorsa -1.
+    pub duration_ms: i64,
+    pub position_ms: i64,
+    pub playing: bool,
+    pub has_next: bool,
+    pub has_prev: bool,
+}
+
+/// Oturumdan gelen komutlar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Next,
+    Prev,
+    Seek(u64),
+    Stop,
+    /// Başka bir uygulama sesi geçici kıstırıyor (ses odağı): sesi kıs / eski düzeye döndür.
+    Duck(bool),
+}
+
+/// Kotlin köprüsüne anlık görüntü iletir; çalma durumu değiştikçe çağrılır.
+pub type Sink = Box<dyn Fn(&MediaSnapshot) + Send + Sync>;
+
+/// Kısılmış ses düzeyi: asıl düzeyin bu oranı.
+const DUCK_FACTOR: f32 = 0.25;
+/// Konum bu kadar ms'den fazla saparsa (atlama/arama) hemen bildirilir.
+const SEEK_JUMP_MS: i64 = 2_000;
+/// Sapma olmasa da konum en geç bu aralıkla yeniden bildirilir (saat kayması düzeltmesi).
+const RESYNC: std::time::Duration = std::time::Duration::from_secs(10);
+
+struct Hub {
+    handle: Option<ControllerHandle>,
+    snap: MediaSnapshot,
+    /// Sink'e son bildirilen konum ve anı (çalarken ileri sararak tahmin edilir).
+    pushed_pos: i64,
+    pushed_at: Instant,
+    volume: f32,
+    ducked: bool,
+}
+
+static HUB: Mutex<Option<Hub>> = Mutex::new(None);
+static SINK: OnceLock<Sink> = OnceLock::new();
+
+fn with<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
+    let mut g = HUB.lock().unwrap_or_else(|e| e.into_inner());
+    let hub = g.get_or_insert_with(|| Hub {
+        handle: None,
+        snap: MediaSnapshot {
+            has_prev: true,
+            duration_ms: -1,
+            ..Default::default()
+        },
+        pushed_pos: 0,
+        pushed_at: Instant::now(),
+        volume: 0.6,
+        ducked: false,
+    });
+    f(hub)
+}
+
+/// Kotlin köprüsünü bağlar (bir kez).
+pub fn set_sink(sink: Sink) {
+    let _ = SINK.set(sink);
+}
+
+/// Denetleyici hazır (veya gitti).
+pub fn set_handle(handle: Option<ControllerHandle>) {
+    with(|h| h.handle = handle);
+}
+
+/// Denetleyici var mı (ikinci bir çalar kurulmasın diye).
+pub fn has_core() -> bool {
+    with(|h| h.handle.is_some())
+}
+
+/// Etkinlik yok edildi: çekirdeği kapat ve oturumu boşalt (hizmet/bildirim kalkar). Yeni etkinlik
+/// kendi çekirdeğini kurar; böylece her an tek çalar ve tek oturum olur.
+pub fn teardown() {
+    let (handle, out) = with(|h| {
+        let handle = h.handle.take();
+        h.snap = MediaSnapshot {
+            has_prev: true,
+            duration_ms: -1,
+            ..Default::default()
+        };
+        h.ducked = false;
+        (handle, push(h))
+    });
+    if let Some(handle) = handle {
+        handle.send(AppCommand::Shutdown);
+    }
+    emit(out);
+}
+
+fn push(h: &mut Hub) -> Option<MediaSnapshot> {
+    h.pushed_pos = h.snap.position_ms;
+    h.pushed_at = Instant::now();
+    Some(h.snap.clone())
+}
+
+fn emit(snap: Option<MediaSnapshot>) {
+    if let (Some(s), Some(sink)) = (snap, SINK.get()) {
+        sink(&s);
+    }
+}
+
+/// Çekirdek olayını işler; oturumun görmesi gereken bir şey değiştiyse Kotlin'e bildirir.
+pub fn on_event(ev: &CoreEvent) {
+    let out = with(|h| apply(h, ev));
+    emit(out);
+}
+
+fn apply(h: &mut Hub, ev: &CoreEvent) -> Option<MediaSnapshot> {
+    match ev {
+        CoreEvent::NowPlaying(np) => {
+            if !h.ducked {
+                h.volume = np.volume;
+            }
+            let before = h.snap.clone();
+            let playing = np.state == PlaybackState::Playing;
+            match np.track.as_ref() {
+                Some(t) => {
+                    let key = flowy_core::track_key(t);
+                    if key != h.snap.key {
+                        h.snap.position_ms = 0;
+                        h.snap.duration_ms = t.duration_ms.map(|d| d as i64).unwrap_or(-1);
+                    }
+                    h.snap.has_track = true;
+                    h.snap.key = key;
+                    h.snap.title = t.title.clone();
+                    h.snap.artist = t.artist_line();
+                    h.snap.album = t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                    h.snap.art_url = t
+                        .best_thumbnail(512)
+                        .map(|x| x.url.clone())
+                        .unwrap_or_default();
+                }
+                None => {
+                    h.snap = MediaSnapshot {
+                        has_prev: true,
+                        duration_ms: -1,
+                        ..Default::default()
+                    };
+                }
+            }
+            h.snap.playing = playing && h.snap.has_track;
+            if h.snap != before {
+                // Durum/parça değişti: konum tahmini taze değilse de yeniden başlar.
+                return push(h);
+            }
+            None
+        }
+        CoreEvent::Position { ms, duration_ms } => {
+            let ms = (*ms).min(i64::MAX as u64) as i64;
+            if let Some(d) = duration_ms {
+                h.snap.duration_ms = (*d).min(i64::MAX as u64) as i64;
+            }
+            h.snap.position_ms = ms;
+            if !h.snap.has_track {
+                return None;
+            }
+            let expected = h.pushed_pos
+                + if h.snap.playing {
+                    h.pushed_at.elapsed().as_millis() as i64
+                } else {
+                    0
+                };
+            if (ms - expected).abs() > SEEK_JUMP_MS || h.pushed_at.elapsed() > RESYNC {
+                return push(h);
+            }
+            None
+        }
+        CoreEvent::QueueChanged { tracks, .. } => {
+            let has_next = !tracks.is_empty();
+            if h.snap.has_next != has_next {
+                h.snap.has_next = has_next;
+                return push(h);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Oturumdan gelen komut: aynı denetleyiciye gider.
+pub fn command(cmd: MediaCommand) {
+    let (handle, playing, volume, ducked) =
+        with(|h| (h.handle.clone(), h.snap.playing, h.volume, h.ducked));
+    let Some(handle) = handle else { return };
+    match cmd {
+        MediaCommand::Play => {
+            if !playing {
+                handle.send(AppCommand::TogglePlay);
+            }
+        }
+        MediaCommand::Pause | MediaCommand::Stop => {
+            if playing {
+                handle.send(AppCommand::TogglePlay);
+            }
+        }
+        MediaCommand::Next => handle.send(AppCommand::Next),
+        MediaCommand::Prev => handle.send(AppCommand::Prev),
+        MediaCommand::Seek(ms) => handle.send(AppCommand::Seek(ms)),
+        MediaCommand::Duck(on) => {
+            if on && !ducked {
+                with(|h| h.ducked = true);
+                handle.send(AppCommand::SetVolume(volume * DUCK_FACTOR));
+            } else if !on && ducked {
+                with(|h| h.ducked = false);
+                handle.send(AppCommand::SetVolume(volume));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hub() -> Hub {
+        Hub {
+            handle: None,
+            snap: MediaSnapshot {
+                has_prev: true,
+                duration_ms: -1,
+                ..Default::default()
+            },
+            pushed_pos: 0,
+            pushed_at: Instant::now(),
+            volume: 0.6,
+            ducked: false,
+        }
+    }
+
+    #[test]
+    fn small_position_steps_are_not_pushed_but_jumps_are() {
+        let mut h = hub();
+        h.snap.has_track = true;
+        h.snap.playing = true;
+        assert!(
+            apply(
+                &mut h,
+                &CoreEvent::Position {
+                    ms: 100,
+                    duration_ms: Some(200_000)
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            apply(
+                &mut h,
+                &CoreEvent::Position {
+                    ms: 600,
+                    duration_ms: None
+                }
+            )
+            .is_none()
+        );
+        let s = apply(
+            &mut h,
+            &CoreEvent::Position {
+                ms: 90_000,
+                duration_ms: None,
+            },
+        )
+        .expect("atlama bildirilir");
+        assert_eq!(s.position_ms, 90_000);
+        assert_eq!(s.duration_ms, 200_000);
+    }
+
+    #[test]
+    fn queue_change_updates_has_next_once() {
+        let mut h = hub();
+        let ev = CoreEvent::QueueChanged {
+            tracks: Vec::new(),
+            manual: 0,
+            revision: 1,
+            recommended: Vec::new(),
+            shared_context: None,
+        };
+        assert!(apply(&mut h, &ev).is_none());
+    }
+}

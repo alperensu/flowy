@@ -118,7 +118,10 @@ pub fn set_android_locales(locales: Vec<String>) {
 
 #[cfg(target_os = "android")]
 fn windows_ui_locales() -> Vec<String> {
-    ANDROID_LOCALES.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    ANDROID_LOCALES
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
 }
 
 /// İlk Slint bileşeni oluşturulduktan sonra ve gösterilmeden önce çağrılır.

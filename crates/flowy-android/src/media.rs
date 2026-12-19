@@ -1,0 +1,163 @@
+//! Dar JNI köprüsü: Rust çalar durumu → Kotlin `MediaBridge.update`, Kotlin komutları → aynı
+//! denetleyici (`flowy_app::android_media`). Çalma Rust'ta kalır.
+
+use std::sync::OnceLock;
+
+use flowy_app::android_media::{MediaCommand, MediaSnapshot, command, set_sink};
+use jni::objects::{GlobalRef, JClass, JObject, JValue};
+use jni::sys::{jint, jlong};
+use jni::{JNIEnv, JavaVM};
+
+struct Bridge {
+    vm: JavaVM,
+    class: GlobalRef,
+}
+
+static BRIDGE: OnceLock<Bridge> = OnceLock::new();
+
+/// `android_main` iş parçacığından, Slint kurulduktan sonra çağrılır: `MediaBridge` sınıfını
+/// uygulamanın sınıf yükleyicisinden bulur, uygulama bağlamını verir ve durum akışını bağlar.
+pub fn init(activity: *mut std::ffi::c_void) {
+    if let Err(e) = try_init(activity) {
+        log::error!("medya köprüsü kurulamadı: {e}");
+    }
+}
+
+fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
+    if BRIDGE.get().is_some() {
+        // Etkinlik yeniden yaratıldı: yalnız yeni bağlamı ilet.
+        return rebind(activity_ptr);
+    }
+    let ctx = ndk_context::android_context();
+    // SAFETY: ndk-context, android-activity'nin verdiği geçerli JavaVM işaretçisini tutar.
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
+    let class = {
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        // SAFETY: android-activity'nin verdiği, etkinlik yaşadıkça geçerli Activity başvurusu.
+        let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
+        let loader = env
+            .call_method(
+                &activity,
+                "getClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let name = env
+            .new_string("app.flowy.MediaBridge")
+            .map_err(|e| e.to_string())?;
+        let cls = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[(&name).into()],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let global = env.new_global_ref(&cls).map_err(|e| e.to_string())?;
+        // NativeActivity kitaplığı bu sınıf yükleyicisine System.loadLibrary ile kaydedilmediği
+        // için ada göre arama başarısız olur; yerel yöntemi açıkça kaydet.
+        let reg_cls = env.new_local_ref(&cls).map_err(|e| e.to_string())?;
+        env.register_native_methods(
+            JClass::from(reg_cls),
+            &[jni::NativeMethod {
+                name: "nativeCommand".into(),
+                sig: "(IJ)V".into(),
+                fn_ptr: Java_app_flowy_MediaBridge_nativeCommand as *mut std::ffi::c_void,
+            }],
+        )
+        .map_err(|e| e.to_string())?;
+        env.call_static_method(
+            JClass::from(cls),
+            "init",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(&activity)],
+        )
+        .map_err(|e| e.to_string())?;
+        global
+    };
+    let _ = BRIDGE.set(Bridge { vm, class });
+    set_sink(Box::new(push));
+    log::info!("medya köprüsü hazır");
+    Ok(())
+}
+
+fn rebind(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
+    let b = BRIDGE.get().ok_or("köprü yok")?;
+    let mut env = b.vm.attach_current_thread().map_err(|e| e.to_string())?;
+    // SAFETY: yukarıdakiyle aynı.
+    let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
+    let cls = unsafe { JClass::from_raw(b.class.as_obj().as_raw()) };
+    env.call_static_method(
+        &cls,
+        "init",
+        "(Landroid/content/Context;)V",
+        &[JValue::Object(&activity)],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Çekirdek olay iş parçacığından çağrılır.
+fn push(s: &MediaSnapshot) {
+    let Some(b) = BRIDGE.get() else { return };
+    let Ok(mut env) = b.vm.attach_current_thread_permanently() else {
+        return;
+    };
+    let res = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
+        let key = env.new_string(&s.key)?;
+        let title = env.new_string(&s.title)?;
+        let artist = env.new_string(&s.artist)?;
+        let album = env.new_string(&s.album)?;
+        let art = env.new_string(&s.art_url)?;
+        // SAFETY: genel başvuru bir `Class`; yerel çerçevede yalnız ödünç görünüm.
+        let cls = unsafe { JClass::from_raw(b.class.as_obj().as_raw()) };
+        env.call_static_method(
+            &cls,
+            "update",
+            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZ)V",
+            &[
+                JValue::Bool(s.has_track as u8),
+                JValue::Object(&key),
+                JValue::Object(&title),
+                JValue::Object(&artist),
+                JValue::Object(&album),
+                JValue::Object(&art),
+                JValue::Long(s.duration_ms),
+                JValue::Long(s.position_ms),
+                JValue::Bool(s.playing as u8),
+                JValue::Bool(s.has_next as u8),
+                JValue::Bool(s.has_prev as u8),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = res {
+        log::warn!("medya durumu iletilemedi: {e}");
+        let _ = env.exception_clear();
+    }
+}
+
+/// Kotlin `MediaBridge.nativeCommand(cmd, arg)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativeCommand(
+    _env: JNIEnv,
+    _class: JClass,
+    cmd: jint,
+    arg: jlong,
+) {
+    log::info!("medya komutu: {cmd} ({arg})");
+    let c = match cmd {
+        1 => MediaCommand::Play,
+        2 => MediaCommand::Pause,
+        3 => MediaCommand::Next,
+        4 => MediaCommand::Prev,
+        5 => MediaCommand::Seek(arg.max(0) as u64),
+        6 => MediaCommand::Stop,
+        7 => MediaCommand::Duck(arg != 0),
+        _ => return,
+    };
+    command(c);
+}

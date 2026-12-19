@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Yalnız hata ayıklama: gerçek sistem ses odağı kaybını emülatörde tetiklemek için. -->
+        <receiver android:name=".DebugFocusReceiver" android:exported="true">
+            <intent-filter><action android:name="app.flowy.debug.FOCUS" /></intent-filter>
+        </receiver>
+    </application>
+</manifest>
