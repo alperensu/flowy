@@ -535,6 +535,11 @@ impl Queue {
         Some(track)
     }
 
+    /// Entries of the context in play order: one full Repeat All pass.
+    pub fn cycle_len(&self) -> usize {
+        self.order.len()
+    }
+
     /// Number of user-added tracks at the front of [`Queue::upcoming`].
     pub fn manual_len(&self) -> usize {
         self.manual.len()

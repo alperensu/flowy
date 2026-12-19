@@ -259,7 +259,7 @@ fn time_before_the_engine_confirms_the_load_is_not_counted() {
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     r.state(PlaybackState::Playing); // still the previous engine track
     r.advance(40_000);
-    r.engine(PlayerEvent::LoadStarted, 1);
+    r.engine(PlayerEvent::LoadStarted { id: 0 }, 1);
     r.advance(6_000);
     r.handle.send(AppCommand::Next);
     r.wait_now_playing("b");
@@ -310,7 +310,12 @@ fn engine_error_records_an_error_listen() {
     r.play(&["a", "b"]);
     r.state(PlaybackState::Playing);
     r.advance(15_000);
-    r.player.send(PlayerEvent::Error("boom".into())).unwrap();
+    r.player
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "boom".into(),
+        })
+        .unwrap();
     r.wait_now_playing("b");
     let st = r.stats();
     assert_eq!(st.total_events, 1);

@@ -575,3 +575,54 @@ fn opus_pre_skip_applies_only_at_the_real_stream_start() {
     let lag = best_lag(&left_full[skip + 4800 - 400..], skip_samples, 400) - 400;
     assert!(lag.abs() <= 3, "sürekli çözümle örnek kayması {lag}");
 }
+
+#[test]
+fn opus_seek_after_the_end_lands_where_a_continuous_decode_is() {
+    let files = Arc::new(DirFiles::new());
+    files.add("o", "tone.opus", &real_fixture("tone.opus"));
+    let mut s = open(&files, "o", 48_000, 2, 0).unwrap();
+    let full = read_all(&mut s, 2);
+    let left_full: Vec<f32> = full.iter().step_by(2).copied().collect();
+    // The stream ran to its end; a seek back into it must land on the same samples as
+    // continuous playback (the pre-skip is trimmed once per decode start, never twice).
+    s.seek_ms(1_000);
+    let again = read_all(&mut s, 2);
+    let left_again: Vec<f32> = again.iter().step_by(2).copied().collect();
+    assert!(
+        left_again.len() > 4800 + 400,
+        "seek sonrası ses geldi: {}",
+        left_again.len()
+    );
+    let lag = best_lag(
+        &left_full[48_000 + 4_800 - 400..],
+        &left_again[4_800..],
+        400,
+    ) - 400;
+    assert!(lag.abs() <= 3, "EOF sonrası seek kayması {lag}");
+    // And back to the very start: identical to the first decode, sample for sample.
+    s.seek_ms(0);
+    let start = read_all(&mut s, 2);
+    let n = start.len().min(full.len()).min(9_600);
+    let lag0 = best_lag(&full[..n], &start[..n], 200);
+    assert_eq!(lag0, 0, "başa seek, ilk çözümle aynı örnekler");
+}
+
+#[test]
+fn opus_first_samples_are_the_same_whether_opened_at_zero_or_sought_to_zero() {
+    let files = Arc::new(DirFiles::new());
+    files.add("o", "tone.opus", &real_fixture("tone.opus"));
+    let mut fresh = open(&files, "o", 48_000, 2, 0).unwrap();
+    let a = read_all(&mut fresh, 2);
+    let mut sought = open(&files, "o", 48_000, 2, 0).unwrap();
+    sought.seek_ms(0);
+    let b = read_all(&mut sought, 2);
+    let n = a.len().min(b.len());
+    assert!(n > 48_000, "yeterli örnek: {n}");
+    assert!(
+        a.len().abs_diff(b.len()) <= 4,
+        "aynı uzunluk (çift kırpma yok): {} / {}",
+        a.len(),
+        b.len()
+    );
+    assert_eq!(best_lag(&a[..9_600], &b[..9_600], 200), 0);
+}

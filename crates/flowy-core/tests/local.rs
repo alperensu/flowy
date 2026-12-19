@@ -163,6 +163,29 @@ impl Rig {
     }
 }
 
+/// Generation ids of every `Load` sent so far, in order.
+fn load_ids(r: &Rig) -> Vec<u64> {
+    r.sink
+        .snapshot()
+        .into_iter()
+        .filter_map(|c| match c {
+            PlayerCommand::Load { id, .. } | PlayerCommand::LoadCached { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn seek_targets(r: &Rig) -> Vec<(u64, u64)> {
+    r.sink
+        .snapshot()
+        .into_iter()
+        .filter_map(|c| match c {
+            PlayerCommand::SeekTracked { ms, load, .. } => Some((ms, load)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn yt(id: &str) -> Track {
     let mut t = track(id);
     t.provider = "ytmusic".into();
@@ -244,7 +267,10 @@ fn engine_failure_on_a_local_file_skips_once_without_resolving_again() {
     r.play(vec![t[0].clone(), yt("y1")]);
     r.wait_loads(1);
     r.player
-        .send(PlayerEvent::Error("kaynak çözülemedi".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "kaynak çözülemedi".into(),
+        })
         .unwrap();
     assert_eq!(r.wait_loads(2)[1], "https://fake/y1.m4a");
     std::thread::sleep(Duration::from_millis(300));
@@ -373,11 +399,19 @@ fn a_late_answer_of_an_earlier_load_never_skips_the_newer_track() {
         |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/b.m4a")),
     );
     // Engine answers, in order: A's LoadStarted and its (late) failure, then B's LoadStarted.
-    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    let ids = load_ids(&r);
     r.player
-        .send(PlayerEvent::Error("A: dosya açılamadı".into()))
+        .send(PlayerEvent::LoadStarted { id: ids[0] })
         .unwrap();
-    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::Error {
+            id: ids[0],
+            message: "A: dosya açılamadı".into(),
+        })
+        .unwrap();
+    r.player
+        .send(PlayerEvent::LoadStarted { id: ids[1] })
+        .unwrap();
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
         r.sink.loads().len(),
@@ -449,4 +483,205 @@ fn smart_shuffle_seeds_come_from_the_online_tracks_of_a_mixed_queue() {
     let mut asked = seeds.lock().unwrap().clone();
     asked.sort_unstable();
     assert_eq!(asked, ["a", "b", "c", "d"], "yalnız çevrimiçi tohumlar");
+}
+
+#[test]
+fn a_late_ack_and_error_of_a_never_touch_b_while_b_is_still_resolving() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.sink.set_auto_ack(None);
+    r.audio.delay("b", Duration::from_millis(700));
+    r.play(vec![yt("a"), yt("b"), yt("c")]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    let a = load_ids(&r)[0];
+    r.player.send(PlayerEvent::LoadStarted { id: a }).unwrap();
+    r.handle.send(AppCommand::Next); // B is chosen; its URL is still resolving
+    std::thread::sleep(Duration::from_millis(150));
+    // A's late failure, then a seek meant for B: neither may reach the wrong stream.
+    r.player
+        .send(PlayerEvent::Error {
+            id: a,
+            message: "A: geç hata".into(),
+        })
+        .unwrap();
+    r.player.send(PlayerEvent::LoadStarted { id: a }).unwrap();
+    r.handle.send(AppCommand::Seek(5_000));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        seek_targets(&r).iter().all(|(_, load)| *load != a),
+        "B için seek A'ya gitti: {:?}",
+        seek_targets(&r)
+    );
+    r.wait_loads(2);
+    let ids = load_ids(&r);
+    assert_ne!(ids[0], ids[1], "her yükleme kendi kimliğini taşır");
+    // The seek made while B resolved rides on B's own load.
+    r.sink.wait_for(
+        "seek for b",
+        |c| matches!(c, PlayerCommand::SeekTracked { ms: 5_000, load, .. } if *load == ids[1]),
+    );
+    r.player
+        .send(PlayerEvent::LoadStarted { id: ids[1] })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.audio.calls_for("c"), 0, "B atlanmadı");
+    assert_eq!(r.sink.loads().len(), 2);
+}
+
+#[test]
+fn only_the_current_loads_ack_makes_the_engine_ready_and_rapid_skips_stay_ordered() {
+    let r = rig(Store::open_in_memory().unwrap());
+    r.sink.set_auto_ack(None);
+    r.play(vec![yt("a"), yt("b"), yt("c"), yt("d")]);
+    r.wait_loads(1);
+    r.handle.send(AppCommand::Next);
+    r.wait_loads(2);
+    r.handle.send(AppCommand::Next);
+    r.wait_loads(3);
+    let ids = load_ids(&r);
+    // The engine answers all three in order; errors of A and B come before C's ack.
+    for (n, id) in ids.iter().enumerate() {
+        r.player.send(PlayerEvent::LoadStarted { id: *id }).unwrap();
+        if n < 2 {
+            r.player
+                .send(PlayerEvent::Error {
+                    id: *id,
+                    message: "eski yükleme".into(),
+                })
+                .unwrap();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(r.sink.loads().len(), 3, "C atlanmadı: {:?}", r.sink.loads());
+    assert_eq!(r.audio.calls_for("d"), 0);
+}
+
+#[test]
+fn an_error_of_a_successor_that_took_over_in_the_mixer_is_not_the_heard_tracks() {
+    let (lib, t) = Lib::new(&["b"]);
+    lib.delete("b");
+    let r = rig(lib.store.clone());
+    r.play(vec![yt("a"), yt("c")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        })
+        .unwrap();
+    let PlayerCommand::Preload { id: c_id, .. } = r
+        .sink
+        .wait_for("preload c", |c| matches!(c, PlayerCommand::Preload { .. }))
+    else {
+        unreachable!()
+    };
+    let calls = r.audio.calls_for("a");
+    // The mixer already switched to C; its stream expires before the listener hears the
+    // boundary. A is the heard track and must not be re-resolved or invalidated.
+    r.player
+        .send(PlayerEvent::StreamExpired { id: c_id, at_ms: 0 })
+        .unwrap();
+    r.player
+        .send(PlayerEvent::Error {
+            id: c_id,
+            message: "C: bozuk".into(),
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(r.audio.calls_for("a"), calls, "A yeniden çözülmedi");
+    assert_eq!(
+        r.sink.loads().len(),
+        1,
+        "yeni yükleme yok: {:?}",
+        r.sink.loads()
+    );
+    let _ = t;
+}
+
+#[test]
+fn a_local_preload_failure_marks_the_entry_and_the_transition_skips_it() {
+    let (lib, t) = Lib::new(&["gone"]);
+    let r = rig(lib.store.clone());
+    r.play(vec![yt("y1"), t[0].clone(), yt("y2")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        })
+        .unwrap();
+    let PlayerCommand::Preload { id, .. } = r.sink.wait_for("preload local", |c| {
+        matches!(c, PlayerCommand::Preload { .. })
+    }) else {
+        unreachable!()
+    };
+    // The file vanished after it was resolved: the engine fails the preload.
+    lib.delete("gone");
+    r.player
+        .send(PlayerEvent::PreloadFailed {
+            id,
+            reason: "dosya açılamadı".into(),
+        })
+        .unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    assert_eq!(r.wait_loads(2)[1], "https://fake/y2.m4a");
+    assert_eq!(now_playing_count(&r, &t[0].id, 300), 0, "yeniden açılmadı");
+}
+
+#[test]
+fn an_engine_refusal_of_a_preload_does_not_mark_a_local_file_failed() {
+    let (lib, t) = Lib::new(&["l"]);
+    let r = rig(lib.store.clone());
+    r.play(vec![yt("y1"), t[0].clone()]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        })
+        .unwrap();
+    let PlayerCommand::Preload { id, .. } = r.sink.wait_for("preload local", |c| {
+        matches!(c, PlayerCommand::Preload { .. })
+    }) else {
+        unreachable!()
+    };
+    r.player
+        .send(PlayerEvent::PreloadFailed {
+            id,
+            reason: "a crossfade is in progress".into(),
+        })
+        .unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    assert_eq!(r.wait_loads(2)[1], format!("flowy-local:{}", t[0].id));
+}
+
+#[test]
+fn repeat_all_finds_the_playable_item_after_a_run_of_failed_files() {
+    let (lib, t) = Lib::new(&["l1", "l2", "l3"]);
+    for n in ["l1", "l2", "l3"] {
+        lib.delete(n);
+    }
+    let r = rig(lib.store.clone());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    // [missing L1, missing L2, YouTube Y, missing L3]: starting at L1 records L1, L2, then
+    // plays Y; when Y ends L3 fails and the wrap passes L1 and L2 (failed) back to Y.
+    r.play(vec![t[0].clone(), t[1].clone(), yt("y"), t[2].clone()]);
+    assert_eq!(r.wait_loads(1)[0], "https://fake/y.m4a");
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    // L3 is tried (and fails), then everything else is failed: the scan reaches Y again.
+    assert_eq!(r.wait_loads(2)[1], "https://fake/y.m4a");
+}
+
+#[test]
+fn failed_files_are_forgotten_when_a_new_context_starts_or_the_file_plays_again() {
+    let (lib, t) = Lib::new(&["l1"]);
+    lib.delete("l1");
+    let r = rig(lib.store.clone());
+    r.play(vec![t[0].clone(), yt("y")]);
+    assert_eq!(r.wait_loads(1)[0], "https://fake/y.m4a");
+    // The file comes back; a new list that contains it starts fresh: it plays.
+    let path = lib.dir.path().join("müzik").join("l1.wav");
+    std::fs::write(path, wav_bytes()).unwrap();
+    r.play(vec![yt("z"), t[0].clone()]);
+    r.wait_loads(2);
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    assert_eq!(r.wait_loads(3)[2], format!("flowy-local:{}", t[0].id));
 }

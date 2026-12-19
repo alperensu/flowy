@@ -72,7 +72,7 @@ impl AudioSink for RecordingSink {
         if let Some(tx) = self.ack.lock().unwrap().as_ref() {
             match cmd {
                 PlayerCommand::Load { .. } | PlayerCommand::LoadCached { .. } => {
-                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted);
+                    let _ = tx.send(flowy_audio::PlayerEvent::LoadStarted { id: 0 });
                 }
                 PlayerCommand::SetStopAfterCurrent(true) if !self.crossfading.load(Relaxed) => {
                     let id = self.next_id.swap(0, Relaxed);

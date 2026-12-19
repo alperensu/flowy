@@ -307,13 +307,28 @@ impl TrackDecoder {
                     .map(|n| n.saturating_mul(1000) / sample_rate as u64)
             });
         let duration_ms = hints.resolve(probed);
+        // Opus: the libopus adapter trims the header's pre-skip off its first decoded packet,
+        // once, from hidden state that a seek or a failed first packet would leave in the wrong
+        // place. The adapter gets a header with the pre-skip zeroed instead, and the pre-skip
+        // is applied here, exactly once per decode start (stream start or seek).
+        let opus_head_skip = params.extra_data.as_deref().and_then(opus_head_pre_skip);
+        let neutral;
+        let decoder_params = match opus_head_skip {
+            Some(_) => {
+                let mut p = params.clone();
+                p.extra_data = p
+                    .extra_data
+                    .as_deref()
+                    .map(|e| zero_opus_pre_skip(e).into());
+                neutral = p;
+                &neutral
+            }
+            None => params,
+        };
         let decoder = codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .make_audio_decoder(decoder_params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
         let codec = decoder.codec_info().short_name;
-        let opus_head_skip = (codec == "opus")
-            .then(|| params.extra_data.as_deref().and_then(opus_head_pre_skip))
-            .flatten();
         let mut dec = TrackDecoder {
             format,
             decoder,
@@ -329,29 +344,11 @@ impl TrackDecoder {
             reached_end: false,
         };
         if let Some(pre_skip) = opus_head_skip {
-            dec.take_over_opus_pre_skip(pre_skip)?;
+            // The stream starts here: its first `pre_skip` frames are not audio.
+            dec.opus_pre_skip = pre_skip * sample_rate as usize / 48_000;
+            dec.skip_frames = dec.opus_pre_skip;
         }
         Ok(dec)
-    }
-
-    /// The libopus adapter trims the header's pre-skip off whatever packet it decodes first,
-    /// which after a seek (or a fresh open at a saved position) cuts good audio. Decode and
-    /// drop the first packet to use that trim up, rewind, and apply the pre-skip ourselves
-    /// only when playback really starts at the beginning of the stream.
-    fn take_over_opus_pre_skip(&mut self, pre_skip_48k: usize) -> Result<(), DecodeError> {
-        loop {
-            match self.format.next_packet() {
-                Ok(Some(p)) if p.track_id == self.track_id => {
-                    let _ = self.decoder.decode(&p);
-                    break;
-                }
-                Ok(Some(_)) => continue,
-                Ok(None) => return Ok(()),
-                Err(e) => return Err(self.map_err(e)),
-            }
-        }
-        self.opus_pre_skip = pre_skip_48k * self.sample_rate as usize / 48_000;
-        self.seek(0)
     }
 
     fn map_err(&self, e: SymError) -> DecodeError {
@@ -433,11 +430,22 @@ impl TrackDecoder {
             _ => 0,
         };
         // Opus timestamps count the pre-skip frames as part of the stream: the audio at `ms`
-        // sits `pre_skip` frames after the landing point, wherever the seek lands (at the
-        // start this is the codec's own pre-skip trim).
+        // sits `pre_skip` frames after the landing point, wherever the seek lands. This is the
+        // same single trim as at the stream start, not a second one (the adapter trims nothing).
         self.skip_frames += self.opus_pre_skip;
         Ok(())
     }
+}
+
+/// `OpusHead` with its pre-skip field set to zero (the rest untouched).
+fn zero_opus_pre_skip(extra: &[u8]) -> Vec<u8> {
+    let mut v = extra.to_vec();
+    if v.starts_with(b"OpusHead")
+        && let Some(b) = v.get_mut(10..12)
+    {
+        b.fill(0);
+    }
+    v
 }
 
 /// Pre-skip (48 kHz frames) from an `OpusHead` identification header.
@@ -1230,6 +1238,23 @@ impl FrameSource for TrackSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opus_head_pre_skip_is_read_and_zeroed_without_touching_the_rest() {
+        let mut head = b"OpusHead".to_vec();
+        head.extend([1, 2]); // version, channels
+        head.extend(312u16.to_le_bytes());
+        head.extend(48_000u32.to_le_bytes());
+        head.extend([0, 0, 0]); // gain, mapping family
+        assert_eq!(opus_head_pre_skip(&head), Some(312));
+        let neutral = zero_opus_pre_skip(&head);
+        assert_eq!(opus_head_pre_skip(&neutral), Some(0));
+        assert_eq!(neutral.len(), head.len());
+        assert_eq!(neutral[..10], head[..10]);
+        assert_eq!(neutral[12..], head[12..]);
+        // Not an OpusHead: untouched.
+        assert_eq!(zero_opus_pre_skip(b"other-bytes!"), b"other-bytes!");
+    }
 
     #[test]
     fn wide_devices_get_stereo_on_front_and_silence_elsewhere() {

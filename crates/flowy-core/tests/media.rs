@@ -325,6 +325,34 @@ fn offline_skips_uncached_tracks_to_the_next_cached_one() {
 }
 
 #[test]
+fn offline_skipping_does_not_pick_a_local_file_that_already_failed() {
+    let r = rig();
+    let mut gone = track("gone");
+    gone.provider = "local".into();
+    r.audio.fail("gone", ErrorKind::NotFound);
+    r.audio.fail("x", ErrorKind::Network);
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![gone, track("x")],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    std::thread::sleep(Duration::from_millis(600));
+    // The missing file was announced once as current (plus the final stop); the offline scan
+    // did not hand it back again.
+    let announced = r
+        .events
+        .try_iter()
+        .filter(|e| {
+            matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "gone"))
+        })
+        .count();
+    assert!(announced <= 2, "yerel dosya yeniden seçildi: {announced}");
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
 fn non_network_resolve_errors_do_not_trigger_offline_skipping() {
     let r = rig();
     r.cache_track("z", &[3u8; 2000]);
@@ -688,7 +716,10 @@ fn decoder_error_on_a_cached_file_refetches_instead_of_skipping() {
         .wait_for("disk load of a", |c| is_cached_load(c, "a"));
     std::thread::sleep(Duration::from_millis(100));
     r.player
-        .send(PlayerEvent::Error("decode failed".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "decode failed".into(),
+        })
         .unwrap();
     // The file still checks valid: it stays, and the track plays from the network.
     r.sink
@@ -746,10 +777,10 @@ fn device_error_leaves_a_cached_file_alone() {
         .wait_for("disk load of a", |c| is_cached_load(c, "a"));
     std::thread::sleep(Duration::from_millis(100));
     r.player
-        .send(PlayerEvent::Error(format!(
-            "{}: no output",
-            flowy_audio::DEVICE_ERROR_PREFIX
-        )))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: format!("{}: no output", flowy_audio::DEVICE_ERROR_PREFIX),
+        })
         .unwrap();
     std::thread::sleep(Duration::from_millis(200));
     let stem = CacheKey::new("fake", "a", "140").stem();
@@ -928,7 +959,10 @@ fn playback_error_on_an_unreadable_file_keeps_it_and_plays_from_network() {
     let path = r.media.audio_cache().dir().join(format!("{stem}.m4a"));
     let lock = lock_file(&path);
     r.player
-        .send(PlayerEvent::Error("read failed".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "read failed".into(),
+        })
         .unwrap();
     // Played from the network; the unreadable file is not used this session.
     let st = stem.clone();
@@ -974,10 +1008,13 @@ fn io_error_during_playback_keeps_the_file() {
     std::thread::sleep(Duration::from_millis(100));
     // Even if the file is unreadable only for a moment (it checks fine again now).
     r.player
-        .send(PlayerEvent::Error(format!(
-            "{} read failed (at 5000 ms)",
-            flowy_audio::decoder::IO_ERROR_PREFIX
-        )))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: format!(
+                "{} read failed (at 5000 ms)",
+                flowy_audio::decoder::IO_ERROR_PREFIX
+            ),
+        })
         .unwrap();
     r.sink
         .wait_for("network load of a", |c| network_load_avoiding(c, "a"));
@@ -996,7 +1033,10 @@ fn decode_error_drops_an_unpinned_file_only_when_it_checks_corrupt() {
     std::thread::sleep(Duration::from_millis(100));
     std::fs::write(cached_path(&r, "a"), [0u8; 2000]).unwrap(); // corrupted meanwhile
     r.player
-        .send(PlayerEvent::Error("decode failed".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "decode failed".into(),
+        })
         .unwrap();
     r.sink.wait_for("network load of a", |c| {
         matches!(c, PlayerCommand::LoadCached { stream, key, .. }
@@ -1026,7 +1066,10 @@ fn pinned_file_with_a_decode_error_is_kept_until_a_checked_copy_replaces_it() {
         .wait_for("disk load of p", |c| is_cached_load(c, "p"));
     std::thread::sleep(Duration::from_millis(100));
     r.player
-        .send(PlayerEvent::Error("decode failed".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "decode failed".into(),
+        })
         .unwrap();
     // Played from the network meanwhile; the repair download waits at the gate.
     r.sink.wait_for(
@@ -1093,7 +1136,10 @@ fn a_repair_in_flight_is_held_and_restarts_on_release() {
         .wait_for("disk load of p", |c| is_cached_load(c, "p"));
     std::thread::sleep(Duration::from_millis(100));
     r.player
-        .send(PlayerEvent::Error("decode failed".into()))
+        .send(PlayerEvent::Error {
+            id: 0,
+            message: "decode failed".into(),
+        })
         .unwrap();
     // Played from the network meanwhile; the repair download waits at the gate.
     r.sink.wait_for(

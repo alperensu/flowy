@@ -98,7 +98,7 @@ async fn settle() {
 }
 
 fn expired(tx: &crossbeam_channel::Sender<flowy_audio::PlayerEvent>, at_ms: u64) {
-    tx.send(flowy_audio::PlayerEvent::StreamExpired { at_ms })
+    tx.send(flowy_audio::PlayerEvent::StreamExpired { id: 0, at_ms })
         .unwrap();
 }
 
