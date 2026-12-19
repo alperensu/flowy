@@ -26,6 +26,7 @@ flowy-core = { path = "../flowy-core" }
 flowy-local = { path = "../flowy-local" }
 flowy-import = { path = "../flowy-import" }
 flowy-integrations = { path = "../flowy-integrations" }
+flowy-lan = { path = "../flowy-lan" }
 flowy-lrclib = { path = "../flowy-lrclib" }
 flowy-mcp = { path = "../flowy-mcp" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
@@ -59,6 +60,7 @@ slint-build.workspace = true
 [dev-dependencies]
 slint = { workspace = true, features = ["renderer-software", "software-renderer-systemfonts"] }
 i-slint-backend-testing = "=1.19.1"
+async-trait.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]

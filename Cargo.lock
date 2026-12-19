@@ -1626,12 +1626,14 @@ name = "flowy-app"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "crossbeam-channel",
  "flowy-audio",
  "flowy-chords",
  "flowy-core",
  "flowy-import",
  "flowy-integrations",
+ "flowy-lan",
  "flowy-local",
  "flowy-lrclib",
  "flowy-mcp",
