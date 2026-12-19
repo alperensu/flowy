@@ -403,18 +403,29 @@ pub fn build(
         entries,
     };
     file.validate().map_err(fail)?;
-    // Boyut sınırı: dosya 1 MiB'a sığana dek sondan kes.
-    loop {
-        let size = serde_json::to_vec_pretty(&file).map_err(|_| fail(ShareError::Malformed))?;
-        if size.len() as u64 <= MAX_FILE_BYTES {
-            break;
-        }
-        if file.entries.len() <= 1 {
+    // Boyut sınırı: 1 MiB'a sığan EN ÇOK girişi tutar (ikili arama; boyut girişle artar).
+    let fits = |file: &ShareFile, n: usize| -> Result<bool, ExportError> {
+        let mut probe = file.clone();
+        probe.entries.truncate(n);
+        let bytes = serde_json::to_vec_pretty(&probe).map_err(|_| fail(ShareError::Malformed))?;
+        Ok(bytes.len() as u64 <= MAX_FILE_BYTES)
+    };
+    let total = file.entries.len();
+    if !fits(&file, total)? {
+        if !fits(&file, 1)? {
             return Err(fail(ShareError::TooLarge));
         }
-        let keep = file.entries.len() * 9 / 10;
-        over_limit += file.entries.len() - keep.max(1);
-        file.entries.truncate(keep.max(1));
+        let (mut lo, mut hi) = (1, total - 1);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if fits(&file, mid)? {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        file.entries.truncate(lo);
+        over_limit += total - lo;
     }
     Ok(ExportOutcome {
         file,
@@ -766,6 +777,15 @@ mod tests {
             .collect();
         let out = build(ShareKind::Playlist, "L", &many, &HashMap::new()).unwrap();
         assert!(out.file.entries.len() < MAX_ENTRIES);
+        // En çok giriş tutulur: bir tane daha eklense 1 MiB aşılırdı.
+        let size = |n: usize| {
+            let mut f = out.file.clone();
+            let extra = many[f.entries.len()..n].iter().filter_map(entry_from);
+            f.entries.extend(extra);
+            serde_json::to_vec_pretty(&f).unwrap().len() as u64
+        };
+        assert!(size(out.file.entries.len()) <= MAX_FILE_BYTES);
+        assert!(size(out.file.entries.len() + 1) > MAX_FILE_BYTES);
         assert_eq!(out.file.entries.len() + out.over_limit, many.len());
         // Kalan başı korur ve kendi sınırlarından geçer.
         assert_eq!(out.file.entries[0].video_id, "00000000000");

@@ -2588,27 +2588,15 @@ impl ImportCtl {
             }
             return;
         };
-        let Some(pairs) = self.flow.review.as_ref().map(Review::final_pairs) else {
+        let Some(plan) = self.flow.review.as_ref().and_then(create_plan) else {
             return;
         };
-        if pairs.is_empty() {
-            return;
-        }
-        let known = Known::from_pairs(&pairs);
-        let offer = self.flow.review.as_ref().is_some_and(Review::cap_warning);
-        let matches = import_match_rows(&pairs);
-        let mut tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
-        // Paylaşım dosyasında kapak adresi yoktu (önizleme ağa gitmesin diye); kaydederken eklenir.
-        if self
-            .flow
-            .review
-            .as_ref()
-            .is_some_and(|r| r.kind == SourceKind::ShareFile)
-        {
-            tracks
-                .iter_mut()
-                .for_each(flowy_import::share_file::add_cover);
-        }
+        let CreatePlan {
+            known,
+            offer,
+            matches,
+            tracks,
+        } = plan;
         if !self.flow.begin_create() {
             return;
         }
@@ -2810,6 +2798,38 @@ fn update_pick(m: &ModelRc<ImportRow>, item: usize, pick: &Pick) {
 
 /// İçe aktarılan şarkıların eşleşme bilgisi ("Şarkı ayrıntıları"nda gösterilir): kaynak satır,
 /// eşleşme puanı ve süre farkı.
+/// Gözden geçirmeden listeye girecekler: şarkılar, eşleşme kayıtları, "kalanları ekle" bilgisi.
+struct CreatePlan {
+    known: Known,
+    offer: bool,
+    matches: Vec<(String, String, flowy_store::ImportMatch)>,
+    tracks: Vec<Track>,
+}
+
+/// `create` ve testin ortak yolu. Paylaşım dosyasında eşleşme kaydı yoktur (ad/sanatçı bir
+/// arkadaştan gelir) ve kapak adresleri burada, kaydetme onayından sonra eklenir.
+fn create_plan(review: &Review) -> Option<CreatePlan> {
+    let pairs = review.final_pairs();
+    if pairs.is_empty() {
+        return None;
+    }
+    let known = Known::from_pairs(&pairs);
+    let offer = review.cap_warning();
+    let matches = recorded_matches(Some(review.kind), &pairs);
+    let mut tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
+    if review.kind == SourceKind::ShareFile {
+        tracks
+            .iter_mut()
+            .for_each(flowy_import::share_file::add_cover);
+    }
+    Some(CreatePlan {
+        known,
+        offer,
+        matches,
+        tracks,
+    })
+}
+
 /// Listeyi ve şarkılarını TEK işlemde yazar (hata olursa hiçbir şey kalmaz); ardından
 /// (varsa) eşleşme bilgisini ekler. Eşleşme bilgisi yalnız "Şarkı ayrıntıları" içindir,
 /// yazılamazsa atlanır.
@@ -4167,12 +4187,10 @@ mod tests {
         let mut flow = Flow::default();
         flow.show_share(file.to_import_result());
         let review = flow.review.as_ref().unwrap();
-        let pairs = review.final_pairs();
-        // Paylaşım dosyası için eşleşme satırı üretilmez (create bunu böyle seçer).
-        let rows = recorded_matches(Some(review.kind), &pairs);
-        assert!(rows.is_empty());
-        let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
-        let id = persist_import(&store, "Y", &tracks, &rows).unwrap();
+        // Gerçek oluşturma yolu: `create` aynı planı kullanır.
+        let plan = create_plan(review).unwrap();
+        assert!(plan.matches.is_empty());
+        let id = persist_import(&store, "Y", &plan.tracks, &plan.matches).unwrap();
         assert_eq!(store.playlist_tracks(id).unwrap().len(), 1);
         assert_eq!(store.import_match("ytmusic", "aaaaaaaaaaa"), Some(real));
     }
