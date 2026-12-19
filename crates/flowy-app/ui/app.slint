@@ -25,6 +25,7 @@ import { SettingsPage } from "pages/settings.slint";
 import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
 import { ConnectionsState } from "pages/settings_connections.slint";
+import { LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -43,6 +44,7 @@ export { AutoScroll, Drag, Animations }
 export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
+export { LocalFilesState, LocalRootRow }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");

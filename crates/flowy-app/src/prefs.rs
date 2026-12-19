@@ -979,6 +979,18 @@ pub const ENTRIES: &[SettingEntry] = &[
         "arkadaşa gönder paylaş dosya flowy-share liste şarkı dışa aktar",
     ),
     e(
+        "local-files",
+        13,
+        "Yerel dosyalar",
+        "yerel müzik klasör ekle tara bilgisayar mp3 flac wav ogg opus m4a dosya kütüphane",
+    ),
+    e(
+        "local-watch",
+        13,
+        "Klasörleri izle",
+        "yerel müzik klasör izle değişiklik otomatik tara yeni dosya",
+    ),
+    e(
         "track-tags",
         13,
         "Etiketler",
@@ -1288,6 +1300,7 @@ mod tests {
         for src in [
             include_str!("../ui/pages/settings.slint"),
             include_str!("../ui/pages/settings_connections.slint"),
+            include_str!("../ui/pages/local_files.slint"),
         ] {
             for part in src.split("SettingsState.shown(\"").skip(1) {
                 let (id, rest) = part.split_once('"').expect("kimlik");

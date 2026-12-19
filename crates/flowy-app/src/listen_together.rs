@@ -811,6 +811,29 @@ struct Local {
     upcoming: HashSet<String>,
 }
 
+/// Ev sahibi yerel bir dosya çalarken (yalnız YouTube Music şarkıları paylaşılır) bildirim
+/// gerekiyor mu? Aynı şarkı için bir kez `true` döner; paylaşım yokken ya da şarkı YouTube
+/// şarkısıysa hiç.
+fn local_notice_due(
+    notified: &mut Option<String>,
+    hosting: bool,
+    track: Option<&flowy_plugin_api::Track>,
+) -> bool {
+    match track.filter(|t| hosting && flowy_core::is_local(t)) {
+        Some(t) if notified.as_deref() != Some(t.id.as_str()) => {
+            *notified = Some(t.id.clone());
+            true
+        }
+        Some(_) => false,
+        None => {
+            if !hosting {
+                *notified = None;
+            }
+            false
+        }
+    }
+}
+
 impl Local {
     fn playback(&self) -> Option<Playback> {
         let track = self.track.as_ref()?;
@@ -1013,6 +1036,8 @@ struct Together {
     guest: Option<Guest>,
     revision: u64,
     next_host: Option<Instant>,
+    /// Ev sahibinin yerel dosyası için bildirim bir kez gösterilir (şarkı kimliği).
+    local_notified: Option<String>,
     activate: fn(),
     pending_invite: Option<(Invite, Instant)>,
     settings_loaded: bool,
@@ -1250,6 +1275,15 @@ impl Together {
         }
         let name = integration.discord_user();
         let playback = self.local.playback();
+        if local_notice_due(
+            &mut self.local_notified,
+            self.host.is_some(),
+            self.local.track.as_ref(),
+        ) {
+            toast(t(
+                "Yerel dosyalar Birlikte dinleme'de paylaşılmaz; bu şarkı katılanlara gönderilmiyor",
+            ));
+        }
         if self.host.is_none() {
             if name.is_none() || playback.is_none() {
                 return;
@@ -1699,6 +1733,7 @@ pub fn install(ui: &AppWindow, activate: fn()) {
                 guest: None,
                 revision: 0,
                 next_host: None,
+                local_notified: None,
                 activate,
                 pending_invite: None,
                 settings_loaded: false,
@@ -1772,6 +1807,41 @@ pub(crate) fn core_event(event: &CoreEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_files_are_never_published_and_the_host_is_told_once() {
+        let local = flowy_plugin_api::Track {
+            provider: flowy_core::LOCAL_PROVIDER.into(),
+            id: "0b0c9c3e-6f64-4f2c-9d62-2d1d2f9c7a11".into(),
+            title: "Yerel".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let mut l = Local {
+            track: Some(local.clone()),
+            state: Some(PlaybackState::Playing),
+            ..Default::default()
+        };
+        assert!(l.playback().is_none(), "yerel dosya konuklara gönderilmez");
+        l.track.as_mut().unwrap().provider = "ytmusic".into();
+        l.track.as_mut().unwrap().id = "dQw4w9WgXcQ".into();
+        assert!(l.playback().is_some());
+        let mut seen = None;
+        assert!(local_notice_due(&mut seen, true, Some(&local)));
+        assert!(!local_notice_due(&mut seen, true, Some(&local)), "bir kez");
+        assert!(
+            !local_notice_due(&mut seen, false, Some(&local)),
+            "paylaşım yok"
+        );
+        assert!(
+            local_notice_due(&mut seen, true, Some(&local)),
+            "oturum yenilenince"
+        );
+    }
 
     #[test]
     fn invitesecret_starts_at_projected_position_and_rejects_the_old_format() {

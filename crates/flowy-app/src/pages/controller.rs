@@ -9,6 +9,7 @@ mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
 mod list_tools_ctl;
+mod local_ctl;
 mod menu_ctl;
 mod panel_ctl;
 mod personal_ctl;
@@ -66,7 +67,7 @@ pub struct VisualMenuEntry {
 use crate::i18n::{t, tf, tn};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -404,6 +405,12 @@ pub struct PagesCtl {
     /// Açık detay sayfasının adı ve kapağı: "çalınan kaynak" kaydı (kenar çubuğu) için.
     detail_meta: Option<PinMeta>,
     local_view: Option<LocalPlaylistView>,
+    /// Açık "Yerel müzik" sayfasının satırları ve sıralaması (`local_ctl.rs`).
+    local_lib: Option<local_ctl::LocalLibView>,
+    /// Bulunamayan yerel dosyaların kimlikleri (satırlar soluk gösterilir, çalınmaz).
+    local_missing: HashSet<String>,
+    /// Yerel arama sayacı: geç gelen eski sonuç yenisinin yerine yazılmaz.
+    local_search_gen: u64,
     /// "Kaldığın yerden devam et" çipinin şarkısı (`list_tools_ctl.rs`).
     resume_track: Option<Track>,
     playlist_selection: Selection,
@@ -841,15 +848,20 @@ impl PagesCtl {
     ) {
         ui.global::<SettingsState>().set_counter(counter_enabled);
         counter::set_allowed(counter_enabled);
+        let images_dir_parent = images_dir.parent().map(Path::to_path_buf);
         let ctl = Self::new(ui.as_weak(), store_tx.clone(), images_dir, art_cache_bytes);
         PAGES.with(|p| *p.borrow_mut() = Some(Rc::new(RefCell::new(ctl))));
         wire(ui);
         super::import::install(ui);
+        if let Some(data) = images_dir_parent {
+            super::local_music::install(ui, &store_tx, &data);
+        }
         crate::connections::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
         statistics::install(ui);
         with_pages(|p| {
             p.load_liked();
+            p.refresh_local_missing();
             p.load_personal();
             p.load_downloads();
             p.load_settings();
@@ -931,6 +943,9 @@ impl PagesCtl {
             detail_pin: None,
             detail_meta: None,
             local_view: None,
+            local_lib: None,
+            local_missing: HashSet::new(),
+            local_search_gen: 0,
             resume_track: None,
             playlist_selection: Selection::default(),
             detail_waiting: false,
@@ -1334,6 +1349,7 @@ impl PagesCtl {
         s.set_artists(vec_model(tabs.artists));
         s.set_albums(vec_model(tabs.albums));
         s.set_playlists(vec_model(tabs.playlists));
+        self.adopt_local_results();
         if focus_first {
             // Bağlantıdaki şarkı ilk satırda; satıra odaklan (çalmak için Enter/tıklama).
             ui.global::<crate::Pages>()
@@ -2458,6 +2474,9 @@ impl PagesCtl {
         s.set_status(1);
         s.set_more_status(0);
         s.set_result_query(q.as_str().into());
+        // Yerel sonuçlar YouTube'u beklemez (çevrimdışıyken de gelir).
+        self.clear_local_search();
+        self.search_local(&q);
         let Some(meta) = self.meta.clone() else {
             s.set_status(4);
             return;
@@ -2516,6 +2535,7 @@ impl PagesCtl {
                 } else {
                     s.set_status(4);
                 }
+                self.adopt_local_results();
             }
         }
     }
@@ -2809,6 +2829,7 @@ impl PagesCtl {
             } else {
                 Vec::new()
             };
+            let local_count = st.local_available_count().unwrap_or(0) as usize;
             let folder_name = folder.and_then(|f| super::library::folder_title(&folders, f));
             let folder_parent = folder
                 .and_then(|f| folders.iter().find(|x| x.id == f))
@@ -2830,6 +2851,7 @@ impl PagesCtl {
                     folder,
                     smart: &smart,
                     covers: &covers,
+                    local_count: Some(local_count),
                 });
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());
@@ -2961,6 +2983,9 @@ impl PagesCtl {
             Page::Album => "album",
             Page::Artist => "artist",
             _ if id == super::LIKED_ROUTE => "liked",
+            _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::LocalLibrary)) => {
+                "locallib"
+            }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => "smart",
             _ => "playlist",
         };
@@ -3059,6 +3084,10 @@ impl PagesCtl {
                             (_, Err(e)) => p.detail_failed(seq, &format!("{e:#}")),
                         });
                     });
+                    return;
+                }
+                Some(PlaylistRoute::LocalLibrary) => {
+                    self.load_local_library(seq);
                     return;
                 }
                 Some(PlaylistRoute::Remote(_)) => {}
@@ -3239,6 +3268,7 @@ impl PagesCtl {
             .map(|(i, t)| track_row(t, i + 1, self.liked.contains(&track_key(t))))
             .collect();
         self.decorate_rows(&mut rows);
+        self.mark_unavailable(&mut rows, &vm.tracks);
         // Yerel liste için `show_local_playlist` eklenme zamanlarından kendisi doldurur.
         self.detail_recency = match (page, &route) {
             (Page::Playlist, Some(PlaylistRoute::Liked)) => {
@@ -3309,7 +3339,11 @@ impl PagesCtl {
             self.refresh_taste_badge(*n);
         }
         d.set_selectable(
-            page == Page::Playlist && !matches!(&route, Some(PlaylistRoute::Smart(_))),
+            page == Page::Playlist
+                && !matches!(
+                    &route,
+                    Some(PlaylistRoute::Smart(_) | PlaylistRoute::LocalLibrary)
+                ),
         );
         d.set_can_radio(page == Page::Artist && !vm.tracks.is_empty());
         let artist_title = vm.title.clone();
@@ -3573,6 +3607,16 @@ impl PagesCtl {
 
     /// Satırdaki oynat düğmesi: çalan şarkının satırıysa duraklatır/sürdürür.
     fn play_row(&mut self, list: &str, index: usize) {
+        // Bulunamayan yerel dosya: sessizce başarısız olmak yerine nedenini söyler.
+        if self
+            .lists
+            .get(list)
+            .and_then(|t| t.get(index))
+            .is_some_and(|t| self.is_unavailable(t))
+        {
+            self.explain_unavailable();
+            return;
+        }
         let row_key = self
             .lists
             .get(list)
@@ -3587,11 +3631,25 @@ impl PagesCtl {
     }
 
     fn play_list(&mut self, list: &str, index: usize, shuffle: Option<bool>) {
-        let Some(tracks) = self.lists.get(list).cloned() else {
+        let Some(mut tracks) = self.lists.get(list).cloned() else {
             return;
         };
         if tracks.is_empty() || index >= tracks.len() {
             return;
+        }
+        // Bulunamayan yerel dosyalar kuyruğa girmez; başlangıç satırı sonraki çalınabilire kayar.
+        let mut index = index;
+        if tracks.iter().any(|t| self.is_unavailable(t)) {
+            let kept_before = tracks[..index]
+                .iter()
+                .filter(|t| !self.is_unavailable(t))
+                .count();
+            tracks.retain(|t| !self.is_unavailable(t));
+            if tracks.is_empty() {
+                self.explain_unavailable();
+                return;
+            }
+            index = kept_before.min(tracks.len() - 1);
         }
         let source = match list {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
@@ -3759,6 +3817,14 @@ impl PagesCtl {
     }
 
     fn change_playlist_sort(&mut self, index: i32, descending: bool) {
+        if matches!(
+            PlaylistRoute::parse(&self.route.1),
+            Some(PlaylistRoute::LocalLibrary)
+        ) && self.route.0 == Page::Playlist
+        {
+            self.change_local_library_sort(index, descending);
+            return;
+        }
         let (Some(id), Some(field)) = (self.local_playlist_id(), SortField::from_index(index))
         else {
             return;
@@ -5068,6 +5134,12 @@ impl PagesCtl {
         let track = self.now_track.clone();
         let saver = self.chords_battery_saver();
         match (track, self.chords_enabled()) {
+            // Yerel dosyalar için akor çözümlemesi yoktur (çözücü yalnız önbellekteki
+            // YouTube sesini okur); panel nedenini söyler, çekirdeğe istek gitmez.
+            (Some(t), true) if flowy_core::is_local(&t) => {
+                self.send_quiet(AppCommand::AnalyzeChords(None));
+                self.chords.phase = Phase::LocalTrack;
+            }
             // Oyun modunda akor çözümlemesi yapılmaz; oyundan çıkınca `game_quiet` yeniden ister.
             (Some(_), true) if crate::game::ui_quiet() => {
                 self.send_quiet(AppCommand::AnalyzeChords(None));
@@ -5429,6 +5501,7 @@ impl PagesCtl {
 
     fn load_settings(&self) {
         self.refresh_cache_size();
+        super::local_music::reload_prefs();
         self.store(move |st| {
             let crossfade: u32 = st.get(CROSSFADE_KEY).unwrap_or(0);
             let normalize: bool = st.get(NORMALIZE_KEY).unwrap_or(false);

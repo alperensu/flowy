@@ -7,7 +7,11 @@ import { ImportDialog } from "pages/import.slint";
 import { ContextMenu, FeedbackDialog } from "components/overlays.slint";
 import { EmptyState } from "components/page_parts.slint";
 import { NowPanel } from "shell/now_panel.slint";
-export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem } from "state.slint";
+import { PlaylistPage } from "pages/playlist.slint";
+import { SearchPage } from "pages/search.slint";
+import { LocalFilesSection, LocalFilesState, LocalRootRow } from "pages/local_files.slint";
+export { AppState, Page, DetailState, Pages, MenuState, FeedbackState, TrackRow, SidebarItem, StatChip, ArtistLink, NowPlayingView, MenuEntry, NowState, QueueItem, RelatedItem, SearchState, SettingsState } from "state.slint";
+export { LocalFilesState, LocalRootRow }
 export { ImportCandidate, ImportRow, ImportState } from "pages/import.slint";
 export { Settings }
 
@@ -62,4 +66,16 @@ export component VisualHarness inherits Window {
         width: root.width;
         height: root.height;
     }
+    // 9 Yerel müzik sayfası (boş ya da dolu), 10 Ayarlar > Yerel dosyalar, 11 Arama (yerel sonuçlar).
+    if root.scene == 9: PlaylistPage { }
+    if root.scene == 10: HorizontalLayout {
+        padding: 32px;
+        alignment: start;
+        VerticalLayout {
+            width: min(root.width - 64px, 728px);
+            alignment: start;
+            LocalFilesSection { }
+        }
+    }
+    if root.scene == 11: SearchPage { }
 }

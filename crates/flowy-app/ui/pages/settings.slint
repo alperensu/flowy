@@ -10,6 +10,7 @@ import { AccountState, AccountLibraryState, AccountButton } from "account_librar
 import { Toggle, Row } from "settings_parts.slint";
 import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
+import { LocalFilesSection } from "local_files.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
@@ -2311,6 +2312,8 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-share-file-export(v); }
                         }
                     }
+                    // Yerel dosyalar (13): bölüm local_files.slint içinde
+                    LocalFilesSection { }
                     if SettingsState.shown("personal-clear", 13): Row {
                         sid: "personal-clear";
                         eyebrow: root.eyebrow(13);

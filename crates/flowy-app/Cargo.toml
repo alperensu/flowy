@@ -23,6 +23,7 @@ tungstenite.workspace = true
 flowy-audio = { path = "../flowy-audio" }
 flowy-chords = { path = "../flowy-chords" }
 flowy-core = { path = "../flowy-core" }
+flowy-local = { path = "../flowy-local" }
 flowy-import = { path = "../flowy-import" }
 flowy-integrations = { path = "../flowy-integrations" }
 flowy-lrclib = { path = "../flowy-lrclib" }

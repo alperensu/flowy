@@ -6,6 +6,7 @@ import { KeyFocus } from "../components/focus.slint";
 import { LikedTile } from "../components/cards.slint";
 import { SmartCoverOverlay } from "../components/smart_cover.slint";
 import { Flight } from "../components/flight.slint";
+import { LocalFilesState } from "local_files.slint";
 
 // Detay başlığı: kapak, üst etiket, başlık, alt satır, eylemler.
 export component DetailHeader inherits Rectangle {
@@ -27,7 +28,7 @@ export component DetailHeader inherits Rectangle {
     // ⋯ düğmesi: yerel listede liste menüsü, sanatçı sayfasında sanatçı menüsü.
     property <bool> has-more: DetailState.local || (DetailState.kind == "artist" && DetailState.artist-id != "");
     // Çalma listesi dışa aktarma düğmesi: yalnız çalma listesi sayfasında.
-    property <bool> has-export: AppState.page == Page.playlist;
+    property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib";
     property <length> w-exp: root.has-export ? 36px : 0px;
     property <length> w-more: root.has-more ? 36px : 0px;
     property <int> shown: 2 + (DetailState.dl-visible ? 1 : 0) + (DetailState.can-radio ? 1 : 0) + (DetailState.can-pin ? 1 : 0) + (root.has-export ? 1 : 0) + (root.has-more ? 1 : 0);
@@ -106,7 +107,7 @@ export component DetailHeader inherits Rectangle {
                 icon-ratio: 0.34;
             }
             if !DetailState.has-art && DetailState.kind != "liked": Image {
-                source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : @image-url("../icons/list-music.svg");
+                source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/list-music.svg");
                 width: 40%;
                 height: 40%;
                 colorize: Theme.text-3;
@@ -208,7 +209,10 @@ export component DetailHeader inherits Rectangle {
             }
             Rectangle { height: Theme.sp-12; }
             Rectangle {
-                height: root.actions-h;
+                // Boş "Yerel müzik" sayfasında çalacak şey yok: Çal ve Karıştır hiç çizilmez.
+                property <bool> none: DetailState.kind == "locallib" && DetailState.tracks.length == 0;
+                height: self.none ? 0px : root.actions-h;
+                visible: !self.none;
                 play := ActionButton {
                     // Sayfanın kaynağı çalıyorsa düğme duraklat/devam eder (baştan başlatmaz).
                     property <bool> pausable: DetailState.source-active && AppState.now.playing;
@@ -423,10 +427,97 @@ component LocalPlaylistActions inherits Rectangle {
     }
 }
 
+// Yerel müzik sayfası: sıralama çipleri, klasör ekleme ve yeniden tarama.
+component LocalLibActions inherits Rectangle {
+    property <length> gap: Theme.sp-8;
+    property <length> avail: root.width;
+    property <length> row-h: 32px;
+    pure function fit(w: length) -> length {
+        return root.avail > 0px ? min(w, root.avail) : w;
+    }
+    property <FlowPos> p0: Flow.place(0px, 0, root.fit(lbl.preferred-width), root.avail, root.gap);
+    property <FlowPos> p1: Flow.place(root.p0.end, root.p0.row, c1.width, root.avail, root.gap);
+    property <FlowPos> p2: Flow.place(root.p1.end, root.p1.row, c2.width, root.avail, root.gap);
+    property <FlowPos> p3: Flow.place(root.p2.end, root.p2.row, c3.width, root.avail, root.gap);
+    property <FlowPos> p4: Flow.place(root.p3.end, root.p3.row, c4.width, root.avail, root.gap);
+    property <FlowPos> p5: Flow.place(root.p4.end, root.p4.row, dir.width, root.avail, root.gap);
+    property <FlowPos> p6: Flow.place(root.p5.end, root.p5.row, add.width, root.avail, root.gap);
+    property <FlowPos> p7: Flow.place(root.p6.end, root.p6.row, scan.width, root.avail, root.gap);
+    height: (root.p7.row + 1) * root.row-h + root.p7.row * root.gap + Theme.sp-8;
+
+    lbl := Text {
+        x: root.p0.x;
+        y: root.p0.row * (root.row-h + root.gap);
+        width: root.fit(self.preferred-width);
+        overflow: elide;
+        height: root.row-h;
+        text: @tr("Sırala");
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+    c1 := Chip {
+        x: root.p1.x;
+        y: root.p1.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Son eklenen");
+        selected: DetailState.sort-field == 0;
+        clicked => { DetailState.change-sort(0, DetailState.sort-descending); }
+    }
+    c2 := Chip {
+        x: root.p2.x;
+        y: root.p2.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Ad");
+        selected: DetailState.sort-field == 1;
+        clicked => { DetailState.change-sort(1, DetailState.sort-descending); }
+    }
+    c3 := Chip {
+        x: root.p3.x;
+        y: root.p3.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Sanatçı");
+        selected: DetailState.sort-field == 2;
+        clicked => { DetailState.change-sort(2, DetailState.sort-descending); }
+    }
+    c4 := Chip {
+        x: root.p4.x;
+        y: root.p4.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Albüm");
+        selected: DetailState.sort-field == 3;
+        clicked => { DetailState.change-sort(3, DetailState.sort-descending); }
+    }
+    dir := Chip {
+        x: root.p5.x;
+        y: root.p5.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: DetailState.sort-descending ? @tr("↓ Azalan") : @tr("↑ Artan");
+        clicked => { DetailState.change-sort(DetailState.sort-field, !DetailState.sort-descending); }
+    }
+    add := Chip {
+        x: root.p6.x;
+        y: root.p6.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Klasör ekle");
+        clicked => { LocalFilesState.add-folder(); }
+    }
+    scan := Chip {
+        x: root.p7.x;
+        y: root.p7.row * (root.row-h + root.gap);
+        width: root.fit(self.natural);
+        text: @tr("Yeniden tara");
+        clicked => { LocalFilesState.rescan-all(); }
+    }
+}
+
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
     in property <string> empty-title: @tr("Bu listede şarkı yok");
     in property <string> empty-body;
+    // Boş durumdaki düğme (boşsa düğme yok) ve tıklanınca olan.
+    in property <string> empty-action;
+    callback empty-act;
     property <bool> narrow: root.width < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
 
@@ -453,9 +544,11 @@ export component TrackListPage inherits Rectangle {
         if DetailState.local: LocalPlaylistActions {}
         EmptyState {
             vertical-stretch: 1;
-            icon: @image-url("../icons/music.svg");
+            icon: DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/music.svg");
             title: root.empty-title;
             body: root.empty-body;
+            action: root.empty-action;
+            act => { root.empty-act(); }
         }
     }
 
@@ -475,6 +568,7 @@ export component TrackListPage inherits Rectangle {
                 compact: root.compact;
             }
             if i == 0 && DetailState.local: LocalPlaylistActions {}
+            if i == 0 && DetailState.kind == "locallib": LocalLibActions {}
             if i == 0: TableHeader {
                 show-plays: !root.narrow && DetailState.has-plays;
                 show-album: !root.narrow && DetailState.kind != "album" && DetailState.has-album;

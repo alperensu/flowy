@@ -25,7 +25,7 @@ pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};
 pub use crossfeed::CrossfeedLevel;
 pub use engine::{
     AudioEngine, AudioHandle, DEVICE_ERROR_PREFIX, EngineConfig, PlaybackState, PlayerCommand,
-    PlayerEvent,
+    PlayerEvent, is_policy_refusal,
 };
 pub use eq::{
     BAND_GAIN_MAX_DB, BAND_GAIN_MIN_DB, CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, EQ_BANDS,

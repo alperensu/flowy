@@ -22,6 +22,9 @@ pub enum Phase {
     BatterySaver,
     /// Oyun modu kısıtları uygulanıyor: çözümleme oyundan çıkınca sürer.
     GameMode,
+    /// Çalan şarkı bir yerel dosya: akorlar yalnız YouTube Music şarkılarının önbellek
+    /// sesinden çıkarılır, yerel dosya için çözümleme yapılmaz.
+    LocalTrack,
 }
 
 impl Phase {
@@ -35,6 +38,7 @@ impl Phase {
             Phase::Failed => 4,
             Phase::BatterySaver => 5,
             Phase::GameMode => 6,
+            Phase::LocalTrack => 7,
         }
     }
 }
@@ -95,7 +99,7 @@ impl ChordsPanel {
         if key != self.track_key
             || matches!(
                 self.phase,
-                Phase::Idle | Phase::BatterySaver | Phase::GameMode
+                Phase::Idle | Phase::BatterySaver | Phase::GameMode | Phase::LocalTrack
             )
         {
             return false;
@@ -307,6 +311,10 @@ mod tests {
         p.phase = Phase::GameMode;
         assert!(!p.apply_core("a", &ChordsState::Progress(0.5)));
         assert_eq!(p.phase, Phase::GameMode);
+        p.phase = Phase::LocalTrack;
+        assert!(!p.apply_core("a", &ChordsState::Progress(0.5)));
+        assert_eq!(p.phase, Phase::LocalTrack);
+        assert_eq!(p.phase.code(), 7);
     }
 
     #[test]

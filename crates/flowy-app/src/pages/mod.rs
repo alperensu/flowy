@@ -11,6 +11,7 @@ pub mod home;
 pub mod home_filter;
 pub mod import;
 pub mod library;
+pub mod local_music;
 mod lyrics;
 pub mod now_panel;
 pub mod personal;
@@ -334,6 +335,7 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         dl: downloads::DL_NONE,
         dl_progress: 0.0,
         dimmed: false,
+        unavailable: false,
         // Kişisel puan ve not satır kurulunca `decorate_rows` ile yazılır.
         rating: 0,
         note: SharedString::new(),
@@ -438,6 +440,7 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
         "playlist" => Page::Playlist,
         "local" => return Some((Page::Playlist, format!("{LOCAL_PREFIX}{id}"))),
         "liked" => return Some((Page::Playlist, LIKED_ROUTE.into())),
+        "locallib" => return Some((Page::Playlist, LOCAL_LIBRARY_ROUTE.into())),
         "smart" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => {
             return Some((Page::Playlist, id.to_string()));
         }
@@ -450,6 +453,8 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
 // --- Rotalar ---
 
 pub const LIKED_ROUTE: &str = "liked";
+/// "Yerel müzik" sayfası (Kitaplık kartı): bilgisayardaki klasörlerden gelen şarkılar.
+pub const LOCAL_LIBRARY_ROUTE: &str = "yerel-muzik";
 pub const LOCAL_PREFIX: &str = "local:";
 pub const FOLDER_PREFIX: &str = "folder:";
 pub const SMART_PREFIX: &str = "smart:";
@@ -603,6 +608,8 @@ pub fn smart_entries(st: &flowy_store::Store, tile_px: u32) -> Vec<SmartEntry> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaylistRoute {
     Liked,
+    /// Yerel müzik kitaplığı (`LOCAL_LIBRARY_ROUTE`).
+    LocalLibrary,
     Smart(SmartPlaylist),
     Local(i64),
     Remote(String),
@@ -612,6 +619,9 @@ impl PlaylistRoute {
     pub fn parse(id: &str) -> Option<PlaylistRoute> {
         if id == LIKED_ROUTE {
             return Some(PlaylistRoute::Liked);
+        }
+        if id == LOCAL_LIBRARY_ROUTE {
+            return Some(PlaylistRoute::LocalLibrary);
         }
         if let Some(playlist) = SmartPlaylist::parse(id) {
             return Some(PlaylistRoute::Smart(playlist));
@@ -628,6 +638,7 @@ impl PlaylistRoute {
     pub fn source(&self) -> QueueSource {
         match self {
             PlaylistRoute::Liked => QueueSource::Liked,
+            PlaylistRoute::LocalLibrary => QueueSource::Playlist(LOCAL_LIBRARY_ROUTE.to_string()),
             PlaylistRoute::Smart(playlist) => {
                 QueueSource::Playlist(playlist.route_id().to_string())
             }
@@ -843,7 +854,7 @@ pub fn menu_entries_with_share(
         entry(
             MenuAction::GoAlbum,
             crate::i18n::t("Albüme git"),
-            t.album.is_some(),
+            t.album.as_ref().is_some_and(|a| !a.id.is_empty()),
             "disc-album",
             2,
         ),
@@ -878,6 +889,22 @@ pub fn menu_entries_with_share(
                 2,
             ),
         );
+    }
+    if flowy_core::is_local(t) {
+        // Yerel dosyanın radyosu, indirmesi, başka kaydı ve paylaşım dosyası yok: bunlar
+        // YouTube Music kimliği ister.
+        v.retain(|e| {
+            !matches!(
+                MenuAction::from_index(e.action),
+                Some(
+                    MenuAction::Radio
+                        | MenuAction::Download
+                        | MenuAction::RemoveDownload
+                        | MenuAction::OtherRecording
+                        | MenuAction::ShareFile
+                )
+            )
+        });
     }
     if in_local_playlist {
         v.push(entry(
@@ -924,7 +951,11 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::Like => MenuEffect::Command(AppCommand::ToggleLike(t.clone())),
         MenuAction::Radio => MenuEffect::Command(AppCommand::StartRadio(t.clone())),
         MenuAction::GoArtist => MenuEffect::Navigate(Page::Artist, first_artist_id(t)?.into()),
-        MenuAction::GoAlbum => MenuEffect::Navigate(Page::Album, t.album.as_ref()?.id.clone()),
+        // Yerel dosyanın albüm kimliği boştur: gidilecek sayfa yok.
+        MenuAction::GoAlbum => MenuEffect::Navigate(
+            Page::Album,
+            t.album.as_ref().filter(|a| !a.id.is_empty())?.id.clone(),
+        ),
         MenuAction::RemoveFromPlaylist => MenuEffect::RemoveFromPlaylist,
         MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
         MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),

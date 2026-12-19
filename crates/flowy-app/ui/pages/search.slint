@@ -185,8 +185,8 @@ export component SearchPage inherits Rectangle {
             spacing: Theme.sp-12;
             tabs := Rectangle {
               height: 40px;
-              property <length> sel-x: SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : t3.x;
-              property <length> sel-w: SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : t3.width;
+              property <length> sel-x: SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : SearchState.tab == 4 ? t4.x : t3.x;
+              property <length> sel-w: SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : SearchState.tab == 4 ? t4.width : t3.width;
               // Seçili sekmenin altındaki çizgi seçilen sekmeye kayar.
               Rectangle {
                 x: tabs.sel-x + 14px;
@@ -203,24 +203,33 @@ export component SearchPage inherits Rectangle {
                 spacing: Theme.sp-8;
                 alignment: start;
                 t0 := Chip {
-                    text: @tr("Şarkılar ") + SearchState.tab-counts[0];
+                    text: @tr("Şarkılar") + " " + SearchState.tab-counts[0];
                     selected: SearchState.tab == 0;
                     clicked => { SearchState.tab = 0; }
                 }
                 t1 := Chip {
-                    text: @tr("Sanatçılar ") + SearchState.tab-counts[1];
+                    text: @tr("Sanatçılar") + " " + SearchState.tab-counts[1];
                     selected: SearchState.tab == 1;
                     clicked => { SearchState.tab = 1; }
                 }
                 t2 := Chip {
-                    text: @tr("Albümler ") + SearchState.tab-counts[2];
+                    text: @tr("Albümler") + " " + SearchState.tab-counts[2];
                     selected: SearchState.tab == 2;
                     clicked => { SearchState.tab = 2; }
                 }
                 t3 := Chip {
-                    text: @tr("Listeler ") + SearchState.tab-counts[3];
+                    text: @tr("Listeler") + " " + SearchState.tab-counts[3];
                     selected: SearchState.tab == 3;
                     clicked => { SearchState.tab = 3; }
+                }
+                // Yerel kitaplıkta eşleşen şarkı varken görünür.
+                t4 := Chip {
+                    visible: SearchState.local-count > 0;
+                    min-width: SearchState.local-count > 0 ? self.natural : 0px;
+                    max-width: SearchState.local-count > 0 ? 400px : 0px;
+                    text: @tr("Yerel") + " " + SearchState.local-count;
+                    selected: SearchState.tab == 4;
+                    clicked => { SearchState.tab = 4; }
                 }
               }
             }
@@ -270,6 +279,28 @@ export component SearchPage inherits Rectangle {
                     }
                 }
             }
+            if SearchState.tab == 4 && SearchState.local-tracks.length > 0: local-list := ListView {
+                vertical-stretch: 1;
+                property <int> focus-tick: Pages.focus-tick;
+                changed focus-tick => {
+                    if Pages.focus-pending && Pages.focus-list == "search-local" {
+                        self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
+                    }
+                }
+                for t[i] in SearchState.local-tracks: VerticalLayout {
+                    if i == 0: TableHeader {
+                        show-album: !root.narrow;
+                    }
+                    if i == 0: Rectangle { height: Theme.sp-8; }
+                    TrackTableRow {
+                        track: t;
+                        list: "search-local";
+                        index: i;
+                        count: SearchState.local-tracks.length;
+                        show-album: !root.narrow;
+                    }
+                }
+            }
             if SearchState.tab == 1 && SearchState.artists.length > 0: CardGrid {
                 vertical-stretch: 1;
                 items: SearchState.artists;
@@ -282,7 +313,7 @@ export component SearchPage inherits Rectangle {
                 vertical-stretch: 1;
                 items: SearchState.playlists;
             }
-            if SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
+            if SearchState.tab != 4 && SearchState.tab-counts[SearchState.tab] == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../icons/search-x.svg");
                 title: @tr("Bu sekmede sonuç yok");

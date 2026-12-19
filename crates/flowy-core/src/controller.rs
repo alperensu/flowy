@@ -12,8 +12,8 @@ use crossbeam_channel::{Receiver, Sender};
 use flowy_audio::cache::{CacheKey, format_of};
 use flowy_audio::decoder::IO_ERROR_PREFIX;
 use flowy_audio::{
-    AudioHandle, DEVICE_ERROR_PREFIX, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand,
-    PlayerEvent, UrlRewriter,
+    AudioHandle, EQ_BANDS, EqParams, EqSettings, PlaybackState, PlayerCommand, PlayerEvent,
+    UrlRewriter,
 };
 use flowy_plugin_api::{
     AudioCodec, AudioProvider, AudioStream, ErrorKind, Lyrics, LyricsProvider, MetadataProvider,
@@ -300,6 +300,10 @@ pub struct Controller {
     /// The preload the engine reported as having taken over at the end that is being reported
     /// (`TakeOver`, right before its `TrackEnded`): the successor, whatever the slot holds now.
     heard_successor: Option<u64>,
+    /// A seek the engine could not apply because the mixer had already moved on to the
+    /// successor: `(seek ms, key of the track it was aimed at)`. Re-applied after the take-over
+    /// if the track the user sought in is still what is shown.
+    deferred_seek: Option<(u64, String)>,
     skips: u32,
     /// Expiry re-resolves used for the current track.
     expiries: usize,
@@ -309,6 +313,8 @@ pub struct Controller {
     preload_epoch: u64,
     /// Last preload id sent to the engine (never reused).
     preload_seq: u64,
+    /// Next generation id of a `Load` (counts down; see `dispatch_load`).
+    load_seq: u64,
     /// Bumped when the user starts something new (guards late radio results).
     radio_epoch: u64,
     auto_radio: bool,
@@ -357,11 +363,12 @@ pub struct Controller {
     restored_awaiting_play: bool,
     /// Why the current track cannot play (shown once when it is skipped).
     unplayable_reason: Option<String>,
-    /// Loads sent to the engine whose `LoadStarted` has not come back yet. The engine answers
-    /// every Load once, in order: only after the LAST one is acknowledged do its events (errors,
-    /// positions, ends) belong to the current track, so a late answer of an earlier load can
-    /// never be applied to a newer track.
-    loads_unacked: u32,
+    /// Generation id of the engine stream that belongs to the current track: the id of the
+    /// last `Load` sent for it, or of the preload that took over into it. 0 while the current
+    /// track has no stream in the engine yet (still resolving). Every stream-specific engine
+    /// event carries an id; one that is not this id (a late answer of an earlier load, a
+    /// failure of a successor that is not heard yet) is never applied to the current track.
+    cur_load: u64,
     /// Local entries (track keys) that failed to open in this play context: auto-advance and
     /// preloads never pick them again until the user starts something new.
     failed_local: HashSet<String>,
@@ -723,11 +730,13 @@ impl Controller {
             preload_slot: None,
             incoming: None,
             heard_successor: None,
+            deferred_seek: None,
             skips: 0,
             expiries: 0,
             played_since_expiry: 0,
             preload_epoch: 0,
             preload_seq: 0,
+            load_seq: u64::MAX,
             radio_epoch: 0,
             auto_radio,
             shared_playback: false,
@@ -753,7 +762,7 @@ impl Controller {
             pending_play: false,
             restored_awaiting_play: false,
             unplayable_reason: None,
-            loads_unacked: 0,
+            cur_load: 0,
             failed_local: HashSet::new(),
             preload_mode: PreloadMode::default(),
             last_active: PlaybackState::Playing,
@@ -1118,6 +1127,9 @@ impl Controller {
         self.preview = None;
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
+        // A new play context starts with a clean slate: a file that was missing before may be
+        // back, and the new list must not inherit the old list's failures.
+        self.failed_local.clear();
         self.set_context_shuffled(tracks, start, source, recency);
         self.skips = 0;
         self.enter_current(true);
@@ -1373,6 +1385,7 @@ impl Controller {
                 self.restored_awaiting_play = false;
                 self.finish_listen(EndedReason::Skipped);
                 self.radio_epoch += 1;
+                self.failed_local.clear();
                 self.queue.set_context(vec![t], 0, QueueSource::Single);
                 self.smart_context_changed();
                 self.skips = 0;
@@ -1795,7 +1808,7 @@ impl Controller {
                     } else {
                         self.track_gen += 1;
                         self.load_gen += 1;
-                        self.engine_ready = false;
+                        self.stream_pending();
                         self.pending_play = false;
                         self.paused_resolve = false;
                         self.state = PlaybackState::Stopped;
@@ -1803,7 +1816,7 @@ impl Controller {
                     }
                 } else if audible {
                     self.sink.send(PlayerCommand::Stop);
-                    self.engine_ready = false;
+                    self.stream_pending();
                     self.load_gen += 1;
                     self.reset_preload();
                     if let Some(track) = self.queue.current().cloned() {
@@ -1852,6 +1865,7 @@ impl Controller {
             self.sink.send(PlayerCommand::SeekTracked {
                 ms,
                 id: self.seek_id,
+                load: self.cur_load,
             });
         }
     }
@@ -1878,7 +1892,7 @@ impl Controller {
             self.load_gen += 1;
             self.preload_epoch += 1;
             self.reset_preload();
-            self.engine_ready = false;
+            self.stream_pending();
             self.position_ms = 0;
             self.pending_seek = None;
             self.state = PlaybackState::Stopped;
@@ -1894,7 +1908,7 @@ impl Controller {
         }
         // A paused load at the saved position follows; until the engine confirms it, its
         // events still belong to the preview.
-        self.engine_ready = false;
+        self.stream_pending();
         self.position_ms = snap.position_ms;
         self.last_pos = snap.position_ms;
         self.last_active = PlaybackState::Paused;
@@ -1929,6 +1943,7 @@ impl Controller {
         // switch the saved shuffle mode back on without ordering them again.
         let shuffle = self.queue.shuffle();
         self.queue.set_shuffle_flag(false);
+        self.failed_local.clear();
         self.queue.set_context(tracks, start, source);
         self.queue.set_shuffle_flag(shuffle);
         self.smart_context_changed();
@@ -1947,7 +1962,7 @@ impl Controller {
             self.skipper.note_manual_seek(position_ms);
         }
         // Like `end_preview`: a paused load at the saved position follows.
-        self.engine_ready = false;
+        self.stream_pending();
         self.position_ms = position_ms;
         self.last_pos = position_ms;
         self.last_active = PlaybackState::Paused;
@@ -2942,6 +2957,46 @@ impl Controller {
         }
     }
 
+    /// The engine holds no stream of the current track (yet): its events are ignored until a
+    /// `Load` of this track is acknowledged.
+    fn stream_pending(&mut self) {
+        self.engine_ready = false;
+        self.cur_load = 0;
+    }
+
+    /// Whether an engine event tagged `id` is about the current track's stream. Nothing is
+    /// current while the stream is still pending (`cur_load` 0), and an id of 0 matches nothing.
+    fn is_current_stream(&self, id: u64) -> bool {
+        id != 0 && id == self.cur_load
+    }
+
+    /// A failure of stream `id`, which is not the current track's: a preload that already took
+    /// over in the mixer (gapless or crossfade) but is not heard yet. It is that track's
+    /// failure, never the heard one's. Anything else is a late echo and changes nothing.
+    fn on_successor_failure(&mut self, id: u64) {
+        let Some(track) = self.preload_track(id).cloned() else {
+            return;
+        };
+        self.forget_preload(id);
+        self.preloads.retain(|p| p.0 != id);
+        self.preload_targets[0] = None;
+        // Its resolved URL may be the dead one: the transition resolves it afresh.
+        let key = track_key(&track);
+        for slot in self.resolved_ahead.iter_mut() {
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = None;
+            }
+        }
+        self.memo.remove(&key);
+        if is_local(&track) {
+            self.failed_local.insert(key);
+        }
+        // The engine stopped on the failure; the heard track's tail is still queued.
+        if self.last_active == PlaybackState::Playing {
+            self.sink.send(PlayerCommand::Play);
+        }
+    }
+
     /// The queue's current track just became the playing one: reset per-track state, announce
     /// it, fetch lyrics, and (if `load`) resolve and load its stream.
     fn enter_current(&mut self, load: bool) {
@@ -3038,6 +3093,9 @@ impl Controller {
         let preload_disk = self.preload_disk.take();
         self.disk_load = preload_disk.filter(|(k, _)| !load && *k == track_key(&track));
         self.engine_ready = !load;
+        // No stream of the new current track exists yet (a take-over sets its id right after).
+        self.cur_load = 0;
+        self.deferred_seek = None;
         self.expiries = 0;
         self.played_since_expiry = 0;
         self.ttfa = Some((Instant::now(), "önyüklü"));
@@ -3082,23 +3140,31 @@ impl Controller {
         // After the sleep timer stopped playback nothing starts by itself (also loads that
         // need no resolve: disk cache, memoized or resolved-ahead streams).
         let autoplay = autoplay && !self.restored_awaiting_play && !self.sleep_stopped;
-        self.loads_unacked += 1;
-        self.engine_ready = false;
+        // A fresh generation id, never reused: until the engine acknowledges exactly this id,
+        // nothing it says belongs to the track being loaded. Load ids count down from the top
+        // of the range and preload ids up from 1, so the two never meet (a preload that took
+        // over becomes the current stream under its own id).
+        let load = self.load_seq;
+        self.load_seq -= 1;
+        self.stream_pending();
+        self.cur_load = load;
         match key {
             Some(key) => self.sink.send(PlayerCommand::LoadCached {
                 stream,
                 key,
                 start_ms,
                 autoplay,
+                id: load,
             }),
             None => self.sink.send(PlayerCommand::Load {
                 stream,
                 start_ms,
                 autoplay,
+                id: load,
             }),
         }
         if let Some((id, ms)) = self.pending_seek {
-            self.sink.send(PlayerCommand::SeekTracked { ms, id });
+            self.sink.send(PlayerCommand::SeekTracked { ms, id, load });
         }
     }
 
@@ -3348,11 +3414,14 @@ impl Controller {
             return false;
         };
         let mut probe = self.queue.clone();
-        let limit = probe.upcoming().len() + 1;
+        let limit = probe.manual_len() + probe.cycle_len();
         let mut found = false;
         for _ in 0..limit {
             match probe.skip() {
-                Some(t) if is_local(&t) || media.lookup(&t).is_some() => {
+                Some(t)
+                    if (is_local(&t) && !self.failed_local.contains(&track_key(&t)))
+                        || (!is_local(&t) && media.lookup(&t).is_some()) =>
+                {
                     found = true;
                     break;
                 }
@@ -3444,7 +3513,7 @@ impl Controller {
             let autoplay = self.state == PlaybackState::Playing;
             self.load_gen += 1;
             self.clear_preload();
-            self.engine_ready = false;
+            self.stream_pending();
             self.reset_preload();
             self.near_end_seen = false;
             self.last_pos = at_ms;
@@ -3770,7 +3839,7 @@ impl Controller {
             // One summary at the cap (the run's earlier skips stayed silent).
             self.toast("Çalınabilir şarkı bulunamadı");
             self.sink.send(PlayerCommand::Stop);
-            self.engine_ready = false;
+            self.stream_pending();
             self.state = PlaybackState::Stopped;
             self.emit_now_playing();
             return;
@@ -3797,10 +3866,14 @@ impl Controller {
     /// Repeat All queue must not come back to the same missing file). `None` at the end of the
     /// queue or when only failed entries are left.
     fn skip_past_failed(&mut self) -> Option<Track> {
-        let limit = self.queue.upcoming().len() + 2;
+        // Every entry of the queue exactly once, on a copy: with nothing playable the real
+        // queue (and its history) is left untouched.
+        let limit = self.queue.manual_len() + self.queue.cycle_len();
+        let mut probe = self.queue.clone();
         for _ in 0..limit {
-            let t = self.queue.skip()?;
+            let t = probe.skip()?;
             if !self.failed_local.contains(&track_key(&t)) {
+                self.queue = probe;
                 return Some(t);
             }
         }
@@ -3810,6 +3883,22 @@ impl Controller {
     // ---- engine events --------------------------------------------------------------------
 
     fn on_player(&mut self, ev: PlayerEvent) {
+        // Stream-tagged events are matched against generation ids before anything else.
+        match &ev {
+            PlayerEvent::LoadStarted { id } => {
+                if self.is_current_stream(*id) {
+                    self.engine_ready = true;
+                }
+                return;
+            }
+            PlayerEvent::StreamExpired { id, .. } | PlayerEvent::Error { id, .. }
+                if !self.is_current_stream(*id) =>
+            {
+                self.on_successor_failure(*id);
+                return;
+            }
+            _ => {}
+        }
         if !self.engine_ready
             && matches!(
                 ev,
@@ -3820,7 +3909,7 @@ impl Controller {
                     | PlayerEvent::TakeOver { .. }
                     | PlayerEvent::TrackEnded
                     | PlayerEvent::StreamExpired { .. }
-                    | PlayerEvent::Error(_)
+                    | PlayerEvent::Error { .. }
             )
         {
             return;
@@ -3840,11 +3929,14 @@ impl Controller {
             } => self.on_position(ms, duration_ms, seek_gen),
             PlayerEvent::PositionAfterSeek {
                 id,
+                load,
                 ms,
                 duration_ms,
                 seek_gen,
             } => {
-                if self.pending_seek.is_some_and(|(pending, _)| pending == id) {
+                if load == self.cur_load
+                    && self.pending_seek.is_some_and(|(pending, _)| pending == id)
+                {
                     self.pending_seek = None;
                 }
                 self.on_position(ms, duration_ms, seek_gen);
@@ -3853,16 +3945,43 @@ impl Controller {
                 self.near_end_seen = true;
                 self.request_preload();
             }
-            PlayerEvent::TakeOver { id } => self.heard_successor = Some(id),
+            // Only a preload this core still holds counts; any other id (forgotten, replaced)
+            // is recorded as "something unknown took over", never as the engine's next slot.
+            PlayerEvent::TakeOver { id } => {
+                self.heard_successor = Some(if self.preload_track(id).is_some() {
+                    id
+                } else {
+                    0
+                })
+            }
+            PlayerEvent::Loaded { id } => {
+                // The file really opened: it is no longer a failed entry.
+                if self.is_current_stream(id)
+                    && let Some(c) = self.queue.current().filter(|t| is_local(t))
+                {
+                    self.failed_local.remove(&track_key(c));
+                }
+            }
+            PlayerEvent::SeekDeferred { id, load } => {
+                if self.is_current_stream(load)
+                    && let Some((pending, ms)) = self.pending_seek
+                    && pending == id
+                    && let Some(c) = self.queue.current()
+                {
+                    self.deferred_seek = Some((ms, track_key(c)));
+                }
+            }
+            // The device is the engine's own business (it retries); no track is at fault.
+            PlayerEvent::DeviceError { .. } => {}
             PlayerEvent::TrackEnded => self.on_track_ended(),
-            PlayerEvent::StreamExpired { at_ms } => {
+            PlayerEvent::StreamExpired { at_ms, .. } => {
                 let Some(track) = self.queue.current().cloned() else {
                     return;
                 };
                 self.memo.remove(&track_key(&track));
                 self.load_gen += 1;
                 self.clear_preload();
-                self.engine_ready = false;
+                self.stream_pending();
                 self.reset_preload();
                 self.near_end_seen = false;
                 self.last_pos = at_ms;
@@ -3888,13 +4007,11 @@ impl Controller {
                     });
                 });
             }
-            PlayerEvent::Error(msg) => {
+            PlayerEvent::Error { message: msg, .. } => {
                 // A complete cache file that fails to open or decode is corrupt: drop it and
                 // fetch the track again instead of skipping it on every play. A device error
                 // says nothing about the file.
-                let device = msg.starts_with(DEVICE_ERROR_PREFIX);
-                if !device
-                    && let Some((k, key)) = self.disk_load.take()
+                if let Some((k, key)) = self.disk_load.take()
                     && let Some(track) = self.queue.current().cloned()
                     && track_key(&track) == k
                     && let Some(m) = self.media.clone()
@@ -3903,15 +4020,14 @@ impl Controller {
                     let io_error = msg.starts_with(IO_ERROR_PREFIX);
                     m.playback_failed(&key.provider, &key.track_id, &key.stem(), io_error);
                     self.load_gen += 1;
-                    self.engine_ready = false;
+                    self.stream_pending();
                     let at = self.position_ms;
                     self.start_load(track, at, true);
                     return;
                 }
                 // A chosen other recording that resolved but will not play is dropped for
                 // good, so the track cannot fail the same way on every play.
-                if !device
-                    && let Some(track) = self.queue.current().cloned()
+                if let Some(track) = self.queue.current().cloned()
                     && self.store.alternative(&track.provider, &track.id).is_some()
                 {
                     let _ = self.store.clear_alternative(&track.provider, &track.id);
@@ -3919,7 +4035,7 @@ impl Controller {
                     self.memo.remove(&track_key(&track));
                     self.toast("Seçilen kayıt çalınamadı, varsayılana dönüldü");
                     self.load_gen += 1;
-                    self.engine_ready = false;
+                    self.stream_pending();
                     let at = self.position_ms;
                     self.start_load(track, at, true);
                     return;
@@ -3935,12 +4051,8 @@ impl Controller {
                     self.on_unplayable();
                 }
             }
-            PlayerEvent::LoadStarted => {
-                self.loads_unacked = self.loads_unacked.saturating_sub(1);
-                if self.loads_unacked == 0 {
-                    self.engine_ready = true;
-                }
-            }
+            // Matched against the generation ids above.
+            PlayerEvent::LoadStarted { .. } => {}
             PlayerEvent::CrossfadeStarted { id } => {
                 if self.preload_track(id).is_some() {
                     self.incoming = Some(id);
@@ -3949,9 +4061,19 @@ impl Controller {
                     }
                 }
             }
-            PlayerEvent::PreloadFailed { id, .. } => {
+            PlayerEvent::PreloadFailed { id, reason } => {
                 // The current track is fine; TrackEnded loads the next track normally. Echoes
                 // of older preloads are stale and change nothing.
+                // A local file the engine could not open (deleted since it was resolved) is
+                // failed for this pass: the transition does not open it again. The engine's own
+                // refusals (crossfade running, stop timer) say nothing about the file.
+                if let Some(track) = self.preload_track(id).cloned()
+                    && is_local(&track)
+                    && !flowy_audio::is_policy_refusal(&reason)
+                {
+                    self.failed_local.insert(track_key(&track));
+                    self.preloads.retain(|p| p.0 != id);
+                }
                 self.forget_preload(id);
                 // End-of-track timer: the engine dropped the next track, the fade may start.
                 self.end_of_track_fade(self.position_ms, self.position_ms, false);
@@ -4305,6 +4427,16 @@ impl Controller {
         }
     }
 
+    /// A seek that arrived while the take-over was pending is applied to the new current
+    /// track only when it is the track the user sought in (otherwise it is dropped).
+    fn reapply_deferred_seek(&mut self, deferred: Option<(u64, String)>) {
+        if let Some((ms, key)) = deferred
+            && self.queue.current().is_some_and(|c| track_key(c) == key)
+        {
+            self.seek_engine(ms);
+        }
+    }
+
     fn on_track_ended(&mut self) {
         self.finish_listen(EndedReason::Completed);
         // What the engine moved on to (gapless or crossfade), whatever the queue says now.
@@ -4318,6 +4450,7 @@ impl Controller {
             .and_then(|id| self.preload_track(id))
             .filter(|t| !self.is_blocked(t))
             .cloned();
+        let deferred = self.deferred_seek.take();
         if self.sleep.is_end_of_track() {
             let next = self.queue.peek_next();
             if let Some(t) = moved_on {
@@ -4325,6 +4458,8 @@ impl Controller {
                 // playing and the timer applies to its end instead.
                 self.advance_to(t);
                 self.enter_current(false);
+                self.cur_load = successor.unwrap_or(0);
+                self.reapply_deferred_seek(deferred);
                 self.drop_stale_slot(stale_slot);
                 let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
                 self.emit(CoreEvent::SleepTimerChanged(Some(left)));
@@ -4352,6 +4487,8 @@ impl Controller {
             // A preloaded track is already playing in the engine (gapless or crossfade).
             self.advance_to(t);
             self.enter_current(false);
+            self.cur_load = successor.unwrap_or(0);
+            self.reapply_deferred_seek(deferred);
             self.drop_stale_slot(stale_slot);
             return;
         }
@@ -4376,6 +4513,17 @@ impl Controller {
         // Repeat One replays the same track (it ended fine); otherwise failed local entries
         // are passed over.
         if self.queue.repeat() == RepeatMode::One {
+            // A failed local file is not reopened in a loop.
+            if let Some(c) = self.queue.current()
+                && self.failed_local.contains(&track_key(c))
+            {
+                self.toast("Yerel dosya çalınamadı; tekrar durduruldu");
+                self.sink.send(PlayerCommand::Stop);
+                self.reset_preload();
+                self.state = PlaybackState::Stopped;
+                self.emit_now_playing();
+                return;
+            }
             self.queue.next();
         } else if self.skip_past_failed().is_none() {
             self.sink.send(PlayerCommand::Stop);
@@ -4413,9 +4561,6 @@ impl Controller {
                     // A missing or unreadable file is skipped once (no retry, no re-resolve).
                     self.unplayable_reason = Some(e.message.clone());
                     self.failed_local.insert(track_key(&track));
-                }
-                if local && result.is_ok() {
-                    self.failed_local.remove(&track_key(&track));
                 }
                 // A Play pressed while this paused load was resolving starts it now. After the
                 // sleep timer stopped playback nothing starts by itself.
@@ -4457,7 +4602,7 @@ impl Controller {
                         // Do not leave the previous track playing under the new title; the new
                         // track stays selected so Play retries.
                         self.sink.send(PlayerCommand::Stop);
-                        self.engine_ready = false;
+                        self.stream_pending();
                         self.state = PlaybackState::Stopped;
                         self.emit_now_playing();
                         self.toast("Şarkı yüklenemedi, bağlantını kontrol et");

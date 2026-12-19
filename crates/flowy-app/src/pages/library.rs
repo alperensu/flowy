@@ -80,6 +80,9 @@ pub struct LibraryInput<'a> {
     pub smart: &'a [SmartEntry],
     /// Yerel liste kapakları (mozaik adresi, `pages::mosaic_art_url`); yoksa simge.
     pub covers: &'a HashMap<i64, String>,
+    /// Çalınabilir yerel şarkı sayısı; `Some` ise "Yerel müzik" kartı (en üst düzeyde, Hepsi
+    /// ve Listeler filtresinde) gösterilir. `None`: kart yok.
+    pub local_count: Option<usize>,
 }
 
 fn card(
@@ -112,6 +115,22 @@ pub fn liked_card(count: usize) -> CardItem {
         LIKED_ROUTE.into(),
         t("Beğenilen şarkılar").into(),
         tn("{n} şarkı", count),
+        false,
+        String::new(),
+    )
+}
+
+/// "Yerel müzik" kartı: bilgisayardaki klasörlerden gelen şarkıların sayfasına gider.
+pub fn local_library_card(count: usize) -> CardItem {
+    card(
+        "locallib",
+        super::LOCAL_LIBRARY_ROUTE.into(),
+        t("Yerel müzik").into(),
+        if count == 0 {
+            t("Bilgisayarındaki müzikler").into()
+        } else {
+            tn("{n} şarkı", count)
+        },
         false,
         String::new(),
     )
@@ -302,6 +321,7 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
+        v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
         let mut folders = folder_cards(inp, None);
         sort_cards(&mut folders, inp.sort);

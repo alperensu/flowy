@@ -225,6 +225,37 @@ pub fn light_cover(img: &RgbaImage, fetch_px: u32, corner_px: u32) -> RgbaImage 
     square
 }
 
+/// Yerel kitaplığın kapak önbelleği klasörü (`local-cover:<anahtar>` adresleri burada çözülür).
+/// Kitaplık kurulana kadar boştur.
+static LOCAL_COVER_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+pub fn set_local_cover_dir(dir: PathBuf) {
+    *LOCAL_COVER_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+}
+
+/// `local-cover:<anahtar>` adresinin görseli: uygulamanın kendi önbellek klasöründeki küçük
+/// JPEG (tarayıcı yazar); ağ hiç kullanılmaz. Diğer adreslerde `None`.
+fn local_cover(url: &str, px: u32) -> Option<anyhow::Result<Arc<RgbaImage>>> {
+    let key = url.strip_prefix(flowy_store::LOCAL_COVER_URL_PREFIX)?;
+    let dir = LOCAL_COVER_DIR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    Some((|| {
+        let dir = dir.ok_or_else(|| anyhow::anyhow!("yerel kapak klasörü yok"))?;
+        let path = flowy_local::cover_path(&dir, key)
+            .ok_or_else(|| anyhow::anyhow!("geçersiz yerel kapak anahtarı"))?;
+        let img = image::open(path)?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let img = if w.max(h) > px && px > 0 {
+            image::imageops::thumbnail(&img, px.min(w), px.min(h))
+        } else {
+            img
+        };
+        Ok(Arc::new(img))
+    })())
+}
+
 /// Kırpmadan sonra `target` karelik kenar çıksın diye önbellekten istenecek uzun kenar:
 /// 16:9'a kadar kapaklar için `target * 16/9`, en çok istek boyutu.
 pub fn cover_fetch_px(target: u32, requested: u32) -> u32 {
@@ -336,6 +367,9 @@ pub fn compose_mosaic(tiles: &[&RgbaImage], side: u32) -> RgbaImage {
 /// Kapak ya da mozaik: mozaikse parçalar önbellekten alınıp birleştirilir. Dört parçadan
 /// biri alınamazsa alınabilen ilk parça tek kapak olur; hiçbiri yoksa hata.
 fn fetch_art(cache: &ImageCache, url: &str, px: u32) -> anyhow::Result<Arc<RgbaImage>> {
+    if let Some(local) = local_cover(url, px) {
+        return local;
+    }
     let Some((tile_px, urls)) = parse_mosaic(url) else {
         return cache.get_or_fetch(url, px);
     };
@@ -620,7 +654,14 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
         }
         for job in [cover, bg].into_iter().flatten() {
             let res = match job.kind {
-                ImageKind::Cover => cache.get_or_fetch(&job.url, COVER_PX),
+                ImageKind::Cover => local_cover(&job.url, COVER_PX)
+                    .unwrap_or_else(|| cache.get_or_fetch(&job.url, COVER_PX)),
+                // Yerel kapakta bulanık zemin üretilmez (varsayılan zemin kalır).
+                ImageKind::Background(_)
+                    if job.url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX) =>
+                {
+                    Err(anyhow::anyhow!("yerel kapak için bulanık zemin yok"))
+                }
                 ImageKind::Background(px) => cache.blurred_background_at(&job.url, px),
             };
             let (buffer, accent) = match res {
@@ -640,7 +681,11 @@ fn run(cache: &ImageCache, rx: &Receiver<Job>, on_done: &dyn Fn(ImageResult)) {
                     (Some(buffer), accent)
                 }
                 Err(e) => {
-                    crate::warn(format!("görsel alınamadı: {e:#}"));
+                    if !(job.kind != ImageKind::Cover
+                        && job.url.starts_with(flowy_store::LOCAL_COVER_URL_PREFIX))
+                    {
+                        crate::warn(format!("görsel alınamadı: {e:#}"));
+                    }
                     (None, DEFAULT_ACCENT)
                 }
             };

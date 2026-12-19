@@ -58,9 +58,9 @@ pub use listening::{
     local_utc_offset_min, unix_now_ms,
 };
 pub use local_library::{
-    LOCAL_COVER_MAX_PX, LOCAL_COVER_URL_PREFIX, LOCAL_PROVIDER, LocalArtwork, LocalRoot,
-    LocalTrackIndex, LocalTrackLocation, LocalTrackRecord, ROOT_ACTIVE, local_paths_overlap,
-    normalize_search_text,
+    LOCAL_COVER_MAX_PX, LOCAL_COVER_URL_PREFIX, LOCAL_PROVIDER, LocalArtwork, LocalListRow,
+    LocalRoot, LocalTrackIndex, LocalTrackLocation, LocalTrackRecord, ROOT_ACTIVE,
+    local_paths_overlap, normalize_search_text,
 };
 pub use personal::{
     MAX_NOTE_CHARS, MAX_PERSONAL_TRACKS, MAX_RATING, MAX_TAG_CHARS, MAX_TAGS_PER_TRACK,

@@ -466,7 +466,7 @@ export component ArtCard inherits Card {
     smart-id: root.item.kind == "smart" ? root.item.id : "";
     play-hint: root.item.kind == "track";
     flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local";
-    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "locallib" ? @image-url("../icons/folder-open.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
     function ask() {
         if root.near && root.item.art-url != "" && root.item.art.width == 0 {
@@ -838,6 +838,7 @@ component TrackRowBody inherits Rectangle {
     accessible-label: root.track.title + ", " + root.track.artist
         + (root.track.dl == 2 ? @tr(", indirildi") : root.track.dl == 1 ? @tr(", indiriliyor") : root.track.dl == 3 ? @tr(", indirme duraklatıldı") : root.track.dl == 4 ? @tr(", indirme hatası") : "")
         + (root.dimmed ? @tr(", çevrimdışı — indirilmedi") : "")
+        + (root.track.unavailable ? @tr(", dosya bulunamadı") : "")
         + (SettingsState.ratings && root.track.rating > 0 ? ", " + @tr("{n} yıldız" | "{n} yıldız" % root.track.rating) : "")
         + (root.track.note != "" ? @tr(", notu var") : "");
     accessible-checkable: root.selectable;
@@ -903,7 +904,7 @@ component TrackRowBody inherits Rectangle {
     Rectangle {
     y: root.hot ? -1px : 0px;
     animate y { duration: Motion.fast; easing: Motion.ease; }
-    opacity: root.dimmed ? 0.4 : 1;
+    opacity: root.track.unavailable ? 0.6 : root.dimmed ? 0.4 : 1;
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
@@ -981,7 +982,27 @@ component TrackRowBody inherits Rectangle {
                     color: root.playing ? Theme.accent : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
+                    min-width: 0px;
+                    horizontal-stretch: 0;
                 }
+                // Dosyası bulunamayan yerel şarkı: satır soluk, başlıkta etiket; tıklayınca nedenini açıklar.
+                if root.track.unavailable: Rectangle {
+                    width: gone-text.preferred-width + 14px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 0;
+                    border-radius: 9px;
+                    background: Theme.danger.with-alpha(0.22);
+                    gone-text := Text {
+                        text: @tr("Kullanılamıyor");
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; min-width: 0px; }
                 if root.track.explicit: Rectangle {
                     width: 16px;
                     height: 16px;
