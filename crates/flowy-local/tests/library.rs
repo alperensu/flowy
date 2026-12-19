@@ -630,3 +630,89 @@ fn thousands_of_identical_files_match_quickly() {
         assert_eq!(r.missing, 0);
     }
 }
+
+/// Replaces `name` with a new file of the same bytes and the same modification time.
+fn replace_keeping_size_and_mtime(e: &Env, name: &str) {
+    let path = e.root.join(name);
+    let bytes = std::fs::read(&path).unwrap();
+    let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_modified(mtime).unwrap();
+}
+
+#[test]
+fn a_replaced_file_with_the_same_size_and_mtime_is_a_new_track() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Kopya", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "kopya");
+    assert!(old.native_file_key.is_some());
+    replace_keeping_size_and_mtime(&e, "a.mp3");
+    let r = scan(&e, &root.id);
+    assert_eq!(r.unchanged, 0, "{r:?}");
+    assert_eq!(r.added, 1, "{r:?}");
+    let now = only_row(&e, "kopya");
+    assert_ne!(now.id, old.id);
+    assert!(
+        !e.lib
+            .store()
+            .local_track(&old.id)
+            .unwrap()
+            .unwrap()
+            .available
+    );
+}
+
+#[test]
+fn an_unchanged_file_without_a_stored_file_key_gets_it_filled() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Anahtarsız", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let mut rec = only_row(&e, "anahtarsiz");
+    let key = rec.native_file_key.clone().expect("file key");
+    rec.native_file_key = None;
+    e.lib.store().local_upsert_tracks(&[rec.clone()]).unwrap();
+    assert!(only_row(&e, "anahtarsiz").native_file_key.is_none());
+    let r = scan(&e, &root.id);
+    assert_eq!((r.unchanged, r.added), (1, 0), "{r:?}");
+    let now = only_row(&e, "anahtarsiz");
+    assert_eq!(now.id, rec.id);
+    assert_eq!(now.native_file_key.as_deref(), Some(key.as_str()));
+}
+
+#[test]
+fn a_cancelled_final_commit_does_not_count_pending_additions() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Birinci", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = only_row(&e, "birinci");
+    std::fs::remove_file(e.root.join("a.mp3")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    tagged_mp3(&e.root, "a.mp3", &meta("Birinci", "B"));
+    let opts = e.lib.scan_options();
+    let cancel = opts.cancel.clone();
+    let r = e
+        .lib
+        .scan(&root.id, &opts, &mut |p: &ScanProgress| {
+            // The last progress call before the commit transaction.
+            if p.phase == flowy_local::ScanPhase::Finishing {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert!(r.cancelled && !r.complete, "{r:?}");
+    assert_eq!((r.added, r.moved, r.missing), (0, 0, 0), "{r:?}");
+    assert!(
+        e.lib
+            .store()
+            .local_track(&old.id)
+            .unwrap()
+            .unwrap()
+            .available
+    );
+}

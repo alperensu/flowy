@@ -553,7 +553,7 @@ pub(crate) fn scan_root(
         .map(Cand::of)
         .collect();
     gone.sort_by(|a, b| a.id.cmp(&b.id));
-    let live_keys: HashSet<String> = index
+    let mut live_keys: HashSet<String> = index
         .iter()
         .filter(|i| seen_paths.contains(i.rel_path.as_str()))
         .filter_map(|i| i.native_file_key.clone())
@@ -562,9 +562,32 @@ pub(crate) fn scan_root(
     let mut changed = Vec::new();
     let mut fresh = Vec::new();
     let mut reappeared = Vec::new();
+    let mut fill_keys: Vec<(String, String)> = Vec::new();
     for cand in walked.found {
         match by_rel.get(cand.rel.as_str()) {
             Some(row) if row.size_bytes == cand.size && row.mtime_ms == cand.mtime_ms => {
+                // Size and time match, but a different file may sit at the path (copied with
+                // the old time stamp): the opened handle's file id decides.
+                if opts.cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                match rh.open_file(&cand.rel) {
+                    Ok(v) => match (&row.native_file_key, v.file_key) {
+                        (Some(old), Some(new)) if *old != new => {
+                            changed.push(Job {
+                                existing: Some((*row).clone()),
+                                cand,
+                            });
+                            continue;
+                        }
+                        (None, Some(new)) => {
+                            live_keys.insert(new.clone());
+                            fill_keys.push((row.id.clone(), new));
+                        }
+                        _ => {}
+                    },
+                    Err(_) => counters.errors += 1,
+                }
                 report.unchanged += 1;
                 if !row.available {
                     reappeared.push(row.id.clone());
@@ -579,6 +602,9 @@ pub(crate) fn scan_root(
                 cand,
             }),
         }
+    }
+    if !fill_keys.is_empty() {
+        store.local_fill_file_keys(&root.id, &fill_keys)?;
     }
     counters.phase = ScanPhase::Reading;
     counters.to_parse = (changed.len() + fresh.len()) as u64;
@@ -640,6 +666,7 @@ pub(crate) fn scan_root(
     let mut pending = state.pending;
     let pairs = match_moves(&cands, &pending);
     let mut claimed: HashSet<usize> = HashSet::new();
+    let mut added_by_commit = 0u64;
     for (pi, rec) in pending.iter_mut().enumerate() {
         match pairs.get(&pi) {
             Some(ci) => {
@@ -649,7 +676,7 @@ pub(crate) fn scan_root(
             }
             None => {
                 rec.id = uuid::Uuid::new_v4().to_string();
-                report.added += 1;
+                added_by_commit += 1;
             }
         }
     }
@@ -671,6 +698,7 @@ pub(crate) fn scan_root(
     )?;
     if committed {
         report.complete = true;
+        report.added += added_by_commit;
     } else {
         report.cancelled = true;
         report.moved = 0;

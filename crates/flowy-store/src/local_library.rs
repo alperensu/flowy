@@ -500,6 +500,31 @@ impl Store {
         Ok(true)
     }
 
+    /// Stores the file system's file id for rows that have none yet (rows written before the id
+    /// was kept). Rows that already have one are never overwritten here.
+    pub fn local_fill_file_keys(
+        &self,
+        root_id: &str,
+        keys: &[(String, String)],
+    ) -> anyhow::Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE local_tracks SET native_file_key = ?3
+                 WHERE id = ?1 AND root_id = ?2 AND native_file_key IS NULL",
+            )?;
+            for (id, key) in keys {
+                stmt.execute(params![id, root_id, key])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Marks rows present again (an unchanged file seen by the scan).
     pub fn local_mark_available(&self, ids: &[String]) -> anyhow::Result<()> {
         self.local_set_availability(ids, "available")
