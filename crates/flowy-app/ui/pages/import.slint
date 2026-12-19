@@ -108,6 +108,9 @@ export global ImportState {
     in property <[string]> export-lists;
     in-out property <int> export-pick;
     callback pick-export();
+    in-out property <bool> share-file;
+    callback pick-share();
+    callback play-share();
     callback select-export(int);
     callback submit();
     callback cancel();
@@ -882,6 +885,12 @@ export component ImportDialog inherits Rectangle {
                         enabled: !ImportState.inspecting;
                         clicked => { ImportState.pick-export(); }
                     }
+                    ActionButton {
+                        icon: @image-url("../icons/import.svg");
+                        text: @tr("Arkadaşından gelen dosyayı aç (.flowy-share)");
+                        enabled: !ImportState.inspecting;
+                        clicked => { ImportState.pick-share(); }
+                    }
                     // Dosyadan okunan listeler: seçim ve yeni listenin adı, ayrı bir panelde.
                     if ImportState.export-lists.length > 0: Rectangle {
                         border-radius: Theme.r-card;
@@ -1075,16 +1084,16 @@ export component ImportDialog inherits Rectangle {
                     HorizontalLayout {
                         spacing: Theme.sp-8;
                         Chip {
-                            text: @tr("Eşleşti (") + ImportState.n-matched + ")";
+                            text: ImportState.share-file ? @tr("Şarkılar (") + ImportState.n-matched + ")" : @tr("Eşleşti (") + ImportState.n-matched + ")";
                             selected: ImportState.tab == 0;
                             clicked => { ImportState.tab = 0; }
                         }
-                        Chip {
+                        if !ImportState.share-file: Chip {
                             text: @tr("Emin değilim (") + ImportState.n-uncertain + ")";
                             selected: ImportState.tab == 1;
                             clicked => { ImportState.tab = 1; }
                         }
-                        Chip {
+                        if !ImportState.share-file: Chip {
                             text: @tr("Eşleşmeyenler (") + ImportState.n-missing + ")";
                             selected: ImportState.tab == 2;
                             clicked => { ImportState.tab = 2; }
@@ -1134,13 +1143,13 @@ export component ImportDialog inherits Rectangle {
                                 spacing: Theme.sp-12;
                                 Text {
                                     width: root.small ? self.preferred-width : root.col1;
-                                    text: @tr("Flowy’de çalacak");
+                                    text: ImportState.share-file ? @tr("Paylaşılan şarkılar") : @tr("Flowy’de çalacak");
                                     font-size: Theme.fs-12;
                                     font-weight: 600;
                                     color: Theme.text-3;
                                     vertical-alignment: center;
                                 }
-                                if !root.small: Text {
+                                if !root.small && !ImportState.share-file: Text {
                                     horizontal-stretch: 1;
                                     text: @tr("Kaynaktaki şarkı");
                                     font-size: Theme.fs-12;
@@ -1155,7 +1164,7 @@ export component ImportDialog inherits Rectangle {
                                 vertical-stretch: 1;
                                 for r in ImportState.matched: MatchedRow {
                                     item: r;
-                                    narrow: root.small;
+                                    narrow: root.small || ImportState.share-file;
                                     col1: root.col1;
                                 }
                             }
@@ -1214,12 +1223,22 @@ export component ImportDialog inherits Rectangle {
                                 clicked => { ImportState.restart(); }
                             }
                         }
+                        if ImportState.share-file: VerticalLayout {
+                            alignment: center;
+                            ActionButton {
+                                icon: @image-url("../icons/play.svg");
+                                text: @tr("Çal");
+                                accessible-label: @tr("Listeyi kaydetmeden çal");
+                                enabled: ImportState.n-final > 0 && !ImportState.creating;
+                                clicked => { ImportState.play-share(); }
+                            }
+                        }
                         VerticalLayout {
                             alignment: center;
                             ActionButton {
                                 primary: self.enabled;
                                 icon: @image-url("../icons/plus.svg");
-                                text: ImportState.creating ? (ImportState.appending ? @tr("Ekleniyor…") : @tr("Oluşturuluyor…")) : (ImportState.appending ? @tr("Listeye ekle") : @tr("Listeyi oluştur"));
+                                text: ImportState.creating ? (ImportState.appending ? @tr("Ekleniyor…") : @tr("Oluşturuluyor…")) : ImportState.share-file ? @tr("Liste olarak kaydet") : (ImportState.appending ? @tr("Listeye ekle") : @tr("Listeyi oluştur"));
                                 enabled: ImportState.n-final > 0 && !ImportState.creating;
                                 clicked => { ImportState.create(ImportState.name); }
                             }

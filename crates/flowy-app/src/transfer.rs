@@ -121,6 +121,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (keys::CHORDS_INSTRUMENT, Rule::Int(0, 2)),
     (keys::HOME_SHOW_GENERIC, Rule::Bool),
     (keys::HOME_PERSONALIZE, Rule::Bool),
+    (keys::SHARE_FILE_EXPORT, Rule::Bool),
     (
         crate::pages::settings::CROSSFADE_KEY,
         Rule::Int(0, crate::pages::settings::CROSSFADE_MAX_MS as i64),
@@ -433,7 +434,7 @@ fn m3u8(tracks: &[Track]) -> anyhow::Result<(String, usize)> {
     Ok((out, skipped))
 }
 
-fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path.parent().context("Dosya klasörü yok")?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;

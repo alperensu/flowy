@@ -409,9 +409,29 @@ msgstr "Настройка интенсивности анимации пере�
 msgid "Arka plan renk akışı"
 msgstr "Переливание цвета фона"
 
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
+msgid "Arkadaşa gönder"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Arkadaşa paylaşım dosyası"
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Arkadaşımdan gelen liste"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Arkadaşından gelen dosyayı aç (.flowy-share)"
+msgstr ""
+
 #: crates/flowy-app/src/listen_together.rs
 msgid "Arkadaşınla birlikte dinliyorsun"
 msgstr "Вы слушаете вместе с другом"
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Arkadaşının paylaşım dosyası"
+msgstr ""
 
 #: crates/flowy-app/src/listen_together.rs
 msgid "Arkadaşının şarkısı yüklenemedi. Birlikte dinleme sona erdi."
@@ -978,6 +998,14 @@ msgstr "Недоступно на этом устройстве."
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
 msgstr "Автообновление не настроено в этой сборке."
 
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Bu dosya Flowy’nin daha yeni bir sürümüyle hazırlanmış. Flowy’yi güncelle."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Bu dosya bir Flowy paylaşım dosyası değil ya da bozuk."
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu etiket şarkıda zaten var"
 msgstr "У трека уже есть этот тег"
@@ -1001,6 +1029,10 @@ msgstr "Эта папка пуста"
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste artık zevkini etkilemeyecek"
 msgstr "Этот список больше не влияет на ваши вкусы"
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste yeniden zevkini etkileyecek"
@@ -1430,9 +1462,37 @@ msgstr "Другие параметры"
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr "Файл превышает допустимый размер (не более {limit} байт)"
 
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosya okunamadı."
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Dosya seçici açılamadı"
 msgstr "Не удалось открыть окно выбора файла"
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs
+msgid "Dosya seçici açılamadı."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosya çok büyük (en fazla 1 MB)."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosyada geçersiz bir şarkı kimliği var."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosyada çok fazla şarkı var (en fazla 1000)."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosyada şarkı yok."
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Dosyadaki bir metin geçersiz ya da çok uzun."
+msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Dosyadaki listeler"
@@ -2901,7 +2961,7 @@ msgstr "Появление списков"
 msgid "Liste kendine eklenemez"
 msgstr "Нельзя добавить плейлист в самого себя"
 
-#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste okunamadı"
 msgstr "Не удалось загрузить плейлист"
 
@@ -2912,6 +2972,10 @@ msgstr "Не удалось загрузить плейлист; попробу�
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Liste okunuyor…"
 msgstr "Загрузка плейлиста…"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Liste olarak kaydet"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Liste oluştur"
@@ -3055,6 +3119,10 @@ msgstr "В плейлист"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listeyi bul"
 msgstr "Найти плейлист"
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Listeyi kaydetmeden çal"
+msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Listeyi oluştur"
@@ -3396,9 +3464,33 @@ msgstr "Поделиться"
 msgid "Paylaş: bağlantıyı kopyala"
 msgstr "Поделиться: копировать ссылку"
 
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Paylaşılabilir şarkı yok."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Paylaşılan şarkılar"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "Когда общий доступ включён, передаются только текущий трек и позиция воспроизведения."
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Paylaşım dosyası kaydedildi ({n} şarkı)"
+msgstr ""
+
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "Paylaşım dosyası kaydedildi ({n} şarkı); {left} şarkı dosyaya alınamadı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+msgid "Paylaşım dosyası kaydedilemedi."
+msgstr ""
+
+#: crates/flowy-app/src/pages/import.rs
+msgid "Paylaşım dosyasını seç"
+msgstr ""
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"
@@ -5199,6 +5291,13 @@ msgstr[0] "Будет удалена {n} песня. Отмеченная в к�
 msgstr[1] "Будет удалено {n} песни. Отмеченные в каждой группе останутся. Удаление можно отменить."
 msgstr[2] "Будет удалено {n} песен. Отмеченные в каждой группе останутся. Удаление можно отменить."
 
+#: crates/flowy-app/src/pages/import.rs
+msgid "{n} şarkı kaydedilecek."
+msgid_plural "{n} şarkı kaydedilecek."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+
 #: crates/flowy-app/src/bridge.rs
 msgid "{n} şarkı kuyruktan çıkarıldı"
 msgid_plural "{n} şarkı kuyruktan çıkarıldı"
@@ -5306,7 +5405,7 @@ msgstr "Версия {v} установится при закрытии Flowy."
 msgid "{year} senin ritminle"
 msgstr "{year} в твоём ритме"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint
 msgid "Çal"
 msgstr "Воспроизвести"
 
@@ -5821,6 +5920,10 @@ msgstr "Параметры трека"
 msgid "Şarkı taşındı"
 msgstr "Трек перемещён"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Şarkı ve liste menülerine “Arkadaşa gönder” ekler. Seçtiğin şarkı ya da liste, yalnız YouTube Music kimlikleri ve adlarıyla küçük bir .flowy-share dosyasına yazılır; ses, hesap ya da dosya yolu girmez. Gelen dosyayı açmak için bu ayar gerekmez."
+msgstr ""
+
 #: crates/flowy-core/src/controller.rs
 msgid "Şarkı yüklenemedi, bağlantını kontrol et"
 msgstr "Не удалось загрузить трек, проверьте подключение"
@@ -5840,6 +5943,10 @@ msgstr "Треки"
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Şarkılar "
 msgstr "Треки "
+
+#: crates/flowy-app/ui/pages/import.slint
+msgid "Şarkılar ("
+msgstr ""
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkılar YouTube Music’te aranıyor. Bu, 100 şarkı için bir iki dakika sürebilir."

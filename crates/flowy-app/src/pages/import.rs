@@ -352,6 +352,7 @@ pub fn kind_label(k: SourceKind) -> &'static str {
         SourceKind::YouTubePlaylist => t("YouTube çalma listesi"),
         SourceKind::SpotifyTracks => t("Spotify şarkıları"),
         SourceKind::SpotifyExport => t("Spotify veri dosyası"),
+        SourceKind::ShareFile => t("Arkadaşının paylaşım dosyası"),
     }
 }
 
@@ -667,6 +668,9 @@ impl Review {
     /// Üst bilgi satırı: "100 şarkıdan 92'si eklenecek" vb.
     pub fn notes(&self) -> Vec<String> {
         let mut v = vec![];
+        if self.kind == SourceKind::ShareFile {
+            v.push(t("Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar.").to_string());
+        }
         if self.cap_warning() {
             v.push(t(SPOTIFY_CAP_WARNING).to_string());
         } else if self.truncated {
@@ -712,6 +716,9 @@ pub fn missing_note(o: &MatchOutcome) -> String {
 /// Oluşturma düğmesinin altındaki ipucu.
 pub fn create_hint(r: &Review) -> String {
     let n = r.final_tracks().len();
+    if r.kind == SourceKind::ShareFile {
+        return tn("{n} şarkı kaydedilecek.", n);
+    }
     let u = r.undecided();
     match (n, u) {
         (0, 0) => t("Eklenecek şarkı yok.").into(),
@@ -1194,6 +1201,12 @@ impl Flow {
         }
         self.review = None;
         self.phase = Phase::Created;
+    }
+
+    /// Paylaşım dosyası okundu: şarkılar doğrudan gözden geçirmeye gelir (eşleştirme yok).
+    pub fn show_share(&mut self, result: ImportResult) {
+        self.review = Some(Review::new(result));
+        self.phase = Phase::Review;
     }
 
     pub fn begin_create(&mut self) -> bool {
@@ -1688,6 +1701,8 @@ pub fn install(ui: &AppWindow) {
     s.on_edited(|t| with_ctl(|c| c.edited(&t)));
     s.on_pick_export(|| with_ctl(|c| c.pick_export()));
     s.on_select_export(|i| with_ctl(|c| c.select_export(i as usize)));
+    s.on_pick_share(|| with_ctl(|c| c.pick_share()));
+    s.on_play_share(|| with_ctl(|c| c.play_share()));
     s.on_submit(|| with_ctl(|c| c.submit()));
     s.on_cancel(|| with_ctl(|c| c.cancel()));
     s.on_restart(|| with_ctl(|c| c.restart()));
@@ -2010,6 +2025,94 @@ impl ImportCtl {
         self.render();
     }
 
+    /// "Arkadaşından gelen dosyayı aç": dosya yalnız yerelde okunur (boyut ve biçim
+    /// sınırlı, arka planda); önizleme hiçbir ağ isteği yapmaz.
+    fn pick_share(&mut self) {
+        use flowy_import::share_file::ShareFile;
+        let Some(ui) = self.ui() else { return };
+        if self.flow.phase.step() != 0 || self.flow.phase == Phase::Inspecting {
+            return;
+        }
+        self.clear_export();
+        self.inspect_timer.stop();
+        self.flow.reset();
+        self.flow.seq += 1;
+        let seq = self.flow.seq;
+        self.flow.phase = Phase::Inspecting;
+        ui.global::<ImportState>().set_text(SharedString::new());
+        let opened = crate::window::pick_file(
+            ui.window(),
+            t("Paylaşım dosyasını seç"),
+            "Flowy paylaşım dosyası (*.flowy-share)",
+            "*.flowy-share",
+            move |path| {
+                let result = path.map(|p| ShareFile::read(&p));
+                post_ctl(move |c| c.share_loaded(seq, result));
+            },
+        );
+        if !opened {
+            self.flow.phase = Phase::Failed(t("Dosya seçici açılamadı.").into());
+        }
+        self.render();
+    }
+
+    fn share_loaded(
+        &mut self,
+        seq: u64,
+        result: Option<
+            Result<flowy_import::share_file::ShareFile, flowy_import::share_file::ShareError>,
+        >,
+    ) {
+        if self.flow.seq != seq || self.flow.phase != Phase::Inspecting {
+            return;
+        }
+        match result {
+            None => self.flow.phase = Phase::Empty,
+            Some(Err(e)) => self.flow.phase = Phase::Failed(super::share_file::error_text(&e)),
+            Some(Ok(file)) => {
+                self.flow.show_share(file.to_import_result());
+                if let (Some(ui), Some(rev)) = (self.ui(), &self.flow.review) {
+                    let s = ui.global::<ImportState>();
+                    let title = if rev.title.trim().is_empty() {
+                        ui_text(t("Arkadaşımdan gelen liste"))
+                    } else {
+                        ui_text(&rev.title)
+                    };
+                    s.set_name(title.clone());
+                    self.auto_name = title;
+                    s.set_tab(0);
+                    set_rows(&s, rev);
+                }
+            }
+        }
+        self.render();
+    }
+
+    /// "Çal": listeyi kaydetmeden çalar (kapak adresleri bu noktada eklenir).
+    fn play_share(&mut self) {
+        if self.flow.phase != Phase::Review {
+            return;
+        }
+        let Some(rev) = self
+            .flow
+            .review
+            .as_ref()
+            .filter(|r| r.kind == SourceKind::ShareFile)
+        else {
+            return;
+        };
+        let mut tracks = rev.final_tracks();
+        if tracks.is_empty() {
+            return;
+        }
+        tracks
+            .iter_mut()
+            .for_each(flowy_import::share_file::add_cover);
+        self.end_preview();
+        with_pages(move |p| p.play_imported(tracks));
+        self.close();
+    }
+
     fn select_export(&mut self, index: usize) {
         let Some(list) = self.export_lists.get(index) else {
             return;
@@ -2051,6 +2154,7 @@ impl ImportCtl {
             s.set_spotify_copied(false);
             s.set_spotify_episodes(0);
             s.set_confirm_close(false);
+            s.set_share_file(false);
             s.set_text(SharedString::new());
             s.set_name(SharedString::new());
             clear_rows(&s);
@@ -2490,7 +2594,18 @@ impl ImportCtl {
         let known = Known::from_pairs(&pairs);
         let offer = self.flow.review.as_ref().is_some_and(Review::cap_warning);
         let matches = import_match_rows(&pairs);
-        let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
+        let mut tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
+        // Paylaşım dosyasında kapak adresi yoktu (önizleme ağa gitmesin diye); kaydederken eklenir.
+        if self
+            .flow
+            .review
+            .as_ref()
+            .is_some_and(|r| r.kind == SourceKind::ShareFile)
+        {
+            tracks
+                .iter_mut()
+                .for_each(flowy_import::share_file::add_cover);
+        }
         if !self.flow.begin_create() {
             return;
         }
@@ -2579,6 +2694,12 @@ impl ImportCtl {
         )));
         s.set_export_pick(self.export_pick as i32);
         s.set_step(f.phase.step());
+        s.set_share_file(
+            f.phase.step() >= 2
+                && f.review
+                    .as_ref()
+                    .is_some_and(|r| r.kind == SourceKind::ShareFile),
+        );
         s.set_inspecting(f.phase == Phase::Inspecting);
         s.set_creating(f.phase == Phase::Creating);
         s.set_message(match &f.phase {
@@ -3970,5 +4091,41 @@ mod tests {
                 == 1
         );
         assert_eq!(t.offer(w.clone(), Duration::from_millis(1)), vec![w]);
+    }
+
+    #[test]
+    fn share_file_opens_straight_into_review_with_order_and_duplicates() {
+        use flowy_import::share_file::ShareFile;
+        let json = r#"{"format":"flowy-share","schema_version":1,"kind":"playlist","title":"Yol","entries":[
+            {"video_id":"aaaaaaaaaaa","title":"Bir","artists":["Ayşe"],"duration_ms":1000},
+            {"video_id":"bbbbbbbbbbb","title":"İki","artists":[]},
+            {"video_id":"aaaaaaaaaaa","title":"Bir","artists":["Ayşe"],"duration_ms":1000}]}"#;
+        let file = ShareFile::decode(json.as_bytes()).unwrap();
+        let mut flow = Flow::default();
+        flow.show_share(file.to_import_result());
+        // Eşleştirme adımı yok: doğrudan gözden geçirme; ağa gerek kalmadı.
+        assert_eq!(flow.phase, Phase::Review);
+        assert_eq!(flow.phase.step(), 2);
+        let review = flow.review.as_ref().unwrap();
+        assert_eq!(review.kind, SourceKind::ShareFile);
+        assert_eq!(review.count(Group::Matched), 3);
+        assert_eq!(review.undecided(), 0);
+        let tracks = review.final_tracks();
+        let ids: Vec<_> = tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb", "aaaaaaaaaaa"]);
+        // Önizleme kapak adresi (ağ isteği) taşımaz.
+        assert!(tracks.iter().all(|t| t.thumbnails.is_empty()));
+        assert_eq!(create_hint(review), "3 şarkı kaydedilecek.");
+        assert!(review.notes()[0].contains("paylaşım dosyasından"));
+        assert_eq!(
+            kind_label(SourceKind::ShareFile),
+            "Arkadaşının paylaşım dosyası"
+        );
+        // Kayıt tek işlemde başlar ve "Başa dön" bağlantı adımına çıkar.
+        assert!(flow.begin_create());
+        flow.create_failed();
+        flow.restart();
+        assert_eq!(flow.phase, Phase::Empty);
+        assert!(flow.review.is_none());
     }
 }

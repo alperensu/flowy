@@ -87,6 +87,9 @@ fn with_integration(f: impl FnOnce(&mut Integration)) {
 pub(super) fn prepare(images: PathBuf, store: &Store, tx: &Sender<StoreJob>) {
     flowy_app::window::set_close_to_tray(store.get(keys::CLOSE_TO_TRAY).unwrap_or(false));
     flowy_app::window::set_global_hotkeys(store.get(keys::GLOBAL_HOTKEYS).unwrap_or(false));
+    flowy_app::pages::share_file::set_export_enabled(
+        store.get(keys::SHARE_FILE_EXPORT).unwrap_or(false),
+    );
     shell::set_notice_shown(store.get(keys::TRAY_NOTICE_SHOWN).unwrap_or(false));
     flowy_app::window::set_hotkeys_listener(Box::new(|on| {
         with_integration(|integration| {

@@ -2300,6 +2300,17 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
+                    if SettingsState.shown("share-file-export", 13): Row {
+                        sid: "share-file-export";
+                        eyebrow: root.eyebrow(13);
+                        label: @tr("Arkadaşa paylaşım dosyası");
+                        hint: @tr("Şarkı ve liste menülerine “Arkadaşa gönder” ekler. Seçtiğin şarkı ya da liste, yalnız YouTube Music kimlikleri ve adlarıyla küçük bir .flowy-share dosyasına yazılır; ses, hesap ya da dosya yolu girmez. Gelen dosyayı açmak için bu ayar gerekmez.");
+                        Toggle {
+                            label: @tr("Arkadaşa paylaşım dosyası");
+                            on: SettingsState.share-file-export;
+                            toggled(v) => { SettingsState.set-share-file-export(v); }
+                        }
+                    }
                     if SettingsState.shown("personal-clear", 13): Row {
                         sid: "personal-clear";
                         eyebrow: root.eyebrow(13);

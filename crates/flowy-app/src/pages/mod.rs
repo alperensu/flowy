@@ -20,6 +20,7 @@ mod prompts;
 pub mod search;
 pub mod settings;
 pub mod share;
+pub mod share_file;
 pub mod sidebar_artists;
 pub mod track_details;
 
@@ -663,10 +664,12 @@ pub enum MenuAction {
     Details,
     /// "Başka kayıt seç": aynı şarkının başka bir yüklemesini seç (hatırlanır).
     OtherRecording,
+    /// "Arkadaşa gönder": şarkıyı `.flowy-share` dosyasına yazar (ayar açıkken).
+    ShareFile,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 16] = [
+    pub const ALL: [MenuAction; 17] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -683,6 +686,7 @@ impl MenuAction {
         MenuAction::Tags,
         MenuAction::Details,
         MenuAction::OtherRecording,
+        MenuAction::ShareFile,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -712,6 +716,7 @@ pub enum MenuEffect {
     EditNote,
     Details,
     OtherRecording,
+    ShareFile,
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -735,6 +740,25 @@ pub fn menu_entries_with(
     in_local_playlist: bool,
     dl: i32,
     personal: Option<&personal::PersonalFacts>,
+) -> (Vec<MenuEntry>, Vec<Vec<MenuEntry>>) {
+    menu_entries_with_share(
+        t,
+        liked,
+        in_local_playlist,
+        dl,
+        personal,
+        share_file::export_enabled(),
+    )
+}
+
+/// [`menu_entries_with`]; `share_file`: "Arkadaşa gönder" girişi gösterilsin mi (ayar açık).
+pub fn menu_entries_with_share(
+    t: &Track,
+    liked: bool,
+    in_local_playlist: bool,
+    dl: i32,
+    personal: Option<&personal::PersonalFacts>,
+    share_file: bool,
 ) -> (Vec<MenuEntry>, Vec<Vec<MenuEntry>>) {
     // Gruplar: sıra | liste/beğeni/radyo | gezinme | yıkıcı.
     let entry = |a: MenuAction, label: &str, enabled: bool, icon: &str, group: i32| MenuEntry {
@@ -838,6 +862,23 @@ pub fn menu_entries_with(
             2,
         ),
     ];
+    // Ayar kapalıyken giriş hiç görünmez.
+    if share_file {
+        let at = v
+            .iter()
+            .position(|e| e.group == 2)
+            .map_or(v.len(), |i| i + v.iter().filter(|e| e.group == 2).count());
+        v.insert(
+            at,
+            entry(
+                MenuAction::ShareFile,
+                crate::i18n::t("Arkadaşa gönder"),
+                true,
+                "share-2",
+                2,
+            ),
+        );
+    }
     if in_local_playlist {
         v.push(entry(
             MenuAction::RemoveFromPlaylist,
@@ -893,6 +934,7 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
         MenuAction::Note => MenuEffect::EditNote,
         MenuAction::Details => MenuEffect::Details,
         MenuAction::OtherRecording => MenuEffect::OtherRecording,
+        MenuAction::ShareFile => MenuEffect::ShareFile,
     })
 }
 

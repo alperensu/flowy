@@ -593,7 +593,7 @@ mod tests {
         );
         assert!(ShareFile::decode(json.as_bytes()).is_ok());
         // Çok sanatçı, kontrol karakteri, saçma süre.
-        let artists = vec![r#""a""#; MAX_ENTRY_ARTISTS + 1].join(",");
+        let artists = [r#""a""#; MAX_ENTRY_ARTISTS + 1].join(",");
         let json = format!(
             r#"{{"format":"flowy-share","schema_version":1,"kind":"track","entries":[{{"video_id":"aaaaaaaaaaa","artists":[{artists}]}}]}}"#
         );

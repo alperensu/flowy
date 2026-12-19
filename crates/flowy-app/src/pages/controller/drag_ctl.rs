@@ -607,6 +607,11 @@ impl PagesCtl {
     }
 
     /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.
+    /// Aktarma penceresinden gelen listeyi (paylaşım dosyası) kaydetmeden çalar.
+    pub fn play_imported(&mut self, tracks: Vec<Track>) {
+        self.play_collection(tracks, false, QueueSource::Search);
+    }
+
     fn play_collection(&mut self, tracks: Vec<Track>, shuffle: bool, source: QueueSource) {
         let n = tracks.len();
         if n == 0 {

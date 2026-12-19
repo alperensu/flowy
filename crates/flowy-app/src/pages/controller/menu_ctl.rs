@@ -63,6 +63,8 @@ const CARD_FROM_HISTORY: i32 = 126;
 const CARD_TASTE_OFF: i32 = 127;
 /// Klasör kartı: içinde alt klasör oluştur.
 const CARD_SUBFOLDER: i32 = 128;
+/// Yerel liste / beğenilenler: "Arkadaşa gönder" (`.flowy-share`, ayar açıkken).
+const CARD_SHARE_FILE: i32 = 129;
 /// Alt menü girişleri: liste ekleme (999_998 yeni, 1_000_000 + dizin), klasör (1_999_997
 /// klasör dışı, 1_999_998 yeni, 2_000_000 + dizin).
 const CARD_LIST_NEW: i32 = 999_998;
@@ -132,6 +134,8 @@ pub(super) struct CardFacts {
     pub home_hide: bool,
     /// Yerel liste "Bu liste zevkimi etkilemesin" modunda.
     pub taste_off: bool,
+    /// "Arkadaşa gönder" gösterilir (ayar açık, liste boş değil).
+    pub share_file: bool,
 }
 
 pub(super) struct MenuModel {
@@ -265,13 +269,20 @@ fn move_sub(f: &CardFacts) -> Vec<MenuEntry> {
 }
 
 fn share_sub(f: &CardFacts) -> Vec<MenuEntry> {
-    if f.link.is_none() {
-        return Vec::new();
+    let mut v = Vec::new();
+    if f.link.is_some() {
+        v.push(it(t("Bağlantıyı kopyala"), CARD_COPY_LINK, "link", 0));
+        v.push(it(
+            t("YouTube Music'te aç"),
+            CARD_OPEN_WEB,
+            "external-link",
+            0,
+        ));
     }
-    vec![
-        it(t("Bağlantıyı kopyala"), CARD_COPY_LINK, "link", 0),
-        it(t("YouTube Music'te aç"), CARD_OPEN_WEB, "external-link", 0),
-    ]
+    if f.share_file {
+        v.push(it(t("Arkadaşa gönder"), CARD_SHARE_FILE, "share-2", 1));
+    }
+    v
 }
 
 fn pin_entry(pinned: bool, label_on: &str, label_off: &str, group: i32) -> MenuEntry {
@@ -377,6 +388,9 @@ pub(super) fn card_menu_model(f: &CardFacts) -> MenuModel {
             }
             if let Some(d) = dl_entry(&f.dl, 1) {
                 b.push(d);
+            }
+            if f.share_file {
+                b.push(it(t("Arkadaşa gönder"), CARD_SHARE_FILE, "share-2", 1));
             }
             if !f.empty {
                 b.push_sub(
@@ -553,6 +567,9 @@ impl PagesCtl {
                     return;
                 }
                 let mut f = read.facts;
+                f.share_file = crate::pages::share_file::export_enabled()
+                    && !f.empty
+                    && matches!(f.kind.as_str(), "local" | "liked");
                 f.home_hide = home_hide;
                 f.auto = auto;
                 if let Some(keys) = &read.keys {
@@ -831,6 +848,21 @@ impl PagesCtl {
             CARD_BLOCK_ARTIST => self.toggle_block(&card),
             CARD_RADIO => self.artist_radio(id),
             CARD_REMOVE_AUTO => self.remove_auto_artist(&card),
+            CARD_SHARE_FILE => {
+                let kind = flowy_import::share_file::ShareKind::Playlist;
+                let title = card.title.to_string();
+                match (card.kind.as_str(), local_id) {
+                    ("local", Some(n)) => self.store(move |st| {
+                        let res = st.playlist_tracks(n);
+                        post_pages(move |p| p.share_file_loaded(kind, title, res));
+                    }),
+                    ("liked", _) => self.store(move |st| {
+                        let res = st.liked();
+                        post_pages(move |p| p.share_file_loaded(kind, title, res));
+                    }),
+                    _ => {}
+                }
+            }
             CARD_COPY_LINK => match subs.link {
                 Some(url) if share::copy_text(&url) => toast(t("Bağlantı kopyalandı")),
                 _ => toast(t("Bağlantı kopyalanamadı")),
@@ -847,6 +879,77 @@ impl PagesCtl {
             }
             _ => {}
         }
+    }
+
+    /// Liste ya da beğenilenler okundu: paylaşım dosyası akışına geçer.
+    fn share_file_loaded(
+        &mut self,
+        kind: flowy_import::share_file::ShareKind,
+        title: String,
+        tracks: anyhow::Result<Vec<Track>>,
+    ) {
+        match tracks {
+            Ok(tracks) => self.share_file_export(kind, title, tracks),
+            Err(e) => {
+                warn(format!("liste okunamadı: {e:#}"));
+                toast(t("Liste okunamadı"));
+            }
+        }
+    }
+
+    /// "Arkadaşa gönder": dosyayı kurar (ağ yok), yerel kaydet penceresini açar ve seçilen
+    /// yola hazırlanmış geçici dosyayla yazar (üzerine yazma onayı pencerede sorulur).
+    /// YouTube Music dışındaki şarkılar bugün yoktur; olursa eşleştirilmeden dosyaya
+    /// girmez ve sayılır (eşleştirme, ağa gideceği için ayrıca onay ister).
+    pub(super) fn share_file_export(
+        &mut self,
+        kind: flowy_import::share_file::ShareKind,
+        title: String,
+        tracks: Vec<Track>,
+    ) {
+        use crate::pages::share_file as sf;
+        if !sf::export_enabled() {
+            return;
+        }
+        let outcome = match flowy_import::share_file::build(
+            kind,
+            &title,
+            &tracks,
+            &std::collections::HashMap::new(),
+        ) {
+            Ok(o) => o,
+            Err(e) => {
+                toast_owned(sf::error_text(&e));
+                return;
+            }
+        };
+        let bytes = match outcome.file.encode() {
+            Ok(b) => b,
+            Err(e) => {
+                toast_owned(sf::error_text(&e));
+                return;
+            }
+        };
+        let text = sf::saved_text(&outcome);
+        crate::transfer::select_file(
+            true,
+            flowy_import::share_file::EXTENSION,
+            sf::SUGGESTED_NAME,
+            move |picked| match picked {
+                Ok(Some(path)) => match crate::transfer::save(&path, &bytes) {
+                    Ok(()) => toast_owned(text),
+                    Err(e) => {
+                        warn(format!("paylaşım dosyası yazılamadı: {e:#}"));
+                        toast_owned(t("Paylaşım dosyası kaydedilemedi.").to_string());
+                    }
+                },
+                Ok(None) => {}
+                Err(e) => {
+                    warn(format!("kaydet penceresi açılamadı: {e:#}"));
+                    toast_owned(t("Dosya seçici açılamadı.").to_string());
+                }
+            },
+        );
     }
 
     fn move_to_folder(&mut self, playlist: Option<i64>, folder: Option<i64>) {
@@ -1316,6 +1419,54 @@ mod tests {
         assert_eq!(
             sub_labels(&m, CARD_SHARE),
             ["Bağlantıyı kopyala", "YouTube Music'te aç"]
+        );
+    }
+
+    #[test]
+    fn share_for_a_friend_is_hidden_until_the_setting_is_on() {
+        for kind in ["local", "liked"] {
+            let off = card_menu_model(&base(kind));
+            assert!(
+                !labels(&off).contains(&"Arkadaşa gönder".to_string())
+                    && !off
+                        .subs
+                        .iter()
+                        .flatten()
+                        .any(|e| e.action == CARD_SHARE_FILE),
+                "{kind}"
+            );
+        }
+        // Açıkken yerel listede "Paylaş" altında, beğenilenlerde doğrudan görünür.
+        let on = card_menu_model(&CardFacts {
+            share_file: true,
+            ..base("local")
+        });
+        assert_consistent(&on);
+        assert_eq!(sub_labels(&on, CARD_SHARE), ["Arkadaşa gönder"]);
+        let liked = card_menu_model(&CardFacts {
+            share_file: true,
+            ..base("liked")
+        });
+        assert_consistent(&liked);
+        assert!(
+            liked
+                .entries
+                .iter()
+                .any(|e| e.action == CARD_SHARE_FILE && e.label.as_str() == "Arkadaşa gönder")
+        );
+        // Bağlantılı listede iki giriş birlikte durur.
+        let both = card_menu_model(&CardFacts {
+            share_file: true,
+            link: Some("https://music.youtube.com/playlist?list=PLx".into()),
+            ..base("local")
+        });
+        assert_eq!(
+            sub_labels(&both, CARD_SHARE),
+            [
+                "Bağlantıyı kopyala",
+                "YouTube Music'te aç",
+                "Arkadaşa gönder"
+            ]
         );
     }
 

@@ -4037,6 +4037,14 @@ impl PagesCtl {
                     Some(MenuEffect::EditNote) => self.note_dialog(track),
                     Some(MenuEffect::Details) => self.open_track_details(track),
                     Some(MenuEffect::OtherRecording) => self.open_other_recordings(track, x, y),
+                    Some(MenuEffect::ShareFile) => {
+                        let title = track.title.clone();
+                        self.share_file_export(
+                            flowy_import::share_file::ShareKind::Track,
+                            title,
+                            vec![track],
+                        );
+                    }
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(pid) = self.local_playlist_id()
@@ -5434,6 +5442,7 @@ impl PagesCtl {
             let sponsorblock = st.get(flowy_core::SPONSORBLOCK_KEY).unwrap_or(false);
             let close_to_tray = st.get(keys::CLOSE_TO_TRAY).unwrap_or(false);
             let global_hotkeys = st.get(keys::GLOBAL_HOTKEYS).unwrap_or(false);
+            let share_file_export = st.get(keys::SHARE_FILE_EXPORT).unwrap_or(false);
             let prefetch = super::settings::prefetch_index(
                 st.get::<String>(flowy_store::CACHE_PREFETCH_KEY).as_deref(),
             );
@@ -5462,6 +5471,8 @@ impl PagesCtl {
                 s.set_sponsorblock(sponsorblock);
                 s.set_close_to_tray(close_to_tray);
                 s.set_global_hotkeys(global_hotkeys);
+                s.set_share_file_export(share_file_export);
+                crate::pages::share_file::set_export_enabled(share_file_export);
                 s.set_audio_prefetch_mode(prefetch);
                 s.set_audio_cache_index(index);
                 s.set_audio_cache_used(format_bytes(cached_bytes).into());
@@ -6191,6 +6202,15 @@ fn wire(ui: &AppWindow) {
                 ui.global::<SettingsState>().set_close_to_tray(on);
             }
             p.persist(keys::CLOSE_TO_TRAY, on);
+        })
+    });
+    st.on_set_share_file_export(|on| {
+        with_pages(|p| {
+            crate::pages::share_file::set_export_enabled(on);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_share_file_export(on);
+            }
+            p.persist(keys::SHARE_FILE_EXPORT, on);
         })
     });
     st.on_set_global_hotkeys(|on| {
