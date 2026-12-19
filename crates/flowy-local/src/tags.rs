@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use lofty::config::{GlobalOptions, ParseOptions, ParsingMode, apply_global_options};
@@ -13,6 +13,8 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
 use sha2::{Digest, Sha256};
 
+/// ID3v2 tags announcing more than this are not parsed.
+pub const MAX_ID3_TAG_BYTES: u64 = 16 * 1024 * 1024;
 /// Characters kept of each text field.
 pub const MAX_FIELD_CHARS: usize = 256;
 /// Artists kept per track.
@@ -27,7 +29,10 @@ const ALLOCATION_LIMIT: usize = MAX_COVER_BYTES + 512 * 1024;
 pub struct ParsedTags {
     pub container: &'static str,
     pub duration_ms: Option<u64>,
+    /// Title for display: the tag, or the file name when the tag has none.
     pub title: String,
+    /// The tag's own title (`None` when absent); the file name never counts as identity.
+    pub raw_title: Option<String>,
     pub artists: Vec<String>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
@@ -43,9 +48,10 @@ impl ParsedTags {
     pub fn signature(&self) -> String {
         let mut h = Sha256::new();
         for part in [
-            self.title.as_str(),
+            self.raw_title.as_deref().unwrap_or(""),
             &self.artists.join("\u{1f}"),
             self.album.as_deref().unwrap_or(""),
+            self.album_artist.as_deref().unwrap_or(""),
             self.container,
         ] {
             h.update(part.as_bytes());
@@ -61,6 +67,24 @@ impl ParsedTags {
             .map(|b| format!("{b:02x}"))
             .collect()
     }
+}
+
+/// Hard budget before any tag parsing: a leading ID3v2 header that announces more than
+/// [`MAX_ID3_TAG_BYTES`] is refused (lofty's own compressed-frame support is compiled out).
+fn refuse_oversized_id3(file: &mut File) -> anyhow::Result<()> {
+    let mut head = [0u8; 10];
+    let n = file.read(&mut head)?;
+    file.seek(SeekFrom::Start(0))?;
+    if n == 10 && &head[..3] == b"ID3" {
+        let size = (u64::from(head[6] & 0x7f) << 21)
+            | (u64::from(head[7] & 0x7f) << 14)
+            | (u64::from(head[8] & 0x7f) << 7)
+            | u64::from(head[9] & 0x7f);
+        if size > MAX_ID3_TAG_BYTES {
+            anyhow::bail!("etiket bütçesi aşıldı");
+        }
+    }
+    Ok(())
 }
 
 /// Container name for a supported extension (case-insensitive).
@@ -115,10 +139,11 @@ fn pick_tag(tags: &[Tag], primary: Option<&Tag>) -> Option<usize> {
 }
 
 /// Reads tags and properties from an opened file. `rel_path` supplies the title fallback.
-pub fn read_tags(file: File, rel_path: &str) -> anyhow::Result<ParsedTags> {
+pub(crate) fn read_tags(mut file: File, rel_path: &str) -> anyhow::Result<ParsedTags> {
     let ext = Path::new(rel_path).extension().unwrap_or_default();
     let container =
         container_for_ext(ext).ok_or_else(|| anyhow::anyhow!("desteklenmeyen biçim"))?;
+    refuse_oversized_id3(&mut file)?;
     apply_global_options(GlobalOptions::new().allocation_limit(ALLOCATION_LIMIT));
     let options = ParseOptions::new()
         .parsing_mode(ParsingMode::BestAttempt)
@@ -140,6 +165,7 @@ pub fn read_tags(file: File, rel_path: &str) -> anyhow::Result<ParsedTags> {
         container,
         duration_ms: (duration > 0).then_some(duration),
         title: stem_title(rel_path),
+        raw_title: None,
         artists: Vec::new(),
         album: None,
         album_artist: None,
@@ -150,7 +176,8 @@ pub fn read_tags(file: File, rel_path: &str) -> anyhow::Result<ParsedTags> {
     };
     let Some(tag) = tag else { return Ok(out) };
     if let Some(title) = tag.title().and_then(|t| clean(&t)) {
-        out.title = title;
+        out.title = title.clone();
+        out.raw_title = Some(title);
     }
     for a in tag.get_strings(ItemKey::TrackArtist) {
         if let Some(a) = clean(a)

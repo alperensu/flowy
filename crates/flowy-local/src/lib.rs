@@ -11,16 +11,15 @@ mod tags;
 #[cfg(feature = "watch")]
 mod watch;
 
-pub use access::{canonical_root, is_link_like, open_under_root, validate_rel};
-pub use cover::{MAX_INPUT_PIXELS, StoredCover, THUMB_MAX_PX, cover_path, store_cover};
+pub use access::{is_link_like, validate_rel};
+pub use cover::{MAX_INPUT_PIXELS, THUMB_MAX_PX, cover_path};
 pub use error::LocalError;
 pub use library::{LocalLibrary, OpenedTrack};
 pub use scanner::{
     BATCH_SIZE, DEFAULT_WORKERS, MAX_DEPTH, ScanOptions, ScanPhase, ScanProgress, ScanReport,
-    scan_root,
 };
 pub use tags::{
-    MAX_ARTISTS, MAX_COVER_BYTES, MAX_FIELD_CHARS, ParsedTags, container_for_ext, read_tags,
+    MAX_ARTISTS, MAX_COVER_BYTES, MAX_FIELD_CHARS, MAX_ID3_TAG_BYTES, ParsedTags, container_for_ext,
 };
 #[cfg(feature = "watch")]
 pub use watch::{DEBOUNCE, RootWatcher, watch_root};

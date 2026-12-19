@@ -373,7 +373,9 @@ const ENSURED_TABLES: &[&str] = &[
         display_name TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'active',
         added_at INTEGER NOT NULL,
-        last_complete_scan_at INTEGER
+        last_complete_scan_at INTEGER,
+        identity TEXT,
+        scan_gen INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS local_tracks (
         id TEXT PRIMARY KEY,
@@ -406,6 +408,24 @@ const ENSURED_TABLES: &[&str] = &[
         mime TEXT NOT NULL,
         byte_count INTEGER NOT NULL
     ) WITHOUT ROWID;",
+    // Full-text index over `local_tracks.search_text`, kept in step by triggers (so by the same
+    // transaction as every catalog write).
+    "CREATE VIRTUAL TABLE IF NOT EXISTS local_search USING fts5(
+        search_text, content='local_tracks', content_rowid='rowid',
+        tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS local_tracks_ai AFTER INSERT ON local_tracks BEGIN
+        INSERT INTO local_search(rowid, search_text) VALUES (new.rowid, new.search_text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS local_tracks_ad AFTER DELETE ON local_tracks BEGIN
+        INSERT INTO local_search(local_search, rowid, search_text)
+            VALUES ('delete', old.rowid, old.search_text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS local_tracks_au AFTER UPDATE OF search_text ON local_tracks BEGIN
+        INSERT INTO local_search(local_search, rowid, search_text)
+            VALUES ('delete', old.rowid, old.search_text);
+        INSERT INTO local_search(rowid, search_text) VALUES (new.rowid, new.search_text);
+    END;",
 ];
 
 /// Runs inside the migration transaction: the check and the `ALTER` are one atomic step, and a
@@ -763,10 +783,15 @@ mod tests {
             .query_row("SELECT name FROM playlists WHERE id = 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(name, "Yol");
-        for table in ["local_roots", "local_tracks", "local_artwork"] {
+        for table in [
+            "local_roots",
+            "local_tracks",
+            "local_artwork",
+            "local_search",
+        ] {
             let n: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1 AND type IN ('table')",
                     [table],
                     |r| r.get(0),
                 )

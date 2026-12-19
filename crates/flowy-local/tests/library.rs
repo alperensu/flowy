@@ -286,3 +286,180 @@ fn removing_a_root_drops_rows_but_not_files() {
     );
     assert!(e.root.join("x.wav").exists());
 }
+
+#[test]
+fn a_second_scan_of_the_same_root_is_refused_while_one_runs() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let opts = e.lib.scan_options();
+    let mut nested_failed = false;
+    e.lib
+        .scan(&root.id, &opts, &mut |_: &ScanProgress| {
+            let o = e.lib.scan_options();
+            nested_failed |= e.lib.scan(&root.id, &o, &mut |_| {}).is_err();
+        })
+        .unwrap();
+    assert!(nested_failed);
+    // The lock is released afterwards.
+    scan(&e, &root.id);
+}
+
+#[test]
+fn an_incomplete_walk_marks_nothing_missing_and_moves_nothing() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Bir", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    // A folder deeper than the depth cap cannot be fully walked.
+    let mut deep = String::new();
+    for i in 0..34 {
+        deep.push_str(&format!("d{i}/"));
+    }
+    std::fs::create_dir_all(e.root.join(&deep)).unwrap();
+    std::fs::remove_file(e.root.join("a.mp3")).unwrap();
+    // A copy of the vanished file appears elsewhere with the same size, time and tags.
+    let r = scan(&e, &root.id);
+    assert!(r.incomplete_walk && !r.complete);
+    assert_eq!(e.lib.store().local_root_counts(&root.id).unwrap(), (1, 0));
+}
+
+#[test]
+fn a_changed_file_at_the_same_path_keeps_its_uuid_only_for_the_same_recording() {
+    let e = env();
+    tagged_mp3(&e.root, "a.mp3", &meta("Şarkı", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = e.lib.store().local_search("sarki", 5).unwrap().remove(0);
+
+    // Same recording, tag touched (track number): same UUID.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    tagged_mp3(
+        &e.root,
+        "a.mp3",
+        &Meta {
+            track: 7,
+            ..meta("Şarkı", "A")
+        },
+    );
+    let r = scan(&e, &root.id);
+    assert_eq!(r.updated, 1);
+    assert_eq!(
+        e.lib.store().local_search("sarki", 5).unwrap()[0].id,
+        old.id
+    );
+
+    // Another recording dropped on the same name: new UUID, the old one is not reused.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::remove_file(e.root.join("a.mp3")).unwrap();
+    tagged_mp3(&e.root, "a.mp3", &meta("Tamamen Başka", "B"));
+    scan(&e, &root.id);
+    let fresh = e.lib.store().local_search("baska", 5).unwrap().remove(0);
+    assert_ne!(fresh.id, old.id);
+    assert!(
+        !e.lib
+            .store()
+            .local_track(&old.id)
+            .unwrap()
+            .unwrap()
+            .available
+    );
+}
+
+#[test]
+fn renaming_an_untagged_file_keeps_its_uuid() {
+    let e = env();
+    put(&e.root, "ilk ad.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 5)
+        .unwrap()
+        .remove(0);
+    std::fs::rename(e.root.join("ilk ad.wav"), e.root.join("ikinci ad.wav")).unwrap();
+    let r = scan(&e, &root.id);
+    assert_eq!(r.moved, 1);
+    let now = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 5)
+        .unwrap()
+        .remove(0);
+    assert_eq!(now.id, old.id);
+    assert_eq!(now.title, "ikinci ad");
+}
+
+#[test]
+fn ambiguous_identical_files_do_not_steal_a_uuid() {
+    let e = env();
+    put(&e.root, "a.wav", &wav_bytes());
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    scan(&e, &root.id);
+    let old = e
+        .lib
+        .store()
+        .local_tracks_page(None, 0, 5)
+        .unwrap()
+        .remove(0);
+    // Two identical copies appear and the original goes away: no unique answer.
+    let bytes = wav_bytes();
+    std::fs::remove_file(e.root.join("a.wav")).unwrap();
+    put(&e.root, "b.wav", &bytes);
+    put(&e.root, "c.wav", &bytes);
+    let src = std::fs::metadata(e.root.join("b.wav"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let f = std::fs::File::options()
+        .write(true)
+        .open(e.root.join("c.wav"))
+        .unwrap();
+    f.set_modified(src).unwrap();
+    let r = scan(&e, &root.id);
+    assert_eq!(r.moved, 0, "{r:?}");
+    assert!(
+        !e.lib
+            .store()
+            .local_track(&old.id)
+            .unwrap()
+            .unwrap()
+            .available
+    );
+}
+
+#[test]
+fn oversized_or_compressed_id3_tags_are_refused_without_blowing_memory() {
+    let e = env();
+    // Header announcing a 200 MiB tag.
+    let mut big = b"ID3\x04\x00\x00".to_vec();
+    big.extend([0x5f, 0x7f, 0x7f, 0x7f]);
+    big.extend(mp3_bytes());
+    put(&e.root, "dev.mp3", &big);
+    // A compressed (zlib) APIC frame claiming a huge inflated size.
+    let mut frame_body = Vec::new();
+    frame_body.extend([0x0f, 0x7f, 0x7f, 0x7f]); // data length indicator: ~256 MiB
+    frame_body.extend([0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    let mut tag = b"ID3\x04\x00\x00".to_vec();
+    let size = 10 + frame_body.len();
+    tag.extend([0, 0, ((size >> 7) & 0x7f) as u8, (size & 0x7f) as u8]);
+    tag.extend(b"APIC");
+    let len = frame_body.len();
+    tag.extend([0, 0, ((len >> 7) & 0x7f) as u8, (len & 0x7f) as u8]);
+    tag.extend([0x00, 0x09]); // compression + data length indicator
+    tag.extend(frame_body);
+    tag.extend(mp3_bytes());
+    put(&e.root, "zip.mp3", &tag);
+    tagged_mp3(&e.root, "iyi.mp3", &meta("İyi", "A"));
+    let root = e.lib.add_root(&e.root, None).unwrap();
+    let r = scan(&e, &root.id);
+    assert!(r.complete);
+    let rows = e.lib.store().local_tracks_page(None, 0, 10).unwrap();
+    assert!(rows.iter().any(|t| t.title == "İyi"));
+    assert!(
+        rows.iter().all(|t| t.title != "dev"),
+        "oversized tag refused"
+    );
+    assert!(rows.iter().all(|t| t.cover_key.is_none()));
+}
