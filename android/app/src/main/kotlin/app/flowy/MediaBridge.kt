@@ -98,15 +98,21 @@ object MediaBridge {
         durationMs: Long, positionMs: Long, playing: Boolean, hasNext: Boolean, hasPrev: Boolean,
     ) {
         snapshot = MediaSnapshot(hasTrack, key, title, artist, album, artUri, durationMs, positionMs, playing, hasNext, hasPrev)
-        rustPlaying = playing && hasTrack
-        main.post { onSnapshot() }
+        val rp = playing && hasTrack
+        rustPlaying = rp
+        // Her geri çağrı kendi "çalıyor" değerini taşır: art arda gelen güncellemeler paylaşılan
+        // son değeri okuyup birbirinin durdurma onayını yutmaz.
+        main.post { onSnapshot(rp) }
     }
 
-    private fun onSnapshot() {
+    /** Durdurulmuş hizmette bekleyen çal isteği: hizmet ön plana geçip odak alınınca yürütülür. */
+    @Volatile var pendingPlay = false
+
+    private fun onSnapshot(rp: Boolean) {
         if (snapshot.playing && snapshot.hasTrack) askNotificationPermissionOnce()
         val svc = service
         if (svc != null) {
-            svc.refresh()
+            svc.refresh(rp)
             return
         }
         // Hizmet yalnız çalma başladığında (kullanıcının çal eylemi) başlatılır.

@@ -63,6 +63,12 @@ pub fn provider() -> Option<Arc<dyn DocProvider>> {
 
 const REL_PREFIX: &str = "doc-";
 
+/// Sağlayıcı belge kimliği için üst sınır (bayt). Masaüstü göreli yol sınırından bağımsızdır;
+/// yüzde kodlama en çok 3 katına çıkarır.
+pub const MAX_DOC_ID_BYTES: usize = 2048;
+/// Kodlanmış SAF adresinin üst sınırı (karakter).
+pub const MAX_SAF_REL_CHARS: usize = MAX_DOC_ID_BYTES * 3 + 16;
+
 /// SAF parçasının depodaki göreli adresi: `doc-<yüzde kodlu belge kimliği>.<uzantı>`. Anahtar
 /// sağlayıcının kalıcı belge kimliğidir (görünen ad değil); kodlama `/`, `:`, `.` içermez, bu
 /// yüzden tek, güvenli bir yol parçasıdır. Uzantı yalnız kapsayıcı türünü tanımak içindir.
@@ -90,7 +96,7 @@ pub fn rel_for(doc_id: &str, display_name: &str) -> String {
 pub fn id_of_rel(rel: &str) -> Option<String> {
     let body = rel.strip_prefix(REL_PREFIX)?;
     let enc = body.rsplit_once('.').map_or(body, |(e, _)| e);
-    if enc.is_empty() || enc.len() > 1000 {
+    if enc.is_empty() || enc.len() > MAX_DOC_ID_BYTES * 3 {
         return None;
     }
     let bytes = enc.as_bytes();
@@ -135,6 +141,15 @@ mod tests {
         }
         // Adsız/uzantısız ad: yine de çözülür.
         assert_eq!(id_of_rel(&rel_for("x:1", "noext")).as_deref(), Some("x:1"));
+    }
+
+    #[test]
+    fn long_turkish_ids_beyond_the_desktop_rel_limit_roundtrip() {
+        let id = format!("primary:{}", "ğ".repeat(900));
+        let rel = rel_for(&id, "a.mp3");
+        assert!(rel.chars().count() > 1024);
+        assert!(rel.chars().count() <= MAX_SAF_REL_CHARS);
+        assert_eq!(id_of_rel(&rel).as_deref(), Some(id.as_str()));
     }
 
     #[test]

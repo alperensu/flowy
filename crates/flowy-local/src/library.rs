@@ -95,8 +95,11 @@ impl LocalLibrary {
     /// folder, or the same as / inside / above an existing root.
     pub fn add_root(&self, path: &Path, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
         if let Some(uri) = path.to_str().filter(|p| crate::saf::is_saf(p)) {
+            // Sağlayıcı sorguları (yavaş/takılı olabilir) kilidin DIŞINDA; kilit yalnız kısa kayıt ve
+            // izin kararını sıralar.
+            let probe = self.probe_saf_root(uri, display_name);
             let _guard = ROOTS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let res = self.add_saf_root(uri, display_name);
+            let res = probe.and_then(|name| self.add_saf_root(uri, &name));
             if res.is_err() {
                 // Reddedilen klasör (iç içe, izin yok): seçicinin aldığı kalıcı izin tutulmaz,
                 // ama başka bir kök aynı ağacı kullanıyorsa (eşzamanlı ekleme) dokunulmaz.
@@ -117,14 +120,23 @@ impl LocalLibrary {
             .add_local_root(&id, &canon_str, &name, Some(&identity))
     }
 
-    /// SAF klasörü: izin sürmeli. Aynı klasör yeniden seçilirse (izin yenilendi) mevcut kök döner,
-    /// böylece katalog ve parça kimlikleri korunur.
-    fn add_saf_root(&self, uri: &str, display_name: Option<&str>) -> anyhow::Result<LocalRoot> {
+    /// SAF klasörünün erişimini ve görünen adını sağlayıcıdan sorar (kilitsiz).
+    fn probe_saf_root(&self, uri: &str, display_name: Option<&str>) -> anyhow::Result<String> {
         let provider = crate::saf::provider()
             .ok_or_else(|| anyhow::anyhow!("bu cihazda klasör erişimi (SAF) kurulu değil"))?;
         provider
             .root_status(uri)
             .map_err(|_| anyhow::anyhow!("klasöre erişim izni yok"))?;
+        Ok(display_name
+            .map(str::to_owned)
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| provider.root_name(uri))
+            .unwrap_or_else(|| "Müzik".to_string()))
+    }
+
+    /// SAF kaydı (`ROOTS_LOCK` altında, sağlayıcı çağrısı yok). Aynı klasör yeniden seçilirse
+    /// (izin yenilendi) mevcut kök döner, böylece katalog ve parça kimlikleri korunur.
+    fn add_saf_root(&self, uri: &str, name: &str) -> anyhow::Result<LocalRoot> {
         if let Some(r) = self
             .store
             .local_roots()?
@@ -133,13 +145,8 @@ impl LocalLibrary {
         {
             return Ok(r);
         }
-        let name = display_name
-            .map(str::to_owned)
-            .filter(|n| !n.trim().is_empty())
-            .or_else(|| provider.root_name(uri))
-            .unwrap_or_else(|| "Müzik".to_string());
         let id = uuid::Uuid::new_v4().to_string();
-        self.store.add_local_root(&id, uri, &name, None)
+        self.store.add_local_root(&id, uri, name, None)
     }
 
     pub fn roots(&self) -> anyhow::Result<Vec<LocalRoot>> {

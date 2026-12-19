@@ -149,6 +149,13 @@ class FlowyPlaybackService : MediaSessionService() {
                 player?.refresh()
             }
         }
+        if (MediaBridge.pendingPlay) {
+            MediaBridge.pendingPlay = false
+            if (requestFocus()) {
+                MediaBridge.optimisticPlaying(true)
+                MediaBridge.command(MediaBridge.CMD_PLAY)
+            }
+        }
         val r = super.onStartCommand(intent, flags, startId)
         // Hizmet, çalma başladıktan sonra açılır: odak burada (ön plandan sonra) alınır; alınamazsa duraklat.
         if (MediaBridge.snapshot.playing && !requestFocus()) {
@@ -271,19 +278,19 @@ class FlowyPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     /** Rust'tan yeni anlık görüntü geldi. */
-    fun refresh() {
+    fun refresh(rustPlayingNow: Boolean = MediaBridge.rustPlaying) {
         val s = MediaBridge.snapshot
         if (stopping) {
             // Durdurma sonrası: Rust'ın "çalmıyor" onayı (nesil) görülene kadar gecikmiş "çalıyor"
             // durumu yok sayılır; onaydan sonra gelen "çalıyor" gerçek bir çal isteğidir ve hizmeti
             // yeniden ön plana alır.
             if (stopAckPending) {
-                if (!MediaBridge.rustPlaying ||
+                if (!rustPlayingNow ||
                     android.os.SystemClock.uptimeMillis() - stoppedAt > STOP_ACK_MAX_MS
                 ) stopAckPending = false
                 return
             }
-            if (!MediaBridge.rustPlaying) return
+            if (!rustPlayingNow) return
             MediaBridge.requestServiceStart()
             return
         }
@@ -309,8 +316,12 @@ class FlowyPlaybackService : MediaSessionService() {
     /** Oturumdan gelen çal isteği: durdurulmuş hizmet yeniden başlatılır, sonra odak istenir. */
     private fun wantPlay(): Boolean {
         if (stopping) {
+            // Hizmet kapanıyor/kapalı: isteği beklet; yeniden başlayan onStartCommand ön plana geçer,
+            // odağı ister ve çalar. Burada (ön plan yokken) odak istenmez.
             stopAckPending = false
+            MediaBridge.pendingPlay = true
             MediaBridge.requestServiceStart()
+            return false
         }
         return requestFocus()
     }

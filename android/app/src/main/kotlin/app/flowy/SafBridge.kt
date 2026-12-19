@@ -181,9 +181,10 @@ object SafBridge {
 
     /**
      * Rust arama (seek) ister. Sağlayıcı pipe/soket verdiyse içerik, boyutu ve süresi sınırlı geçici
-     * bir dosyaya aktarılır ve onun tanıtıcısı verilir (dosya açıldıktan hemen sonra silinir).
-     * Kopya ayrı bir iş parçacığında çalışır; süre dolarsa iptal edilir ve kaynak tanıtıcı kapatılır
-     * (okuma takılı kalsa da çağıran bekletilmez). Her hata yolunda tüm tanıtıcılar kapanır.
+     * bir dosyaya aktarılır ve onun tanıtıcısı verilir. Geçici dosyanın sahibi ve temizleyicisi
+     * ÇALIŞAN İŞTİR (oluşturur, kopyalar, açar, siler; her yolda `finally`). Çağıran süre dolunca
+     * `state` ile iptal eder (0 bekliyor, 1 devredildi, 2 iptal): devir ile iptal tek CAS ile
+     * ayrılır, iptal edilmiş işin ürettiği tanıtıcıyı iş kendisi kapatır.
      */
     internal fun seekableFd(pfd: ParcelFileDescriptor, timeoutMs: Long = COPY_TIMEOUT_MS): Int {
         if (isSeekable(pfd)) return pfd.detachFd()
@@ -192,50 +193,62 @@ object SafBridge {
             pfd.close()
             return ERR_OTHER
         }
-        val tmp = try {
-            java.io.File.createTempFile("saf-", ".tmp", dir)
-        } catch (e: Exception) {
-            android.util.Log.w("flowy", "geçici dosya açılamadı: $e")
-            try { pfd.close() } catch (_: Exception) {}
-            return ERR_OTHER
-        }
-        val task = copier.submit<Boolean> {
-            var total = 0L
-            ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (!Thread.currentThread().isInterrupted) {
-                        val n = input.read(buf)
-                        if (n < 0) return@submit true
-                        total += n
-                        if (total > MAX_COPY_BYTES) {
-                            android.util.Log.w("flowy", "aranamayan SAF kaynağı çok büyük, atlandı")
-                            return@submit false
+        val state = java.util.concurrent.atomic.AtomicInteger(0)
+        val task = copier.submit<Int> {
+            var tmp: java.io.File? = null
+            var out: ParcelFileDescriptor? = null
+            try {
+                tmp = java.io.File.createTempFile("saf-", ".tmp", dir)
+                var total = 0L
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    tmp.outputStream().use { o ->
+                        val buf = ByteArray(64 * 1024)
+                        while (state.get() == 0) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_COPY_BYTES) {
+                                android.util.Log.w("flowy", "aranamayan SAF kaynağı çok büyük, atlandı")
+                                return@submit ERR_OTHER
+                            }
+                            o.write(buf, 0, n)
                         }
-                        out.write(buf, 0, n)
                     }
-                    false
                 }
+                if (state.get() != 0) return@submit ERR_OTHER
+                out = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+                if (state.compareAndSet(0, 1)) {
+                    val fd = out.detachFd()
+                    out = null
+                    fd
+                } else {
+                    ERR_OTHER
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("flowy", "aranamayan SAF kaynağı kopyalanamadı: $e")
+                ERR_OTHER
+            } finally {
+                try { out?.close() } catch (_: Exception) {}
+                try { pfd.close() } catch (_: Exception) {}
+                tmp?.delete()
             }
         }
-        try {
-            val ok = try {
-                task.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-            } catch (e: java.util.concurrent.TimeoutException) {
+        return try {
+            task.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            if (state.compareAndSet(0, 2)) {
                 android.util.Log.w("flowy", "aranamayan SAF kaynağı zamanında okunamadı, iptal edildi")
                 task.cancel(true)
-                try { pfd.close() } catch (_: Exception) {}
-                false
+                try { pfd.close() } catch (_: Exception) {} // takılı okumayı çözmeye çalışır
+                ERR_OTHER
+            } else {
+                // Devir tamamlanmış: sonuç hazır, onu al.
+                try { task.get(2, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { ERR_OTHER }
             }
-            if (!ok) return ERR_OTHER
-            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
         } catch (e: Exception) {
-            android.util.Log.w("flowy", "aranamayan SAF kaynağı kopyalanamadı: $e")
+            state.compareAndSet(0, 2)
             task.cancel(true)
-            try { pfd.close() } catch (_: Exception) {}
-            return ERR_OTHER
-        } finally {
-            tmp.delete()
+            ERR_OTHER
         }
     }
 

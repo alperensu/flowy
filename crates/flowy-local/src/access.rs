@@ -313,7 +313,7 @@ impl RootHandle {
     fn open_saf_file(&self, rel: &str) -> Result<VerifiedFile, LocalError> {
         use crate::saf::DocError;
         // Adres, sağlayıcının kalıcı belge kimliğidir (görünen ad değil).
-        if rel.chars().count() > MAX_REL_CHARS {
+        if rel.chars().count() > crate::saf::MAX_SAF_REL_CHARS {
             return Err(LocalError::UnsafePath("çok uzun yol"));
         }
         let doc_id =

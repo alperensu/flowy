@@ -1051,6 +1051,94 @@ fn repeated_play_while_stopped_resolving_loads_once() {
     );
 }
 
+fn count_play_cmds(r: &Rig) -> (usize, usize) {
+    let snap = r.sink.snapshot();
+    (
+        snap.iter()
+            .filter(|c| matches!(c, PlayerCommand::Play))
+            .count(),
+        snap.iter()
+            .filter(|c| matches!(c, PlayerCommand::Pause))
+            .count(),
+    )
+}
+
+fn start_playing(r: &Rig) {
+    r.play(&["a"]);
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+}
+
+#[test]
+fn unanswered_pause_and_play_do_not_block_later_toggles() {
+    // The engine emits no State for these (e.g. a paused load): the desire must not stick.
+    let r = rig();
+    start_playing(&r);
+    r.handle.send(AppCommand::Pause);
+    r.handle.send(AppCommand::Play);
+    r.handle.send(AppCommand::Pause);
+    r.sink
+        .wait_for("pause sent", |_| count_play_cmds(&r) == (1, 2));
+    // A toggle now means "play" (the desired state is paused), not "pause".
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink
+        .wait_for("toggle plays", |_| count_play_cmds(&r) == (2, 2));
+}
+
+#[test]
+fn toggle_play_after_media_pause_with_one_ack_acts_on_the_real_state() {
+    let r = rig();
+    start_playing(&r);
+    r.handle.send(AppCommand::Pause);
+    r.sink.wait_for("pause", |_| count_play_cmds(&r) == (0, 1));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Paused))
+        .unwrap();
+    r.wait_event(
+        "paused",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Paused),
+    );
+    r.handle.send(AppCommand::TogglePlay);
+    r.sink.wait_for("play", |_| count_play_cmds(&r) == (1, 1));
+    r.player
+        .send(PlayerEvent::State(PlaybackState::Playing))
+        .unwrap();
+    r.wait_event(
+        "playing again",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Playing),
+    );
+    // The single Playing answer cleared the desire: a media Pause still acts.
+    r.handle.send(AppCommand::Pause);
+    r.sink
+        .wait_for("pause acts", |_| count_play_cmds(&r) == (1, 2));
+}
+
+#[test]
+fn resolve_failure_does_not_block_a_new_play() {
+    let audio = FakeAudio::new();
+    audio.fail("a", ErrorKind::Network);
+    let r = rig_with(audio);
+    r.play(&["a"]);
+    r.wait_event(
+        "stopped",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.state == PlaybackState::Stopped),
+    );
+    // A Play that fails to resolve again, then a fix and a new Play.
+    r.handle.send(AppCommand::Play);
+    std::thread::sleep(Duration::from_millis(400));
+    r.audio.results.lock().unwrap().remove("a");
+    r.handle.send(AppCommand::Play);
+    r.sink.wait_for(
+        "load a",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("a.m4a")),
+    );
+}
+
 #[test]
 fn duck_multiplier_stays_apart_from_the_user_volume() {
     let r = rig();

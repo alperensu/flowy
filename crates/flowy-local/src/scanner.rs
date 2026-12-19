@@ -242,6 +242,8 @@ fn walk_saf(
     };
     // Klasörler de belge kimliğiyle gezilir (`""` = kök).
     let mut stack: Vec<(String, usize)> = vec![(String::new(), 0)];
+    // Aynı belge/klasör birden fazla üst klasörden dönerse tek kez işlenir (tek aday, tek UUID).
+    let mut visited: HashSet<String> = HashSet::new();
     while let Some((dir, depth)) = stack.pop() {
         if opts.cancel.load(Ordering::Relaxed) {
             return Walked {
@@ -260,8 +262,11 @@ fn walk_saf(
         };
         entries.sort_by(|a, b| a.id.cmp(&b.id));
         for e in entries {
-            if e.id.is_empty() {
+            if e.id.is_empty() || e.id.len() > crate::saf::MAX_DOC_ID_BYTES {
                 counters.errors += 1;
+                continue;
+            }
+            if !visited.insert(e.id.clone()) {
                 continue;
             }
             if e.is_dir {

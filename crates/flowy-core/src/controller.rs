@@ -361,14 +361,14 @@ pub struct Controller {
     paused_resolve: bool,
     pending_play: bool,
     restored_awaiting_play: bool,
-    /// Latest idempotent `Play`/`Pause` request (media sessions): while commands are still in
-    /// flight (`play_inflight > 0`: engine confirmations not yet seen) the *intent* decides what
-    /// the next request means, not the engine's lagging state. Desktop `TogglePlay` ignores it.
-    play_intent: bool,
+    /// Latest requested play state (Play/Pause/TogglePlay) the engine has not confirmed yet.
+    /// While set it decides what the next request means instead of the engine's lagging state.
+    /// Cleared when an engine `State` matches it, on track load, Stop, resolve failure and error.
+    /// `desired_at` bounds a desire the engine never answers (e.g. paused loads emit no State).
+    desired_playing: Option<bool>,
+    desired_at: Option<Instant>,
     /// Ducking multiplier applied on top of `volume` (1.0 = none).
     duck: f32,
-    play_inflight: u32,
-    play_intent_until: Option<Instant>,
     /// Why the current track cannot play (shown once when it is skipped).
     unplayable_reason: Option<String>,
     /// Generation id of the engine stream that belongs to the current track: the id of the
@@ -769,10 +769,9 @@ impl Controller {
             paused_resolve: false,
             pending_play: false,
             restored_awaiting_play: false,
-            play_intent: false,
+            desired_playing: None,
+            desired_at: None,
             duck: 1.0,
-            play_inflight: 0,
-            play_intent_until: None,
             unplayable_reason: None,
             cur_load: 0,
             failed_local: HashSet::new(),
@@ -1312,32 +1311,7 @@ impl Controller {
             }
             AppCommand::Play => self.request_playing(true),
             AppCommand::Pause => self.request_playing(false),
-            AppCommand::TogglePlay => match self.state {
-                PlaybackState::Playing if self.paused_resolve => {
-                    self.pending_play = false;
-                    self.state = PlaybackState::Paused;
-                    self.emit_now_playing();
-                }
-                PlaybackState::Paused if self.paused_resolve => {
-                    self.restored_awaiting_play = false;
-                    self.pending_play = true;
-                    self.state = PlaybackState::Playing;
-                    self.emit_now_playing();
-                }
-                PlaybackState::Playing => self.sink.send(PlayerCommand::Pause),
-                PlaybackState::Paused => {
-                    self.restored_awaiting_play = false;
-                    self.sink.send(PlayerCommand::Play);
-                }
-                PlaybackState::Stopped => {
-                    if self.queue.current().is_some() {
-                        self.restored_awaiting_play = false;
-                        // A manual retry starts a fresh run of skips.
-                        self.skips = 0;
-                        self.enter_current(true);
-                    }
-                }
-            },
+            AppCommand::TogglePlay => self.toggle_play(),
             AppCommand::Seek(ms) => self.seek(ms),
             AppCommand::SetDuck(f) => {
                 self.duck = f.clamp(0.0, 1.0);
@@ -1833,6 +1807,7 @@ impl Controller {
                         self.pending_play = false;
                         self.paused_resolve = false;
                         self.state = PlaybackState::Stopped;
+                        self.clear_desired();
                         self.emit_now_playing();
                     }
                 } else if audible {
@@ -1917,6 +1892,7 @@ impl Controller {
             self.position_ms = 0;
             self.pending_seek = None;
             self.state = PlaybackState::Stopped;
+            self.clear_desired();
             self.emit_now_playing();
             self.emit_queue();
             self.emit(CoreEvent::Lyrics(None));
@@ -2972,6 +2948,7 @@ impl Controller {
                 self.sink.send(PlayerCommand::Stop);
                 self.reset_preload();
                 self.state = PlaybackState::Stopped;
+                self.clear_desired();
                 self.emit_now_playing();
                 false
             }
@@ -3024,20 +3001,30 @@ impl Controller {
         self.enter_current_with(load, true);
     }
 
-    /// Whether playback is (or is about to be) on, counting requests the engine has not
-    /// confirmed yet. Unconfirmed requests expire so a lost confirmation cannot stick.
+    /// Whether playback is (or is about to be) on, counting a request the engine has not
+    /// confirmed yet.
     fn effective_playing(&mut self) -> bool {
-        if self.play_inflight > 0 && self.play_intent_until.is_some_and(|t| Instant::now() > t) {
-            self.play_inflight = 0;
+        if self
+            .desired_at
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(15))
+        {
+            self.desired_playing = None;
         }
-        if self.play_inflight > 0 {
-            self.play_intent
-        } else {
-            self.state == PlaybackState::Playing
-        }
+        self.desired_playing
+            .unwrap_or(self.state == PlaybackState::Playing)
     }
 
-    /// Idempotent Play (`want`) / Pause: acts only when the *intended* state changes, and sends
+    fn set_desired(&mut self, want: bool) {
+        self.desired_playing = Some(want);
+        self.desired_at = Some(Instant::now());
+    }
+
+    fn clear_desired(&mut self) {
+        self.desired_playing = None;
+        self.desired_at = None;
+    }
+
+    /// Idempotent Play (`want`) / Pause: acts only when the *desired* state changes and sends
     /// the explicit engine command, so Play, Pause, Play in quick succession ends playing even
     /// while the engine's confirmations are delayed. A repeated Play while a stopped track is
     /// still resolving does not start a second load.
@@ -3047,7 +3034,7 @@ impl Controller {
         }
         if self.paused_resolve {
             // No Load has reached the engine yet: the local toggle path remembers the request.
-            self.on_command(AppCommand::TogglePlay);
+            self.toggle_by_state();
             return;
         }
         match self.state {
@@ -3056,9 +3043,7 @@ impl Controller {
                     self.restored_awaiting_play = false;
                     self.skips = 0;
                     self.enter_current(true);
-                    self.play_intent = true;
-                    self.play_inflight = 1;
-                    self.play_intent_until = Some(Instant::now() + Duration::from_secs(10));
+                    self.set_desired(true);
                 }
             }
             PlaybackState::Playing | PlaybackState::Paused => {
@@ -3068,9 +3053,55 @@ impl Controller {
                 } else {
                     self.sink.send(PlayerCommand::Pause);
                 }
-                self.play_intent = want;
-                self.play_inflight += 1;
-                self.play_intent_until = Some(Instant::now() + Duration::from_secs(3));
+                self.set_desired(want);
+            }
+        }
+    }
+
+    /// `TogglePlay`: toggles the desired state when one is pending, else acts on the current
+    /// state (desktop behaviour for a single toggle is unchanged).
+    fn toggle_play(&mut self) {
+        if self.desired_playing.is_some() {
+            let now = self.effective_playing();
+            // `effective_playing` may have expired the desire.
+            if self.desired_playing.is_some() {
+                self.request_playing(!now);
+                return;
+            }
+        }
+        self.toggle_by_state();
+    }
+
+    fn toggle_by_state(&mut self) {
+        match self.state {
+            PlaybackState::Playing if self.paused_resolve => {
+                self.pending_play = false;
+                self.state = PlaybackState::Paused;
+                self.emit_now_playing();
+            }
+            PlaybackState::Paused if self.paused_resolve => {
+                self.restored_awaiting_play = false;
+                self.pending_play = true;
+                self.state = PlaybackState::Playing;
+                self.emit_now_playing();
+            }
+            PlaybackState::Playing => {
+                self.sink.send(PlayerCommand::Pause);
+                self.set_desired(false);
+            }
+            PlaybackState::Paused => {
+                self.restored_awaiting_play = false;
+                self.sink.send(PlayerCommand::Play);
+                self.set_desired(true);
+            }
+            PlaybackState::Stopped => {
+                if self.queue.current().is_some() {
+                    self.restored_awaiting_play = false;
+                    // A manual retry starts a fresh run of skips.
+                    self.skips = 0;
+                    self.enter_current(true);
+                    self.set_desired(true);
+                }
             }
         }
     }
@@ -3109,6 +3140,7 @@ impl Controller {
         }
         self.paused_resolve = false;
         self.pending_play = false;
+        self.clear_desired();
         // Normally already flushed with a precise reason by the caller.
         self.finish_listen(EndedReason::Skipped);
         self.cur_taste_off = self.current_taste_off();
@@ -3913,6 +3945,7 @@ impl Controller {
             self.sink.send(PlayerCommand::Stop);
             self.stream_pending();
             self.state = PlaybackState::Stopped;
+            self.clear_desired();
             self.emit_now_playing();
             return;
         }
@@ -3929,6 +3962,7 @@ impl Controller {
             None => {
                 self.sink.send(PlayerCommand::Stop);
                 self.state = PlaybackState::Stopped;
+                self.clear_desired();
                 self.emit_now_playing();
             }
         }
@@ -3988,7 +4022,11 @@ impl Controller {
         }
         match ev {
             PlayerEvent::State(s) => {
-                self.play_inflight = self.play_inflight.saturating_sub(1);
+                if self.desired_playing == Some(s == PlaybackState::Playing)
+                    || s == PlaybackState::Stopped
+                {
+                    self.clear_desired();
+                }
                 self.state = s;
                 if s != PlaybackState::Stopped {
                     self.last_active = s;
@@ -4552,6 +4590,7 @@ impl Controller {
                 self.queue.next();
                 self.enter_current(false);
                 self.state = PlaybackState::Stopped;
+                self.clear_desired();
                 self.emit_now_playing();
             }
             return;
@@ -4572,6 +4611,7 @@ impl Controller {
                 self.emit_audio_settings();
             }
             self.state = PlaybackState::Stopped;
+            self.clear_desired();
             self.emit_now_playing();
             if self.auto_radio
                 && !self.shared_playback
@@ -4594,6 +4634,7 @@ impl Controller {
                 self.sink.send(PlayerCommand::Stop);
                 self.reset_preload();
                 self.state = PlaybackState::Stopped;
+                self.clear_desired();
                 self.emit_now_playing();
                 return;
             }
@@ -4602,6 +4643,7 @@ impl Controller {
             self.sink.send(PlayerCommand::Stop);
             self.reset_preload();
             self.state = PlaybackState::Stopped;
+            self.clear_desired();
             self.emit_now_playing();
             return;
         }
@@ -4677,6 +4719,7 @@ impl Controller {
                         self.sink.send(PlayerCommand::Stop);
                         self.stream_pending();
                         self.state = PlaybackState::Stopped;
+                        self.clear_desired();
                         self.emit_now_playing();
                         self.toast("Şarkı yüklenemedi, bağlantını kontrol et");
                     }
