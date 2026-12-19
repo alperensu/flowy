@@ -1,26 +1,318 @@
-//! Android giriş noktası (iskelet): masaüstü `main.rs` yerine `flowy-android` bunu çağırır.
+//! Android giriş noktası: masaüstü `main.rs` kablolamasının Windows'a özgü parçalar çıkarılmış hâli.
 //!
-//! Bu aşamada yalnız mevcut Slint arayüzü ve yerel depo açılır; çekirdek (ses, YouTube Music),
-//! medya oturumu ve yerel dosya seçici sonraki görevlerdedir. Ekranda görünen şarkı ve bildirim
-//! ÖRNEK DURUMDUR ve öyle adlandırılmıştır.
+//! Çekirdek (YouTube Music, ses motoru, denetleyici), sayfalar, görsel yükleyici ve depo gerçek
+//! olarak bağlıdır. Android'de olmayanlar (tepsi, SMTC, güncelleyici, MCP, Discord, yt-dlp yedeği,
+//! dosya pencereleri, yerel klasör taraması, mini oynatıcı) bağlanmaz; bu görevde telefon
+//! yerleşimi de yoktur. Not: `wire_callbacks`, `spawn_store_worker`, `persist`, `cover_urls`
+//! `main.rs`'ten kopyadır; ortaklaştırma sonraki işte yapılacak.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use crossbeam_channel::{Sender, unbounded};
 use slint::ComponentHandle;
 
-use crate::bridge::{Shell, with_shell};
-use crate::{AppState, AppWindow, DataDirs, data_dirs, warn};
+use crate::bridge::{Shell, post, with_shell};
+use crate::i18n::t;
+use crate::images::ImageLoader;
+use crate::meta::Meta;
+use crate::pages::controller::{PagesCtl, post_pages, with_pages};
+use crate::pages::settings::{CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs};
+use crate::{AppState, AppWindow, DataDirs, StoreJob, data_dirs, keys, warn};
+use flowy_audio::{AudioEngine, EngineConfig};
+use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions};
+use flowy_lrclib::LrcLib;
+use flowy_plugin_api::FallbackLyrics;
 use flowy_store::Store;
+use flowy_ytmusic::YtMusic;
 
 /// Uygulamanın veri (`filesDir`) ve önbellek (`cacheDir`) klasörleri.
 pub struct AndroidPaths {
     pub files_dir: PathBuf,
     pub cache_dir: PathBuf,
+    /// Cihazın arayüz dilleri ("tr-TR" gibi), öncelik sırasıyla.
+    pub locales: Vec<String>,
+}
+
+thread_local! {
+    static UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[allow(dead_code)]
+fn sh_ui() -> Option<AppWindow> {
+    UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+/// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
+fn spawn_store_worker(store: Store) -> Sender<StoreJob> {
+    let (tx, rx) = unbounded::<StoreJob>();
+    let _ = std::thread::Builder::new()
+        .name("flowy-store".into())
+        .spawn(move || {
+            while let Ok(job) = rx.recv() {
+                // Bir işteki panik işçiyi öldürmesin; sonraki kayıt ve yüklemeler sürsün.
+                let run = std::panic::AssertUnwindSafe(|| job(&store));
+                if std::panic::catch_unwind(run).is_err() {
+                    warn("depo işi beklenmedik biçimde durdu".to_string());
+                }
+            }
+        });
+    tx
+}
+
+/// Ayarı arka planda yazar; hata kaydedilir.
+fn persist<T: serde::Serialize + Send + 'static>(
+    tx: &Sender<StoreJob>,
+    key: &'static str,
+    value: T,
+) {
+    let _ = tx.send(Box::new(move |st: &Store| {
+        if let Err(e) = st.set(key, &value) {
+            warn(format!("ayar kaydedilemedi ({key}): {e:#}"));
+        }
+    }));
+}
+
+/// İndirilen şarkının kapakları: arayüzün görsel önbelleğinden istediği adres ve boyutların
+/// aynısı (çevrimdışıyken aynı anahtarla bulunsun diye).
+fn cover_urls(t: &flowy_plugin_api::Track) -> Vec<(String, Option<u32>)> {
+    use crate::pages::{LARGE_ART_PX, NOW_ART_PX, ROW_ART_PX};
+    let mut v = vec![
+        (
+            crate::pages::row_art_url(t).to_string(),
+            Some(ROW_ART_PX),
+        ),
+        (
+            crate::pages::large_art_url(&t.thumbnails),
+            Some(LARGE_ART_PX),
+        ),
+    ];
+    if let Some(th) = t.best_thumbnail(crate::images::COVER_PX) {
+        v.push((th.url.clone(), Some(crate::images::COVER_PX)));
+    }
+    if let Some(th) = t.best_thumbnail(400) {
+        v.push((th.url.clone(), None));
+    }
+    let (now, fallback) = crate::pages::now_art_urls(&t.thumbnails);
+    v.push((now, Some(NOW_ART_PX)));
+    if let Some(f) = fallback {
+        v.push((f, Some(NOW_ART_PX)));
+    }
+    v.retain(|(u, _)| !u.is_empty());
+    v
+}
+
+/// Ses önbelleği (`<veri>/audio-cache`); açılamazsa önbelleksiz çalınır.
+fn open_media(store: &Store, images_dir: &std::path::Path) -> Option<Arc<MediaCache>> {
+    let dir = images_dir.parent()?.join("audio-cache");
+    match MediaCache::open(dir, store.clone()) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            warn(format!("ses önbelleği açılamadı: {e}"));
+            None
+        }
+    }
+}
+
+fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
+    let s = ui.global::<AppState>();
+    s.on_toggle_play(|| with_shell(|sh| sh.send(AppCommand::TogglePlay)));
+    s.on_next(|| with_shell(|sh| sh.send(AppCommand::Next)));
+    s.on_prev(|| with_shell(|sh| sh.send(AppCommand::Prev)));
+    s.on_seek(|ms| with_shell(|sh| sh.seek(ms)));
+    s.on_set_volume(|v| with_shell(|sh| sh.set_volume(v)));
+    let tx = store_tx.clone();
+    s.on_commit_volume(move |v| {
+        with_shell(|sh| sh.commit_volume(v));
+        persist(&tx, keys::VOLUME, v.clamp(0.0, 1.0));
+    });
+    let tx = store_tx.clone();
+    s.on_toggle_mute(move || {
+        let mut v = 0.0;
+        with_shell(|sh| v = sh.toggle_mute());
+        persist(&tx, keys::VOLUME, v);
+    });
+    s.on_toggle_shuffle(|| with_shell(|sh| sh.toggle_shuffle()));
+    s.on_cycle_repeat(|| with_shell(|sh| sh.cycle_repeat()));
+    s.on_toggle_like(|| with_shell(|sh| sh.toggle_like()));
+    s.on_accept_current_recommendation(|| {
+        with_shell(|sh| sh.accept_current_recommendation());
+    });
+    s.on_reject_current_recommendation(|| {
+        with_shell(|sh| sh.reject_current_recommendation());
+    });
+    s.on_navigate(|page, id| {
+        with_shell(|sh| sh.navigate(page, &id));
+        with_pages(|p| p.route_changed());
+    });
+    s.on_go_back(|| {
+        with_shell(|sh| sh.go_back());
+        with_pages(|p| p.route_changed());
+    });
+    s.on_go_forward(|| {
+        with_shell(|sh| sh.go_forward());
+        with_pages(|p| p.route_changed());
+    });
+    s.on_queue_move(|from, to| {
+        if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
+            with_shell(|sh| sh.move_queue_selection(f, t));
+        }
+    });
+    s.on_queue_remove(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.send(AppCommand::RemoveUpcoming(i)));
+        }
+    });
+    s.on_queue_accept_recommendation(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.accept_recommendation(i));
+        }
+    });
+    s.on_queue_reject_recommendation(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.reject_recommendation(i));
+        }
+    });
+    s.on_queue_clear(|| with_shell(|sh| sh.send(AppCommand::ClearUpcoming)));
+    s.on_queue_select(|i, ctrl, shift| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.select_queue_row(i, ctrl, shift));
+        }
+    });
+    s.on_queue_filter(|text| with_shell(|sh| sh.set_queue_filter(&text)));
+    s.on_queue_save_list(|| with_shell(|sh| sh.queue_save_list()));
+    s.on_queue_select_all(|| with_shell(|sh| sh.select_all_queue()));
+    s.on_queue_clear_selection(|| with_shell(|sh| sh.clear_queue_selection()));
+    s.on_queue_delete_selection(|i| {
+        if let Ok(i) = usize::try_from(i) {
+            with_shell(|sh| sh.delete_queue_selection(i));
+        }
+    });
+    s.on_toast_undo(|| with_shell(|sh| sh.undo_toast()));
+    ui.global::<crate::NowState>()
+        .on_set_fullscreen(|on| with_shell(|sh| sh.set_lyrics_fullscreen(on)));
+}
+
+
+/// Arka ucu (YouTube Music, ses motoru, denetleyici) ayrı iş parçacığında kurar.
+fn start_core(
+    store: Store,
+    volume: f32,
+    ytmusic_dir: PathBuf,
+    media: Option<Arc<MediaCache>>,
+    images_dir: PathBuf,
+) {
+    let _ = std::thread::Builder::new()
+        .name("flowy-startup".into())
+        .spawn(move || {
+            let country: Option<String> = None;
+            let region = flowy_ytmusic::region::resolve_region(country.as_deref());
+            let yt = match YtMusic::with_region(&ytmusic_dir, &region)
+                .or_else(|_| YtMusic::new(&ytmusic_dir))
+            {
+                Ok(yt) => yt,
+                Err(e) => {
+                    warn(format!("YouTube Music başlatılamadı: {e:#}"));
+                    post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
+                    post_pages(|p| p.set_meta_failed());
+                    return;
+                }
+            };
+            let meta = match Meta::start(yt.clone()) {
+                Ok(m) => m,
+                Err(e) => {
+                    warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
+                    post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
+                    post_pages(|p| p.set_meta_failed());
+                    return;
+                }
+            };
+            {
+                let meta = meta.clone();
+                post_pages(move |p| p.set_meta(meta));
+            }
+            let config = EngineConfig {
+                rewriter: yt.url_rewriter(),
+                cache: media.as_ref().map(|m| m.audio_cache()),
+                position_interval_ms: 100,
+                near_end_ms: 15_000,
+                output_device: store.get(crate::audio_ui::OUTPUT_DEVICE_KEY),
+            };
+            let (audio, player_events) = match AudioEngine::start(config) {
+                Ok(v) => v,
+                Err(e) => {
+                    warn(format!("ses aygıtı açılamadı: {e:#}"));
+                    post(|sh| sh.show_toast(t("Ses aygıtı açılamadı")));
+                    return;
+                }
+            };
+            log::info!("ses motoru başladı (AAudio)");
+            crate::pulse::set_source(audio.level_source());
+            crate::audio_ui::set_spectrum_source(audio.spectrum_source());
+            let store_for_core = store.clone();
+            let (handle, events) = match media {
+                Some(media) => Controller::new_with_media(
+                    yt.clone(),
+                    yt.clone(),
+                    Arc::new(FallbackLyrics(Arc::new(LrcLib::new()), yt.clone())),
+                    Arc::new(audio),
+                    player_events,
+                    store_for_core,
+                    MediaOptions {
+                        media,
+                        rewriter: yt.url_rewriter(),
+                        images_dir: Some(images_dir),
+                        cover_urls: Some(Arc::new(cover_urls)),
+                    },
+                ),
+                None => Controller::new(
+                    yt.clone(),
+                    yt.clone(),
+                    Arc::new(FallbackLyrics(Arc::new(LrcLib::new()), yt.clone())),
+                    audio,
+                    player_events,
+                    store_for_core,
+                ),
+            };
+            let crossfade: u32 = store.get(CROSSFADE_KEY).unwrap_or(0);
+            let normalize: bool = store.get(NORMALIZE_KEY).unwrap_or(false);
+            handle.send(AppCommand::SetVolume(volume));
+            handle.send(AppCommand::SetCrossfadeMs(crossfade.min(12_000)));
+            handle.send(AppCommand::SetNormalize(normalize));
+            handle.send(AppCommand::RequestAudioSettings);
+            handle.send(AppCommand::SetPreload(
+                load_ui_prefs(&store)
+                    .perf
+                    .effective_preload_mode(crate::game::engaged()),
+            ));
+            {
+                let h2 = handle.clone();
+                post_pages(move |p| p.set_handle(h2));
+                let handle = handle.clone();
+                post(move |sh| {
+                    sh.handle = Some(handle);
+                    if let Some(ui) = sh_ui() {
+                        ui.global::<AppState>().set_core_ready(true);
+                    }
+                });
+            }
+            let integrations = Arc::new(flowy_integrations::Integrations::start(store.clone()));
+            crate::connections::set_integrations(Some(integrations.clone()));
+            while let Ok(ev) = events.recv() {
+                integrations.feed(&ev);
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_shell(|sh| sh.apply(ev));
+                });
+            }
+            crate::connections::set_integrations(None);
+            integrations.shutdown();
+        });
 }
 
 /// Android'de masaüstüne özgü özellikler (tepsi, SMTC, güncelleyici, MCP, Discord, yt-dlp yedeği,
-/// dosya pencereleri, yerel klasör taraması) derlenmez ya da sessizce devre dışıdır.
+/// dosya pencereleri, yerel klasör taraması, mini oynatıcı) bağlanmaz.
 pub fn run(paths: AndroidPaths) {
+    crate::i18n::set_android_locales(paths.locales.clone());
     let dirs: DataDirs = data_dirs(
         Some(paths.files_dir.clone()),
         paths.files_dir.clone(),
@@ -29,20 +321,18 @@ pub fn run(paths: AndroidPaths) {
     for d in [&dirs.images, &dirs.ytmusic, &dirs.logs] {
         let _ = std::fs::create_dir_all(d);
     }
-    // Depo: paketlenmiş SQLite'ın Android'de açıldığını doğrular.
-    let store = match Store::open(&dirs.db) {
-        Ok(s) => {
-            log::info!("depo açıldı: flowy.db");
-            Some(s)
-        }
+    std::panic::set_hook(Box::new(|info| log::error!("PANIK: {info}")));
+    let (store, store_error) = match Store::open(&dirs.db) {
+        Ok(s) => (s, false),
         Err(e) => {
             warn(format!("veritabanı açılamadı: {e:#}"));
-            None
+            (Store::open_in_memory().expect("bellek içi veritabanı"), true)
         }
     };
-    log::info!(
-        "iskelet: çekirdek, ses, MCP, güncelleyici, tepsi ve Discord Android'de devre dışı"
-    );
+    log::info!("depo açıldı: flowy.db (hata={store_error})");
+    let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
+    let language_index = crate::i18n::option_index(&language);
+    let volume: f32 = store.get::<f32>(keys::VOLUME).unwrap_or(0.6).clamp(0.0, 1.0);
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -50,18 +340,75 @@ pub fn run(paths: AndroidPaths) {
             return;
         }
     };
-    Shell::install(&ui);
-    {
-        // ÖRNEK DURUM: gerçek bir şarkı değil.
-        let state = ui.global::<AppState>();
-        let mut now = state.get_now();
-        now.has_track = true;
-        now.title = "Örnek şarkı (Android iskeleti)".into();
-        now.artist = "Örnek durum — çekirdek bağlı değil".into();
-        state.set_now(now);
+    let tag = crate::i18n::resolve(&language);
+    if let Err(e) = crate::i18n::select(tag) {
+        warn(format!("arayüz dili seçilemedi ({tag}): {e}"));
     }
-    with_shell(|sh| sh.show_toast("Android iskeleti: örnek durum, çekirdek henüz bağlı değil"));
-    drop(store);
+    log::info!("arayüz dili: {}", crate::i18n::active());
+    let prefs = load_ui_prefs(&store);
+    ui.global::<crate::SettingsState>().set_language(language_index);
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    let settings = ui.global::<crate::Settings>();
+    settings.set_japanese_font(crate::i18n::active() == "ja");
+    // Android'de yazılım/cam efekti yok: hafif mod ve zemin efekti kapalı.
+    settings.set_light_mode(true);
+    settings.set_backdrop_active(false);
+    apply_ui_prefs(&ui, &prefs);
+    let _display_watch = crate::display_prefs::watch(&ui);
+    ui.global::<AppState>().set_volume(volume);
+    Shell::install(&ui);
+    crate::audio_ui::install(&ui);
+    crate::pulse::install(&ui);
+    with_shell(|sh| sh.set_prefs(shell_prefs(&prefs, true)));
+    let (loader, thumbs) = ImageLoader::spawn(
+        dirs.images.clone(),
+        prefs.perf.image_cache.disk_bytes(),
+        true,
+        |res| post(move |sh| sh.on_image(res)),
+        |res| post_pages(move |p| p.on_thumb(res)),
+    );
+    with_shell(|sh| sh.set_images(loader));
+    let store_tx = spawn_store_worker(store.clone());
+    wire_callbacks(&ui, &store_tx);
+    PagesCtl::install(
+        &ui,
+        store_tx.clone(),
+        dirs.images.clone(),
+        prefs.perf.image_cache.ui_bytes(),
+        store.counter_enabled(),
+    );
+    if let Some(dir) = dirs.db.parent() {
+        with_pages(|p| p.set_data_dir(dir.to_path_buf()));
+    }
+    with_pages(|p| p.set_thumbs(thumbs));
+    with_pages(|p| p.set_renderer_baseline(true));
+    crate::game::init_config(crate::game::Config::load(&store));
+    let _ = store_tx.send(Box::new(|st: &Store| {
+        let (pinned, lists) = crate::bridge::load_sidebar(st);
+        post(move |sh| sh.set_sidebar(pinned, lists));
+    }));
+    let media = if store_error { None } else { open_media(&store, &dirs.images) };
+    {
+        let (store, dir, media, images) = (
+            store.clone(),
+            dirs.ytmusic.clone(),
+            media.clone(),
+            dirs.images.clone(),
+        );
+        with_pages(|p| {
+            p.set_core_retry(std::rc::Rc::new(move || {
+                start_core(store.clone(), volume, dir.clone(), media.clone(), images.clone())
+            }))
+        });
+    }
+    start_core(store.clone(), volume, dirs.ytmusic.clone(), media, dirs.images.clone());
+    if store_error {
+        with_shell(|sh| {
+            sh.show_toast(t(
+                "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
+            ))
+        });
+    }
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");
     }

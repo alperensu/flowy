@@ -102,9 +102,23 @@ fn windows_ui_locales() -> Vec<String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn windows_ui_locales() -> Vec<String> {
     Vec::new()
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_LOCALES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Android: cihazın arayüz dilleri (öncelik sırasıyla), açılışta bir kez verilir.
+#[cfg(target_os = "android")]
+pub fn set_android_locales(locales: Vec<String>) {
+    *ANDROID_LOCALES.lock().unwrap_or_else(|p| p.into_inner()) = locales;
+}
+
+#[cfg(target_os = "android")]
+fn windows_ui_locales() -> Vec<String> {
+    ANDROID_LOCALES.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// İlk Slint bileşeni oluşturulduktan sonra ve gösterilmeden önce çağrılır.
