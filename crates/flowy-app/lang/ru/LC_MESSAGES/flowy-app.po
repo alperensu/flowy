@@ -51,7 +51,7 @@ msgstr ", подменю"
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid ", dosya bulunamadı"
-msgstr ""
+msgstr ", файл не найден"
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid ", indirildi"
@@ -211,7 +211,7 @@ msgstr "Для аккордов трек должен быть в кэше"
 
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Akorlar yalnız YouTube Music şarkılarının sesinden çıkarılır."
-msgstr ""
+msgstr "Аккорды определяются только по аудио треков из YouTube Music."
 
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Akorlar çıkarılıyor…"
@@ -559,7 +559,7 @@ msgstr "Прослушивания не сохраняются в истории
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Açıkken eklediğin klasörlerde dosya eklenince, silinince ya da taşınınca kitaplık kendiliğinden güncellenir. Kapalıyken yalnız “Yeniden tara” ile güncellenir."
-msgstr ""
+msgstr "Когда эта настройка включена, медиатека обновляется автоматически при добавлении, удалении или перемещении файлов в добавленных папках. Когда она выключена, обновить медиатеку можно только кнопкой «Сканировать заново»."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken yeni sürüm arka planda denetlenir ve indirilir. Kurmak için yine sorulur."
@@ -860,15 +860,15 @@ msgstr "Уведомления"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bilgisayarındaki müzik klasörlerini ekle; Flowy dosyalarını kopyalamaz, yalnız okur. Etiketler ve kapaklar bu bilgisayarda kalır, hiçbir yere gönderilmez. Klasör eklemeden hiçbir şey taranmaz."
-msgstr ""
+msgstr "Добавьте папки с музыкой на компьютере. Flowy читает ваши файлы без копирования. Теги и обложки остаются на этом компьютере и никуда не отправляются. Сканирование начнётся только после добавления папки."
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Bilgisayarındaki müzik klasörünü ekle; MP3, FLAC, M4A, OGG, Opus ve WAV dosyaların burada çalınır. Dosyalar kopyalanmaz, yalnız okunur ve hiçbir yere gönderilmez."
-msgstr ""
+msgstr "Добавьте папку с музыкой на компьютере, чтобы слушать здесь файлы MP3, FLAC, M4A, OGG, Opus и WAV. Flowy читает файлы без копирования и никуда их не отправляет."
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Bilgisayarındaki müzikler"
-msgstr ""
+msgstr "Музыка на вашем компьютере"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "Bilinmiyor"
@@ -1048,7 +1048,7 @@ msgstr "Эта папка пуста"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Bu klasör kitaplıktan kaldırılsın mı? Dosyaların silinmez; listelerindeki ve beğenilerindeki şarkılar listede kalır, ama bu klasör geri eklenene kadar çalmaz."
-msgstr ""
+msgstr "Убрать эту папку из медиатеки? Ваши файлы сохранятся. Треки останутся в плейлистах и в списке понравившихся, но воспроизвести их можно будет только после повторного добавления папки."
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Bu liste artık zevkini etkilemeyecek"
@@ -1484,7 +1484,7 @@ msgstr "Другие параметры"
 
 #: crates/flowy-app/src/pages/controller/local_ctl.rs
 msgid "Dosya bulunamadı: taşınmış, silinmiş ya da sürücüsü bağlı değil. Ayarlar > Kitaplık > Yerel dosyalar'dan yeniden tarayabilirsin."
-msgstr ""
+msgstr "Файл не найден: возможно, он перемещён или удалён либо диск отключён. Повторное сканирование доступно в разделе «Настройки > Медиатека > Локальные файлы»."
 
 #: crates/flowy-app/src/update.rs
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
@@ -1552,7 +1552,7 @@ msgstr "Показывать во время паузы"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Durduruluyor…"
-msgstr ""
+msgstr "Остановка…"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Döngü açıkken “parça sonunda durdur” çalışmaz"
@@ -1752,7 +1752,7 @@ msgstr "Теги"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Evet, kaldır"
-msgstr ""
+msgstr "Да, убрать"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Evet, katıl"
@@ -2308,7 +2308,7 @@ msgstr "Загрузок пока нет"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Henüz klasör eklenmedi."
-msgstr ""
+msgstr "Пока нет добавленных папок."
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Henüz sanatçı yok"
@@ -2316,7 +2316,7 @@ msgstr "Исполнителей пока нет"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Henüz taranmadı"
-msgstr ""
+msgstr "Ещё не сканировалось"
 
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Henüz çalma listen yok"
@@ -2344,7 +2344,7 @@ msgstr "Удалить всё"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Hepsini yeniden tara"
-msgstr ""
+msgstr "Сканировать всё заново"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Her bant ±12 dB. Çift tıklayınca 0 dB olur; odaktayken ok tuşları 0,5 dB, Shift ile 3 dB oynatır."
@@ -2764,26 +2764,26 @@ msgstr "Вне папок"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/playlist.slint
 msgid "Klasör ekle"
-msgstr ""
+msgstr "Добавить папку"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasör eklenemedi: {why}"
-msgstr ""
+msgstr "Не удалось добавить папку: {why}"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasör geziliyor… {n} dosya bulundu"
 msgid_plural "Klasör geziliyor… {n} dosya bulundu"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Сканирование папки… Найден {n} файл"
+msgstr[1] "Сканирование папки… Найдено {n} файла"
+msgstr[2] "Сканирование папки… Найдено {n} файлов"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasör kaldırılamadı: {why}"
-msgstr ""
+msgstr "Не удалось убрать папку: {why}"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasör seçici açılamadı"
-msgstr ""
+msgstr "Не удалось открыть окно выбора папки"
 
 #: crates/flowy-app/src/pages/library.rs
 msgid "Klasör · {n} liste"
@@ -2798,11 +2798,11 @@ msgstr "Переместить в папку"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
-msgstr ""
+msgstr "Папка недоступна (возможно, диск отключён или папка перемещена)"
 
 #: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/src/prefs.rs
 msgid "Klasörleri izle"
-msgstr ""
+msgstr "Отслеживать изменения в папках"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Klasörü aç"
@@ -2862,7 +2862,7 @@ msgstr "Токен пользователя"
 
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Kullanılamıyor"
-msgstr ""
+msgstr "Недоступно"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kullanılan: "
@@ -3277,7 +3277,7 @@ msgstr "Пропускать немузыкальные фрагменты (Spon
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Müzik klasörünü seç"
-msgstr ""
+msgstr "Выберите папку с музыкой"
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Müzik servisi başlatılamadı. İnternet bağlantını kontrol edip yeniden dene."
@@ -3353,7 +3353,7 @@ msgstr "Открыть меню выбранного элемента"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Okunuyor: {done} / {total}"
-msgstr ""
+msgstr "Чтение: {done} / {total}"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs
 msgid "Oluştur"
@@ -4088,7 +4088,7 @@ msgstr "Недавние запросы"
 
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Son eklenen"
-msgstr ""
+msgstr "Недавно добавленные"
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son iki haftada defalarca açtıkların"
@@ -4100,7 +4100,7 @@ msgstr "Впервые услышаны за две недели"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Son tarama: {when}"
-msgstr ""
+msgstr "Последнее сканирование: {when}"
 
 #: crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
@@ -4352,11 +4352,11 @@ msgstr "Не удалось отменить изменение очереди"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Sırada"
-msgstr ""
+msgstr "В очереди"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Sırada bekliyor…"
-msgstr ""
+msgstr "Ожидание в очереди…"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Sırada çalınabilir şarkı yok"
@@ -4460,15 +4460,15 @@ msgstr "ОК"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Tarama tamamlanamadı: {why}"
-msgstr ""
+msgstr "Не удалось завершить сканирование: {why}"
 
 #: crates/flowy-app/ui/pages/local_files.slint
 msgid "Taramayı durdur"
-msgstr ""
+msgstr "Остановить сканирование"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Taranıyor"
-msgstr ""
+msgstr "Сканирование"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Tarayıcı açılamadı"
@@ -4940,43 +4940,43 @@ msgstr "Чтобы снова синхронизироваться, зайдит
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/local_files.slint
 msgid "Yeniden tara"
-msgstr ""
+msgstr "Сканировать заново"
 
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Yerel"
-msgstr ""
+msgstr "Локальные"
 
 #: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/src/prefs.rs
 msgid "Yerel dosyalar"
-msgstr ""
+msgstr "Локальные файлы"
 
 #: crates/flowy-app/src/listen_together.rs
 msgid "Yerel dosyalar Birlikte dinleme'de paylaşılmaz; bu şarkı katılanlara gönderilmiyor"
-msgstr ""
+msgstr "В режиме совместного прослушивания локальные файлы не передаются, поэтому участники не получат этот трек"
 
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Yerel dosyalar için akor analizi yok"
-msgstr ""
+msgstr "Анализ аккордов для локальных файлов недоступен"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Yerel kitaplık hazırlanıyor, birazdan tekrar dene"
-msgstr ""
+msgstr "Локальная медиатека ещё готовится. Попробуйте через несколько секунд"
 
 #: crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/now_panel.rs
 msgid "Yerel müzik"
-msgstr ""
+msgstr "Локальная музыка"
 
 #: crates/flowy-app/ui/pages/playlist.slint
 msgid "Yerel müziğini ekle"
-msgstr ""
+msgstr "Добавьте музыку с компьютера"
 
 #: crates/flowy-core/src/controller.rs
 msgid "Yerel şarkılar için radyo yok"
-msgstr ""
+msgstr "Радио для локальных треков недоступно"
 
 #: crates/flowy-core/src/downloads.rs
 msgid "Yerel şarkılar zaten bu cihazda, indirilmez"
-msgstr ""
+msgstr "Локальные треки уже есть на этом устройстве, поэтому они не скачиваются"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Yinelenen şarkı bulunamadı"
@@ -5283,11 +5283,11 @@ msgstr "Играет: {name}"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{name}: bazı klasörler okunamadı; kayıp dosya kontrolü atlandı"
-msgstr ""
+msgstr "{name}: не удалось прочитать некоторые папки. Проверка отсутствующих файлов пропущена"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{name}: tarama durduruldu"
-msgstr ""
+msgstr "{name}: сканирование остановлено"
 
 #: crates/flowy-app/src/pages/personal.rs
 msgid "{n} / 5"
@@ -5343,9 +5343,9 @@ msgstr "{n} мин"
 #: crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/local_music.rs
 msgid "{n} dosya bulunamadı"
 msgid_plural "{n} dosya bulunamadı"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "{n} файл не найден"
+msgstr[1] "{n} файла не найдено"
+msgstr[2] "{n} файлов не найдено"
 
 #: crates/flowy-app/src/pages/controller/statistics.rs
 msgid "{n} gün"
@@ -5364,16 +5364,16 @@ msgstr[2] "Ты слушал музыку {n} дней"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} güncellendi"
 msgid_plural "{n} güncellendi"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Обновлено: {n}"
+msgstr[1] "Обновлено: {n}"
+msgstr[2] "Обновлено: {n}"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} hata"
 msgid_plural "{n} hata"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "{n} ошибка"
+msgstr[1] "{n} ошибки"
+msgstr[2] "{n} ошибок"
 
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "{n} kanal"
@@ -5415,9 +5415,9 @@ msgstr[2] "Пропущено {n} дубликатов"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "{n} yeni"
 msgid_plural "{n} yeni"
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Новых: {n}"
+msgstr[1] "Новых: {n}"
+msgstr[2] "Новых: {n}"
 
 #: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/components/page_parts.slint
 msgid "{n} yıldız"
@@ -5493,9 +5493,9 @@ msgstr[2] "Будет удалено {n} песен. Отмеченные в к�
 #: crates/flowy-app/src/pages/import.rs
 msgid "{n} şarkı kaydedilecek."
 msgid_plural "{n} şarkı kaydedilecek."
-msgstr[0] ""
-msgstr[1] ""
-msgstr[2] ""
+msgstr[0] "Будет сохранён {n} трек."
+msgstr[1] "Будет сохранено {n} трека."
+msgstr[2] "Будет сохранено {n} треков."
 
 #: crates/flowy-app/src/bridge.rs
 msgid "{n} şarkı kuyruktan çıkarıldı"
@@ -6277,7 +6277,7 @@ msgstr "“{name}” больше не будет воспроизводитьс
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
-msgstr ""
+msgstr "Папка «{name}» добавлена. Идёт сканирование…"
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "“{name}” ile birlikte işlem yapılacak listeyi seç. İki liste de olduğu gibi kalır; sonuç yeni bir liste olur."
@@ -6293,7 +6293,7 @@ msgstr "“{name}” удалён из боковой панели"
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
-msgstr ""
+msgstr "Папка «{name}» убрана из медиатеки. Файлы и плейлисты сохранены"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"
