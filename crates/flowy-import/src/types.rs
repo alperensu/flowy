@@ -10,6 +10,8 @@ pub enum SourceKind {
     /// Pasted Spotify track links (Spotify: select all → copy).
     SpotifyTracks,
     SpotifyExport,
+    /// A `.flowy-share` file a friend sent (see [`crate::share_file`]).
+    ShareFile,
 }
 
 /// Result of [`crate::Importer::inspect`].
