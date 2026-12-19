@@ -713,6 +713,7 @@ fn library_filters() {
         },
         covers: &covers,
         local_count: None,
+        lan: &[],
     };
     let lists = library_cards(&input(LibraryFilter::Lists, None, false));
     let kinds: Vec<_> = lists.iter().map(|c| c.kind.to_string()).collect();
@@ -1056,6 +1057,7 @@ fn nested_folders_show_under_their_parent_with_a_path_title() {
         smart: &[],
         covers: &covers,
         local_count: None,
+        lan: &[],
     };
     let titles = |folder| -> Vec<(String, String)> {
         library_cards(&input(folder))
@@ -1185,4 +1187,86 @@ fn local_rows_carry_their_cover_and_no_artist_link() {
         "yerel sanatçının sayfası yok"
     );
     assert!(!row.unavailable);
+}
+
+#[test]
+fn computer_lists_appear_in_all_and_lists_after_own_ones_and_liked_after_own_liked() {
+    use flowy_app::pages::library::LanLibEntry;
+    use flowy_store::{LanHostRecord, MirrorPlaylist};
+    let host = LanHostRecord {
+        host_id: "h1".into(),
+        label: "PC".into(),
+        address: "10.0.0.2".into(),
+        port: 1,
+        fingerprint: String::new(),
+        device_id: String::new(),
+        paired_at: 0,
+        active_snapshot: Some(1),
+        catalog_revision: 1,
+        refreshed_at: Some(1),
+        stale: true,
+    };
+    let lan = vec![LanLibEntry {
+        host,
+        playlists: vec![
+            MirrorPlaylist {
+                playlist_id: "p1".into(),
+                name: "16.".into(),
+                track_count: 161,
+            },
+            MirrorPlaylist {
+                playlist_id: "p2".into(),
+                name: "laubali".into(),
+                track_count: 155,
+            },
+        ],
+        likes: 913,
+    }];
+    let playlists = vec![LocalPlaylist {
+        id: 1,
+        name: "Benim".into(),
+        folder: None,
+        track_count: 0,
+        pinned: false,
+        updated_at: 0,
+    }];
+    let (liked, folders, pins, meta, covers) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        HashMap::new(),
+        HashMap::new(),
+    );
+    let run = |filter, lan: &[LanLibEntry]| {
+        library_cards(&LibraryInput {
+            liked: &liked,
+            playlists: &playlists,
+            folders: &folders,
+            pins: &pins,
+            pin_meta: &meta,
+            filter,
+            sort: LibrarySort::Recent,
+            folder: None,
+            smart: &[],
+            covers: &covers,
+            local_count: None,
+            lan,
+        })
+    };
+    for f in [LibraryFilter::All, LibraryFilter::Lists] {
+        let cards = run(f, &lan);
+        let kinds: Vec<_> = cards.iter().map(|c| c.kind.to_string()).collect();
+        assert_eq!(kinds, ["liked", "lanlikes", "local", "lanlist", "lanlist"]);
+        assert_eq!(cards[1].title, "Beğenilenler · PC");
+        assert_eq!(cards[1].subtitle, "913 şarkı");
+        assert_eq!(cards[3].title, "16.");
+        assert_eq!(cards[3].subtitle, "PC · 161 şarkı");
+    }
+    // Masaüstü (lan boş) ve diğer süzgeçler değişmez.
+    let kinds: Vec<_> = run(LibraryFilter::Lists, &[])
+        .iter()
+        .map(|c| c.kind.to_string())
+        .collect();
+    assert_eq!(kinds, ["liked", "local"]);
+    assert!(run(LibraryFilter::Artists, &lan).is_empty());
 }

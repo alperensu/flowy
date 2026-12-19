@@ -83,6 +83,16 @@ pub struct LibraryInput<'a> {
     /// Çalınabilir yerel şarkı sayısı; `Some` ise "Yerel müzik" kartı (en üst düzeyde, Hepsi
     /// ve Listeler filtresinde) gösterilir. `None`: kart yok.
     pub local_count: Option<usize>,
+    /// Telefonda: bağlı bilgisayarların aynadaki listeleri ve beğenileri (Tümü ve Listeler'de
+    /// kart olarak). Masaüstünde boş verilir.
+    pub lan: &'a [LanLibEntry],
+}
+
+/// Bağlı bir bilgisayarın aynadaki listeleri ve beğeni sayısı (ana kitaplık kartları için).
+pub struct LanLibEntry {
+    pub host: flowy_store::LanHostRecord,
+    pub playlists: Vec<flowy_store::MirrorPlaylist>,
+    pub likes: usize,
 }
 
 fn card(
@@ -166,6 +176,18 @@ pub fn lan_list_card(h: &flowy_store::LanHostRecord, l: &flowy_store::MirrorPlay
         super::LanView::Playlist(l.playlist_id.clone()).route_id(&h.host_id),
         l.name.clone(),
         format!("{} · {}", h.label, tn("{n} şarkı", l.track_count as usize)),
+        false,
+        String::new(),
+    )
+}
+
+/// Ana kitaplıkta bağlı bilgisayarın beğenileri ("Beğenilenler · <bilgisayar>").
+pub fn lan_likes_library_card(h: &flowy_store::LanHostRecord, n: usize) -> CardItem {
+    card(
+        "lanlikes",
+        super::LanView::Likes.route_id(&h.host_id),
+        tf("Beğenilenler · {host}", &[("host", &h.label)]),
+        tn("{n} şarkı", n),
         false,
         String::new(),
     )
@@ -346,6 +368,24 @@ fn sort_cards(v: &mut [CardItem], sort: LibrarySort) {
     }
 }
 
+/// Bağlı bilgisayarların aynadaki listeleri/beğenileri (Store'dan; ağ yok, mevcut ayna).
+pub fn lan_library_entries(st: &flowy_store::Store) -> Vec<LanLibEntry> {
+    st.lan_hosts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|host| {
+            let playlists = st.lan_mirror_playlists(&host.host_id).unwrap_or_default();
+            let likes = st.lan_mirror_likes(&host.host_id).map_or(0, |v| v.len());
+            LanLibEntry {
+                host,
+                playlists,
+                likes,
+            }
+        })
+        .filter(|e| !e.playlists.is_empty() || e.likes > 0)
+        .collect()
+}
+
 /// Kütüphane ızgarası.
 pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     if let Some(fid) = inp.folder {
@@ -368,6 +408,13 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
+        // Bilgisayarın beğenileri telefonun kendi beğenilerine karışmaz; hemen ardından gelir.
+        v.extend(
+            inp.lan
+                .iter()
+                .filter(|e| e.likes > 0)
+                .map(|e| lan_likes_library_card(&e.host, e.likes)),
+        );
         v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
         let mut folders = folder_cards(inp, None);
@@ -386,6 +433,9 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
                     )
                 }),
         );
+        for e in inp.lan {
+            v.extend(e.playlists.iter().map(|l| lan_list_card(&e.host, l)));
+        }
         v
     };
     let artists = || {

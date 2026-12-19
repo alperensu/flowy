@@ -2849,6 +2849,12 @@ impl PagesCtl {
                 Vec::new()
             };
             let local_count = st.local_available_count().unwrap_or(0) as usize;
+            // Yalnız Android: bağlı bilgisayarların aynadaki listeleri ana kitaplıkta da görünür.
+            let lan = if cfg!(target_os = "android") && folder.is_none() {
+                super::library::lan_library_entries(st)
+            } else {
+                Vec::new()
+            };
             let folder_name = folder.and_then(|f| super::library::folder_title(&folders, f));
             let folder_parent = folder
                 .and_then(|f| folders.iter().find(|x| x.id == f))
@@ -2871,6 +2877,7 @@ impl PagesCtl {
                     smart: &smart,
                     covers: &covers,
                     local_count: Some(local_count),
+                    lan: &lan,
                 });
                 let l = ui.global::<LibraryState>();
                 l.set_in_folder(folder.is_some());

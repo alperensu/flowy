@@ -860,6 +860,10 @@ msgid "Beğenilenler okunuyor… {n} şarkı"
 msgid_plural "Beğenilenler okunuyor… {n} şarkı"
 msgstr[0] "いいねした曲を読み込み中… {n}曲"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Beğenilenler · {host}"
+msgstr "高評価の曲 · {host}"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Beğenilenlerden liste yap"
 msgstr "いいねした曲から作成"

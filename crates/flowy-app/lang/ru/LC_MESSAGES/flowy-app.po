@@ -874,6 +874,10 @@ msgstr[0] "Загрузка любимых треков… {n} трек"
 msgstr[1] "Загрузка любимых треков… {n} трека"
 msgstr[2] "Загрузка любимых треков… {n} треков"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Beğenilenler · {host}"
+msgstr "Понравившиеся · {host}"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Beğenilenlerden liste yap"
 msgstr "Создать плейлист из любимых"

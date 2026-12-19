@@ -63,6 +63,36 @@ fn main() -> anyhow::Result<()> {
     lib.scan(&root.id, &lib.scan_options(), &mut |_| {})?;
     let addr = service.enable(ip)?;
     service.host().set_root_published(&root.id, true)?;
+    // İsteğe bağlı: YouTube şarkılı 2 liste + beğeniler (yalnız bu geçici veri klasöründe).
+    if std::env::var_os("FLOWY_LAN_SEED").is_some() {
+        let store = service.receiver().store().clone();
+        let mk = |n: u32| flowy_plugin_api::Track {
+            provider: "ytmusic".into(),
+            id: format!("seed{n}"),
+            title: format!("Deneme şarkısı {n}"),
+            artists: vec![flowy_plugin_api::ArtistRef {
+                id: None,
+                name: "Deneme Sanatçı".into(),
+            }],
+            album: None,
+            duration_ms: Some(180_000),
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let a = store.create_playlist_with_tracks("16.", None, &[mk(1), mk(2), mk(3)])?;
+        let b = store.create_playlist_with_tracks("laubali", None, &[mk(4), mk(5)])?;
+        for t in [mk(6), mk(7)] {
+            store.like(&t)?;
+        }
+        service
+            .host()
+            .set_playlist_published(a, "5a1c0de0-0000-4000-8000-0000000000a1", true)?;
+        service
+            .host()
+            .set_playlist_published(b, "5a1c0de0-0000-4000-8000-0000000000b2", true)?;
+        service.host().set_publish_likes(true)?;
+    }
     println!("HOST HAZIR: {addr}");
     loop {
         let p = service.open_pairing()?;

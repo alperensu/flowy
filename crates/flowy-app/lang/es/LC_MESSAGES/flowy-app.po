@@ -867,6 +867,10 @@ msgid_plural "Beğenilenler okunuyor… {n} şarkı"
 msgstr[0] "Leyendo canciones que te gustan… {n} canción"
 msgstr[1] "Leyendo canciones que te gustan… {n} canciones"
 
+#: crates/flowy-app/src/pages/library.rs
+msgid "Beğenilenler · {host}"
+msgstr "Me gusta · {host}"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Beğenilenlerden liste yap"
 msgstr "Crear playlist con canciones que te gustan"
