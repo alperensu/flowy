@@ -1,5 +1,5 @@
 import { AutoFlickable } from "autoscroll.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Phone, Theme, Motion, Animations } from "../theme.slint";
 import { Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
@@ -16,7 +16,7 @@ export component PageTitle inherits VerticalLayout {
     Text {
         text: root.text;
         font-family: Theme.font-display;
-        font-size: Theme.fs-40;
+        font-size: Phone.active ? Theme.fs-28 : Theme.fs-40;
         font-weight: 600;
         letter-spacing: -0.6px;
         color: Theme.text;
@@ -632,7 +632,8 @@ export component TableHeader inherits Rectangle {
     in property <bool> show-number: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
-    height: 32px;
+    height: Phone.active ? 0px : 32px;
+    visible: !Phone.active;
 
     HorizontalLayout {
         padding-left: Theme.sp-8;
@@ -660,7 +661,7 @@ export component TableHeader inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        if root.show-album: Rectangle {
+        if root.show-album && !Phone.active: Rectangle {
             horizontal-stretch: 3;
             min-width: 0px;
             max-width: 320px;
@@ -872,6 +873,11 @@ component TrackRowBody inherits Rectangle {
         property <bool> control-click;
         property <bool> shift-click;
         clicked => {
+            // Telefon: tek dokunuş çalar (seçim kipi yok).
+            if Phone.active {
+                Pages.play-row(root.list, root.index);
+                return;
+            }
             // Sürükleme bırakması tıklama sayılmaz.
             if root.selectable && !Drag.blocks-click {
                 kf.focus();
@@ -891,7 +897,7 @@ component TrackRowBody inherits Rectangle {
                 self.control-click = e.modifiers.control;
                 self.shift-click = e.modifiers.shift;
             }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            if !Phone.active && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 Drag.arm("track", root.list, root.index, root.track.title, root.track.artist, root.track.art);
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
@@ -908,13 +914,14 @@ component TrackRowBody inherits Rectangle {
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
-        padding-left: Theme.sp-8;
-        padding-right: Theme.sp-12;
-        spacing: Theme.sp-12;
+        padding-left: Phone.active ? Theme.sp-12 : Theme.sp-8;
+        padding-right: Phone.active ? Theme.sp-4 : Theme.sp-12;
+        spacing: Phone.active ? Theme.sp-8 : Theme.sp-12;
 
         // Numara; üzerine gelince oynat düğmesi; çalan satırda ses dalgası.
         Rectangle {
-            width: 28px;
+            width: Phone.active ? 0px : 28px;
+            visible: !Phone.active;
             Text {
                 text: root.track.number;
                 font-size: Theme.fs-13;
@@ -1098,7 +1105,8 @@ component TrackRowBody inherits Rectangle {
         // İndirme durumu: iniyor (halka), indirildi (onay), duraklatıldı, hata. Yuva her satırda
         // ayrılır (başlıkta da): simge olsa da olmasa da Albüm ve Dinlenme sütunları kaymaz.
         Rectangle {
-            width: 16px;
+            width: Phone.active ? 0px : 16px;
+            visible: !Phone.active;
             accessible-role: none;
             ProgressRing {
                 width: 14px;
@@ -1170,7 +1178,7 @@ component TrackRowBody inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 y: (parent.height - self.height) / 2;
-                opacity: root.track.liked || root.hot ? 1 : 0;
+                opacity: root.track.liked || root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
                 transform-scale: Animations.jelly ? (root.track.liked || root.hot ? 1.0 : 0.75) : 1.0;
                 animate opacity { duration: Motion.likes; easing: Motion.ease; }
@@ -1179,7 +1187,7 @@ component TrackRowBody inherits Rectangle {
                     icon: root.track.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                     icon-size: 16px;
                     active: root.track.liked;
-                    enabled: root.track.liked || root.hot;
+                    enabled: root.track.liked || root.hot || Phone.active;
                     tab-stop: root.track.liked || root.hot;
                     label: root.track.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
                     clicked => {
@@ -1193,7 +1201,7 @@ component TrackRowBody inherits Rectangle {
         }
 
         Text {
-            width: 44px;
+            width: Phone.active ? 40px : 44px;
             text: root.track.duration;
             font-size: Theme.fs-12;
             color: Theme.text-2;
@@ -1207,9 +1215,9 @@ component TrackRowBody inherits Rectangle {
                 icon: @image-url("../icons/ellipsis.svg");
                 icon-size: 16px;
                 label: @tr("Diğer seçenekler");
-                opacity: root.hot ? 1 : 0;
+                opacity: root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
-                enabled: root.hot;
+                enabled: root.hot || Phone.active;
                 animate opacity { duration: Motion.fast; easing: Motion.ease; }
                 tab-stop: false;
                 clicked => {

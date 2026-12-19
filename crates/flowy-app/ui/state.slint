@@ -1,3 +1,4 @@
+import { Phone } from "theme.slint";
 // Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
 
 export enum Page { home, search, library, artist, album, playlist, now-playing, settings, statistics }
@@ -927,7 +928,7 @@ export global SettingsState {
     in-out property <string> first-hit;
     // Kimliği verilen ayar satırı görünsün mü: arama varsa eşleşenler, yoksa seçili kategori.
     public pure function shown(id: string, cat: int) -> bool {
-        return !self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits;
+        return !Phone.hidden(id, cat) && (!self.searching ? self.category == cat : self.hits.replace-all("|" + id + "|", "") != self.hits);
     }
     callback set-preset(int);
     callback set-motion-level(int);

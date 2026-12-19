@@ -284,6 +284,9 @@ export component LyricsPanel inherits Rectangle {
 }
 
 export component FullscreenLyrics inherits Rectangle {
+    // Telefon: durum ve gezinme çubuğu boşlukları (masaüstünde 0).
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
     property <bool> entered: Animations.panels-ms == 0;
     init => { self.entered = true; }
     opacity: self.entered ? 1 : 0;
@@ -304,6 +307,8 @@ export component FullscreenLyrics inherits Rectangle {
         init => { self.focus(); }
         VerticalLayout {
             padding: Theme.sp-32;
+            padding-top: Theme.sp-32 + root.top-inset;
+            padding-bottom: Theme.sp-32 + root.bottom-inset;
             spacing: Theme.sp-8;
             Rectangle {
                 height: title-text.preferred-height;

@@ -159,7 +159,7 @@ export global Theme {
     out property <length> sp-12: 12px;
     out property <length> sp-16: 16px;
     out property <length> sp-24: 24px;
-    out property <length> sp-32: 32px;
+    out property <length> sp-32: Phone.active ? 16px : 32px;
 
     // Yarıçap
     out property <length> r-panel: 16px;
@@ -168,7 +168,7 @@ export global Theme {
     out property <length> r-cover-l: Settings.cover-round == 0 ? 4px : Settings.cover-round == 2 ? 20px : 12px;
 
     // Şarkı satırı yüksekliği (yoğunluk ayarı).
-    out property <length> row-h: Settings.compact ? 44px : 52px;
+    out property <length> row-h: Phone.active ? 60px : Settings.compact ? 44px : 52px;
 
     // Cam bulanıklığı
     out property <length> blur: transparency ? 28px : 0px;
@@ -223,3 +223,24 @@ export global Motion {
 
 
 }
+
+// Telefon kabuğu (yalnız Android derlemesinde `enabled` Rust'tan açılır; masaüstü hiç etkilenmez).
+// `active` = enabled && pencere ~600 mantıksal pikselden dar.
+export global Phone {
+    in-out property <bool> enabled: false;
+    in-out property <bool> active: false;
+    // Tam ekran "Şimdi çalıyor" açık mı.
+    in-out property <bool> now-open: false;
+    // Alt gezinme + mini çalar yüksekliği (sayfa alanı bunu düşer).
+    out property <length> nav-h: 64px;
+    out property <length> mini-h: 64px;
+    // Android'de anlamsız masaüstü ayarları gizlenir (devre dışı bırakılmaz): kategori ya da satır.
+    public pure function hidden(id: string, cat: int) -> bool {
+        return self.enabled && (cat == 7 || cat == 9 || cat == 11
+            || id == "titlebar" || id == "backdrop" || id == "transparency" || id == "render"
+            || id == "data-folder" || id == "transfer-settings" || id == "dl-folder"
+            || id == "conn-mcp" || id == "conn-mcp-config" || id == "conn-discord" || id == "conn-discord-advanced"
+            || id == "conn-discord-paused" || id == "conn-discord-status" || id == "conn-discord-together");
+    }
+}
+

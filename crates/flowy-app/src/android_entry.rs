@@ -194,6 +194,52 @@ fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
 }
 
 
+
+/// Son kuyruğu (duraklatılmış) geri yükler.
+fn restore_queue(store: &Store, handle: &ControllerHandle) {
+    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+        return;
+    }
+    if store
+        .setting_len(keys::LAST_QUEUE)
+        .is_none_or(|n| n > crate::bridge::SAVED_QUEUE_MAX_BYTES)
+    {
+        return;
+    }
+    let Some(q) = store.get::<crate::bridge::SavedQueue>(keys::LAST_QUEUE) else {
+        return;
+    };
+    let q = q.sanitized();
+    if q.tracks.is_empty() {
+        return;
+    }
+    handle.send(AppCommand::RestoreQueue {
+        tracks: q.tracks,
+        start: 0,
+        source: crate::pages::settings::source_from_string(&q.source),
+        position_ms: q.position_ms,
+    });
+}
+
+/// Kuyruğu depoya yazar (Android'de pencere kapanış olayı yok: zamanlayıcıyla ve arka plana
+/// geçerken çağrılır).
+fn save_queue(store: &Store, handle: &ControllerHandle) {
+    if !store.get::<bool>(keys::RESTORE_QUEUE).unwrap_or(true) {
+        return;
+    }
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    handle.send(AppCommand::SnapshotQueue(tx));
+    match rx.recv_timeout(std::time::Duration::from_millis(800)) {
+        Ok(Some(snap)) => {
+            if let Err(e) = store.set(keys::LAST_QUEUE, &crate::bridge::SavedQueue::from_snapshot(snap)) {
+                warn(format!("son kuyruk kaydedilemedi: {e:#}"));
+            }
+        }
+        Ok(None) => {}
+        Err(e) => warn(format!("çekirdek kuyruğu zamanında vermedi: {e}")),
+    }
+}
+
 /// Arka ucu (YouTube Music, ses motoru, denetleyici) ayrı iş parçacığında kurar.
 fn start_core(
     store: Store,
@@ -285,6 +331,7 @@ fn start_core(
                     .perf
                     .effective_preload_mode(crate::game::engaged()),
             ));
+            restore_queue(&store, &handle);
             {
                 let h2 = handle.clone();
                 post_pages(move |p| p.set_handle(h2));
@@ -340,6 +387,7 @@ pub fn run(paths: AndroidPaths) {
             return;
         }
     };
+    ui.global::<crate::Phone>().set_enabled(true);
     let tag = crate::i18n::resolve(&language);
     if let Err(e) = crate::i18n::select(tag) {
         warn(format!("arayüz dili seçilemedi ({tag}): {e}"));
@@ -407,6 +455,21 @@ pub fn run(paths: AndroidPaths) {
             sh.show_toast(t(
                 "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı",
             ))
+        });
+    }
+    // Son kuyruk: 15 sn'de bir (uygulama arka planda öldürülse de kaybolmasın).
+    let queue_timer = slint::Timer::default();
+    {
+        let store = store.clone();
+        queue_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(15), move || {
+            // Denetleyici sapı kabukta (UI iş parçacığı) durur; kayıt işi ayrı iş parçacığında.
+            let mut handle = None;
+            with_shell(|sh| handle = sh.handle.clone());
+            let Some(handle) = handle else { return };
+            let store = store.clone();
+            let _ = std::thread::Builder::new()
+                .name("flowy-queue-save".into())
+                .spawn(move || save_queue(&store, &handle));
         });
     }
     if let Err(e) = ui.run() {

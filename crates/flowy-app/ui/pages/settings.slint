@@ -1,5 +1,5 @@
 import { ComboBox } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations } from "../theme.slint";
+import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { SettingsState, AppState, UpdateState, FeedbackState, AudioState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
@@ -705,12 +705,45 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
+            // Telefon: kategoriler yatay kayan çipler (yan liste yok).
+            if Phone.active: Flickable {
+                height: 44px;
+                content-width: phone-cats.preferred-width;
+                phone-cats := HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    for c[i] in root.cats: Rectangle {
+                        visible: !Phone.hidden("", i);
+                        width: Phone.hidden("", i) ? 0px : chip-text.preferred-width + 32px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: !root.searching && SettingsState.category == i ? Theme.accent.with-alpha(0.25) : Theme.text.with-alpha(0.063);
+                        chip-text := Text {
+                            text: c;
+                            font-size: Theme.fs-13;
+                            color: Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => {
+                                if SettingsState.query != "" {
+                                    SettingsState.query = "";
+                                    SettingsState.search("");
+                                }
+                                root.go-category(i);
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalLayout {
-                spacing: Theme.sp-24;
+                spacing: Phone.active ? 0px : Theme.sp-24;
 
                 // Kategori listesi; seçili öğenin solunda kayan vurgu çizgisi.
                 nav := Rectangle {
-                    width: root.narrow ? 150px : 196px;
+                    visible: !Phone.active;
+                    width: Phone.active ? 0px : root.narrow ? 150px : 196px;
                     horizontal-stretch: 0;
                     height: navcol.preferred-height;
                     opacity: root.searching ? 0.45 : 1;

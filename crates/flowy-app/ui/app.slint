@@ -1,6 +1,6 @@
 import { JellyPopup, PopupExit } from "components/jelly_popup.slint";
 import { Palette } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations } from "theme.slint";
+import { Theme, Motion, Settings, Animations, Phone } from "theme.slint";
 import { AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState } from "state.slint";
 import { ModalState } from "components/focus.slint";
 import { GlassPanel } from "components/glass.slint";
@@ -29,6 +29,7 @@ import { LocalFilesState, LocalRootRow } from "pages/local_files.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
+import { PhoneNav, PhoneMini, PhoneNowPlaying } from "phone.slint";
 export { MiniPlayer } from "shell/mini_player.slint";
 import { PlayerBar } from "shell/player_bar.slint";
 import { TunePanel } from "shell/tune_panel.slint";
@@ -41,6 +42,7 @@ import { Drag, DragGhost, DropSplash, DropZone } from "components/drag.slint";
 
 export { Theme, Settings, AppState, Page, ArtistLink, RelatedItem, NowPlayingView, SidebarItem, QueueItem, TrackRow, TagRow, DownloadItem, CardItem, Shelf, MenuEntry, PaletteItem, Pages, HomeState, SeedChip, HiddenArtistRow, SearchState, PaletteState, LibraryState, DownloadsState, DetailState, NowState, MenuState, DialogState, DialogRow, FeedbackState, SettingsState, AudioState, UpdateState, ImportState, ImportRow, ImportCandidate }
 export { AutoScroll, Drag, Animations }
+export { Phone }
 export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
@@ -61,25 +63,32 @@ export component AppWindow inherits Window {
     function update-widget-palette() {
         Palette.color-scheme = root.palette-is-light ? ColorScheme.light : ColorScheme.dark;
     }
-    init => { root.update-widget-palette(); }
+    // Telefon düzeni: yalnız Android derlemesi `Phone.enabled` açar ve pencere ~600 dp'den darsa etkindir.
+    property <bool> phone-layout: Phone.enabled && root.width < 600px;
+    changed phone-layout => { Phone.active = self.phone-layout; }
+    init => { root.update-widget-palette(); Phone.active = root.phone-layout; }
     changed palette-is-light => { root.update-widget-palette(); }
 
-    property <length> inset: Theme.sp-12;
+    property <bool> phone: Phone.active;
+    // Durum çubuğu en az 24 dp: bazı Android sürümleri üst boşluğu 0 bildirir, kenardan kenara çizimde içerik altına girer.
+    property <length> safe-top: root.phone ? max(root.safe-area-insets.top, 24px) : 0px;
+    property <length> safe-bottom: root.phone ? root.safe-area-insets.bottom : 0px;
+    property <length> inset: root.phone ? 0px : Theme.sp-12;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1000px;
-    property <length> bar-h: 80px;
-    property <length> side-w: root.compact ? 68px : 232px;
+    property <length> bar-h: root.phone ? Phone.nav-h + (AppState.now.has-track ? Phone.mini-h + 8px : 0px) + root.safe-bottom : 80px;
+    property <length> side-w: root.phone ? 0px : root.compact ? 68px : 232px;
     animate side-w { duration: Motion.sidebar; easing: Motion.ease; }
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.phone ? root.safe-top : Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
-    property <length> content-x: root.inset + root.side-w + root.inset;
+    property <length> content-x: root.phone ? 0px : root.inset + root.side-w + root.inset;
     property <bool> shortcuts-help-open: false;
     // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
-    property <bool> panel-shown: AppState.panel-open && AppState.now.has-track && !NowState.fullscreen && AppState.page != Page.now-playing;
+    property <bool> panel-shown: AppState.panel-open && !root.phone && AppState.now.has-track && !NowState.fullscreen && AppState.page != Page.now-playing;
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     property <length> panel-w: max(260px, min(AppState.panel-width, root.width * 0.42));
@@ -111,13 +120,20 @@ export component AppWindow inherits Window {
         if PaletteState.open || DialogState.open || FeedbackState.open || MenuState.open || ImportState.open || AccountLibraryState.open || root.shortcuts-help-open {
             return;
         }
-        if AppState.page == Page.search {
+        if AppState.page == Page.search && !root.phone {
             SearchState.focus-seq += 1;
         } else {
             shortcuts.focus();
         }
     }
     changed shortcuts-help-open => { if !self.shortcuts-help-open { root.restore-focus(); } }
+    // Telefon: tam ekran sözler / kuyruk / Şimdi çalıyor kapanınca Geri tuşu için kök odak geri alınır.
+    property <bool> ph-fs: NowState.fullscreen;
+    property <bool> ph-queue: AppState.queue-open;
+    property <bool> ph-now: Phone.now-open;
+    changed ph-fs => { if root.phone { root.restore-focus(); } }
+    changed ph-queue => { if root.phone { root.restore-focus(); } }
+    changed ph-now => { if root.phone { root.restore-focus(); } }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
@@ -237,6 +253,25 @@ export component AppWindow inherits Window {
                     } else if AppState.can-go-forward {
                         AppState.go-forward();
                     }
+                }
+                return accept;
+            }
+            // Android Geri: önce menü/palet, sonra sözler, kuyruk, Şimdi çalıyor, sonra rota yığını.
+            if e.text == Key.Back {
+                if MenuState.open {
+                    MenuState.close();
+                } else if PaletteState.open {
+                    PaletteState.close();
+                } else if NowState.fullscreen {
+                    NowState.set-fullscreen(false);
+                } else if AppState.queue-open {
+                    AppState.queue-open = false;
+                } else if Phone.now-open {
+                    Phone.now-open = false;
+                } else if AppState.can-go-back {
+                    AppState.go-back();
+                } else {
+                    return reject;
                 }
                 return accept;
             }
@@ -482,7 +517,7 @@ export component AppWindow inherits Window {
         // bara konamaz; sayfa içeriğinin sol kenarıyla (başlık hizası) aynı çizgide, başlığın
         // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
         // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
-        if !Settings.titlebar && !NowState.fullscreen: Rectangle {
+        if !Settings.titlebar && !NowState.fullscreen && !root.phone: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: root.top-y + 6px;
             width: nav.width;
@@ -495,7 +530,7 @@ export component AppWindow inherits Window {
         }
 
         Sidebar {
-            visible: !NowState.fullscreen;
+            visible: !NowState.fullscreen && !root.phone;
             x: root.inset;
             y: root.top-y;
             width: root.side-w;
@@ -512,12 +547,31 @@ export component AppWindow inherits Window {
             visible: !NowState.fullscreen && self.opacity > 0.001;
         }
 
+        if root.phone && Phone.now-open && !NowState.fullscreen: PhoneNowPlaying {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+        }
+
+        // Telefon: kuyruk tam ekran, arkası opak (Şimdi çalıyor sayfası görünmesin).
+        if root.phone && AppState.queue-open: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            background: Theme.bg;
+            TouchArea { }
+        }
+
         drawer := QueueDrawer {
-            property <length> w: min(340px, root.width * 0.36);
+            property <length> w: root.phone ? root.width : min(340px, root.width * 0.36);
             x: AppState.queue-open ? root.width - self.w - root.inset : root.width + 8px;
             y: root.top-y;
             width: self.w;
-            height: root.top-h;
+            height: root.phone ? root.height - root.safe-top - root.safe-bottom : root.top-h;
             opacity: AppState.queue-open ? 1 : 0;
             visible: !NowState.fullscreen && self.opacity > 0.001;
             animate x { duration: Motion.panels; easing: Motion.spring; }
@@ -614,8 +668,19 @@ export component AppWindow inherits Window {
             }
         }
 
+        if root.phone && !Phone.now-open && !AppState.queue-open && !NowState.fullscreen: PhoneNav {
+            x: 0;
+            y: root.height - root.safe-bottom - Phone.nav-h;
+            width: root.width;
+        }
+        if root.phone && !Phone.now-open && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track: PhoneMini {
+            x: 8px;
+            y: root.height - root.safe-bottom - Phone.nav-h - Phone.mini-h - 4px;
+            width: root.width - 16px;
+        }
+
         PlayerBar {
-            visible: !NowState.fullscreen;
+            visible: !NowState.fullscreen && !root.phone;
             x: root.inset;
             y: root.height - root.bar-h - root.inset;
             width: root.width - 2 * root.inset;
@@ -649,6 +714,8 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
         }
 
         Toast {
@@ -793,7 +860,7 @@ export component AppWindow inherits Window {
         }
 
         // Sürüklenen öğenin hayaleti: imlecin sağ altında, pencere içinde kalır.
-        if Drag.visible: Rectangle {
+        if Drag.visible && !root.phone: Rectangle {
             DragGhost { viewport-width: root.width; viewport-height: root.height; }
             DropSplash {
                 x: Drag.destination-x - self.width / 2;
