@@ -4935,6 +4935,10 @@ msgstr "Rescan"
 msgid "Yerel"
 msgstr "Local"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Yerel dosya çalınamadı; tekrar durduruldu"
+msgstr "Couldn't play the local file; repeat stopped"
+
 #: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/src/prefs.rs
 msgid "Yerel dosyalar"
 msgstr "Local files"

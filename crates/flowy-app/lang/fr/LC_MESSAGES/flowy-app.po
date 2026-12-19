@@ -4935,6 +4935,10 @@ msgstr "Analyser à nouveau"
 msgid "Yerel"
 msgstr "Local"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Yerel dosya çalınamadı; tekrar durduruldu"
+msgstr "Impossible de lire le fichier local ; répétition arrêtée"
+
 #: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/src/prefs.rs
 msgid "Yerel dosyalar"
 msgstr "Fichiers locaux"

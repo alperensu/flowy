@@ -4946,6 +4946,10 @@ msgstr "Сканировать заново"
 msgid "Yerel"
 msgstr "Локальные"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Yerel dosya çalınamadı; tekrar durduruldu"
+msgstr "Не удалось воспроизвести локальный файл; повтор остановлен"
+
 #: crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/src/prefs.rs
 msgid "Yerel dosyalar"
 msgstr "Локальные файлы"
