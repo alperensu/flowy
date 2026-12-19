@@ -18,7 +18,7 @@ use flowy_store::{
 
 use crate::client::{Endpoint, LanClient, LanError};
 use crate::token::TokenStore;
-use crate::wire::{CatalogRow, MAX_PAGE, PairingString};
+use crate::wire::{CatalogRow, MAX_PAGE, PairingString, is_private_lan_ipv4};
 
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
 pub const MAX_MIRROR_TRACKS: u64 = 500_000;
@@ -38,6 +38,9 @@ pub struct ReceiverConfig {
     pub offline_quota: u64,
     /// Timeout of a whole offline download request.
     pub download_timeout: Duration,
+    /// Product: false. Only private LAN IPv4 hosts are ever contacted; tests on 127.0.0.1 set
+    /// this.
+    pub allow_loopback: bool,
 }
 
 impl Default for ReceiverConfig {
@@ -45,6 +48,7 @@ impl Default for ReceiverConfig {
         Self {
             offline_quota: DEFAULT_OFFLINE_QUOTA,
             download_timeout: Duration::from_secs(60 * 60),
+            allow_loopback: false,
         }
     }
 }
@@ -136,8 +140,38 @@ impl LanReceiver {
     /// Pairs with the host described by a `flowy-pair:v1:...` string. The connection is made
     /// only to the fingerprint in the string; the host then waits for its owner's approval.
     pub fn pair(&self, pairing: &str, device_label: &str) -> Result<LanHostRecord, LanError> {
+        self.pair_cancellable(pairing, device_label, &AtomicBool::new(false))
+    }
+
+    /// Only private LAN IPv4 addresses are contacted (loopback only when configured for tests).
+    fn check_address(&self, ip: IpAddr) -> Result<(), LanError> {
+        let ok = match ip {
+            IpAddr::V4(v4) => {
+                is_private_lan_ipv4(v4) || (self.cfg.allow_loopback && v4.is_loopback())
+            }
+            IpAddr::V6(_) => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(LanError::Other(
+                "yalnız yerel ağ adresleri kullanılabilir".into(),
+            ))
+        }
+    }
+
+    /// [`LanReceiver::pair`] that can be given up: when `cancel` is set (the user pressed
+    /// "Vazgeç") a late approval is discarded: no token and no host row are stored, and a
+    /// token that was already stored is deleted. The check and the writes share the host lock.
+    pub fn pair_cancellable(
+        &self,
+        pairing: &str,
+        device_label: &str,
+        cancel: &AtomicBool,
+    ) -> Result<LanHostRecord, LanError> {
         let p = PairingString::parse(pairing)
             .ok_or_else(|| LanError::Other("eşleşme kodu okunamadı".into()))?;
+        self.check_address(IpAddr::V4(p.address))?;
         let endpoint = Endpoint {
             address: IpAddr::V4(p.address),
             port: p.port,
@@ -156,7 +190,14 @@ impl LanReceiver {
         if !is_uuid_like(&resp.host_id) || resp.token.is_empty() || resp.token.len() > 128 {
             return Err(LanError::Protocol("geçersiz eşleşme yanıtı".into()));
         }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(LanError::Cancelled);
+        }
         self.tokens.set(&resp.host_id, &resp.token).map_err(other)?;
+        if cancel.load(Ordering::SeqCst) {
+            let _ = self.tokens.delete(&resp.host_id);
+            return Err(LanError::Cancelled);
+        }
         let label: String = resp
             .host_label
             .chars()
@@ -180,6 +221,10 @@ impl LanReceiver {
             refreshed_at: None,
             stale: false,
         };
+        if cancel.load(Ordering::SeqCst) {
+            let _ = self.tokens.delete(&record.host_id);
+            return Err(LanError::Cancelled);
+        }
         self.store.lan_host_put(&record).map_err(other)?;
         self.store
             .lan_host(&record.host_id)
@@ -238,7 +283,9 @@ impl LanReceiver {
             .get(host_id)
             .map_err(other)?
             .ok_or(LanError::Unauthorized)?;
-        LanClient::with_timeout(&endpoint_of(&host)?, Some(token), t)
+        let endpoint = endpoint_of(&host)?;
+        self.check_address(endpoint.address)?;
+        LanClient::with_timeout(&endpoint, Some(token), t)
     }
 
     /// A client with a long timeout for audio streams.
@@ -689,6 +736,10 @@ impl LanReceiver {
         if !is_uuid_like(host_id) || !is_uuid_like(track_id) {
             return Err(LanError::NotFound);
         }
+        // Taken out of the queue before it started: no reservation, no `.part`.
+        if cancel.load(Ordering::SeqCst) {
+            return Err(LanError::Cancelled);
+        }
         let track = self
             .store
             .lan_mirror_track(host_id, track_id)
@@ -722,7 +773,13 @@ impl LanReceiver {
             // removed meanwhile) removes the `.part`, the row and the reservation together.
             let _map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
             let removed = slot.removed.load(Ordering::SeqCst);
-            let resumable = !removed && matches!(e, LanError::Cancelled | LanError::Network(_));
+            // Only a partial file with bytes in it is worth resuming; an attempt that got
+            // nowhere leaves neither a `.part` nor a reservation behind.
+            let has_bytes = file_name
+                .as_ref()
+                .is_some_and(|n| std::fs::metadata(self.paths(n).1).is_ok_and(|m| m.len() > 0));
+            let resumable =
+                !removed && has_bytes && matches!(e, LanError::Cancelled | LanError::Network(_));
             if let Some(name) = &file_name
                 && !resumable
             {
@@ -759,7 +816,7 @@ impl LanReceiver {
         // comes later waits and then cancels and cleans this reservation.
         let (file_name, have) = {
             let _map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.removed.load(Ordering::SeqCst) {
+            if slot.removed.load(Ordering::SeqCst) || cancel.load(Ordering::SeqCst) {
                 return Err(LanError::Cancelled);
             }
             let existing = self
@@ -770,11 +827,12 @@ impl LanReceiver {
             let reusable = existing
                 .as_ref()
                 .filter(|r| r.media_rev == track.media_rev && valid_file_name(&r.file_name));
-            if let Some(old) = existing.as_ref()
-                && reusable.is_none()
-            {
-                self.delete_offline_files(&old.file_name);
-            }
+            // The old copy of another revision is deleted only after the new reservation is
+            // committed (below); a rejected one keeps the old copy and its row.
+            let stale_old = existing
+                .as_ref()
+                .filter(|_| reusable.is_none())
+                .map(|r| r.file_name.clone());
             let file_name = reusable
                 .map(|r| r.file_name.clone())
                 .unwrap_or_else(|| format!("{}{AUDIO_SUFFIX}", uuid::Uuid::new_v4()));
@@ -806,7 +864,13 @@ impl LanReceiver {
                 .lan_offline_reserve(&row, self.cfg.offline_quota)
                 .map_err(other)?
             {
-                LanReserve::Reserved => {}
+                LanReserve::Reserved => {
+                    if let Some(old) = stale_old.as_deref()
+                        && old != file_name
+                    {
+                        self.delete_offline_files(old);
+                    }
+                }
                 LanReserve::QuotaFull => {
                     if reusable.is_none() {
                         let _ = std::fs::remove_file(&part_path);

@@ -187,8 +187,11 @@ component CheckRow inherits Rectangle {
 // Ağ seçici satırı: tek seçim.
 component AdapterChoice inherits Rectangle {
     in property <AdapterRow> r;
+    // Paylaşım başlarken/dururken ağ değiştirilemez.
+    in property <bool> locked: false;
     callback picked;
     height: 40px;
+    opacity: root.locked ? 0.5 : 1;
     border-radius: 8px;
     background: root.r.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.r.selected ? 1px : 0px;
@@ -645,7 +648,8 @@ export component DevicesSection inherits VerticalLayout {
             spacing: 2px;
             for a[i] in DevicesState.adapters: AdapterChoice {
                 r: a;
-                picked => { DevicesState.select-adapter(i); }
+                locked: DevicesState.share-busy;
+                picked => { if !DevicesState.share-busy { DevicesState.select-adapter(i); } }
             }
             if DevicesState.adapters.length == 0: Text {
                 text: @tr("Yerel ağ adresi bulunamadı. Wi-Fi ya da Ethernet’e bağlan.");

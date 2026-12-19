@@ -151,7 +151,7 @@ impl LanClient {
             _ => LanError::Refused(if code.is_empty() {
                 format!("HTTP {}", status.as_u16())
             } else {
-                code
+                safe_error_code(&code)
             }),
         }
     }
@@ -427,5 +427,48 @@ mod limit_tests {
         // Within the limit it passes.
         let url = serve_once(vec![b'{'; 100], true);
         assert_eq!(read_limited(get(&url), 4096).unwrap().len(), 100);
+    }
+}
+
+/// Protocol error codes a host may answer with. Anything else a (possibly hostile) host sends
+/// is replaced by `"unknown"`: remote text is never kept, logged or shown.
+const KNOWN_ERROR_CODES: &[&str] = &[
+    "bad_cursor",
+    "bad_request",
+    "busy",
+    "denied",
+    "forbidden",
+    "internal",
+    "invalid_code",
+    "method",
+    "not_found",
+    "pairing_closed",
+    "rate_limited",
+    "stale_cursor",
+    "stopped",
+    "timeout",
+    "too_large",
+    "too_many_streams",
+    "unauthorized",
+];
+
+fn safe_error_code(code: &str) -> String {
+    if KNOWN_ERROR_CODES.contains(&code) {
+        code.to_string()
+    } else {
+        "unknown".to_string()
+    }
+}
+
+#[cfg(test)]
+mod safe_code_tests {
+    use super::*;
+
+    #[test]
+    fn only_protocol_codes_pass() {
+        assert_eq!(safe_error_code("invalid_code"), "invalid_code");
+        assert_eq!(safe_error_code("too_many_streams"), "too_many_streams");
+        assert_eq!(safe_error_code("Bearer abc123secret"), "unknown");
+        assert_eq!(safe_error_code(""), "unknown");
     }
 }

@@ -146,7 +146,10 @@ impl Fixture {
             recv_store.clone(),
             tokens.clone(),
             &offline_dir,
-            ReceiverConfig::default(),
+            ReceiverConfig {
+                allow_loopback: true,
+                ..ReceiverConfig::default()
+            },
         ));
         Self {
             _dir: dir,
@@ -1308,6 +1311,7 @@ fn two_downloads_near_the_quota_cannot_both_reserve_room() {
         &fx.offline_dir,
         ReceiverConfig {
             offline_quota: 4 * 1024 * 1024,
+            allow_loopback: true,
             ..ReceiverConfig::default()
         },
     ));
@@ -1739,8 +1743,8 @@ fn read_range_then_catalog(client: &LanClient, id: &str) {
 }
 
 #[test]
-fn a_following_request_does_not_release_the_stream_permit() {
-    let fx = fixture_with(5000, 0, &[300 * 1024]);
+fn a_finished_media_response_releases_its_permit_and_an_open_one_holds_it() {
+    let fx = fixture_with(5000, 0, &[8 * 1024 * 1024]);
     fx.start();
     fx.pair();
     let hid = fx.host_id();
@@ -1748,55 +1752,283 @@ fn a_following_request_does_not_release_the_stream_permit() {
     let a = fx.receiver.stream_client(&hid).unwrap();
     let b = fx.receiver.stream_client(&hid).unwrap();
     let c = fx.receiver.stream_client(&hid).unwrap();
-    read_range_then_catalog(&a, &id);
-    read_range_then_catalog(&b, &id);
-    // Both connections finished their stream and sent another request: they still hold their
-    // permits, so a third stream of the same device is refused.
+    // Two responses that are not read to the end hold both permits: a third is refused.
+    let ra = a.audio(&id, None, None).unwrap();
+    let rb = b.audio(&id, None, None).unwrap();
     assert_eq!(
         c.audio(&id, None, None).map(|_| ()).unwrap_err(),
         LanError::Refused("too_many_streams".into())
     );
-    // A second audio response on a held connection reuses its permit instead of taking one.
-    read_range_then_catalog(&a, &id);
-    assert_eq!(
-        c.audio(&id, None, None).map(|_| ()).unwrap_err(),
-        LanError::Refused("too_many_streams".into())
-    );
-    // Closing one connection frees its permit.
-    drop(a);
+    // Finishing them (the connection ends with the response) gives the permits back, with no
+    // other request needed.
+    assert_eq!(ra.bytes().unwrap().len(), 8 * 1024 * 1024);
+    assert_eq!(rb.bytes().unwrap().len(), 8 * 1024 * 1024);
     let mut ok = false;
     for _ in 0..40 {
         if c.audio(&id, Some("bytes=0-0"), None).is_ok() {
             ok = true;
             break;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(ok, "permit not returned after the connection closed");
-    drop(b);
+    assert!(ok, "permit not returned when the response finished");
+    // The same holds for a short range followed by a catalog request on the same client.
+    read_range_then_catalog(&a, &id);
+    read_range_then_catalog(&b, &id);
+    assert!(c.audio(&id, Some("bytes=0-0"), None).is_ok());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 2 (independent review)
+
+/// Approves only when released; reports that it is waiting.
+struct GatedApprover {
+    waiting: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
+}
+
+impl PairApprover for GatedApprover {
+    fn approve(&self, _r: &flowy_lan::PairApproval) -> bool {
+        let _ = self.waiting.send(());
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or(false)
+    }
+}
+
+fn gated_fixture() -> (
+    Fixture,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<bool>,
+) {
+    let (wtx, wrx) = std::sync::mpsc::channel();
+    let (rtx, rrx) = std::sync::mpsc::channel();
+    let fx = Fixture::with(
+        HostConfig {
+            allow_loopback: true,
+            approve_timeout: Duration::from_secs(20),
+            ..HostConfig::default()
+        },
+        Arc::new(GatedApprover {
+            waiting: wtx,
+            release: std::sync::Mutex::new(rrx),
+        }),
+        &[10],
+    );
+    (fx, wrx, rtx)
 }
 
 #[test]
-fn an_idle_keep_alive_connection_gives_its_permit_back() {
-    // The idle limit follows the stall timeout (1 s here).
-    let fx = fixture_with(1000, 0, &[300 * 1024]);
+fn an_approval_that_lands_after_the_host_stopped_leaves_no_device() {
+    let (fx, waiting, release) = gated_fixture();
+    fx.start();
+    let (_o, s) = fx.host.open_pairing().unwrap();
+    let receiver = fx.receiver.clone();
+    let t = std::thread::spawn(move || receiver.pair(&s, "Telefon"));
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    // The owner turns sharing off while the dialog is open, then clicks "İzin ver".
+    fx.host.stop();
+    release.send(true).unwrap();
+    assert!(t.join().unwrap().is_err());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(fx.host.devices().unwrap().is_empty());
+    assert!(fx.tokens.get(&fx.host_id()).unwrap().is_none());
+    assert!(fx.recv_store.lan_hosts().unwrap().is_empty());
+}
+
+#[test]
+fn a_pairing_the_client_gave_up_leaves_no_token_or_host_row() {
+    let (fx, waiting, release) = gated_fixture();
+    fx.start();
+    let (_o, s) = fx.host.open_pairing().unwrap();
+    let receiver = fx.receiver.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c2 = cancel.clone();
+    let t = std::thread::spawn(move || receiver.pair_cancellable(&s, "Telefon", &c2));
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    // "Vazgeç", then the other side approves late.
+    cancel.store(true, Ordering::SeqCst);
+    release.send(true).unwrap();
+    assert_eq!(t.join().unwrap().unwrap_err(), LanError::Cancelled);
+    assert!(fx.tokens.get(&fx.host_id()).unwrap().is_none());
+    assert!(fx.recv_store.lan_hosts().unwrap().is_empty());
+}
+
+#[test]
+fn the_receiver_refuses_public_and_loopback_hosts_before_any_request() {
+    let fx = Fixture::new();
+    fx.start();
+    let (_o, s) = fx.host.open_pairing().unwrap();
+    // Same receiver settings as the product (loopback not allowed).
+    let strict = LanReceiver::new(
+        Store::open_in_memory().unwrap(),
+        Arc::new(MemoryTokenStore::default()),
+        fx._dir.path().join("strict-offline"),
+        ReceiverConfig::default(),
+    );
+    // The fixture host listens on 127.0.0.1.
+    assert!(strict.pair(&s, "T").is_err());
+    assert!(
+        fx.host.devices().unwrap().is_empty(),
+        "no request reached the host"
+    );
+    let public = s.replacen("127.0.0.1", "8.8.8.8", 1);
+    assert!(strict.pair(&public, "T").is_err());
+}
+
+#[test]
+fn a_host_answering_with_arbitrary_text_is_not_echoed() {
+    use std::io::{Read, Write};
+    // A fake "host" that answers every request with an error naming a secret.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let mut s = s;
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let body = r#"{"error":"Bearer SECRET-TOKEN-123"}"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    // Plain HTTP is not spoken by the client, so this checks the mapping through the unit
+    // test in client.rs; here we only make sure the pinned-TLS client never reports the text.
+    let fx = Fixture::new();
+    let ep = Endpoint {
+        address: LOCALHOST.into(),
+        port,
+        fingerprint: "00".repeat(32),
+    };
+    if let Ok(c) = LanClient::new(&ep, None)
+        && let Err(e) = c.pair("12345678", "T")
+    {
+        assert!(!format!("{e:?} {e}").contains("SECRET"));
+    }
+    drop(fx);
+}
+
+#[test]
+fn a_cancelled_queued_download_reserves_nothing_and_leaves_no_part() {
+    let fx = Fixture::new();
     fx.start();
     fx.pair();
     let hid = fx.host_id();
-    let id = fx.published[0].0.clone();
-    let a = fx.receiver.stream_client(&hid).unwrap();
-    let b = fx.receiver.stream_client(&hid).unwrap();
-    let c = fx.receiver.stream_client(&hid).unwrap();
-    read_range_then_catalog(&a, &id);
-    read_range_then_catalog(&b, &id);
-    let mut ok = false;
-    for _ in 0..60 {
-        std::thread::sleep(Duration::from_millis(250));
-        if c.audio(&id, Some("bytes=0-0"), None).is_ok() {
-            ok = true;
-            break;
-        }
-    }
-    assert!(ok, "an idle pooled connection pinned its stream permit");
-    drop((a, b));
+    fx.receiver.refresh(&hid).unwrap();
+    let (tid, _) = fx.published[0].clone();
+    // Removed while still queued: the flag is already set when the worker gets to it.
+    let err = fx
+        .receiver
+        .download(&hid, &tid, &AtomicBool::new(true), &mut |_, _| {})
+        .unwrap_err();
+    assert_eq!(err, LanError::Cancelled);
+    assert!(fx.recv_store.lan_offline_list(None).unwrap().is_empty());
+    let left: Vec<_> = std::fs::read_dir(&fx.offline_dir)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "stray files: {left:?}");
+}
+
+/// Rewrites published track `i` on the host (new size) and re-indexes it, so the catalog
+/// carries a new revision.
+fn change_published(fx: &Fixture, i: usize, size: usize) {
+    let rel = format!("p{i}.mp3");
+    let path = fx.pub_root.join(&rel);
+    std::fs::write(&path, payload(size, 77)).unwrap();
+    let mut rec = record(
+        &fx.published[i].0,
+        &fx.pub_root_id,
+        &rel,
+        size,
+        &format!("Şarkı {i}"),
+    );
+    rec.mtime_ms = std::fs::metadata(&path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    rec.native_file_key = flowy_local::file_key(&std::fs::File::open(&path).unwrap());
+    rec.tag_sig = format!("sig-new-{size}");
+    fx.host_store.local_upsert_tracks(&[rec]).unwrap();
+    fx.host.invalidate_catalog();
+}
+
+#[test]
+fn a_newer_version_that_does_not_fit_keeps_the_old_copy() {
+    let fx = Fixture::with(
+        HostConfig {
+            allow_loopback: true,
+            revision_recheck: Duration::ZERO,
+            ..HostConfig::default()
+        },
+        Arc::new(FixedApprover(true)),
+        &[2 * 1024 * 1024, 2 * 1024 * 1024],
+    );
+    let receiver = Arc::new(LanReceiver::new(
+        fx.recv_store.clone(),
+        fx.tokens.clone(),
+        &fx.offline_dir,
+        ReceiverConfig {
+            offline_quota: 5 * 1024 * 1024,
+            allow_loopback: true,
+            ..ReceiverConfig::default()
+        },
+    ));
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    receiver.refresh(&hid).unwrap();
+    let (a, a_bytes) = fx.published[0].clone();
+    let (b, _) = fx.published[1].clone();
+    let path = receiver
+        .download(&hid, &a, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap();
+    receiver
+        .download(&hid, &b, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap();
+    // Track a becomes 4 MiB: 2 (b) + 4 > 5 MiB.
+    change_published(&fx, 0, 4 * 1024 * 1024);
+    receiver.refresh(&hid).unwrap();
+    let err = receiver
+        .download(&hid, &a, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap_err();
+    assert!(matches!(err, LanError::Other(_)), "{err:?}");
+    // The old copy and its row are intact.
+    assert_eq!(std::fs::read(&path).unwrap(), a_bytes);
+    let row = fx.recv_store.lan_offline_get(&hid, &a).unwrap().unwrap();
+    assert_eq!(row.expected_len, 2 * 1024 * 1024);
+    assert_eq!(row.state, "complete");
+}
+
+#[test]
+fn a_newer_version_that_fits_replaces_the_old_copy() {
+    let fx = Fixture::new();
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let (a, _) = fx.published[0].clone();
+    let old = fx
+        .receiver
+        .download(&hid, &a, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap();
+    change_published(&fx, 0, 1500);
+    fx.receiver.refresh(&hid).unwrap();
+    let new = fx
+        .receiver
+        .download(&hid, &a, &AtomicBool::new(false), &mut |_, _| {})
+        .unwrap();
+    assert_ne!(old, new);
+    assert!(
+        !old.exists(),
+        "the old copy goes once the new one is reserved"
+    );
+    assert_eq!(std::fs::read(&new).unwrap(), payload(1500, 77));
 }

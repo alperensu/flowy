@@ -137,15 +137,21 @@ impl LanService {
         if !state.enabled {
             return Restore::Off;
         }
+        // Başarısız her geri yükleme "kapalı"yı KALICI yazar: sonradan başka bir ağ seçmek
+        // paylaşımı kullanıcının açık isteği olmadan bir sonraki açılışta başlatmasın.
+        let off = |r: Restore| {
+            let _ = self.store.lan_set_host_enabled(false);
+            r
+        };
         let Some(addr) = state.bind_addr.and_then(|a| a.parse::<Ipv4Addr>().ok()) else {
-            return Restore::Off;
+            return off(Restore::Off);
         };
         if !available.contains(&addr) {
-            return Restore::AddressGone(addr);
+            return off(Restore::AddressGone(addr));
         }
         match self.host.start(addr, None) {
             Ok(sock) => Restore::Running(sock),
-            Err(_) => Restore::Failed(addr),
+            Err(_) => off(Restore::Failed(addr)),
         }
     }
 

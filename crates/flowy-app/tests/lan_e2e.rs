@@ -14,6 +14,7 @@ use flowy_app::lan_service::{LanService, Restore, ServiceConfig};
 use flowy_audio::decoder::{DurationHints, TrackDecoder};
 use flowy_audio::range_reader::{RangeReader, default_client};
 use flowy_core::{LibraryFiles, LocalFirstAudio};
+use flowy_lan::ReceiverConfig;
 use flowy_lan::{ChannelApprover, HostConfig, LanError, LanHost};
 use flowy_local::LocalLibrary;
 use flowy_plugin_api::{
@@ -73,7 +74,10 @@ fn instance(allow: bool) -> Instance {
                 revision_recheck: Duration::ZERO,
                 ..HostConfig::default()
             },
-            ..ServiceConfig::default()
+            receiver: ReceiverConfig {
+                allow_loopback: true,
+                ..ReceiverConfig::default()
+            },
         },
     )
     .unwrap();
@@ -273,6 +277,17 @@ fn restore_follows_the_saved_state_and_revalidates_the_address() {
         a.service.restore(&[Ipv4Addr::new(10, 9, 9, 9)]),
         Restore::AddressGone(LOCALHOST)
     );
+    assert!(a.service.running_addr().is_none());
+    // "Kapalı" KALICI yazıldı: kullanıcı sonradan başka bir ağ seçse bile (paylaşım kapalıyken
+    // adres yalnız kaydedilir) bir sonraki açılışta paylaşım kendiliğinden başlamaz.
+    assert!(
+        !a.store
+            .lan_host_state(a.service.host().host_id())
+            .unwrap()
+            .enabled
+    );
+    a.service.remember_address(LOCALHOST).unwrap();
+    assert_eq!(a.service.restore(&[LOCALHOST]), Restore::Off);
     assert!(a.service.running_addr().is_none());
     // Kullanıcı kapatınca ayar da kapanır.
     a.service.enable(LOCALHOST).unwrap();

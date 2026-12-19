@@ -247,7 +247,12 @@ impl LanHost {
         let running = self.run().take();
         self.shared.pairing.close();
         if let Some(r) = running {
-            r.stop.store(true, Ordering::SeqCst);
+            {
+                // Under the gate: a pairing that registers its device either did so before
+                // this (and the session is over right after) or sees the stop flag.
+                let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+                r.stop.store(true, Ordering::SeqCst);
+            }
             let _ = r.shutdown.send(true);
             let _ = r.thread.join();
         }
@@ -558,6 +563,8 @@ async fn route(
         tokio::task::spawn_blocking(move || authenticate(&sh, token.as_deref())).await
     };
     let Ok(Some(device_id)) = device else {
+        // A revoked or unknown device keeps nothing on this connection.
+        slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         return err_resp(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
     };
     if path == "/v1/catalog" {
@@ -659,19 +666,43 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
     let token = URL_SAFE_NO_PAD.encode(raw);
     let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     let device_id = uuid::Uuid::new_v4().to_string();
+    // Registration happens under the gate and only while this session is still running and
+    // the client is still waiting; a client that went away before it got the token leaves no
+    // device behind (the guard below removes it).
+    let session = shared
+        .stopped
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let slot = Arc::new(PairSlot::default());
+    let mut guard = PairGuard {
+        shared: shared.clone(),
+        device_id: device_id.clone(),
+        slot: slot.clone(),
+        armed: true,
+    };
     let host_label = {
         let sh = shared.clone();
         let (did, lbl) = (device_id.clone(), label.clone());
+        let slot = slot.clone();
         let stored = tokio::task::spawn_blocking(move || {
+            let _gate = sh.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if session.load(Ordering::SeqCst) || slot.abandoned.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
             sh.store.lan_add_device(&did, &lbl, &digest)?;
-            sh.store.lan_host_state(&sh.host_id)
+            sh.store.lan_host_state(&sh.host_id).map(Some)
         })
         .await;
         match stored {
-            Ok(Ok(state)) => state.label,
+            Ok(Ok(Some(state))) => state.label,
+            Ok(Ok(None)) => {
+                return err_resp(ApiErr::new(StatusCode::SERVICE_UNAVAILABLE, "stopped"));
+            }
             _ => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
         }
     };
+    guard.armed = false;
     json_resp(
         StatusCode::OK,
         &PairResponse {
@@ -681,6 +712,46 @@ async fn pair(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) -> 
             token,
         },
     )
+}
+
+/// Shared between a pairing request and its cleanup guard.
+#[derive(Default)]
+struct PairSlot {
+    abandoned: AtomicBool,
+}
+
+/// Dropped while still armed = the request future was cancelled (connection closed) before
+/// the response went out: the device it may have registered is removed, under the gate so it
+/// cannot race the registration.
+struct PairGuard {
+    shared: Arc<Shared>,
+    device_id: String,
+    slot: Arc<PairSlot>,
+    armed: bool,
+}
+
+impl Drop for PairGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let (shared, id, slot) = (
+            self.shared.clone(),
+            self.device_id.clone(),
+            self.slot.clone(),
+        );
+        let work = move || {
+            let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+            slot.abandoned.store(true, Ordering::SeqCst);
+            let _ = shared.store.lan_delete_device(&id);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => {
+                h.spawn_blocking(work);
+            }
+            Err(_) => work(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1379,7 +1450,10 @@ async fn audio_route(
     if let Some(g) = guard {
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, g));
     }
+    // The connection ends with the media response: its stream permit is released as soon as
+    // the response is done (or the connection drops), never held by an idle keep-alive.
     builder
+        .header(header::CONNECTION, "close")
         .body(HostBody::stream(rx, None))
         .expect("static response")
 }

@@ -58,6 +58,8 @@ struct DevCtl {
     pairing: Option<Pairing>,
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
+    /// "Vazgeç": süren eşleşme isteğinin iptal bayrağı.
+    connect_cancel: Option<Arc<AtomicBool>>,
     visible: bool,
     tick: Timer,
     ticks: u32,
@@ -122,6 +124,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen: 0,
+            connect_cancel: None,
             visible: false,
             tick: Timer::default(),
             ticks: 0,
@@ -315,6 +318,20 @@ impl From<HostFail> for HostFailKind {
             HostFail::Revoked => HostFailKind::Revoked,
             HostFail::Identity => HostFailKind::Identity,
         }
+    }
+}
+
+/// Günlük için hata türü (uzak sunucudan gelen metin içermez).
+fn error_kind(e: &LanError) -> &'static str {
+    match e {
+        LanError::Refused(_) => "reddedildi",
+        LanError::Network(_) => "ağ",
+        LanError::Unauthorized => "yetkisiz",
+        LanError::FingerprintMismatch => "kimlik",
+        LanError::NotFound => "bulunamadı",
+        LanError::Changed => "dosya değişti",
+        LanError::Cancelled => "iptal",
+        _ => "diğer",
     }
 }
 
@@ -609,6 +626,10 @@ impl DevCtl {
     }
 
     fn select_adapter(&mut self, i: i32) {
+        // Başlatma/durdurma sürerken ağ değiştirilemez (sıra bozulmasın).
+        if self.busy {
+            return;
+        }
         let Some(a) = usize::try_from(i).ok().and_then(|i| self.adapters.get(i)) else {
             return;
         };
@@ -1006,6 +1027,12 @@ impl DevCtl {
         if text.is_empty() {
             return;
         }
+        // Süren önceki istek bırakılır (geç onayı atılır).
+        if let Some(old) = self.connect_cancel.take() {
+            old.store(true, Ordering::SeqCst);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.connect_cancel = Some(cancel.clone());
         self.connect_gen += 1;
         let gen_id = self.connect_gen;
         self.set_connect(
@@ -1014,7 +1041,7 @@ impl DevCtl {
         );
         let label = computer_name();
         std::thread::spawn(move || {
-            let res = service.receiver().pair(&text, &label);
+            let res = service.receiver().pair_cancellable(&text, &label, &cancel);
             // Metin gizli kod içerir: bellekte tutulmaz.
             drop(text);
             post_ctl(move |c| c.connected(gen_id, res));
@@ -1022,7 +1049,11 @@ impl DevCtl {
     }
 
     fn cancel_connect(&mut self) {
-        // Süren istek bırakılır; sonuç gelirse yalnız liste yenilenir.
+        // Süren istek iptal edilir: geç gelen onay atılır, belirteç ve bilgisayar kaydı
+        // saklanmaz.
+        if let Some(c) = self.connect_cancel.take() {
+            c.store(true, Ordering::SeqCst);
+        }
         self.connect_gen += 1;
         self.set_connect(0, "");
     }
@@ -1369,7 +1400,8 @@ pub fn download_offline(track: &Track) -> bool {
             Ok(_) => (DL_DONE, 1.0),
             Err(LanError::Cancelled) => (DL_NONE, 0.0),
             Err(e) => {
-                crate::warn(format!("çevrimdışı indirme başarısız: {e}"));
+                // Uzak metin günlüğe yazılmaz: yalnız yerel hata türü.
+                crate::warn(format!("çevrimdışı indirme başarısız: {}", error_kind(&e)));
                 (DL_FAILED, 0.0)
             }
         };
