@@ -597,7 +597,7 @@ export component ImportDialog inherits Rectangle {
 
     keys := FocusScope {
         capture-key-pressed(e) => {
-            if e.text == Key.Escape {
+            if (e.text == Key.Escape || e.text == Key.Back) {
                 if ImportState.confirm-close {
                     ImportState.confirm-close = false;
                     keys.focus();

@@ -321,6 +321,8 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
     let lists = || {
         let mut v = vec![liked_card(inp.liked.len())];
+        // Android'de yerel klasörler (SAF) henüz yok: kart gösterilmez.
+        #[cfg(not(target_os = "android"))]
         v.extend(inp.local_count.map(local_library_card));
         v.extend(smart_playlist_cards(inp.smart));
         let mut folders = folder_cards(inp, None);

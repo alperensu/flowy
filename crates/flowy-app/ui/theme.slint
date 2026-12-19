@@ -238,7 +238,7 @@ export global Phone {
     public pure function hidden(id: string, cat: int) -> bool {
         return self.enabled && (cat == 7 || cat == 9 || cat == 11
             || id == "titlebar" || id == "backdrop" || id == "transparency" || id == "render"
-            || id == "data-folder" || id == "transfer-settings" || id == "dl-folder"
+            || id == "data-folder" || id == "transfer-settings" || id == "dl-folder" || id == "share-file-export"
             || id == "conn-mcp" || id == "conn-mcp-config" || id == "conn-discord" || id == "conn-discord-advanced"
             || id == "conn-discord-paused" || id == "conn-discord-status" || id == "conn-discord-together");
     }

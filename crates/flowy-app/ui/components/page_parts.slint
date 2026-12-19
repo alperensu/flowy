@@ -101,7 +101,8 @@ export component ActionButton inherits Rectangle {
         padding-right: root.text == "" ? 9px : Theme.sp-16;
         spacing: Theme.sp-8;
         alignment: center;
-        Rectangle {
+        // Telefon: yalnız metinli düğmede (ör. sözler −/+) boş simge yuvası ayrılmaz; metin ortalanır.
+        if !(Phone.active && root.icon.width == 0 && root.ring < 0): Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;

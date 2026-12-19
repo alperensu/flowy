@@ -1,5 +1,5 @@
 import { ListView } from "../components/autoscroll.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { LibraryState, DownloadsState, DownloadItem, Pages } from "../state.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, ActionButton, TrackTableRow, TableHeader } from "../components/page_parts.slint";
 import { IconButton } from "../components/buttons.slint";
@@ -292,7 +292,7 @@ export component LibraryPage inherits Rectangle {
 
         if !LibraryState.in-folder && ImportState.spotify-available: SpotifyImportCard {}
 
-        if !LibraryState.in-folder: HorizontalLayout {
+        if !LibraryState.in-folder && !Phone.active: HorizontalLayout {
             spacing: Theme.sp-8;
             padding-right: Theme.sp-16;
             Chip {
@@ -346,6 +346,45 @@ export component LibraryPage inherits Rectangle {
                 text: @tr("Oluşturulma");
                 selected: LibraryState.sort == 2;
                 clicked => { LibraryState.set-sort(2); }
+            }
+        }
+
+        // Telefon: filtre çipleri yatay kayar (sıralama çipleri yok).
+        if !LibraryState.in-folder && Phone.active: Flickable {
+            height: phone-chips.preferred-height;
+            content-width: phone-chips.preferred-width;
+            phone-chips := HorizontalLayout {
+                spacing: 6px;
+                Chip {
+                    text: @tr("Tümü");
+                    selected: LibraryState.filter == 0;
+                    clicked => { LibraryState.set-filter(0); }
+                }
+                Chip {
+                    text: @tr("Listeler");
+                    selected: LibraryState.filter == 1;
+                    clicked => { LibraryState.set-filter(LibraryState.filter == 1 ? 0 : 1); }
+                }
+                Chip {
+                    text: @tr("Sanatçılar");
+                    selected: LibraryState.filter == 2;
+                    clicked => { LibraryState.set-filter(LibraryState.filter == 2 ? 0 : 2); }
+                }
+                Chip {
+                    text: @tr("Albümler");
+                    selected: LibraryState.filter == 3;
+                    clicked => { LibraryState.set-filter(LibraryState.filter == 3 ? 0 : 3); }
+                }
+                Chip {
+                    text: @tr("İndirilenler");
+                    selected: LibraryState.filter == 4;
+                    clicked => { LibraryState.set-filter(LibraryState.filter == 4 ? 0 : 4); }
+                }
+                Chip {
+                    text: @tr("Etiketler");
+                    selected: LibraryState.filter == 5;
+                    clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
+                }
             }
         }
 

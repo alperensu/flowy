@@ -99,7 +99,7 @@ export component QuickSearch inherits Rectangle {
 
     keys := FocusScope {
         capture-key-pressed(e) => {
-            if e.text == Key.Escape {
+            if (e.text == Key.Escape || e.text == Key.Back) {
                 PaletteState.close();
                 return accept;
             }

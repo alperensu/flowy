@@ -206,7 +206,7 @@ export component AccountLibraryDialog inherits Rectangle {
         focus-on-tab-navigation: false;
         init => { footer.take-focus(); }
         capture-key-pressed(e) => {
-            if e.text == Key.Escape {
+            if (e.text == Key.Escape || e.text == Key.Back) {
                 if root.idle { AccountLibraryState.close(); }
                 return accept;
             }

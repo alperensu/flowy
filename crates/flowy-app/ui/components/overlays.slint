@@ -358,8 +358,11 @@ export component ContextMenu inherits Rectangle {
     property <length> w: 288px;
     property <length> sub-w: 252px;
     property <length> margin: 8px;
+    // Telefon: durum/gezinme çubuğu boşlukları (masaüstünde 0).
+    in property <length> top-inset: 0px;
+    in property <length> bottom-inset: 0px;
     property <length> px: max(root.margin, min(MenuState.x, root.width - root.w - root.margin));
-    property <length> py: max(root.margin, min(MenuState.y, root.height - main.height - root.margin));
+    property <length> py: max(root.margin + root.top-inset, min(MenuState.y, root.height - root.bottom-inset - main.height - root.margin));
     // Alt menü: ana panelin sağında, yer yoksa solunda; üstü açan satırla hizalı.
     property <bool> sub-left: root.px + root.w + root.sub-w - 4px > root.width - root.margin;
 
@@ -408,7 +411,7 @@ export component ContextMenu inherits Rectangle {
 
     if MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
         x: root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px;
-        y: max(root.margin, min(MenuState.sub-y - 6px, root.height - self.height - root.margin));
+        y: max(root.margin + root.top-inset, min(MenuState.sub-y - 6px, root.height - root.bottom-inset - self.height - root.margin));
         width: root.sub-w;
         bound: root.height;
         entries: MenuState.sub-entries;
@@ -533,7 +536,7 @@ export component Dialog inherits Rectangle {
             }
         }
         capture-key-pressed(e) => {
-            if e.text == Key.Escape {
+            if (e.text == Key.Escape || e.text == Key.Back) {
                 DialogState.cancel();
                 return accept;
             }
@@ -816,7 +819,7 @@ export component FeedbackDialog inherits Rectangle {
 
     FocusScope {
         capture-key-pressed(e) => {
-            if e.text == Key.Escape {
+            if (e.text == Key.Escape || e.text == Key.Back) {
                 FeedbackState.cancel();
                 return accept;
             }

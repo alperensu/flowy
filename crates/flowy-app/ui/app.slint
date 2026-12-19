@@ -258,6 +258,10 @@ export component AppWindow inherits Window {
             }
             // Android Geri: önce menü/palet, sonra sözler, kuyruk, Şimdi çalıyor, sonra rota yığını.
             if e.text == Key.Back {
+                // İletişim kutusu, geri bildirim, aktarma, hesap kitaplığı: kendi odak alanları Geri'yi işler.
+                if DialogState.open || FeedbackState.open || ImportState.open || AccountLibraryState.open {
+                    return reject;
+                }
                 if MenuState.open {
                     MenuState.close();
                 } else if PaletteState.open {
@@ -730,6 +734,8 @@ export component AppWindow inherits Window {
 
         menu-exit := PopupExit { open: MenuState.open; }
         if MenuState.open: menu-layer := ContextMenu {
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
             init => { self.snapshot(); }
             changed panel-x => { self.snapshot(); }
             changed panel-y => { self.snapshot(); }
