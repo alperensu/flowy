@@ -45,6 +45,117 @@ fn sh_ui() -> Option<AppWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
+/// Süreç boyunca yaşayan çekirdek: etkinlik yok edilip yeniden yaratılsa da (ya da son uygulamalardan
+/// kaydırılsa da) ön plan hizmeti sürdükçe çalar kesilmez; yeni etkinlik aynı çekirdeğe bağlanır.
+enum CoreState {
+    Idle,
+    Starting,
+    Ready(Core),
+}
+
+struct Core {
+    handle: ControllerHandle,
+    meta: Meta,
+    store: Store,
+    replay: Arc<std::sync::Mutex<Replay>>,
+}
+
+static CORE: std::sync::Mutex<CoreState> = std::sync::Mutex::new(CoreState::Idle);
+
+fn core_lock() -> std::sync::MutexGuard<'static, CoreState> {
+    CORE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Yeni arayüze yeniden gösterilecek son durum olayları (arayüz yokken kaçanlar için).
+#[derive(Default)]
+struct Replay {
+    events: Vec<(u8, flowy_core::CoreEvent)>,
+}
+
+impl Replay {
+    fn note(&mut self, ev: &flowy_core::CoreEvent) {
+        use flowy_core::CoreEvent as E;
+        let slot = match ev {
+            E::StreamInfo(_) => 0,
+            E::NowPlaying(_) => 1,
+            E::QueueChanged { .. } => 2,
+            E::Position { .. } => 3,
+            E::Lyrics(_) => 4,
+            E::AudioSettings(_) => 5,
+            E::OfflineChanged(_) => 6,
+            E::SleepTimerChanged(_) => 7,
+            _ => return,
+        };
+        match self.events.iter_mut().find(|(k, _)| *k == slot) {
+            Some(e) => e.1 = ev.clone(),
+            None => {
+                self.events.push((slot, ev.clone()));
+                self.events.sort_by_key(|(k, _)| *k);
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Vec<flowy_core::CoreEvent> {
+        self.events.iter().map(|(_, e)| e.clone()).collect()
+    }
+}
+
+thread_local! {
+    /// Bu arayüz (iş parçacığı) çekirdeğe bağlandı mı.
+    static ATTACHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// UI iş parçacığında: hazır çekirdeği bu arayüze bağlar ve son durumu yeniden gösterir.
+fn attach_ui() {
+    if ATTACHED.with(|a| a.get()) {
+        return;
+    }
+    let (handle, meta, replay) = match &*core_lock() {
+        CoreState::Ready(c) => (
+            c.handle.clone(),
+            c.meta.clone(),
+            c.replay
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .snapshot(),
+        ),
+        _ => return,
+    };
+    ATTACHED.with(|a| a.set(true));
+    let h2 = handle.clone();
+    with_pages(move |p| {
+        p.set_meta(meta);
+        p.set_handle(h2);
+    });
+    with_shell(move |sh| {
+        sh.handle = Some(handle);
+        if let Some(ui) = sh_ui() {
+            ui.global::<AppState>().set_core_ready(true);
+        }
+    });
+    for ev in replay {
+        with_shell(|sh| sh.apply(ev));
+    }
+}
+
+fn request_attach() {
+    let _ = slint::invoke_from_event_loop(attach_ui);
+}
+
+/// Etkinlik de hizmet de yok: kuyruğu kaydet, çekirdeği kapat (ses motoru, ağ, oturum).
+fn shutdown_core() {
+    let mut g = core_lock();
+    if !matches!(*g, CoreState::Ready(_)) {
+        return;
+    }
+    let CoreState::Ready(core) = std::mem::replace(&mut *g, CoreState::Idle) else {
+        return;
+    };
+    save_queue(&core.store, &core.handle);
+    crate::android_media::teardown();
+    log::info!("çekirdek kapatıldı (etkinlik ve hizmet yok)");
+}
+
 /// Store'a yazma/okuma işleri UI iş parçacığının dışında, sırayla çalışır.
 fn spawn_store_worker(store: Store) -> Sender<StoreJob> {
     let (tx, rx) = unbounded::<StoreJob>();
@@ -248,9 +359,33 @@ fn start_core(
     media: Option<Arc<MediaCache>>,
     images_dir: PathBuf,
 ) {
+    {
+        let mut g = core_lock();
+        if !matches!(*g, CoreState::Idle) {
+            return;
+        }
+        *g = CoreState::Starting;
+    }
     let _ = std::thread::Builder::new()
         .name("flowy-startup".into())
         .spawn(move || {
+            let ok = start_core_inner(store, volume, ytmusic_dir, media, images_dir);
+            if !ok {
+                *core_lock() = CoreState::Idle;
+            }
+        });
+}
+
+/// `start_core` iş parçacığının gövdesi; kurulamazsa `false` (durum `Idle`'a döner).
+fn start_core_inner(
+    store: Store,
+    volume: f32,
+    ytmusic_dir: PathBuf,
+    media: Option<Arc<MediaCache>>,
+    images_dir: PathBuf,
+) -> bool {
+    {
+        {
             let country: Option<String> = None;
             let region = flowy_ytmusic::region::resolve_region(country.as_deref());
             let yt = match YtMusic::with_region(&ytmusic_dir, &region)
@@ -261,7 +396,7 @@ fn start_core(
                     warn(format!("YouTube Music başlatılamadı: {e:#}"));
                     post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
                     post_pages(|p| p.set_meta_failed());
-                    return;
+                    return false;
                 }
             };
             let meta = match Meta::start(yt.clone()) {
@@ -270,7 +405,7 @@ fn start_core(
                     warn(format!("ağ iş parçacığı başlatılamadı: {e:#}"));
                     post(|sh| sh.show_toast(t("YouTube Music başlatılamadı")));
                     post_pages(|p| p.set_meta_failed());
-                    return;
+                    return false;
                 }
             };
             {
@@ -289,7 +424,7 @@ fn start_core(
                 Err(e) => {
                     warn(format!("ses aygıtı açılamadı: {e:#}"));
                     post(|sh| sh.show_toast(t("Ses aygıtı açılamadı")));
-                    return;
+                    return false;
                 }
             };
             log::info!("ses motoru başladı (AAudio)");
@@ -333,20 +468,22 @@ fn start_core(
             ));
             restore_queue(&store, &handle);
             crate::android_media::set_handle(Some(handle.clone()));
-            {
-                let h2 = handle.clone();
-                post_pages(move |p| p.set_handle(h2));
-                let handle = handle.clone();
-                post(move |sh| {
-                    sh.handle = Some(handle);
-                    if let Some(ui) = sh_ui() {
-                        ui.global::<AppState>().set_core_ready(true);
-                    }
-                });
-            }
             let integrations = Arc::new(flowy_integrations::Integrations::start(store.clone()));
             crate::connections::set_integrations(Some(integrations.clone()));
+            let replay = Arc::new(std::sync::Mutex::new(Replay::default()));
+            *core_lock() = CoreState::Ready(Core {
+                handle: handle.clone(),
+                meta: meta.clone(),
+                store: store.clone(),
+                replay: replay.clone(),
+            });
+            request_attach();
+            // Başlarken etkinlik de hizmet de kalmadıysa çekirdek boşa açık kalmasın.
+            if crate::android_media::is_idle() {
+                shutdown_core();
+            }
             while let Ok(ev) = events.recv() {
+                replay.lock().unwrap_or_else(|e| e.into_inner()).note(&ev);
                 integrations.feed(&ev);
                 // Medya oturumu (bildirim/kilit ekranı) arayüzden bağımsız, doğrudan beslenir.
                 crate::android_media::on_event(&ev);
@@ -356,7 +493,9 @@ fn start_core(
             }
             crate::connections::set_integrations(None);
             integrations.shutdown();
-        });
+        }
+    }
+    true
 }
 
 /// Android'de masaüstüne özgü özellikler (tepsi, SMTC, güncelleyici, MCP, Discord, yt-dlp yedeği,
@@ -469,13 +608,37 @@ pub fn run(paths: AndroidPaths) {
             }))
         });
     }
-    start_core(
-        store.clone(),
-        volume,
-        dirs.ytmusic.clone(),
-        media,
-        dirs.images.clone(),
-    );
+    crate::android_media::set_idle_hook(shutdown_core);
+    crate::android_media::activity_alive(true);
+    let starting = matches!(*core_lock(), CoreState::Starting);
+    if starting {
+        // Çekirdek henüz kuruluyor (etkinlik çok çabuk yeniden yaratıldı): hazır olunca bağlan.
+        let _ = std::thread::Builder::new()
+            .name("flowy-attach".into())
+            .spawn(|| {
+                for _ in 0..600 {
+                    match &*core_lock() {
+                        CoreState::Ready(_) => {
+                            request_attach();
+                            return;
+                        }
+                        CoreState::Idle => return,
+                        CoreState::Starting => {}
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+    } else {
+        // Çekirdek yoksa kurar; varsa (etkinlik yeniden yaratıldı) mevcut çalara bağlanır.
+        start_core(
+            store.clone(),
+            volume,
+            dirs.ytmusic.clone(),
+            media,
+            dirs.images.clone(),
+        );
+        request_attach();
+    }
     if store_error {
         with_shell(|sh| {
             sh.show_toast(t(
@@ -505,12 +668,14 @@ pub fn run(paths: AndroidPaths) {
     if let Err(e) = ui.run() {
         log::error!("olay döngüsü hatası: {e}");
     }
-    // Etkinlik yok edildi (ör. yeniden yaratma): son kuyruğu kaydet, eski çekirdeği kapat ki yeni
-    // etkinlik ikinci bir çalar/oturum açmasın.
-    let mut handle = None;
-    with_shell(|sh| handle = sh.handle.clone());
-    if let Some(handle) = handle {
+    // Etkinlik yok edildi: kuyruğu kaydet (süreç öldürülürse geri yükleme yedeği). Ön plan hizmeti
+    // sürüyorsa çekirdek (ve çalma) açık kalır; yoksa kanca çekirdeği kapatır.
+    let saved = match &*core_lock() {
+        CoreState::Ready(c) => Some((c.store.clone(), c.handle.clone())),
+        _ => None,
+    };
+    if let Some((store, handle)) = saved {
         save_queue(&store, &handle);
     }
-    crate::android_media::teardown();
+    crate::android_media::activity_alive(false);
 }

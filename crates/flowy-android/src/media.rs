@@ -62,11 +62,18 @@ fn try_init(activity_ptr: *mut std::ffi::c_void) -> Result<(), String> {
         let reg_cls = env.new_local_ref(&cls).map_err(|e| e.to_string())?;
         env.register_native_methods(
             JClass::from(reg_cls),
-            &[jni::NativeMethod {
-                name: "nativeCommand".into(),
-                sig: "(IJ)V".into(),
-                fn_ptr: Java_app_flowy_MediaBridge_nativeCommand as *mut std::ffi::c_void,
-            }],
+            &[
+                jni::NativeMethod {
+                    name: "nativeCommand".into(),
+                    sig: "(IJ)V".into(),
+                    fn_ptr: Java_app_flowy_MediaBridge_nativeCommand as *mut std::ffi::c_void,
+                },
+                jni::NativeMethod {
+                    name: "nativeService".into(),
+                    sig: "(Z)V".into(),
+                    fn_ptr: Java_app_flowy_MediaBridge_nativeService as *mut std::ffi::c_void,
+                },
+            ],
         )
         .map_err(|e| e.to_string())?;
         env.call_static_method(
@@ -138,6 +145,17 @@ fn push(s: &MediaSnapshot) {
         log::warn!("medya durumu iletilemedi: {e}");
         let _ = env.exception_clear();
     }
+}
+
+/// Kotlin `MediaBridge.nativeService(alive)`: ön plan hizmeti oluştu/yok oldu.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_flowy_MediaBridge_nativeService(
+    _env: JNIEnv,
+    _class: JClass,
+    alive: jni::sys::jboolean,
+) {
+    log::info!("medya hizmeti: {}", alive != 0);
+    flowy_app::android_media::service_alive(alive != 0);
 }
 
 /// Kotlin `MediaBridge.nativeCommand(cmd, arg)`.

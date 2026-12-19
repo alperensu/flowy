@@ -95,8 +95,53 @@ pub fn has_core() -> bool {
     with(|h| h.handle.is_some())
 }
 
-/// Etkinlik yok edildi: çekirdeği kapat ve oturumu boşalt (hizmet/bildirim kalkar). Yeni etkinlik
-/// kendi çekirdeğini kurar; böylece her an tek çalar ve tek oturum olur.
+/// Çekirdeğin ömrü: etkinlik ya da ön plan hizmeti yaşadıkça çekirdek (çalar) açık kalır; ikisi de
+/// gidince `IDLE` kancası çekirdeği kapatır. Etkinlik yeniden yaratılınca aynı çekirdeğe bağlanır.
+#[derive(Default)]
+struct Life {
+    activity: bool,
+    service: bool,
+}
+
+static LIFE: Mutex<Life> = Mutex::new(Life {
+    activity: false,
+    service: false,
+});
+static IDLE: OnceLock<fn()> = OnceLock::new();
+
+/// Etkinlik ve hizmet yokken çağrılacak kapatma kancası (bir kez).
+pub fn set_idle_hook(f: fn()) {
+    let _ = IDLE.set(f);
+}
+
+fn life_changed(f: impl FnOnce(&mut Life)) {
+    let idle = {
+        let mut l = LIFE.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut l);
+        !l.activity && !l.service
+    };
+    if idle && let Some(hook) = IDLE.get() {
+        hook();
+    }
+}
+
+/// Etkinlik (arayüz) var/yok.
+pub fn activity_alive(alive: bool) {
+    life_changed(|l| l.activity = alive);
+}
+
+/// Ön plan medya hizmeti var/yok (Kotlin bildirir).
+pub fn service_alive(alive: bool) {
+    life_changed(|l| l.service = alive);
+}
+
+/// Ne etkinlik ne hizmet var mı (çekirdek başlarken kontrol için).
+pub fn is_idle() -> bool {
+    let l = LIFE.lock().unwrap_or_else(|e| e.into_inner());
+    !l.activity && !l.service
+}
+
+/// Çekirdeği kapat ve oturumu boşalt (hizmet/bildirim kalkar).
 pub fn teardown() {
     let (handle, out) = with(|h| {
         let handle = h.handle.take();

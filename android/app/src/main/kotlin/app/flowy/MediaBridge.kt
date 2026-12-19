@@ -108,11 +108,21 @@ object MediaBridge {
     internal fun serviceCreated(s: FlowyPlaybackService) {
         service = s
         starting = false
+        command0Service(true)
     }
 
     internal fun serviceDestroyed(s: FlowyPlaybackService) {
         if (service === s) service = null
         starting = false
+        command0Service(false)
+    }
+
+    private fun command0Service(alive: Boolean) {
+        try {
+            nativeService(alive)
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("flowy", "Rust çalar henüz yüklü değil: $e")
+        }
     }
 
     /** Oturum eylemi hemen yansısın diye yerel (iyimser) güncelleme; Rust'ın bildirimi düzeltir. */
@@ -130,4 +140,7 @@ object MediaBridge {
 
     @JvmStatic
     external fun nativeCommand(cmd: Int, arg: Long)
+
+    @JvmStatic
+    external fun nativeService(alive: Boolean)
 }
