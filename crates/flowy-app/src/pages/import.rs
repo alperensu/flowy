@@ -1873,7 +1873,10 @@ impl ImportCtl {
             return;
         }
         let (id, known) = (c.id, c.known.clone());
-        let matches = import_match_rows(&pairs);
+        // Paylaşım dosyasındaki ad/sanatçı bir arkadaştan gelir, eşleşme sonucu değildir:
+        // global eşleşme kayıtlarına (Şarkı ayrıntıları) yazılmaz.
+        let kind = self.flow.review.as_ref().map(|r| r.kind);
+        let matches = recorded_matches(kind, &pairs);
         if !self.flow.begin_create() {
             return;
         }
@@ -2043,7 +2046,7 @@ impl ImportCtl {
         let opened = crate::window::pick_file(
             ui.window(),
             t("Paylaşım dosyasını seç"),
-            "Flowy paylaşım dosyası (*.flowy-share)",
+            t("Flowy paylaşım dosyası (*.flowy-share)"),
             "*.flowy-share",
             move |path| {
                 let result = path.map(|p| ShareFile::read(&p));
@@ -2615,21 +2618,10 @@ impl ImportCtl {
         let guard = CreateGuard { armed: true };
         with_pages(move |p| {
             p.store_job(move |st| {
-                let res = st.create_playlist(&name, None).and_then(|id| {
-                    match st.add_to_playlist(id, &tracks) {
-                        Ok(()) => Ok(id),
-                        Err(e) => {
-                            // Yarım liste kalmasın.
-                            let _ = st.delete_playlist(id);
-                            Err(e)
-                        }
-                    }
-                });
+                let res = persist_import(st, &name, &tracks, &matches);
                 match res {
                     Ok(id) => {
                         guard.disarm();
-                        // Eşleşme bilgisi yalnız "Şarkı ayrıntıları" içindir; yazılamazsa atlanır.
-                        let _ = st.record_import_matches(&matches);
                         let made = CreatedList::new(id, name.clone(), n, known, offer);
                         post_ctl(move |c| c.created(made));
                         post_pages(move |p| p.open_created_playlist(id, &name, n));
@@ -2818,6 +2810,33 @@ fn update_pick(m: &ModelRc<ImportRow>, item: usize, pick: &Pick) {
 
 /// İçe aktarılan şarkıların eşleşme bilgisi ("Şarkı ayrıntıları"nda gösterilir): kaynak satır,
 /// eşleşme puanı ve süre farkı.
+/// Listeyi ve şarkılarını TEK işlemde yazar (hata olursa hiçbir şey kalmaz); ardından
+/// (varsa) eşleşme bilgisini ekler. Eşleşme bilgisi yalnız "Şarkı ayrıntıları" içindir,
+/// yazılamazsa atlanır.
+fn persist_import(
+    st: &flowy_store::Store,
+    name: &str,
+    tracks: &[Track],
+    matches: &[(String, String, flowy_store::ImportMatch)],
+) -> anyhow::Result<i64> {
+    let id = st.create_playlist_with_tracks(name, None, tracks)?;
+    if !matches.is_empty() {
+        let _ = st.record_import_matches(matches);
+    }
+    Ok(id)
+}
+
+/// Kaydedilecek eşleşme bilgisi: paylaşım dosyası için hiç.
+fn recorded_matches(
+    kind: Option<SourceKind>,
+    pairs: &[(flowy_import::SourceTrack, Track)],
+) -> Vec<(String, String, flowy_store::ImportMatch)> {
+    if kind == Some(SourceKind::ShareFile) {
+        return Vec::new();
+    }
+    import_match_rows(pairs)
+}
+
 fn import_match_rows(
     pairs: &[(flowy_import::SourceTrack, Track)],
 ) -> Vec<(String, String, flowy_store::ImportMatch)> {
@@ -4127,5 +4146,34 @@ mod tests {
         flow.restart();
         assert_eq!(flow.phase, Phase::Empty);
         assert!(flow.review.is_none());
+    }
+
+    #[test]
+    fn share_file_save_writes_no_global_match_records_but_keeps_tracks() {
+        use flowy_import::share_file::ShareFile;
+        let store = flowy_store::Store::open_in_memory().unwrap();
+        // Aynı kimlik için eski, gerçek bir eşleşme kaydı.
+        let real = flowy_store::ImportMatch {
+            source_title: "Gerçek kaynak".into(),
+            source_artists: "Gerçek".into(),
+            score: 0.9,
+            duration_gap_ms: None,
+        };
+        store
+            .record_import_matches(&[("ytmusic".into(), "aaaaaaaaaaa".into(), real.clone())])
+            .unwrap();
+        let json = r#"{"format":"flowy-share","schema_version":1,"kind":"playlist","title":"Y","entries":[{"video_id":"aaaaaaaaaaa","title":"Arkadaşın yazdığı","artists":["X"]}]}"#;
+        let file = ShareFile::decode(json.as_bytes()).unwrap();
+        let mut flow = Flow::default();
+        flow.show_share(file.to_import_result());
+        let review = flow.review.as_ref().unwrap();
+        let pairs = review.final_pairs();
+        // Paylaşım dosyası için eşleşme satırı üretilmez (create bunu böyle seçer).
+        let rows = recorded_matches(Some(review.kind), &pairs);
+        assert!(rows.is_empty());
+        let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
+        let id = persist_import(&store, "Y", &tracks, &rows).unwrap();
+        assert_eq!(store.playlist_tracks(id).unwrap().len(), 1);
+        assert_eq!(store.import_match("ytmusic", "aaaaaaaaaaa"), Some(real));
     }
 }

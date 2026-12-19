@@ -349,17 +349,36 @@ fn entry_from(track: &Track) -> Option<ShareEntry> {
     })
 }
 
+/// Dışa aktarma kurulamadı; `omitted`: o ana kadar elenen şarkı sayısı (kullanıcıya gösterilir).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportError {
+    pub error: ShareError,
+    pub omitted: usize,
+}
+
 /// Dosyayı kurar. `resolved`: başka sağlayıcıdan eşleşenler ([`resolve_with`]). Sıra ve tekrarlar
-/// korunur. Şarkı türü tek şarkıysa tek giriş gerekir.
+/// korunur. Şarkı türü tek şarkıysa tek giriş gerekir. Giriş sınırı (1000) dönüştürme sırasında
+/// uygulanır (fazlası işlenmeden sayılır); serileştirilmiş boyut 1 MiB'ı aşarsa sondan kırpılır.
+/// Kırpılanlar hata vermez, `over_limit` ile bildirilir.
 pub fn build(
     kind: ShareKind,
     title: &str,
     tracks: &[Track],
     resolved: &HashMap<usize, Track>,
-) -> Result<ExportOutcome, ShareError> {
+) -> Result<ExportOutcome, ExportError> {
+    let cap = if kind == ShareKind::Track {
+        1
+    } else {
+        MAX_ENTRIES
+    };
     let mut entries = Vec::new();
     let mut omitted = 0;
+    let mut over_limit = 0;
     for (i, track) in tracks.iter().enumerate() {
+        if entries.len() >= cap {
+            over_limit = tracks.len() - i;
+            break;
+        }
         let source = if track.provider == flowy_ytmusic::PROVIDER_ID {
             Some(track)
         } else {
@@ -372,27 +391,31 @@ pub fn build(
             None => omitted += 1,
         }
     }
+    let fail = |error| ExportError { error, omitted };
     if entries.is_empty() {
-        return Err(ShareError::NothingToShare);
+        return Err(fail(ShareError::NothingToShare));
     }
-    let over_limit = if kind == ShareKind::Track {
-        entries.len().saturating_sub(1)
-    } else {
-        entries.len().saturating_sub(MAX_ENTRIES)
-    };
-    entries.truncate(if kind == ShareKind::Track {
-        1
-    } else {
-        MAX_ENTRIES
-    });
-    let file = ShareFile {
+    let mut file = ShareFile {
         format: FORMAT.into(),
         schema_version: SCHEMA_VERSION,
         kind,
         title: clean(title),
         entries,
     };
-    file.validate()?;
+    file.validate().map_err(fail)?;
+    // Boyut sınırı: dosya 1 MiB'a sığana dek sondan kes.
+    loop {
+        let size = serde_json::to_vec_pretty(&file).map_err(|_| fail(ShareError::Malformed))?;
+        if size.len() as u64 <= MAX_FILE_BYTES {
+            break;
+        }
+        if file.entries.len() <= 1 {
+            return Err(fail(ShareError::TooLarge));
+        }
+        let keep = file.entries.len() * 9 / 10;
+        over_limit += file.entries.len() - keep.max(1);
+        file.entries.truncate(keep.max(1));
+    }
     Ok(ExportOutcome {
         file,
         omitted,
@@ -653,7 +676,10 @@ mod tests {
         local.provider = "local".into();
         assert_eq!(
             build(ShareKind::Playlist, "L", &[local.clone()], &HashMap::new()),
-            Err(ShareError::NothingToShare)
+            Err(ExportError {
+                error: ShareError::NothingToShare,
+                omitted: 1
+            })
         );
         let many: Vec<Track> = (0..MAX_ENTRIES + 5)
             .map(|i| track(&format!("{i:011}"), "t", &[]))
@@ -722,5 +748,36 @@ mod tests {
         bad.thumbnails.clear();
         add_cover(&mut bad);
         assert!(bad.thumbnails.is_empty());
+    }
+
+    #[test]
+    fn oversized_export_is_trimmed_and_counted_instead_of_failing() {
+        let many: Vec<Track> = (0..MAX_ENTRIES + 20)
+            .map(|i| {
+                let mut t = track(&format!("{i:011}"), &"ş".repeat(MAX_STRING_CHARS), &[]);
+                t.artists = (0..MAX_ENTRY_ARTISTS)
+                    .map(|a| ArtistRef {
+                        id: None,
+                        name: format!("{a}{}", "k".repeat(MAX_STRING_CHARS - 2)),
+                    })
+                    .collect();
+                t
+            })
+            .collect();
+        let out = build(ShareKind::Playlist, "L", &many, &HashMap::new()).unwrap();
+        assert!(out.file.entries.len() < MAX_ENTRIES);
+        assert_eq!(out.file.entries.len() + out.over_limit, many.len());
+        // Kalan başı korur ve kendi sınırlarından geçer.
+        assert_eq!(out.file.entries[0].video_id, "00000000000");
+        assert!(out.file.encode().is_ok());
+    }
+
+    #[test]
+    fn nothing_to_share_keeps_the_omitted_count() {
+        let mut a = track("aaaaaaaaaaa", "Yerel", &[]);
+        a.provider = "local".into();
+        let err = build(ShareKind::Playlist, "L", &[a.clone(), a], &HashMap::new()).unwrap_err();
+        assert_eq!(err.error, ShareError::NothingToShare);
+        assert_eq!(err.omitted, 2);
     }
 }

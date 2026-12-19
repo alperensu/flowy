@@ -4,7 +4,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use flowy_import::share_file::{ExportOutcome, ShareError};
+use flowy_import::share_file::{ExportError, ExportOutcome, ShareError, ShareKind};
+use flowy_plugin_api::Track;
 
 use crate::i18n::{t, tf};
 
@@ -41,6 +42,32 @@ pub fn error_text(e: &ShareError) -> String {
         ShareError::NothingToShare => t("Paylaşılabilir şarkı yok."),
     }
     .to_string()
+}
+
+/// Dışa aktarma kurulamadı: neden ve (varsa) elenen şarkı sayısı.
+pub fn failed_text(e: &ExportError) -> String {
+    let base = error_text(&e.error);
+    if e.omitted == 0 {
+        return base;
+    }
+    let left = e.omitted;
+    tf(
+        "{base} ({left} şarkı dosyaya alınamadı)",
+        &[("base", &base.trim_end_matches('.')), ("left", &left)],
+    )
+}
+
+/// Dosyayı kurar ve baytlarını ve kayıt sonrası bildirimini döndürür. Saf iştir (ağ ve arayüz
+/// yok); büyük listeler için arayüz iş parçacığı dışında çağrılmalıdır.
+pub fn prepare(
+    kind: ShareKind,
+    title: &str,
+    tracks: &[Track],
+) -> Result<(Vec<u8>, String), String> {
+    let outcome = flowy_import::share_file::build(kind, title, tracks, &Default::default())
+        .map_err(|e| failed_text(&e))?;
+    let bytes = outcome.file.encode().map_err(|e| error_text(&e))?;
+    Ok((bytes, saved_text(&outcome)))
 }
 
 /// Kayıttan sonra gösterilen özet: kaç şarkı yazıldı, kaçı dışarıda kaldı.
@@ -98,6 +125,28 @@ mod tests {
             saved_text(&outcome(3, 2, 1)),
             "Paylaşım dosyası kaydedildi (3 şarkı); 3 şarkı dosyaya alınamadı"
         );
+    }
+
+    #[test]
+    fn prepare_reports_omitted_count_when_nothing_is_shareable() {
+        let mut t = Track {
+            provider: "local".into(),
+            id: "x".into(),
+            title: "Y".into(),
+            artists: vec![],
+            album: None,
+            duration_ms: None,
+            thumbnails: vec![],
+            explicit: false,
+            view_count: None,
+        };
+        let err = prepare(ShareKind::Playlist, "L", &[t.clone(), t.clone()]).unwrap_err();
+        assert_eq!(err, "Paylaşılabilir şarkı yok (2 şarkı dosyaya alınamadı)");
+        t.provider = flowy_ytmusic::PROVIDER_ID.into();
+        t.id = "aaaaaaaaaaa".into();
+        let (bytes, text) = prepare(ShareKind::Track, "Y", &[t]).unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(text, "Paylaşım dosyası kaydedildi (1 şarkı)");
     }
 
     #[test]

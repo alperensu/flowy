@@ -480,9 +480,8 @@ fn pick(write: bool, ext: &str, suggestion: &str) -> anyhow::Result<Option<PathB
         CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
         OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
-    let filter: Vec<_> = format!("{} dosyası\0*.{ext}\0\0", ext.to_uppercase())
-        .encode_utf16()
-        .collect();
+    let label = crate::i18n::tf("{ext} dosyası", &[("ext", &ext.to_uppercase())]);
+    let filter: Vec<_> = format!("{label}\0*.{ext}\0\0").encode_utf16().collect();
     let extension: Vec<_> = ext.encode_utf16().chain([0]).collect();
     let mut path = vec![0u16; 32768];
     if write {

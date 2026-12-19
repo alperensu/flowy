@@ -911,45 +911,37 @@ impl PagesCtl {
         if !sf::export_enabled() {
             return;
         }
-        let outcome = match flowy_import::share_file::build(
-            kind,
-            &title,
-            &tracks,
-            &std::collections::HashMap::new(),
-        ) {
-            Ok(o) => o,
-            Err(e) => {
-                toast_owned(sf::error_text(&e));
-                return;
-            }
-        };
-        let bytes = match outcome.file.encode() {
-            Ok(b) => b,
-            Err(e) => {
-                toast_owned(sf::error_text(&e));
-                return;
-            }
-        };
-        let text = sf::saved_text(&outcome);
-        crate::transfer::select_file(
-            true,
-            flowy_import::share_file::EXTENSION,
-            sf::SUGGESTED_NAME,
-            move |picked| match picked {
-                Ok(Some(path)) => match crate::transfer::save(&path, &bytes) {
-                    Ok(()) => toast_owned(text),
-                    Err(e) => {
-                        warn(format!("paylaşım dosyası yazılamadı: {e:#}"));
-                        toast_owned(t("Paylaşım dosyası kaydedilemedi.").to_string());
-                    }
-                },
-                Ok(None) => {}
-                Err(e) => {
-                    warn(format!("kaydet penceresi açılamadı: {e:#}"));
-                    toast_owned(t("Dosya seçici açılamadı.").to_string());
-                }
-            },
-        );
+        // Dönüştürme ve boyut sınırı arayüz iş parçacığı dışında yapılır.
+        let spawned = std::thread::Builder::new()
+            .name("flowy-share-prepare".into())
+            .spawn(move || {
+                let (bytes, text) = match sf::prepare(kind, &title, &tracks) {
+                    Ok(v) => v,
+                    Err(msg) => return toast_owned(msg),
+                };
+                crate::transfer::select_file(
+                    true,
+                    flowy_import::share_file::EXTENSION,
+                    sf::SUGGESTED_NAME,
+                    move |picked| match picked {
+                        Ok(Some(path)) => match crate::transfer::save(&path, &bytes) {
+                            Ok(()) => toast_owned(text),
+                            Err(e) => {
+                                warn(format!("paylaşım dosyası yazılamadı: {e:#}"));
+                                toast_owned(t("Paylaşım dosyası kaydedilemedi.").to_string());
+                            }
+                        },
+                        Ok(None) => {}
+                        Err(e) => {
+                            warn(format!("kaydet penceresi açılamadı: {e:#}"));
+                            toast_owned(t("Dosya seçici açılamadı.").to_string());
+                        }
+                    },
+                );
+            });
+        if spawned.is_err() {
+            toast(t("Dosya seçici açılamadı."));
+        }
     }
 
     fn move_to_folder(&mut self, playlist: Option<i64>, folder: Option<i64>) {

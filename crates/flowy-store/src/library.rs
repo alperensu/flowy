@@ -242,6 +242,23 @@ impl Store {
         create_playlist_in(&self.conn(), name, folder, now)
     }
 
+    /// Creates a playlist and appends `tracks` in ONE transaction: either the whole list
+    /// exists afterwards or nothing was written.
+    pub fn create_playlist_with_tracks(
+        &self,
+        name: &str,
+        folder: Option<i64>,
+        tracks: &[Track],
+    ) -> anyhow::Result<i64> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let id = create_playlist_in(&tx, name, folder, now)?;
+        add_to_playlist_in(&tx, id, tracks, now)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
     pub fn rename_playlist(&self, id: i64, name: &str) -> anyhow::Result<()> {
         let now = self.now();
         let n = self.conn().execute(

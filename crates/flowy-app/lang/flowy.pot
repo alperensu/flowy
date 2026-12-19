@@ -1797,6 +1797,10 @@ msgstr ""
 msgid "Flowy henüz hazır değil; birazdan yeniden dene."
 msgstr ""
 
+#: crates/flowy-app/src/pages/import.rs
+msgid "Flowy paylaşım dosyası (*.flowy-share)"
+msgstr ""
+
 #: crates/flowy-app/ui/components/update_banner.slint
 msgid "Flowy {0} indirildi ve imzası doğrulandı."
 msgstr ""
@@ -5089,8 +5093,16 @@ msgstr ""
 msgid "{artist} · {track}\n{artists} farklı sanatçı · {tracks} farklı şarkı"
 msgstr ""
 
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "{base} ({left} şarkı dosyaya alınamadı)"
+msgstr ""
+
 #: crates/flowy-app/src/pages/profile_sync.rs
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
+msgstr ""
+
+#: crates/flowy-app/src/transfer.rs
+msgid "{ext} dosyası"
 msgstr ""
 
 #: crates/flowy-app/src/pages/detail.rs

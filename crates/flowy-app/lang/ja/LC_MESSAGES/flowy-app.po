@@ -1792,6 +1792,10 @@ msgstr "Flowy の評価や感想を送れます。プライベートセッショ
 msgid "Flowy henüz hazır değil; birazdan yeniden dene."
 msgstr "Flowy の準備がまだできていません。しばらくしてから再試行してください。"
 
+#: crates/flowy-app/src/pages/import.rs
+msgid "Flowy paylaşım dosyası (*.flowy-share)"
+msgstr ""
+
 #: crates/flowy-app/ui/components/update_banner.slint
 msgid "Flowy {0} indirildi ve imzası doğrulandı."
 msgstr "Flowy {0} のダウンロードと署名の検証が完了しました。"
@@ -5080,9 +5084,17 @@ msgstr "{ad} と一緒に聴いています"
 msgid "{artist} · {track}\n{artists} farklı sanatçı · {tracks} farklı şarkı"
 msgstr "{artist} · {track}\n{artists} 人のアーティスト · {tracks} 曲"
 
+#: crates/flowy-app/src/pages/share_file.rs
+msgid "{base} ({left} şarkı dosyaya alınamadı)"
+msgstr ""
+
 #: crates/flowy-app/src/pages/profile_sync.rs
 msgid "{created} liste oluşturuldu, {updated} liste güncellendi"
 msgstr "{created}件のプレイリストを作成、{updated}件を更新"
+
+#: crates/flowy-app/src/transfer.rs
+msgid "{ext} dosyası"
+msgstr ""
 
 #: crates/flowy-app/src/pages/detail.rs
 msgid "{h} sa {m} dk"
