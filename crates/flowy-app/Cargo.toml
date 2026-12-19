@@ -43,6 +43,7 @@ serde_json.workspace = true
 slint.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tempfile.workspace = true
+uuid.workspace = true
 window-vibrancy.workspace = true
 qrcode = { version = "0.15.0", default-features = false }
 

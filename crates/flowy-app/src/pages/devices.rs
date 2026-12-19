@@ -1,0 +1,1458 @@
+//! Ayarlar → Cihazlar: bu bilgisayarı paylaş, cihaz eşle, başka bir bilgisayara bağlan;
+//! Kitaplık → Cihazlarımdan için çevrimdışı indirme kuyruğu.
+//!
+//! Yaşam döngüsü ve ağ `crate::lan_service::LanService` içindedir. Burada yalnız arayüz
+//! bağlanır: ağ, dosya ve veritabanı işleri arayüz iş parçacığında yapılmaz (her biri kısa
+//! ömürlü bir iş parçacığında koşar, sonucu `post_ctl` ile arayüze döner). Paylaşım varsayılan
+//! olarak kapalıdır; açılışta kayıtlı durum yeniden doğrulanır (ağ adresi yoksa kapalı kalır
+//! ve söylenir). Windows güvenlik duvarına kural eklenmez.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::Sender;
+use flowy_lan::{ApprovalRequest, ChannelApprover, LanError, LanInterface, private_interfaces};
+use flowy_local::LocalLibrary;
+use flowy_plugin_api::Track;
+use flowy_store::{LanHostRecord, Store};
+use slint::{
+    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
+    TimerMode, VecModel, Weak,
+};
+
+use crate::i18n::{t, tf, tn};
+use crate::lan_service::{LanService, PairingView, Restore, ServiceConfig};
+use crate::{AdapterRow, AppWindow, DeviceRow, DevicesState, HostRow, PublishRow, StoreJob};
+
+/// Eşleşme isteğine sahibin cevap süresi (host tarafındaki zaman aşımıyla aynı).
+const APPROVE_FOR: Duration = Duration::from_secs(60);
+/// Açılıştan sonra bağlı bilgisayarların ilk yenilenmesi için bekleme.
+const STARTUP_REFRESH: Duration = Duration::from_secs(6);
+/// "Kopyalandı" ibaresinin ekranda kalma süresi.
+const COPIED_FOR: Duration = Duration::from_secs(2);
+/// Aynı anda en çok bu kadar çevrimdışı indirme çalışır.
+const DOWNLOAD_WORKERS: usize = 2;
+/// Bir bilgisayarın sayfasını açmak, listesini en çok bu sıklıkla kendiliğinden yeniler.
+const AUTO_REFRESH_EVERY: Duration = Duration::from_secs(60);
+
+struct DevCtl {
+    ui: Weak<AppWindow>,
+    service: Option<Arc<LanService>>,
+    adapters: Vec<LanInterface>,
+    selected: Option<Ipv4Addr>,
+    running: Option<SocketAddr>,
+    busy: bool,
+    root_ids: Vec<String>,
+    playlist_ids: Vec<i64>,
+    device_ids: Vec<String>,
+    revoke_confirm: Option<String>,
+    hosts: Vec<LanHostRecord>,
+    host_busy: HashSet<String>,
+    host_failed: HashMap<String, HostFail>,
+    forget_confirm: Option<String>,
+    pairing: Option<Pairing>,
+    approvals: VecDeque<(ApprovalRequest, Instant)>,
+    connect_gen: u64,
+    visible: bool,
+    tick: Timer,
+    ticks: u32,
+    notice_timer: Timer,
+    copied_until: Option<Instant>,
+    /// Bir bilgisayarın sayfası açılınca kendiliğinden yenilemenin son zamanı.
+    last_auto: HashMap<String, Instant>,
+}
+
+struct Pairing {
+    deadline: Instant,
+}
+
+/// Bir bağlı bilgisayarın son yenilemesi neden başarısız oldu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostFail {
+    /// Ulaşılamıyor (kapalı, ağda değil).
+    Offline,
+    /// Erişim kaldırılmış: yeniden eşleşmek gerekir.
+    Revoked,
+    /// Kimlik (sertifika) uymuyor.
+    Identity,
+}
+
+thread_local! {
+    static CTL: RefCell<Option<DevCtl>> = const { RefCell::new(None) };
+}
+
+fn with_ctl(f: impl FnOnce(&mut DevCtl)) {
+    CTL.with(|c| match c.try_borrow_mut() {
+        Ok(mut c) => {
+            if let Some(c) = c.as_mut() {
+                f(c)
+            }
+        }
+        Err(_) => crate::warn("cihazlar durumu meşgul, güncelleme atlandı"),
+    });
+}
+
+fn post_ctl(f: impl FnOnce(&mut DevCtl) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_ctl(f));
+}
+
+/// Arayüzü bağlar. `data_dir`: uygulama veri klasörü.
+pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
+    CTL.with(|c| {
+        *c.borrow_mut() = Some(DevCtl {
+            ui: ui.as_weak(),
+            service: None,
+            adapters: Vec::new(),
+            selected: None,
+            running: None,
+            busy: false,
+            root_ids: Vec::new(),
+            playlist_ids: Vec::new(),
+            device_ids: Vec::new(),
+            revoke_confirm: None,
+            hosts: Vec::new(),
+            host_busy: HashSet::new(),
+            host_failed: HashMap::new(),
+            forget_confirm: None,
+            pairing: None,
+            approvals: VecDeque::new(),
+            connect_gen: 0,
+            visible: false,
+            tick: Timer::default(),
+            ticks: 0,
+            notice_timer: Timer::default(),
+            copied_until: None,
+            last_auto: HashMap::new(),
+        })
+    });
+    let s = ui.global::<DevicesState>();
+    s.on_visibility(|v| with_ctl(|c| c.set_visible(v)));
+    s.on_set_share(|on| with_ctl(|c| c.set_share(on)));
+    s.on_select_adapter(|i| with_ctl(|c| c.select_adapter(i)));
+    s.on_set_root(|i, on| with_ctl(|c| c.set_root(i, on)));
+    s.on_set_playlist(|i, on| with_ctl(|c| c.set_playlist(i, on)));
+    s.on_set_likes(|on| with_ctl(|c| c.set_likes(on)));
+    s.on_open_pairing(|| with_ctl(|c| c.open_pairing()));
+    s.on_close_pairing(|| with_ctl(|c| c.close_pairing()));
+    s.on_copy_pairing(|| with_ctl(|c| c.copy_pairing()));
+    s.on_answer_approval(|allow| with_ctl(|c| c.answer_approval(allow)));
+    s.on_ask_revoke(|i| with_ctl(|c| c.ask_revoke(i)));
+    s.on_confirm_revoke(|i| with_ctl(|c| c.confirm_revoke(i)));
+    s.on_cancel_revoke(|| with_ctl(|c| c.cancel_revoke()));
+    s.on_connect(|text| with_ctl(|c| c.connect(text.to_string())));
+    s.on_cancel_connect(|| with_ctl(|c| c.cancel_connect()));
+    s.on_refresh_host(|i| with_ctl(|c| c.refresh_host(i)));
+    s.on_ask_forget(|i| with_ctl(|c| c.ask_forget(i)));
+    s.on_confirm_forget(|i| with_ctl(|c| c.confirm_forget(i)));
+    s.on_cancel_forget(|| with_ctl(|c| c.cancel_forget()));
+
+    let data = data_dir.to_path_buf();
+    let _ = store_tx.send(Box::new(move |st: &Store| {
+        let st = st.clone();
+        // Sahibin onayı: istekler arayüze iletilir, kullanıcı "İzin ver" / "Reddet" der.
+        let (approver, requests) = ChannelApprover::new(APPROVE_FOR);
+        let lib = LocalLibrary::new(st.clone(), crate::pages::local_music::cover_dir(&data));
+        let service = LanService::new(
+            st,
+            lib,
+            &data,
+            Arc::new(approver),
+            ServiceConfig::default(),
+        );
+        let service = match service {
+            Ok(s) => s,
+            Err(e) => {
+                crate::warn(format!("cihaz paylaşımı kurulamadı: {e:#}"));
+                return;
+            }
+        };
+        std::thread::Builder::new()
+            .name("flowy-lan-approvals".into())
+            .spawn(move || {
+                while let Ok(req) = requests.recv() {
+                    post_ctl(move |c| c.approval_in(req));
+                }
+            })
+            .ok();
+        post_ctl(move |c| c.service_ready(service));
+    }));
+}
+
+/// Uygulama çıkışı: dinleyici ve çalma geçidi kapanır; "paylaşım açık" ayarı korunur.
+pub fn shutdown() {
+    let service = CTL.with(|c| {
+        c.try_borrow()
+            .ok()
+            .and_then(|c| c.as_ref().and_then(|c| c.service.clone()))
+    });
+    if let Some(s) = service {
+        s.shutdown();
+    }
+}
+
+/// Yerel bir klasör ya da liste kitaplıktan kalktı: yayınlanıyorsa kapsam güncellenir ve
+/// o anda gönderilen yanıtlar kesilir.
+pub fn library_scope_changed() {
+    with_ctl(|c| {
+        if let Some(s) = c.service.clone() {
+            std::thread::spawn(move || s.host().invalidate_catalog());
+        }
+        c.reload_publish();
+    });
+}
+
+/// Bir bilgisayarın sayfası açılınca: son kendiliğinden yenilemeden bu yana yeterince zaman
+/// geçtiyse arka planda yeniler (sayfa önce eldeki listeyi gösterir).
+pub fn refresh_host_if_old(host_id: &str) {
+    let host_id = host_id.to_string();
+    with_ctl(move |c| {
+        let now = Instant::now();
+        if c.last_auto
+            .get(&host_id)
+            .is_some_and(|t| now.duration_since(*t) < AUTO_REFRESH_EVERY)
+        {
+            return;
+        }
+        c.last_auto.insert(host_id.clone(), now);
+        c.refresh_host_id(host_id, None);
+    });
+}
+
+/// Kitaplık sayfası için yaşam döngüsü hizmeti (çalma ve indirme için alıcı).
+pub fn service() -> Option<Arc<LanService>> {
+    CTL.with(|c| {
+        c.try_borrow()
+            .ok()
+            .and_then(|c| c.as_ref().and_then(|c| c.service.clone()))
+    })
+}
+
+// ---- Saf yardımcılar (testli) ----------------------------------------------------------
+
+/// "1:47" biçiminde kalan süre.
+pub fn countdown_text(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Bir bağlantı hatasının kullanıcıya gösterilen Türkçe açıklaması.
+pub fn connect_error_text(e: &LanError) -> String {
+    match e {
+        LanError::Refused(code) => match code.as_str() {
+            "denied" => t("Diğer bilgisayardaki kişi izin vermedi.").to_string(),
+            "invalid_code" => {
+                t("Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır.")
+                    .to_string()
+            }
+            "pairing_closed" => t(
+                "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır.",
+            )
+            .to_string(),
+            "rate_limited" => {
+                t("Çok fazla deneme yapıldı. Biraz bekleyip yeniden dene.").to_string()
+            }
+            "busy" => t("Diğer bilgisayar şu an meşgul. Biraz sonra yeniden dene.").to_string(),
+            _ => t("Diğer bilgisayar bağlantıyı kabul etmedi.").to_string(),
+        },
+        LanError::Network(_) => t(
+            "Diğer bilgisayara ulaşılamadı. İkisinin de aynı ağda olduğundan ve paylaşımın açık olduğundan emin ol.",
+        )
+        .to_string(),
+        LanError::FingerprintMismatch => {
+            t("Diğer bilgisayarın kimliği doğrulanamadı. Eşleşme metnini yeniden al.").to_string()
+        }
+        LanError::Unauthorized => t("Bu bilgisayarın erişimi kaldırılmış.").to_string(),
+        LanError::Other(_) | LanError::Protocol(_) => {
+            t("Eşleşme metni okunamadı ya da geçersiz.").to_string()
+        }
+        _ => t("Bağlanılamadı.").to_string(),
+    }
+}
+
+/// Bir bağlı bilgisayarın durumu: (düzey, kısa metin). Düzey `HostRow.level`.
+pub fn host_status(stale: bool, refreshed: bool, busy: bool, failed: Option<HostFailKind>) -> (i32, String) {
+    if busy {
+        return (1, t("Yenileniyor…").to_string());
+    }
+    match failed {
+        Some(HostFailKind::Revoked) => (
+            4,
+            t("Erişim kaldırıldı. Yeniden bağlanmak için diğer bilgisayardan yeni bir eşleşme metni al.")
+                .to_string(),
+        ),
+        Some(HostFailKind::Identity) => (
+            4,
+            t("Kimlik doğrulanamadı. Bağlantıyı kaldırıp yeniden eşleş.").to_string(),
+        ),
+        Some(HostFailKind::Offline) => (
+            3,
+            t("Ulaşılamıyor (kapalı ya da ağda değil). Son bilinen liste gösteriliyor.").to_string(),
+        ),
+        None if stale => (
+            3,
+            t("Son yenileme tamamlanamadı. Son bilinen liste gösteriliyor.").to_string(),
+        ),
+        None if !refreshed => (0, t("Henüz yenilenmedi.").to_string()),
+        None => (2, t("Güncel").to_string()),
+    }
+}
+
+/// `HostFail`'in dışa açık eşi (testler için).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostFailKind {
+    Offline,
+    Revoked,
+    Identity,
+}
+
+impl From<HostFail> for HostFailKind {
+    fn from(f: HostFail) -> Self {
+        match f {
+            HostFail::Offline => HostFailKind::Offline,
+            HostFail::Revoked => HostFailKind::Revoked,
+            HostFail::Identity => HostFailKind::Identity,
+        }
+    }
+}
+
+fn fail_of(e: &LanError) -> HostFail {
+    match e {
+        LanError::Unauthorized => HostFail::Revoked,
+        LanError::FingerprintMismatch => HostFail::Identity,
+        _ => HostFail::Offline,
+    }
+}
+
+/// Karekod: modül kenarı 5 piksel, 4 modül boşluk; beyaz zemin üstüne siyah.
+pub fn qr_image(text: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    use qrcode::{Color, EcLevel, QrCode};
+    const SCALE: usize = 5;
+    const QUIET: usize = 4;
+    let code = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::L).ok()?;
+    let n = code.width();
+    let side = (n + 2 * QUIET) * SCALE;
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(side as u32, side as u32);
+    let px = buf.make_mut_slice();
+    let white = Rgba8Pixel::new(255, 255, 255, 255);
+    let black = Rgba8Pixel::new(0, 0, 0, 255);
+    for p in px.iter_mut() {
+        *p = white;
+    }
+    let colors = code.to_colors();
+    for my in 0..n {
+        for mx in 0..n {
+            if colors[my * n + mx] != Color::Dark {
+                continue;
+            }
+            for dy in 0..SCALE {
+                let y = (my + QUIET) * SCALE + dy;
+                for dx in 0..SCALE {
+                    px[y * side + (mx + QUIET) * SCALE + dx] = black;
+                }
+            }
+        }
+    }
+    Some(buf)
+}
+
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "Flowy".to_string())
+}
+
+fn seen_text(last_seen: Option<i64>) -> String {
+    match last_seen {
+        Some(secs) => tf(
+            "Son görülme: {when}",
+            &[(
+                "when",
+                &flowy_store::format_local(
+                    secs.saturating_mul(1000),
+                    flowy_store::local_utc_offset_min(),
+                ),
+            )],
+        ),
+        None => t("Henüz bağlanmadı").to_string(),
+    }
+}
+
+fn synced_text(refreshed_at: Option<i64>) -> String {
+    match refreshed_at {
+        Some(secs) => tf(
+            "Son eşitleme: {when}",
+            &[(
+                "when",
+                &flowy_store::format_local(
+                    secs.saturating_mul(1000),
+                    flowy_store::local_utc_offset_min(),
+                ),
+            )],
+        ),
+        None => t("Henüz eşitlenmedi").to_string(),
+    }
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+// ---- Denetleyici ------------------------------------------------------------------------
+
+impl DevCtl {
+    fn ui(&self) -> Option<AppWindow> {
+        self.ui.upgrade()
+    }
+
+    fn service_ready(&mut self, service: Arc<LanService>) {
+        self.service = Some(service.clone());
+        // Ağ ve dosya işleri arayüz iş parçacığında yapılmaz.
+        std::thread::spawn(move || {
+            if let Err(e) = service.install_audio() {
+                crate::warn(format!("yerel ağ çalma kurulamadı: {e:#}"));
+            }
+            let adapters = private_interfaces();
+            let addrs: Vec<Ipv4Addr> = adapters.iter().map(|a| a.address).collect();
+            let outcome = service.restore(&addrs);
+            post_ctl(move |c| c.restored(outcome, adapters));
+        });
+        self.reload_all();
+        // Bağlı bilgisayarlar açılıştan kısa süre sonra arka planda yenilenir.
+        Timer::single_shot(STARTUP_REFRESH, || with_ctl(|c| c.refresh_all_hosts()));
+    }
+
+    fn restored(&mut self, outcome: Restore, adapters: Vec<LanInterface>) {
+        self.set_adapters(adapters);
+        match outcome {
+            Restore::Off => {}
+            Restore::Running(addr) => {
+                self.running = Some(addr);
+                if let SocketAddr::V4(v4) = addr {
+                    self.selected = Some(*v4.ip());
+                }
+                self.publish_share_state();
+            }
+            Restore::AddressGone(addr) => {
+                self.notice(
+                    tf(
+                        "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç.",
+                        &[("addr", &addr)],
+                    ),
+                    true,
+                );
+            }
+            Restore::Failed(addr) => {
+                self.notice(
+                    tf(
+                        "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene.",
+                        &[("addr", &addr)],
+                    ),
+                    true,
+                );
+            }
+        }
+        self.publish_share_state();
+    }
+
+    fn set_visible(&mut self, v: bool) {
+        self.visible = v;
+        if v {
+            self.reload_all();
+            self.refresh_adapters();
+        }
+    }
+
+    fn reload_all(&mut self) {
+        self.reload_publish();
+        self.reload_devices();
+        self.reload_hosts();
+    }
+
+    // --- Bu bilgisayarı paylaş ---
+
+    fn notice(&mut self, text: String, error: bool) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        s.set_share_notice(crate::pages::ui_text(&text));
+        s.set_share_notice_error(error);
+        if text.is_empty() || error {
+            // Hata/uyarı kullanıcı yeni bir şey yapana kadar kalır.
+            return;
+        }
+        let weak = self.ui.clone();
+        self.notice_timer
+            .start(TimerMode::SingleShot, Duration::from_secs(8), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<DevicesState>()
+                        .set_share_notice(SharedString::new());
+                }
+            });
+    }
+
+    fn publish_share_state(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        s.set_share_on(self.running.is_some());
+        s.set_share_busy(self.busy);
+        match self.running {
+            Some(addr) => {
+                s.set_share_status(
+                    tf("Paylaşılıyor: {addr}", &[("addr", &addr)]).as_str().into(),
+                );
+                s.set_share_level(2);
+            }
+            None => {
+                s.set_share_status(SharedString::new());
+                s.set_share_level(0);
+            }
+        }
+        self.sync_ticker();
+    }
+
+    fn set_adapters(&mut self, adapters: Vec<LanInterface>) {
+        if self.selected.is_none_or(|a| !adapters.iter().any(|x| x.address == a)) {
+            // Kayıtlı adres yoksa ilk uygun adres önerilir (yalnız seçili görünür, paylaşım
+            // başlamaz).
+            self.selected = adapters.first().map(|a| a.address);
+        }
+        self.adapters = adapters;
+        self.publish_adapters();
+    }
+
+    fn publish_adapters(&self) {
+        let Some(ui) = self.ui() else { return };
+        let rows: Vec<AdapterRow> = self
+            .adapters
+            .iter()
+            .map(|a| AdapterRow {
+                name: crate::pages::ui_text(&a.name),
+                address: a.address.to_string().as_str().into(),
+                selected: Some(a.address) == self.selected,
+            })
+            .collect();
+        ui.global::<DevicesState>().set_adapters(model(rows));
+    }
+
+    fn refresh_adapters(&self) {
+        std::thread::spawn(|| {
+            let adapters = private_interfaces();
+            post_ctl(move |c| c.set_adapters(adapters));
+        });
+    }
+
+    fn set_share(&mut self, on: bool) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.notice(String::new(), false);
+        if on {
+            let Some(addr) = self.selected else {
+                self.notice(t("Önce paylaşım için bir ağ seç.").to_string(), true);
+                self.publish_share_state();
+                return;
+            };
+            self.busy = true;
+            self.publish_share_state();
+            std::thread::spawn(move || {
+                let res = service.enable(addr).map_err(|e| format!("{e:#}"));
+                post_ctl(move |c| c.share_started(res));
+            });
+        } else {
+            self.busy = true;
+            self.close_pairing_ui();
+            self.publish_share_state();
+            std::thread::spawn(move || {
+                service.disable();
+                post_ctl(|c| c.share_stopped());
+            });
+        }
+    }
+
+    fn share_started(&mut self, res: Result<SocketAddr, String>) {
+        self.busy = false;
+        match res {
+            Ok(addr) => {
+                self.running = Some(addr);
+                self.notice(String::new(), false);
+            }
+            Err(e) => {
+                self.running = None;
+                crate::warn(format!("paylaşım başlatılamadı: {e}"));
+                self.notice(
+                    t("Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene.")
+                        .to_string(),
+                    true,
+                );
+            }
+        }
+        self.publish_share_state();
+    }
+
+    fn share_stopped(&mut self) {
+        self.busy = false;
+        self.running = None;
+        self.approvals_clear();
+        self.publish_share_state();
+        self.reload_devices();
+    }
+
+    fn select_adapter(&mut self, i: i32) {
+        let Some(a) = usize::try_from(i).ok().and_then(|i| self.adapters.get(i)) else {
+            return;
+        };
+        let addr = a.address;
+        if self.selected == Some(addr) {
+            return;
+        }
+        self.selected = Some(addr);
+        self.publish_adapters();
+        if let Some(service) = self.service.clone() {
+            if self.running.is_some() && !self.busy {
+                // Açıkken ağ değişirse yeni adreste yeniden başlar.
+                self.busy = true;
+                self.close_pairing_ui();
+                self.publish_share_state();
+                std::thread::spawn(move || {
+                    let res = service.enable(addr).map_err(|e| format!("{e:#}"));
+                    post_ctl(move |c| c.share_started(res));
+                });
+            } else {
+                std::thread::spawn(move || {
+                    let _ = service.remember_address(addr);
+                });
+            }
+        }
+    }
+
+    // --- Neler paylaşılsın ---
+
+    fn reload_publish(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let st = service.store().clone();
+            let published: HashSet<String> = st
+                .lan_published_roots()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let roots: Vec<(String, String, String, bool)> = st
+                .local_roots()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| {
+                    let (avail, _) = st.local_root_counts(&r.id).unwrap_or((0, 0));
+                    let on = published.contains(&r.id);
+                    (r.id, r.display_name, tn("{n} şarkı", avail as usize), on)
+                })
+                .collect();
+            let pub_lists: HashSet<i64> = st
+                .lan_published_playlists()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.playlist_id)
+                .collect();
+            let lists: Vec<(i64, String, String, bool)> = st
+                .playlists()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.id,
+                        p.name,
+                        tn("{n} şarkı", p.track_count as usize),
+                        pub_lists.contains(&p.id),
+                    )
+                })
+                .collect();
+            let likes = st
+                .lan_host_state(service.host().host_id())
+                .map(|s| s.publish_likes)
+                .unwrap_or(false);
+            post_ctl(move |c| c.publish_loaded(roots, lists, likes));
+        });
+    }
+
+    fn publish_loaded(
+        &mut self,
+        roots: Vec<(String, String, String, bool)>,
+        lists: Vec<(i64, String, String, bool)>,
+        likes: bool,
+    ) {
+        self.root_ids = roots.iter().map(|r| r.0.clone()).collect();
+        self.playlist_ids = lists.iter().map(|r| r.0).collect();
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        s.set_roots(model(
+            roots
+                .into_iter()
+                .map(|(id, name, detail, on)| PublishRow {
+                    id: id.as_str().into(),
+                    name: crate::pages::ui_text(&name),
+                    detail: detail.as_str().into(),
+                    on,
+                })
+                .collect(),
+        ));
+        s.set_playlists(model(
+            lists
+                .into_iter()
+                .map(|(id, name, detail, on)| PublishRow {
+                    id: id.to_string().as_str().into(),
+                    name: crate::pages::ui_text(&name),
+                    detail: detail.as_str().into(),
+                    on,
+                })
+                .collect(),
+        ));
+        s.set_publish_likes(likes);
+    }
+
+    fn set_root(&mut self, i: i32, on: bool) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.root_ids.get(i))
+                .cloned(),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().set_root_published(&id, on) {
+                crate::warn(format!("klasör yayını değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_publish());
+        });
+    }
+
+    fn set_playlist(&mut self, i: i32, on: bool) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.playlist_ids.get(i))
+                .copied(),
+        ) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let public = uuid::Uuid::new_v4().to_string();
+            if let Err(e) = service.host().set_playlist_published(id, &public, on) {
+                crate::warn(format!("liste yayını değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_publish());
+        });
+    }
+
+    fn set_likes(&mut self, on: bool) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().set_publish_likes(on) {
+                crate::warn(format!("beğeni yayını değiştirilemedi: {e:#}"));
+            }
+            post_ctl(|c| c.reload_publish());
+        });
+    }
+
+    // --- Eşleşme ---
+
+    fn open_pairing(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        if self.running.is_none() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let res = service.open_pairing().map_err(|e| format!("{e:#}"));
+            let res = res.map(|v| {
+                let qr = qr_image(&v.text);
+                (v, qr)
+            });
+            post_ctl(move |c| c.pairing_opened(res));
+        });
+    }
+
+    fn pairing_opened(&mut self, res: Result<(PairingView, Option<SharedPixelBuffer<Rgba8Pixel>>), String>) {
+        let Some(ui) = self.ui() else { return };
+        match res {
+            Ok((view, qr)) => {
+                let s = ui.global::<DevicesState>();
+                s.set_pair_qr(qr.map(Image::from_rgba8).unwrap_or_default());
+                s.set_pair_text(view.text.as_str().into());
+                s.set_pair_expired(false);
+                s.set_pair_copied(false);
+                s.set_pair_left(countdown_text(view.valid_for.as_secs()).as_str().into());
+                s.set_pairing_open(true);
+                self.pairing = Some(Pairing {
+                    deadline: Instant::now() + view.valid_for,
+                });
+                self.sync_ticker();
+            }
+            Err(e) => {
+                crate::warn(format!("eşleşme penceresi açılamadı: {e}"));
+                self.notice(t("Eşleşme penceresi açılamadı.").to_string(), true);
+            }
+        }
+    }
+
+    fn close_pairing(&mut self) {
+        if let Some(s) = self.service.clone() {
+            s.host().close_pairing();
+        }
+        self.close_pairing_ui();
+    }
+
+    /// Paneli kapatır ve gizli metni ekrandan siler.
+    fn close_pairing_ui(&mut self) {
+        self.pairing = None;
+        self.copied_until = None;
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<DevicesState>();
+            s.set_pairing_open(false);
+            s.set_pair_text(SharedString::new());
+            s.set_pair_qr(Image::default());
+            s.set_pair_expired(false);
+        }
+        self.sync_ticker();
+    }
+
+    fn copy_pairing(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        if s.get_pair_expired() {
+            return;
+        }
+        let text = s.get_pair_text().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if crate::pages::share::copy_text(&text) {
+            s.set_pair_copied(true);
+            self.copied_until = Some(Instant::now() + COPIED_FOR);
+            self.sync_ticker();
+        } else {
+            self.notice(t("Metin panoya kopyalanamadı.").to_string(), true);
+        }
+    }
+
+    // --- Onay isteği ---
+
+    fn approval_in(&mut self, req: ApprovalRequest) {
+        self.approvals.push_back((req, Instant::now()));
+        self.show_approval();
+        self.sync_ticker();
+    }
+
+    fn show_approval(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        match self.approvals.front() {
+            Some((req, _)) => {
+                s.set_approval_label(crate::pages::ui_text(&req.info.label));
+                s.set_approval_peer(req.info.peer.to_string().as_str().into());
+                s.set_approval_open(true);
+            }
+            None => {
+                s.set_approval_open(false);
+                s.set_approval_label(SharedString::new());
+                s.set_approval_peer(SharedString::new());
+            }
+        }
+    }
+
+    fn answer_approval(&mut self, allow: bool) {
+        let Some((req, _)) = self.approvals.pop_front() else {
+            return;
+        };
+        let label = req.info.label.clone();
+        // Kutudaki "İzin ver" / "Reddet" ile aynı çağrı.
+        req.respond(allow);
+        self.show_approval();
+        if allow {
+            self.close_pairing_ui();
+            self.notice(
+                tf("“{name}” eşleşti.", &[("name", &crate::pages::safe_text(&label, 60))]),
+                false,
+            );
+            // Cihaz kaydı birkaç yüz ms içinde yazılır.
+            Timer::single_shot(Duration::from_millis(900), || {
+                with_ctl(|c| c.reload_devices())
+            });
+        }
+        self.sync_ticker();
+    }
+
+    fn approvals_clear(&mut self) {
+        while let Some((req, _)) = self.approvals.pop_front() {
+            req.respond(false);
+        }
+        self.show_approval();
+    }
+
+    // --- Eşleşmiş cihazlar ---
+
+    fn reload_devices(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let devices = service.host().devices().unwrap_or_default();
+            post_ctl(move |c| c.devices_loaded(devices));
+        });
+    }
+
+    fn devices_loaded(&mut self, devices: Vec<flowy_store::LanDevice>) {
+        let active: Vec<_> = devices
+            .into_iter()
+            .filter(|d| d.state == "active" && d.revoked_at.is_none())
+            .collect();
+        self.device_ids = active.iter().map(|d| d.device_id.clone()).collect();
+        if self
+            .revoke_confirm
+            .as_ref()
+            .is_some_and(|id| !self.device_ids.contains(id))
+        {
+            self.revoke_confirm = None;
+        }
+        self.publish_devices(&active);
+    }
+
+    fn publish_devices(&self, devices: &[flowy_store::LanDevice]) {
+        let Some(ui) = self.ui() else { return };
+        let rows: Vec<DeviceRow> = devices
+            .iter()
+            .map(|d| DeviceRow {
+                id: d.device_id.as_str().into(),
+                label: crate::pages::ui_text(&d.label),
+                seen: seen_text(d.last_seen_at).as_str().into(),
+                confirm: self.revoke_confirm.as_deref() == Some(d.device_id.as_str()),
+            })
+            .collect();
+        ui.global::<DevicesState>().set_devices(model(rows));
+    }
+
+    fn ask_revoke(&mut self, i: i32) {
+        self.revoke_confirm = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.device_ids.get(i))
+            .cloned();
+        self.reload_devices();
+    }
+
+    fn cancel_revoke(&mut self) {
+        self.revoke_confirm = None;
+        self.reload_devices();
+    }
+
+    fn confirm_revoke(&mut self, i: i32) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.device_ids.get(i))
+                .cloned(),
+        ) else {
+            return;
+        };
+        self.revoke_confirm = None;
+        std::thread::spawn(move || {
+            if let Err(e) = service.host().revoke_device(&id) {
+                crate::warn(format!("erişim kaldırılamadı: {e:#}"));
+            }
+            post_ctl(|c| {
+                c.reload_devices();
+                c.notice(t("Cihazın erişimi kaldırıldı.").to_string(), false);
+            });
+        });
+    }
+
+    // --- Başka bir bilgisayara bağlan ---
+
+    fn set_connect(&self, state: i32, message: &str) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<DevicesState>();
+        s.set_connect_state(state);
+        s.set_connect_message(crate::pages::ui_text(message));
+    }
+
+    fn connect(&mut self, text: String) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.connect_gen += 1;
+        let gen_id = self.connect_gen;
+        self.set_connect(
+            1,
+            t("Bağlanılıyor… Diğer bilgisayarda “İzin ver”e basılması bekleniyor (en fazla 1 dakika)."),
+        );
+        let label = computer_name();
+        std::thread::spawn(move || {
+            let res = service.receiver().pair(&text, &label);
+            // Metin gizli kod içerir: bellekte tutulmaz.
+            drop(text);
+            post_ctl(move |c| c.connected(gen_id, res));
+        });
+    }
+
+    fn cancel_connect(&mut self) {
+        // Süren istek bırakılır; sonuç gelirse yalnız liste yenilenir.
+        self.connect_gen += 1;
+        self.set_connect(0, "");
+    }
+
+    fn connected(&mut self, gen_id: u64, res: Result<LanHostRecord, LanError>) {
+        let current = gen_id == self.connect_gen;
+        match res {
+            Ok(rec) => {
+                self.reload_hosts();
+                if current {
+                    self.set_connect(
+                        2,
+                        &tf(
+                            "Bağlandı: {name}. Müzikler yükleniyor…",
+                            &[("name", &crate::pages::safe_text(&rec.label, 60))],
+                        ),
+                    );
+                }
+                let host_id = rec.host_id.clone();
+                self.refresh_host_id(host_id, Some(gen_id));
+            }
+            Err(e) => {
+                if current {
+                    self.set_connect(3, &connect_error_text(&e));
+                }
+            }
+        }
+    }
+
+    // --- Bağlı bilgisayarlar ---
+
+    fn reload_hosts(&mut self) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let rows: Vec<(LanHostRecord, u64)> = service
+                .receiver()
+                .hosts()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|h| {
+                    let n = service
+                        .receiver()
+                        .store()
+                        .lan_mirror_track_count(&h.host_id)
+                        .unwrap_or(0);
+                    (h, n)
+                })
+                .collect();
+            post_ctl(move |c| c.hosts_loaded(rows));
+        });
+    }
+
+    fn hosts_loaded(&mut self, rows: Vec<(LanHostRecord, u64)>) {
+        let ids: HashSet<String> = rows.iter().map(|(h, _)| h.host_id.clone()).collect();
+        self.host_failed.retain(|k, _| ids.contains(k));
+        self.host_busy.retain(|k| ids.contains(k));
+        if self
+            .forget_confirm
+            .as_ref()
+            .is_some_and(|id| !ids.contains(id))
+        {
+            self.forget_confirm = None;
+        }
+        self.hosts = rows.iter().map(|(h, _)| h.clone()).collect();
+        let Some(ui) = self.ui() else { return };
+        let out: Vec<HostRow> = rows
+            .iter()
+            .map(|(h, n)| {
+                let (level, status) = host_status(
+                    h.stale,
+                    h.refreshed_at.is_some(),
+                    self.host_busy.contains(&h.host_id),
+                    self.host_failed.get(&h.host_id).map(|f| (*f).into()),
+                );
+                HostRow {
+                    id: h.host_id.as_str().into(),
+                    label: crate::pages::ui_text(&h.label),
+                    address: format!("{}:{}", h.address, h.port).as_str().into(),
+                    status: crate::pages::ui_text(&status),
+                    level,
+                    synced: synced_text(h.refreshed_at).as_str().into(),
+                    tracks: tn("{n} şarkı", *n as usize).as_str().into(),
+                    busy: self.host_busy.contains(&h.host_id),
+                    confirm: self.forget_confirm.as_deref() == Some(h.host_id.as_str()),
+                }
+            })
+            .collect();
+        ui.global::<DevicesState>().set_hosts(model(out));
+    }
+
+    fn refresh_all_hosts(&mut self) {
+        let ids: Vec<String> = self.hosts.iter().map(|h| h.host_id.clone()).collect();
+        for id in ids {
+            self.refresh_host_id(id, None);
+        }
+    }
+
+    fn refresh_host(&mut self, i: i32) {
+        if let Some(id) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.hosts.get(i))
+            .map(|h| h.host_id.clone())
+        {
+            self.refresh_host_id(id, None);
+        }
+    }
+
+    /// Bir bağlı bilgisayarı arka planda yeniler. `connect_gen`: bağlanma sonrası ilk
+    /// yenilemeyse bağlanma satırı da güncellenir.
+    pub(crate) fn refresh_host_id(&mut self, host_id: String, connect_gen: Option<u64>) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        if !self.host_busy.insert(host_id.clone()) {
+            return;
+        }
+        self.host_failed.remove(&host_id);
+        self.reload_hosts();
+        std::thread::spawn(move || {
+            let res = service.receiver().refresh(&host_id);
+            post_ctl(move |c| c.host_refreshed(host_id, connect_gen, res));
+        });
+    }
+
+    fn host_refreshed(
+        &mut self,
+        host_id: String,
+        connect_gen: Option<u64>,
+        res: Result<flowy_lan::RefreshReport, LanError>,
+    ) {
+        self.host_busy.remove(&host_id);
+        match &res {
+            Ok(report) => {
+                self.host_failed.remove(&host_id);
+                if let Some(g) = connect_gen
+                    && g == self.connect_gen
+                {
+                    self.set_connect(
+                        2,
+                        &tn("Bağlandı. {n} şarkı eşitlendi.", report.tracks as usize),
+                    );
+                }
+            }
+            Err(e) => {
+                self.host_failed.insert(host_id.clone(), fail_of(e));
+                if let Some(g) = connect_gen
+                    && g == self.connect_gen
+                {
+                    self.set_connect(
+                        3,
+                        &format!(
+                            "{} {}",
+                            t("Bağlandı ama müzikler yüklenemedi."),
+                            connect_error_text(e)
+                        ),
+                    );
+                }
+            }
+        }
+        self.reload_hosts();
+        crate::pages::controller::post_pages(|p| p.lan_changed());
+    }
+
+    fn ask_forget(&mut self, i: i32) {
+        self.forget_confirm = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.hosts.get(i))
+            .map(|h| h.host_id.clone());
+        self.reload_hosts();
+    }
+
+    fn cancel_forget(&mut self) {
+        self.forget_confirm = None;
+        self.reload_hosts();
+    }
+
+    fn confirm_forget(&mut self, i: i32) {
+        let (Some(service), Some(id)) = (
+            self.service.clone(),
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| self.hosts.get(i))
+                .map(|h| h.host_id.clone()),
+        ) else {
+            return;
+        };
+        self.forget_confirm = None;
+        std::thread::spawn(move || {
+            if let Err(e) = service.receiver().forget(&id) {
+                crate::warn(format!("bağlantı kaldırılamadı: {e:#}"));
+            }
+            post_ctl(|c| c.reload_hosts());
+            crate::pages::controller::post_pages(|p| p.lan_changed());
+        });
+    }
+
+    // --- Saniyelik zamanlayıcı ---
+
+    /// Geri sayım, onay zaman aşımı ve "Kopyalandı" için; iş yoksa durur.
+    fn sync_ticker(&mut self) {
+        let need = self.pairing.is_some() || !self.approvals.is_empty() || self.copied_until.is_some();
+        if need && !self.tick.running() {
+            self.ticks = 0;
+            self.tick.start(TimerMode::Repeated, Duration::from_secs(1), || {
+                with_ctl(|c| c.on_tick())
+            });
+        } else if !need {
+            self.tick.stop();
+        }
+    }
+
+    fn on_tick(&mut self) {
+        let now = Instant::now();
+        self.ticks = self.ticks.wrapping_add(1);
+        if let Some(until) = self.copied_until
+            && now >= until
+        {
+            self.copied_until = None;
+            if let Some(ui) = self.ui() {
+                ui.global::<DevicesState>().set_pair_copied(false);
+            }
+        }
+        if let Some(p) = &self.pairing {
+            let left = p.deadline.saturating_duration_since(now).as_secs();
+            let expired = now >= p.deadline;
+            if let Some(ui) = self.ui() {
+                let s = ui.global::<DevicesState>();
+                s.set_pair_left(countdown_text(left).as_str().into());
+                s.set_pair_expired(expired);
+            }
+            if expired {
+                // Süresi dolan metin ekranda kalmaz.
+                if let Some(s) = self.service.clone() {
+                    s.host().close_pairing();
+                }
+                self.pairing = None;
+                if let Some(ui) = self.ui() {
+                    let s = ui.global::<DevicesState>();
+                    s.set_pair_text(SharedString::new());
+                    s.set_pair_qr(Image::default());
+                }
+            } else if self.ticks.is_multiple_of(3) {
+                self.reload_devices();
+            }
+        }
+        // Cevapsız onay isteği host tarafında da düşer: kutu kapanır, kimse onaylanmaz.
+        while self
+            .approvals
+            .front()
+            .is_some_and(|(_, at)| now.duration_since(*at) >= APPROVE_FOR)
+        {
+            if let Some((req, _)) = self.approvals.pop_front() {
+                req.respond(false);
+            }
+            self.show_approval();
+        }
+        self.sync_ticker();
+    }
+}
+
+// ---- Çevrimdışı indirme kuyruğu ---------------------------------------------------------
+
+type Job = Box<dyn FnOnce() + Send>;
+
+fn download_queue() -> &'static Sender<Job> {
+    static Q: OnceLock<Sender<Job>> = OnceLock::new();
+    Q.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+        for n in 0..DOWNLOAD_WORKERS {
+            let rx = rx.clone();
+            std::thread::Builder::new()
+                .name(format!("flowy-lan-download-{n}"))
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        job();
+                    }
+                })
+                .ok();
+        }
+        tx
+    })
+}
+
+/// Etkin indirmelerin iptal bayrakları (parça kimliği → bayrak).
+fn active() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    static A: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    A.get_or_init(Mutex::default)
+}
+
+/// İndirme durumu satır kodları (`pages::downloads::DL_*`).
+pub use crate::pages::downloads::{DL_ACTIVE, DL_DONE, DL_FAILED, DL_NONE};
+
+/// Bir `lan` parçasını çevrimdışı indirmek için kuyruğa alır. İlerleme sayfa denetleyicisine
+/// en çok 4 kez/sn bildirilir.
+pub fn download_offline(track: &Track) -> bool {
+    let Some(service) = service() else {
+        return false;
+    };
+    let Some((host, tid)) = flowy_store::split_lan_track_id(&track.id) else {
+        return false;
+    };
+    let (host, tid) = (host.to_string(), tid.to_string());
+    let key = flowy_core::track_key(track);
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut a = active().lock().unwrap_or_else(|e| e.into_inner());
+        if a.contains_key(&track.id) {
+            return true;
+        }
+        a.insert(track.id.clone(), cancel.clone());
+    }
+    let id = track.id.clone();
+    crate::pages::controller::post_pages({
+        let key = key.clone();
+        move |p| p.lan_dl_set(&key, DL_ACTIVE, 0.0)
+    });
+    let _ = download_queue().send(Box::new(move || {
+        let mut last = Instant::now() - Duration::from_secs(1);
+        let key2 = key.clone();
+        let res = service.receiver().download(&host, &tid, &cancel, &mut |done, total| {
+            if last.elapsed() < Duration::from_millis(250) {
+                return;
+            }
+            last = Instant::now();
+            let frac = if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) };
+            let k = key2.clone();
+            crate::pages::controller::post_pages(move |p| p.lan_dl_set(&k, DL_ACTIVE, frac));
+        });
+        active().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        let (code, frac) = match res {
+            Ok(_) => (DL_DONE, 1.0),
+            Err(LanError::Cancelled) => (DL_NONE, 0.0),
+            Err(e) => {
+                crate::warn(format!("çevrimdışı indirme başarısız: {e}"));
+                (DL_FAILED, 0.0)
+            }
+        };
+        crate::pages::controller::post_pages(move |p| p.lan_dl_set(&key, code, frac));
+    }));
+    true
+}
+
+/// Çevrimdışı kopyayı siler (iniyorsa durdurur).
+pub fn remove_offline(track: &Track) -> bool {
+    let Some(service) = service() else {
+        return false;
+    };
+    let Some((host, tid)) = flowy_store::split_lan_track_id(&track.id) else {
+        return false;
+    };
+    let (host, tid) = (host.to_string(), tid.to_string());
+    if let Some(flag) = active()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&track.id)
+    {
+        flag.store(true, Ordering::SeqCst);
+    }
+    let key = flowy_core::track_key(track);
+    std::thread::spawn(move || {
+        if let Err(e) = service.receiver().remove_offline(&host, &tid) {
+            crate::warn(format!("çevrimdışı kopya silinemedi: {e:#}"));
+        }
+        crate::pages::controller::post_pages(move |p| p.lan_dl_set(&key, DL_NONE, 0.0));
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countdown_reads_minutes_and_seconds() {
+        assert_eq!(countdown_text(120), "2:00");
+        assert_eq!(countdown_text(107), "1:47");
+        assert_eq!(countdown_text(5), "0:05");
+        assert_eq!(countdown_text(0), "0:00");
+    }
+
+    #[test]
+    fn host_states_are_clear() {
+        assert_eq!(host_status(false, true, false, None).0, 2);
+        assert_eq!(host_status(false, false, false, None).0, 0);
+        assert_eq!(host_status(true, true, false, None).0, 3);
+        assert_eq!(host_status(false, true, true, None).0, 1);
+        assert_eq!(
+            host_status(false, true, false, Some(HostFailKind::Offline)).0,
+            3
+        );
+        assert_eq!(
+            host_status(false, true, false, Some(HostFailKind::Revoked)).0,
+            4
+        );
+        // Meşgul her şeyin önüne geçer.
+        assert_eq!(
+            host_status(true, true, true, Some(HostFailKind::Revoked)).0,
+            1
+        );
+    }
+
+    #[test]
+    fn failures_map_to_distinct_states() {
+        assert_eq!(fail_of(&LanError::Unauthorized), HostFail::Revoked);
+        assert_eq!(fail_of(&LanError::FingerprintMismatch), HostFail::Identity);
+        assert_eq!(
+            fail_of(&LanError::Network("x".into())),
+            HostFail::Offline
+        );
+    }
+
+    #[test]
+    fn pairing_errors_have_their_own_messages() {
+        let denied = connect_error_text(&LanError::Refused("denied".into()));
+        let wrong = connect_error_text(&LanError::Refused("invalid_code".into()));
+        let closed = connect_error_text(&LanError::Refused("pairing_closed".into()));
+        let net = connect_error_text(&LanError::Network("x".into()));
+        let all = [&denied, &wrong, &closed, &net];
+        for (i, a) in all.iter().enumerate() {
+            assert!(!a.is_empty());
+            for b in &all[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn the_qr_is_black_on_white_with_a_quiet_zone() {
+        let text = "flowy-pair:v1:192.168.1.20:53211:0b2f7c1e-7a53-4f6e-9a41-0123456789ab:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE:12345678";
+        let img = qr_image(text).unwrap();
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        assert_eq!(w, h);
+        // Okunabilir boyut: en az 150 piksel, modül başına tam sayı piksel.
+        assert!(w >= 150, "{w}");
+        let px = img.as_slice();
+        // Boşluk bölgesi beyaz.
+        assert!(px[..w * 20].iter().all(|p| p.r == 255 && p.a == 255));
+        // Siyah piksel var.
+        assert!(px.iter().any(|p| p.r == 0));
+    }
+}

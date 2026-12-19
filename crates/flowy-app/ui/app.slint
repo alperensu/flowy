@@ -26,6 +26,7 @@ import { QuickSearch } from "pages/quick_search.slint";
 import { ImportDialog, ImportState, ImportRow, ImportCandidate } from "pages/import.slint";
 import { ConnectionsState } from "pages/settings_connections.slint";
 import { LocalFilesState, LocalRootRow } from "pages/local_files.slint";
+import { DevicesState, DeviceApprovalDialog, AdapterRow, PublishRow, DeviceRow, HostRow } from "pages/devices.slint";
 import { AccountLibraryDialog, AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState } from "pages/account_library.slint";
 import { ContextMenu, Dialog, FeedbackDialog } from "components/overlays.slint";
 import { Sidebar } from "shell/sidebar.slint";
@@ -45,6 +46,7 @@ export { StatisticsState, StatisticRow, HistoryRow, StorySlide }
 export { ModalState }
 export { AccountLibraryState, AccountLibraryPhase, AccountLibraryRow, AccountState, ConnectionsState }
 export { LocalFilesState, LocalRootRow }
+export { DevicesState, AdapterRow, PublishRow, DeviceRow, HostRow }
 
 export component AppWindow inherits Window {
     title: @tr("Flowy");
@@ -681,6 +683,14 @@ export component AppWindow inherits Window {
         }
 
         if FeedbackState.open: FeedbackDialog {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+        }
+
+        // Başka bir cihaz eşleşmek istiyor (Ayarlar → Cihazlar): izin ver / reddet.
+        if DevicesState.approval-open: DeviceApprovalDialog {
             x: 0;
             y: 0;
             width: root.width;

@@ -315,7 +315,7 @@ pub fn volume_step_pct(i: i32) -> u32 {
 // --- Ayar araması ---
 
 /// Ayrıntılı ayar kategorileri (sol liste sırası).
-pub const CATEGORIES: [&str; 15] = [
+pub const CATEGORIES: [&str; 16] = [
     mark("Görünüm"),
     mark("Hareket"),
     mark("Oynatma"),
@@ -330,6 +330,7 @@ pub const CATEGORIES: [&str; 15] = [
     mark("Performans"),
     mark("Sözler"),
     mark("Kitaplık"),
+    mark("Cihazlar"),
     mark("Hakkında"),
 ];
 
@@ -1002,10 +1003,46 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Puan, not ve etiketler",
         "puan not etiket sil temizle kişisel kitaplık",
     ),
-    e("about", 14, "Flowy hakkında", "sürüm lisans hakkında"),
+    e(
+        "lan-share",
+        14,
+        "Bu bilgisayarı paylaş",
+        "cihazlar paylaş wifi ağ yerel müzik aç kapat telefon bilgisayar sunucu",
+    ),
+    e(
+        "lan-network",
+        14,
+        "Hangi ağda paylaşılsın?",
+        "cihazlar ağ adres ip wifi ethernet arayüz paylaşım",
+    ),
+    e(
+        "lan-publish",
+        14,
+        "Neler paylaşılsın?",
+        "cihazlar paylaş klasör liste beğeni yayın seç",
+    ),
+    e(
+        "lan-pair",
+        14,
+        "Cihaz ekle",
+        "cihazlar eşleş karekod qr kod onay erişimi kaldır eşleşmiş cihaz",
+    ),
+    e(
+        "lan-connect",
+        14,
+        "Başka bir bilgisayara bağlan",
+        "cihazlar bağlan eşleş yapıştır metin diğer bilgisayar uzak",
+    ),
+    e(
+        "lan-hosts",
+        14,
+        "Bağlı bilgisayarlar",
+        "cihazlar bağlı bilgisayar yenile bağlantıyı kaldır cihazlarımdan",
+    ),
+    e("about", 15, "Flowy hakkında", "sürüm lisans hakkında"),
     e(
         "feedback",
-        14,
+        15,
         "Geri bildirim gönder",
         "geri bildirim puan yorum öneri hata şikayet",
     ),
@@ -1127,7 +1164,8 @@ mod tests {
         assert!(ids("performans").contains(&"game-mode"));
         assert_eq!(CATEGORIES[11], "Performans");
         assert_eq!(CATEGORIES[13], "Kitaplık");
-        assert_eq!(CATEGORIES[14], "Hakkında");
+        assert_eq!(CATEGORIES[14], "Cihazlar");
+        assert_eq!(CATEGORIES[15], "Hakkında");
         assert_eq!(CATEGORIES[9], "Sistem");
     }
 
@@ -1301,6 +1339,7 @@ mod tests {
             include_str!("../ui/pages/settings.slint"),
             include_str!("../ui/pages/settings_connections.slint"),
             include_str!("../ui/pages/local_files.slint"),
+            include_str!("../ui/pages/devices.slint"),
         ] {
             for part in src.split("SettingsState.shown(\"").skip(1) {
                 let (id, rest) = part.split_once('"').expect("kimlik");

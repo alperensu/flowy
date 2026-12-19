@@ -136,6 +136,53 @@ pub fn local_library_card(count: usize) -> CardItem {
     )
 }
 
+/// "Cihazlarımdan" kartı: bağlı bir bilgisayarın tüm şarkıları. Eski liste açıkça yazılır.
+pub fn lan_host_card(h: &flowy_store::LanHostRecord, tracks: u64) -> CardItem {
+    let state = if h.stale {
+        t("Eski liste (ulaşılamıyor olabilir)")
+    } else if h.refreshed_at.is_none() {
+        t("Henüz eşitlenmedi")
+    } else {
+        t("Güncel")
+    };
+    card(
+        "lanhost",
+        super::LanView::All.route_id(&h.host_id),
+        h.label.clone(),
+        format!("{} · {state}", tn("{n} şarkı", tracks as usize)),
+        false,
+        String::new(),
+    )
+}
+
+/// Bağlı bir bilgisayarın yayınladığı liste.
+pub fn lan_list_card(h: &flowy_store::LanHostRecord, l: &flowy_store::MirrorPlaylist) -> CardItem {
+    card(
+        "lanlist",
+        super::LanView::Playlist(l.playlist_id.clone()).route_id(&h.host_id),
+        l.name.clone(),
+        format!(
+            "{} · {}",
+            h.label,
+            tn("{n} şarkı", l.track_count as usize)
+        ),
+        false,
+        String::new(),
+    )
+}
+
+/// Bağlı bir bilgisayarın paylaştığı beğeniler.
+pub fn lan_likes_card(h: &flowy_store::LanHostRecord, n: usize) -> CardItem {
+    card(
+        "lanlikes",
+        super::LanView::Likes.route_id(&h.host_id),
+        t("Beğeniler").into(),
+        format!("{} · {}", h.label, tn("{n} şarkı", n)),
+        false,
+        String::new(),
+    )
+}
+
 fn smart_card(entry: &SmartEntry) -> CardItem {
     card(
         "smart",

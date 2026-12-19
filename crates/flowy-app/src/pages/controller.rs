@@ -9,6 +9,7 @@ mod crash_ctl;
 mod dl_ctl;
 mod drag_ctl;
 mod list_tools_ctl;
+mod lan_ctl;
 mod local_ctl;
 mod menu_ctl;
 mod panel_ctl;
@@ -407,6 +408,9 @@ pub struct PagesCtl {
     local_view: Option<LocalPlaylistView>,
     /// Açık "Yerel müzik" sayfasının satırları ve sıralaması (`local_ctl.rs`).
     local_lib: Option<local_ctl::LocalLibView>,
+    /// Bağlı bilgisayarlardan gelen şarkıların çevrimdışı kopya durumu (şarkı anahtarı → kod,
+    /// ilerleme).
+    lan_dl: HashMap<String, (i32, f32)>,
     /// Bulunamayan yerel dosyaların kimlikleri (satırlar soluk gösterilir, çalınmaz).
     local_missing: HashSet<String>,
     /// Yerel arama sayacı: geç gelen eski sonuç yenisinin yerine yazılmaz.
@@ -855,6 +859,7 @@ impl PagesCtl {
         super::import::install(ui);
         if let Some(data) = images_dir_parent {
             super::local_music::install(ui, &store_tx, &data);
+            super::devices::install(ui, &store_tx, &data);
         }
         crate::connections::install(ui, &store_tx);
         super::account_library::install(ui, store_tx);
@@ -944,6 +949,7 @@ impl PagesCtl {
             detail_meta: None,
             local_view: None,
             local_lib: None,
+            lan_dl: HashMap::new(),
             local_missing: HashSet::new(),
             local_search_gen: 0,
             resume_track: None,
@@ -2796,6 +2802,11 @@ impl PagesCtl {
             self.load_tag_view();
             return;
         }
+        // Cihazlarımdan (filtre 6): bağlı bilgisayarların kartları.
+        if l.get_filter() == lan_ctl::LAN_FILTER && folder.is_none() {
+            self.load_lan_cards();
+            return;
+        }
         if l.get_items().row_count() == 0 {
             l.set_status(0);
         }
@@ -2987,6 +2998,7 @@ impl PagesCtl {
                 "locallib"
             }
             _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => "smart",
+            _ if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) => "lanhost",
             _ => "playlist",
         };
         d.set_kind(kind.into());
@@ -3088,6 +3100,10 @@ impl PagesCtl {
                 }
                 Some(PlaylistRoute::LocalLibrary) => {
                     self.load_local_library(seq);
+                    return;
+                }
+                Some(PlaylistRoute::Lan { host, view }) => {
+                    self.load_lan_page(seq, host, view);
                     return;
                 }
                 Some(PlaylistRoute::Remote(_)) => {}
@@ -3972,7 +3988,7 @@ impl PagesCtl {
         };
         let liked = self.liked.contains(&track_key(&track));
         let in_local = list.as_str() == "detail" && self.local_playlist_id().is_some();
-        let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
+        let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
         let (entries, subs) = menu_entries_with(&track, liked, in_local, dl, Some(&facts));
@@ -4098,6 +4114,20 @@ impl PagesCtl {
                         }
                     }
                     Some(MenuEffect::Navigate(page, id)) => self.navigate(page, &id),
+                    Some(MenuEffect::LanOffline(tr, on)) => {
+                        let ok = if on {
+                            super::devices::download_offline(&tr)
+                        } else {
+                            super::devices::remove_offline(&tr)
+                        };
+                        if ok {
+                            toast(if on {
+                                t("Çevrimdışı indirme başladı")
+                            } else {
+                                t("Çevrimdışı kopya kaldırıldı")
+                            });
+                        }
+                    }
                     Some(MenuEffect::PickPlaylist) => self.pick_playlist(vec![track], x, y),
                     Some(MenuEffect::BlockTrack) => self.set_track_block(track, true),
                     Some(MenuEffect::EditNote) => self.note_dialog(track),
@@ -4203,7 +4233,7 @@ impl PagesCtl {
             return;
         };
         let liked = self.liked.contains(&track_key(&track));
-        let dl = super::downloads::row_code(self.dl.tracker.state(&track_key(&track)));
+        let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
         let (entries, subs) = menu_entries_with(&track, liked, false, dl, Some(&facts));

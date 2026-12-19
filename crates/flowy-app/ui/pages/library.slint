@@ -325,6 +325,11 @@ export component LibraryPage inherits Rectangle {
                 selected: LibraryState.filter == 5;
                 clicked => { LibraryState.set-filter(LibraryState.filter == 5 ? 0 : 5); }
             }
+            Chip {
+                text: @tr("Cihazlarımdan");
+                selected: LibraryState.filter == 6;
+                clicked => { LibraryState.set-filter(LibraryState.filter == 6 ? 0 : 6); }
+            }
             Rectangle { horizontal-stretch: 1; }
             if LibraryState.filter < 4: Text {
                 text: @tr("Sırala");
@@ -443,9 +448,9 @@ export component LibraryPage inherits Rectangle {
         }
         if !root.downloads && !root.tagview && LibraryState.status == 3: EmptyState {
             vertical-stretch: 1;
-            icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
-            title: LibraryState.in-folder ? @tr("Bu klasör boş") : LibraryState.filter == 2 ? @tr("Henüz sanatçı yok") : @tr("Henüz albüm yok");
-            body: LibraryState.in-folder ? @tr("Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin.") : @tr("Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.");
+            icon: LibraryState.in-folder ? @image-url("../icons/folder-open.svg") : LibraryState.filter == 6 ? @image-url("../icons/monitor.svg") : LibraryState.filter == 2 ? @image-url("../icons/user-round.svg") : @image-url("../icons/disc-album.svg");
+            title: LibraryState.in-folder ? @tr("Bu klasör boş") : LibraryState.filter == 6 ? @tr("Henüz bağlı bilgisayar yok") : LibraryState.filter == 2 ? @tr("Henüz sanatçı yok") : @tr("Henüz albüm yok");
+            body: LibraryState.in-folder ? @tr("Bir listeye sağ tıklayıp “Klasöre taşı” ile buraya ekleyebilirsin.") : LibraryState.filter == 6 ? @tr("Aynı ağdaki başka bir bilgisayarın müziğini burada çalabilirsin. Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” ile eşleş.") : @tr("Beğendiğin şarkıların sanatçıları ve albümleri, sabitlediklerinle birlikte burada görünür.");
         }
         if !root.downloads && !root.tagview && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
         if !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }

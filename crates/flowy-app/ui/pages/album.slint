@@ -28,7 +28,7 @@ export component DetailHeader inherits Rectangle {
     // ⋯ düğmesi: yerel listede liste menüsü, sanatçı sayfasında sanatçı menüsü.
     property <bool> has-more: DetailState.local || (DetailState.kind == "artist" && DetailState.artist-id != "");
     // Çalma listesi dışa aktarma düğmesi: yalnız çalma listesi sayfasında.
-    property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib";
+    property <bool> has-export: AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost";
     property <length> w-exp: root.has-export ? 36px : 0px;
     property <length> w-more: root.has-more ? 36px : 0px;
     property <int> shown: 2 + (DetailState.dl-visible ? 1 : 0) + (DetailState.can-radio ? 1 : 0) + (DetailState.can-pin ? 1 : 0) + (root.has-export ? 1 : 0) + (root.has-more ? 1 : 0);
@@ -107,7 +107,7 @@ export component DetailHeader inherits Rectangle {
                 icon-ratio: 0.34;
             }
             if !DetailState.has-art && DetailState.kind != "liked": Image {
-                source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : @image-url("../icons/list-music.svg");
+                source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : DetailState.kind == "lanhost" ? @image-url("../icons/monitor.svg") : @image-url("../icons/list-music.svg");
                 width: 40%;
                 height: 40%;
                 colorize: Theme.text-3;

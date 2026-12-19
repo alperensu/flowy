@@ -162,6 +162,17 @@ impl LanService {
         self.host.stop();
     }
 
+    /// Paylaşım kapalıyken seçilen ağ adresini kaydeder (bir sonraki açılışta önerilir).
+    pub fn remember_address(&self, address: Ipv4Addr) -> anyhow::Result<()> {
+        let state = self.store.lan_host_state(self.host.host_id())?;
+        self.store
+            .lan_set_host_endpoint(&address.to_string(), state.port)
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
     pub fn running_addr(&self) -> Option<SocketAddr> {
         self.host.local_addr().filter(|_| self.host.is_running())
     }
