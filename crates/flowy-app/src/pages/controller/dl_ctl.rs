@@ -137,6 +137,11 @@ impl PagesCtl {
 
     /// Satırın indirme alanları: (kod, ilerleme, soluk).
     fn dl_fields(&self, key: &str) -> (i32, f32, bool) {
+        // Bağlı bilgisayardan gelen şarkı: çevrimdışı kopya durumu, soluk değil (yerel ağda
+        // internet gerekmez).
+        if let Some((code, progress)) = self.lan_dl.get(key) {
+            return (*code, *progress, false);
+        }
         let st = self.dl.tracker.state(key);
         let code = row_code(st);
         let progress = if code == DL_ACTIVE {
@@ -163,7 +168,7 @@ impl PagesCtl {
     }
 
     /// Açık şarkı modellerinde yalnız `only` anahtarlı (hepsi: `None`) ve değişmiş satırları yazar.
-    fn apply_dl_models(&self, only: Option<&HashSet<String>>) {
+    pub(super) fn apply_dl_models(&self, only: Option<&HashSet<String>>) {
         let Some(ui) = self.ui() else { return };
         let upd = |m: ModelRc<TrackRow>| {
             for i in 0..m.row_count() {
@@ -203,7 +208,8 @@ impl PagesCtl {
                 Page::Playlist,
                 Some(
                     super::super::PlaylistRoute::Smart(_)
-                    | super::super::PlaylistRoute::LocalLibrary,
+                    | super::super::PlaylistRoute::LocalLibrary
+                    | super::super::PlaylistRoute::Lan { .. },
                 ),
             ) => None,
             (Page::Playlist, Some(_)) => Some(DlTarget {

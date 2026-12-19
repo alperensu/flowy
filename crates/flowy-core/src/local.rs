@@ -1,4 +1,5 @@
-//! Yerel müzik (`provider = "local"`): kaynak yönlendirme.
+//! Yerel müzik (`provider = "local"`) ve yerel ağ cihazı müziği (`provider = "lan"`): kaynak
+//! yönlendirme.
 //!
 //! Her akış çözümü (çalma, ön yükleme, önceden getirme, indirme) `audio_src` üzerinden geçer.
 //! [`LocalFirstAudio`] bu sağlayıcıyı sarar: yerel parçalar YouTube çözümüne HİÇ gitmez, dosya
@@ -6,7 +7,7 @@
 //! açılamıyorsa açık bir hata döner (`NotFound`); denetleyici parçayı bir kez atlar, yeniden
 //! denemez.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use flowy_audio::local::{self, LocalFile, LocalFiles, LocalOpenError};
@@ -14,14 +15,32 @@ use flowy_local::{LocalError, LocalLibrary};
 use flowy_plugin_api::{
     AudioProvider, AudioStream, ErrorKind, ProviderError, ProviderResult, Track,
 };
-use flowy_store::Store;
+use flowy_store::{LAN_PROVIDER, Store};
 
 /// Yerel parçaların sağlayıcı adı.
 pub const LOCAL_PROVIDER: &str = "local";
 
-/// Parça yerel kitaplıktan mı?
+/// Parça internetten (YouTube) değil de bu cihazın dosyalarından ya da yerel ağdaki başka bir
+/// cihazdan mı geliyor? Böyle parçalar çevrimiçi çözüme, sayaçlara, Discord'a vb. girmez ve
+/// ağ durumunu etkilemez.
 pub fn is_local(track: &Track) -> bool {
-    track.provider == LOCAL_PROVIDER
+    track.provider == LOCAL_PROVIDER || track.provider == LAN_PROVIDER
+}
+
+static LAN_AUDIO: RwLock<Option<Arc<dyn AudioProvider>>> = RwLock::new(None);
+
+/// Yerel ağ (`lan`) parçalarını çözecek sağlayıcıyı kurar (sonuncu kurulan geçerlidir).
+pub fn install_lan_audio(provider: Arc<dyn AudioProvider>) {
+    *LAN_AUDIO.write().unwrap_or_else(|e| e.into_inner()) = Some(provider);
+}
+
+/// Yerel ağ sağlayıcısını kaldırır (özellik kapatıldı).
+pub fn clear_lan_audio() {
+    *LAN_AUDIO.write().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn lan_audio() -> Option<Arc<dyn AudioProvider>> {
+    LAN_AUDIO.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Mağazadan açılan yerel kitaplık üzerinden dosya açar.
@@ -78,6 +97,16 @@ impl AudioProvider for LocalFirstAudio {
     }
 
     async fn resolve_streams(&self, track: &Track) -> ProviderResult<Vec<AudioStream>> {
+        if track.provider == LAN_PROVIDER {
+            // Never the online provider: the LAN source or a clear error.
+            return match lan_audio() {
+                Some(p) => p.resolve_streams(track).await,
+                None => Err(ProviderError::new(
+                    ErrorKind::NotFound,
+                    "Yerel ağ kaynağı kapalı (cihaz bağlantısı yok)",
+                )),
+            };
+        }
         if !is_local(track) {
             return self.inner.resolve_streams(track).await;
         }

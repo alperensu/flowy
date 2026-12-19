@@ -11,6 +11,7 @@ import { Toggle, Row } from "settings_parts.slint";
 import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
 import { LocalFilesSection } from "local_files.slint";
+import { DevicesSection } from "devices.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
@@ -439,7 +440,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     property <bool> searching: SettingsState.searching;
-    property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Kitaplık"), @tr("Hakkında")];
+    property <[string]> cats: [@tr("Görünüm"), @tr("Hareket"), @tr("Oynatma"), @tr("Ses"), @tr("Önbellek"), @tr("İndirmeler"), @tr("Gizlilik"), @tr("Güncellemeler"), @tr("Gelişmiş"), @tr("Sistem"), @tr("Bağlantılar"), @tr("Performans"), @tr("Sözler"), @tr("Kitaplık"), @tr("Cihazlar"), @tr("Hakkında")];
     property <[string]> cat-desc: [
         @tr("Renk, saydamlık, yazı ve yoğunluk."),
         @tr("Arayüzdeki geçişlerin ne kadar canlı olacağı."),
@@ -455,6 +456,7 @@ export component SettingsPage inherits Rectangle {
         @tr("Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder."),
         @tr("Söz paneli ve akor gösterimi."),
         @tr("Şarkı puanı, not ve etiketlerin; yalnız bu bilgisayarda tutulur."),
+        @tr("Müziğini aynı ağdaki kendi cihazlarınla paylaş ya da onlara bağlan."),
         @tr("Sürüm ve lisans."),
     ];
     // Aramada satırın üstündeki kategori adı.
@@ -2359,7 +2361,9 @@ export component SettingsPage inherits Rectangle {
                     }
 
                     // --- Hakkında (14) ---
-                    if SettingsState.shown("feedback", 14): Row {
+                    // Cihazlar (14): bölümler devices.slint içinde
+                    DevicesSection { }
+                    if SettingsState.shown("feedback", 15): Row {
                         sid: "feedback";
                         eyebrow: root.eyebrow(14);
                         label: @tr("Geri bildirim");
@@ -2370,7 +2374,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { FeedbackState.request(); }
                         }
                     }
-                    if SettingsState.shown("about", 14): Row {
+                    if SettingsState.shown("about", 15): Row {
                         sid: "about";
                         eyebrow: root.eyebrow(14);
                         label: @tr("Flowy ") + SettingsState.version;

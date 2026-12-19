@@ -467,7 +467,7 @@ export component ArtCard inherits Card {
     smart-id: root.item.kind == "smart" ? root.item.id : "";
     play-hint: root.item.kind == "track";
     flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local";
-    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "locallib" ? @image-url("../icons/folder-open.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
+    placeholder-icon: root.item.kind == "folder" ? @image-url("../icons/folder.svg") : root.item.kind == "locallib" ? @image-url("../icons/folder-open.svg") : root.item.kind == "lanhost" || root.item.kind == "lanlist" || root.item.kind == "lanlikes" ? @image-url("../icons/monitor.svg") : root.item.kind == "liked" ? @image-url("../icons/heart.svg") : root.item.kind == "smart" ? @image-url("../icons/sparkles.svg") : root.item.kind == "artist" ? @image-url("../icons/user-round.svg") : @image-url("../icons/list-music.svg");
 
     function ask() {
         if root.near && root.item.art-url != "" && root.item.art.width == 0 {

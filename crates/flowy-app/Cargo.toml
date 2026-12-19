@@ -26,6 +26,7 @@ flowy-core = { path = "../flowy-core" }
 flowy-local = { path = "../flowy-local" }
 flowy-import = { path = "../flowy-import" }
 flowy-integrations = { path = "../flowy-integrations" }
+flowy-lan = { path = "../flowy-lan" }
 flowy-lrclib = { path = "../flowy-lrclib" }
 flowy-mcp = { path = "../flowy-mcp" }
 flowy-plugin-api = { path = "../flowy-plugin-api" }
@@ -41,6 +42,8 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tempfile.workspace = true
+uuid.workspace = true
+qrcode = { version = "0.15.0", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { workspace = true, features = ["backend-winit", "renderer-skia-opengl", "renderer-skia-software", "unstable-winit-030"] }
@@ -64,6 +67,7 @@ slint-build.workspace = true
 [dev-dependencies]
 slint = { workspace = true, features = ["renderer-software", "software-renderer-systemfonts"] }
 i-slint-backend-testing = "=1.19.1"
+async-trait.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]

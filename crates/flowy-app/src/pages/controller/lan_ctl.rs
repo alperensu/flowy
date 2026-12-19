@@ -1,0 +1,253 @@
+//! Kitaplık → Cihazlarımdan: bağlı bilgisayarların aynadaki şarkı ve listeleri (salt okunur),
+//! çalınabilir (`provider = "lan"`), şarkı başına "Çevrimdışı indir" ve ilerleme.
+//! Ağ ve veritabanı okuması arayüz iş parçacığında yapılmaz.
+
+use std::collections::HashMap;
+
+use flowy_plugin_api::Track;
+use flowy_store::{LanHostRecord, split_lan_track_id};
+use slint::{ComponentHandle, Model};
+
+use super::{PagesCtl, post_pages, vec_model};
+use crate::i18n::{t, tf, tn};
+use crate::pages::detail::DetailVm;
+use crate::pages::downloads::{DL_DONE, DL_NONE};
+use crate::pages::library::{lan_host_card, lan_likes_card, lan_list_card};
+use crate::pages::{LanView, Page, PlaylistRoute};
+use crate::{DetailState, LibraryState};
+
+type LanCardData = (LanHostRecord, u64, Vec<flowy_store::MirrorPlaylist>, usize);
+
+/// Kitaplık süzgeci: "Cihazlarımdan".
+pub(super) const LAN_FILTER: i32 = 6;
+/// Bir sayfada en çok bu kadar şarkı okunur.
+const PAGE_ROWS: usize = 500;
+const MAX_ROWS: usize = 50_000;
+
+impl PagesCtl {
+    /// Kitaplık → Cihazlarımdan: bağlı bilgisayar kartları (bilgisayar, listeleri, beğenileri).
+    pub(super) fn load_lan_cards(&mut self) {
+        let seq = self.route_gen;
+        if let Some(ui) = self.ui() {
+            let l = ui.global::<LibraryState>();
+            if l.get_items().row_count() == 0 {
+                l.set_status(0);
+            }
+        }
+        let Some(service) = crate::pages::devices::service() else {
+            // Hizmet henüz kurulmadı (açılış): boş durum.
+            self.show_lan_cards(seq, Vec::new());
+            return;
+        };
+        std::thread::spawn(move || {
+            let st = service.receiver().store().clone();
+            // Kartlar (görüntü içerir) arayüz iş parçacığında kurulur; burada yalnız veri.
+            let data: Vec<LanCardData> = st
+                .lan_hosts()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|h| {
+                    let count = st.lan_mirror_track_count(&h.host_id).unwrap_or(0);
+                    let lists = st.lan_mirror_playlists(&h.host_id).unwrap_or_default();
+                    let likes = st.lan_mirror_likes(&h.host_id).map_or(0, |v| v.len());
+                    (h, count, lists, likes)
+                })
+                .collect();
+            post_pages(move |p| {
+                let mut cards = Vec::new();
+                for (h, count, lists, likes) in &data {
+                    cards.push(lan_host_card(h, *count));
+                    for l in lists {
+                        cards.push(lan_list_card(h, l));
+                    }
+                    if *likes > 0 {
+                        cards.push(lan_likes_card(h, *likes));
+                    }
+                }
+                p.show_lan_cards(seq, cards)
+            });
+        });
+    }
+
+    fn show_lan_cards(&mut self, seq: u64, cards: Vec<crate::CardItem>) {
+        if seq != self.route_gen || self.route.0 != Page::Library {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let l = ui.global::<LibraryState>();
+        if l.get_filter() != LAN_FILTER {
+            return;
+        }
+        l.set_status(if cards.is_empty() { 3 } else { 1 });
+        l.set_items(vec_model(cards));
+    }
+
+    /// Bağlı bir bilgisayarın şarkıları, listesi ya da beğenileri.
+    pub(super) fn load_lan_page(&mut self, seq: u64, host: String, view: LanView) {
+        let Some(service) = crate::pages::devices::service() else {
+            self.detail_failed(seq, "Cihaz paylaşımı henüz hazır değil.");
+            return;
+        };
+        crate::pages::devices::refresh_host_if_old(&host);
+        std::thread::spawn(move || {
+            let rx = service.receiver();
+            let Ok(Some(rec)) = rx.store().lan_host(&host) else {
+                post_pages(move |p| p.detail_failed(seq, "Bu bilgisayarla bağlantı artık yok."));
+                return;
+            };
+            let read = || -> anyhow::Result<(String, Vec<Track>)> {
+                Ok(match &view {
+                    LanView::All => {
+                        let mut all = Vec::new();
+                        let mut after: Option<String> = None;
+                        loop {
+                            let page = rx.tracks(&host, after.as_deref(), PAGE_ROWS)?;
+                            let n = page.len();
+                            after = page
+                                .last()
+                                .and_then(|t| split_lan_track_id(&t.id))
+                                .map(|(_, t)| t.to_string());
+                            all.extend(page);
+                            if n < PAGE_ROWS || all.len() >= MAX_ROWS || after.is_none() {
+                                break;
+                            }
+                        }
+                        (t("Tüm şarkılar").to_string(), all)
+                    }
+                    LanView::Likes => (t("Beğeniler").to_string(), rx.liked_tracks(&host)?),
+                    LanView::Playlist(id) => {
+                        let name = rx
+                            .playlists(&host)?
+                            .into_iter()
+                            .find(|p| &p.playlist_id == id)
+                            .map(|p| p.name)
+                            .unwrap_or_default();
+                        (name, rx.playlist_tracks(&host, id)?)
+                    }
+                })
+            };
+            let res = read();
+            // Çevrimdışı kopyalar: tamamlananlar "indirildi" görünür.
+            let done: HashMap<String, (i32, f32)> = rx
+                .offline_rows(Some(&host))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| r.state == flowy_store::OFFLINE_COMPLETE)
+                .map(|r| {
+                    (
+                        // `provider:id` (çekirdeğin `track_key` biçimi).
+                        format!(
+                            "{}:{}",
+                            flowy_store::LAN_PROVIDER,
+                            flowy_store::lan_track_id(&r.host_id, &r.track_id)
+                        ),
+                        (DL_DONE, 1.0),
+                    )
+                })
+                .collect();
+            post_pages(move |p| match res {
+                Ok((name, tracks)) => p.show_lan_page(seq, rec, view, name, tracks, done),
+                Err(e) => p.detail_failed(seq, &format!("{e:#}")),
+            });
+        });
+    }
+
+    fn show_lan_page(
+        &mut self,
+        seq: u64,
+        rec: LanHostRecord,
+        view: LanView,
+        name: String,
+        tracks: Vec<Track>,
+        done: HashMap<String, (i32, f32)>,
+    ) {
+        if seq != self.route_gen {
+            return;
+        }
+        // Tamamlanmış kopyaları işaretle; iniyorlar ellerinde kalır.
+        for (k, v) in done {
+            self.lan_dl.entry(k).or_insert(v);
+        }
+        let Some(ui) = self.ui() else { return };
+        let total = tracks.len();
+        let status = if rec.stale {
+            t("Son yenileme tamamlanamadı; son bilinen liste gösteriliyor")
+        } else if rec.refreshed_at.is_none() {
+            t("Henüz eşitlenmedi")
+        } else {
+            ""
+        };
+        let mut meta = vec![tn("{n} şarkı", total)];
+        if let Some(at) = rec.refreshed_at {
+            meta.push(tf(
+                "Son eşitleme: {when}",
+                &[(
+                    "when",
+                    &flowy_store::format_local(
+                        at.saturating_mul(1000),
+                        flowy_store::local_utc_offset_min(),
+                    ),
+                )],
+            ));
+        }
+        // Eski liste uyarısı kısaltılmasın diye başlığın altındaki satırda gösterilir.
+        let title = match view {
+            LanView::All => rec.label.clone(),
+            _ => name,
+        };
+        let vm = DetailVm {
+            eyebrow: t("Cihazlarımdan").to_string(),
+            subtitle: match (&view, status.is_empty()) {
+                (LanView::All, true) => String::new(),
+                (LanView::All, false) => status.to_string(),
+                (_, true) => rec.label.clone(),
+                (_, false) => format!("{} · {status}", rec.label),
+            },
+            title,
+            meta: meta.join(" · "),
+            tracks,
+            ..DetailVm::default()
+        };
+        let id = self.route.1.clone();
+        ui.global::<DetailState>().set_kind("lanhost".into());
+        self.show_detail(Page::Playlist, &id, vm);
+    }
+
+    /// Bir bağlı bilgisayar yenilendi / kaldırıldı / eşleşti: açık sayfalar tazelenir.
+    pub fn lan_changed(&mut self) {
+        if self.route.0 == Page::Library
+            && self
+                .ui()
+                .is_some_and(|ui| ui.global::<LibraryState>().get_filter() == LAN_FILTER)
+        {
+            self.load_lan_cards();
+        }
+        if self.route.0 == Page::Playlist
+            && let Some(PlaylistRoute::Lan { host, view }) = PlaylistRoute::parse(&self.route.1)
+        {
+            let seq = self.route_gen;
+            self.load_lan_page(seq, host, view);
+        }
+    }
+
+    /// Bir `lan` şarkısının çevrimdışı durumu (indiriliyor, indirildi, hata) ve ilerlemesi.
+    pub fn lan_dl_set(&mut self, key: &str, code: i32, progress: f32) {
+        if code == DL_NONE {
+            self.lan_dl.remove(key);
+        } else {
+            self.lan_dl.insert(key.to_string(), (code, progress));
+        }
+        let set: std::collections::HashSet<String> = [key.to_string()].into();
+        self.apply_dl_models(Some(&set));
+    }
+
+    /// Menü için şarkının indirme kodu: `lan` şarkıları çevrimdışı kopyadan, diğerleri indirme
+    /// izleyicisinden.
+    pub(super) fn menu_dl_code(&self, track: &Track) -> i32 {
+        let key = flowy_core::track_key(track);
+        if track.provider == flowy_store::LAN_PROVIDER {
+            return self.lan_dl.get(&key).map_or(DL_NONE, |v| v.0);
+        }
+        crate::pages::downloads::row_code(self.dl.tracker.state(&key))
+    }
+}

@@ -189,6 +189,10 @@ msgstr "Acrylic"
 msgid "Ad"
 msgstr "Nom"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Adres: {}"
+msgstr "Adresse : {}"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/src/prefs.rs
 msgid "Ajan yapılandırması"
 msgstr "Configuration de l'agent"
@@ -293,7 +297,7 @@ msgstr "Alphabétique"
 msgid "Alt klasör oluştur"
 msgstr "Créer un sous-dossier"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ana sayfa"
 msgstr "Accueil"
 
@@ -357,7 +361,7 @@ msgstr "Style d'animation"
 msgid "Animasyonlar"
 msgstr "Animations"
 
-#: crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ara"
 msgstr "Rechercher"
 
@@ -449,7 +453,7 @@ msgstr "Rechercher un paramètre"
 msgid "Ayar silinsin mi?"
 msgstr "Supprimer ce préréglage ?"
 
-#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Ayarlar"
 msgstr "Paramètres"
 
@@ -492,6 +496,10 @@ msgstr "Beaucoup écoutés il y a des mois, puis oubliés"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Aynı albümün art arda şarkıları arasında geçiş yapılmaz (boşluksuz çalar). Çıkan şarkı zaten sönüyorsa geçiş sönmenin başladığı yerden başlar. Yalnızca geçiş süresi açıkken çalışır."
 msgstr "Les titres consécutifs d’un même album s’enchaînent sans fondu (sans coupure). Si le titre sortant s’estompe déjà, la transition commence là où l’estompage débute. Ne fonctionne que si une durée de fondu est définie."
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Aynı ağdaki başka bir bilgisayarın müziğini burada çalabilirsin. Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” ile eşleş."
+msgstr "Vous pouvez écouter ici la musique d’un autre ordinateur sur le même réseau. Associez-le dans Paramètres → Appareils → « Se connecter à un autre ordinateur »."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Aynı şarkı ya da aynı ad, sanatçı ve süreye sahip şarkılar tek sayılır."
@@ -540,6 +548,10 @@ msgstr "Activé, {db} appliqués"
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Açıkken Discord etkinliği, ListenBrainz ve Last.fm’e hiçbir şey gönderilmez. Uygulama kapanınca kapanır."
 msgstr "Suspend le partage avec Discord, ListenBrainz et Last.fm jusqu’à la fermeture de Flowy."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır."
+msgstr "Si le partage est activé, les appareils du même réseau que vous autorisez peuvent écouter la musique que vous sélectionnez. Le partage est désactivé par défaut."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Açıkken bu bilgisayarda en çok dinlediğin sanatçıların sayfaları YouTube Music'ten istenir ve ana sayfa rafları onlardan kurulur. Kapalıyken yalnız ilk açılışta seçtiğin türler ve sanatçılar ile bağlı hesabının beğenileri kullanılır. Dinleme geçmişini temizlemek, öncesindeki dinlemeleri ana sayfadan da çıkarır."
@@ -617,7 +629,7 @@ msgstr "Scintillement des fêtes"
 msgid "Bazı genel kısayollar başka bir uygulama tarafından kullanıldığı için kaydedilemedi: {keys}"
 msgstr "Certains raccourcis globaux sont utilisés par une autre application et n’ont pas pu être enregistrés : {keys}"
 
-#: crates/flowy-app/ui/pages/settings_connections.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Bağlan"
 msgstr "Connecter"
 
@@ -630,6 +642,20 @@ msgid "Bağlandı ({n} dinleme sırada)"
 msgid_plural "Bağlandı ({n} dinleme sırada)"
 msgstr[0] "Connecté ({n} écoute en file d'attente)"
 msgstr[1] "Connecté ({n} écoutes en file d'attente)"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bağlandı ama müzikler yüklenemedi."
+msgstr "Connexion établie, mais impossible de charger la musique."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bağlandı. {n} şarkı eşitlendi."
+msgid_plural "Bağlandı. {n} şarkı eşitlendi."
+msgstr[0] "Connexion établie. {n} titre synchronisé."
+msgstr[1] "Connexion établie. {n} titres synchronisés."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bağlandı: {name}. Müzikler yükleniyor…"
+msgstr "Connexion à {name} établie. Chargement de la musique…"
 
 #: crates/flowy-app/src/connections.rs
 msgid "Bağlandı; şarkı çalınca Discord'da görünecek"
@@ -663,6 +689,10 @@ msgstr "Connexions"
 msgid "Bağlantını kontrol edip yeniden dene."
 msgstr "Vérifiez votre connexion et réessayez."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bağlantıyı kaldır"
+msgstr "Supprimer la connexion"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Bağlantıyı kes"
 msgstr "Déconnecter"
@@ -679,6 +709,18 @@ msgstr "Où trouver le lien ?"
 msgid "Bağlanılamadı"
 msgstr "Impossible de se connecter"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bağlanılamadı."
+msgstr "Connexion impossible."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bağlanılıyor… Diğer bilgisayarda “İzin ver”e basılması bekleniyor (en fazla 1 dakika)."
+msgstr "Connexion en cours… En attente d’une confirmation via « Autoriser » sur l’autre ordinateur (1 minute maximum)."
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Bağlı bilgisayarlar"
+msgstr "Ordinateurs connectés"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Bağlı hesap: "
 msgstr "Compte connecté : "
@@ -690,6 +732,10 @@ msgstr "Retour au début"
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Başarısız şarkıları tekrar dene"
 msgstr "Réessayer les titres échoués"
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Başka bir bilgisayara bağlan"
+msgstr "Se connecter à un autre ordinateur"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Başka bir sözcük dene: örneğin “saydam”, “önbellek” ya da “geçiş”."
@@ -751,7 +797,7 @@ msgstr "Similaires"
 msgid "Benzer sanatçılar"
 msgstr "Artistes similaires"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğen"
 msgstr "J’aime"
 
@@ -839,7 +885,15 @@ msgid_plural "Beğenilenleri aktar, {n} şarkı"
 msgstr[0] "Importer les titres aimés : {n} titre"
 msgstr[1] "Importer les titres aimés : {n} titres"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/library.rs
+msgid "Beğeniler"
+msgstr "J’aime"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Beğenileri paylaş"
+msgstr "Partager les titres aimés"
+
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/pages/mod.rs
 msgid "Beğeniyi kaldır"
 msgstr "Retirer la mention J’aime"
 
@@ -995,9 +1049,25 @@ msgstr "Découvertes du mois"
 msgid "Bu bağlantıyı tanıyamadım. Spotify çalma listesi ya da albümü, veya YouTube çalma listesi bağlantısı yapıştır."
 msgstr "Lien non reconnu. Collez un lien de playlist ou d’album Spotify, ou un lien de playlist YouTube."
 
+#: crates/flowy-app/ui/pages/playlist.slint
+msgid "Bu bilgisayar şu an paylaşılan şarkı göstermiyor"
+msgstr "Cet ordinateur n’affiche aucun titre partagé pour le moment"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu bilgisayarda tutulan bütün dinleme kayıtlarını siler."
 msgstr "Supprime tous les enregistrements d’écoute stockés sur cet ordinateur."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir."
+msgstr "Supprimer la connexion à cet ordinateur ? La liste synchronisée et les copies que vous avez téléchargées depuis cet ordinateur pour l’écoute hors ligne seront supprimées."
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Bu bilgisayarı paylaş"
+msgstr "Partager cet ordinateur"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Bu bilgisayarın erişimi kaldırılmış."
+msgstr "L’accès de cet ordinateur a été retiré."
 
 #: crates/flowy-app/ui/pages/chords_panel.slint
 msgid "Bu bölümde akor yok"
@@ -1006,6 +1076,10 @@ msgstr "Aucun accord dans cette section"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Bu cihazda kullanılamıyor."
 msgstr "Non disponible sur cet appareil."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır."
+msgstr "Retirer l’accès à cet appareil ? Les lectures en cours s’arrêteront immédiatement et il faudra associer à nouveau l’appareil. Les copies téléchargées pour l’écoute hors ligne resteront sur cet appareil."
 
 #: crates/flowy-app/src/update.rs
 msgid "Bu derlemede otomatik güncelleme yapılandırılmadı."
@@ -1259,6 +1333,30 @@ msgstr "Synchronisation en direct · file partagée activée, vous pouvez suggé
 msgid "Caz"
 msgstr "Jazz"
 
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Cihaz ekle"
+msgstr "Ajouter un appareil"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Cihaz eklemek için önce paylaşımı aç."
+msgstr "Activez le partage avant d’ajouter un appareil."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Cihaz eşleşmek istiyor"
+msgstr "Un appareil demande à s’associer"
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Cihazlar"
+msgstr "Appareils"
+
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/pages/controller/lan_ctl.rs
+msgid "Cihazlarımdan"
+msgstr "Depuis mes appareils"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Cihazın erişimi kaldırıldı."
+msgstr "L’accès de l’appareil a été retiré."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Claude Desktop, Cursor gibi uygulamaların MCP ayar dosyasına ekle. Anahtar bu metinde yoktur; ajan bağlantıyı kendisi kurar."
 msgstr "Ajoute-le au fichier de réglages MCP d'applications comme Claude Desktop ou Cursor. La clé ne figure pas dans ce texte ; l'agent se connecte de lui-même."
@@ -1467,6 +1565,38 @@ msgstr "Votre titre en cours s’affiche sur Discord"
 msgid "Disk dolu: çalınan şarkılar önbelleğe alınamıyor"
 msgstr "Disque plein : impossible de mettre les titres en cache"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayar bağlantıyı kabul etmedi."
+msgstr "L’autre ordinateur a refusé la connexion."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayar şu an meşgul. Biraz sonra yeniden dene."
+msgstr "L’autre ordinateur est occupé. Réessayez dans un instant."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayara ulaşılamadı. İkisinin de aynı ağda olduğundan ve paylaşımın açık olduğundan emin ol."
+msgstr "Impossible de joindre l’autre ordinateur. Vérifiez que les deux ordinateurs sont sur le même réseau et que le partage est activé."
+
+#: crates/flowy-app/ui/pages/playlist.slint
+msgid "Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” bölümünden klasör ya da liste işaretlenmemiş olabilir. Ayarlar → Cihazlar → Bağlı bilgisayarlar’dan yenile."
+msgstr "Il se peut qu’aucun dossier ni playlist ne soit sélectionné sur l’autre ordinateur dans Paramètres → Appareils → « Que partager ? ». Actualisez la liste dans Paramètres → Appareils → Ordinateurs connectés."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir."
+msgstr "Ouvrez Flowy sur l’autre ordinateur, puis collez le texte ci-dessous dans Paramètres → Appareils → « Se connecter à un autre ordinateur ». Les deux ordinateurs doivent être sur le même réseau Wi-Fi."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür."
+msgstr "Cliquez sur « Ajouter un appareil » sur l’autre ordinateur, puis collez ici le texte d’association. Dès que la personne sur l’autre ordinateur donne son accord, la musique apparaît dans Bibliothèque → Depuis mes appareils."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayardaki kişi izin vermedi."
+msgstr "La personne sur l’autre ordinateur n’a pas donné son accord."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Diğer bilgisayarın kimliği doğrulanamadı. Eşleşme metnini yeniden al."
+msgstr "Impossible de vérifier l’identité de l’autre ordinateur. Récupérez à nouveau le texte d’association."
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Diğer sekmelere göz at."
 msgstr "Consultez les autres onglets."
@@ -1531,7 +1661,7 @@ msgstr "Ouvrir la page de vérification dans le navigateur"
 msgid "Doğrulanıyor…"
 msgstr "Vérification…"
 
-#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/components/buttons.slint crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/dl_ctl.rs crates/flowy-app/src/system/shell.rs
 msgid "Duraklat"
 msgstr "Mettre en pause"
 
@@ -1582,6 +1712,10 @@ msgstr "Impossible d’annuler l’ajout"
 #: crates/flowy-app/ui/components/overlays.slint
 msgid "Eklemek istediklerin (isteğe bağlı)"
 msgstr "Commentaire supplémentaire (facultatif)"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz."
+msgstr "Ouvrez Flowy sur l’appareil à ajouter, puis scannez le code QR ou collez le texte. Le partage ne commence qu’après votre autorisation."
 
 #: crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Eklenecek şarkı yok"
@@ -1723,9 +1857,21 @@ msgstr "Instrument"
 msgid "Enstrüman bölümü"
 msgstr "Panneau d’instrument"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Erişim kaldırıldı. Yeniden bağlanmak için diğer bilgisayardan yeni bir eşleşme metni al."
+msgstr "Accès retiré. Pour vous reconnecter, récupérez un nouveau texte d’association sur l’autre ordinateur."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Erişimi kaldır"
+msgstr "Retirer l’accès"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Eski aşklar"
 msgstr "Vieux amours"
+
+#: crates/flowy-app/src/pages/library.rs
+msgid "Eski liste (ulaşılamıyor olabilir)"
+msgstr "Ancienne liste (peut être inaccessible)"
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Etiket"
@@ -1743,7 +1889,7 @@ msgstr "Renommer l’étiquette"
 msgid "Etiketler"
 msgstr "Étiquettes"
 
-#: crates/flowy-app/ui/pages/local_files.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/local_files.slint
 msgid "Evet, kaldır"
 msgstr "Oui, retirer"
 
@@ -1759,6 +1905,30 @@ msgstr "Enregistrer la courbe"
 msgid "Eşleşen şarkı yok"
 msgstr "Aucun titre correspondant"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Eşleşme karekodu"
+msgstr "Code QR d’association"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme kodu yanlış. Diğer bilgisayarda yeni bir kod oluşturup metni yeniden yapıştır."
+msgstr "Le code d’association est incorrect. Créez un nouveau code sur l’autre ordinateur et collez à nouveau le texte."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Eşleşme metni"
+msgstr "Texte d’association"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme metni okunamadı ya da geçersiz."
+msgstr "Le texte d’association est illisible ou non valide."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme penceresi açılamadı."
+msgstr "Impossible d’ouvrir la fenêtre d’association."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Eşleşme penceresi kapalı ya da süresi doldu. Diğer bilgisayarda “Cihaz ekle”ye basıp yeni metni yapıştır."
+msgstr "La fenêtre d’association est fermée ou a expiré. Cliquez sur « Ajouter un appareil » sur l’autre ordinateur et collez le nouveau texte."
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Eşleşmeyen şarkı yok."
 msgstr "Aucun titre sans correspondance."
@@ -1766,6 +1936,10 @@ msgstr "Aucun titre sans correspondance."
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Eşleşmeyenler ("
 msgstr "Non trouvés ("
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Eşleşmiş cihazlar"
+msgstr "Appareils associés"
 
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Eşleşti ("
@@ -2135,6 +2309,10 @@ msgstr "Animations complètes, fond Acrylic, pochette en arrière-plan, grand ca
 msgid "Gözden geçir"
 msgstr "Vérifier"
 
+#: crates/flowy-app/src/pages/devices.rs crates/flowy-app/src/pages/library.rs
+msgid "Güncel"
+msgstr "À jour"
+
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "Güncel seri"
 msgstr "Série actuelle"
@@ -2231,6 +2409,10 @@ msgstr "Auditeur du week-end"
 msgid "Hakkında"
 msgstr "À propos"
 
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Hangi ağda paylaşılsın?"
+msgstr "Sur quel réseau partager ?"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Hareket"
 msgstr "Animations"
@@ -2271,6 +2453,18 @@ msgstr "Préparation…"
 msgid "Henüz albüm yok"
 msgstr "Aucun album pour l’instant"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Henüz bağlanmadı"
+msgstr "Pas encore connecté"
+
+#: crates/flowy-app/ui/pages/library.slint
+msgid "Henüz bağlı bilgisayar yok"
+msgstr "Aucun ordinateur connecté"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Henüz bağlı bilgisayar yok."
+msgstr "Aucun ordinateur connecté."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Henüz beğendiğin şarkı yok"
 msgstr "Aucun titre aimé pour l’instant"
@@ -2286,6 +2480,14 @@ msgstr "Pas encore d’étiquettes"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Henüz etiket yok. Bir şarkıya sağ tıklayıp “Etiketler” ile ekleyebilirsin."
 msgstr "Pas encore d’étiquettes. Fais un clic droit sur un titre et choisis « Étiquettes » pour en ajouter une."
+
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/devices.rs crates/flowy-app/src/pages/library.rs
+msgid "Henüz eşitlenmedi"
+msgstr "Pas encore synchronisé"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Henüz eşleşmiş cihaz yok."
+msgstr "Aucun appareil associé."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Henüz gizlediğin sanatçı yok. Ana sayfada bir kartın menüsünden \"İlgilenmiyorum\" seçebilirsin."
@@ -2303,6 +2505,10 @@ msgstr "Aucun téléchargement pour l’instant"
 msgid "Henüz klasör eklenmedi."
 msgstr "Aucun dossier ajouté pour le moment."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Henüz liste yok."
+msgstr "Aucune playlist pour le moment."
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Henüz sanatçı yok"
 msgstr "Aucun artiste pour l’instant"
@@ -2310,6 +2516,14 @@ msgstr "Aucun artiste pour l’instant"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Henüz taranmadı"
 msgstr "Pas encore analysé"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Henüz yenilenmedi."
+msgstr "Pas encore actualisé."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Henüz yerel müzik klasörü eklenmedi (Ayarlar → Kitaplık → Yerel dosyalar)."
+msgstr "Aucun dossier de musique locale ajouté (Paramètres → Bibliothèque → Fichiers locaux)."
 
 #: crates/flowy-app/ui/shell/sidebar.slint
 msgid "Henüz çalma listen yok"
@@ -2435,6 +2649,10 @@ msgstr "Gelée (par défaut)"
 msgid "Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir."
 msgstr "Gelée, sobre ou désactivé. Les réglages Windows et de performance peuvent limiter le mouvement."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Kalan süre: {}"
+msgstr "Temps restant : {}"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kalan: "
 msgstr "Restant : "
@@ -2527,7 +2745,7 @@ msgstr "Si désactivé, les nouvelles écoutes ne sont pas comptabilisées. Les 
 msgid "Kapalıyken şarkı duraklayınca etkinlik Discord'dan kalkar."
 msgstr "Masque l’activité Discord lorsque la lecture est en pause."
 
-#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/app.slint crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/shell/titlebar.slint crates/flowy-app/src/pages/controller.rs
 msgid "Kapat"
 msgstr "Fermer"
 
@@ -2587,7 +2805,7 @@ msgstr "Carte, mise en évidence de la cible et zone de dépôt qui s'ouvre."
 msgid "Kartlar"
 msgstr "Cartes"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/phone.slint crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Karıştır"
 msgstr "Lecture aléatoire"
 
@@ -2711,6 +2929,10 @@ msgstr "Aucune correspondance exacte."
 msgid "Keskin"
 msgstr "Carrés"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Kimlik doğrulanamadı. Bağlantıyı kaldırıp yeniden eşleş."
+msgstr "Impossible de vérifier l’identité. Supprimez la connexion et associez à nouveau l’appareil."
+
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Kimliği kopyala"
 msgstr "Copier l’identifiant"
@@ -2831,7 +3053,7 @@ msgstr "Aucun lien de titre Spotify trouvé dans le texte copié. Ouvrez la play
 msgid "Kopyalanan metinde şarkı bağlantısı yoktu (yalnız podcast bölümleri). Spotify’da şarkı listesini açıp Ctrl+A, Ctrl+C yap ve düğmeye yeniden bas."
 msgstr "Le texte copié ne contenait aucun lien de titre (uniquement des épisodes de podcast). Ouvrez la playlist dans Spotify, faites Ctrl+A puis Ctrl+C et cliquez à nouveau sur le bouton."
 
-#: crates/flowy-app/ui/pages/settings.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Kopyalandı"
 msgstr "Copié"
 
@@ -2875,7 +3097,7 @@ msgstr "L'empreinte SHA-256 de l'installateur ne correspond pas ; le fichier té
 msgid "Kurulum dosyasının imzası bulunamadı; güncelleme reddedildi"
 msgstr "La signature de l'installateur est introuvable ; la mise à jour a été refusée"
 
-#: crates/flowy-app/ui/shell/queue_drawer.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/queue_drawer.slint
 msgid "Kuyruk"
 msgstr "File d’attente"
 
@@ -2911,7 +3133,7 @@ msgstr "Vider la file d’attente"
 msgid "Kâşif"
 msgstr "Explorateur"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/sidebar.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/sidebar.slint
 msgid "Kütüphane"
 msgstr "Bibliothèque"
 
@@ -3119,7 +3341,7 @@ msgstr "Les barres à côté du titre en cours dans les listes : immobiles, selo
 msgid "Listeden çıkar"
 msgstr "Retirer de la playlist"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/quick_search.slint crates/flowy-app/ui/pages/search.slint
 msgid "Listeler"
 msgstr "Playlists"
 
@@ -3225,6 +3447,14 @@ msgstr "L'ouverture et la fermeture des menus et boîtes de dialogue."
 msgid "Metal"
 msgstr "Metal"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Metin panoya kopyalanamadı."
+msgstr "Impossible de copier le texte dans le presse-papiers."
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Metni kopyala"
+msgstr "Copier le texte"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Mica"
 msgstr "Mica"
@@ -3265,6 +3495,10 @@ msgstr "Passage non musical ignoré"
 msgid "Müzik dışı bölümleri atla (SponsorBlock)"
 msgstr "Ignorer les passages non musicaux (SponsorBlock)"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Müzik klasörleri"
+msgstr "Dossiers de musique"
+
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Müzik klasörünü seç"
 msgstr "Choisissez votre dossier de musique"
@@ -3281,6 +3515,14 @@ msgstr "Le service musical n’est pas encore prêt"
 msgid "Müzik servisine bağlanılamadı"
 msgstr "Impossible de se connecter au service musical"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Müzikleri Kitaplık → Cihazlarımdan bölümünde bulursun. Bilgisayar kapalıysa son bilinen liste görünür; çevrimdışı indirdiklerin yine çalar."
+msgstr "Retrouvez la musique dans Bibliothèque → Depuis mes appareils. Si l’ordinateur est éteint, la dernière liste connue s’affiche. Vous pouvez toujours écouter les titres téléchargés pour l’écoute hors ligne."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Müziğini aynı ağdaki kendi cihazlarınla paylaş ya da onlara bağlan."
+msgstr "Partagez votre musique avec vos appareils sur le même réseau ou connectez-vous à ces appareils."
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Nasıl?"
 msgstr "Comment ?"
@@ -3296,6 +3538,10 @@ msgstr "Que faire ?"
 #: crates/flowy-app/ui/pages/home.slint
 msgid "Neler dinlemeyi seversin?"
 msgstr "Qu’aimez-vous écouter ?"
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/prefs.rs
+msgid "Neler paylaşılsın?"
+msgstr "Que partager ?"
 
 #: crates/flowy-app/src/pages/controller/personal_ctl.rs
 msgid "Not"
@@ -3553,9 +3799,17 @@ msgstr "Aucun titre à partager."
 msgid "Paylaşılan şarkılar"
 msgstr "Titres partagés"
 
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşılıyor: {addr}"
+msgstr "Partage actif sur {addr}"
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "Paylaşım açıkken yalnızca çalan şarkı ve oynatma konumu paylaşılır."
 msgstr "Lorsque le partage est activé, seuls le titre en cours et la position de lecture sont partagés."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım başlatılamadı. Seçili ağ adresi kullanılamıyor olabilir; başka bir ağ seçip yeniden dene."
+msgstr "Impossible de démarrer le partage. L’adresse réseau choisie est peut-être indisponible. Choisissez un autre réseau et réessayez."
 
 #: crates/flowy-app/src/pages/share_file.rs
 msgid "Paylaşım dosyası kaydedildi ({n} şarkı)"
@@ -3572,6 +3826,14 @@ msgstr "Impossible d’enregistrer le fichier de partage."
 #: crates/flowy-app/src/pages/import.rs
 msgid "Paylaşım dosyasını seç"
 msgstr "Choisir un fichier de partage"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım kapalı: kayıtlı ağ adresi ({addr}) bu bilgisayarda artık yok. Yeniden açmak için bir ağ seç."
+msgstr "Partage désactivé : l’adresse réseau enregistrée ({addr}) n’est plus disponible sur cet ordinateur. Choisissez un réseau pour réactiver le partage."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Paylaşım {addr} adresinde başlatılamadı. Yeniden açmayı dene."
+msgstr "Impossible de démarrer le partage sur {addr}. Réessayez de l’activer."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Pazartesiden beri dinlediklerin"
@@ -3696,6 +3958,10 @@ msgstr "Le rapport inclut la version de l’application et de Windows, le messag
 #: crates/flowy-app/src/pages/controller/crash_ctl.rs
 msgid "Raporu göster"
 msgstr "Afficher le rapport"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Reddet"
+msgstr "Refuser"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Renk "
@@ -3867,7 +4133,7 @@ msgstr "Palier de volume"
 msgid "Ses ayarı kaydedilemedi"
 msgstr "Impossible d’enregistrer le réglage audio"
 
-#: crates/flowy-app/src/main.rs
+#: crates/flowy-app/src/android_entry.rs crates/flowy-app/src/main.rs
 msgid "Ses aygıtı açılamadı"
 msgstr "Impossible d’ouvrir le périphérique audio"
 
@@ -4079,6 +4345,14 @@ msgstr "Recherches récentes"
 msgid "Son eklenen"
 msgstr "Ajoutés récemment"
 
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/devices.rs
+msgid "Son eşitleme: {when}"
+msgstr "Dernière synchronisation : {when}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Son görülme: {when}"
+msgstr "Dernière présence : {when}"
+
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Son iki haftada defalarca açtıkların"
 msgstr "Réécoutés encore et encore ces deux dernières semaines"
@@ -4090,6 +4364,14 @@ msgstr "Écoutés pour la première fois ces deux dernières semaines"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Son tarama: {when}"
 msgstr "Dernière analyse : {when}"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Son yenileme tamamlanamadı. Son bilinen liste gösteriliyor."
+msgstr "La dernière actualisation n’a pas abouti. Affichage de la dernière liste connue."
+
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs
+msgid "Son yenileme tamamlanamadı; son bilinen liste gösteriliyor"
+msgstr "Actualisation incomplète. Affichage de la dernière liste connue"
 
 #: crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
@@ -4107,7 +4389,7 @@ msgstr "Lire plus tard"
 msgid "Sonra çalacaklar"
 msgstr "À suivre"
 
-#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Sonraki"
 msgstr "Suivant"
 
@@ -4235,7 +4517,7 @@ msgstr "Mise en évidence des paroles"
 msgid "Söz zamanlaması kaydedilemedi"
 msgstr "Impossible d’enregistrer la synchronisation des paroles"
 
-#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
+#: crates/flowy-app/ui/pages/lyrics_panel.slint crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/prefs.rs
 msgid "Sözler"
 msgstr "Paroles"
 
@@ -4286,6 +4568,10 @@ msgstr "Reprendre"
 #: crates/flowy-app/ui/pages/album.slint
 msgid "Süre"
 msgstr "Durée"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Süre doldu. Yeni bir kod oluştur."
+msgstr "Temps écoulé. Créez un nouveau code."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Süre dolmadan önce ses bu kadar sürede yavaşça kısılır, sonra çalma duraklar."
@@ -4503,7 +4789,7 @@ msgstr "Avant le nettoyage des doublons"
 msgid "Tekrarcı"
 msgstr "Adepte de la répétition"
 
-#: crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Tekrarla"
 msgstr "Répéter"
 
@@ -4559,6 +4845,10 @@ msgstr "Efface définitivement tous les enregistrements d’écoute, tops et tem
 msgid "Tüm zamanlar"
 msgstr "Depuis toujours"
 
+#: crates/flowy-app/src/pages/controller/lan_ctl.rs
+msgid "Tüm şarkılar"
+msgstr "Tous les titres"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Tümü"
 msgstr "Tout"
@@ -4586,6 +4876,10 @@ msgstr "Rap turc"
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Ukulele"
 msgstr "Ukulélé"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Ulaşılamıyor (kapalı ya da ağda değil). Son bilinen liste gösteriliyor."
+msgstr "Ordinateur inaccessible (éteint ou hors du réseau). Affichage de la dernière liste connue."
 
 #: crates/flowy-app/src/pages/mod.rs
 msgid "Unutulan beğeniler"
@@ -4643,7 +4937,7 @@ msgstr "Revenir à l’original"
 msgid "Varsayılana döndür"
 msgstr "Rétablir par défaut"
 
-#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
+#: crates/flowy-app/ui/components/overlays.slint crates/flowy-app/ui/pages/devices.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/local_files.slint crates/flowy-app/ui/pages/settings_connections.slint crates/flowy-app/ui/state.slint crates/flowy-app/src/pages/controller.rs
 msgid "Vazgeç"
 msgstr "Annuler"
 
@@ -4667,7 +4961,7 @@ msgstr "Ouvrir le dossier de données"
 msgid "Veri tasarrufu"
 msgstr "Économie de données"
 
-#: crates/flowy-app/src/main.rs
+#: crates/flowy-app/src/android_entry.rs crates/flowy-app/src/main.rs
 msgid "Veritabanı açılamadı: ayarlar kaydedilmeyecek, önbellek ve indirmeler kapalı"
 msgstr "Impossible d’ouvrir la base de données : les paramètres ne seront pas enregistrés, le cache et les téléchargements sont désactivés"
 
@@ -4711,6 +5005,10 @@ msgstr "Démarrage de Windows, comportement de la zone de notification et contr�
 msgid "Windows ile başlat"
 msgstr "Démarrer avec Windows"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Windows ilk açılışta ağ erişimi için izin isteyebilir; “Özel ağlar”a izin vermen yeterli. Flowy güvenlik duvarı kuralı eklemez."
+msgstr "Au premier démarrage, Windows peut demander l’accès au réseau. Il suffit d’autoriser les « Réseaux privés ». Flowy n’ajoute aucune règle de pare-feu."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Windows medya denetimleri"
 msgstr "Commandes multimédias Windows"
@@ -4743,9 +5041,17 @@ msgstr "Les artistes ouverts récemment ou très écoutés apparaissent sous les
 msgid "Yalnız .exe dosyası eklenebilir"
 msgstr "Seuls les fichiers .exe peuvent être ajoutés"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler."
+msgstr "Seules les adresses réseau locales de cet ordinateur sont affichées. Le partage accepte des connexions uniquement sur l’adresse sélectionnée."
+
 #: crates/flowy-app/ui/app.slint
 msgid "Yalnız dinle"
 msgstr "Écoute seule"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Yalnız işaretlediklerin görünür. Bağlanan cihaz paylaştığın şarkıları indirip kendi bilgisayarında saklayabilir; erişimi kaldırsan bile o kopyalar onda kalır."
+msgstr "Seuls les éléments sélectionnés sont visibles. Les appareils connectés peuvent télécharger les titres partagés et conserver les copies même si vous leur retirez l’accès."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yalnız kurulu Windows sürümünde kullanılabilir."
@@ -4847,6 +5153,10 @@ msgstr "Nouveau dossier"
 msgid "Yeni klasör…"
 msgstr "Nouveau dossier…"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Yeni kod oluştur"
+msgstr "Créer un nouveau code"
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Yeni liste"
 msgstr "Nouvelle playlist"
@@ -4931,9 +5241,21 @@ msgstr "Pour resynchroniser, rejoignez à nouveau depuis Discord"
 msgid "Yeniden tara"
 msgstr "Analyser à nouveau"
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Yenile"
+msgstr "Actualiser"
+
+#: crates/flowy-app/ui/pages/devices.slint crates/flowy-app/src/pages/devices.rs
+msgid "Yenileniyor…"
+msgstr "Actualisation…"
+
 #: crates/flowy-app/ui/pages/search.slint
 msgid "Yerel"
 msgstr "Local"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "Yerel ağ adresi bulunamadı. Wi-Fi ya da Ethernet’e bağlan."
+msgstr "Aucune adresse de réseau local trouvée. Connectez-vous en Wi-Fi ou via Ethernet."
 
 #: crates/flowy-core/src/controller.rs
 msgid "Yerel dosya çalınamadı; tekrar durduruldu"
@@ -4991,7 +5313,7 @@ msgstr "Aucun"
 msgid "YouTube Music"
 msgstr "YouTube Music"
 
-#: crates/flowy-app/src/main.rs
+#: crates/flowy-app/src/android_entry.rs crates/flowy-app/src/main.rs
 msgid "YouTube Music başlatılamadı"
 msgstr "Impossible de démarrer YouTube Music"
 
@@ -5138,6 +5460,10 @@ msgstr "écoutes"
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "duraklat"
 msgstr "mettre en pause"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "flowy-pair:v1:… metnini buraya yapıştır"
+msgstr "Collez ici le texte flowy-pair:v1:…"
 
 #: crates/flowy-app/src/mcp/mod.rs
 msgid "kuyruğa ekle"
@@ -5407,7 +5733,7 @@ msgstr[1] "{n} étoiles"
 msgid "{n} yıldız verildi"
 msgstr "Noté {n} étoiles"
 
-#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/controller/list_tools_ctl.rs crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/local_music.rs crates/flowy-app/src/pages/mod.rs
+#: crates/flowy-app/ui/pages/account_library.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/src/bridge.rs crates/flowy-app/src/pages/account_library.rs crates/flowy-app/src/pages/controller/lan_ctl.rs crates/flowy-app/src/pages/controller/list_tools_ctl.rs crates/flowy-app/src/pages/controller/local_ctl.rs crates/flowy-app/src/pages/detail.rs crates/flowy-app/src/pages/devices.rs crates/flowy-app/src/pages/downloads.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/library.rs crates/flowy-app/src/pages/local_music.rs crates/flowy-app/src/pages/mod.rs
 msgid "{n} şarkı"
 msgid_plural "{n} şarkı"
 msgstr[0] "{n} titre"
@@ -5563,7 +5889,7 @@ msgstr "{v} sera installé à la fermeture de Flowy."
 msgid "{year} senin ritminle"
 msgstr "{year} à ton rythme"
 
-#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/ui/phone.slint
 msgid "Çal"
 msgstr "Lire"
 
@@ -5665,6 +5991,22 @@ msgstr "Aucun titre à lire : les artistes sont bloqués"
 msgid "Çevrimdışı dinlemek için kaydedilen şarkılar."
 msgstr "Titres enregistrés pour l’écoute hors ligne."
 
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı indir"
+msgstr "Télécharger pour écouter hors ligne"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Çevrimdışı indirme başladı"
+msgstr "Téléchargement pour l’écoute hors ligne lancé"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Çevrimdışı kopya kaldırıldı"
+msgstr "Copie hors ligne supprimée"
+
+#: crates/flowy-app/src/pages/mod.rs
+msgid "Çevrimdışı kopyayı kaldır"
+msgstr "Supprimer la copie hors ligne"
+
 #: crates/flowy-app/ui/components/page_parts.slint
 msgid "Çevrimdışı — indirilmedi"
 msgstr "Hors ligne — non téléchargé"
@@ -5692,6 +6034,10 @@ msgstr "Rendu"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Çizim, veri klasörü ve sıfırlama."
 msgstr "Rendu, dossier de données et réinitialisation."
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Çok fazla deneme yapıldı. Biraz bekleyip yeniden dene."
+msgstr "Trop de tentatives. Patientez un instant, puis réessayez."
 
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Çok fazla istek gönderildi. Biraz sonra tekrar dene."
@@ -5757,7 +6103,11 @@ msgstr "Collez d’abord votre jeton."
 msgid "Önce bir bağlantı yapıştır."
 msgstr "Collez d’abord un lien."
 
-#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
+#: crates/flowy-app/src/pages/devices.rs
+msgid "Önce paylaşım için bir ağ seç."
+msgstr "Choisissez d’abord un réseau pour le partage."
+
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/src/system/shell.rs
 msgid "Önceki"
 msgstr "Précédent"
 
@@ -5993,6 +6343,14 @@ msgstr "Effacer les statistiques"
 msgid "İsteğe bağlı. Boş bırakırsan Flowy’nin yerleşik kimliği kullanılır. Yalnız rakamlardan oluşur."
 msgstr "Facultatif. Laissez vide pour utiliser l’identifiant intégré de Flowy. Chiffres uniquement."
 
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "İzin ver"
+msgstr "Autoriser"
+
+#: crates/flowy-app/ui/pages/devices.slint
+msgid "İzin verirsen bu cihaz paylaştığın müzikleri dinleyebilir ve indirebilir. Tanımadığın bir cihazsa “Reddet”e bas. İstediğin zaman erişimi kaldırabilirsin."
+msgstr "Si vous l’autorisez, cet appareil pourra écouter et télécharger la musique que vous partagez. Si vous ne reconnaissez pas cet appareil, cliquez sur « Refuser ». Vous pouvez lui retirer l’accès à tout moment."
+
 #: crates/flowy-app/ui/pages/settings_connections.slint
 msgid "İzni verdim"
 msgstr "J’ai autorisé l’accès"
@@ -6053,7 +6411,7 @@ msgstr "Changement de titre"
 msgid "Şarkı eklemek için bir şarkıya sağ tıkla."
 msgstr "Faites un clic droit sur un titre pour l’ajouter."
 
-#: crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint
+#: crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/mini_player.slint crates/flowy-app/ui/shell/player_bar.slint
 msgid "Şarkı konumu"
 msgstr "Position du titre"
 
@@ -6177,7 +6535,7 @@ msgstr "Ouvrir le panneau En cours de lecture"
 msgid "Şimdi çalan panelini kapat"
 msgstr "Fermer le panneau En cours de lecture"
 
-#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/shell/now_panel.slint
+#: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint
 msgid "Şimdi çalıyor"
 msgstr "En cours de lecture"
 
@@ -6236,6 +6594,10 @@ msgstr "« {name} » ne sera plus lu"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” eklendi, taranıyor"
 msgstr "« {name} » a été ajouté. Analyse en cours…"
+
+#: crates/flowy-app/src/pages/devices.rs
+msgid "“{name}” eşleşti."
+msgstr "« {name} » est associé."
 
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "“{name}” ile birlikte işlem yapılacak listeyi seç. İki liste de olduğu gibi kalır; sonuç yeni bir liste olur."

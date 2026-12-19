@@ -6,6 +6,7 @@ pub(crate) mod account_library;
 mod chords_ui;
 pub mod controller;
 pub mod detail;
+pub mod devices;
 pub mod downloads;
 pub mod home;
 pub mod home_filter;
@@ -441,6 +442,12 @@ pub fn card_route(kind: &str, id: &str) -> Option<(Page, String)> {
         "local" => return Some((Page::Playlist, format!("{LOCAL_PREFIX}{id}"))),
         "liked" => return Some((Page::Playlist, LIKED_ROUTE.into())),
         "locallib" => return Some((Page::Playlist, LOCAL_LIBRARY_ROUTE.into())),
+        // Kitaplık → Cihazlarımdan: kartın kimliği doğrudan rota.
+        "lanhost" | "lanlist" | "lanlikes"
+            if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Lan { .. })) =>
+        {
+            return Some((Page::Playlist, id.to_string()));
+        }
         "smart" if matches!(PlaylistRoute::parse(id), Some(PlaylistRoute::Smart(_))) => {
             return Some((Page::Playlist, id.to_string()));
         }
@@ -456,6 +463,9 @@ pub const LIKED_ROUTE: &str = "liked";
 /// "Yerel müzik" sayfası (Kitaplık kartı): bilgisayardaki klasörlerden gelen şarkılar.
 pub const LOCAL_LIBRARY_ROUTE: &str = "yerel-muzik";
 pub const LOCAL_PREFIX: &str = "local:";
+/// Kitaplık → Cihazlarımdan rotaları: `lan:<bilgisayar>`, `lan:<bilgisayar>/likes`,
+/// `lan:<bilgisayar>/p/<liste>`.
+pub const LAN_PREFIX: &str = "lan:";
 pub const FOLDER_PREFIX: &str = "folder:";
 pub const SMART_PREFIX: &str = "smart:";
 
@@ -612,7 +622,31 @@ pub enum PlaylistRoute {
     LocalLibrary,
     Smart(SmartPlaylist),
     Local(i64),
+    /// Bağlı bir bilgisayarın şarkıları, listesi ya da beğenileri (salt okunur).
+    Lan {
+        host: String,
+        view: LanView,
+    },
     Remote(String),
+}
+
+/// Bağlı bilgisayar sayfasının içeriği.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LanView {
+    All,
+    Likes,
+    Playlist(String),
+}
+
+impl LanView {
+    /// Rota kimliği: `lan:` + bilgisayar kimliği + görünüm.
+    pub fn route_id(&self, host: &str) -> String {
+        match self {
+            LanView::All => format!("{LAN_PREFIX}{host}"),
+            LanView::Likes => format!("{LAN_PREFIX}{host}/likes"),
+            LanView::Playlist(id) => format!("{LAN_PREFIX}{host}/p/{id}"),
+        }
+    }
 }
 
 impl PlaylistRoute {
@@ -629,6 +663,22 @@ impl PlaylistRoute {
         if let Some(n) = id.strip_prefix(LOCAL_PREFIX) {
             return n.parse().ok().map(PlaylistRoute::Local);
         }
+        if let Some(rest) = id.strip_prefix(LAN_PREFIX) {
+            let mut parts = rest.split('/');
+            let host = parts.next().filter(|h| flowy_store::is_uuid_like(h))?;
+            let view = match (parts.next(), parts.next(), parts.next()) {
+                (None, _, _) => LanView::All,
+                (Some("likes"), None, _) => LanView::Likes,
+                (Some("p"), Some(p), None) if flowy_store::is_uuid_like(p) => {
+                    LanView::Playlist(p.to_string())
+                }
+                _ => return None,
+            };
+            return Some(PlaylistRoute::Lan {
+                host: host.to_string(),
+                view,
+            });
+        }
         if id.is_empty() {
             return None;
         }
@@ -643,6 +693,7 @@ impl PlaylistRoute {
                 QueueSource::Playlist(playlist.route_id().to_string())
             }
             PlaylistRoute::Local(n) => QueueSource::Playlist(format!("{LOCAL_PREFIX}{n}")),
+            PlaylistRoute::Lan { host, view } => QueueSource::Playlist(view.route_id(host)),
             PlaylistRoute::Remote(id) => QueueSource::Playlist(id.clone()),
         }
     }
@@ -728,6 +779,8 @@ pub enum MenuEffect {
     Details,
     OtherRecording,
     ShareFile,
+    /// Bağlı bilgisayardan çevrimdışı indir (`true`) ya da çevrimdışı kopyayı kaldır (`false`).
+    LanOffline(Track, bool),
 }
 
 fn first_artist_id(t: &Track) -> Option<&str> {
@@ -892,19 +945,32 @@ pub fn menu_entries_with_share(
     }
     if flowy_core::is_local(t) {
         // Yerel dosyanın radyosu, indirmesi, başka kaydı ve paylaşım dosyası yok: bunlar
-        // YouTube Music kimliği ister.
+        // YouTube Music kimliği ister. Bağlı bilgisayardan gelen şarkı ise çevrimdışı
+        // indirilebilir (kopya bu bilgisayarda kalır).
+        let lan = t.provider == flowy_store::LAN_PROVIDER;
         v.retain(|e| {
             !matches!(
                 MenuAction::from_index(e.action),
-                Some(
-                    MenuAction::Radio
-                        | MenuAction::Download
-                        | MenuAction::RemoveDownload
-                        | MenuAction::OtherRecording
-                        | MenuAction::ShareFile
-                )
-            )
+                Some(MenuAction::Radio | MenuAction::OtherRecording | MenuAction::ShareFile)
+            ) && (lan
+                || !matches!(
+                    MenuAction::from_index(e.action),
+                    Some(MenuAction::Download | MenuAction::RemoveDownload)
+                ))
         });
+        if lan {
+            for e in &mut v {
+                match MenuAction::from_index(e.action) {
+                    Some(MenuAction::Download) => {
+                        e.label = crate::i18n::t("Çevrimdışı indir").into();
+                    }
+                    Some(MenuAction::RemoveDownload) => {
+                        e.label = crate::i18n::t("Çevrimdışı kopyayı kaldır").into();
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
     if in_local_playlist {
         v.push(entry(
@@ -957,6 +1023,12 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
             t.album.as_ref().filter(|a| !a.id.is_empty())?.id.clone(),
         ),
         MenuAction::RemoveFromPlaylist => MenuEffect::RemoveFromPlaylist,
+        MenuAction::Download if t.provider == flowy_store::LAN_PROVIDER => {
+            MenuEffect::LanOffline(t.clone(), true)
+        }
+        MenuAction::RemoveDownload if t.provider == flowy_store::LAN_PROVIDER => {
+            MenuEffect::LanOffline(t.clone(), false)
+        }
         MenuAction::Download => MenuEffect::Command(AppCommand::DownloadTrack(t.clone())),
         MenuAction::RemoveDownload => MenuEffect::Command(AppCommand::RemoveDownload(t.clone())),
         MenuAction::BlockTrack => MenuEffect::BlockTrack,

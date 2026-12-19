@@ -1,0 +1,920 @@
+import { Theme, Motion } from "../theme.slint";
+import { SettingsState } from "../state.slint";
+import { PillButton } from "../components/buttons.slint";
+import { KeyFocus } from "../components/focus.slint";
+import { JellyPopup } from "../components/jelly_popup.slint";
+import { Toggle, Row } from "settings_parts.slint";
+
+// Ayarlar → Cihazlar (kategori 14): "Bu bilgisayarı paylaş" ve "Başka bir bilgisayara bağlan".
+// Rust tarafı: src/pages/devices.rs (yaşam döngüsü src/lan_service.rs). Bu dosyadaki her şey
+// veriyle sürülür: karekod görüntüsü, geri sayım, onay isteği ve satırlar Rust'tan gelir.
+// Gizli değerler (eşleşme kodu, belirteç) yalnız eşleşme panelinde, süre dolana kadar görünür.
+
+// Bu bilgisayarın özel IPv4 adresi (paylaşım ağı seçici).
+export struct AdapterRow {
+    name: string,
+    address: string,
+    selected: bool,
+}
+
+// Yayın listesi satırı (klasör ya da liste). `detail`: "128 şarkı" gibi kısa bilgi.
+export struct PublishRow {
+    id: string,
+    name: string,
+    detail: string,
+    on: bool,
+}
+
+// Eşleşmiş cihaz (bu bilgisayarı kullanabilen).
+export struct DeviceRow {
+    id: string,
+    label: string,
+    // "Son görülme: 19.12.2026 14:05" ya da "Henüz bağlanmadı".
+    seen: string,
+    // Erişimi kaldırma onayı bekleniyor.
+    confirm: bool,
+}
+
+// Bağlı bilgisayar (bu bilgisayarın bağlandığı). `level`: 0 bilgi yok, 1 yenileniyor,
+// 2 güncel, 3 eski (son yenileme olmadı), 4 ulaşılamıyor / erişim kaldırıldı.
+export struct HostRow {
+    id: string,
+    label: string,
+    address: string,
+    status: string,
+    level: int,
+    synced: string,
+    tracks: string,
+    busy: bool,
+    confirm: bool,
+}
+
+export global DevicesState {
+    // --- Bu bilgisayarı paylaş ---
+    in-out property <bool> share-on;
+    // Başlatılıyor / kapatılıyor.
+    in-out property <bool> share-busy;
+    // "Paylaşılıyor: 192.168.1.20:53211" ya da boş.
+    in-out property <string> share-status;
+    // 0 kapalı, 2 açık, 3 sorun var.
+    in-out property <int> share-level: 0;
+    // Kısa bilgi/uyarı satırı (örn. kayıtlı ağ adresi artık yok); boşsa görünmez.
+    in-out property <string> share-notice;
+    in-out property <bool> share-notice-error;
+    in-out property <[AdapterRow]> adapters;
+    in-out property <[PublishRow]> roots;
+    in-out property <[PublishRow]> playlists;
+    in-out property <bool> publish-likes;
+    // Eşleşme paneli.
+    in-out property <bool> pairing-open;
+    in-out property <image> pair-qr;
+    in-out property <string> pair-text;
+    // "1:47" ya da boş (süre doldu).
+    in-out property <string> pair-left;
+    in-out property <bool> pair-expired;
+    in-out property <bool> pair-copied;
+    in-out property <[DeviceRow]> devices;
+    // Onay penceresi: başka bir cihaz eşleşmek istiyor.
+    in-out property <bool> approval-open;
+    in-out property <string> approval-label;
+    in-out property <string> approval-peer;
+
+    callback visibility(bool);
+    callback set-share(bool);
+    callback select-adapter(int);
+    callback set-root(int, bool);
+    callback set-playlist(int, bool);
+    callback set-likes(bool);
+    callback open-pairing();
+    callback close-pairing();
+    callback copy-pairing();
+    callback answer-approval(bool);
+    callback ask-revoke(int);
+    callback confirm-revoke(int);
+    callback cancel-revoke();
+
+    // --- Başka bir bilgisayara bağlan ---
+    // 0 boşta, 1 bağlanıyor / sahibin onayı bekleniyor, 2 bağlandı, 3 hata.
+    in-out property <int> connect-state: 0;
+    in-out property <string> connect-message;
+    in-out property <[HostRow]> hosts;
+    callback connect(string);
+    callback cancel-connect();
+    callback refresh-host(int);
+    callback ask-forget(int);
+    callback confirm-forget(int);
+    callback cancel-forget();
+}
+
+// Durum noktası: gri kapalı, sarı bekliyor, yeşil iyi, kırmızı sorun.
+component Dot inherits Rectangle {
+    in property <int> level;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: root.level == 2 ? #7fd29a : root.level == 1 || root.level == 3 ? #e6b980 : root.level == 4 ? #e8806f : Theme.text.with-alpha(0.251);
+}
+
+// Onay kutusu satırı: klasör ya da liste yayında mı.
+component CheckRow inherits Rectangle {
+    in property <PublishRow> r;
+    in property <int> index;
+    callback toggled(bool);
+    height: 40px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: checkbox;
+    accessible-label: root.r.name + ", " + root.r.detail;
+    accessible-checkable: true;
+    accessible-checked: root.r.on;
+    accessible-action-default => { root.toggled(!root.r.on); }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: Theme.sp-12;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            border-width: 1.5px;
+            border-color: root.r.on ? Theme.accent : Theme.text.with-alpha(0.32);
+            background: root.r.on ? Theme.accent : transparent;
+            animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+            if root.r.on: Path {
+                width: 12px;
+                height: 12px;
+                x: 3px;
+                y: 3px;
+                viewbox-width: 12;
+                viewbox-height: 12;
+                commands: "M 1.5 6.5 L 4.5 9.5 L 10.5 2.5";
+                stroke: Theme.bg;
+                stroke-width: 2px;
+                fill: transparent;
+            }
+        }
+        Text {
+            text: root.r.name;
+            font-size: Theme.fs-13;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        Text {
+            text: root.r.detail;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(!root.r.on); }
+    }
+    KeyFocus {
+        radius: 8px;
+        space-activates: true;
+        activate => { root.toggled(!root.r.on); }
+    }
+}
+
+// Ağ seçici satırı: tek seçim.
+component AdapterChoice inherits Rectangle {
+    in property <AdapterRow> r;
+    // Paylaşım başlarken/dururken ağ değiştirilemez.
+    in property <bool> locked: false;
+    callback picked;
+    height: 40px;
+    opacity: root.locked ? 0.5 : 1;
+    border-radius: 8px;
+    background: root.r.selected ? Theme.accent.with-alpha(0.10) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.r.selected ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.6);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: radio-button;
+    accessible-label: root.r.name + ", " + root.r.address;
+    accessible-checkable: true;
+    accessible-checked: root.r.selected;
+    accessible-action-default => { root.picked(); }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Theme.sp-12;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: 1.5px;
+            border-color: root.r.selected ? Theme.accent : Theme.text.with-alpha(0.32);
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                x: 3.25px;
+                y: 3.25px;
+                border-radius: 4px;
+                background: Theme.accent;
+                visible: root.r.selected;
+            }
+        }
+        Text {
+            text: root.r.address;
+            font-size: Theme.fs-13;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.r.name;
+            font-size: Theme.fs-12;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.picked(); }
+    }
+    KeyFocus {
+        radius: 8px;
+        space-activates: true;
+        activate => { root.picked(); }
+    }
+}
+
+// Bölüm kartı: başlık, açıklama ve içerik.
+component Card inherits Rectangle {
+    in property <string> sid;
+    in property <string> title;
+    in property <string> hint;
+    in property <string> eyebrow;
+    height: body.preferred-height + 28px;
+    border-radius: 10px;
+    background: Theme.text.with-alpha(0.031);
+    border-width: 1px;
+    border-color: SettingsState.searching && SettingsState.first-hit == root.sid ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    body := VerticalLayout {
+        x: 16px;
+        y: 14px;
+        width: parent.width - 32px;
+        height: self.preferred-height;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 2px;
+            if root.eyebrow != "": Text {
+                text: root.eyebrow;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.accent;
+            }
+            Text {
+                text: root.title;
+                font-size: Theme.fs-13;
+                font-weight: 600;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+// Eşleşme paneli: karekod, metin ve geri sayım (2 dakika).
+component PairingPanel inherits Rectangle {
+    property <bool> wide: root.width > 520px;
+    height: lay.preferred-height + 24px;
+    border-radius: 10px;
+    background: Theme.text.with-alpha(0.04);
+    border-width: 1px;
+    border-color: Theme.text.with-alpha(0.071);
+
+    lay := VerticalLayout {
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: self.preferred-height;
+        spacing: 10px;
+        if root.wide: HorizontalLayout {
+            spacing: Theme.sp-16;
+            Rectangle {
+                width: max(160px, DevicesState.pair-qr.width * 1px);
+                height: self.width;
+                y: 0px;
+                border-radius: 8px;
+                background: #ffffff;
+                opacity: DevicesState.pair-expired ? 0.25 : 1;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: DevicesState.pair-qr;
+                    image-rendering: pixelated;
+                }
+                accessible-role: image;
+                accessible-label: @tr("Eşleşme karekodu");
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 8px;
+                Text {
+                    text: @tr("Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    border-radius: 8px;
+                    background: Theme.text.with-alpha(0.063);
+                    height: code.preferred-height + 16px;
+                    code := Text {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        text: DevicesState.pair-text;
+                        font-size: Theme.fs-12;
+                        color: Theme.text;
+                        wrap: char-wrap;
+                        accessible-role: text;
+                        accessible-label: @tr("Eşleşme metni");
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: start;
+                    PillButton {
+                        text: DevicesState.pair-copied ? @tr("Kopyalandı") : @tr("Metni kopyala");
+                        enabled: !DevicesState.pair-expired;
+                        clicked => { DevicesState.copy-pairing(); }
+                    }
+                    PillButton {
+                        text: DevicesState.pair-expired ? @tr("Yeni kod oluştur") : @tr("Kapat");
+                        primary: DevicesState.pair-expired;
+                        clicked => {
+                            if DevicesState.pair-expired {
+                                DevicesState.open-pairing();
+                            } else {
+                                DevicesState.close-pairing();
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if !root.wide: VerticalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: max(160px, DevicesState.pair-qr.width * 1px);
+                height: self.width;
+                border-radius: 8px;
+                background: #ffffff;
+                opacity: DevicesState.pair-expired ? 0.25 : 1;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: DevicesState.pair-qr;
+                    image-rendering: pixelated;
+                }
+                accessible-role: image;
+                accessible-label: @tr("Eşleşme karekodu");
+            }
+            Text {
+                text: @tr("Diğer bilgisayarda Flowy'yi aç: Ayarlar → Cihazlar → “Başka bir bilgisayara bağlan” kutusuna aşağıdaki metni yapıştır. Aynı Wi-Fi ağında olmanız gerekir.");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.text.with-alpha(0.063);
+                height: code2.preferred-height + 16px;
+                code2 := Text {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    text: DevicesState.pair-text;
+                    font-size: Theme.fs-12;
+                    color: Theme.text;
+                    wrap: char-wrap;
+                    accessible-role: text;
+                    accessible-label: @tr("Eşleşme metni");
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                PillButton {
+                    text: DevicesState.pair-copied ? @tr("Kopyalandı") : @tr("Metni kopyala");
+                    enabled: !DevicesState.pair-expired;
+                    clicked => { DevicesState.copy-pairing(); }
+                }
+                PillButton {
+                    text: DevicesState.pair-expired ? @tr("Yeni kod oluştur") : @tr("Kapat");
+                    primary: DevicesState.pair-expired;
+                    clicked => {
+                        if DevicesState.pair-expired {
+                            DevicesState.open-pairing();
+                        } else {
+                            DevicesState.close-pairing();
+                        }
+                    }
+                }
+            }
+            Text {
+                text: DevicesState.pair-expired ? @tr("Süre doldu. Yeni bir kod oluştur.") : @tr("Kalan süre: {}", DevicesState.pair-left);
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: DevicesState.pair-expired ? Theme.danger : Theme.accent;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// Eşleşmiş cihaz satırı.
+component DeviceCard inherits Rectangle {
+    in property <DeviceRow> d;
+    in property <int> index;
+    height: col.preferred-height + 20px;
+    border-radius: 8px;
+    background: Theme.text.with-alpha(0.04);
+    accessible-role: groupbox;
+    accessible-label: root.d.label + ", " + root.d.seen;
+
+    col := VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: self.preferred-height;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: Theme.sp-12;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                Text {
+                    text: root.d.label;
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.d.seen;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+            }
+            if !root.d.confirm: PillButton {
+                text: @tr("Erişimi kaldır");
+                y: (parent.height - self.height) / 2;
+                clicked => { DevicesState.ask-revoke(root.index); }
+            }
+        }
+        if root.d.confirm: Text {
+            text: @tr("Bu cihazın erişimi kaldırılsın mı? Dinlediği akışlar hemen kesilir; yeniden eşleşmesi gerekir. Çevrimdışı indirdiği kopyalar o cihazda kalır.");
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.d.confirm: HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            PillButton {
+                text: @tr("Evet, kaldır");
+                primary: true;
+                clicked => { DevicesState.confirm-revoke(root.index); }
+            }
+            PillButton {
+                text: @tr("Vazgeç");
+                clicked => { DevicesState.cancel-revoke(); }
+            }
+        }
+    }
+}
+
+// Bağlı bilgisayar satırı.
+component HostCard inherits Rectangle {
+    in property <HostRow> h;
+    in property <int> index;
+    height: col.preferred-height + 20px;
+    border-radius: 8px;
+    background: Theme.text.with-alpha(0.04);
+    accessible-role: groupbox;
+    accessible-label: root.h.label + ", " + root.h.status;
+
+    col := VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: self.preferred-height;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            Dot {
+                level: root.h.level;
+                y: 4px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                Text {
+                    text: root.h.label;
+                    font-size: Theme.fs-13;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.h.status;
+                    font-size: Theme.fs-12;
+                    font-weight: 600;
+                    color: root.h.level == 4 ? Theme.danger : root.h.level == 3 ? #e6b980 : Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.h.tracks + " · " + root.h.synced;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.h.address;
+                    font-size: Theme.fs-12;
+                    color: Theme.text-3;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.h.confirm: Text {
+            text: @tr("Bu bilgisayarla bağlantı kaldırılsın mı? Aynadaki liste ve bu bilgisayara indirdiğin çevrimdışı kopyalar silinir.");
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-8;
+            alignment: start;
+            if !root.h.confirm: PillButton {
+                text: root.h.busy ? @tr("Yenileniyor…") : @tr("Yenile");
+                enabled: !root.h.busy;
+                clicked => { DevicesState.refresh-host(root.index); }
+            }
+            if !root.h.confirm: PillButton {
+                text: @tr("Bağlantıyı kaldır");
+                clicked => { DevicesState.ask-forget(root.index); }
+            }
+            if root.h.confirm: PillButton {
+                text: @tr("Evet, kaldır");
+                primary: true;
+                clicked => { DevicesState.confirm-forget(root.index); }
+            }
+            if root.h.confirm: PillButton {
+                text: @tr("Vazgeç");
+                clicked => { DevicesState.cancel-forget(); }
+            }
+        }
+    }
+}
+
+// Ayarlar sayfasına gömülen bölümler (arama açıkken yalnız eşleşen satırlar görünür).
+export component DevicesSection inherits VerticalLayout {
+    spacing: 6px;
+    init => { DevicesState.visibility(true); }
+
+    // ---- Bu bilgisayarı paylaş ----
+    if SettingsState.shown("lan-share", 14): Row {
+        sid: "lan-share";
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        label: @tr("Bu bilgisayarı paylaş");
+        hint: DevicesState.share-status != "" ? DevicesState.share-status : @tr("Açıkken aynı ağdaki, senin onayladığın cihazlar seçtiğin müzikleri dinleyebilir. Varsayılan olarak kapalıdır.");
+        Toggle {
+            label: @tr("Bu bilgisayarı paylaş");
+            on: DevicesState.share-on;
+            toggled(v) => {
+                if !DevicesState.share-busy {
+                    DevicesState.set-share(v);
+                }
+            }
+        }
+    }
+    if DevicesState.share-notice != "": Text {
+        text: DevicesState.share-notice;
+        font-size: Theme.fs-12;
+        color: DevicesState.share-notice-error ? Theme.danger : Theme.text-2;
+        wrap: word-wrap;
+    }
+    if DevicesState.share-on && SettingsState.shown("lan-share", 14): Text {
+        text: @tr("Windows ilk açılışta ağ erişimi için izin isteyebilir; “Özel ağlar”a izin vermen yeterli. Flowy güvenlik duvarı kuralı eklemez.");
+        font-size: Theme.fs-12;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+
+    if SettingsState.shown("lan-network", 14): Card {
+        sid: "lan-network";
+        title: @tr("Hangi ağda paylaşılsın?");
+        hint: @tr("Yalnız bu bilgisayarın yerel ağ adresleri listelenir. Paylaşım yalnız seçtiğin adreste dinler.");
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        VerticalLayout {
+            spacing: 2px;
+            for a[i] in DevicesState.adapters: AdapterChoice {
+                r: a;
+                locked: DevicesState.share-busy;
+                picked => { if !DevicesState.share-busy { DevicesState.select-adapter(i); } }
+            }
+            if DevicesState.adapters.length == 0: Text {
+                text: @tr("Yerel ağ adresi bulunamadı. Wi-Fi ya da Ethernet’e bağlan.");
+                font-size: Theme.fs-12;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if SettingsState.shown("lan-publish", 14): Card {
+        sid: "lan-publish";
+        title: @tr("Neler paylaşılsın?");
+        hint: @tr("Yalnız işaretlediklerin görünür. Bağlanan cihaz paylaştığın şarkıları indirip kendi bilgisayarında saklayabilir; erişimi kaldırsan bile o kopyalar onda kalır.");
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: @tr("Müzik klasörleri");
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            for r[i] in DevicesState.roots: CheckRow {
+                r: r;
+                index: i;
+                toggled(v) => { DevicesState.set-root(i, v); }
+            }
+            if DevicesState.roots.length == 0: Text {
+                text: @tr("Henüz yerel müzik klasörü eklenmedi (Ayarlar → Kitaplık → Yerel dosyalar).");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Listeler");
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            for r[i] in DevicesState.playlists: CheckRow {
+                r: r;
+                index: i;
+                toggled(v) => { DevicesState.set-playlist(i, v); }
+            }
+            if DevicesState.playlists.length == 0: Text {
+                text: @tr("Henüz liste yok.");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+            }
+            Text {
+                text: @tr("Beğeniler");
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            CheckRow {
+                r: { id: "likes", name: @tr("Beğenileri paylaş"), detail: "", on: DevicesState.publish-likes };
+                index: 0;
+                toggled(v) => { DevicesState.set-likes(v); }
+            }
+        }
+    }
+
+    if SettingsState.shown("lan-pair", 14): Card {
+        sid: "lan-pair";
+        title: @tr("Cihaz ekle");
+        hint: DevicesState.share-on ? @tr("Eklemek istediğin cihazda Flowy'yi aç, karekodu okut ya da metni yapıştır. Cihazı onaylayana kadar hiçbir şey paylaşılmaz.") : @tr("Cihaz eklemek için önce paylaşımı aç.");
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        VerticalLayout {
+            spacing: 10px;
+            if DevicesState.pairing-open: PairingPanel { }
+            if !DevicesState.pairing-open: HorizontalLayout {
+                alignment: start;
+                PillButton {
+                    text: @tr("Cihaz ekle");
+                    primary: true;
+                    enabled: DevicesState.share-on;
+                    clicked => { DevicesState.open-pairing(); }
+                }
+            }
+            if DevicesState.devices.length > 0: Text {
+                text: @tr("Eşleşmiş cihazlar");
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: Theme.text-2;
+            }
+            for d[i] in DevicesState.devices: DeviceCard {
+                d: d;
+                index: i;
+            }
+            if DevicesState.devices.length == 0: Text {
+                text: @tr("Henüz eşleşmiş cihaz yok.");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+            }
+        }
+    }
+
+    // ---- Başka bir bilgisayara bağlan ----
+    if SettingsState.shown("lan-connect", 14): Card {
+        sid: "lan-connect";
+        title: @tr("Başka bir bilgisayara bağlan");
+        hint: @tr("Diğer bilgisayarda “Cihaz ekle”ye bas, çıkan eşleşme metnini buraya yapıştır. Diğer bilgisayardaki kişi izin verince müzikleri Kitaplık → Cihazlarımdan bölümünde görünür.");
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        VerticalLayout {
+            spacing: 10px;
+            Rectangle {
+                height: 36px;
+                border-radius: 8px;
+                background: pair-input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+                border-width: 1px;
+                border-color: pair-input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
+                animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+                Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: @tr("flowy-pair:v1:… metnini buraya yapıştır");
+                    font-size: Theme.fs-13;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    visible: pair-input.text == "";
+                }
+                pair-input := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    font-size: Theme.fs-13;
+                    color: Theme.text;
+                    selection-background-color: Theme.accent.with-alpha(0.40);
+                    selection-foreground-color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    enabled: DevicesState.connect-state != 1;
+                    accessible-role: AccessibleRole.text-input;
+                    accessible-label: @tr("Eşleşme metni");
+                    accepted => {
+                        if DevicesState.connect-state != 1 {
+                            DevicesState.connect(self.text);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.sp-8;
+                alignment: start;
+                if DevicesState.connect-state != 1: PillButton {
+                    text: @tr("Bağlan");
+                    primary: true;
+                    enabled: pair-input.text != "";
+                    clicked => { DevicesState.connect(pair-input.text); }
+                }
+                if DevicesState.connect-state == 1: PillButton {
+                    text: @tr("Vazgeç");
+                    clicked => { DevicesState.cancel-connect(); }
+                }
+            }
+            if DevicesState.connect-message != "": Text {
+                text: DevicesState.connect-message;
+                font-size: Theme.fs-12;
+                font-weight: 600;
+                color: DevicesState.connect-state == 3 ? Theme.danger : DevicesState.connect-state == 2 ? #7fd29a : Theme.accent;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if SettingsState.shown("lan-hosts", 14): Card {
+        sid: "lan-hosts";
+        title: @tr("Bağlı bilgisayarlar");
+        hint: @tr("Müzikleri Kitaplık → Cihazlarımdan bölümünde bulursun. Bilgisayar kapalıysa son bilinen liste görünür; çevrimdışı indirdiklerin yine çalar.");
+        eyebrow: SettingsState.searching ? @tr("Cihazlar") : "";
+        VerticalLayout {
+            spacing: 8px;
+            for h[i] in DevicesState.hosts: HostCard {
+                h: h;
+                index: i;
+            }
+            if DevicesState.hosts.length == 0: Text {
+                text: @tr("Henüz bağlı bilgisayar yok.");
+                font-size: Theme.fs-12;
+                color: Theme.text-2;
+            }
+        }
+    }
+}
+
+// Başka bir cihaz eşleşmek istediğinde çıkan onay penceresi. Esc reddeder.
+export component DeviceApprovalDialog inherits Rectangle {
+    background: #00000080;
+    TouchArea { }
+
+    FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                DevicesState.answer-approval(false);
+                return accept;
+            }
+            reject
+        }
+
+        box := JellyPopup {
+            width: min(440px, root.width - 64px);
+            height: col.preferred-height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-radius: Theme.r-panel;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #00000099;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: @tr("Cihaz eşleşmek istiyor");
+
+            TouchArea { }
+
+            col := VerticalLayout {
+                padding: Theme.sp-24;
+                spacing: Theme.sp-16;
+                Text {
+                    text: @tr("Cihaz eşleşmek istiyor");
+                    font-family: Theme.font-display;
+                    font-size: Theme.fs-20;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: DevicesState.approval-label;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Adres: {}", DevicesState.approval-peer);
+                    font-size: Theme.fs-12;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("İzin verirsen bu cihaz paylaştığın müzikleri dinleyebilir ve indirebilir. Tanımadığın bir cihazsa “Reddet”e bas. İstediğin zaman erişimi kaldırabilirsin.");
+                    font-size: Theme.fs-13;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.sp-8;
+                    alignment: end;
+                    PillButton {
+                        text: @tr("Reddet");
+                        clicked => { DevicesState.answer-approval(false); }
+                    }
+                    PillButton {
+                        text: @tr("İzin ver");
+                        primary: true;
+                        clicked => { DevicesState.answer-approval(true); }
+                    }
+                }
+            }
+        }
+    }
+}

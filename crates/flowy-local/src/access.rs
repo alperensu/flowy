@@ -249,7 +249,7 @@ pub(crate) fn dir_identity(path: &Path) -> Result<String, LocalError> {
 
 /// The file system's id of an opened file (volume + file id), when it is usable. An all-zero
 /// file id (file systems without stable ids) counts as none.
-fn file_key_of(file: &File) -> Option<String> {
+pub(crate) fn file_key_of(file: &File) -> Option<String> {
     let key = identity_of(file).ok()?;
     let id = key.split(':').nth(1)?;
     (!id.is_empty() && id.bytes().any(|b| b != b'0')).then_some(key)

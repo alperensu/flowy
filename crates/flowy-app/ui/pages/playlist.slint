@@ -6,8 +6,8 @@ import { LocalFilesState } from "local_files.slint";
 // sağ tık menüsünde "Listeden çıkar" vardır. "Yerel müzik" (kind "locallib") bilgisayardaki
 // klasörlerden gelen şarkıları listeler; boşken klasör eklemeyi önerir.
 export component PlaylistPage inherits TrackListPage {
-    empty-title: DetailState.kind == "locallib" ? @tr("Yerel müziğini ekle") : DetailState.kind == "smart" ? @tr("Dinledikçe burası dolacak.") : @tr("Bu listede şarkı yok");
-    empty-body: DetailState.kind == "locallib" ? @tr("Bilgisayarındaki müzik klasörünü ekle; MP3, FLAC, M4A, OGG, Opus ve WAV dosyaların burada çalınır. Dosyalar kopyalanmaz, yalnız okunur ve hiçbir yere gönderilmez.") : DetailState.kind == "smart" ? "" : @tr("Bir şarkıya sağ tıklayıp “Listeye ekle” ile buraya ekleyebilirsin.");
+    empty-title: DetailState.kind == "lanhost" ? @tr("Bu bilgisayar şu an paylaşılan şarkı göstermiyor") : DetailState.kind == "locallib" ? @tr("Yerel müziğini ekle") : DetailState.kind == "smart" ? @tr("Dinledikçe burası dolacak.") : @tr("Bu listede şarkı yok");
+    empty-body: DetailState.kind == "lanhost" ? @tr("Diğer bilgisayarda Ayarlar → Cihazlar → “Neler paylaşılsın?” bölümünden klasör ya da liste işaretlenmemiş olabilir. Ayarlar → Cihazlar → Bağlı bilgisayarlar’dan yenile.") : DetailState.kind == "locallib" ? @tr("Bilgisayarındaki müzik klasörünü ekle; MP3, FLAC, M4A, OGG, Opus ve WAV dosyaların burada çalınır. Dosyalar kopyalanmaz, yalnız okunur ve hiçbir yere gönderilmez.") : DetailState.kind == "smart" ? "" : @tr("Bir şarkıya sağ tıklayıp “Listeye ekle” ile buraya ekleyebilirsin.");
     empty-action: DetailState.kind == "locallib" ? @tr("Klasör ekle") : "";
     empty-act => { LocalFilesState.add-folder(); }
 }

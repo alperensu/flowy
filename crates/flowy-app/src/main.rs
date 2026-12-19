@@ -170,6 +170,8 @@ fn on_exit(store: &Store) {
         warn("kapanışta son kuyruk kaydedilemedi");
     }
     flowy_app::mcp::shutdown();
+    // Cihaz paylaşımı: dinleyici ve çalma geçidi kapanır ("paylaşım açık" ayarı korunur).
+    flowy_app::pages::devices::shutdown();
     shutdown_core();
     flowy_app::update::finish_shutdown();
 }

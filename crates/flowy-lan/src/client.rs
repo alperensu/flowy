@@ -1,0 +1,474 @@
+//! The receiver's HTTPS client: pinned certificate, no redirects, no proxy.
+
+use std::io::Read;
+use std::net::IpAddr;
+use std::time::Duration;
+
+use reqwest::blocking::{Client, Response};
+use reqwest::redirect::Policy;
+
+use crate::tls::{FINGERPRINT_MISMATCH, pinned_client_config};
+use crate::wire::{
+    CatalogPage, ErrorBody, MAX_CATALOG_BYTES, MAX_COVER_BYTES, MAX_PAGE, MAX_PAIR_BODY,
+    PairRequest, PairResponse,
+};
+
+/// Reads at most `limit` bytes of a response body (a longer one is refused before parsing).
+pub(crate) fn read_limited(resp: Response, limit: usize) -> Result<Vec<u8>, LanError> {
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(LanError::Protocol("yanıt çok büyük".into()));
+    }
+    let mut buf = Vec::new();
+    resp.take(limit as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| LanError::Network(e.to_string()))?;
+    if buf.len() > limit {
+        return Err(LanError::Protocol("yanıt çok büyük".into()));
+    }
+    Ok(buf)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LanError {
+    /// The host cannot be reached (offline, wrong address, timeout, dropped stream).
+    #[error("cihaza ulaşılamadı: {0}")]
+    Network(String),
+    /// The certificate the host presented is not the one pinned at pairing.
+    #[error("cihazın sertifikası eşleşmedi (kimlik doğrulanamadı)")]
+    FingerprintMismatch,
+    /// The token was refused: the device was revoked or never paired.
+    #[error("bu cihaz için yetki yok (eşleşme kaldırılmış olabilir)")]
+    Unauthorized,
+    /// A refusal with the host's own reason (`invalid_code`, `denied`, `busy`, ...).
+    #[error("cihaz reddetti: {0}")]
+    Refused(String),
+    #[error("bulunamadı")]
+    NotFound,
+    /// The catalog changed while paging; start over (the new revision is given).
+    #[error("katalog sayfalama sırasında değişti")]
+    StaleCursor(i64),
+    /// The file on the host is no longer the revision this device knows.
+    #[error("dosya cihazda değişmiş; kitaplığı yenileyin")]
+    Changed,
+    #[error("beklenmeyen yanıt: {0}")]
+    Protocol(String),
+    #[error("iptal edildi")]
+    Cancelled,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl LanError {
+    fn from_reqwest(e: reqwest::Error) -> Self {
+        let mut text = e.to_string();
+        let mut src = std::error::Error::source(&e);
+        while let Some(s) = src {
+            text.push(' ');
+            text.push_str(&s.to_string());
+            src = s.source();
+        }
+        if text.contains(FINGERPRINT_MISMATCH) {
+            return LanError::FingerprintMismatch;
+        }
+        LanError::Network(e.without_url().to_string())
+    }
+}
+
+/// Where a host is and which certificate it must present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub address: IpAddr,
+    pub port: u16,
+    pub fingerprint: String,
+}
+
+#[derive(Clone)]
+pub struct LanClient {
+    http: Client,
+    base: String,
+    token: Option<String>,
+    fingerprint: String,
+}
+
+fn build_http(fingerprint: &str, read_timeout: Duration) -> Result<Client, LanError> {
+    let cfg = pinned_client_config(fingerprint).map_err(|e| LanError::Other(e.to_string()))?;
+    Client::builder()
+        .use_preconfigured_tls(cfg)
+        .https_only(true)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(read_timeout)
+        .pool_max_idle_per_host(2)
+        .build()
+        .map_err(|e| LanError::Other(e.without_url().to_string()))
+}
+
+impl LanClient {
+    /// `token` is `None` only for pairing.
+    pub fn new(endpoint: &Endpoint, token: Option<String>) -> Result<Self, LanError> {
+        Self::with_timeout(endpoint, token, Duration::from_secs(30))
+    }
+
+    /// A client whose whole-request timeout is `timeout` (audio streams use a long one).
+    pub fn with_timeout(
+        endpoint: &Endpoint,
+        token: Option<String>,
+        timeout: Duration,
+    ) -> Result<Self, LanError> {
+        let host = match endpoint.address {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        };
+        Ok(Self {
+            http: build_http(&endpoint.fingerprint, timeout)?,
+            base: format!("https://{host}:{}", endpoint.port),
+            token,
+            fingerprint: endpoint.fingerprint.clone(),
+        })
+    }
+
+    fn authed(&self, rb: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+        match &self.token {
+            Some(t) => rb.bearer_auth(t),
+            None => rb,
+        }
+    }
+
+    fn fail(resp: Response) -> LanError {
+        let status = resp.status();
+        let mut buf = Vec::new();
+        let _ = resp.take(4096).read_to_end(&mut buf);
+        let body: Option<ErrorBody> = serde_json::from_slice(&buf).ok();
+        let code = body.as_ref().map(|b| b.error.clone()).unwrap_or_default();
+        match status.as_u16() {
+            401 => LanError::Unauthorized,
+            404 => LanError::NotFound,
+            409 if code == "stale_cursor" => {
+                LanError::StaleCursor(body.and_then(|b| b.revision).unwrap_or(0))
+            }
+            409 => LanError::Changed,
+            _ => LanError::Refused(if code.is_empty() {
+                format!("HTTP {}", status.as_u16())
+            } else {
+                safe_error_code(&code)
+            }),
+        }
+    }
+
+    /// Sends the pairing code. The host asks its owner before it answers, so this can take up
+    /// to a minute.
+    pub fn pair(&self, code: &str, label: &str) -> Result<PairResponse, LanError> {
+        let resp = self
+            .http
+            .post(format!("{}/v1/pair", self.base))
+            .timeout(Duration::from_secs(90))
+            .json(&PairRequest {
+                code: code.to_string(),
+                label: label.to_string(),
+            })
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, MAX_PAIR_BODY)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
+    }
+
+    pub fn catalog(
+        &self,
+        since: Option<i64>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<CatalogPage, LanError> {
+        let mut query = vec![("limit", limit.to_string())];
+        if let Some(s) = since {
+            query.push(("since", s.to_string()));
+        }
+        if let Some(c) = cursor {
+            query.push(("cursor", c.to_string()));
+        }
+        let resp = self
+            .authed(self.http.get(format!("{}/v1/catalog", self.base)))
+            .query(&query)
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let body = read_limited(resp, MAX_CATALOG_BYTES)?;
+        let page: CatalogPage =
+            serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))?;
+        if page.rows.len() > MAX_PAGE {
+            return Err(LanError::Protocol("sayfa çok uzun".into()));
+        }
+        Ok(page)
+    }
+
+    /// Opens the audio stream; the caller reads the body. `range` is a `Range` header value,
+    /// `if_range` an entity tag (quoted).
+    pub fn audio(
+        &self,
+        track_id: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> Result<Response, LanError> {
+        self.audio_with(false, track_id, range, if_range)
+    }
+
+    /// Like [`LanClient::audio`]; `head` sends a HEAD (status and headers only).
+    pub fn audio_with(
+        &self,
+        head: bool,
+        track_id: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> Result<Response, LanError> {
+        if !flowy_store::is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let url = format!("{}/v1/tracks/{track_id}/audio", self.base);
+        let mut rb = self.authed(if head {
+            self.http.head(url)
+        } else {
+            self.http.get(url)
+        });
+        if let Some(r) = range {
+            rb = rb.header("Range", r);
+        }
+        if let Some(r) = if_range {
+            rb = rb.header("If-Range", r);
+        }
+        let resp = rb.send().map_err(LanError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200 | 206 | 416 => Ok(resp),
+            _ => Err(Self::fail(resp)),
+        }
+    }
+
+    /// The audio request for the gateway, on the async client: the body is read chunk by chunk
+    /// under a progress timeout and stops the moment the caller drops it (no blocking reader
+    /// is left behind). `head` sends a HEAD; 200, 206 and 416 come back as responses.
+    pub async fn audio_async(
+        &self,
+        head: bool,
+        track_id: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+        progress_timeout: Duration,
+    ) -> Result<reqwest::Response, LanError> {
+        if !flowy_store::is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let cfg =
+            pinned_client_config(&self.fingerprint).map_err(|e| LanError::Other(e.to_string()))?;
+        let http = reqwest::Client::builder()
+            .use_preconfigured_tls(cfg)
+            .https_only(true)
+            .no_proxy()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(4))
+            .read_timeout(progress_timeout)
+            .build()
+            .map_err(|e| LanError::Other(e.without_url().to_string()))?;
+        let url = format!("{}/v1/tracks/{track_id}/audio", self.base);
+        let mut rb = if head { http.head(url) } else { http.get(url) };
+        if let Some(t) = &self.token {
+            rb = rb.bearer_auth(t);
+        }
+        if let Some(r) = range {
+            rb = rb.header("Range", r);
+        }
+        if let Some(r) = if_range {
+            rb = rb.header("If-Range", r);
+        }
+        let resp = rb.send().await.map_err(LanError::from_reqwest)?;
+        match resp.status().as_u16() {
+            200 | 206 | 416 => Ok(resp),
+            401 => Err(LanError::Unauthorized),
+            404 => Err(LanError::NotFound),
+            409 => Err(LanError::Changed),
+            other => Err(LanError::Refused(format!("HTTP {other}"))),
+        }
+    }
+
+    pub fn cover(&self, track_id: &str) -> Result<Vec<u8>, LanError> {
+        if !flowy_store::is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let resp = self
+            .authed(
+                self.http
+                    .get(format!("{}/v1/tracks/{track_id}/cover", self.base)),
+            )
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let mut buf = Vec::new();
+        resp.take(MAX_COVER_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| LanError::Network(e.to_string()))?;
+        if buf.len() as u64 > MAX_COVER_BYTES {
+            return Err(LanError::Protocol("kapak çok büyük".into()));
+        }
+        Ok(buf)
+    }
+
+    /// Length and revision of a track's audio without its body (HEAD).
+    pub fn head_audio(&self, track_id: &str) -> Result<(u64, String), LanError> {
+        if !flowy_store::is_uuid_like(track_id) {
+            return Err(LanError::NotFound);
+        }
+        let resp = self
+            .authed(
+                self.http
+                    .head(format!("{}/v1/tracks/{track_id}/audio", self.base)),
+            )
+            .send()
+            .map_err(LanError::from_reqwest)?;
+        if !resp.status().is_success() {
+            return Err(Self::fail(resp));
+        }
+        let len = resp
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| LanError::Protocol("uzunluk yok".into()))?;
+        let etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .trim_matches('"')
+            .to_string();
+        Ok((len, etag))
+    }
+
+    /// Sends an arbitrary request to the host with this client's token (diagnostics and
+    /// tests of the host's input checks; the host validates everything).
+    #[doc(hidden)]
+    pub fn raw(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        with_token: bool,
+    ) -> Result<(u16, Vec<u8>), LanError> {
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|e| LanError::Other(e.to_string()))?;
+        let mut rb = self.http.request(method, format!("{}{path}", self.base));
+        if with_token {
+            rb = self.authed(rb);
+        }
+        for (k, v) in headers {
+            rb = rb.header(*k, *v);
+        }
+        let resp = rb.body(body).send().map_err(LanError::from_reqwest)?;
+        let status = resp.status().as_u16();
+        let mut buf = Vec::new();
+        let _ = resp.take(64 * 1024).read_to_end(&mut buf);
+        Ok((status, buf))
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn serve_once(body: Vec<u8>, chunked: bool) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = l.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                if chunked {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    let _ = write!(s, "{:x}\r\n", body.len());
+                    let _ = s.write_all(&body);
+                    let _ = s.write_all(b"\r\n0\r\n\r\n");
+                } else {
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = s.write_all(&body);
+                }
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    fn get(url: &str) -> Response {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .unwrap()
+    }
+
+    #[test]
+    fn bodies_over_the_limit_are_refused_before_parsing() {
+        // Declared length too long.
+        let url = serve_once(vec![b'{'; 5000], false);
+        assert!(read_limited(get(&url), 4096).is_err());
+        // No declared length (chunked): refused while reading.
+        let url = serve_once(vec![b'{'; 5000], true);
+        assert!(read_limited(get(&url), 4096).is_err());
+        // Within the limit it passes.
+        let url = serve_once(vec![b'{'; 100], true);
+        assert_eq!(read_limited(get(&url), 4096).unwrap().len(), 100);
+    }
+}
+
+/// Protocol error codes a host may answer with. Anything else a (possibly hostile) host sends
+/// is replaced by `"unknown"`: remote text is never kept, logged or shown.
+const KNOWN_ERROR_CODES: &[&str] = &[
+    "bad_cursor",
+    "bad_request",
+    "busy",
+    "denied",
+    "forbidden",
+    "internal",
+    "invalid_code",
+    "method",
+    "not_found",
+    "pairing_closed",
+    "rate_limited",
+    "stale_cursor",
+    "stopped",
+    "timeout",
+    "too_large",
+    "too_many_streams",
+    "unauthorized",
+];
+
+fn safe_error_code(code: &str) -> String {
+    if KNOWN_ERROR_CODES.contains(&code) {
+        code.to_string()
+    } else {
+        "unknown".to_string()
+    }
+}
+
+#[cfg(test)]
+mod safe_code_tests {
+    use super::*;
+
+    #[test]
+    fn only_protocol_codes_pass() {
+        assert_eq!(safe_error_code("invalid_code"), "invalid_code");
+        assert_eq!(safe_error_code("too_many_streams"), "too_many_streams");
+        assert_eq!(safe_error_code("Bearer abc123secret"), "unknown");
+        assert_eq!(safe_error_code(""), "unknown");
+    }
+}

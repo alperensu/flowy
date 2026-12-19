@@ -17,6 +17,7 @@ pub mod drag;
 pub mod game;
 pub mod i18n;
 pub mod images;
+pub mod lan_service;
 pub mod launch;
 pub mod listen_together;
 pub mod mcp;

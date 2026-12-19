@@ -15,7 +15,7 @@ mod watch;
 pub use access::{is_link_like, validate_rel};
 pub use cover::{MAX_INPUT_PIXELS, THUMB_MAX_PX, cover_path};
 pub use error::LocalError;
-pub use library::{LocalLibrary, OpenedTrack};
+pub use library::{LocalLibrary, OpenedTrack, file_key};
 pub use scanner::{
     BATCH_SIZE, DEFAULT_WORKERS, MAX_DEPTH, ScanOptions, ScanPhase, ScanProgress, ScanReport,
 };

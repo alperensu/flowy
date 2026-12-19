@@ -913,10 +913,15 @@ fn now_unix() -> i64 {
 
 /// The engine decodes AAC only; resolve results come sorted AAC-first.
 fn pick_stream(streams: Vec<AudioStream>) -> Option<AudioStream> {
-    // AAC for online tracks; a local file is accepted in any format (the engine probes it).
-    streams
-        .into_iter()
-        .find(|s| s.codec == AudioCodec::Aac || flowy_audio::local::track_id_of(&s.url).is_some())
+    // AAC for online tracks; a local file or a LAN stream is accepted in any format (the engine
+    // probes it).
+    streams.into_iter().find(|s| {
+        s.codec == AudioCodec::Aac
+            || flowy_audio::local::track_id_of(&s.url).is_some()
+            || s.headers
+                .iter()
+                .any(|(k, _)| k == flowy_store::LAN_STREAM_HEADER)
+    })
 }
 
 impl Controller {
