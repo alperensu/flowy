@@ -29,7 +29,7 @@ use crate::downloads::{CoverUrls, DownloadManager};
 use crate::listen::{ListenAccumulator, ListenClock, ListenSession, monotonic_clock};
 use crate::local::is_local;
 use crate::media::MediaCache;
-use crate::queue::{Queue, QueueSource, track_key};
+use crate::queue::{Queue, QueueSource, RepeatMode, track_key};
 use crate::sleep::{SLEEP_FADE_DEFAULT_SECS, SleepState, SleepTimer, clamp_fade_secs};
 use crate::smart::{
     POOL_LOW, POOL_MAX, SEEDS_PER_BATCH, ShuffleMode, SmartStatus, artist_hidden,
@@ -357,6 +357,14 @@ pub struct Controller {
     restored_awaiting_play: bool,
     /// Why the current track cannot play (shown once when it is skipped).
     unplayable_reason: Option<String>,
+    /// Loads sent to the engine whose `LoadStarted` has not come back yet. The engine answers
+    /// every Load once, in order: only after the LAST one is acknowledged do its events (errors,
+    /// positions, ends) belong to the current track, so a late answer of an earlier load can
+    /// never be applied to a newer track.
+    loads_unacked: u32,
+    /// Local entries (track keys) that failed to open in this play context: auto-advance and
+    /// preloads never pick them again until the user starts something new.
+    failed_local: HashSet<String>,
     preload_mode: PreloadMode,
     /// Last non-stopped engine state; decides autoplay after a stream expiry.
     last_active: PlaybackState,
@@ -745,6 +753,8 @@ impl Controller {
             pending_play: false,
             restored_awaiting_play: false,
             unplayable_reason: None,
+            loads_unacked: 0,
+            failed_local: HashSet::new(),
             preload_mode: PreloadMode::default(),
             last_active: PlaybackState::Playing,
             known_streams: Vec::new(),
@@ -2130,12 +2140,19 @@ impl Controller {
             self.rec_wake_at = Some(t);
             return;
         }
-        let (context, current) = self.queue.smart_context();
+        let (all, all_current) = self.queue.smart_context();
+        // Local tracks have no online radio: they are dropped BEFORE sampling, so the seeds
+        // come from the online tracks of a mixed queue (the anchor keeps its place).
+        let current = all
+            .iter()
+            .take(all_current)
+            .filter(|t| !is_local(t))
+            .count();
+        let context: Vec<&Track> = all.into_iter().filter(|t| !is_local(t)).collect();
         // The playlist's own play counts steer the seeds; no other taste data does.
         let plays = self.store.play_counts().unwrap_or_default();
         let seeds: Vec<_> = pick_seeds(&context, current, self.rec_round, SEEDS_PER_BATCH, &plays)
             .into_iter()
-            .filter(|track| !is_local(track))
             .map(|track| track.id.clone())
             .collect();
         if seeds.is_empty() {
@@ -2943,6 +2960,7 @@ impl Controller {
         self.finish_listen(EndedReason::Skipped);
         self.radio_epoch += 1;
         self.skips = 0;
+        self.failed_local.clear();
     }
 
     fn enter_current_at(&mut self, load: bool, autoplay: bool, start_ms: u64) {
@@ -3059,6 +3077,8 @@ impl Controller {
         // After the sleep timer stopped playback nothing starts by itself (also loads that
         // need no resolve: disk cache, memoized or resolved-ahead streams).
         let autoplay = autoplay && !self.restored_awaiting_play && !self.sleep_stopped;
+        self.loads_unacked += 1;
+        self.engine_ready = false;
         match key {
             Some(key) => self.sink.send(PlayerCommand::LoadCached {
                 stream,
@@ -3576,6 +3596,9 @@ impl Controller {
                 break;
             };
             let key = track_key(&next);
+            if self.failed_local.contains(&key) {
+                continue; // a failed local entry is not opened again by a preload
+            }
             if self.preload_targets.iter().flatten().any(|k| *k == key) {
                 continue;
             }
@@ -3755,7 +3778,7 @@ impl Controller {
                 None => self.toast("Bu şarkı çalınamadı, sıradakine geçiliyor"),
             }
         }
-        match self.queue.skip() {
+        match self.skip_past_failed() {
             Some(_) => self.enter_current_with(true, autoplay),
             None => {
                 self.sink.send(PlayerCommand::Stop);
@@ -3763,6 +3786,20 @@ impl Controller {
                 self.emit_now_playing();
             }
         }
+    }
+
+    /// Skips forward, passing over local entries that already failed in this context (a
+    /// Repeat All queue must not come back to the same missing file). `None` at the end of the
+    /// queue or when only failed entries are left.
+    fn skip_past_failed(&mut self) -> Option<Track> {
+        let limit = self.queue.upcoming().len() + 2;
+        for _ in 0..limit {
+            let t = self.queue.skip()?;
+            if !self.failed_local.contains(&track_key(&t)) {
+                return Some(t);
+            }
+        }
+        None
     }
 
     // ---- engine events --------------------------------------------------------------------
@@ -3885,12 +3922,20 @@ impl Controller {
                 // The engine stopped on this track; skip it like an unplayable one.
                 if self.queue.current().is_some() {
                     if self.queue.current().is_some_and(is_local) {
+                        if let Some(c) = self.queue.current() {
+                            self.failed_local.insert(track_key(c));
+                        }
                         self.unplayable_reason = Some(format!("Yerel dosya çalınamadı: {msg}"));
                     }
                     self.on_unplayable();
                 }
             }
-            PlayerEvent::LoadStarted => self.engine_ready = true,
+            PlayerEvent::LoadStarted => {
+                self.loads_unacked = self.loads_unacked.saturating_sub(1);
+                if self.loads_unacked == 0 {
+                    self.engine_ready = true;
+                }
+            }
             PlayerEvent::CrossfadeStarted { id } => {
                 if self.preload_track(id).is_some() {
                     self.incoming = Some(id);
@@ -4323,7 +4368,17 @@ impl Controller {
             }
             return;
         }
-        self.queue.next();
+        // Repeat One replays the same track (it ended fine); otherwise failed local entries
+        // are passed over.
+        if self.queue.repeat() == RepeatMode::One {
+            self.queue.next();
+        } else if self.skip_past_failed().is_none() {
+            self.sink.send(PlayerCommand::Stop);
+            self.reset_preload();
+            self.state = PlaybackState::Stopped;
+            self.emit_now_playing();
+            return;
+        }
         self.enter_current(true);
     }
 
@@ -4352,6 +4407,10 @@ impl Controller {
                 if local && let Err(e) = &result {
                     // A missing or unreadable file is skipped once (no retry, no re-resolve).
                     self.unplayable_reason = Some(e.message.clone());
+                    self.failed_local.insert(track_key(&track));
+                }
+                if local && result.is_ok() {
+                    self.failed_local.remove(&track_key(&track));
                 }
                 // A Play pressed while this paused load was resolving starts it now. After the
                 // sleep timer stopped playback nothing starts by itself.
@@ -4432,6 +4491,10 @@ impl Controller {
                     && !is_local(&track)
                 {
                     self.note_resolve_failure(e.kind, &track);
+                }
+                if result.is_err() && is_local(&track) {
+                    // Carried to the transition: the failed entry is not opened again.
+                    self.failed_local.insert(track_key(&track));
                 }
                 if let Ok(streams) = result
                     && let Some(stream) = pick_stream(streams)

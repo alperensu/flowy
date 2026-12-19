@@ -493,3 +493,85 @@ fn real_alac_in_m4a_decodes_and_seeks() {
 fn real_aac_in_m4a_decodes_and_seeks() {
     check_real("tone_aac.m4a", 44_100, 2, 2500);
 }
+
+// ---- inceleme düzeltmeleri -------------------------------------------------------------------
+
+struct PanicFiles;
+
+impl LocalFiles for PanicFiles {
+    fn open(&self, _id: &str) -> Result<LocalFile, LocalOpenError> {
+        panic!("açıcı çöktü");
+    }
+}
+
+#[test]
+fn a_panic_while_opening_is_a_load_failure_not_a_lost_result() {
+    let r = TrackSource::open_local(
+        Arc::new(PanicFiles),
+        "x",
+        (44_100, 2),
+        5_000,
+        SourceOptions::default(),
+    );
+    assert!(r.is_err());
+}
+
+#[test]
+fn truncated_and_malformed_files_with_a_nonzero_start_fail_or_play_without_panicking() {
+    let files = Arc::new(DirFiles::new());
+    let mp3 = real_fixture("tone.mp3");
+    let flac = real_fixture("tone.flac");
+    let opus = real_fixture("tone.opus");
+    files.add("m", "t.mp3", &mp3[..mp3.len() / 3]);
+    files.add("f", "t.flac", &flac[..flac.len() / 5]);
+    files.add("o", "t.opus", &opus[..opus.len() / 4]);
+    let mut mangled = flac.clone();
+    for b in mangled.iter_mut().skip(200).step_by(7) {
+        *b ^= 0x5A;
+    }
+    files.add("x", "m.flac", &mangled);
+    for id in ["m", "f", "o", "x"] {
+        // Sonuç Ok ya da Err olabilir; önemli olan dönmesi (panik/asılma yok).
+        if let Ok(mut s) = open(&files, id, 44_100, 2, 1_500) {
+            let _ = read_all(&mut s, 2);
+        }
+    }
+}
+
+/// `a` içindeki `b` dizisinin en iyi örnek kaymasını döndürür (|fark| en küçük).
+fn best_lag(reference: &[f32], probe: &[f32], max_lag: i64) -> i64 {
+    let n = probe.len().min(2000);
+    let mut best = (f32::MAX, 0i64);
+    for lag in -max_lag..=max_lag {
+        let mut err = 0.0f32;
+        for (i, &p) in probe.iter().enumerate().take(n) {
+            let j = i as i64 + lag;
+            if j < 0 || j as usize >= reference.len() {
+                err += 1.0;
+                continue;
+            }
+            err += (p - reference[j as usize]).abs();
+        }
+        if err < best.0 {
+            best = (err, lag);
+        }
+    }
+    best.1
+}
+
+#[test]
+fn opus_pre_skip_applies_only_at_the_real_stream_start() {
+    let files = Arc::new(DirFiles::new());
+    files.add("o", "tone.opus", &real_fixture("tone.opus"));
+    let mut s = open(&files, "o", 48_000, 2, 0).unwrap();
+    let full = read_all(&mut s, 2);
+    let left_full: Vec<f32> = full.iter().step_by(2).copied().collect();
+    // Kayıtlı konumdan taze açılış: örnek hizası sürekli çözümle aynı olmalı.
+    let mut s = open(&files, "o", 48_000, 2, 1_000).unwrap();
+    let part = read_all(&mut s, 2);
+    let left_part: Vec<f32> = part.iter().step_by(2).copied().collect();
+    let skip = 48_000usize; // 1000 ms
+    let skip_samples = &left_part[4800..];
+    let lag = best_lag(&left_full[skip + 4800 - 400..], skip_samples, 400) - 400;
+    assert!(lag.abs() <= 3, "sürekli çözümle örnek kayması {lag}");
+}

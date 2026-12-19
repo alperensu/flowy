@@ -262,6 +262,9 @@ impl DownloadManager {
             .cloned()
             .collect();
         let tracks = &online[..];
+        if tracks.is_empty() {
+            return; // an all-local list leaves no empty collection behind
+        }
         if self
             .inner
             .store

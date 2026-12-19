@@ -217,6 +217,8 @@ pub struct TrackDecoder {
     codec: &'static str,
     pub duration_ms: Option<u64>,
     skip_frames: usize,
+    /// Opus: the header's pre-skip (output frames); timestamps include it, so every seek skips it.
+    opus_pre_skip: usize,
     expired: Arc<AtomicBool>,
     reached_end: bool,
 }
@@ -309,7 +311,10 @@ impl TrackDecoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(map_sym)?;
         let codec = decoder.codec_info().short_name;
-        Ok(TrackDecoder {
+        let opus_head_skip = (codec == "opus")
+            .then(|| params.extra_data.as_deref().and_then(opus_head_pre_skip))
+            .flatten();
+        let mut dec = TrackDecoder {
             format,
             decoder,
             track_id,
@@ -319,9 +324,34 @@ impl TrackDecoder {
             codec,
             duration_ms,
             skip_frames: 0,
+            opus_pre_skip: 0,
             expired,
             reached_end: false,
-        })
+        };
+        if let Some(pre_skip) = opus_head_skip {
+            dec.take_over_opus_pre_skip(pre_skip)?;
+        }
+        Ok(dec)
+    }
+
+    /// The libopus adapter trims the header's pre-skip off whatever packet it decodes first,
+    /// which after a seek (or a fresh open at a saved position) cuts good audio. Decode and
+    /// drop the first packet to use that trim up, rewind, and apply the pre-skip ourselves
+    /// only when playback really starts at the beginning of the stream.
+    fn take_over_opus_pre_skip(&mut self, pre_skip_48k: usize) -> Result<(), DecodeError> {
+        loop {
+            match self.format.next_packet() {
+                Ok(Some(p)) if p.track_id == self.track_id => {
+                    let _ = self.decoder.decode(&p);
+                    break;
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => return Ok(()),
+                Err(e) => return Err(self.map_err(e)),
+            }
+        }
+        self.opus_pre_skip = pre_skip_48k * self.sample_rate as usize / 48_000;
+        self.seek(0)
     }
 
     fn map_err(&self, e: SymError) -> DecodeError {
@@ -402,8 +432,19 @@ impl TrackDecoder {
                 .unwrap_or(0),
             _ => 0,
         };
+        // Opus timestamps count the pre-skip frames as part of the stream: the audio at `ms`
+        // sits `pre_skip` frames after the landing point, wherever the seek lands (at the
+        // start this is the codec's own pre-skip trim).
+        self.skip_frames += self.opus_pre_skip;
         Ok(())
     }
+}
+
+/// Pre-skip (48 kHz frames) from an `OpusHead` identification header.
+fn opus_head_pre_skip(extra: &[u8]) -> Option<usize> {
+    let head = extra.strip_prefix(b"OpusHead")?;
+    let b = head.get(2..4)?;
+    Some(u16::from_le_bytes([b[0], b[1]]) as usize)
 }
 
 /// Streaming FFT resampler with startup-delay trimming and end-of-stream flush.
@@ -926,6 +967,21 @@ impl TrackSource {
     /// Opens a local file through the installed [`crate::local::LocalFiles`]: complete and
     /// seekable, no network and no cache.
     pub fn open_local(
+        files: Arc<dyn crate::local::LocalFiles>,
+        track_id: &str,
+        device: (u32, usize),
+        start_ms: u64,
+        opts: SourceOptions,
+    ) -> Result<Self, DecodeError> {
+        // The file open, the probe and the initial seek all stay inside the panic boundary
+        // (a hostile file must end in a load failure, never a lost load result).
+        catch_unwind(AssertUnwindSafe(|| {
+            Self::open_local_inner(files, track_id, device, start_ms, opts)
+        }))
+        .unwrap_or_else(|_| Err(panic_error()))
+    }
+
+    fn open_local_inner(
         files: Arc<dyn crate::local::LocalFiles>,
         track_id: &str,
         device: (u32, usize),

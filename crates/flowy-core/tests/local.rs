@@ -89,6 +89,10 @@ struct Rig {
 }
 
 fn rig(store: Store) -> Rig {
+    rig_meta(store, Arc::new(FakeMeta))
+}
+
+fn rig_meta(store: Store, meta: Arc<dyn flowy_plugin_api::MetadataProvider>) -> Rig {
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
     sink.set_auto_ack(Some(player.clone()));
@@ -96,7 +100,7 @@ fn rig(store: Store) -> Rig {
     let clock = Arc::new(AtomicU64::new(1_000));
     let c = clock.clone();
     let (handle, events) = Controller::new_with_sink_and_clock(
-        Arc::new(FakeMeta),
+        meta,
         audio.clone(),
         Arc::new(FakeLyrics),
         sink.clone(),
@@ -338,4 +342,111 @@ fn sponsorblock_is_never_asked_for_a_local_track() {
     sink.wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
     std::thread::sleep(Duration::from_millis(400));
     assert!(segs.0.lock().unwrap().is_empty(), "{:?}", segs.0);
+}
+
+fn now_playing_count(r: &Rig, id: &str, wait_ms: u64) -> usize {
+    let end = Instant::now() + Duration::from_millis(wait_ms);
+    let mut n = 0;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        match r.events.recv_timeout(left) {
+            Ok(CoreEvent::NowPlaying(np)) if np.track.as_ref().is_some_and(|t| t.id == id) => {
+                n += 1
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    n
+}
+
+#[test]
+fn a_late_answer_of_an_earlier_load_never_skips_the_newer_track() {
+    let (lib, t) = Lib::new(&["a"]);
+    let r = rig(lib.store.clone());
+    r.sink.set_auto_ack(None);
+    r.play(vec![t[0].clone(), yt("b"), yt("c")]);
+    r.sink
+        .wait_for("load a", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.handle.send(AppCommand::Next);
+    r.sink.wait_for(
+        "load b",
+        |c| matches!(c, PlayerCommand::Load { stream, .. } if stream.url.ends_with("/b.m4a")),
+    );
+    // Engine answers, in order: A's LoadStarted and its (late) failure, then B's LoadStarted.
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    r.player
+        .send(PlayerEvent::Error("A: dosya açılamadı".into()))
+        .unwrap();
+    r.player.send(PlayerEvent::LoadStarted).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        r.sink.loads().len(),
+        2,
+        "B atlanmamalı: {:?}",
+        r.sink.loads()
+    );
+    assert_eq!(r.audio.calls_for("c"), 0);
+}
+
+#[test]
+fn repeat_all_with_one_missing_file_does_not_reopen_it() {
+    let (lib, t) = Lib::new(&["gone"]);
+    lib.delete("gone");
+    let r = rig(lib.store.clone());
+    r.handle
+        .send(AppCommand::SetRepeat(flowy_core::RepeatMode::All));
+    r.play(t.clone());
+    let n = now_playing_count(&r, &t[0].id, 700);
+    // Başlangıç duyurusu + durma duyurusu; yeniden deneme olsaydı beşe kadar çıkardı.
+    assert!(n <= 2, "kayıp dosya yeniden denendi: {n} duyuru");
+    assert!(r.sink.loads().is_empty());
+}
+
+#[test]
+fn a_failed_preload_is_carried_into_the_transition() {
+    let (lib, t) = Lib::new(&["gone"]);
+    lib.delete("gone");
+    let r = rig(lib.store.clone());
+    r.play(vec![yt("y1"), t[0].clone(), yt("y2")]);
+    r.wait_loads(1);
+    r.player
+        .send(PlayerEvent::NearEnd {
+            remaining_ms: 10_000,
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(400)); // preload tried (and failed) for the local entry
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    assert_eq!(r.wait_loads(2)[1], "https://fake/y2.m4a");
+    assert_eq!(
+        now_playing_count(&r, &t[0].id, 300),
+        0,
+        "kayıp parça yeniden seçilmedi"
+    );
+}
+
+#[test]
+fn smart_shuffle_seeds_come_from_the_online_tracks_of_a_mixed_queue() {
+    let (lib, t) = Lib::new(&["l1", "l2", "l3", "l4", "l5", "l6"]);
+    let seeds = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let meta = Arc::new(RecordingRadioMeta {
+        delay: Duration::from_millis(0),
+        seeds: seeds.clone(),
+    });
+    let r = rig_meta(lib.store.clone(), meta);
+    let mut tracks = t.clone();
+    tracks.extend(["a", "b", "c", "d"].map(yt));
+    r.handle.send(AppCommand::PlayContext {
+        tracks,
+        start: 0,
+        source: QueueSource::Playlist("local:1".into()),
+    });
+    r.handle
+        .send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Smart));
+    let end = Instant::now() + Duration::from_secs(5);
+    while seeds.lock().unwrap().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut asked = seeds.lock().unwrap().clone();
+    asked.sort_unstable();
+    assert_eq!(asked, ["a", "b", "c", "d"], "yalnız çevrimiçi tohumlar");
 }
