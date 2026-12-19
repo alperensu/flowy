@@ -22,6 +22,8 @@ pub const MAX_STREAMS: usize = 4;
 pub const MAX_STREAMS_PER_DEVICE: usize = 2;
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 pub const MAX_PAIR_BODY: usize = 4 * 1024;
+/// Largest catalog page body (host trims pages to fit; receiver refuses more).
+pub const MAX_CATALOG_BYTES: usize = 256 * 1024;
 /// Largest cover thumbnail the host serves.
 pub const MAX_COVER_BYTES: u64 = 2 * 1024 * 1024;
 /// Pairing code: eight digits, valid two minutes, five wrong guesses.
@@ -33,13 +35,13 @@ pub const PAIR_RATE_PER_MIN: usize = 10;
 
 pub const PAIR_PREFIX: &str = "flowy-pair:v1:";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PairRequest {
     pub code: String,
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PairResponse {
     pub host_id: String,
     pub host_label: String,
@@ -102,13 +104,43 @@ pub struct CatalogPage {
 }
 
 /// A parsed `flowy-pair:v1:<ip>:<port>:<host_id>:<fingerprint>:<code>` string.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PairingString {
     pub address: Ipv4Addr,
     pub port: u16,
     pub host_id: String,
     pub fingerprint: String,
     pub code: String,
+}
+
+impl std::fmt::Debug for PairRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairRequest")
+            .field("code", &"<gizli>")
+            .field("label", &self.label)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for PairResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairResponse")
+            .field("host_id", &self.host_id)
+            .field("device_id", &self.device_id)
+            .field("token", &"<gizli>")
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for PairingString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingString")
+            .field("address", &self.address)
+            .field("port", &self.port)
+            .field("host_id", &self.host_id)
+            .field("code", &"<gizli>")
+            .finish()
+    }
 }
 
 impl PairingString {
@@ -186,6 +218,22 @@ pub fn clean_label(label: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_output_hides_secrets() {
+        let r = PairResponse {
+            host_id: "h".into(),
+            host_label: "x".into(),
+            device_id: "d".into(),
+            token: "SECRET-TOKEN".into(),
+        };
+        let q = PairRequest {
+            code: "12345678".into(),
+            label: "T".into(),
+        };
+        let text = format!("{r:?} {q:?}");
+        assert!(!text.contains("SECRET-TOKEN") && !text.contains("12345678"));
+    }
 
     #[test]
     fn pairing_string_round_trips() {

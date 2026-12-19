@@ -57,6 +57,8 @@ impl HostIdentity {
         if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path))
             && Self::usable(&cert, &key)
         {
+            // The key must be private; if that cannot be made so, refuse to run.
+            ensure_private(&key_path)?;
             let fingerprint = fingerprint_of(&cert);
             return Ok(Self {
                 cert_der: cert,
@@ -194,52 +196,166 @@ pub fn pinned_client_config(fingerprint: &str) -> anyhow::Result<ClientConfig> {
     Ok(cfg)
 }
 
-/// Writes `bytes` to `path` through a temporary file, readable only by the current user where
-/// the platform lets us say so (mode 0600; on Windows the file inherits the profile ACL and an
-/// `icacls` call removes inheritance, best effort).
+/// Writes `bytes` to `path` through a new, uniquely named temporary file that is private from
+/// the moment it exists (unix: mode 0600; Windows: a protected DACL granting only the current
+/// user, set at creation), then renames it into place. Fails when privacy cannot be set up.
 pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut tmp: PathBuf = path.to_path_buf();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    tmp.set_file_name(format!("{}.tmp", name.as_deref().unwrap_or("secret")));
-    {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp).context("gizli dosya yazılamadı")?;
+    tmp.set_file_name(format!(
+        "{}.{}.tmp",
+        name.as_deref().unwrap_or("secret"),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let written = (|| -> anyhow::Result<()> {
+        let mut f = create_private_new(&tmp).context("gizli dosya oluşturulamadı")?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    restrict_to_current_user(&tmp);
-    std::fs::rename(&tmp, path).context("gizli dosya yerine konamadı")?;
-    Ok(())
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::Error::new(e).context("gizli dosya yerine konamadı")
+    })
+}
+
+/// Makes sure an existing secret file is private, or fails: on unix it tightens the mode to
+/// 0600; on Windows it rewrites the file under an owner-only DACL.
+pub fn ensure_private(path: &Path) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(path)?;
+        if meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .context("gizli dosyanın izinleri sıkılaştırılamadı")?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+        {
+            let done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+            if done.iter().any(|p| p == path) {
+                return Ok(());
+            }
+        }
+        let bytes = std::fs::read(path)?;
+        write_private(path, &bytes)?;
+        DONE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(path.to_path_buf());
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn create_private_new(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
 }
 
 #[cfg(windows)]
-fn restrict_to_current_user(path: &Path) {
-    use std::os::windows::process::CommandExt;
-    let Ok(user) = std::env::var("USERNAME") else {
-        return;
+fn create_private_new(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::io::Error;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree,
     };
-    if user.is_empty() || user.contains(['"', ':', '\\', '/']) {
-        return;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: plain Win32 calls with buffers owned here; every handle and allocation is
+    // released before returning.
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0u8; len.max(1) as usize];
+        if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+            let e = Error::last_os_error();
+            CloseHandle(token);
+            return Err(e);
+        }
+        CloseHandle(token);
+        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
+        let mut sid_w: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut sid_w) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let mut n = 0;
+        while *sid_w.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid_w, n));
+        LocalFree(sid_w.cast());
+
+        // Protected DACL (no inheritance), full access for this user only.
+        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{sid})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut sd = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err(Error::last_os_error());
+        }
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let h = CreateFileW(
+            wide.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &attrs,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        let err = Error::last_os_error();
+        LocalFree(sd);
+        if h == INVALID_HANDLE_VALUE {
+            return Err(err);
+        }
+        Ok(std::fs::File::from_raw_handle(h))
     }
-    // Best effort: a failure leaves the (already per-user) profile ACL in place.
-    let _ = std::process::Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:F"))
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
 }
 
-#[cfg(not(windows))]
-fn restrict_to_current_user(_path: &Path) {}
+#[cfg(not(any(unix, windows)))]
+fn create_private_new(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
 
 #[cfg(test)]
 mod tests {

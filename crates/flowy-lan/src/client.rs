@@ -8,7 +8,25 @@ use reqwest::blocking::{Client, Response};
 use reqwest::redirect::Policy;
 
 use crate::tls::{FINGERPRINT_MISMATCH, pinned_client_config};
-use crate::wire::{CatalogPage, ErrorBody, MAX_COVER_BYTES, PairRequest, PairResponse};
+use crate::wire::{
+    CatalogPage, ErrorBody, MAX_CATALOG_BYTES, MAX_COVER_BYTES, MAX_PAGE, MAX_PAIR_BODY,
+    PairRequest, PairResponse,
+};
+
+/// Reads at most `limit` bytes of a response body (a longer one is refused before parsing).
+pub(crate) fn read_limited(resp: Response, limit: usize) -> Result<Vec<u8>, LanError> {
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(LanError::Protocol("yanıt çok büyük".into()));
+    }
+    let mut buf = Vec::new();
+    resp.take(limit as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| LanError::Network(e.to_string()))?;
+    if buf.len() > limit {
+        return Err(LanError::Protocol("yanıt çok büyük".into()));
+    }
+    Ok(buf)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LanError {
@@ -152,7 +170,8 @@ impl LanClient {
         if !resp.status().is_success() {
             return Err(Self::fail(resp));
         }
-        resp.json().map_err(|e| LanError::Protocol(e.to_string()))
+        let body = read_limited(resp, MAX_PAIR_BODY)?;
+        serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))
     }
 
     pub fn catalog(
@@ -176,7 +195,13 @@ impl LanClient {
         if !resp.status().is_success() {
             return Err(Self::fail(resp));
         }
-        resp.json().map_err(|e| LanError::Protocol(e.to_string()))
+        let body = read_limited(resp, MAX_CATALOG_BYTES)?;
+        let page: CatalogPage =
+            serde_json::from_slice(&body).map_err(|e| LanError::Protocol(e.to_string()))?;
+        if page.rows.len() > MAX_PAGE {
+            return Err(LanError::Protocol("sayfa çok uzun".into()));
+        }
+        Ok(page)
     }
 
     /// Opens the audio stream; the caller reads the body. `range` is a `Range` header value,
@@ -187,13 +212,26 @@ impl LanClient {
         range: Option<&str>,
         if_range: Option<&str>,
     ) -> Result<Response, LanError> {
+        self.audio_with(false, track_id, range, if_range)
+    }
+
+    /// Like [`LanClient::audio`]; `head` sends a HEAD (status and headers only).
+    pub fn audio_with(
+        &self,
+        head: bool,
+        track_id: &str,
+        range: Option<&str>,
+        if_range: Option<&str>,
+    ) -> Result<Response, LanError> {
         if !flowy_store::is_uuid_like(track_id) {
             return Err(LanError::NotFound);
         }
-        let mut rb = self.authed(
-            self.http
-                .get(format!("{}/v1/tracks/{track_id}/audio", self.base)),
-        );
+        let url = format!("{}/v1/tracks/{track_id}/audio", self.base);
+        let mut rb = self.authed(if head {
+            self.http.head(url)
+        } else {
+            self.http.get(url)
+        });
         if let Some(r) = range {
             rb = rb.header("Range", r);
         }
@@ -287,5 +325,59 @@ impl LanClient {
         let mut buf = Vec::new();
         let _ = resp.take(64 * 1024).read_to_end(&mut buf);
         Ok((status, buf))
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn serve_once(body: Vec<u8>, chunked: bool) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = l.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                if chunked {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+                    let _ = write!(s, "{:x}\r\n", body.len());
+                    let _ = s.write_all(&body);
+                    let _ = s.write_all(b"\r\n0\r\n\r\n");
+                } else {
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = s.write_all(&body);
+                }
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    fn get(url: &str) -> Response {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .unwrap()
+    }
+
+    #[test]
+    fn bodies_over_the_limit_are_refused_before_parsing() {
+        // Declared length too long.
+        let url = serve_once(vec![b'{'; 5000], false);
+        assert!(read_limited(get(&url), 4096).is_err());
+        // No declared length (chunked): refused while reading.
+        let url = serve_once(vec![b'{'; 5000], true);
+        assert!(read_limited(get(&url), 4096).is_err());
+        // Within the limit it passes.
+        let url = serve_once(vec![b'{'; 100], true);
+        assert_eq!(read_limited(get(&url), 4096).unwrap().len(), 100);
     }
 }

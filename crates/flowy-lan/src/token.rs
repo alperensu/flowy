@@ -65,7 +65,11 @@ impl FileTokenStore {
 
 impl TokenStore for FileTokenStore {
     fn get(&self, host_id: &str) -> anyhow::Result<Option<String>> {
-        match std::fs::read_to_string(self.path(host_id)?) {
+        let path = self.path(host_id)?;
+        if path.exists() {
+            crate::tls::ensure_private(&path)?;
+        }
+        match std::fs::read_to_string(path) {
             Ok(s) => Ok(Some(s.trim().to_string()).filter(|s| !s.is_empty())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),

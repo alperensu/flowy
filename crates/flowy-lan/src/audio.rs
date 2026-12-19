@@ -76,7 +76,11 @@ impl AudioProvider for LanAudio {
             expires_at: None,
             loudness_db: None,
             // Marks the stream as LAN so the player accepts any container.
-            headers: vec![(LAN_STREAM_HEADER.to_string(), "1".to_string())],
+            headers: {
+                let mut h = vec![(LAN_STREAM_HEADER.to_string(), "1".to_string())];
+                h.extend(self.gateway.stream_headers());
+                h
+            },
         }])
     }
 }

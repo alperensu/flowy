@@ -78,6 +78,7 @@ impl Fixture {
                 pair_window: Duration::from_secs(60),
                 approve_timeout: Duration::from_secs(5),
                 stall_timeout: Duration::from_secs(5),
+                admit_delay: Duration::ZERO,
             },
             Arc::new(FixedApprover(true)),
             &[1000, 4000],
@@ -101,13 +102,16 @@ impl Fixture {
             let bytes = payload(*size, i as u8 + 1);
             let rel = format!("p{i}.mp3");
             std::fs::write(root.join(&rel), &bytes).unwrap();
-            records.push(record(
-                &id,
-                &pub_root.id,
-                &rel,
-                *size,
-                &format!("Şarkı {i}"),
-            ));
+            let mut rec = record(&id, &pub_root.id, &rel, *size, &format!("Şarkı {i}"));
+            // The index holds the file's real mtime, as a scan would have recorded it.
+            rec.mtime_ms = std::fs::metadata(root.join(&rel))
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
+            records.push(rec);
             published.push((id, bytes));
         }
         let hidden_id = uuid();
@@ -1011,10 +1015,23 @@ fn gateway_streams_with_ranges_and_serves_offline_copies() {
     assert!(url.starts_with("http://127.0.0.1:"));
     assert!(!url.contains("p1.mp3"));
 
-    let http = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap();
+    let (gw_name, gw_secret) = gw.stream_headers().remove(0);
+    assert!(!url.contains(&gw_secret), "the secret is not in the URL");
+    let client_with = |secret: Option<&str>| {
+        let mut h = reqwest::header::HeaderMap::new();
+        if let Some(s) = secret {
+            h.insert(
+                reqwest::header::HeaderName::from_bytes(gw_name.as_bytes()).unwrap(),
+                s.parse().unwrap(),
+            );
+        }
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .default_headers(h)
+            .build()
+            .unwrap()
+    };
+    let http = client_with(Some(&gw_secret));
     let r = http
         .get(&url)
         .header("Range", "bytes=100-199")
@@ -1032,17 +1049,25 @@ fn gateway_streams_with_ranges_and_serves_offline_copies() {
         .unwrap();
     assert_eq!(r.status().as_u16(), 416);
 
-    // Wrong secret, a path-looking id and a foreign Host header are all refused.
-    let bad = url.replace(
-        &gw.url_for(&lan_id)
+    // No secret, a wrong secret, a path-looking id and a foreign Host header are all refused.
+    assert_eq!(
+        client_with(None)
+            .get(&url)
+            .send()
             .unwrap()
-            .split('/')
-            .nth(3)
-            .unwrap()
-            .to_string(),
-        "nope",
+            .status()
+            .as_u16(),
+        404
     );
-    assert_eq!(http.get(&bad).send().unwrap().status().as_u16(), 404);
+    assert_eq!(
+        client_with(Some("nope"))
+            .get(&url)
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
+        404
+    );
     let traversal = format!("http://127.0.0.1:{}/x/..%2F..%2Fetc/passwd", gw.port());
     assert_eq!(http.get(&traversal).send().unwrap().status().as_u16(), 404);
     let mut raw = TcpStream::connect(("127.0.0.1", gw.port())).unwrap();
@@ -1052,7 +1077,7 @@ fn gateway_streams_with_ranges_and_serves_offline_copies() {
         .1;
     write!(
         raw,
-        "GET {path} HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: evil.example\r\n{gw_name}: {gw_secret}\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut out = String::new();
@@ -1096,4 +1121,317 @@ fn entries_serialize_without_internal_fields() {
     let e = LanEntry::Local { track_id: uuid() };
     let j = serde_json::to_string(&e).unwrap();
     assert!(j.contains("\"kind\":\"local\""));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 2: review findings
+
+fn fixture_with(stall_ms: u64, admit_ms: u64, sizes: &[usize]) -> Fixture {
+    Fixture::with(
+        HostConfig {
+            allow_loopback: true,
+            revision_recheck: Duration::ZERO,
+            stall_timeout: Duration::from_millis(stall_ms),
+            admit_delay: Duration::from_millis(admit_ms),
+            ..HostConfig::default()
+        },
+        Arc::new(FixedApprover(true)),
+        sizes,
+    )
+}
+
+#[test]
+fn revoke_between_authentication_and_the_body_sends_nothing() {
+    let fx = fixture_with(5000, 700, &[2 * 1024 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let id = fx.published[0].0.clone();
+    let client = fx.receiver.stream_client(&hid).unwrap();
+    let worker = std::thread::spawn(move || client.audio(&id, None, None).map(|_| ()));
+    // The request is past authentication and waiting inside the admit window.
+    std::thread::sleep(Duration::from_millis(250));
+    let device = fx.host.devices().unwrap()[0].device_id.clone();
+    assert!(fx.host.revoke_device(&device).unwrap());
+    assert_eq!(worker.join().unwrap().unwrap_err(), LanError::Unauthorized);
+}
+
+#[test]
+fn a_stalled_reader_is_dropped_and_its_slot_returns() {
+    let fx = fixture_with(400, 0, &[48 * 1024 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let id = fx.published[0].0.clone();
+    let client = fx.receiver.stream_client(&hid).unwrap();
+    // Two readers that never read: the per-device cap is used up.
+    let a = client.audio(&id, None, None).unwrap();
+    let b = client.audio(&id, None, None).unwrap();
+    assert_eq!(
+        client.audio(&id, None, None).map(|_| ()).unwrap_err(),
+        LanError::Refused("too_many_streams".into())
+    );
+    // The host gives up on them after the stall timeout (they are still open on our side).
+    let mut ok = false;
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(250));
+        if client.audio(&id, Some("bytes=0-0"), None).is_ok() {
+            ok = true;
+            break;
+        }
+    }
+    assert!(ok, "stalled streams kept their slots");
+    drop((a, b));
+}
+
+#[test]
+fn a_file_changed_after_indexing_gets_a_new_etag_and_a_new_revision() {
+    let fx = fixture_with(5000, 0, &[1000]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let id = fx.published[0].0.clone();
+    let before = fx.host.catalog_revision().unwrap();
+    let client = fx.receiver.client(&hid).unwrap();
+    let first = client.audio(&id, Some("bytes=0-9"), None).unwrap();
+    let old_etag = first.headers()["etag"].to_str().unwrap().to_string();
+    drop(first);
+    // The file changes under the index (size and mtime).
+    std::fs::write(fx.pub_root.join("p0.mp3"), payload(1500, 9)).unwrap();
+    let resp = client
+        .audio(&id, Some("bytes=0-9"), Some(&old_etag))
+        .unwrap();
+    // If-Range no longer matches: the whole (new) file, with its own ETag.
+    assert_eq!(resp.status().as_u16(), 200);
+    let new_etag = resp.headers()["etag"].to_str().unwrap().to_string();
+    assert_ne!(new_etag, old_etag);
+    assert_eq!(resp.bytes().unwrap().len(), 1500);
+    // The catalog is marked stale: receivers see another revision and refresh.
+    assert_ne!(fx.host.catalog_revision().unwrap(), before);
+}
+
+#[test]
+fn head_and_ranges_through_the_gateway() {
+    let fx = fixture_with(5000, 0, &[1000, 4000]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let (tid, bytes) = fx.published[1].clone();
+    let lan_id = flowy_store::lan_track_id(&hid, &tid);
+    let gw = LanGateway::start(fx.receiver.clone()).unwrap();
+    let url = gw.url_for(&lan_id).unwrap();
+    let (n, v) = gw.stream_headers().remove(0);
+    let http = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let send = |m: reqwest::Method, range: Option<&str>| {
+        let mut rb = http.request(m, &url).header(n.as_str(), v.as_str());
+        if let Some(r) = range {
+            rb = rb.header("Range", r);
+        }
+        rb.send().unwrap()
+    };
+    let r = send(reqwest::Method::HEAD, None);
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(r.headers()["content-length"], bytes.len().to_string());
+    let r = send(reqwest::Method::HEAD, Some("bytes=10-19"));
+    assert_eq!(r.status().as_u16(), 206);
+    assert_eq!(r.headers()["content-length"], "10");
+    assert!(
+        r.headers()["content-range"]
+            .to_str()
+            .unwrap()
+            .starts_with("bytes 10-19/")
+    );
+    let r = send(reqwest::Method::HEAD, Some("bytes=999999-"));
+    assert_eq!(r.status().as_u16(), 416);
+    let r = send(reqwest::Method::GET, Some("bytes=999999-"));
+    assert_eq!(r.status().as_u16(), 416);
+    gw.stop();
+}
+
+#[test]
+fn gateway_caps_connections_and_headers_before_parsing() {
+    let fx = fixture_with(5000, 0, &[100]);
+    fx.start();
+    fx.pair();
+    let gw = LanGateway::start(fx.receiver.clone()).unwrap();
+    let addr = ("127.0.0.1", gw.port());
+    let held: Vec<TcpStream> = (0..8).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut extra = TcpStream::connect(addr).unwrap();
+    extra
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut b = [0u8; 1];
+    assert!(matches!(extra.read(&mut b), Ok(0) | Err(_)));
+    drop(held);
+    std::thread::sleep(Duration::from_millis(300));
+    // Endless header lines are cut off, not accumulated.
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let _ = s.write_all(b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+    let line = format!("X-Pad: {}\r\n", "a".repeat(1000));
+    let mut cut = false;
+    for _ in 0..200 {
+        if s.write_all(line.as_bytes()).is_err() {
+            cut = true;
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out);
+    assert!(
+        cut || text.starts_with("HTTP/1.1 431")
+            || text.starts_with("HTTP/1.1 400")
+            || out.is_empty(),
+        "{text}"
+    );
+    gw.stop();
+}
+
+#[test]
+fn two_downloads_near_the_quota_cannot_both_reserve_room() {
+    let fx = fixture_with(5000, 0, &[3 * 1024 * 1024, 3 * 1024 * 1024]);
+    let receiver = Arc::new(LanReceiver::new(
+        fx.recv_store.clone(),
+        fx.tokens.clone(),
+        &fx.offline_dir,
+        ReceiverConfig {
+            offline_quota: 4 * 1024 * 1024,
+            ..ReceiverConfig::default()
+        },
+    ));
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    receiver.refresh(&hid).unwrap();
+    let ids: Vec<String> = fx.published.iter().map(|p| p.0.clone()).collect();
+    let handles: Vec<_> = ids
+        .into_iter()
+        .map(|tid| {
+            let (r, h) = (receiver.clone(), hid.clone());
+            std::thread::spawn(move || {
+                r.download(&h, &tid, &AtomicBool::new(false), &mut |_, _| {})
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    let used: u64 = receiver
+        .offline_rows(None)
+        .unwrap()
+        .iter()
+        .map(|r| r.expected_len)
+        .sum();
+    assert!(used <= 4 * 1024 * 1024);
+}
+
+#[test]
+fn the_same_track_has_one_writer_and_removal_stops_it() {
+    let fx = fixture_with(5000, 0, &[24 * 1024 * 1024]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    fx.receiver.refresh(&hid).unwrap();
+    let tid = fx.published[0].0.clone();
+    let (r, h, t) = (fx.receiver.clone(), hid.clone(), tid.clone());
+    let first = std::thread::spawn(move || {
+        r.download(&h, &t, &AtomicBool::new(false), &mut |_, _| {
+            std::thread::sleep(Duration::from_millis(2));
+        })
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    // A second writer for the same track is refused.
+    assert!(
+        fx.receiver
+            .download(&hid, &tid, &AtomicBool::new(false), &mut |_, _| {})
+            .is_err()
+    );
+    // Removing the copy stops the first writer and nothing is recreated.
+    fx.receiver.remove_offline(&hid, &tid).unwrap();
+    assert_eq!(first.join().unwrap().unwrap_err(), LanError::Cancelled);
+    assert!(fx.recv_store.lan_offline_get(&hid, &tid).unwrap().is_none());
+    assert!(fx.receiver.offline_file(&hid, &tid).is_none());
+    let leftovers = std::fs::read_dir(&fx.offline_dir)
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn concurrent_refreshes_leave_one_consistent_mirror() {
+    let fx = fixture_with(5000, 0, &[1000, 2000]);
+    fx.start();
+    fx.pair();
+    let hid = fx.host_id();
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let (r, h) = (fx.receiver.clone(), hid.clone());
+            std::thread::spawn(move || r.refresh(&h))
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap().unwrap();
+    }
+    assert_eq!(fx.receiver.tracks(&hid, None, 100).unwrap().len(), 2);
+    let host = fx.recv_store.lan_host(&hid).unwrap().unwrap();
+    assert!(host.active_snapshot.is_some());
+    assert!(!host.stale);
+}
+
+#[test]
+fn secret_files_are_private_to_the_current_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret.bin");
+    flowy_lan::write_private(&path, b"x").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"x");
+    // Replacing keeps it private and leaves no temp file behind.
+    flowy_lan::write_private(&path, b"yy").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"yy");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let user = std::env::var("USERNAME").unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains(":(") || l.contains(":\\"))
+            .collect();
+        assert!(!lines.is_empty(), "{text}");
+        for l in &lines {
+            let who = l
+                .trim()
+                .trim_start_matches(&path.display().to_string())
+                .trim();
+            assert!(
+                who.to_lowercase().contains(&user.to_lowercase()) || who.contains("SYSTEM"),
+                "unexpected ACE: {l}"
+            );
+        }
+        assert!(
+            !text.contains("Everyone") && !text.contains("BUILTIN\\Users"),
+            "{text}"
+        );
+    }
 }

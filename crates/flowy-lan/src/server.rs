@@ -10,10 +10,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -23,7 +21,7 @@ use bytes::Bytes;
 use flowy_local::{LocalError, LocalLibrary};
 use flowy_store::{LanDevice, LocalTrackRecord, Store, is_uuid_like, media_rev};
 use http_body_util::{BodyExt, Limited};
-use hyper::body::{Body, Frame, Incoming, SizeHint};
+use hyper::body::Incoming;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -39,6 +37,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::pairing::{Attempt, PairApproval, PairApprover, Pairing, PairingOffer};
+use crate::stream::{HostBody, TimedIo, pump_reader};
 use crate::tls::HostIdentity;
 use crate::wire::{
     CatalogPage, CatalogRow, DEFAULT_PAGE, ErrorBody, MAX_CONNECTIONS, MAX_COVER_BYTES,
@@ -61,6 +60,10 @@ pub struct HostConfig {
     pub revision_recheck: Duration,
     /// A media response that makes no progress for this long is dropped.
     pub stall_timeout: Duration,
+    /// Test hook: pause between opening a file and admitting the stream (the window a
+    /// revoke must not slip through). Zero in the product.
+    #[doc(hidden)]
+    pub admit_delay: Duration,
 }
 
 impl Default for HostConfig {
@@ -71,6 +74,7 @@ impl Default for HostConfig {
             approve_timeout: Duration::from_secs(60),
             revision_recheck: Duration::from_secs(2),
             stall_timeout: Duration::from_secs(30),
+            admit_delay: Duration::ZERO,
         }
     }
 }
@@ -82,6 +86,10 @@ struct Shared {
     cfg: HostConfig,
     approver: Arc<dyn PairApprover>,
     pairing: Pairing,
+    /// Serializes "is this device still allowed" with "register the stream" and with revoke.
+    gate: Mutex<()>,
+    /// Tracks whose live file no longer matches the catalog and were already announced.
+    stale_marked: Mutex<std::collections::HashSet<String>>,
     /// Per-device cut-off flags of live streams; set on revoke.
     cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
     stream_counts: Mutex<HashMap<String, usize>>,
@@ -123,6 +131,8 @@ impl LanHost {
                 host_id: state.host_id,
                 cfg,
                 approver,
+                gate: Mutex::new(()),
+                stale_marked: Mutex::default(),
                 cancel: Mutex::default(),
                 stream_counts: Mutex::default(),
                 media_slots: Arc::new(Semaphore::new(MAX_STREAMS)),
@@ -275,6 +285,9 @@ impl LanHost {
 
     /// Revokes a device: its token stops working at once and its live streams are cut.
     pub fn revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
+        // Under the gate: a request that is being admitted either registered its stream before
+        // this (and is cancelled below) or sees the revoked device afterwards.
+        let _gate = self.shared.gate.lock().unwrap_or_else(|e| e.into_inner());
         let done = self.shared.store.lan_revoke_device(device_id)?;
         if let Some(flag) = self
             .shared
@@ -312,44 +325,6 @@ impl Drop for LanHost {
 
 // ---------------------------------------------------------------------------------------------
 // Response plumbing
-
-enum HostBody {
-    Empty,
-    Full(Option<Bytes>),
-    Stream(mpsc::Receiver<io::Result<Bytes>>),
-}
-
-impl Body for HostBody {
-    type Data = Bytes;
-    type Error = io::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        match &mut *self {
-            HostBody::Empty => Poll::Ready(None),
-            HostBody::Full(b) => Poll::Ready(b.take().map(|b| Ok(Frame::data(b)))),
-            HostBody::Stream(rx) => rx.poll_recv(cx).map(|o| o.map(|r| r.map(Frame::data))),
-        }
-    }
-
-    fn is_end_stream(&self) -> bool {
-        match self {
-            HostBody::Empty => true,
-            HostBody::Full(b) => b.is_none(),
-            HostBody::Stream(_) => false,
-        }
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        match self {
-            HostBody::Full(Some(b)) => SizeHint::with_exact(b.len() as u64),
-            HostBody::Empty | HostBody::Full(None) => SizeHint::with_exact(0),
-            HostBody::Stream(_) => SizeHint::default(),
-        }
-    }
-}
 
 type Resp = Response<HostBody>;
 
@@ -457,6 +432,7 @@ async fn connection(
         Ok(Ok(t)) => t,
         _ => return,
     };
+    let shared_stall = shared.cfg.stall_timeout;
     let service = service_fn(move |req: Request<Incoming>| {
         let shared = shared.clone();
         async move { Ok::<_, Infallible>(route(shared, peer, req).await) }
@@ -466,7 +442,7 @@ async fn connection(
         .header_read_timeout(Duration::from_secs(10))
         .max_buf_size(MAX_HEADER_BYTES)
         .keep_alive(true)
-        .serve_connection(TokioIo::new(tls), service);
+        .serve_connection(TokioIo::new(TimedIo::new(tls, shared_stall)), service);
     tokio::pin!(conn);
     tokio::select! {
         _ = &mut conn => {}
@@ -509,7 +485,7 @@ async fn route(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) ->
         if req.method() != Method::GET {
             return err_resp(ApiErr::new(StatusCode::METHOD_NOT_ALLOWED, "method"));
         }
-        return catalog_route(shared, req.uri().query().map(str::to_string)).await;
+        return catalog_route(shared, device_id, req.uri().query().map(str::to_string)).await;
     }
     // /v1/tracks/{id}/audio | cover
     let parts: Vec<&str> = path.split('/').collect();
@@ -519,7 +495,7 @@ async fn route(shared: Arc<Shared>, peer: SocketAddr, req: Request<Incoming>) ->
     };
     match what {
         "audio" => audio_route(shared, device_id, id, req).await,
-        "cover" => cover_route(shared, id).await,
+        "cover" => cover_route(shared, device_id, id).await,
         _ => err_resp(ApiErr::new(StatusCode::NOT_FOUND, "not_found")),
     }
 }
@@ -710,7 +686,24 @@ fn current_revision(shared: &Shared, force: bool) -> anyhow::Result<i64> {
     {
         return Ok(rev);
     }
-    let rev = shared.store.lan_sync_revision()?;
+    let mut rev = shared.store.lan_sync_revision()?;
+    // Tracks whose live file no longer matches the catalog change the revision, so receivers
+    // refresh (the index is stale until the next scan).
+    let stale = shared
+        .stale_marked
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !stale.is_empty() {
+        let mut keys: Vec<&String> = stale.iter().collect();
+        keys.sort();
+        let mut h = Sha256::new();
+        h.update(rev.to_le_bytes());
+        for k in keys {
+            h.update(k.as_bytes());
+        }
+        let d = h.finalize();
+        rev = i64::from_le_bytes(d[..8].try_into().expect("8 bytes")) & i64::MAX;
+    }
     *cache = Some((Instant::now(), rev));
     Ok(rev)
 }
@@ -822,6 +815,10 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
     }
     let mut rows = Vec::new();
     let next;
+    let base_off = match &section {
+        Section::Rest(o) => *o,
+        Section::Tracks(_) => 0,
+    };
     match section {
         Section::Tracks(after) => {
             let page = shared
@@ -851,6 +848,34 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
             next = more.then(|| encode_cursor(rev, &Section::Rest(off + taken)));
         }
     }
+    // A page never exceeds the byte budget the receiver will accept: cut it and point the
+    // cursor at the first row that was left out.
+    let mut next = next;
+    let mut used = 512usize;
+    let mut keep = rows.len();
+    for (i, r) in rows.iter().enumerate() {
+        used += serde_json::to_vec(r).map(|v| v.len() + 1).unwrap_or(0);
+        if used > CATALOG_PAGE_BUDGET && i > 0 {
+            keep = i;
+            break;
+        }
+    }
+    if keep < rows.len() {
+        rows.truncate(keep);
+        let tracks = rows
+            .iter()
+            .take_while(|r| matches!(r, CatalogRow::Track { .. }))
+            .count();
+        next = Some(if tracks == keep {
+            let last = match rows.last() {
+                Some(CatalogRow::Track { id, .. }) => Some(id.clone()),
+                _ => None,
+            };
+            encode_cursor(rev, &Section::Tracks(last))
+        } else {
+            encode_cursor(rev, &Section::Rest(base_off + keep - tracks))
+        });
+    }
     Ok(CatalogPage {
         host_id,
         revision: rev,
@@ -860,12 +885,31 @@ fn catalog_page(shared: &Shared, q: CatalogQuery) -> Result<CatalogPage, ApiErr>
     })
 }
 
-async fn catalog_route(shared: Arc<Shared>, query: Option<String>) -> Resp {
+/// Largest JSON a catalog page may reach (the receiver refuses more than 256 KiB).
+const CATALOG_PAGE_BUDGET: usize = 240 * 1024;
+
+/// Under the gate: the device is still active. Called right before a response is produced,
+/// so a revoke that came after authentication is honoured.
+fn ensure_active(shared: &Shared, device: &str) -> Result<(), ApiErr> {
+    let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.store.lan_device_active(device).unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"))
+    }
+}
+
+async fn catalog_route(shared: Arc<Shared>, device: String, query: Option<String>) -> Resp {
     let q = match parse_query(query.as_deref()) {
         Ok(q) => q,
         Err(e) => return err_resp(e),
     };
-    let work = tokio::task::spawn_blocking(move || catalog_page(&shared, q)).await;
+    let work = tokio::task::spawn_blocking(move || {
+        let page = catalog_page(&shared, q)?;
+        ensure_active(&shared, &device)?;
+        Ok::<_, ApiErr>(page)
+    })
+    .await;
     match work {
         Ok(Ok(page)) => json_resp(StatusCode::OK, &page),
         Ok(Err(e)) => err_resp(e),
@@ -1005,9 +1049,20 @@ fn device_flag(shared: &Shared, device: &str) -> Arc<AtomicBool> {
 }
 
 struct OpenedAudio {
-    rec: LocalTrackRecord,
+    /// The catalog row with the size and mtime of the file as it is now.
+    live: LocalTrackRecord,
     file: File,
     len: u64,
+    etag: String,
+}
+
+fn mtime_ms(file: &File) -> i64 {
+    file.metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
@@ -1022,15 +1077,70 @@ fn open_audio(shared: &Shared, id: &str) -> Result<OpenedAudio, ApiErr> {
         }
         _ => ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     })?;
-    // The file changed since it was indexed: it can no longer supply the agreed revision.
-    if opened.len != rec.size_bytes {
-        return Err(ApiErr::new(StatusCode::CONFLICT, "changed"));
+    // The revision is derived from the file that is open right now. When it differs from the
+    // catalog's, the new ETag is what the client gets (its If-Range no longer matches) and the
+    // catalog is announced as stale (once per change).
+    let mut live = rec.clone();
+    live.size_bytes = opened.len;
+    live.mtime_ms = mtime_ms(&opened.file);
+    let etag = format!("\"{}\"", media_rev(&live));
+    if media_rev(&live) != media_rev(&rec) {
+        let key = format!("{id}:{etag}");
+        let fresh = shared
+            .stale_marked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key);
+        if fresh {
+            *shared.revision.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    } else {
+        // Back in step with the catalog (rescanned or restored): no longer stale.
+        let prefix = format!("{id}:");
+        let mut marked = shared
+            .stale_marked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if marked.iter().any(|k| k.starts_with(&prefix)) {
+            marked.retain(|k| !k.starts_with(&prefix));
+            drop(marked);
+            *shared.revision.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
     Ok(OpenedAudio {
         len: opened.len,
         file: opened.file,
-        rec,
+        live,
+        etag,
     })
+}
+
+/// Everything that must hold at the moment a response starts, checked under the gate: the
+/// device is still active, the track is still published, and (for a body) a stream slot is
+/// registered in the device's cancellation set. A revoke is serialized with this.
+fn admit(
+    shared: &Arc<Shared>,
+    device: &str,
+    track_id: &str,
+    stream: bool,
+) -> Result<Option<(StreamGuard, Arc<AtomicBool>)>, ApiErr> {
+    let _gate = shared.gate.lock().unwrap_or_else(|e| e.into_inner());
+    if !shared.store.lan_device_active(device).unwrap_or(false) {
+        return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    if shared
+        .store
+        .lan_published_track(track_id)
+        .map_err(internal_err)?
+        .is_none()
+    {
+        return Err(ApiErr::new(StatusCode::NOT_FOUND, "not_found"));
+    }
+    if !stream {
+        return Ok(None);
+    }
+    let guard = admit_stream(shared, device)?;
+    Ok(Some((guard, device_flag(shared, device))))
 }
 
 async fn audio_route(
@@ -1040,24 +1150,29 @@ async fn audio_route(
     req: Request<Incoming>,
 ) -> Resp {
     let head = req.method() == Method::HEAD;
-    let guard = if head {
-        None
-    } else {
-        match admit_stream(&shared, &device) {
-            Ok(g) => Some(g),
-            Err(e) => return err_resp(e),
-        }
+    let work = {
+        let (sh, dev) = (shared.clone(), device.clone());
+        tokio::task::spawn_blocking(move || {
+            let opened = open_audio(&sh, &id)?;
+            if !sh.cfg.admit_delay.is_zero() {
+                std::thread::sleep(sh.cfg.admit_delay);
+            }
+            let admitted = admit(&sh, &dev, &id, !head)?;
+            Ok::<_, ApiErr>((opened, admitted))
+        })
+        .await
     };
-    let opened = {
-        let sh = shared.clone();
-        tokio::task::spawn_blocking(move || open_audio(&sh, &id)).await
-    };
-    let OpenedAudio { rec, file, len } = match opened {
+    let (opened, admitted) = match work {
         Ok(Ok(o)) => o,
         Ok(Err(e)) => return err_resp(e),
         Err(_) => return err_resp(ApiErr::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")),
     };
-    let etag = format!("\"{}\"", media_rev(&rec));
+    let OpenedAudio {
+        live,
+        mut file,
+        len,
+        etag,
+    } = opened;
     let header_str = |name: header::HeaderName| {
         req.headers()
             .get(name)
@@ -1070,7 +1185,7 @@ async fn audio_route(
         &etag,
         len,
     );
-    let mime = audio_mime(&rec.container);
+    let mime = audio_mime(&live.container);
     let common = |status: StatusCode| {
         base_builder(status)
             .header(header::ACCEPT_RANGES, "bytes")
@@ -1098,7 +1213,7 @@ async fn audio_route(
             format!("bytes {start}-{}/{len}", start + count - 1),
         );
     }
-    let Some(guard) = guard else {
+    let Some((guard, device_cancel)) = admitted else {
         return builder.body(HostBody::Empty).expect("static response");
     };
     if count == 0 {
@@ -1106,7 +1221,7 @@ async fn audio_route(
     }
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(2);
     let cancel = [
-        device_flag(&shared, &device),
+        device_cancel,
         shared
             .stopped
             .lock()
@@ -1115,76 +1230,22 @@ async fn audio_route(
     ];
     let stall = shared.cfg.stall_timeout;
     tokio::task::spawn_blocking(move || {
-        pump_file(file, start, count, &tx, &cancel, stall);
-        drop(guard);
-    });
-    builder.body(HostBody::Stream(rx)).expect("static response")
-}
-
-/// Reads `count` bytes from `start` and feeds the body channel. Ends early (so the connection
-/// is cut and the client sees a short body) when cancelled, when the peer stalls, or when the
-/// file turns out shorter than agreed.
-fn pump_file(
-    mut file: File,
-    start: u64,
-    count: u64,
-    tx: &mpsc::Sender<io::Result<Bytes>>,
-    cancel: &[Arc<AtomicBool>],
-    stall: Duration,
-) {
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        let _ = tx.try_send(Err(io::Error::other("seek")));
-        return;
-    }
-    let mut left = count;
-    let mut buf = vec![0u8; 64 * 1024];
-    while left > 0 {
-        if cancel.iter().any(|c| c.load(Ordering::SeqCst)) {
-            let _ = tx.try_send(Err(io::Error::other("revoked")));
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            let _ = tx.try_send(Err(io::Error::other("seek")));
             return;
         }
-        let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
-        let n = match file.read(&mut buf[..want]) {
-            Ok(0) => {
-                let _ = tx.try_send(Err(io::Error::other("file shrank")));
-                return;
-            }
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => {
-                let _ = tx.try_send(Err(io::Error::other("read")));
-                return;
-            }
-        };
-        left -= n as u64;
-        let mut chunk = Some(Ok(Bytes::copy_from_slice(&buf[..n])));
-        let mut waited = Instant::now();
-        while let Some(c) = chunk.take() {
-            if cancel.iter().any(|c| c.load(Ordering::SeqCst)) {
-                return;
-            }
-            match tx.try_send(c) {
-                Ok(()) => {}
-                Err(mpsc::error::TrySendError::Closed(_)) => return,
-                Err(mpsc::error::TrySendError::Full(c)) => {
-                    if waited.elapsed() >= stall {
-                        return;
-                    }
-                    chunk = Some(c);
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            if chunk.is_none() {
-                waited = Instant::now();
-            }
-        }
-    }
+        pump_reader(file, count, &tx, &cancel, stall);
+    });
+    // The stream slot lives as long as the body: until it is sent or the connection drops.
+    builder
+        .body(HostBody::stream(rx, Some(Box::new(guard))))
+        .expect("static response")
 }
 
 // ---------------------------------------------------------------------------------------------
 // Cover
 
-async fn cover_route(shared: Arc<Shared>, id: String) -> Resp {
+async fn cover_route(shared: Arc<Shared>, device: String, id: String) -> Resp {
     let work = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, String), ApiErr> {
         let not_found = || ApiErr::new(StatusCode::NOT_FOUND, "not_found");
         let rec = shared
@@ -1193,6 +1254,7 @@ async fn cover_route(shared: Arc<Shared>, id: String) -> Resp {
             .map_err(internal_err)?
             .ok_or_else(not_found)?;
         let key = rec.cover_key.ok_or_else(not_found)?;
+        ensure_active(&shared, &device)?;
         let path = shared.library.cover_file(&key).ok_or_else(not_found)?;
         let mut f = File::open(path).map_err(|_| not_found())?;
         let mut data = Vec::new();

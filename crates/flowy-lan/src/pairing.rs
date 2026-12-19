@@ -104,10 +104,19 @@ struct Window {
 }
 
 /// A code the host shows to its owner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PairingOffer {
     pub code: String,
     pub valid_for: Duration,
+}
+
+impl std::fmt::Debug for PairingOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingOffer")
+            .field("code", &"<gizli>")
+            .field("valid_for", &self.valid_for)
+            .finish()
+    }
 }
 
 pub struct Pairing {

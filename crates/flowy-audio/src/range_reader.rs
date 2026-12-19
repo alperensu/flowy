@@ -108,6 +108,29 @@ pub fn default_client() -> reqwest::blocking::Client {
         .expect("reqwest client")
 }
 
+/// The client for loopback addresses (the LAN gateway): it never uses a proxy, whatever the
+/// environment or the system says, so a gateway request cannot leave the machine.
+pub fn loopback_client() -> reqwest::blocking::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .connect_timeout(Duration::from_millis(1500))
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .build()
+                .expect("reqwest loopback client")
+        })
+        .clone()
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "http" && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    })
+}
+
 /// A rewritten or failover URL is used only if it stays on the stream's policy: https (or loopback
 /// http) and either a `*.googlevideo.com` host or the original stream host.
 fn allowed_rewrite(original: &str, candidate: &str) -> bool {
@@ -252,7 +275,12 @@ impl Shared {
             return Err(SendError::Untrusted(url));
         }
         loop {
-            let mut req = self.client.get(&url).header("Range", range);
+            let client = if is_loopback_url(&url) {
+                loopback_client()
+            } else {
+                self.client.clone()
+            };
+            let mut req = client.get(&url).header("Range", range);
             // Stream headers (user agent, cookies, ...) only go to trusted hosts.
             if self.is_trusted(&url) {
                 for (k, v) in &self.headers {

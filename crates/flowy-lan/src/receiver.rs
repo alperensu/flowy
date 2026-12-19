@@ -1,17 +1,18 @@
 //! The receiver: pairing with a host, refreshing the read-only mirror of its published library
 //! (staged, then activated atomically) and explicit offline downloads.
 
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flowy_plugin_api::{AlbumRef, ArtistRef, Track};
 use flowy_store::{
-    LAN_PROVIDER, LanEntry, LanHostRecord, LanOfflineRow, MirrorPlaylist, MirrorTrack,
+    LAN_PROVIDER, LanEntry, LanHostRecord, LanOfflineRow, LanReserve, MirrorPlaylist, MirrorTrack,
     OFFLINE_COMPLETE, OFFLINE_PARTIAL, Store, is_uuid_like, split_lan_track_id,
 };
 
@@ -22,6 +23,8 @@ use crate::wire::{CatalogRow, MAX_PAGE, PairingString};
 /// Limits on what a host may put in the mirror (a hostile host must not fill the disk).
 pub const MAX_MIRROR_TRACKS: u64 = 500_000;
 pub const MAX_MIRROR_ROWS: u64 = 2_000_000;
+/// Most playlists a mirror may hold.
+const MAX_PLAYLISTS: usize = 10_000;
 pub const MAX_OFFLINE_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Default room for offline copies.
 pub const DEFAULT_OFFLINE_QUOTA: u64 = 20 * 1024 * 1024 * 1024;
@@ -56,11 +59,35 @@ pub struct RefreshReport {
     pub playlists: u64,
 }
 
+/// Offline downloads in flight, by (host, track), with their "removed" flags.
+type DownloadMap = Arc<Mutex<HashMap<(String, String), Arc<AtomicBool>>>>;
+
 pub struct LanReceiver {
     store: Store,
     tokens: Arc<dyn TokenStore>,
     offline_dir: PathBuf,
     cfg: ReceiverConfig,
+    /// One refresh per host at a time.
+    refreshing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Offline downloads in flight: one writer per track. The flag is set when the copy is
+    /// removed (or the host forgotten) so the writer stops and cleans up.
+    downloading: DownloadMap,
+}
+
+/// Holds the single-writer slot of one track's download until dropped.
+struct DownloadSlot {
+    key: (String, String),
+    removed: Arc<AtomicBool>,
+    map: DownloadMap,
+}
+
+impl Drop for DownloadSlot {
+    fn drop(&mut self) {
+        self.map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
 }
 
 fn endpoint_of(h: &LanHostRecord) -> Result<Endpoint, LanError> {
@@ -91,6 +118,8 @@ impl LanReceiver {
             tokens,
             offline_dir: offline_dir.into(),
             cfg,
+            refreshing: Mutex::default(),
+            downloading: Arc::default(),
         }
     }
 
@@ -165,6 +194,7 @@ impl LanReceiver {
 
     /// Forgets a host: token, mirror and offline copies are removed.
     pub fn forget(&self, host_id: &str) -> anyhow::Result<()> {
+        self.stop_downloads(|(h, _)| h == host_id);
         let rows = self.store.lan_host_remove(host_id)?;
         for r in rows {
             self.delete_offline_files(&r.file_name);
@@ -202,6 +232,16 @@ impl LanReceiver {
     /// Pulls the host's published catalog into a staged snapshot and activates it atomically.
     /// A failure leaves the previous snapshot in place, marked stale.
     pub fn refresh(&self, host_id: &str) -> Result<RefreshReport, LanError> {
+        // One refresh per host at a time; a second caller waits and then sees the first one's
+        // result (usually "unchanged").
+        let lock = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(host_id.to_string())
+            .or_default()
+            .clone();
+        let _one_at_a_time = lock.lock().unwrap_or_else(|e| e.into_inner());
         let client = self.client(host_id)?;
         let host = self
             .store
@@ -344,7 +384,8 @@ impl LanReceiver {
                         });
                     }
                     CatalogRow::Playlist { id, name, count } => {
-                        if id.is_empty() || id.len() > 64 {
+                        if id.is_empty() || id.len() > 64 || known_playlists.len() >= MAX_PLAYLISTS
+                        {
                             return Err(LanError::Protocol("geçersiz liste".into()));
                         }
                         playlists += 1;
@@ -523,8 +564,38 @@ impl LanReceiver {
         self.store.lan_offline_list(host_id)
     }
 
+    /// Tells in-flight downloads that match to stop and clean up after themselves.
+    fn stop_downloads(&self, pick: impl Fn(&(String, String)) -> bool) {
+        for (k, flag) in self
+            .downloading
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            if pick(k) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn begin_download(&self, host_id: &str, track_id: &str) -> Result<DownloadSlot, LanError> {
+        let key = (host_id.to_string(), track_id.to_string());
+        let mut map = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(&key) {
+            return Err(LanError::Other("bu parça zaten indiriliyor".into()));
+        }
+        let removed = Arc::new(AtomicBool::new(false));
+        map.insert(key.clone(), removed.clone());
+        Ok(DownloadSlot {
+            key,
+            removed,
+            map: self.downloading.clone(),
+        })
+    }
+
     /// Deletes an offline copy (complete or partial) and its row.
     pub fn remove_offline(&self, host_id: &str, track_id: &str) -> anyhow::Result<()> {
+        self.stop_downloads(|(h, t)| h == host_id && t == track_id);
         if let Some(row) = self.store.lan_offline_get(host_id, track_id)? {
             self.delete_offline_files(&row.file_name);
         }
@@ -619,21 +690,11 @@ impl LanReceiver {
         {
             return Ok(path);
         }
+        let slot = self.begin_download(host_id, track_id)?;
         let existing = self
             .store
             .lan_offline_get(host_id, track_id)
             .map_err(other)?;
-        let used: u64 = self
-            .store
-            .lan_offline_list(None)
-            .map_err(other)?
-            .iter()
-            .filter(|r| !(r.host_id == host_id && r.track_id == track_id))
-            .map(|r| r.expected_len)
-            .sum();
-        if used.saturating_add(expected) > self.cfg.offline_quota {
-            return Err(LanError::Other("çevrimdışı alan kotası dolu".into()));
-        }
         std::fs::create_dir_all(&self.offline_dir).map_err(other)?;
         // A copy of another revision is stale: start over under a fresh name.
         let reusable = existing
@@ -667,7 +728,33 @@ impl LanReceiver {
             container: track.container.clone(),
             updated_at: 0,
         };
-        self.store.lan_offline_put(&row).map_err(other)?;
+        // Room is reserved and the row written in one transaction: two downloads near the
+        // quota cannot both pass, and a forgotten host is not recreated.
+        match self
+            .store
+            .lan_offline_reserve(&row, self.cfg.offline_quota)
+            .map_err(other)?
+        {
+            LanReserve::Reserved => {}
+            LanReserve::QuotaFull => {
+                if reusable.is_none() {
+                    let _ = std::fs::remove_file(&part_path);
+                }
+                return Err(LanError::Other("çevrimdışı alan kotası dolu".into()));
+            }
+            LanReserve::HostGone => return Err(LanError::NotFound),
+        }
+        let removed = slot.removed.clone();
+        let cancel_now = || cancel.load(Ordering::SeqCst) || removed.load(Ordering::SeqCst);
+        let gone = |e: LanError| -> LanError {
+            if removed.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&part_path);
+                let _ = std::fs::remove_file(&done_path);
+                LanError::Cancelled
+            } else {
+                e
+            }
+        };
 
         let mut file = OpenOptions::new()
             .create(true)
@@ -726,7 +813,7 @@ impl LanReceiver {
             let mut buf = vec![0u8; 64 * 1024];
             let mut last_saved = written;
             loop {
-                if cancel.load(Ordering::SeqCst) {
+                if cancel_now() {
                     let _ = file.sync_all();
                     let _ = self.store.lan_offline_set_progress(
                         host_id,
@@ -734,7 +821,7 @@ impl LanReceiver {
                         written,
                         OFFLINE_PARTIAL,
                     );
-                    return Err(LanError::Cancelled);
+                    return Err(gone(LanError::Cancelled));
                 }
                 let n = match body.read(&mut buf) {
                     Ok(0) => break,
@@ -793,11 +880,20 @@ impl LanReceiver {
                 .lan_offline_set_progress(host_id, track_id, 0, OFFLINE_PARTIAL);
             return Err(LanError::Changed);
         }
-        let _ = std::fs::remove_file(&done_path);
+        if cancel_now() {
+            return Err(gone(LanError::Cancelled));
+        }
+        // Atomic replace, then the row flips to complete only if it still names this file.
         std::fs::rename(&part_path, &done_path).map_err(other)?;
+        let still_wanted = self
+            .store
+            .lan_offline_complete(host_id, track_id, &file_name)
+            .map_err(other)?;
+        if !still_wanted {
+            let _ = std::fs::remove_file(&done_path);
+            return Err(LanError::Cancelled);
+        }
         row.state = OFFLINE_COMPLETE.to_string();
-        row.bytes_done = expected;
-        self.store.lan_offline_put(&row).map_err(other)?;
         progress(expected, expected);
         Ok(done_path)
     }
@@ -810,8 +906,43 @@ impl LanReceiver {
     }
 }
 
+/// Bounds every field of an entry before it is stored (a host cannot grow the database with
+/// one oversized row).
 fn entry_json(e: &LanEntry) -> Result<String, LanError> {
-    serde_json::to_string(e).map_err(other)
+    fn cap(s: &str, n: usize) -> String {
+        s.chars().filter(|c| !c.is_control()).take(n).collect()
+    }
+    let bounded = match e {
+        LanEntry::Local { track_id } => {
+            if !is_uuid_like(track_id) {
+                return Err(LanError::Protocol("geçersiz liste girdisi".into()));
+            }
+            LanEntry::Local {
+                track_id: track_id.clone(),
+            }
+        }
+        LanEntry::Ref {
+            provider,
+            id,
+            title,
+            artists,
+            album,
+            duration_ms,
+        } => {
+            if provider.is_empty() || provider.len() > 32 || id.is_empty() || id.len() > 128 {
+                return Err(LanError::Protocol("geçersiz liste girdisi".into()));
+            }
+            LanEntry::Ref {
+                provider: cap(provider, 32),
+                id: cap(id, 128),
+                title: cap(title, 512),
+                artists: artists.iter().take(32).map(|a| cap(a, 256)).collect(),
+                album: album.as_deref().map(|a| cap(a, 512)),
+                duration_ms: *duration_ms,
+            }
+        }
+    };
+    serde_json::to_string(&bounded).map_err(other)
 }
 
 /// `<uuid>.audio` only: the one shape this module ever generates.

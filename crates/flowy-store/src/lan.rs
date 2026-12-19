@@ -189,6 +189,14 @@ pub struct MirrorPlaylist {
 }
 
 /// An explicit offline copy on the receiver.
+/// Outcome of [`Store::lan_offline_reserve`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanReserve {
+    Reserved,
+    QuotaFull,
+    HostGone,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanOfflineRow {
     pub host_id: String,
@@ -633,6 +641,20 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// True while the device may use its token (not revoked, digest present).
+    pub fn lan_device_active(&self, device_id: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM lan_devices WHERE device_id = ?1 AND state = 'active'
+                 AND token_digest IS NOT NULL",
+                [device_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
     /// Revokes a device and clears its digest, so the token stops working at once. False when
     /// the device is unknown or already revoked.
     pub fn lan_revoke_device(&self, device_id: &str) -> anyhow::Result<bool> {
@@ -853,6 +875,18 @@ impl Store {
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        // Only the newest staged snapshot may become active: a refresh that was superseded by
+        // a later `lan_mirror_begin` has lost its rows and must not activate what is left.
+        let next: Option<i64> = tx
+            .query_row(
+                "SELECT next_snapshot FROM lan_hosts WHERE host_id = ?1",
+                [host_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if next != Some(snapshot + 1) {
+            bail!("yenileme başka bir yenilemeyle değiştirildi");
+        }
         let n = tx.execute(
             "UPDATE lan_hosts SET active_snapshot = ?1, catalog_revision = ?2, refreshed_at = ?3,
              stale = 0 WHERE host_id = ?4",
@@ -1018,6 +1052,74 @@ impl Store {
         Ok(())
     }
 
+    /// Reserves room for an offline copy and records its row in one transaction: the sum of
+    /// every other row's expected length plus this one must fit `quota`, and the host must
+    /// still be paired. Two downloads cannot both pass the check.
+    pub fn lan_offline_reserve(
+        &self,
+        row: &LanOfflineRow,
+        quota: u64,
+    ) -> anyhow::Result<LanReserve> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let host: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM lan_hosts WHERE host_id = ?1",
+                [&row.host_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if host.is_none() {
+            return Ok(LanReserve::HostGone);
+        }
+        let used: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(expected_len), 0) FROM lan_offline
+             WHERE NOT (host_id = ?1 AND track_id = ?2)",
+            params![row.host_id, row.track_id],
+            |r| r.get(0),
+        )?;
+        if (used.max(0) as u64).saturating_add(row.expected_len) > quota {
+            return Ok(LanReserve::QuotaFull);
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO lan_offline (host_id, track_id, media_rev, expected_len,
+             file_name, state, bytes_done, title, artists_json, album, duration_ms, container,
+             updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                row.host_id,
+                row.track_id,
+                row.media_rev,
+                row.expected_len as i64,
+                row.file_name,
+                row.state,
+                row.bytes_done as i64,
+                row.title,
+                serde_json::to_string(&row.artists)?,
+                row.album,
+                row.duration_ms.map(|v| v as i64),
+                row.container,
+                self.now(),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(LanReserve::Reserved)
+    }
+
+    /// Marks the copy complete, only while the row still names this file. False when the row
+    /// was removed (or the host forgotten) in the meantime: the caller deletes its file.
+    pub fn lan_offline_complete(
+        &self,
+        host_id: &str,
+        track_id: &str,
+        file_name: &str,
+    ) -> anyhow::Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE lan_offline SET state = ?1, bytes_done = expected_len, updated_at = ?2
+             WHERE host_id = ?3 AND track_id = ?4 AND file_name = ?5",
+            params![OFFLINE_COMPLETE, self.now(), host_id, track_id, file_name],
+        )? > 0)
+    }
+
     pub fn lan_offline_get(
         &self,
         host_id: &str,
@@ -1179,6 +1281,20 @@ mod tests {
             "Yeni"
         );
         assert_eq!(s.lan_mirror_track_count(HOST).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_superseded_refresh_cannot_activate() {
+        let s = Store::open_in_memory().unwrap();
+        s.lan_host_put(&host_record()).unwrap();
+        let a = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(HOST, a, &[mt(T1, "a")]).unwrap();
+        let b = s.lan_mirror_begin(HOST).unwrap();
+        s.lan_mirror_put_tracks(HOST, b, &[mt(T1, "b")]).unwrap();
+        assert!(s.lan_mirror_activate(HOST, a, 1).is_err());
+        assert!(s.lan_mirror_tracks(HOST, None, 10).unwrap().is_empty());
+        s.lan_mirror_activate(HOST, b, 2).unwrap();
+        assert_eq!(s.lan_mirror_tracks(HOST, None, 10).unwrap()[0].title, "b");
     }
 
     #[test]
